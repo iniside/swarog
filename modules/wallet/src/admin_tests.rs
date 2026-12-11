@@ -66,7 +66,7 @@ fn query(contribution: &str, player: &str, cursor: Option<&str>) -> PanelQuery {
     PanelQuery {
         module: "wallet".to_string(),
         contribution: contribution.to_string(),
-        entity: Some(EntityRef { kind: "player".to_string(), id: player.to_string() }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: player.to_string() }),
         search: None,
         cursor: cursor.map(str::to_string),
         before: None,
@@ -219,7 +219,7 @@ fn ledger_adds_a_linked_player_cell_the_selects_the_search_and_the_counted_foot(
     assert_eq!(player.value, pid, "the value is the id, so the portal draws accounts' label for it");
     assert_eq!(
         player.link,
-        Some(Link::Entity(EntityRef { kind: "player".to_string(), id: pid.to_string() }))
+        Some(Link::Entity(EntityRef { kind: "user".to_string(), id: pid.to_string() }))
     );
     assert!(player.label.is_none(), "a cell holds a link or a label, never both");
     let values: Vec<&str> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();
@@ -317,23 +317,23 @@ fn manifest_declares_the_tab_at_30_its_tiles_the_fact_at_50_and_the_economy_pane
     assert!(matches!(
         &m.contributions[0].point,
         Point::EntityTab { kind, tab, tab_label, columns: 1, params }
-            if kind == "player" && tab == "wallet" && tab_label == "Wallet" && params.is_empty()
+            if kind == "user" && tab == "wallet" && tab_label == "Wallet" && params.is_empty()
     ));
     assert!(matches!(
         &m.contributions[1].point,
-        Point::EntityTabTile { kind, tab } if kind == "player" && tab == "wallet"
+        Point::EntityTabTile { kind, tab } if kind == "user" && tab == "wallet"
     ));
-    assert!(matches!(&m.contributions[2].point, Point::EntitySummary(kind) if kind == "player"));
+    assert!(matches!(&m.contributions[2].point, Point::EntitySummary(kind) if kind == "user"));
     assert!(matches!(
         &m.contributions[6].point,
-        Point::EntityListColumn { kind, label, align: Align::Right } if kind == "player" && label == "Gems"
+        Point::EntityListColumn { kind, label, align: Align::Right } if kind == "user" && label == "Gems"
     ));
     assert_eq!(m.contributions[7].point, Point::DashboardTile);
     assert_eq!(m.contributions[8].point, Point::DashboardAttention);
     let other = manifest("gold");
     assert_eq!((other.contributions[6].title.as_str(), other.contributions[7].title.as_str()), ("Gold", "Gold spent (24 h)"));
 
-    let row = ActionPoint::RowAction("player".to_string());
+    let row = ActionPoint::RowAction("user".to_string());
     let form = ActionPoint::PanelForm("grant".to_string());
     let tool = ActionPoint::PanelTool("currencies".to_string());
     let actions: Vec<(&str, &ActionPoint, &str, &str, bool)> =
@@ -411,7 +411,7 @@ fn the_panel_form_asks_the_player_first_and_switches_grant_and_revoke() {
     let codes = ["gems".to_string()];
     let spec = panel_form(&codes);
     let fields = shape(&spec);
-    assert_eq!(fields[0], ("player", "Player", FieldKind::Ref("player".to_string()), true, false, false));
+    assert_eq!(fields[0], ("player", "Player", FieldKind::Ref("user".to_string()), true, false, false));
     assert_eq!(fields[1..], shape(&row_form(Direction::Grant, &codes))[..]);
     assert!(spec.title.is_none(), "a panel form has no title");
     assert_eq!(spec.note.as_deref(), Some("Idempotent per request id."));
@@ -654,7 +654,7 @@ fn call(action: &str, entity: Option<&str>, rid: Option<&str>, input: &[(&str, &
     InvokeCall {
         module: "wallet".to_string(),
         action: action.to_string(),
-        entity: entity.map(|id| EntityRef { kind: "player".to_string(), id: id.to_string() }),
+        entity: entity.map(|id| EntityRef { kind: "user".to_string(), id: id.to_string() }),
         input: input.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         expected_revision: None,
         reason: None,
@@ -824,7 +824,7 @@ async fn the_panel_form_takes_its_player_from_the_input_and_lists_the_catalog() 
         items: Vec::new(),
         operator: "ops-tester".to_string(),
     };
-    let player = || Some(EntityRef { kind: "player".to_string(), id: pid.clone() });
+    let player = || Some(EntityRef { kind: "user".to_string(), id: pid.clone() });
     let spec = form_of(admin.prepare(prepare("currency.revoke", player())).await.unwrap());
     assert_eq!(spec.title.as_deref(), Some("Revoke currency"));
     let FieldKind::Money(options) = &spec.fields[0].kind else { panic!("Amount is Money") };

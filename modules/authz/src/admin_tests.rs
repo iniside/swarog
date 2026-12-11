@@ -172,8 +172,8 @@ fn the_manifest_declares_the_nav_page_kind_header_tabs_and_writes() {
             (HEADER, &Point::EntityHeader(KIND.to_string())),
             (ROLES, &tab("roles", "Roles", &[])),
             (GLOBAL, &tab("global", "Global", &[])),
-            (GRANTS, &tab("grants", "Grants", &[PARAM_RESOURCE, PARAM_PLAYER])),
-            (EFFECTIVE, &tab("effective", "Effective", &[PARAM_PLAYER, PARAM_RESOURCE])),
+            (GRANTS, &tab("grants", "Grants", &[PARAM_RESOURCE, PARAM_USER])),
+            (EFFECTIVE, &tab("effective", "Effective", &[PARAM_USER, PARAM_RESOURCE])),
         ]
     );
     let tabs: Vec<(&str, i32)> = m
@@ -283,7 +283,7 @@ async fn the_header_refuses_an_unknown_or_foreign_entity() {
     let undeclared = unique_kind(&pool).await;
     let admin = AuthzAdmin::new(svc);
 
-    let foreign = EntityRef { kind: "player".to_string(), id: undeclared.clone() };
+    let foreign = EntityRef { kind: "user".to_string(), id: undeclared.clone() };
     for contribution in [HEADER, ROLES, GLOBAL, GRANTS, EFFECTIVE] {
         let e = admin.panel(query(contribution, Some(kind_ref(&undeclared)))).await.unwrap_err();
         assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, UNKNOWN_KIND), "{contribution}");
@@ -318,7 +318,7 @@ fn text_filters(keys: &[&str]) -> Vec<(String, FilterKind)> {
 }
 
 fn player_link(id: &str) -> Option<Link> {
-    Some(Link::Entity(EntityRef { kind: "player".to_string(), id: id.to_string() }))
+    Some(Link::Entity(EntityRef { kind: "user".to_string(), id: id.to_string() }))
 }
 
 #[test]
@@ -436,7 +436,7 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
 
     let first = table(admin.panel(tab_query(GRANTS, &kind, &[], None)).await.unwrap());
     let filters: Vec<(&str, &FilterKind)> = first.filters.iter().map(|f| (f.key.as_str(), &f.kind)).collect();
-    assert_eq!(filters, vec![(PARAM_RESOURCE, &FilterKind::Text), (PARAM_PLAYER, &FilterKind::Text)]);
+    assert_eq!(filters, vec![(PARAM_RESOURCE, &FilterKind::Text), (PARAM_USER, &FilterKind::Text)]);
     assert_eq!(first.rows.len(), PAGE_SIZE as usize);
     let cursor = first.page.next_cursor.clone().expect("a second page");
     let e = admin.panel(tab_query(GLOBAL, &kind, &[], Some(cursor.clone()))).await.unwrap_err();
@@ -459,21 +459,21 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
     let on_res = table(admin.panel(tab_query(GRANTS, &kind, &[(PARAM_RESOURCE, "res-03")], None)).await.unwrap());
     let on_res: Vec<&str> = on_res.rows.iter().map(|r| r.cells[1].value.as_str()).collect();
     assert_eq!(on_res, vec![a, b]);
-    let of_b = table(admin.panel(tab_query(GRANTS, &kind, &[(PARAM_PLAYER, &handle(b))], None)).await.unwrap());
+    let of_b = table(admin.panel(tab_query(GRANTS, &kind, &[(PARAM_USER, &handle(b))], None)).await.unwrap());
     assert_eq!(
         cells(&of_b.rows[0]),
         vec![(&CellKind::Mono, "res-03"), (&CellKind::User, b), (&CellKind::Mono, CREATOR_ROLE)]
     );
     assert_eq!(of_b.rows.len(), 1);
     let upper = b.to_ascii_uppercase();
-    let by_id = tab_query(GRANTS, &kind, &[(PARAM_PLAYER, &upper), (PARAM_RESOURCE, "res-03")], None);
+    let by_id = tab_query(GRANTS, &kind, &[(PARAM_USER, &upper), (PARAM_RESOURCE, "res-03")], None);
     let of_b_by_id = table(admin.panel(by_id).await.unwrap());
     assert_eq!(of_b_by_id.rows, of_b.rows);
-    let grant_filters = text_filters(&[PARAM_RESOURCE, PARAM_PLAYER]);
-    let unknown = tab_query(GRANTS, &kind, &[(PARAM_PLAYER, "nobody#0001")], None);
+    let grant_filters = text_filters(&[PARAM_RESOURCE, PARAM_USER]);
+    let unknown = tab_query(GRANTS, &kind, &[(PARAM_USER, "nobody#0001")], None);
     let (filters, note) = narrowed_state(admin.panel(unknown).await.unwrap());
     assert_eq!((filters, note.as_str()), (grant_filters.clone(), "No player has the handle nobody#0001."));
-    let filtered = tab_query(GRANTS, &kind, &[(PARAM_RESOURCE, "res-99"), (PARAM_PLAYER, &handle(a))], None);
+    let filtered = tab_query(GRANTS, &kind, &[(PARAM_RESOURCE, "res-99"), (PARAM_USER, &handle(a))], None);
     let (filters, note) = narrowed_state(admin.panel(filtered).await.unwrap());
     assert_eq!((filters, note.as_str()), (grant_filters, NO_MATCHING_GRANTS));
     cleanup(&pool, &kind).await;
@@ -502,14 +502,14 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
     let admin = AuthzAdmin::new(svc);
     let h = handle(&p[0]);
 
-    let effective_filters = text_filters(&[PARAM_PLAYER, PARAM_RESOURCE]);
+    let effective_filters = text_filters(&[PARAM_USER, PARAM_RESOURCE]);
     let (filters, note) = narrowed_state(admin.panel(tab_query(EFFECTIVE, &kind, &[], None)).await.unwrap());
     assert_eq!((filters, note.as_str()), (effective_filters.clone(), NO_PLAYER));
-    let unknown = tab_query(EFFECTIVE, &kind, &[(PARAM_PLAYER, "nobody#0001")], None);
+    let unknown = tab_query(EFFECTIVE, &kind, &[(PARAM_USER, "nobody#0001")], None);
     let (filters, note) = narrowed_state(admin.panel(unknown).await.unwrap());
     assert_eq!((filters, note.as_str()), (effective_filters, "No player has the handle nobody#0001."));
 
-    let on_doc = tab_query(EFFECTIVE, &kind, &[(PARAM_PLAYER, &h), (PARAM_RESOURCE, "doc-1")], None);
+    let on_doc = tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &h), (PARAM_RESOURCE, "doc-1")], None);
     let body = admin.panel(on_doc).await.unwrap();
     assert_eq!(body.heading.as_deref(), Some(h.as_str()));
     assert_eq!(body.meta.as_deref(), Some("2 of 3"));
@@ -525,7 +525,7 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
         ]
     );
 
-    let body = admin.panel(tab_query(EFFECTIVE, &kind, &[(PARAM_PLAYER, &h)], None)).await.unwrap();
+    let body = admin.panel(tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &h)], None)).await.unwrap();
     assert_eq!(body.note.as_deref(), Some("Global role: viewer · Resource role: no resource given"));
     assert_eq!(
         effective_rows(&table(body)),
@@ -552,7 +552,7 @@ async fn the_effective_tab_flags_a_player_whose_purge_is_pending() {
         .unwrap();
     let admin = AuthzAdmin::new(svc);
 
-    let body = admin.panel(tab_query(EFFECTIVE, &kind, &[(PARAM_PLAYER, &p[0])], None)).await.unwrap();
+    let body = admin.panel(tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &p[0])], None)).await.unwrap();
     assert_eq!(body.banner, Some(Banner { tone: Tone::Warn, text: PURGE_PENDING.to_string() }));
     assert_eq!(effective_rows(&table(body)), vec![vec!["read", "true", CREATOR_ROLE, "—"]]);
     let (title, _) = empty_state(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
@@ -597,7 +597,7 @@ async fn a_directory_failure_on_the_player_filter_is_its_own_error() {
         svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
         let admin = AuthzAdmin::new(svc);
         for contribution in [GRANTS, EFFECTIVE] {
-            let req = tab_query(contribution, &kind, &[(PARAM_PLAYER, "Some#0001")], None);
+            let req = tab_query(contribution, &kind, &[(PARAM_USER, "Some#0001")], None);
             let e = admin.panel(req).await.unwrap_err();
             assert_eq!(e.status, expected, "{contribution}: {}", e.msg);
         }
@@ -798,10 +798,10 @@ async fn the_global_actions_act_on_the_row_they_showed() {
     let admin = AuthzAdmin::new(svc.clone());
 
     let f = form_of(admin.prepare(prep(GLOBAL_SET, &kind, None)).await.unwrap());
-    assert_eq!(defaults(&f), vec![(FIELD_PLAYER, None), (FIELD_CLIENT, None), (FIELD_ROLE, None)]);
-    let set = |player: &str, role: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_PLAYER, player), (FIELD_ROLE, role)], None);
-    assert_eq!(field_err(admin.invoke(set("nobody#1", "editor")).await.unwrap(), FIELD_PLAYER), unknown_player("nobody#1"));
-    assert_eq!(field_err(admin.invoke(set("player#bad", "editor")).await.unwrap(), FIELD_PLAYER), MALFORMED_USER_ID);
+    assert_eq!(defaults(&f), vec![(FIELD_USER, None), (FIELD_CLIENT, None), (FIELD_ROLE, None)]);
+    let set = |player: &str, role: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_USER, player), (FIELD_ROLE, role)], None);
+    assert_eq!(field_err(admin.invoke(set("nobody#1", "editor")).await.unwrap(), FIELD_USER), unknown_player("nobody#1"));
+    assert_eq!(field_err(admin.invoke(set("player#bad", "editor")).await.unwrap(), FIELD_USER), MALFORMED_USER_ID);
     assert_eq!(field_err(admin.invoke(set(&handle(&p[0]), "ghost")).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
     assert_ok(admin.invoke(set(&handle(&p[0]), "editor")).await.unwrap());
 
@@ -853,10 +853,10 @@ async fn the_grant_actions_act_on_the_row_they_showed() {
     let admin = AuthzAdmin::new(svc.clone());
 
     let f = form_of(admin.prepare(prep(GRANT_SET, &kind, None)).await.unwrap());
-    let fields = [FIELD_RESOURCE, FIELD_PLAYER, FIELD_CLIENT, FIELD_ROLE];
+    let fields = [FIELD_RESOURCE, FIELD_USER, FIELD_CLIENT, FIELD_ROLE];
     assert_eq!(defaults(&f), fields.map(|k| (k, None)).to_vec());
     let grant = |resource: &str, role: &str| {
-        call(GRANT_SET, &kind, None, &[(FIELD_RESOURCE, resource), (FIELD_PLAYER, &handle(&p[0])), (FIELD_ROLE, role)], None)
+        call(GRANT_SET, &kind, None, &[(FIELD_RESOURCE, resource), (FIELD_USER, &handle(&p[0])), (FIELD_ROLE, role)], None)
     };
     assert_eq!(field_err(admin.invoke(grant("gone", "editor")).await.unwrap(), FIELD_RESOURCE), RESOURCE_DROPPED);
     assert!(field_err(admin.invoke(grant("", "editor")).await.unwrap(), FIELD_RESOURCE).starts_with("resource:"));
@@ -969,8 +969,8 @@ async fn a_deleted_unknown_or_unreachable_player_is_answered_on_the_set_forms() 
         .await
         .unwrap();
     let admin = AuthzAdmin::new(svc);
-    let set = |player: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_PLAYER, player), (FIELD_ROLE, CREATOR_ROLE)], None);
-    assert_eq!(field_err(admin.invoke(set(&p[0])).await.unwrap(), FIELD_PLAYER), USER_DELETED);
+    let set = |player: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_USER, player), (FIELD_ROLE, CREATOR_ROLE)], None);
+    assert_eq!(field_err(admin.invoke(set(&p[0])).await.unwrap(), FIELD_USER), USER_DELETED);
     let _ = sqlx::query("DELETE FROM authz.purged_players WHERE player_id = $1::uuid").bind(&p[0]).execute(&pool).await;
 
     let ctx = Context::with_db(pool.clone());
@@ -982,7 +982,7 @@ async fn a_deleted_unknown_or_unreachable_player_is_answered_on_the_set_forms() 
         .set(Arc::new(Failing(Status::Internal)) as Arc<dyn accountsapi::Directory>)
         .unwrap_or_else(|_| panic!("directory OnceLock set once"));
     let admin = AuthzAdmin::new(svc);
-    assert_eq!(field_err(admin.invoke(set(&p[1])).await.unwrap(), FIELD_PLAYER), UNKNOWN_USER);
+    assert_eq!(field_err(admin.invoke(set(&p[1])).await.unwrap(), FIELD_USER), UNKNOWN_USER);
     assert_eq!(admin.invoke(set("Some#0001")).await.unwrap_err().status, Status::Unavailable);
     cleanup(&pool, &kind).await;
 }
@@ -1070,11 +1070,11 @@ async fn a_set_form_names_exactly_one_of_player_and_client() {
     let h = handle(&p[0]);
     let admin = AuthzAdmin::new(svc.clone());
     let both_fields = BTreeMap::from([
-        (FIELD_PLAYER.to_string(), ONE_PRINCIPAL.to_string()),
+        (FIELD_USER.to_string(), ONE_PRINCIPAL.to_string()),
         (FIELD_CLIENT.to_string(), ONE_PRINCIPAL.to_string()),
     ]);
     let named: [&[(&str, &str)]; 3] =
-        [&[], &[(FIELD_PLAYER, ""), (FIELD_CLIENT, "")], &[(FIELD_PLAYER, h.as_str()), (FIELD_CLIENT, "c_both")]];
+        [&[], &[(FIELD_USER, ""), (FIELD_CLIENT, "")], &[(FIELD_USER, h.as_str()), (FIELD_CLIENT, "c_both")]];
     for (action, resource) in [(GLOBAL_SET, None), (GRANT_SET, Some("doc 1"))] {
         for who in named {
             let mut input = who.to_vec();

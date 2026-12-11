@@ -36,7 +36,7 @@ use crate::Service;
 
 const MODULE: &str = "wallet";
 /// The entity kind every contribution attaches to; accounts declares it.
-const KIND: &str = "player";
+const KIND: &str = "user";
 const TAB: &str = "wallet";
 
 const TRANSACTIONS: &str = "wallet";
@@ -861,7 +861,7 @@ fn action(id: &str, point: ActionPoint, label: &str, icon: &str, then: Then) -> 
         point,
         label: label.to_string(),
         icon: icon.to_string(),
-        order: order::player_row_action::WALLET,
+        order: order::user_row_action::WALLET,
         danger: false,
         multi: false,
         min_role: Role::Operator,
@@ -924,19 +924,19 @@ pub(crate) fn manifest(headline: &str) -> Manifest {
         }],
         entity_kinds: Vec::new(),
         contributions: vec![
-            contribution(TRANSACTIONS, tab, order::player_tab::WALLET, "Transactions", ""),
+            contribution(TRANSACTIONS, tab, order::user_tab::WALLET, "Transactions", ""),
             contribution(TILES, tiles, 0, "Wallet", ""),
             contribution(
                 FACT_BALANCE,
                 Point::EntitySummary(KIND.to_string()),
-                order::player_fact::WALLET,
+                order::user_fact::WALLET,
                 "Wallet",
                 "coins",
             ),
             contribution(CURRENCIES_PANEL, Point::Page(PAGE.to_string()), 10, "Currencies", ""),
             contribution(GRANT_PANEL, Point::Page(PAGE.to_string()), 20, "Grant or revoke", ""),
             contribution(LEDGER_PANEL, Point::Page(PAGE.to_string()), 30, "Ledger", ""),
-            contribution(COLUMN_BALANCE, list_column, order::player_column::WALLET, &headline_label(headline), ""),
+            contribution(COLUMN_BALANCE, list_column, order::user_column::WALLET, &headline_label(headline), ""),
             // A 24 h total tolerates a minute of staleness, as accounts' and mail's tiles.
             ContributionDecl {
                 cache_ttl_s: Some(60),

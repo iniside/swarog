@@ -455,7 +455,7 @@ fn revoke_refused(input: BTreeMap<String, String>, player: String, family: Strin
     let call = InvokeCall {
         module: "accounts".to_string(),
         action: REVOKE_SESSION.to_string(),
-        entity: Some(EntityRef { kind: "player".to_string(), id: player }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: player }),
         input,
         expected_revision: None,
         reason: None,

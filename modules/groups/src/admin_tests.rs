@@ -105,11 +105,11 @@ fn manifest_declares_the_group_kind_its_header_and_the_shared_orders() {
     assert_eq!(m.entity_kinds[0].kind, admin::GROUP_KIND);
     let find = |id: &str| m.contributions.iter().find(|c| c.id == id).expect(id);
     let tab = find(admin::GROUPS);
-    assert_eq!(tab.order, order::player_tab::GROUPS);
+    assert_eq!(tab.order, order::user_tab::GROUPS);
     assert!(matches!(&tab.point, Point::EntityTab { kind, tab, tab_label, .. }
-        if kind == "player" && tab == "groups" && tab_label == "Groups"));
+        if kind == "user" && tab == "groups" && tab_label == "Groups"));
     assert!(matches!(&find(admin::TAB_COUNT).point, Point::EntityTabCount { kind, tab }
-        if kind == "player" && tab == "groups"));
+        if kind == "user" && tab == "groups"));
     let purges = find(admin::ATTENTION_PURGES);
     assert_eq!((purges.order, &purges.point), (order::dashboard_attention::GROUPS_PURGES, &Point::DashboardAttention));
     assert_eq!(find(admin::GROUP_HEADER).point, Point::EntityHeader(admin::GROUP_KIND.to_string()));
@@ -212,7 +212,7 @@ async fn groups_tab_lists_every_state_with_member_counts_and_joined_day() {
         insert_row(&p, &requested, &me, STATE_REQUESTED, "", "2026-03-01T00:00:00Z").await;
 
         let admin = admin::GroupsAdmin::new(svc.clone());
-        let body = admin.panel(query(admin::GROUPS, "player", &me, None)).await.unwrap();
+        let body = admin.panel(query(admin::GROUPS, "user", &me, None)).await.unwrap();
         assert_eq!(body.meta.as_deref(), Some("4"));
         let t = table(&body);
         assert_eq!(item_ids(t), vec![big.clone(), small.clone(), invited.clone(), requested.clone()]);
@@ -226,7 +226,7 @@ async fn groups_tab_lists_every_state_with_member_counts_and_joined_day() {
         ]);
         assert_eq!((t.page.total, t.page.next_cursor.as_deref()), (None, None));
 
-        let count = admin.panel(query(admin::TAB_COUNT, "player", &me, None)).await.unwrap();
+        let count = admin.panel(query(admin::TAB_COUNT, "user", &me, None)).await.unwrap();
         assert!(matches!(&count.primitive, Primitive::Cell(c) if c.value == "4"));
 
         let opts = (*p.connect_options()).clone();
@@ -284,14 +284,14 @@ async fn groups_tab_keyset_pages_every_row_once_in_order() {
         let want: Vec<String> = want.into_iter().map(|(_, g)| g).collect();
 
         let admin = admin::GroupsAdmin::new(svc.clone());
-        let first = admin.panel(query(admin::GROUPS, "player", &me, None)).await.unwrap();
+        let first = admin.panel(query(admin::GROUPS, "user", &me, None)).await.unwrap();
         let t = table(&first);
         let page1 = item_ids(t);
         assert_eq!(page1.len(), ADMIN_PAGE_SIZE);
         assert_eq!(first.meta.as_deref(), Some("28"));
         let cursor = t.page.next_cursor.clone().expect("a full page has a cursor");
 
-        let second = admin.panel(query(admin::GROUPS, "player", &me, Some(&cursor))).await.unwrap();
+        let second = admin.panel(query(admin::GROUPS, "user", &me, Some(&cursor))).await.unwrap();
         let t = table(&second);
         let page2 = item_ids(t);
         assert_eq!(page2.len(), 3);
@@ -325,7 +325,7 @@ async fn groups_tab_exactly_one_full_page_has_no_cursor() {
             insert_row(&p, g, &me, STATE_MEMBER, ROLE_MEMBER, created).await;
         }
         let admin = admin::GroupsAdmin::new(svc.clone());
-        let body = admin.panel(query(admin::GROUPS, "player", &me, None)).await.unwrap();
+        let body = admin.panel(query(admin::GROUPS, "user", &me, None)).await.unwrap();
         let t = table(&body);
         assert_eq!(item_ids(t).len(), ADMIN_PAGE_SIZE);
         assert_eq!(body.meta.as_deref(), Some(ADMIN_PAGE_SIZE.to_string().as_str()));
@@ -380,7 +380,7 @@ async fn purges_item_shows_a_live_unswept_tombstone() {
         .await
         .unwrap();
     let admin = admin::GroupsAdmin::new(svc.clone());
-    let body = admin.panel(query(admin::ATTENTION_PURGES, "player", &pid, None)).await;
+    let body = admin.panel(query(admin::ATTENTION_PURGES, "user", &pid, None)).await;
     let _ = sqlx::query("DELETE FROM groups.purged_players WHERE player_id = $1::uuid")
         .bind(&pid)
         .execute(&pool)
@@ -393,7 +393,7 @@ fn promote_call(player: &str, group: &str, input: BTreeMap<String, String>) -> I
     InvokeCall {
         module: "groups".into(),
         action: admin::PROMOTE.into(),
-        entity: Some(EntityRef { kind: "player".into(), id: player.into() }),
+        entity: Some(EntityRef { kind: "user".into(), id: player.into() }),
         input,
         expected_revision: None,
         reason: None,
@@ -408,7 +408,7 @@ fn prepare_call(player: &str, group: &str) -> PrepareCall {
     PrepareCall {
         module: "groups".into(),
         action: admin::PROMOTE.into(),
-        entity: Some(EntityRef { kind: "player".into(), id: player.into() }),
+        entity: Some(EntityRef { kind: "user".into(), id: player.into() }),
         item: Some(group.into()),
         items: Vec::new(),
         operator: "op".into(),

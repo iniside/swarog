@@ -21,7 +21,7 @@ use crate::store::{AdminCursor, AdminEdge, ADMIN_PAGE_SIZE};
 
 const MODULE: &str = "friends";
 /// The entity kind the tab and its count attach to, and a user cell links; accounts declares it.
-const KIND: &str = "player";
+const KIND: &str = "user";
 /// The row kind of the tab's table, declared here; an accepted row carries it and so its row
 /// menu, a pending row does not. It has no entity page.
 pub(crate) const FRIENDSHIP_KIND: &str = "friendship";
@@ -320,7 +320,7 @@ pub(crate) fn manifest() -> Manifest {
             icon: "users".to_string(),
         }],
         contributions: vec![
-            contribution(FRIENDS, tab, order::player_tab::FRIENDS, "Friends"),
+            contribution(FRIENDS, tab, order::user_tab::FRIENDS, "Friends"),
             contribution(TAB_COUNT, tab_count, 0, "Friends"),
             contribution(
                 ATTENTION_PURGES,

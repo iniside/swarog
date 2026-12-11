@@ -27,7 +27,7 @@ use crate::admin::{
 use crate::admin::{
     access_body, access_cursor_of, access_item, chosen_role, offered, parse_access_cursor, parse_access_item,
     role_label, AccessDeps, AccessRow, ACCESS_ADD, ACCESS_CHANGE, ACCESS_DEADLINE_MS, ACCESS_REMOVE, CLIENT_KIND,
-    FIELD_PLAYER, FIELD_ROLE, NOT_A_ROLE, NO_ACCESS, PLAYER_KIND, REPO_ACCESS, TAB_ACCESS, UNKNOWN_PLAYER_NAME,
+    FIELD_ROLE, FIELD_USER, NOT_A_ROLE, NO_ACCESS, REPO_ACCESS, TAB_ACCESS, UNKNOWN_PLAYER_NAME, USER_KIND,
     ACCESS_CHANGED, ALREADY_HAS_ACCESS,
 };
 use crate::admin::{
@@ -390,7 +390,7 @@ fn the_table_sorts_by_last_push_and_draws_pusher_stale_locks_and_dashes() {
     assert_eq!((row[3].kind, row[3].value.as_str(), row[3].row), (CellKind::Dim, "2 h ago", true));
     assert_eq!(row[3].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::User, "player-1")]);
     let pusher = row[3].more[0].label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()));
-    assert_eq!(pusher, Some(("player", "player-1")), "the pusher is labelled as a player");
+    assert_eq!(pusher, Some(("user", "player-1")), "the pusher is labelled as a player");
     assert_eq!(row[4].value, "2");
     assert_eq!(row[5].value, "—", "protection is not readable");
     assert_eq!((row[6].kind, row[6].value.as_str(), row[6].tone, row[6].row), (CellKind::Badge, "1 stale", Some(Tone::Warn), true));
@@ -701,7 +701,7 @@ fn the_branches_table_links_each_row_to_its_tab_highlights_the_selected_and_draw
     assert_eq!((dev[2].kind, dev[2].value.as_str(), dev[2].row), (CellKind::Dim, "2 h ago", true));
     assert_eq!(dev[2].more.iter().map(|c| (c.kind, c.value.as_str())).collect::<Vec<_>>(), [(CellKind::User, "player-1")]);
     let pusher = dev[2].more[0].label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()));
-    assert_eq!(pusher, Some(("player", "player-1")), "the pusher is labelled as a player");
+    assert_eq!(pusher, Some(("user", "player-1")), "the pusher is labelled as a player");
     assert_eq!((dev[3].value.as_str(), dev[4].value.as_str()), ("—", "—"), "neither is readable");
     assert_eq!((dev[5].kind, dev[5].value.as_str()), (CellKind::Number, "2"));
     let main = &t.rows[1].cells;
@@ -884,7 +884,7 @@ async fn the_last_push_and_registered_facts_read_the_rows_last_push_and_the_regi
         .iter()
         .map(|c| (c.value.as_str(), c.label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()))))
         .collect();
-    assert_eq!(more, [("by", None), ("player-2", Some(("player", "player-2")))], "the row's pusher, as a player, never an event's");
+    assert_eq!(more, [("by", None), ("player-2", Some(("user", "player-2")))], "the row's pusher, as a player, never an event's");
 
     set_last_push(&mut conn, &id, "1 minute", None).await;
     let anonymous = the_cell(&fact(REPO_FACT_LAST_PUSH).await.unwrap()).clone();
@@ -977,7 +977,7 @@ async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
     let by = the_cell(&hosted.panel(on(&g, REPO_FACT_REGISTERED_BY)).await.unwrap()).clone();
     assert_eq!((by.row, by.value.as_str(), by.more.len()), (true, "registered by", 1));
     let label = by.more[0].label.as_ref().map(|l| (l.kind.as_str(), l.id.as_str()));
-    assert_eq!((by.more[0].value.as_str(), label), ("p0", Some(("player", "p0"))), "the registrar is labelled as a player");
+    assert_eq!((by.more[0].value.as_str(), label), ("p0", Some(("user", "p0"))), "the registrar is labelled as a player");
     let quiet = the_cell(&hosted.panel(on(&g, REPO_FACT_LAST_PUSH)).await.unwrap()).clone();
     assert_eq!((quiet.kind, quiet.value.as_str(), quiet.more.len()), (CellKind::Muted, "—", 0), "no push");
 
@@ -1122,7 +1122,7 @@ fn the_locks_table_draws_file_owner_branch_held_and_binds_each_row_to_its_lock()
     assert_eq!(big.cells[1].link, Some(Link::Entity(repo_ref(&[7; 16]))));
     let owner = &big.cells[2];
     assert_eq!((owner.kind, owner.value.as_str()), (CellKind::User, "player-1"));
-    assert_eq!(owner.label, Some(EntityRef { kind: "player".into(), id: "player-1".into() }), "the owner's handle");
+    assert_eq!(owner.label, Some(EntityRef { kind: "user".into(), id: "player-1".into() }), "the owner's handle");
     assert_eq!((big.cells[3].kind, big.cells[3].value.as_str()), (CellKind::Label, "main"));
     assert_eq!((big.cells[4].kind, big.cells[4].tone), (CellKind::Badge, Some(Tone::Warn)), "stale");
     assert_eq!((big.entity.as_ref(), big.item.clone()), (None, Some(lock_item(&rows[0]))), "no row link; bound to the lock");
@@ -1278,7 +1278,7 @@ async fn force_unlock_prepares_from_the_row_and_sends_it_as_lore_locks_holds_it(
     assert_eq!((spec.tone, spec.reason, spec.confirm_label.as_str()), (ConfirmTone::Danger, ReasonReq::Optional, "Force unlock"));
     let impact: Vec<_> = spec.impact.iter().map(|(k, c)| (k.as_str(), c.value.as_str())).collect();
     assert_eq!(impact, [("Owner", "p1"), ("Branch", "main"), ("Held for", "20 d ago")]);
-    assert_eq!(spec.impact[0].1.label, Some(EntityRef { kind: "player".into(), id: "p1".into() }));
+    assert_eq!(spec.impact[0].1.label, Some(EntityRef { kind: "user".into(), id: "p1".into() }));
     assert_eq!((spec.impact[2].1.more[0].value.as_str(), spec.impact[2].1.more[0].tone), ("stale", Some(Tone::Warn)));
     let e = admin.prepare(prep(FORCE_UNLOCK, None, Some(&gone))).await.expect_err("released");
     assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, ALREADY_RELEASED));
@@ -1559,7 +1559,7 @@ fn the_access_table_draws_holder_role_and_actions_and_binds_each_row_to_its_hold
 
     let p1 = &t.rows[1].cells;
     assert_eq!((p1[0].kind, p1[0].value.as_str()), (CellKind::User, "p1"));
-    assert_eq!(p1[0].label, Some(EntityRef { kind: PLAYER_KIND.into(), id: "p1".into() }), "a player by name");
+    assert_eq!(p1[0].label, Some(EntityRef { kind: USER_KIND.into(), id: "p1".into() }), "a player by name");
     assert_eq!(p1[1].value, "Admin (creator)");
     assert_eq!(t.rows[1].item.as_deref(), Some("creator user:p1"));
     let p2 = &t.rows[2].cells;
@@ -2027,20 +2027,20 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
     assert_eq!(
         fields,
         [
-            (FIELD_PLAYER, FieldKind::Ref(PLAYER_KIND.into()), true),
+            (FIELD_USER, FieldKind::Ref(USER_KIND.into()), true),
             (FIELD_ROLE, FieldKind::Enum(options.clone()), true),
         ],
         "a player picked by name and the offered roles, no repo-creator"
     );
-    let added = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p9"), (FIELD_ROLE, "Developer")])).await.unwrap();
+    let added = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_USER, "p9"), (FIELD_ROLE, "Developer")])).await.unwrap();
     assert!(matches!(added, InvokeOutcome::Ok { .. }), "{added:?}");
     assert_eq!(authz.writes(), [format!("grant {r} user:p9 developer")]);
     for role in ["Owner", "Repo-creator", "Public-viewer", "developer", ""] {
-        let refused = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p9"), (FIELD_ROLE, role)])).await.unwrap();
+        let refused = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_USER, "p9"), (FIELD_ROLE, role)])).await.unwrap();
         assert_eq!(refused, errors(&[(FIELD_ROLE, NOT_A_ROLE)]), "{role:?}");
     }
     let nobody = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_ROLE, "Viewer")])).await.unwrap();
-    assert_eq!(nobody, errors(&[(FIELD_PLAYER, REQUIRED)]));
+    assert_eq!(nobody, errors(&[(FIELD_USER, REQUIRED)]));
     assert_eq!(authz.writes().len(), 1, "a refused form writes nothing");
 
     let p1 = access_item("viewer", &player("p1"));
@@ -2107,7 +2107,7 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
         ..RoleAuthz::default()
     });
     let admin = LoreAdmin::new(pool.clone(), access_over(refusing), None, None, None);
-    let e = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p9"), (FIELD_ROLE, "Lead")])).await.unwrap_err();
+    let e = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_USER, "p9"), (FIELD_ROLE, "Lead")])).await.unwrap_err();
     assert_eq!(
         (e.status, e.msg.as_str()),
         (Status::NotFound, "authz: unknown player p9"),
@@ -2135,10 +2135,10 @@ async fn add_change_and_remove_refuse_a_holder_whose_role_is_not_the_one_shown_a
     };
     let changed = |e: Error| assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ACCESS_CHANGED), "asks to reload");
 
-    let again = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p1"), (FIELD_ROLE, "Lead")])).await.unwrap();
-    assert_eq!(again, errors(&[(FIELD_PLAYER, ALREADY_HAS_ACCESS)]), "Add on a holder points to Change role");
-    let same = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_PLAYER, "p1"), (FIELD_ROLE, "Viewer")])).await.unwrap();
-    assert_eq!(same, errors(&[(FIELD_PLAYER, ALREADY_HAS_ACCESS)]), "Add with the role p1 holds is refused too");
+    let again = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_USER, "p1"), (FIELD_ROLE, "Lead")])).await.unwrap();
+    assert_eq!(again, errors(&[(FIELD_USER, ALREADY_HAS_ACCESS)]), "Add on a holder points to Change role");
+    let same = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_USER, "p1"), (FIELD_ROLE, "Viewer")])).await.unwrap();
+    assert_eq!(same, errors(&[(FIELD_USER, ALREADY_HAS_ACCESS)]), "Add with the role p1 holds is refused too");
     let (as_lead, nobody) = (access_item("lead", &player("p1")), access_item("viewer", &player("p7")));
     for item in [&as_lead, &nobody] {
         changed(admin.invoke(act(ACCESS_CHANGE, Some(item), &[(FIELD_ROLE, "Admin")])).await.unwrap_err());
@@ -2419,13 +2419,13 @@ fn the_player_repositories_tab_declares_its_table_count_add_repository_and_the_r
     let m = manifest();
     let tab = m.contributions.iter().find(|c| c.id == PLAYER_REPOS).expect("the tab");
     assert!(
-        matches!(&tab.point, Point::EntityTab { kind, tab, .. } if kind == PLAYER_KIND && tab == TAB_REPOSITORIES),
+        matches!(&tab.point, Point::EntityTab { kind, tab, .. } if kind == USER_KIND && tab == TAB_REPOSITORIES),
         "{:?}",
         tab.point
     );
     assert_eq!(tab.deadline_ms, ACCESS_DEADLINE_MS);
     let count = m.contributions.iter().find(|c| c.id == PLAYER_REPOS_COUNT).expect("the count");
-    assert_eq!(count.point, Point::EntityTabCount { kind: PLAYER_KIND.into(), tab: TAB_REPOSITORIES.into() });
+    assert_eq!(count.point, Point::EntityTabCount { kind: USER_KIND.into(), tab: TAB_REPOSITORIES.into() });
     let actions: Vec<_> = m
         .actions
         .iter()
@@ -2444,7 +2444,7 @@ fn the_player_repositories_tab_declares_its_table_count_add_repository_and_the_r
 }
 
 fn player_ref(id: &str) -> EntityRef {
-    EntityRef { kind: PLAYER_KIND.into(), id: id.into() }
+    EntityRef { kind: USER_KIND.into(), id: id.into() }
 }
 
 /// One row of a player's Repositories table: the repository cell's value and its trailing cells,
@@ -2960,7 +2960,7 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
     assert_eq!((released.summary.as_str(), released.icon.as_str()), ("Maps/b.umap held by", "unlock"));
     let badges: Vec<(CellKind, &str)> = released.badges.iter().map(|c| (c.kind, c.value.as_str())).collect();
     assert_eq!(badges, [(CellKind::User, "p3"), (CellKind::Mono, "0909090")], "a gone branch is its short id");
-    assert_eq!(released.badges[0].label.as_ref().map(|l| l.kind.as_str()), Some("player"));
+    assert_eq!(released.badges[0].label.as_ref().map(|l| l.kind.as_str()), Some("user"));
     assert_eq!(locked.actor.as_ref().map(|a| a.value.as_str()), Some("p2"));
     assert_eq!((locked.summary.as_str(), locked.tone), ("Maps/a.umap", Some(Tone::Warn)));
     assert_eq!(locked.badges[0].value, "main", "a lock's branch is named from lore.branch_heads");

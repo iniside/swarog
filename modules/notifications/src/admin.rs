@@ -31,7 +31,7 @@ use crate::service::{
 
 const MODULE: &str = "notifications";
 /// The entity kind the tab attaches to; accounts declares it.
-const KIND: &str = "player";
+const KIND: &str = "user";
 const TAB: &str = "inbox";
 /// Entries per page of the Inbox tab.
 pub(crate) const PAGE_SIZE: usize = 25;
@@ -348,7 +348,7 @@ pub(crate) fn manifest() -> Manifest {
         pages: Vec::new(),
         entity_kinds: Vec::new(),
         contributions: vec![
-            contribution(INBOX, tab, order::player_tab::NOTIFICATIONS, "Inbox"),
+            contribution(INBOX, tab, order::user_tab::NOTIFICATIONS, "Inbox"),
             contribution(TAB_COUNT, tab_count, 0, "Inbox"),
             contribution(
                 ATTENTION_PURGES,
@@ -362,13 +362,13 @@ pub(crate) fn manifest() -> Manifest {
                 NOTIFY,
                 ActionPoint::HeaderAction(KIND.to_string()),
                 "Notify",
-                order::player_header_action::NOTIFICATIONS_NOTIFY,
+                order::user_header_action::NOTIFICATIONS_NOTIFY,
             ),
             send_action(
                 SEND,
                 ActionPoint::RowAction(KIND.to_string()),
                 "Send notification…",
-                order::player_row_action::NOTIFICATIONS,
+                order::user_row_action::NOTIFICATIONS,
             ),
             ActionDecl {
                 when_empty: true,

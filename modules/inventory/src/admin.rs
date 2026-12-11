@@ -27,7 +27,7 @@ use crate::{Inner, Owner};
 
 const MODULE: &str = "inventory";
 /// The entity kind the tab, its count and the grant item attach to; accounts declares it.
-const KIND: &str = "player";
+const KIND: &str = "user";
 /// The row kind of the tab's table, declared here; it has a row menu and no entity page.
 pub(crate) const HOLDING_KIND: &str = "holding";
 /// The entity kind a character owner's cell is labelled by; characters declares it.
@@ -575,7 +575,7 @@ pub(crate) fn manifest() -> Manifest {
             icon: "box".to_string(),
         }],
         contributions: vec![
-            contribution(INVENTORY, tab, order::player_tab::INVENTORY, "Inventory"),
+            contribution(INVENTORY, tab, order::user_tab::INVENTORY, "Inventory"),
             contribution(TAB_COUNT, tab_count, 0, "Inventory"),
             contribution(
                 ATTENTION_PURGES,
@@ -590,7 +590,7 @@ pub(crate) fn manifest() -> Manifest {
                 ActionPoint::RowAction(KIND.to_string()),
                 "Grant item…",
                 "box",
-                order::player_row_action::INVENTORY,
+                order::user_row_action::INVENTORY,
                 false,
                 grant(),
             ),

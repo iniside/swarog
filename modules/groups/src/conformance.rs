@@ -214,7 +214,7 @@ fn promote_refused(input: BTreeMap<String, String>, player: String, group: Strin
     let call = InvokeCall {
         module: "groups".to_string(),
         action: PROMOTE.to_string(),
-        entity: Some(EntityRef { kind: "player".to_string(), id: player }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: player }),
         input,
         expected_revision: None,
         reason: None,

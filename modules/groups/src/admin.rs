@@ -22,7 +22,7 @@ use crate::store::{AdminGroupRow, AdminMembershipRow, ADMIN_PAGE_SIZE};
 
 const MODULE: &str = "groups";
 /// The entity kind the tab and its count attach to; accounts declares it.
-const KIND: &str = "player";
+const KIND: &str = "user";
 /// The group entity kind, declared here: the Group cell links its page, whose header this
 /// provider draws.
 pub(crate) const GROUP_KIND: &str = "group";
@@ -385,7 +385,7 @@ pub(crate) fn manifest() -> Manifest {
             icon: "users".to_string(),
         }],
         contributions: vec![
-            contribution(GROUPS, tab, order::player_tab::GROUPS, "Groups"),
+            contribution(GROUPS, tab, order::user_tab::GROUPS, "Groups"),
             contribution(TAB_COUNT, tab_count, 0, "Groups"),
             contribution(
                 ATTENTION_PURGES,

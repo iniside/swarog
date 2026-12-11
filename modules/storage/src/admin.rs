@@ -20,7 +20,7 @@ use crate::store::AdminObjectRow;
 
 const MODULE: &str = "storage";
 /// The entity kind the tab and the row menu attach to; accounts declares it.
-const KIND: &str = "player";
+const KIND: &str = "user";
 const TAB: &str = "saves";
 /// Rows per page of the Cloud saves tab.
 pub(crate) const PAGE_SIZE: usize = 25;
@@ -262,7 +262,7 @@ pub(crate) fn manifest() -> Manifest {
         contributions: vec![
             ContributionDecl {
                 readonly: Some(READONLY_TEXT.to_string()),
-                ..contribution(SAVES, tab, order::player_tab::STORAGE, "Cloud saves")
+                ..contribution(SAVES, tab, order::user_tab::STORAGE, "Cloud saves")
             },
             ContributionDecl {
                 cache_ttl_s: Some(TILE_CACHE_TTL_S),

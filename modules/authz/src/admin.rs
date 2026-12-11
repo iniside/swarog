@@ -41,7 +41,7 @@ pub(crate) const EFFECTIVE: &str = "authzkind.effective";
 
 /// The Grants and Effective tabs' filters: an exact resource, and a player's handle or id.
 pub(crate) const PARAM_RESOURCE: &str = "resource";
-pub(crate) const PARAM_PLAYER: &str = "player";
+pub(crate) const PARAM_USER: &str = "user";
 
 pub(crate) const ROLE_CREATE: &str = "role.create";
 pub(crate) const ROLE_EDIT: &str = "role.edit";
@@ -56,7 +56,7 @@ pub(crate) const GRANT_REVOKE: &str = "grant.revoke";
 pub(crate) const FIELD_NAME: &str = "name";
 pub(crate) const FIELD_ACTIONS: &str = "actions";
 pub(crate) const FIELD_ROLE: &str = "role";
-pub(crate) const FIELD_PLAYER: &str = "player";
+pub(crate) const FIELD_USER: &str = "user";
 pub(crate) const FIELD_CLIENT: &str = "client";
 pub(crate) const FIELD_RESOURCE: &str = "resource";
 
@@ -78,9 +78,9 @@ const FIELD_MESSAGES: [(&str, &str); 14] = [
     ("action:", FIELD_ACTIONS),
     (UNKNOWN_ROLE, FIELD_ROLE),
     ("role:", FIELD_ROLE),
-    (UNKNOWN_USER, FIELD_PLAYER),
-    (USER_DELETED, FIELD_PLAYER),
-    (MALFORMED_USER_ID, FIELD_PLAYER),
+    (UNKNOWN_USER, FIELD_USER),
+    (USER_DELETED, FIELD_USER),
+    (MALFORMED_USER_ID, FIELD_USER),
     (UNKNOWN_CLIENT, FIELD_CLIENT),
     (CLIENT_DELETED, FIELD_CLIENT),
     (RESOURCE_DROPPED, FIELD_RESOURCE),
@@ -91,7 +91,7 @@ const FIELD_MESSAGES: [(&str, &str); 14] = [
 pub(crate) const PAGE_SIZE: u32 = 25;
 
 /// The entity kind a user principal links to.
-const PLAYER_KIND: &str = "player";
+const USER_KIND: &str = "user";
 
 pub(crate) const NO_KINDS: &str = "No resource kinds";
 pub(crate) const NO_KINDS_DETAIL: &str = "A module declares its kinds and their actions when it starts.";
@@ -156,7 +156,7 @@ impl AuthzAdmin {
     async fn grants(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
         let resource = param(req, PARAM_RESOURCE);
-        let principal = match param(req, PARAM_PLAYER) {
+        let principal = match param(req, PARAM_USER) {
             None => None,
             Some(value) => match self.player(value).await? {
                 Some(p) => Some(p),
@@ -170,7 +170,7 @@ impl AuthzAdmin {
 
     async fn effective(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let (kind, row) = self.kind_row(req.entity.as_ref()).await?;
-        let Some(value) = param(req, PARAM_PLAYER) else {
+        let Some(value) = param(req, PARAM_USER) else {
             return Ok(narrowed(effective_table(Vec::new()), NO_PLAYER.to_string()));
         };
         let Some(principal) = self.player(value).await? else {
@@ -200,15 +200,15 @@ impl AuthzAdmin {
     /// Whom a set form names: its player or its client, exactly one of the two, or the form's
     /// error.
     async fn form_principal(&self, req: &InvokeCall) -> Result<Result<Chosen, InvokeOutcome>, Error> {
-        match (input(req, FIELD_PLAYER), input(req, FIELD_CLIENT)) {
+        match (input(req, FIELD_USER), input(req, FIELD_CLIENT)) {
             (player, "") if !player.is_empty() => Ok(self.form_player(player).await?.map(|principal| Chosen {
                 principal,
-                field: FIELD_PLAYER,
+                field: FIELD_USER,
                 name: None,
             })),
             ("", client) if !client.is_empty() => self.form_client(client).await,
             _ => Ok(Err(InvokeOutcome::FieldErrors(BTreeMap::from([
-                (FIELD_PLAYER.to_string(), ONE_PRINCIPAL.to_string()),
+                (FIELD_USER.to_string(), ONE_PRINCIPAL.to_string()),
                 (FIELD_CLIENT.to_string(), ONE_PRINCIPAL.to_string()),
             ])))),
         }
@@ -236,8 +236,8 @@ impl AuthzAdmin {
     async fn form_player(&self, value: &str) -> Result<Result<Principal, InvokeOutcome>, Error> {
         match self.player(value).await {
             Ok(Some(p)) => Ok(Ok(p)),
-            Ok(None) => Ok(Err(field_error(FIELD_PLAYER, unknown_player(value)))),
-            Err(e) if e.status == Status::Invalid => Ok(Err(field_error(FIELD_PLAYER, e.msg))),
+            Ok(None) => Ok(Err(field_error(FIELD_USER, unknown_player(value)))),
+            Err(e) if e.status == Status::Invalid => Ok(Err(field_error(FIELD_USER, e.msg))),
             Err(e) => Err(e),
         }
     }
@@ -305,7 +305,7 @@ impl AuthzAdmin {
         let role = input(req, FIELD_ROLE);
         if role == shown.role {
             let who = match shown.principal.kind {
-                PrincipalKind::User => "player",
+                PrincipalKind::User => "user",
                 PrincipalKind::Client => "client",
             };
             return Ok(InvokeOutcome::NoOp { message: format!("The {who} already holds {role}") });
@@ -643,7 +643,7 @@ pub(crate) fn principal_cell(p: &Principal) -> Cell {
     match p.kind {
         PrincipalKind::User => Cell {
             link: Some(Link::Entity(EntityRef {
-                kind: PLAYER_KIND.to_string(),
+                kind: USER_KIND.to_string(),
                 id: p.id.clone(),
             })),
             ..cell(CellKind::User, p.id.clone())
@@ -747,7 +747,7 @@ fn grants_table(rows: Vec<Row>, next_cursor: Option<String>) -> DataTable {
         column("role", "Role", CellKind::Mono, Align::Left),
     ];
     DataTable {
-        filters: vec![text_filter(PARAM_RESOURCE, "Resource"), text_filter(PARAM_PLAYER, "Player")],
+        filters: vec![text_filter(PARAM_RESOURCE, "Resource"), text_filter(PARAM_USER, "Player")],
         ..table(columns, rows, next_cursor, Noun::new("grant", "grants"))
     }
 }
@@ -765,7 +765,7 @@ fn effective_table(rows: Vec<Row>) -> DataTable {
             size: 0,
             total: None,
         },
-        filters: vec![text_filter(PARAM_PLAYER, "Player"), text_filter(PARAM_RESOURCE, "Resource")],
+        filters: vec![text_filter(PARAM_USER, "Player"), text_filter(PARAM_RESOURCE, "Resource")],
         ..table(columns, rows, None, Noun::new("action", "actions"))
     }
 }
@@ -853,7 +853,7 @@ fn principal_fields() -> [Field; 2] {
     let player = Field {
         required: false,
         help: Some(PLAYER_HELP.to_string()),
-        ..field(FIELD_PLAYER, "Player", FieldKind::String)
+        ..field(FIELD_USER, "Player", FieldKind::String)
     };
     let client = Field {
         required: false,
@@ -1102,10 +1102,10 @@ pub(crate) fn manifest() -> Manifest {
             contribution(HEADER, Point::EntityHeader(KIND.to_string()), 0, "Resource kind"),
             contribution(ROLES, tab("roles", "Roles", &[]), 10, "Roles"),
             contribution(GLOBAL, tab("global", "Global", &[]), 20, "Global roles"),
-            contribution(GRANTS, tab("grants", "Grants", &[PARAM_RESOURCE, PARAM_PLAYER]), 30, "Grants"),
+            contribution(GRANTS, tab("grants", "Grants", &[PARAM_RESOURCE, PARAM_USER]), 30, "Grants"),
             contribution(
                 EFFECTIVE,
-                tab("effective", "Effective", &[PARAM_PLAYER, PARAM_RESOURCE]),
+                tab("effective", "Effective", &[PARAM_USER, PARAM_RESOURCE]),
                 40,
                 "Effective access",
             ),

@@ -37,13 +37,13 @@ use crate::{
 };
 
 const MODULE: &str = "accounts";
-const PAGE: &str = "players";
-const KIND: &str = "player";
+const PAGE: &str = "users";
+const KIND: &str = "user";
 const TAB: &str = "profile";
 
-const NAV_PLAYERS: &str = "nav.players";
+const NAV_USERS: &str = "nav.users";
 const TILE_ACTIVE: &str = "tile.active";
-const PLAYERS: &str = "players";
+const USERS: &str = "users";
 const HEADER: &str = "header";
 const FACT_ID: &str = "fact.id";
 const FACT_JOINED: &str = "fact.joined";
@@ -95,7 +95,7 @@ const FILTER_STATUS: &str = "status";
 const FILTER_PROVIDER: &str = "provider";
 
 /// Every account is this kind: operators live in `admin.users`, not here.
-const ACCOUNT_KIND: &str = "player";
+const ACCOUNT_KIND: &str = "user";
 /// Every account has this status: no suspension or ban exists.
 const ACCOUNT_STATUS: &str = "active";
 
@@ -787,13 +787,13 @@ fn manifest() -> Manifest {
         sections: Vec::new(),
         entries: vec![
             NavEntry {
-                section: "players".to_string(),
+                section: "users".to_string(),
                 id: PAGE.to_string(),
-                label: "Users & players".to_string(),
+                label: "Users".to_string(),
                 icon: "users".to_string(),
                 order: 10,
                 page: PAGE.to_string(),
-                counter: Some(NAV_PLAYERS.to_string()),
+                counter: Some(NAV_USERS.to_string()),
             },
             NavEntry {
                 section: "platform".to_string(),
@@ -808,13 +808,13 @@ fn manifest() -> Manifest {
         pages: vec![
             PageDecl {
                 id: PAGE.to_string(),
-                title: "Users & players".to_string(),
+                title: "Users".to_string(),
                 subtitle: "Staff and players share one account space; Lore access is a role on the \
                            account."
                     .to_string(),
                 head_actions: vec![CREATE_ACCOUNT.to_string()],
                 tiles: Vec::new(),
-                layout: Layout::Stack(vec![PLAYERS.to_string()]),
+                layout: Layout::Stack(vec![USERS.to_string()]),
                 params: [FILTER_KIND, FILTER_STATUS, FILTER_PROVIDER].map(str::to_string).to_vec(),
             },
             PageDecl {
@@ -841,7 +841,7 @@ fn manifest() -> Manifest {
             },
         ],
         contributions: vec![
-            contribution(NAV_PLAYERS, Point::NavCounter, 0, "Users & players", "users", Some(60)),
+            contribution(NAV_USERS, Point::NavCounter, 0, "Users", "users", Some(60)),
             contribution(
                 TILE_ACTIVE,
                 Point::DashboardTile,
@@ -851,12 +851,12 @@ fn manifest() -> Manifest {
                 Some(60),
             ),
             // Untitled: the mockup's players table has no panel head.
-            contribution(PLAYERS, Point::Page(PAGE.to_string()), 10, "", "", None),
+            contribution(USERS, Point::Page(PAGE.to_string()), 10, "", "", None),
             contribution(HEADER, Point::EntityHeader(KIND.to_string()), 0, "Player", "user", None),
             contribution(
                 FACT_ID,
                 Point::EntitySummary(KIND.to_string()),
-                order::player_fact::ACCOUNTS_ID,
+                order::user_fact::ACCOUNTS_ID,
                 "User id",
                 "hash",
                 None,
@@ -864,14 +864,14 @@ fn manifest() -> Manifest {
             contribution(
                 FACT_JOINED,
                 Point::EntitySummary(KIND.to_string()),
-                order::player_fact::ACCOUNTS_JOINED,
+                order::user_fact::ACCOUNTS_JOINED,
                 "Joined",
                 "clock",
                 None,
             ),
-            tab(PROFILE, order::player_tab::ACCOUNTS_PROFILE, "Profile"),
-            tab(IDENTITIES, order::player_tab::ACCOUNTS_IDENTITIES, "Linked identities"),
-            tab(SESSIONS, order::player_tab::ACCOUNTS_SESSIONS, "Active sessions"),
+            tab(PROFILE, order::user_tab::ACCOUNTS_PROFILE, "Profile"),
+            tab(IDENTITIES, order::user_tab::ACCOUNTS_IDENTITIES, "Linked identities"),
+            tab(SESSIONS, order::user_tab::ACCOUNTS_SESSIONS, "Active sessions"),
             contribution(LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Player", "", None),
             contribution(LABEL_CLIENT, Point::EntityLabel { kind: CLIENT_KIND.to_string() }, 0, "OIDC client", "", None),
             contribution(CLIENTS, Point::Page(CLIENTS_PAGE.to_string()), 10, "Clients", "", None),
@@ -892,7 +892,7 @@ fn manifest() -> Manifest {
             },
             ActionDecl {
                 icon: "key".to_string(),
-                order: order::player_row_action::ACCOUNTS_RESET_PASSWORD,
+                order: order::user_row_action::ACCOUNTS_RESET_PASSWORD,
                 ..implemented(
                     RESET_PASSWORD,
                     row(),
@@ -908,7 +908,7 @@ fn manifest() -> Manifest {
                 row(),
                 "Suspend account…",
                 "ban",
-                order::player_row_action::ACCOUNTS_SUSPEND,
+                order::user_row_action::ACCOUNTS_SUSPEND,
                 false,
                 plain,
             ),
@@ -918,7 +918,7 @@ fn manifest() -> Manifest {
                 row(),
                 "Delete account…",
                 "trash",
-                order::player_row_action::ACCOUNTS_DELETE,
+                order::user_row_action::ACCOUNTS_DELETE,
                 true,
                 plain,
             ),
@@ -927,7 +927,7 @@ fn manifest() -> Manifest {
                 ActionPoint::HeaderAction(KIND.to_string()),
                 "Suspend",
                 "ban",
-                order::player_header_action::ACCOUNTS_SUSPEND,
+                order::user_header_action::ACCOUNTS_SUSPEND,
                 true,
                 plain,
             ),
@@ -990,7 +990,7 @@ fn manifest() -> Manifest {
         ],
         search: vec![SearchDecl {
             kind: KIND.to_string(),
-            label: "Users & players".to_string(),
+            label: "Users".to_string(),
             icon: "user".to_string(),
             deadline_ms: DEFAULT_SEARCH_DEADLINE_MS,
         }],
@@ -1557,9 +1557,9 @@ impl Provider for AccountsAdmin {
 
     async fn panel(&self, req: PanelQuery) -> Result<PanelBody, Error> {
         match req.contribution.as_str() {
-            NAV_PLAYERS => self.nav_counter().await.map(PanelBody::new),
+            NAV_USERS => self.nav_counter().await.map(PanelBody::new),
             TILE_ACTIVE => self.tile().await.map(PanelBody::new),
-            PLAYERS => self.players(&req).await,
+            USERS => self.players(&req).await,
             HEADER => self.header(&req).await.map(PanelBody::new),
             FACT_ID => {
                 let row = self.player(&req).await?;

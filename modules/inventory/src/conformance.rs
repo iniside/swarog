@@ -64,7 +64,7 @@ fn grant_refused(value: String, request_id: String) -> bool {
     let call = InvokeCall {
         module: "inventory".to_string(),
         action: ITEM_GRANT.to_string(),
-        entity: Some(EntityRef { kind: "player".to_string(), id: PROBE_PLAYER.to_string() }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: PROBE_PLAYER.to_string() }),
         input,
         expected_revision: None,
         reason: None,

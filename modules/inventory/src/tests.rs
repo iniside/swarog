@@ -2088,7 +2088,7 @@ fn admin_query(contribution: &str, pid: &str, params: &[(&str, &str)], search: O
     PanelQuery {
         module: "inventory".into(),
         contribution: contribution.into(),
-        entity: Some(EntityRef { kind: "player".into(), id: pid.into() }),
+        entity: Some(EntityRef { kind: "user".into(), id: pid.into() }),
         search: search.map(String::from),
         cursor: cursor.map(String::from),
         before: None,
@@ -2121,7 +2121,7 @@ fn admin_manifest_declares_the_tab_its_keys_and_its_writes() {
     assert_eq!(tab.order, 40);
     match &tab.point {
         Point::EntityTab { kind, tab, params, .. } => {
-            assert_eq!((kind.as_str(), tab.as_str()), ("player", "inventory"));
+            assert_eq!((kind.as_str(), tab.as_str()), ("user", "inventory"));
             assert_eq!(params, &[admin::PARAM_OWNER, admin::PARAM_TYPE]);
         }
         other => panic!("the tab is an EntityTab, got {other:?}"),
@@ -2134,7 +2134,7 @@ fn admin_manifest_declares_the_tab_its_keys_and_its_writes() {
     assert!(m.actions.iter().all(|a| a.implemented && a.prepare), "{:?}", m.actions);
     let revoke = m.actions.iter().find(|a| a.point == ActionPoint::RowAction(admin::HOLDING_KIND.into())).expect("revoke");
     assert!(revoke.danger);
-    let grant = m.actions.iter().find(|a| a.point == ActionPoint::RowAction("player".into())).expect("grant");
+    let grant = m.actions.iter().find(|a| a.point == ActionPoint::RowAction("user".into())).expect("grant");
     assert_eq!(grant.order, 50);
 }
 

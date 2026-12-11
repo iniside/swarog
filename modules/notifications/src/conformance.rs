@@ -163,7 +163,7 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
     let call = InvokeCall {
         module: "notifications".to_string(),
         action: SEND.to_string(),
-        entity: Some(EntityRef { kind: "player".to_string(), id: PROBE_PLAYER_ID.to_string() }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: PROBE_PLAYER_ID.to_string() }),
         input,
         expected_revision: None,
         reason: None,

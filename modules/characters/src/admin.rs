@@ -20,7 +20,7 @@ use crate::Service;
 
 const MODULE: &str = "characters";
 /// The entity kind every contribution but the label attaches to; accounts declares it.
-const KIND: &str = "player";
+const KIND: &str = "user";
 /// The entity kind characters declares and labels.
 const CHARACTER_KIND: &str = "character";
 const TAB: &str = "characters";
@@ -265,16 +265,16 @@ pub(crate) fn manifest() -> Manifest {
             icon: "swords".to_string(),
         }],
         contributions: vec![
-            contribution(CHARACTERS, tab, order::player_tab::CHARACTERS, "Characters", ""),
+            contribution(CHARACTERS, tab, order::user_tab::CHARACTERS, "Characters", ""),
             contribution(
                 FACT_COUNT,
                 Point::EntitySummary(KIND.to_string()),
-                order::player_fact::CHARACTERS,
+                order::user_fact::CHARACTERS,
                 "Characters",
                 "swords",
             ),
             contribution(TAB_COUNT, tab_count, 0, "Characters", ""),
-            contribution(COLUMN_COUNT, list_column, order::player_column::CHARACTERS, "Characters", ""),
+            contribution(COLUMN_COUNT, list_column, order::user_column::CHARACTERS, "Characters", ""),
             contribution(LABEL, label, 0, "Character", ""),
             contribution(
                 ATTENTION_PURGES,

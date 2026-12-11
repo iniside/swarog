@@ -50,7 +50,7 @@ fn query(contribution: &str, id: &str, before: Option<&str>) -> PanelQuery {
     PanelQuery {
         module: "notifications".into(),
         contribution: contribution.into(),
-        entity: Some(EntityRef { kind: "player".into(), id: id.into() }),
+        entity: Some(EntityRef { kind: "user".into(), id: id.into() }),
         search: None,
         cursor: None,
         before: before.map(String::from),
@@ -170,15 +170,15 @@ fn manifest_declares_the_tab_its_count_and_the_purges_item_at_the_shared_orders(
     assert_eq!(decls.len(), 3);
     match decls[0] {
         (admin::INBOX, Point::EntityTab { kind, tab, tab_label, columns, params }, o) => {
-            assert_eq!((kind.as_str(), tab.as_str(), tab_label.as_str(), *columns), ("player", "inbox", "Inbox", 1));
+            assert_eq!((kind.as_str(), tab.as_str(), tab_label.as_str(), *columns), ("user", "inbox", "Inbox", 1));
             assert!(params.is_empty());
-            assert_eq!(o, order::player_tab::NOTIFICATIONS);
+            assert_eq!(o, order::user_tab::NOTIFICATIONS);
         }
         other => panic!("the Inbox tab first, got {other:?}"),
     }
     match decls[1] {
         (admin::TAB_COUNT, Point::EntityTabCount { kind, tab }, 0) => {
-            assert_eq!((kind.as_str(), tab.as_str()), ("player", "inbox"));
+            assert_eq!((kind.as_str(), tab.as_str()), ("user", "inbox"));
         }
         other => panic!("the tab count second, got {other:?}"),
     }
@@ -282,7 +282,7 @@ fn send_call(action: &str, entity: Option<EntityRef>, title: &str, body: &str, r
 }
 
 fn player(id: &str) -> Option<EntityRef> {
-    Some(EntityRef { kind: "player".into(), id: id.into() })
+    Some(EntityRef { kind: "user".into(), id: id.into() })
 }
 
 #[test]
@@ -314,16 +314,16 @@ fn notify_send_and_the_inbox_tool_open_one_form_as_operator_writes() {
         vec![
             (
                 admin::NOTIFY,
-                &ActionPoint::HeaderAction("player".into()),
+                &ActionPoint::HeaderAction("user".into()),
                 "Notify",
-                order::player_header_action::NOTIFICATIONS_NOTIFY,
+                order::user_header_action::NOTIFICATIONS_NOTIFY,
                 false,
             ),
             (
                 admin::SEND,
-                &ActionPoint::RowAction("player".into()),
+                &ActionPoint::RowAction("user".into()),
                 "Send notification…",
-                order::player_row_action::NOTIFICATIONS,
+                order::user_row_action::NOTIFICATIONS,
                 false,
             ),
             (admin::INBOX_SEND, &ActionPoint::PanelTool(admin::INBOX.into()), "Send notification", 0, true),

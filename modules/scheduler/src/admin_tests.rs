@@ -148,7 +148,7 @@ async fn invoke_guards_answer_before_any_io() {
     assert_eq!(p.invoke(over).await.unwrap_err().status, Status::Invalid, "an over-cap input value");
     for entity in [
         None,
-        Some(EntityRef { kind: "player".into(), id: "audit-prune".into() }),
+        Some(EntityRef { kind: "user".into(), id: "audit-prune".into() }),
         Some(EntityRef { kind: SCHEDULE_KIND.into(), id: String::new() }),
     ] {
         let req = InvokeCall { entity: entity.clone(), ..fire_call("audit-prune") };

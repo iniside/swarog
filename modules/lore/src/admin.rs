@@ -146,7 +146,7 @@ pub(crate) const REPO_ACCESS: &str = "repo.access";
 pub(crate) const ACCESS_ADD: &str = "repo.access.add";
 pub(crate) const ACCESS_CHANGE: &str = "repo.access.change";
 pub(crate) const ACCESS_REMOVE: &str = "repo.access.remove";
-pub(crate) const FIELD_PLAYER: &str = "player";
+pub(crate) const FIELD_USER: &str = "user";
 pub(crate) const FIELD_ROLE: &str = "role";
 pub(crate) const NOT_A_ROLE: &str = "is not one of the roles";
 /// Add User on a player who already holds a role on the repository.
@@ -165,15 +165,15 @@ pub(crate) const UNKNOWN_CLIENT_NAME: &str = "a deleted service client";
 /// The player page's Repositories tab with its count, its Add Repository tool and each row's
 /// Change role and Remove: the lore grants of the player, written as the Access tab writes them.
 pub(crate) const TAB_REPOSITORIES: &str = "repositories";
-pub(crate) const PLAYER_REPOS: &str = "player.repos";
-pub(crate) const PLAYER_REPOS_COUNT: &str = "player.repos.count";
-pub(crate) const PLAYER_REPO_ADD: &str = "player.repos.add";
-pub(crate) const PLAYER_REPO_CHANGE: &str = "player.repos.change";
-pub(crate) const PLAYER_REPO_REMOVE: &str = "player.repos.remove";
+pub(crate) const PLAYER_REPOS: &str = "user.repos";
+pub(crate) const PLAYER_REPOS_COUNT: &str = "user.repos.count";
+pub(crate) const PLAYER_REPO_ADD: &str = "user.repos.add";
+pub(crate) const PLAYER_REPO_CHANGE: &str = "user.repos.change";
+pub(crate) const PLAYER_REPO_REMOVE: &str = "user.repos.remove";
 /// The tab's "Can create repositories" panel and its switch: the player's global role on lore,
 /// [`REPO_CREATOR_ROLE`] or none, written through authz's checked global grant and revoke.
-pub(crate) const PLAYER_REPO_CREATOR: &str = "player.repos.creator";
-pub(crate) const PLAYER_REPO_CREATOR_SET: &str = "player.repos.creator.set";
+pub(crate) const PLAYER_REPO_CREATOR: &str = "user.repos.creator";
+pub(crate) const PLAYER_REPO_CREATOR_SET: &str = "user.repos.creator.set";
 pub(crate) const CAN_CREATE: &str = "Can create repositories";
 pub(crate) const FIELD_CAN_CREATE: &str = "can_create";
 /// The switch form's hidden copy of the global role the form showed: empty for none, else
@@ -705,14 +705,14 @@ impl LoreAdmin {
                 (Some(shown), principal)
             }
             _ => {
-                let player = req.input.get(FIELD_PLAYER).map(String::as_str).unwrap_or_default();
+                let player = req.input.get(FIELD_USER).map(String::as_str).unwrap_or_default();
                 if player.is_empty() {
-                    return Ok(field_error(FIELD_PLAYER, REQUIRED));
+                    return Ok(field_error(FIELD_USER, REQUIRED));
                 }
                 (None, Principal { kind: PrincipalKind::User, id: player.to_string() })
             }
         };
-        let taken = (FIELD_PLAYER, ALREADY_HAS_ACCESS);
+        let taken = (FIELD_USER, ALREADY_HAS_ACCESS);
         let role = match self.grant_chosen(req, &resource, &principal, shown, taken).await? {
             Ok(role) => role,
             Err(answer) => return Ok(answer),
@@ -1343,7 +1343,7 @@ pub(crate) fn repo_ref(id: &RepositoryId) -> EntityRef {
 }
 
 /// accounts' entity kinds of a player and of an OIDC client, each labelled with its name.
-pub(crate) const PLAYER_KIND: &str = "player";
+pub(crate) const USER_KIND: &str = "user";
 pub(crate) const CLIENT_KIND: &str = "oidc_client";
 
 /// A holder's cell: a player labelled with its handle, a service client with its display name.
@@ -1360,10 +1360,10 @@ fn holder_cell(p: &Principal) -> Cell {
 /// The player `entity` names, as an authz principal; Invalid for any other entity.
 fn player_of(entity: Option<&EntityRef>) -> Result<Principal, Error> {
     match entity {
-        Some(e) if e.kind == PLAYER_KIND && !e.id.is_empty() => {
+        Some(e) if e.kind == USER_KIND && !e.id.is_empty() => {
             Ok(Principal { kind: PrincipalKind::User, id: e.id.clone() })
         }
-        _ => Err(Error::invalid(format!("{MODULE}: needs the {PLAYER_KIND} it acts on"))),
+        _ => Err(Error::invalid(format!("{MODULE}: needs the {USER_KIND} it acts on"))),
     }
 }
 
@@ -1375,7 +1375,7 @@ pub(crate) fn unknown_repository(resource: &str) -> String {
 /// A principal's cell, labelled as a player: the portal draws the player's handle, and a
 /// service client's id, which names no player, as it is.
 fn principal(kind: CellKind, id: &str) -> Cell {
-    Cell { label: Some(EntityRef { kind: PLAYER_KIND.to_string(), id: id.to_string() }), ..cell(kind, id) }
+    Cell { label: Some(EntityRef { kind: USER_KIND.to_string(), id: id.to_string() }), ..cell(kind, id) }
 }
 
 fn done(message: String) -> InvokeOutcome {
@@ -1919,13 +1919,13 @@ fn repository_contributions() -> Vec<ContributionDecl> {
 /// the tab's count, each table and count reading every page of the player's grants.
 fn player_contributions() -> Vec<ContributionDecl> {
     let tab = Point::EntityTab {
-        kind: PLAYER_KIND.to_string(),
+        kind: USER_KIND.to_string(),
         tab: TAB_REPOSITORIES.to_string(),
         tab_label: "Repositories".to_string(),
         columns: 1,
         params: Vec::new(),
     };
-    let count = Point::EntityTabCount { kind: PLAYER_KIND.to_string(), tab: TAB_REPOSITORIES.to_string() };
+    let count = Point::EntityTabCount { kind: USER_KIND.to_string(), tab: TAB_REPOSITORIES.to_string() };
     vec![
         ContributionDecl {
             deadline_ms: ACCESS_DEADLINE_MS,
@@ -2154,7 +2154,7 @@ fn role_field(roles: &[RoleInfo]) -> Field {
 pub(crate) fn add_user_form(roles: &[RoleInfo], repo: &str) -> FormSpec {
     let player = Field {
         placeholder: Some("Search players by name".to_string()),
-        ..access_field(FIELD_PLAYER, "User", FieldKind::Ref(PLAYER_KIND.to_string()))
+        ..access_field(FIELD_USER, "User", FieldKind::Ref(USER_KIND.to_string()))
     };
     access_form(vec![player, role_field(roles)], "Add", format!("Add a user to {repo}"))
 }

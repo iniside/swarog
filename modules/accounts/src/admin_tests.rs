@@ -52,7 +52,7 @@ fn label_query(refs: Vec<String>) -> PanelQuery {
 
 fn player_query(contribution: &str, id: &str) -> PanelQuery {
     PanelQuery {
-        entity: Some(EntityRef { kind: "player".to_string(), id: id.to_string() }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: id.to_string() }),
         ..query(contribution)
     }
 }
@@ -62,7 +62,7 @@ fn players_query(search: Option<&str>, provider: Option<&str>, cursor: Option<St
     if let Some(p) = provider {
         params.insert("provider".to_string(), p.to_string());
     }
-    PanelQuery { search: search.map(str::to_string), cursor, params, ..query("players") }
+    PanelQuery { search: search.map(str::to_string), cursor, params, ..query("users") }
 }
 
 fn table(body: PanelBody) -> DataTable {
@@ -132,7 +132,7 @@ async fn player_search_hit_links_to_the_player_entity() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("Seeker-{}@test.local", suffix());
     let id = svc.register(email, "pw".into(), "Seeker".into(), test_client()).await.unwrap().user_id;
-    let query = SearchQuery { module: "accounts".to_string(), kind: "player".to_string(), q: id.clone(), limit: 10 };
+    let query = SearchQuery { module: "accounts".to_string(), kind: "user".to_string(), q: id.clone(), limit: 10 };
     let hits = AccountsAdmin::new(Arc::clone(&svc)).search(query).await;
     cleanup_player(&pool, &id).await;
 
@@ -143,7 +143,7 @@ async fn player_search_hit_links_to_the_player_entity() {
         .unwrap_or_else(|| panic!("searching by id finds player {id}: {hits:?}"));
     assert_eq!(
         hit.link,
-        Link::Entity(EntityRef { kind: "player".to_string(), id: id.clone() }),
+        Link::Entity(EntityRef { kind: "user".to_string(), id: id.clone() }),
         "a player hit opens that player's entity page",
     );
 }
@@ -219,7 +219,7 @@ async fn players_table_finds_by_id_handle_email_and_substring_and_filters_by_pro
     assert_eq!(password.page.total, None, "a filtered table has no total");
     let cells = &password.rows[0].cells;
     assert_eq!(cells[0].value, format!("{name}#{}", row.discriminator), "the User cell is the handle");
-    let entity = EntityRef { kind: "player".to_string(), id: id.clone() };
+    let entity = EntityRef { kind: "user".to_string(), id: id.clone() };
     assert_eq!(cells[0].link, Some(Link::Entity(entity)), "the User cell opens the player");
     assert_eq!((cells[3].kind, cells[3].value.as_str()), (CellKind::Ref, "password"), "Identities tags password");
     assert!(row_ids(&table(guest.unwrap())).is_empty(), "the guest filter drops a password-only player");
@@ -256,7 +256,7 @@ async fn nav_counter_draws_the_player_count_with_separators() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("count-{}@test.local", suffix());
     let id = svc.register(email, "pw".into(), "Counted".into(), test_client()).await.unwrap().user_id;
-    let body = AccountsAdmin::new(Arc::clone(&svc)).panel(query("nav.players")).await;
+    let body = AccountsAdmin::new(Arc::clone(&svc)).panel(query("nav.users")).await;
     cleanup_player(&pool, &id).await;
 
     let Primitive::Cell(cell) = body.unwrap().primitive else {
@@ -311,7 +311,7 @@ async fn sessions_panel_lists_the_families_revoke_all_counts_newest_first() {
         .prepare(PrepareCall {
             module: "accounts".to_string(),
             action: REVOKE_ALL.to_string(),
-            entity: Some(EntityRef { kind: "player".to_string(), id: id.clone() }),
+            entity: Some(EntityRef { kind: "user".to_string(), id: id.clone() }),
             item: None,
             items: Vec::new(),
             operator: "op".to_string(),
@@ -395,10 +395,10 @@ fn manifest_declares_only_the_actions_the_portal_can_refuse() {
     let action = |id: &str| m.actions.iter().find(|a| a.id == id).unwrap();
     let create = action(CREATE_ACCOUNT);
     assert!(create.implemented && create.prepare && matches!(create.then, Then::Form(_)));
-    assert!(matches!(create.point, controlplane::ActionPoint::PageHead(ref p) if p == "players"));
+    assert!(matches!(create.point, controlplane::ActionPoint::PageHead(ref p) if p == "users"));
     let reset = action(RESET_PASSWORD);
     assert!(reset.implemented && reset.prepare && reset.danger && matches!(reset.then, Then::Confirm(_)));
-    assert!(matches!(reset.point, controlplane::ActionPoint::RowAction(ref k) if k == "player"));
+    assert!(matches!(reset.point, controlplane::ActionPoint::RowAction(ref k) if k == "user"));
     let all = action(REVOKE_ALL);
     assert!(all.implemented && all.danger && all.prepare, "Revoke all is a prepared danger Confirm");
     assert!(matches!(all.then, Then::Confirm(_)));
@@ -497,7 +497,7 @@ async fn player_search_answers_nothing_for_another_kind_or_a_blank_query() {
     // Both queries would list the player just registered (newest first, and an
     // empty needle matches every name) if search did not answer them early.
     let other_kind = admin.search(search("character", name.clone())).await;
-    let blank = admin.search(search("player", "   ".to_string())).await;
+    let blank = admin.search(search("user", "   ".to_string())).await;
     cleanup_player(&pool, &id).await;
 
     assert_eq!(other_kind.unwrap(), Vec::new(), "another kind finds nothing, not the named player");
@@ -531,7 +531,7 @@ fn revoke(action: &str, player: Option<&str>, item: Option<&str>) -> InvokeCall 
     InvokeCall {
         module: "accounts".to_string(),
         action: action.to_string(),
-        entity: player.map(|id| EntityRef { kind: "player".to_string(), id: id.to_string() }),
+        entity: player.map(|id| EntityRef { kind: "user".to_string(), id: id.to_string() }),
         input: BTreeMap::new(),
         expected_revision: None,
         reason: None,
@@ -733,7 +733,7 @@ async fn revoke_all_prepare_names_the_player_and_counts_live_sessions() {
     let call = |id: &str| PrepareCall {
         module: "accounts".to_string(),
         action: REVOKE_ALL.to_string(),
-        entity: Some(EntityRef { kind: "player".to_string(), id: id.to_string() }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: id.to_string() }),
         item: None,
         items: Vec::new(),
         operator: "op".to_string(),
@@ -860,7 +860,7 @@ async fn revoke_all_counts_and_revokes_only_families_that_still_grant_access() {
         .prepare(PrepareCall {
             module: "accounts".to_string(),
             action: REVOKE_ALL.to_string(),
-            entity: Some(EntityRef { kind: "player".to_string(), id: id.clone() }),
+            entity: Some(EntityRef { kind: "user".to_string(), id: id.clone() }),
             item: None,
             items: Vec::new(),
             operator: "op".to_string(),
@@ -893,7 +893,7 @@ async fn revoke_all_counts_and_ends_a_browser_session() {
         .prepare(PrepareCall {
             module: "accounts".to_string(),
             action: REVOKE_ALL.to_string(),
-            entity: Some(EntityRef { kind: "player".to_string(), id: id.clone() }),
+            entity: Some(EntityRef { kind: "user".to_string(), id: id.clone() }),
             item: None,
             items: Vec::new(),
             operator: "op".to_string(),
@@ -971,7 +971,7 @@ fn prepare_call(action: &str, player: Option<&str>) -> PrepareCall {
     PrepareCall {
         module: "accounts".to_string(),
         action: action.to_string(),
-        entity: player.map(|id| EntityRef { kind: "player".to_string(), id: id.to_string() }),
+        entity: player.map(|id| EntityRef { kind: "user".to_string(), id: id.to_string() }),
         item: None,
         items: Vec::new(),
         operator: "op".to_string(),

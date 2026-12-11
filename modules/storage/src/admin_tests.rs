@@ -160,9 +160,9 @@ fn manifest_is_readonly_and_declares_no_action() {
     assert!(m.entity_kinds.is_empty() && m.pages.is_empty() && m.search.is_empty());
     let find = |id: &str| m.contributions.iter().find(|c| c.id == id).expect(id);
     let tab = find(admin::SAVES);
-    assert_eq!(tab.order, order::player_tab::STORAGE);
+    assert_eq!(tab.order, order::user_tab::STORAGE);
     assert!(matches!(&tab.point, Point::EntityTab { kind, tab, tab_label, params, .. }
-        if kind == "player" && tab == "saves" && tab_label == "Cloud saves" && params.is_empty()));
+        if kind == "user" && tab == "saves" && tab_label == "Cloud saves" && params.is_empty()));
     assert_eq!(tab.title, "Cloud saves");
     assert_eq!(
         tab.readonly.as_deref(),
@@ -204,7 +204,7 @@ async fn saves_tab_pages_one_owner_newest_first_with_the_owner_totals() {
     f.put(1, "foreign", "{}", 0, ACL_PRIVATE).await.unwrap();
     let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone(), f.svc.store.pipe.clone())));
 
-    let first = provider.panel(query(admin::SAVES, "player", &owner, None)).await.unwrap();
+    let first = provider.panel(query(admin::SAVES, "user", &owner, None)).await.unwrap();
     let bytes = 27 * "{\"n\": 1}".len();
     let meta = format!("27 of 10,000 slots · {bytes} B");
     assert_eq!(first.meta.as_deref(), Some(meta.as_str()));
@@ -216,20 +216,20 @@ async fn saves_tab_pages_one_owner_newest_first_with_the_owner_totals() {
     assert_eq!(t.rows[0].cells[3].value, "v1");
     let cursor = t.page.next_cursor.clone().expect("a second page");
 
-    let second = provider.panel(query(admin::SAVES, "player", &owner, Some(&cursor))).await.unwrap();
+    let second = provider.panel(query(admin::SAVES, "user", &owner, Some(&cursor))).await.unwrap();
     assert_eq!(second.meta.as_deref(), Some(meta.as_str()));
     let t2 = table(&second);
     let items: Vec<_> = t2.rows.iter().map(|r| r.cells[0].value.clone()).collect();
     assert_eq!(items, vec!["saves/slot-25", "saves/slot-26"]);
     assert_eq!(t2.page.next_cursor, None);
 
-    rejected(provider.panel(query(admin::SAVES, "player", &owner, Some("!!"))).await, Status::Invalid);
-    rejected(provider.panel(query(admin::SAVES, "player", "not-a-uuid", None)).await, Status::Invalid);
+    rejected(provider.panel(query(admin::SAVES, "user", &owner, Some("!!"))).await, Status::Invalid);
+    rejected(provider.panel(query(admin::SAVES, "user", "not-a-uuid", None)).await, Status::Invalid);
     rejected(provider.panel(query(admin::SAVES, "group", &owner, None)).await, Status::Invalid);
 
     // An owner with nothing stored: no rows, a zero meta.
     let nobody: String = sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(f.pool()).await.unwrap();
-    let empty = provider.panel(query(admin::SAVES, "player", &nobody, None)).await.unwrap();
+    let empty = provider.panel(query(admin::SAVES, "user", &nobody, None)).await.unwrap();
     assert_eq!(empty.meta.as_deref(), Some("0 of 10,000 slots · 0 B"));
     assert!(table(&empty).rows.is_empty());
 
@@ -246,7 +246,7 @@ async fn tile_and_purges_item_read_the_live_tables() {
     let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone(), f.svc.store.pipe.clone())));
     let used = f.svc.store.admin_used_bytes().await.unwrap();
     assert!(used > 0);
-    let tile = provider.panel(query(admin::TILE_USED, "player", &f.owners[0], None)).await.unwrap();
+    let tile = provider.panel(query(admin::TILE_USED, "user", &f.owners[0], None)).await.unwrap();
     assert_eq!(tile, admin::tile_body(used));
 
     sqlx::query("INSERT INTO storage.purged_players (player_id, handle) VALUES ($1::uuid, 'Gone#0001')")
@@ -254,9 +254,9 @@ async fn tile_and_purges_item_read_the_live_tables() {
         .execute(f.pool())
         .await
         .unwrap();
-    let item = provider.panel(query(admin::ATTENTION_PURGES, "player", &f.owners[0], None)).await.unwrap();
+    let item = provider.panel(query(admin::ATTENTION_PURGES, "user", &f.owners[0], None)).await.unwrap();
     assert!(matches!(&item.primitive, Primitive::AttentionItems(items) if items.len() == 1));
-    rejected(provider.panel(query("nope", "player", &f.owners[0], None)).await, Status::NotFound);
+    rejected(provider.panel(query("nope", "user", &f.owners[0], None)).await, Status::NotFound);
     f.cleanup().await;
 }
 
@@ -317,7 +317,7 @@ async fn purges_item_names_the_oldest_unswept_tombstone_over_the_live_table() {
         .await
         .unwrap();
     let players = if pending == 1 { "1 player".to_string() } else { format!("{pending} players") };
-    let item = provider.panel(query(admin::ATTENTION_PURGES, "player", &f.owners[0], None)).await.unwrap();
+    let item = provider.panel(query(admin::ATTENTION_PURGES, "user", &f.owners[0], None)).await.unwrap();
     match &item.primitive {
         Primitive::AttentionItems(items) => {
             assert_eq!(items.len(), 1);
@@ -341,7 +341,7 @@ async fn invoke_refuses_any_action_and_leaves_the_object() {
         let call = InvokeCall {
             module: "storage".into(),
             action: action.into(),
-            entity: Some(EntityRef { kind: "player".into(), id: f.owners[0].clone() }),
+            entity: Some(EntityRef { kind: "user".into(), id: f.owners[0].clone() }),
             input: Default::default(),
             expected_revision: None,
             reason: None,

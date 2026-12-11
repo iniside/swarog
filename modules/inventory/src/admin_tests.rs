@@ -28,7 +28,7 @@ fn dead_admin() -> InventoryAdmin {
 }
 
 fn player_ref(id: &str) -> Option<EntityRef> {
-    Some(EntityRef { kind: "player".to_string(), id: id.to_string() })
+    Some(EntityRef { kind: "user".to_string(), id: id.to_string() })
 }
 
 fn holding_ref(id: &str) -> Option<EntityRef> {

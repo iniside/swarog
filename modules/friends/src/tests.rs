@@ -2103,7 +2103,7 @@ fn admin_query(contribution: &str, pid: &str, cursor: Option<&str>) -> PanelQuer
     PanelQuery {
         module: "friends".into(),
         contribution: contribution.into(),
-        entity: Some(EntityRef { kind: "player".into(), id: pid.into() }),
+        entity: Some(EntityRef { kind: "user".into(), id: pid.into() }),
         search: None,
         cursor: cursor.map(String::from),
         before: None,
@@ -2150,7 +2150,7 @@ fn admin_manifest_declares_the_tab_count_purges_and_the_remove() {
     assert_eq!(tab.order, 50);
     match &tab.point {
         Point::EntityTab { kind, tab, tab_label, params, .. } => {
-            assert_eq!((kind.as_str(), tab.as_str(), tab_label.as_str()), ("player", "friends", "Friends"));
+            assert_eq!((kind.as_str(), tab.as_str(), tab_label.as_str()), ("user", "friends", "Friends"));
             assert!(params.is_empty());
         }
         other => panic!("the tab is an EntityTab, got {other:?}"),
@@ -2278,7 +2278,7 @@ async fn admin_friends_tab_orders_both_states_and_sides_with_direction_since_and
         );
         for r in &t.rows {
             let user = &r.cells[0];
-            assert_eq!(user.link, Some(Link::Entity(EntityRef { kind: "player".into(), id: user.value.clone() })));
+            assert_eq!(user.link, Some(Link::Entity(EntityRef { kind: "user".into(), id: user.value.clone() })));
             assert_eq!(user.label, None, "a cell holds a link or a label, never both");
             if let Some(e) = &r.entity {
                 assert_eq!(e.kind, admin::FRIENDSHIP_KIND);
@@ -2533,7 +2533,7 @@ async fn admin_remove_prepare_names_both_handles() {
         assert_eq!(err.status, Status::NotFound);
 
         let mut call = remove_prepare(&f.edge_id);
-        call.entity = Some(EntityRef { kind: "player".into(), id: lo.clone() });
+        call.entity = Some(EntityRef { kind: "user".into(), id: lo.clone() });
         assert_eq!(admin.prepare(call).await.unwrap_err().status, Status::Invalid);
     })
     .await;
