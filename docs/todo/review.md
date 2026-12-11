@@ -8,6 +8,11 @@ _None._
 
 ## Open
 
+### Known limits (lore-portal-review step 19)
+
+- [ ] **Revision page crumbs drop the branch**
+  On a revision page opened from a non-default branch's History, the repository and History crumbs (portal/src/templates/revision.html:9) lead to the default branch; the page does not know which branch the revision came from.
+
 ### Known limits (lore-portal-review step 20)
 
 - [ ] **Branches row links only the newest merge request**
