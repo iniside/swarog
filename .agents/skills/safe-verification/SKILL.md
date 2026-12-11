@@ -64,7 +64,7 @@ A killed run can orphan test binaries holding advisory locks or
 idle-in-transaction sessions. Check Postgres:
 
 ```bash
-PGPASSWORD=gamebackend "/c/Program Files/PostgreSQL/18/bin/psql.exe" -U gamebackend -h localhost -d gamebackend -c \
+PGPASSWORD=gamebackend "/c/Program Files/PostgreSQL/19/bin/psql.exe" -U gamebackend -h localhost -d gamebackend -c \
  "SELECT pid, state, application_name, left(query,80) AS query, now()-xact_start AS xact_age
   FROM pg_stat_activity
   WHERE datname='gamebackend' AND pid <> pg_backend_pid()
