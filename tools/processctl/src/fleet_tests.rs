@@ -202,6 +202,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
         ("authz-svc", "authz-svc", 8100, Some(9018), None, vec!["accounts-svc"]),
         ("lore-svc", "lore-svc", 8101, Some(9019), None, vec!["authz-svc", "accounts-svc"]),
         ("review-svc", "review-svc", 8103, Some(9020), None, vec!["authz-svc", "lore-svc", "accounts-svc"]),
+        ("tracker-svc", "tracker-svc", 8104, Some(9021), None, vec!["authz-svc", "accounts-svc"]),
         ("apikeys-svc", "apikeys-svc", 8091, Some(9009), None, vec![]),
         ("audit-svc", "audit-svc", 8086, Some(9004), None, vec![]),
         ("scheduler-svc", "scheduler-svc", 8087, Some(9005), None, vec![]),
@@ -218,7 +219,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
         ("groups-svc", "groups-svc", 8096, Some(9015), None, vec!["accounts-svc"]),
         ("storage-svc", "storage-svc", 8097, Some(9016), None, vec![]),
         ("party-svc", "party-svc", 8098, Some(9017), None, vec!["accounts-svc"]),
-        ("gateway-svc", "gateway-svc", 8082, Some(9013), Some(9100), vec!["characters-svc", "inventory-svc", "accounts-svc", "match-svc", "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lore-svc"]),
+        ("gateway-svc", "gateway-svc", 8082, Some(9013), Some(9100), vec!["characters-svc", "inventory-svc", "accounts-svc", "match-svc", "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lore-svc", "tracker-svc"]),
         ("admin-svc", "admin-svc", 8085, None, None, vec!["characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc", "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc", "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lore-svc"]),
     ];
 

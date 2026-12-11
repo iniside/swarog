@@ -1036,6 +1036,7 @@ dependencies = [
  "sqlx",
  "storage-svc",
  "tokio",
+ "tracker-svc",
  "wallet-svc",
 ]
 
@@ -1206,6 +1207,8 @@ dependencies = [
  "storageapi",
  "syn 2.0.118",
  "tokio",
+ "tracker",
+ "trackerapi",
  "wallet",
  "walletapi",
 ]
@@ -3531,6 +3534,7 @@ dependencies = [
  "reviewapi",
  "rpc-contract-model",
  "storageapi",
+ "trackerapi",
  "walletapi",
 ]
 
@@ -5810,6 +5814,7 @@ dependencies = [
  "sqlx",
  "storageapi",
  "tokio",
+ "trackerapi",
  "walletapi",
  "walletevents",
 ]

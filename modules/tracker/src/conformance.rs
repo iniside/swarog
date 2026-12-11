@@ -1,0 +1,243 @@
+//! Minimal factual probes consumed by `tools/conformance`.
+//!
+//! Policy and expected outcomes live in the tool. Each probe runs a `trackerapi::User` op itself,
+//! never a re-stated length check: every cap below is checked BEFORE the op's first pool, authz or
+//! directory call, so an at-cap value gets past the guard and reaches the unreachable capabilities
+//! (answering Unavailable, or NotFound for a project id that is no uuid), and only an over-cap value
+//! answers Invalid. The probes discriminate on that status and need no database.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use accountsapi::{Directory, UserSummary};
+use async_trait::async_trait;
+use authzapi::{
+    Actions, AuthzQuery, AuthzWrite, GrantsPage, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo,
+};
+use opsapi::{Error, Identity, Status};
+use pgpipe::{Config, Pipe};
+use trackerapi::User as _;
+
+use crate::service::Projects;
+
+const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
+
+/// A project id that is no uuid: an op past its guards answers NotFound without a statement.
+const NO_PROJECT: &str = "not-a-project";
+
+fn down() -> Error {
+    Error::unavailable("conformance: capability unreachable")
+}
+
+/// Authz and the directory, every call unreachable.
+struct Unreachable;
+
+#[async_trait]
+impl AuthzWrite for Unreachable {
+    async fn grant(&self, _: String, _: String, _: Principal, _: String) -> Result<(), Error> {
+        Err(down())
+    }
+    async fn revoke(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        Err(down())
+    }
+    async fn grant_checked(
+        &self,
+        _: String,
+        _: String,
+        _: Principal,
+        _: Option<String>,
+        _: String,
+        _: Option<String>,
+    ) -> Result<(), Error> {
+        Err(down())
+    }
+    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String, _: Option<String>) -> Result<(), Error> {
+        Err(down())
+    }
+    async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
+        Err(down())
+    }
+    async fn revoke_global_checked(&self, _: String, _: Principal, _: String) -> Result<(), Error> {
+        Err(down())
+    }
+    async fn grant_creator(&self, _: String, _: String, _: Principal) -> Result<(), Error> {
+        Err(down())
+    }
+    async fn drop_resource(&self, _: String, _: String) -> Result<(), Error> {
+        Err(down())
+    }
+}
+
+#[async_trait]
+impl AuthzQuery for Unreachable {
+    async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
+        Err(down())
+    }
+    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
+        Err(down())
+    }
+    async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
+        Err(down())
+    }
+    async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(down())
+    }
+    async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+        Err(down())
+    }
+    async fn global_role(&self, _: Principal, _: String) -> Result<Option<String>, Error> {
+        Err(down())
+    }
+    async fn grants_of(&self, _: Principal, _: String, _: Option<String>, _: u32) -> Result<GrantsPage, Error> {
+        Err(down())
+    }
+    async fn resource_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        Err(down())
+    }
+    async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
+        Err(down())
+    }
+}
+
+#[async_trait]
+impl Directory for Unreachable {
+    async fn users_by_id(&self, _: Vec<String>) -> Result<Vec<UserSummary>, Error> {
+        Err(down())
+    }
+    async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
+        Err(down())
+    }
+}
+
+fn projects() -> Projects {
+    let config = Config {
+        clients: 1,
+        tx_connections: 1,
+        connect_timeout: Duration::from_millis(250),
+        tx_wait_timeout: Duration::from_millis(250),
+        lock_timeout: Duration::from_secs(1),
+        statement_timeout: Duration::from_secs(1),
+    };
+    let unreachable = Arc::new(Unreachable);
+    Projects {
+        pipe: Pipe::new(DEAD_DSN, config).expect("a handle from a well-formed DSN"),
+        query: unreachable.clone(),
+        write: unreachable.clone(),
+        users: unreachable,
+    }
+}
+
+fn identity() -> Identity {
+    Identity::user("00000000-0000-4000-8000-0000000000ff")
+}
+
+/// Runs one op of a fresh `Projects` and reports whether it answered Invalid.
+fn invalid<F, T>(op: impl FnOnce(Projects, Identity) -> F) -> bool
+where
+    F: std::future::Future<Output = Result<T, Error>>,
+{
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let svc = {
+        let _guard = rt.enter();
+        projects()
+    };
+    matches!(rt.block_on(op(svc, identity())), Err(e) if e.status == Status::Invalid)
+}
+
+fn filler(len: usize) -> String {
+    "a".repeat(len)
+}
+
+/// `User::create` with authz unreachable: its first capability call answers Unavailable, the tracker's
+/// one outage story (nothing is allowed while authz is down).
+#[doc(hidden)]
+pub async fn conformance_authz_outage() -> Result<(), Error> {
+    projects().create(identity(), "AB".into(), "name".into(), String::new(), false).await.map(|_| ())
+}
+
+/// `trackerapi::MAX_KEY_LEN`, through `User::create`.
+#[doc(hidden)]
+pub fn conformance_create_key_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.create(id, "A".repeat(len), "name".into(), String::new(), false).await })
+}
+
+/// `trackerapi::MAX_NAME_BYTES`, through `User::create`.
+#[doc(hidden)]
+pub fn conformance_create_name_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.create(id, "AB".into(), filler(len), String::new(), false).await })
+}
+
+/// `trackerapi::MAX_DESCRIPTION_BYTES`, through `User::create`.
+#[doc(hidden)]
+pub fn conformance_create_description_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.create(id, "AB".into(), "name".into(), filler(len), false).await })
+}
+
+/// A `User::list` cursor is a project key, so the bound it meets is `trackerapi::MAX_KEY_LEN`.
+#[doc(hidden)]
+pub fn conformance_list_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.list(id, "A".repeat(len), 0).await })
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES`, through `User::add_member`.
+#[doc(hidden)]
+pub fn conformance_add_member_handle_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.add_member(id, NO_PROJECT.into(), filler(len), "viewer".into()).await })
+}
+
+/// `trackerapi::MAX_ROLE_BYTES`, through `User::add_member`.
+#[doc(hidden)]
+pub fn conformance_add_member_role_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.add_member(id, NO_PROJECT.into(), "Name#1234".into(), filler(len)).await })
+}
+
+/// `trackerapi::MAX_ROLE_BYTES` on `role`, through `User::change_member`.
+#[doc(hidden)]
+pub fn conformance_change_member_role_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move {
+        svc.change_member(id, NO_PROJECT.into(), "member".into(), filler(len), "viewer".into()).await
+    })
+}
+
+/// `trackerapi::MAX_ROLE_BYTES` on `shown_role`, through `User::change_member`.
+#[doc(hidden)]
+pub fn conformance_change_member_shown_role_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move {
+        svc.change_member(id, NO_PROJECT.into(), "member".into(), "viewer".into(), filler(len)).await
+    })
+}
+
+/// `trackerapi::MAX_USER_ID_BYTES`, through `User::change_member`.
+#[doc(hidden)]
+pub fn conformance_change_member_user_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move {
+        svc.change_member(id, NO_PROJECT.into(), filler(len), "viewer".into(), "viewer".into()).await
+    })
+}
+
+/// `trackerapi::MAX_ROLE_BYTES` on `shown_role`, through `User::remove_member`.
+#[doc(hidden)]
+pub fn conformance_remove_member_shown_role_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.remove_member(id, NO_PROJECT.into(), "member".into(), filler(len)).await })
+}
+
+/// `trackerapi::MAX_USER_ID_BYTES`, through `User::remove_member`.
+#[doc(hidden)]
+pub fn conformance_remove_member_user_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.remove_member(id, NO_PROJECT.into(), filler(len), "viewer".into()).await })
+}
+
+/// `trackerapi::MAX_AREA_NAME_BYTES`, through `User::add_area`.
+#[doc(hidden)]
+pub fn conformance_add_area_name_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.add_area(id, NO_PROJECT.into(), filler(len)).await })
+}
+
+/// `trackerapi::MAX_AREA_NAME_BYTES`, through `User::rename_area`.
+#[doc(hidden)]
+pub fn conformance_rename_area_name_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.rename_area(id, NO_PROJECT.into(), NO_PROJECT.into(), filler(len)).await })
+}

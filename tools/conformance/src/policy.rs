@@ -83,6 +83,7 @@ pub fn entries() -> Vec<Entry> {
         review(),
         scheduler(),
         storage(),
+        tracker(),
         wallet(),
     ]
 }
@@ -378,6 +379,33 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("storage.put", "collection", External), Validated { cap: storageapi::MAX_COLLECTION_BYTES, basis: "storage::service::validate_address runs as User::put's second statement, after the identity is read and before the store is touched. The \"storage put collection\" CapCase drives that op ITSELF against a pool that cannot connect and discriminates on STATUS: at the cap the collection passes the guard, reaches the store and answers Internal; over the cap the guard answers Invalid first. Delete the guard and the over-cap value reaches the dead store too, so the case goes red rather than passing on the storage_collection_len_check CHECK below it" }),
         (key("storage.put", "key", External), Validated { cap: storageapi::MAX_KEY_BYTES, basis: "the key half of the same storage::service::validate_address call, with its own \"storage put key\" CapCase on User::put and the same status discrimination — both halves sit in the table's btree primary key, where an uncapped value is a 54000 no error mapping can turn into the 400 the contract promises" }),
         (key("storage.put", "value", External), Validated { cap: storageapi::MAX_VALUE_BYTES, basis: "storage::service::validate_value checks the byte length BEFORE it parses the document, inside User::put and ahead of the store. This cap is deliberately NOT paired with storage_value_len_check: the CHECK measures NORMALIZED jsonb text — whitespace dropped, keys reordered, escapes and numbers rewritten — which is a different byte string at a deliberately different number, so it is a backstop rather than a twin and the COLUMN_CAPS pairing must exclude it. The \"storage put value\" CapCase drives User::put ITSELF with a document that is well-formed at every length, so only its length can decide the verdict" }),
+        (key("tracker.addArea", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.addArea", "name", External), Validated { cap: trackerapi::MAX_AREA_NAME_BYTES, basis: "tracker validates the name (1 to MAX_AREA_NAME_BYTES, tracker::areas::check_name) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker add area name\" CapCase drives User::add_area itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.addMember", "handle", External), Validated { cap: trackerapi::MAX_HANDLE_BYTES, basis: "tracker validates the handle (at most MAX_HANDLE_BYTES, as accounts caps it) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker add member handle\" CapCase drives User::add_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.addMember", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.addMember", "role", External), Validated { cap: trackerapi::MAX_ROLE_BYTES, basis: "tracker validates the role (at most MAX_ROLE_BYTES) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker add member role\" CapCase drives User::add_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.archiveArea", "area", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.archiveArea", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.areas", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.changeMember", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.changeMember", "role", External), Validated { cap: trackerapi::MAX_ROLE_BYTES, basis: "tracker validates the role (at most MAX_ROLE_BYTES) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker change member role\" CapCase drives User::change_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.changeMember", "shown_role", External), Validated { cap: trackerapi::MAX_ROLE_BYTES, basis: "tracker validates shown_role (at most MAX_ROLE_BYTES, in tracker::members::target) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker change member shown role\" CapCase drives User::change_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.changeMember", "user", External), Validated { cap: trackerapi::MAX_USER_ID_BYTES, basis: "tracker validates the user id (non-empty, at most MAX_USER_ID_BYTES, in tracker::members::target) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker change member user\" CapCase drives User::change_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.create", "description", External), Validated { cap: trackerapi::MAX_DESCRIPTION_BYTES, basis: "tracker validates the description (at most MAX_DESCRIPTION_BYTES, in tracker::service::check_fields) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create description\" CapCase drives User::create itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.create", "key", External), Validated { cap: trackerapi::MAX_KEY_LEN, basis: "tracker validates the key (MIN_KEY_LEN to MAX_KEY_LEN ASCII uppercase letters, trackerapi::check_key) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create key\" CapCase drives User::create itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.create", "name", External), Validated { cap: trackerapi::MAX_NAME_BYTES, basis: "tracker validates the name (1 to MAX_NAME_BYTES, in tracker::service::check_fields) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create name\" CapCase drives User::create itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.delete", "confirm_key", External), Opaque { rationale: "compared for equality with the stored key of the project after the project is read and the caller's admin is checked, never persisted, interpolated or echoed; anything but that key answers Invalid" }),
+        (key("tracker.delete", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.get", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.list", "cursor", External), Validated { cap: trackerapi::MAX_KEY_LEN, basis: "tracker validates the cursor (empty, or a project key as trackerapi::check_key states it, so MAX_KEY_LEN is the bound that binds; MAX_CURSOR_BYTES is only the outer limit) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker list cursor\" CapCase drives User::list itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.members", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.removeMember", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.removeMember", "shown_role", External), Validated { cap: trackerapi::MAX_ROLE_BYTES, basis: "tracker validates shown_role (at most MAX_ROLE_BYTES, in tracker::members::target) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker remove member shown role\" CapCase drives User::remove_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.removeMember", "user", External), Validated { cap: trackerapi::MAX_USER_ID_BYTES, basis: "tracker validates the user id (non-empty, at most MAX_USER_ID_BYTES, in tracker::members::target) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker remove member user\" CapCase drives User::remove_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.renameArea", "area", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.renameArea", "name", External), Validated { cap: trackerapi::MAX_AREA_NAME_BYTES, basis: "tracker validates the name (1 to MAX_AREA_NAME_BYTES, tracker::areas::check_name) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker rename area name\" CapCase drives User::rename_area itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.renameArea", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.setVisibility", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
         (key("wallet.balances", "user_id", Wire), Opaque { rationale: "opaque user UUID passed between domain capabilities" }),
         (key("wallet.credit", "movement.idempotency_key", Wire), Validated { cap: walletapi::MAX_IDEMPOTENCY_KEY_BYTES, basis: "wallet::idempotency_key_within_cap runs inside validate_movement, which Wallet::credit runs before it opens the ledger transaction (and Service::apply_on again inside it). The \"wallet credit idempotency key\" CapCase drives Wallet::credit ITSELF against a pool that cannot connect, every other field valid, so at the cap the movement answers Internal and over it Invalid" }),
         (key("wallet.credit", "movement.user_id", Wire), Opaque { rationale: "opaque user UUID passed between domain capabilities" }),
@@ -3575,6 +3603,167 @@ fn storage() -> Entry {
             (
                 Convention::ArgonParity,
                 na("storage performs no password hashing"),
+            ),
+        ],
+    }
+}
+
+fn tracker() -> Entry {
+    Entry {
+        module: "tracker",
+        stances: vec![
+            (
+                Convention::EnvValidation,
+                na("tracker parses no process environment"),
+            ),
+            (
+                Convention::InputByteCaps,
+                Stance::Applies(Fixture::InputByteCaps(vec![
+                    CapCase {
+                        name: "tracker create key",
+                        cap: trackerapi::MAX_KEY_LEN,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.create", "key")],
+                        probe: Arc::new(tracker::conformance::conformance_create_key_rejected),
+                    },
+                    CapCase {
+                        name: "tracker create name",
+                        cap: trackerapi::MAX_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.create", "name")],
+                        probe: Arc::new(tracker::conformance::conformance_create_name_rejected),
+                    },
+                    CapCase {
+                        name: "tracker create description",
+                        cap: trackerapi::MAX_DESCRIPTION_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.create", "description")],
+                        probe: Arc::new(tracker::conformance::conformance_create_description_rejected),
+                    },
+                    CapCase {
+                        name: "tracker list cursor",
+                        cap: trackerapi::MAX_KEY_LEN,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.list", "cursor")],
+                        probe: Arc::new(tracker::conformance::conformance_list_cursor_rejected),
+                    },
+                    CapCase {
+                        name: "tracker add member handle",
+                        cap: trackerapi::MAX_HANDLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.addMember", "handle")],
+                        probe: Arc::new(tracker::conformance::conformance_add_member_handle_rejected),
+                    },
+                    CapCase {
+                        name: "tracker add member role",
+                        cap: trackerapi::MAX_ROLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.addMember", "role")],
+                        probe: Arc::new(tracker::conformance::conformance_add_member_role_rejected),
+                    },
+                    CapCase {
+                        name: "tracker change member role",
+                        cap: trackerapi::MAX_ROLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.changeMember", "role")],
+                        probe: Arc::new(tracker::conformance::conformance_change_member_role_rejected),
+                    },
+                    CapCase {
+                        name: "tracker change member shown role",
+                        cap: trackerapi::MAX_ROLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.changeMember", "shown_role")],
+                        probe: Arc::new(tracker::conformance::conformance_change_member_shown_role_rejected),
+                    },
+                    CapCase {
+                        name: "tracker change member user",
+                        cap: trackerapi::MAX_USER_ID_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.changeMember", "user")],
+                        probe: Arc::new(tracker::conformance::conformance_change_member_user_rejected),
+                    },
+                    CapCase {
+                        name: "tracker remove member shown role",
+                        cap: trackerapi::MAX_ROLE_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.removeMember", "shown_role")],
+                        probe: Arc::new(tracker::conformance::conformance_remove_member_shown_role_rejected),
+                    },
+                    CapCase {
+                        name: "tracker remove member user",
+                        cap: trackerapi::MAX_USER_ID_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.removeMember", "user")],
+                        probe: Arc::new(tracker::conformance::conformance_remove_member_user_rejected),
+                    },
+                    CapCase {
+                        name: "tracker add area name",
+                        cap: trackerapi::MAX_AREA_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.addArea", "name")],
+                        probe: Arc::new(tracker::conformance::conformance_add_area_name_rejected),
+                    },
+                    CapCase {
+                        name: "tracker rename area name",
+                        cap: trackerapi::MAX_AREA_NAME_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.renameArea", "name")],
+                        probe: Arc::new(tracker::conformance::conformance_rename_area_name_rejected),
+                    },
+                ])),
+            ),
+            (
+                Convention::InfraOutage503,
+                // authz IS the tracker's one synchronous external dependency: every op asks it
+                // what the caller may do before any write, and `tracker::service::authz` passes
+                // its Unavailable through, never an allow.
+                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
+                    name: "tracker create over an unreachable authz capability",
+                    probe: Arc::new(|| {
+                        Box::pin(async {
+                            match tracker::conformance::conformance_authz_outage().await {
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                Err(error) => OutageClass::Other(format!(
+                                    "unexpected error status {:?}: {}",
+                                    error.status, error.msg
+                                )),
+                                Ok(()) => OutageClass::Other(
+                                    "create succeeded with the authz capability down".into(),
+                                ),
+                            }
+                        })
+                    }),
+                }])),
+            ),
+            (
+                Convention::ArgonParity,
+                na("tracker performs no password hashing"),
             ),
         ],
     }

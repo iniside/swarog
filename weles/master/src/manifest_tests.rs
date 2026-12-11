@@ -149,6 +149,18 @@ fn full_fleet_env_goldens() {
             ],
         ),
         (
+            "tracker-svc",
+            &[
+                ("PORT", ":8104"),
+                ("EDGE_ADDR", ":9021"),
+                ("DATABASE_POOL_MAX_CONNECTIONS", "3"),
+                ("EDGE_CA_CERT", CA_CERT),
+                ("EDGE_CA_KEY", CA_KEY),
+                ("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"),
+                ("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"),
+            ],
+        ),
+        (
             "apikeys-svc",
             &[
                 ("PORT", ":8091"),

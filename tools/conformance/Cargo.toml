@@ -53,6 +53,8 @@ lore = { workspace = true }
 loreapi = { workspace = true }
 review = { workspace = true }
 reviewapi = { workspace = true }
+tracker = { workspace = true }
+trackerapi = { workspace = true }
 scheduler = { workspace = true }
 storage = { workspace = true }
 storageapi = { workspace = true }

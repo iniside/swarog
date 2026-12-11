@@ -50,6 +50,7 @@ wallet-svc = { workspace = true }
 notifications-svc = { workspace = true }
 mail-svc = { workspace = true }
 friends-svc = { workspace = true }
+tracker-svc = { workspace = true }
 groups-svc = { workspace = true }
 storage-svc = { workspace = true }
 party-svc = { workspace = true }

@@ -67,8 +67,8 @@ pub const SERVICE_ENV_ALLOWLIST: &[&str] = &[
 /// site would be a second authority for "where does the fleet listen".
 ///
 /// Deliberately clear of every port claimed anywhere in this repo: the fleet's
-/// HTTP range (8080..=8091, plus headroom for new services), the edge range
-/// (9000..=9009) and the player plane (9100..=9101), the metrics-shaped 9090,
+/// HTTP range (8080..=8104, plus headroom for new services), the edge range
+/// (9000..=9021) and the player plane (9100..=9101), the metrics-shaped 9090,
 /// and — the one that bit — **8099, which `tools/verifyctl`'s C# fixture server
 /// binds** (`stages/csharp.rs`, `docs/reference/csharp-client.md`). That is not
 /// a live race (both hold `run/rollout.lock`), but sharing it means a leftover

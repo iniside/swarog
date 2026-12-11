@@ -72,6 +72,7 @@ partyapi = { workspace = true }
 authzapi = { workspace = true }
 loreapi = { workspace = true }
 reviewapi = { workspace = true }
+trackerapi = { workspace = true }
 
 # The SUBSCRIBE sites — the full monolith module set, single-sourced (Step 3,
 # abstraction-leak closures) so this tool and requirecheck can't silently diverge on

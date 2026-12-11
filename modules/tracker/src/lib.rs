@@ -7,6 +7,7 @@
 
 mod area_store;
 mod areas;
+pub mod conformance;
 mod catalog;
 mod members;
 mod purge;

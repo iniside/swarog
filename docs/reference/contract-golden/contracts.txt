@@ -327,6 +327,19 @@ rpc module=storageapi::user_rpc method=storage.delete verb=DELETE path=/storage/
 rpc module=storageapi::user_rpc method=storage.get verb=POST path=/storage/{collection}/{key}/get auth=User success=200 retry=OnceAfterReconnect
 rpc module=storageapi::user_rpc method=storage.list verb=POST path=/storage/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=storageapi::user_rpc method=storage.put verb=POST path=/storage/{collection}/{key} auth=User success=200 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.addArea verb=POST path=/tracker/projects/{id}/areas auth=User success=201 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.addMember verb=POST path=/tracker/projects/{id}/members auth=User success=201 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.archiveArea verb=POST path=/tracker/projects/{id}/areas/archive auth=User success=204 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.areas verb=POST path=/tracker/projects/{id}/areas/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.changeMember verb=POST path=/tracker/projects/{id}/members/change auth=User success=200 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.create verb=POST path=/tracker/projects auth=User success=201 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.delete verb=POST path=/tracker/projects/{id}/delete auth=User success=204 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.get verb=POST path=/tracker/projects/{id}/get auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.list verb=POST path=/tracker/projects/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.members verb=POST path=/tracker/projects/{id}/members/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.removeMember verb=POST path=/tracker/projects/{id}/members/remove auth=User success=204 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.renameArea verb=POST path=/tracker/projects/{id}/areas/rename auth=User success=200 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.setVisibility verb=POST path=/tracker/projects/{id}/visibility auth=User success=204 retry=Never
 rpc module=walletapi::user_rpc method=wallet.listCurrencies verb=GET path=/wallet/currencies auth=User success=200 retry=OnceAfterReconnect
 rpc module=walletapi::user_rpc method=wallet.myBalances verb=GET path=/wallet/me auth=User success=200 retry=OnceAfterReconnect
 rpc-arg module=accountsapi::auth_rpc method=accounts.createGuest param=client_id wire_key=clientId source=body
@@ -492,6 +505,37 @@ rpc-arg module=storageapi::user_rpc method=storage.put param=collection wire_key
 rpc-arg module=storageapi::user_rpc method=storage.put param=expected_version wire_key=expected_version source=body
 rpc-arg module=storageapi::user_rpc method=storage.put param=key wire_key=key source=path:key
 rpc-arg module=storageapi::user_rpc method=storage.put param=value wire_key=value source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.addArea param=name wire_key=name source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.addArea param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.addMember param=handle wire_key=handle source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.addMember param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.addMember param=role wire_key=role source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.archiveArea param=area wire_key=area source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.archiveArea param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.areas param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.changeMember param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.changeMember param=role wire_key=role source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.changeMember param=shown_role wire_key=shown_role source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.changeMember param=user wire_key=user source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.create param=description wire_key=description source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.create param=key wire_key=key source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.create param=name wire_key=name source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.create param=public wire_key=public source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.delete param=confirm_key wire_key=confirm_key source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.delete param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.get param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.list param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.list param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.members param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.removeMember param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.removeMember param=shown_role wire_key=shown_role source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.removeMember param=user wire_key=user source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.renameArea param=area wire_key=area source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.renameArea param=name wire_key=name source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.renameArea param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.setVisibility param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.setVisibility param=public wire_key=public source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.setVisibility param=shown_public wire_key=shown_public source=body
 rpc-body module=accountsapi::auth_rpc method=accounts.beginDelete body:object{}
 rpc-body module=accountsapi::auth_rpc method=accounts.createGuest body.clientId:string
 rpc-body module=accountsapi::auth_rpc method=accounts.deleteAccount body.ticket:string
@@ -638,6 +682,29 @@ rpc-body module=storageapi::user_rpc method=storage.list body.limit:number
 rpc-body module=storageapi::user_rpc method=storage.put body.acl:string
 rpc-body module=storageapi::user_rpc method=storage.put body.expected_version:number
 rpc-body module=storageapi::user_rpc method=storage.put body.value:string
+rpc-body module=trackerapi::user_rpc method=tracker.addArea body.name:string
+rpc-body module=trackerapi::user_rpc method=tracker.addMember body.handle:string
+rpc-body module=trackerapi::user_rpc method=tracker.addMember body.role:string
+rpc-body module=trackerapi::user_rpc method=tracker.archiveArea body.area:string
+rpc-body module=trackerapi::user_rpc method=tracker.areas body:object{}
+rpc-body module=trackerapi::user_rpc method=tracker.changeMember body.role:string
+rpc-body module=trackerapi::user_rpc method=tracker.changeMember body.shown_role:string
+rpc-body module=trackerapi::user_rpc method=tracker.changeMember body.user:string
+rpc-body module=trackerapi::user_rpc method=tracker.create body.description:string
+rpc-body module=trackerapi::user_rpc method=tracker.create body.key:string
+rpc-body module=trackerapi::user_rpc method=tracker.create body.name:string
+rpc-body module=trackerapi::user_rpc method=tracker.create body.public:bool
+rpc-body module=trackerapi::user_rpc method=tracker.delete body.confirm_key:string
+rpc-body module=trackerapi::user_rpc method=tracker.get body:object{}
+rpc-body module=trackerapi::user_rpc method=tracker.list body.cursor:string
+rpc-body module=trackerapi::user_rpc method=tracker.list body.limit:number
+rpc-body module=trackerapi::user_rpc method=tracker.members body:object{}
+rpc-body module=trackerapi::user_rpc method=tracker.removeMember body.shown_role:string
+rpc-body module=trackerapi::user_rpc method=tracker.removeMember body.user:string
+rpc-body module=trackerapi::user_rpc method=tracker.renameArea body.area:string
+rpc-body module=trackerapi::user_rpc method=tracker.renameArea body.name:string
+rpc-body module=trackerapi::user_rpc method=tracker.setVisibility body.public:bool
+rpc-body module=trackerapi::user_rpc method=tracker.setVisibility body.shown_public:bool
 rpc-body module=walletapi::user_rpc method=wallet.listCurrencies body:object{}
 rpc-body module=walletapi::user_rpc method=wallet.myBalances body:object{}
 wire module=accountsapi::auth_rpc method=accounts.beginDelete retry=Never
@@ -758,6 +825,19 @@ wire module=storageapi::user_rpc method=storage.delete retry=Never
 wire module=storageapi::user_rpc method=storage.get retry=OnceAfterReconnect
 wire module=storageapi::user_rpc method=storage.list retry=OnceAfterReconnect
 wire module=storageapi::user_rpc method=storage.put retry=Never
+wire module=trackerapi::user_rpc method=tracker.addArea retry=Never
+wire module=trackerapi::user_rpc method=tracker.addMember retry=Never
+wire module=trackerapi::user_rpc method=tracker.archiveArea retry=Never
+wire module=trackerapi::user_rpc method=tracker.areas retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.changeMember retry=Never
+wire module=trackerapi::user_rpc method=tracker.create retry=Never
+wire module=trackerapi::user_rpc method=tracker.delete retry=Never
+wire module=trackerapi::user_rpc method=tracker.get retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.list retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.members retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.removeMember retry=Never
+wire module=trackerapi::user_rpc method=tracker.renameArea retry=Never
+wire module=trackerapi::user_rpc method=tracker.setVisibility retry=Never
 wire module=walletapi::user_rpc method=wallet.listCurrencies retry=OnceAfterReconnect
 wire module=walletapi::user_rpc method=wallet.myBalances retry=OnceAfterReconnect
 wire module=walletapi::wallet_rpc method=wallet.balances retry=OnceAfterReconnect

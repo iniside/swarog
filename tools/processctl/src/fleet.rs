@@ -932,6 +932,11 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut review.env, "AUTHZ", 9018);
     peer(&mut review.env, "LORE", 9019);
     peer(&mut review.env, "ACCOUNTS", 9003);
+    // tracker asks authz-svc for its project grants and accounts-svc's directory for members.
+    let mut tracker =
+        service("tracker-svc", 8104, Some(9021), vec!["authz-svc", "accounts-svc"]);
+    peer(&mut tracker.env, "AUTHZ", 9018);
+    peer(&mut tracker.env, "ACCOUNTS", 9003);
     let mut apikeys = service("apikeys-svc", 8091, Some(9009), vec![]);
     let audit = service("audit-svc", 8086, Some(9004), vec![]);
     let mut scheduler = service("scheduler-svc", 8087, Some(9005), vec![]);
@@ -1001,6 +1006,7 @@ pub fn game_backend_fleet_with_environment(
         ("PARTY", 9017),
         ("REVIEW", 9020),
         ("LORE", 9019),
+        ("TRACKER", 9021),
     ] {
         peer(&mut gateway_env, name, port);
     }
@@ -1018,6 +1024,7 @@ pub fn game_backend_fleet_with_environment(
             "characters-svc", "inventory-svc", "accounts-svc", "match-svc",
             "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc",
             "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lore-svc",
+            "tracker-svc",
         ],
         env: gateway_env,
         overrideable_env: &[],
@@ -1175,7 +1182,7 @@ pub fn game_backend_fleet_with_environment(
     }
 
     FleetSpec::new(vec![
-        accounts, authz, lore, review, apikeys, audit, scheduler, rating, leaderboard, matches,
+        accounts, authz, lore, review, tracker, apikeys, audit, scheduler, rating, leaderboard, matches,
         config, characters, inventory, wallet, notifications, mail, friends, groups, storage,
         party, gateway, admin,
     ])

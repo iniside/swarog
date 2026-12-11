@@ -241,6 +241,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             reviewapi::user_rpc::describe().ops,
         ),
         (
+            "trackerapi::user_rpc",
+            trackerapi::user_rpc::route_bindings(),
+            trackerapi::user_rpc::wire_ops(),
+            trackerapi::user_rpc::body_shapes(),
+            trackerapi::user_rpc::describe().ops,
+        ),
+        (
             "groupsapi::user_rpc",
             groupsapi::user_rpc::route_bindings(),
             groupsapi::user_rpc::wire_ops(),

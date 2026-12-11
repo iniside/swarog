@@ -238,7 +238,7 @@ fn a_blank_orchestrator_url_fails_startup_instead_of_falling_back() {
 // Standalone: byte-identical to before, and silent
 // ---------------------------------------------------------------------------
 
-/// Today's values, verbatim: the seven edge defaults and the two BLANK passthrough
+/// Today's values, verbatim: every edge default and the two BLANK passthrough
 /// origins (`env_addr("ADMIN_HTTP_ADDR", "")` — a blank drops the prefix, leaving
 /// that route a 404).
 #[tokio::test]
