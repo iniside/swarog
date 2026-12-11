@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 06be09ba-8f1e-4914-b67f-956ac1ccf67e
-  modified: 2026-12-10T22:57:26.473Z
+  modified: 2026-12-11T20:27:30.912Z
 ---
 
 Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10. Live test host for Lore; set up 2026-12-08 by the lore-deploy-installer plan.
@@ -18,7 +18,9 @@ Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10. Live test host for Lore;
 - Postgres = Docker container swarog-postgres-1, db swarog. loreserver gRPC plaintext http://127.0.0.1:41337 (41339 = HTTP health; v0.15 logs 14 harmless opentelemetry errors at start).
 - Debug the portal with `journalctl -u swarog-portal`.
 - **A redeploy that adds portal gateway ops must also widen the `lore-portal` API key role** (the installer does it, a plain binary swap does not): `apikeysctl set-policy --name lore-portal --from <stored> --policy <SWAROG_PORTAL_API_POLICY from scripts/lib/portal.sh>` with swarog.env sourced; `create-role` prints stored_policy. Symptom: portal logs `forbidden (403): api key policy forbids this operation`, pages 500. Schema contract breaks: `docker exec swarog-postgres-1 psql -U swarog -d swarog -c 'DROP SCHEMA <m> CASCADE;'` (no psql on host).
-- CLI dials `lore://swarog.arcx.dev` (works, 2026-12-10); `lore://159.69.137.186` did not work for the owner.
-- Admin password in /root/swarog-admin.pw. Test players iniside@test.local / reader@test.local, password qwerty (owner allowed sharing).
+- CLI dials `lore://swarog.arcx.dev` (works, 2026-12-10); `lore://159.69.137.186` did not work for the owner. Since 2026-12-11 LORE_CLONE_HOST and PORTAL_CLONE_HOST are swarog.arcx.dev and LORE_ROOT_DOMAINS=swarog.arcx.dev,lore.arcx.dev.
+- **lore-install.sh re-run refuses** these hand-set values (it derives clone host and root domains from LORE_GRPC_URL = 127.0.0.1): temporarily set them to the derived values in swarog.env, run, then restore swarog.env and PORTAL_CLONE_HOST in portal.env.
+- Test users are created with ACCOUNTS_OPEN_REGISTRATION=1 (systemd drop-in, removed after), a temp apikeys role `test-register` (accounts.register) and a public password-grant client `test-register`, then POST /accounts/register.
+- Admin password in /root/swarog-admin.pw. Test users iniside@test.local / reader@test.local, password qwerty (owner allowed sharing).
 
 **How to apply:** ask before stopping or deleting anything on the host. Leave alone: p4d (1666), forgejo (3000), the old /opt/swarog compose tree and old DB (owner: no cleanup), the loadgen nft table `inet swarog_loadgen` and /opt/swarog-loadgen. Open ports stay open by owner choice. Lore decisions: docs/reference/lore.md "Decisions".
