@@ -568,8 +568,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge
     Box::pin(lore_bridge_checks::assertions(pool, p, lore, processctl::PROOF_ACCOUNTS_ISSUER_MONOLITH, "m")).await;
     // [RV1m]-[RV5m] review's merge requests and merged detection, every call in-process.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
-    // [LP1m]-[LP6m] lore's user ops on the monolith's own router, every call in-process.
-    Box::pin(lore_player_checks::assertions(ctx, pool, p, &m, "m")).await;
+    // [LP1m]-[LP8m] lore's user ops on the monolith's own router, every call in-process.
+    Box::pin(lore_player_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -6057,10 +6057,10 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_chec
     // push the lore-svc bridge emits drives review-svc's merge check through lore-svc's walk.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &g, "")).await;
 
-    // --- [LP1]-[LP6] lore's user ops through gateway-svc's describe routes into lore-svc, which
+    // --- [LP1]-[LP8] lore's user ops through gateway-svc's describe routes into lore-svc, which
     // asks authz-svc for the caller's actions and accounts-svc's directory for handles; publicList
-    // with the API key alone.
-    Box::pin(lore_player_checks::assertions(ctx, pool, p, &g, "")).await;
+    // with the API key alone; the lock reads over the fake loreserver's locks the bridge copied.
+    Box::pin(lore_player_checks::assertions(ctx, pool, p, lore, &g, "")).await;
 
     // --- [AZA1]-[AZA8] the authz admin page through admin-svc's `authz` peer into authz-svc,
     // its user cells labelled through admin-svc's `accounts` peer; the kind is declared over

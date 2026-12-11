@@ -1,5 +1,5 @@
-//! `[LP1]`-`[LP6]` (tag `m` in the monolith): lore's user ops (`loreapi::User`,
-//! lore-my-repositories step 11).
+//! `[LP1]`-`[LP8]` (tag `m` in the monolith): lore's user ops (`loreapi::User`,
+//! lore-my-repositories step 11; the lock reads, lore-portal-review step 14).
 //!
 //! The at-risk path is the split's crossing: gateway-svc learns lore's `#[http]` routes from
 //! lore-svc's `describe()` manifest over `LORE_EDGE_ADDR` and dispatches each op Remote to
@@ -15,7 +15,9 @@
 //! granted repository R on which user A holds lore's creator role; a granted repository Q on
 //! which A holds the creator role too; and on each a decoy grant of `public-viewer` to a client
 //! the fleet does not configure as the anonymous one. B holds nothing on R; C is the member A
-//! adds. The fleet runs lore with the bridge (the fake loreserver).
+//! adds. The fleet runs lore with the bridge (the fake loreserver), which holds, before R and Q are
+//! registered, R's locks by A and by B and Q's locks by A and by C; the bridge's reconcile copies
+//! them into `lore.locks`, which the lock ops read, and the pass waits for the four rows.
 //!
 //! - [LP1] `lore.list` as A -> 200 with R, its name and the `owner` action; as B -> 200
 //!   without R (a list that ignored grants shows it).
@@ -35,10 +37,17 @@
 //!   which only the decoy client and A can read: the list reads the configured client's grants,
 //!   not any client's `public-viewer`, nor a user's. Limit 0 -> 400 [`ZERO_LIMIT`], which
 //!   only lore's handler answers; no API key -> 401.
+//! - [LP7] `lore.locks` on R as A and as C (a viewer since [LP3]) -> 200 with exactly R's two
+//!   locks, each naming R, its owner's id and handle; as B, who cannot read R -> 404
+//!   [`UNKNOWN_REPOSITORY`] (a lock read that skipped the read check answers B's page).
+//! - [LP8] `lore.myLocks` as A -> 200 with exactly A's locks on R and Q, not B's or C's (a page
+//!   that dropped the owner filter shows them); as C, who reads R but not Q -> 200 and empty,
+//!   though C holds Q's lock (a page that dropped the readable-repositories filter shows it;
+//!   C reads R, so the empty-readable shortcut does not answer for it); as B -> 200 and empty.
 //! - [LP0] / [LP0m] report a fault no check records: a refused fixture write or a failed call.
 //!
-//! The pass deletes R's and Q's grants and rows and A's create intents, whether or not it
-//! completed; a repository an earlier, crashed run left behind is deleted first, by its name
+//! The pass deletes R's and Q's grants and rows (their locks cascade) and A's create intents and
+//! drops R and Q from the fake, whether or not it completed; a repository an earlier, crashed run left behind is deleted first, by its name
 //! prefix.
 
 use std::time::Duration;
@@ -49,9 +58,11 @@ use authzapi::CREATOR_ROLE;
 use loreapi::reasons::{MAY_NOT_REGISTER, UNKNOWN_REPOSITORY, ZERO_LIMIT};
 use processctl::PROOF_LORE_PUBLIC_CLIENT_ID;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use tokio::time::Instant;
 
-use crate::lore_bridge_checks::{hex, id};
+use crate::lore_bridge_checks::{hex, id, wire_lock, FakeLore, Repo};
 use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 /// The authz kind of a Lore repository.
@@ -65,15 +76,20 @@ const PUBLIC_ROLE: &str = "public-viewer";
 const DECOY_CLIENT: &str = "splitproof-lore-public-decoy";
 /// The client API key every call carries but [LP6]'s keyless one.
 const API_KEY: &str = "dev-key-client";
+/// How long the pass waits for the bridge to copy the fake's locks: a sweep period
+/// (`PROOF_LORE_BRIDGE_SWEEP_SECS`) and the reconcile, with room, as [LB3] waits.
+const LOCK_WAIT: Duration = Duration::from_secs(45);
 
-/// `[LP1{tag}]`-`[LP6{tag}]` through `front`. A transport or setup error is ONE named failing
-/// check, `[LP0{tag}]`.
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str) {
+/// `[LP1{tag}]`-`[LP8{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
+/// A transport or setup error is ONE named failing check, `[LP0{tag}]`.
+pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front: &str, tag: &str) {
     let nonce = pass_nonce(tag);
     let repository = id(&format!("lp-repo-{nonce}"));
     let private = id(&format!("lp-private-{nonce}"));
     let mut creator = None;
-    let outcome = checks(ctx, pool, p, front, &nonce, &repository, &private, &mut creator, tag).await;
+    let outcome = checks(ctx, pool, p, lore, front, &nonce, &repository, &private, &mut creator, tag).await;
+    lore.forget(&repository);
+    lore.forget(&private);
     let cleanup = match cleanup(pool, &repository, creator.as_deref()).await {
         Ok(()) => cleanup(pool, &private, None).await,
         Err(e) => Err(e),
@@ -203,8 +219,38 @@ async fn fixture(pool: &PgPool, repository: &[u8], name: &str, grants: &[(&str, 
     Ok(())
 }
 
+/// The `(repository, path, owner_id, owner_handle)` of every lock in a `LockPage` body, sorted.
+fn lock_rows(page: &Value) -> Vec<(String, String, String, String)> {
+    let field = |lock: &Value, key: &str| lock.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut rows: Vec<_> = page
+        .get("locks")
+        .and_then(Value::as_array)
+        .map(|locks| {
+            locks.iter().map(|l| (field(l, "repository"), field(l, "path"), field(l, "owner_id"), field(l, "owner_handle"))).collect()
+        })
+        .unwrap_or_default();
+    rows.sort();
+    rows
+}
+
+/// The `lore.locks` rows of `repository`, once there are `want`, or what is there after [`LOCK_WAIT`].
+async fn poll_locks(pool: &PgPool, repository: &[u8], want: i64) -> Result<i64> {
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
+        let found: i64 = sqlx::query_scalar("SELECT count(*) FROM lore.locks WHERE repository = $1")
+            .bind(repository)
+            .fetch_one(pool)
+            .await
+            .context("count the repository's locks")?;
+        if found >= want || Instant::now() >= deadline {
+            return Ok(found);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, nonce: &str, repository: &[u8], private: &[u8],
+async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front: &str, nonce: &str, repository: &[u8], private: &[u8],
     creator: &mut Option<String>, tag: &str) -> Result<()> {
     let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lore.repositories WHERE name LIKE $1")
         .bind(format!("{NAME_PREFIX}%"))
@@ -223,7 +269,14 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, nonce: &st
     let name = format!("{NAME_PREFIX}{nonce}");
     let q_repo = hex(private);
 
-    // ---- fixtures: R and Q registered and granted, A their creator, the decoy client grants ----
+    // ---- fixtures: the fake's locks, then R and Q registered and granted, A their creator, the
+    // decoy client grants ----
+    let branch = id(&format!("lp-branch-{nonce}"));
+    let lock = |path: &str, owner: &str| wire_lock(&branch, &Sha256::digest(format!("{path}-{nonce}")), path, owner);
+    let (a_path, b_path, q_path, c_path) =
+        ("Content/Splitproof/LpA.umap", "Content/Splitproof/LpB.umap", "Content/Splitproof/LpQ.umap", "Content/Splitproof/LpC.umap");
+    lore.set(repository, Repo { locks: vec![lock(a_path, &a.user_id), lock(b_path, &b.user_id)], ..Default::default() });
+    lore.set(private, Repo { locks: vec![lock(q_path, &a.user_id), lock(c_path, &c.user_id)], ..Default::default() });
     let grants = [("user", a.user_id.as_str(), CREATOR_ROLE), ("client", DECOY_CLIENT, PUBLIC_ROLE)];
     fixture(pool, repository, &name, &grants).await?;
     fixture(pool, private, &format!("{NAME_PREFIX}private-{nonce}"), &grants).await?;
@@ -343,6 +396,56 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, nonce: &st
             && keyless_code == 401,
         format!("public_again={again_code} {again} list={list_code} r_row={r_row:?} has_q={} zero={zero_code} {zero} keyless={keyless_code}",
             row(&page, &q_repo).is_some()),
+    );
+
+    // ---- [LP7] locks: R's locks for its readers, NotFound for B --------------------------------
+    let (r_locks, q_locks) = (poll_locks(pool, repository, 2).await?, poll_locks(pool, private, 2).await?);
+    let locks_path = format!("/lore/repositories/{repo}/locks/list");
+    let page_req = json!({"branch": "", "cursor": "", "limit": 100});
+    let (al_code, al) = post(ctx, front, true, Some(&a.token), &locks_path, page_req.clone()).await?;
+    let (cl_code, cl) = post(ctx, front, true, Some(&c.token), &locks_path, page_req.clone()).await?;
+    let (bl_code, bl) = post(ctx, front, true, Some(&b.token), &locks_path, page_req.clone()).await?;
+    let mine = |path: &str, who: &crate::FriendUser, on: &str| (on.to_string(), path.to_string(), who.user_id.clone(), who.handle.clone());
+    let mut want_r = vec![mine(a_path, &a, &repo), mine(b_path, &b, &repo)];
+    want_r.sort();
+    let named_r = |page: &Value| {
+        page.get("locks").and_then(Value::as_array).is_some_and(|locks| {
+            locks.iter().all(|l| l.get("repository_name").and_then(Value::as_str) == Some(name.as_str()))
+        })
+    };
+    p.check(
+        &format!("[LP7{tag}] lore.locks on R through {front}, the fake's two locks on R copied by the bridge: A (creator) and C (viewer) -> 200 with exactly R's locks by A and by B, each naming R, its owner's id and handle; B, who cannot read R -> 404 {UNKNOWN_REPOSITORY:?}"),
+        r_locks == 2
+            && al_code == 200
+            && lock_rows(&al) == want_r
+            && named_r(&al)
+            && cl_code == 200
+            && lock_rows(&cl) == want_r
+            && bl_code == 404
+            && is_reason(&bl, UNKNOWN_REPOSITORY),
+        format!("lock_rows_r={r_locks} a={al_code} {al} c={cl_code} {cl} b={bl_code} {bl} want={want_r:?}"),
+    );
+
+    // ---- [LP8] myLocks: the caller's own locks, in the repositories it reads ------------------
+    let my_path = "/lore/my-locks/list";
+    let my_req = json!({"cursor": "", "limit": 100});
+    let (am_code, am) = post(ctx, front, true, Some(&a.token), my_path, my_req.clone()).await?;
+    let (cm_code, cm) = post(ctx, front, true, Some(&c.token), my_path, my_req.clone()).await?;
+    let (bm_code, bm) = post(ctx, front, true, Some(&b.token), my_path, my_req).await?;
+    let mut want_a = vec![mine(a_path, &a, &repo), mine(q_path, &a, &q_repo)];
+    want_a.sort();
+    p.check(
+        &format!("[LP8{tag}] lore.myLocks through {front}: A -> 200 with exactly A's locks on R and Q, not B's on R nor C's on Q; C, who reads R but not Q, -> 200 and empty though it holds Q's lock; B, reading neither, -> 200 and empty"),
+        q_locks == 2
+            && am_code == 200
+            && lock_rows(&am) == want_a
+            && cm_code == 200
+            && lock_rows(&cm).is_empty()
+            && cm.get("locks").is_some()
+            && bm_code == 200
+            && lock_rows(&bm).is_empty()
+            && bm.get("locks").is_some(),
+        format!("lock_rows_q={q_locks} a={am_code} {am} c={cm_code} {cm} b={bm_code} {bm} want_a={want_a:?}"),
     );
     Ok(())
 }

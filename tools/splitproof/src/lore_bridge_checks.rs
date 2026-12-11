@@ -558,7 +558,7 @@ pub(super) fn wire_branch(id: &[u8], name: &str, head: &[u8]) -> BranchListRespo
     }
 }
 
-fn wire_lock(branch: &[u8], hash: &[u8], path: &str, owner: &str) -> WireLock {
+pub(super) fn wire_lock(branch: &[u8], hash: &[u8], path: &str, owner: &str) -> WireLock {
     WireLock {
         resource: Some(Resource {
             branch: Bytes::copy_from_slice(branch),

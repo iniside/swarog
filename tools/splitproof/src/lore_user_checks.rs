@@ -29,8 +29,9 @@
 //!   exchanged token's audience is lore's resource server's, so this is the check that fails when
 //!   lore stops accepting `LORE_AUDIENCE`.
 //! - [LU6] with the exchanged token: UserGet for the user and a uuid naming nobody -> exactly the
-//!   user (`id` its uuid, `username` its handle, `display_name` its display name); UserFind by that
-//!   handle -> the same user; UserFind by display name -> nobody.
+//!   user (`id` its uuid, `username` its handle, `display_name` the handle too: lore names a user
+//!   by its handle, decision D1 of the lore-portal-review plan); UserFind by that handle -> the same
+//!   user; UserFind by the plain display name -> nobody.
 //! - [LU7] Register of a fresh id with an empty `authorization` (what a Lore server forwards for a
 //!   caller without one) and with the user's `swarog`-audience login token -> UNAUTHENTICATED both,
 //!   no row, and the two refusals' messages differ, so the swarog-audience token was refused after
@@ -280,12 +281,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         .users
         .user_find(bearing(UserFindRequest { partition: Default::default(), query: Some(Query::DisplayName(display.clone())) }, &exchanged)?)
         .await;
-    let want = vec![User { id: user.user_id.clone(), display_name: display.clone(), username: user.handle.clone() }];
+    let want = vec![User { id: user.user_id.clone(), display_name: user.handle.clone(), username: user.handle.clone() }];
     let got_users = got.as_ref().map(|r| r.get_ref().user.clone()).ok();
     let found = by_name.as_ref().map(|r| r.get_ref().user.clone()).ok();
     let by_display_users = by_display.as_ref().map(|r| r.get_ref().user.clone()).ok();
     p.check(
-        &format!("[LU6{tag}] with the exchanged token: UserGet for the user and a uuid naming nobody -> exactly the user (id, display name, handle as username); UserFind by the handle -> the user; UserFind by display name -> nobody"),
+        &format!("[LU6{tag}] with the exchanged token: UserGet for the user and a uuid naming nobody -> exactly the user (id, the handle as username and as display name); UserFind by the handle -> the user; UserFind by the plain display name -> nobody"),
         got_users.as_ref() == Some(&want) && found.as_ref() == Some(&want) && by_display_users == Some(Vec::new()),
         format!(
             "user_get={} {got_users:?} find_username={} {found:?} find_display={} {by_display_users:?} want={want:?}",
