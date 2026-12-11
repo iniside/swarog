@@ -111,13 +111,13 @@ window.PAGES = window.PAGES || {};
     { label: "Last seen", sorted: "desc" }, { label: "Created" },
   ];
   P.users = {
-    meta: { nav: "users", crumbs: [["Users", "players.html"], ["Users"]] },
+    meta: { nav: "users", crumbs: [["Users", "users.html"], ["Users"]] },
     render: () => {
       const cols = listCols.map(c => c.c ? { ...c, label: c.label } : c);
       const rows = D.users.map(u => ({
-        href: `player.html?u=${u.handle}`,
+        href: `user.html?u=${u.handle}`,
         cells: [
-          `<span class="user-cell">${UI.avatar(u)}<span><a href="player.html?u=${u.handle}" style="color:var(--text);font-weight:500">${esc(u.handle)}</a>${u.kind === "staff" ? ` <span class="muted">${esc(u.name)}</span>` : ""}</span></span>`,
+          `<span class="user-cell">${UI.avatar(u)}<span><a href="user.html?u=${u.handle}" style="color:var(--text);font-weight:500">${esc(u.handle)}</a>${u.kind === "staff" ? ` <span class="muted">${esc(u.name)}</span>` : ""}</span></span>`,
           badge(u.kind, u.kind === "staff" ? "accent" : "", true),
           status(u.status),
           u.providers.map(p => `<span class="tag">${p}</span>`).join(" "),
@@ -218,7 +218,7 @@ window.PAGES = window.PAGES || {};
       P.currentUser = u;
       const tabs = REG.userTabs.filter(t => !t.when || t.when(u));
       const active = tabs.find(t => t.id === (P.tab || q.get("tab"))) ? (P.tab || q.get("tab")) : "profile";
-      P.user.meta.crumbs = [["Users", "players.html"], ["Users", "players.html"], [esc(u.handle)]];
+      P.user.meta.crumbs = [["Users", "users.html"], ["Users", "users.html"], [esc(u.handle)]];
       const facts = REG.userFacts.map(f => { const h = f.render(u); return h ? frag({ module: f.module, point: "entity.user.summary_field", prim: "SummaryFact" }, `<span>${h}</span>`, { inline: true, tag: "span" }) : ""; }).join("");
       const actions = REG.userHeaderActions.filter(a => !a.when || a.when(u)).map(a => frag({ module: a.module, point: "entity.user.header_action", prim: "MenuAction" }, `<button class="btn ${a.danger ? "danger-ghost" : ""}" onclick="${a.run}">${icon(a.icon)} ${esc(a.label)}</button>`, { inline: true, tag: "span" })).join("");
       const tabBar = tabs.map(t => frag({ module: t.module, point: "entity.user.tab", prim: t.prim }, `<button class="tab ${t.id === active ? "on" : ""}" onclick="PAGES.tab='${t.id}';REG.render()">${esc(t.label)}${t.count ? ` <span class="count">${t.count(u)}</span>` : ""}${t.state === "error" ? `<span class="dot err" title="module unavailable"></span>` : ""}${t.readonly ? `<span class="muted" title="read-only">${icon("lock")}</span>` : ""}</button>`, { inline: true, tag: "span" })).join("");
@@ -256,7 +256,7 @@ window.PAGES = window.PAGES || {};
     const c = charById[id];
     return [{ c: { module: "characters", point: "entity.character.row_action", prim: "MenuAction" }, label: "characters", items: [
       { label: "Open", icon: "external", run: `location.href='character.html?c=${id}'` },
-      { label: "Open owner", icon: "user", run: `location.href='player.html?u=${handleOf(c.user_id)}'` },
+      { label: "Open owner", icon: "user", run: `location.href='user.html?u=${handleOf(c.user_id)}'` },
       { label: "Copy id", icon: "copy", run: copyId(id) },
     ] }];
   });
@@ -268,7 +268,7 @@ window.PAGES = window.PAGES || {};
     const [gid, pid] = key.split("|");
     const m = D.memberships.find(x => x.group_id === gid && x.user_id === pid);
     return [{ c: { module: "groups", point: "entity.group.member_action", prim: "MenuAction" }, label: "groups", items: [
-      { label: "Open user", icon: "user", run: `location.href='player.html?u=${handleOf(pid)}'` },
+      { label: "Open user", icon: "user", run: `location.href='user.html?u=${handleOf(pid)}'` },
       { label: "Promote to admin…", icon: "shield", run: `PAGES.promote('${key}')`, disabled: m.role === "admin" ? "Already an admin of this group" : undefined },
     ] }];
   });
@@ -286,7 +286,7 @@ window.PAGES = window.PAGES || {};
 
   // ---------- characters list ----------
   P.characters = {
-    meta: { nav: "characters", crumbs: [["Users", "players.html"], ["Characters"]] },
+    meta: { nav: "characters", crumbs: [["Users", "users.html"], ["Characters"]] },
     render: () => {
       const classes = [...new Set(D.characters.map(c => c.class))].sort();
       const list = D.characters.filter(c => !P.charClass || c.class === P.charClass).sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -335,16 +335,16 @@ window.PAGES = window.PAGES || {};
       const c = charById[q.get("c")] || D.characters[0];
       const tabs = REG.characterTabs;
       const active = activeTab(tabs, q, "overview");
-      P.character.meta.crumbs = [["Users", "players.html"], ["Characters", "characters.html"], [esc(c.name)]];
+      P.character.meta.crumbs = [["Users", "users.html"], ["Characters", "characters.html"], [esc(c.name)]];
       const tabBar = tabs.map(t => tabButton("entity.character.tab", t, active, t.count && t.count(c))).join("");
-      const actions = frag({ module: "characters", point: "entity.character.header_action", prim: "MenuAction" }, `<a class="btn" href="player.html?u=${handleOf(c.user_id)}">${icon("user")} Open owner</a>`, { inline: true, tag: "span" }) + `<button class="btn icon" aria-label="More actions" onclick="UI.openMenu(event,'character','${c.id}')">${icon("more")}</button>`;
+      const actions = frag({ module: "characters", point: "entity.character.header_action", prim: "MenuAction" }, `<a class="btn" href="user.html?u=${handleOf(c.user_id)}">${icon("user")} Open owner</a>`, { inline: true, tag: "span" }) + `<button class="btn icon" aria-label="More actions" onclick="UI.openMenu(event,'character','${c.id}')">${icon("more")}</button>`;
       return entityHeader("entity.character (host)", charAvatar(c, true), `<h1>${esc(c.name)}</h1>${badge(c.class, "", true)}`, factsOf(REG.characterFacts, "entity.character.summary_field", c), actions, tabBar) + charTab[active](c);
     },
   };
 
   // ---------- groups list ----------
   P.groups = {
-    meta: { nav: "groups", crumbs: [["Users", "players.html"], ["Groups"]] },
+    meta: { nav: "groups", crumbs: [["Users", "users.html"], ["Groups"]] },
     render: () => {
       const list = D.groups.filter(g => !P.groupPolicy || g.join_policy === P.groupPolicy).sort((a, b) => b.created_at.localeCompare(a.created_at));
       const tbl = table({
@@ -393,7 +393,7 @@ window.PAGES = window.PAGES || {};
       const g = groupById[q.get("g")] || D.groups[0];
       const tabs = REG.groupTabs;
       const active = activeTab(tabs, q, "members");
-      P.group.meta.crumbs = [["Users", "players.html"], ["Groups", "groups.html"], [esc(g.name)]];
+      P.group.meta.crumbs = [["Users", "users.html"], ["Groups", "groups.html"], [esc(g.name)]];
       const tabBar = tabs.map(t => tabButton("entity.group.tab", t, active, t.count && t.count(g))).join("");
       const actions = `<button class="btn icon" aria-label="More actions" onclick="UI.openMenu(event,'group','${g.id}')">${icon("more")}</button>`;
       return entityHeader("entity.group (host)", UI.avatar({ name: g.name, color: "var(--accent)" }, true), `<h1>${esc(g.name)}</h1>${policyBadge(g.join_policy)}`, factsOf(REG.groupFacts, "entity.group.summary_field", g), actions, tabBar) + groupTab[active](g);

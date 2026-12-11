@@ -11,7 +11,7 @@
 
   const prims = [
     {
-      id: "DataTable", name: "Data table", used: ["players.html", "lore-repos.html", "lore-locks.html", "apikeys.html", "audit.html", "events.html", "economy.html"],
+      id: "DataTable", name: "Data table", used: ["users.html", "lore-repos.html", "lore-locks.html", "apikeys.html", "audit.html", "events.html", "economy.html"],
       desc: "Rows of one entity kind with server-side search, typed filters, sort, pagination, selection and per-row actions. Columns may come from other modules (<span class='tag'>entity.user.list_column</span>); a failing column degrades to an icon, not a failed table.",
       data: `
 DataTable {
@@ -31,7 +31,7 @@ EntityRef   = "user:7f3a9c21" | "repository:ashfall-game" | "apikey:ak_9f2c"`,
       demo: () => panel({ c: C("lore", "page", "DataTable"), title: "Open locks", meta: "ashfall-game", flush: true, noForce: true, body: table({ selectable: true, filters: [{ k: "Owner", v: "any" }], cols: [{ label: "File" }, { label: "Owner" }, { label: "Held" }], rows: sampleRows, rowMenu: () => `<button class="btn sm icon ghost" onclick="UI.openMenu(event,'lock','L-2291')">${icon("more")}</button>`, total: "3 of 14", page: "1 / 5" }) }),
     },
     {
-      id: "EntityDetail", name: "Entity detail", used: ["player.html", "lore-repo.html"],
+      id: "EntityDetail", name: "Entity detail", used: ["user.html", "lore-repo.html"],
       desc: "Host for one entity: header (title, status, facts), header actions and a tab strip. The portal owns the frame; <b>every tab, fact and action is a contribution</b> keyed by entity kind, so a new module adds a Wallet or Lore tab without touching the host.",
       data: `
 EntityKind  { kind: "user" | "repository" | "apikey" | …, owner: Module,
@@ -107,7 +107,7 @@ KpiTile {
       demo: () => `<div class="grid g-2">${kpi({ c: C("accounts", "dashboard.tile", "KpiTile"), label: "Active users (24 h)", value: "38,412", noForce: true })}${kpi({ c: C("wallet", "dashboard.tile", "KpiTile"), label: "Embers spent (24 h)", value: "1.94 M", state: "error", noForce: true })}</div>`,
     },
     {
-      id: "Timeline", name: "Event timeline / log", used: ["lore-events.html", "index.html", "scheduler.html", "config.html", "player.html?tab=inbox"],
+      id: "Timeline", name: "Event timeline / log", used: ["lore-events.html", "index.html", "scheduler.html", "config.html", "user.html?tab=inbox"],
       desc: "Time-ordered entries grouped by day, newest first, cursor-paginated backwards. Entries carry actor and target refs so they link across modules. Can be live (appends) or static.",
       data: `
 Timeline { entries: Entry[], cursor_before?: Cursor, live?: bool }
@@ -171,7 +171,7 @@ ProcessStatus extends item { pid, host, ports: (name, port)[],
       demo: () => panel({ c: C("portal", "dashboard.health", "ServiceStatus"), flush: true, noForce: true, title: "Service health", body: UI.services(D.services.filter(s => ["wallet-svc", "mail-svc", "lore-svc"].includes(s.name))) }),
     },
     {
-      id: "PropertyList", name: "Property list", used: ["player.html", "lore-server.html", "lore-events.html"],
+      id: "PropertyList", name: "Property list", used: ["user.html", "lore-server.html", "lore-events.html"],
       desc: "Label → value pairs for one object. Values are Cells, so refs, badges and mono values look the same as in tables.",
       data: `PropertyList { items: (label, Cell)[], columns?: 1 | 2 }`,
       actions: ["Optional panel tool: Edit → Form"],
@@ -199,7 +199,7 @@ Panel.tools = [Copy]                    // copies the printed text`,
       demo: () => panel({ c: C("lore", "page", "TimeSeriesChart"), title: "Seats & TB", noForce: true, body: UI.chart({ labels: D.billing.months, right: true, series: [{ values: D.billing.seats, max: 10, color: "var(--chart-1)", unit: "seats" }, { values: D.billing.tb, max: 15, color: "var(--chart-2)", unit: "TB" }] }) }),
     },
     {
-      id: "MenuAction", name: "Action (row / header / bulk)", used: ["players.html", "lore-locks.html", "apikeys.html"],
+      id: "MenuAction", name: "Action (row / header / bulk)", used: ["users.html", "lore-locks.html", "apikeys.html"],
       desc: "The unit of behaviour other modules hang on someone else's entity. The portal groups actions by module, shows disabled ones with a reason (module down, missing permission) and routes the click to a Form, ConfirmAction or direct invoke.",
       data: `
 ActionDef {
@@ -253,9 +253,9 @@ NavEntry   { section, id, label, icon, order, page: PageId,
     ["AttentionList", "index.html", "Portal host that sorts AttentionItems from all modules"],
     ["FacetBar", "lore-locks.html", "DataTable filter values with counts, shown above the table"],
     ["ProcessStatus", "lore-server.html", "ServiceStatus single-item variant"],
-    ["EntityTab", "player.html", "EntityDetail tab contribution: label, order, optional count, Panel[]"],
-    ["SummaryFact", "player.html", "EntityDetail header fact: one Cell"],
-    ["Column", "players.html", "DataTable column contributed to another module's table: Column + batched Cell[]"],
+    ["EntityTab", "user.html", "EntityDetail tab contribution: label, order, optional count, Panel[]"],
+    ["SummaryFact", "user.html", "EntityDetail header fact: one Cell"],
+    ["Column", "users.html", "DataTable column contributed to another module's table: Column + batched Cell[]"],
     ["NavSection", "index.html", "NavEntry group: id, label, order"],
     ["Breadcrumbs", "index.html", "Shell-derived from NavSection, NavEntry and EntityKind.resolve; no module input"],
   ];

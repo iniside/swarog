@@ -15,7 +15,7 @@ window.REG = (() => {
   // nav.entry
   const nav = [
     { module: "portal", section: "overview", id: "dashboard", label: "Dashboard", icon: "home", href: "index.html" },
-    { module: "accounts", section: "users", id: "users", label: "Users", icon: "users", href: "players.html", count: "214,903" },
+    { module: "accounts", section: "users", id: "users", label: "Users", icon: "users", href: "users.html", count: "214,903" },
     { module: "characters", section: "users", id: "characters", label: "Characters", icon: "swords", href: "characters.html", count: String(D.characters.length) },
     { module: "groups", section: "users", id: "groups", label: "Groups", icon: "group", href: "groups.html", count: String(D.groups.length) },
     { module: "lore", section: "lore", id: "lore.repos", label: "Repositories", icon: "repo", href: "lore-repos.html", count: "6" },
@@ -39,7 +39,7 @@ window.REG = (() => {
 
   // search.provider — each provider answers independently; one may time out.
   const search = [
-    { module: "accounts", kind: "user", label: "Users", icon: "user", results: q => D.users.filter(u => !q || u.handle.toLowerCase().includes(q) || u.name.toLowerCase().includes(q)).slice(0, 5).map(u => ({ title: u.handle, sub: `${u.kind} · ${u.id.slice(0, 8)}`, right: u.status, href: `player.html?u=${u.handle}` })) },
+    { module: "accounts", kind: "user", label: "Users", icon: "user", results: q => D.users.filter(u => !q || u.handle.toLowerCase().includes(q) || u.name.toLowerCase().includes(q)).slice(0, 5).map(u => ({ title: u.handle, sub: `${u.kind} · ${u.id.slice(0, 8)}`, right: u.status, href: `user.html?u=${u.handle}` })) },
     { module: "lore", kind: "repository", label: "Lore repositories", icon: "repo", results: q => D.repos.filter(r => !q || r.name.includes(q)).slice(0, 4).map(r => ({ title: r.name, sub: `${r.branches} branches · default ${r.branch}`, right: `${r.locks} locks`, href: `lore-repo.html?r=${r.name}` })) },
     { module: "apikeys", kind: "apikey", label: "API keys", icon: "key", results: q => D.apiKeys.filter(k => !q || k.name.includes(q) || k.id.includes(q)).slice(0, 3).map(k => ({ title: k.name, sub: `${k.id} · role ${k.role}`, right: k.status, href: "apikeys.html" })) },
     { module: "wallet", kind: "transaction", label: "Wallet transactions", icon: "coins", timeout: true },
@@ -47,7 +47,7 @@ window.REG = (() => {
 
   // dashboard.tile
   const tiles = [
-    { module: "accounts", label: "Active users (24 h)", value: "38,412", href: "players.html" },
+    { module: "accounts", label: "Active users (24 h)", value: "38,412", href: "users.html" },
     { module: "storage", label: "Cloud saves used", value: "1.82", unit: "TB", delta: "10,000 slots / user" },
     { module: "mail", label: "Mail queue", value: "312", href: "mail.html" },
     { module: "core.events", label: "Paused subscriptions", value: "1", unit: "/ 7", delta: '<span class="down">inventory.character-created.v1</span>', href: "events.html" },
@@ -116,7 +116,7 @@ window.REG = (() => {
   // entity.user.row_action — grouped per module in the row menu.
   const userRowActions = [
     { module: "accounts", items: [
-      { label: "Open detail", icon: "external", run: "location.href='player.html?u=$'" },
+      { label: "Open detail", icon: "external", run: "location.href='user.html?u=$'" },
       { label: "Suspend account…", icon: "ban", run: "PAGES.suspend('$')" },
       { label: "Delete account…", icon: "trash", danger: true, run: "PAGES.deleteAccount('$')" },
     ] },

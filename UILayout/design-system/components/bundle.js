@@ -103,7 +103,7 @@ window.UI = (() => {
     const u = window.DATA?.byHandle?.[handle];
     if (!u) return `<span class="mono">${esc(handle)}</span>`;
     const inner = `<span class="user-cell">${avatar(u)}<span>${esc(u.handle)}</span></span>`;
-    return link ? `<a href="player.html?u=${u.handle}" style="color:inherit">${inner}</a>` : inner;
+    return link ? `<a href="user.html?u=${u.handle}" style="color:inherit">${inner}</a>` : inner;
   };
   const repoLink = name => `<a href="lore-repo.html?r=${name}" class="mono">${esc(name)}</a>`;
   const ref = (kind, id) => `<span class="tag">${esc(kind)}:${esc(id)}</span>`;
