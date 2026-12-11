@@ -68,7 +68,7 @@
   <!-- logged in -->
   <section id="account" style="display:none">
     <div class="kv">
-      <div>player_id</div><div><code id="pid"></code></div>
+      <div>user_id</div><div><code id="pid"></code></div>
       <div>display name</div><div id="dname"></div>
     </div>
     <label style="margin-top:18px">Linked identities</label>
@@ -172,7 +172,7 @@ async function refresh(renewed) {
     return refresh(true);
   }
   const me = await r.json();
-  $("pid").textContent = me.player_id;
+  $("pid").textContent = me.user_id;
   $("dname").textContent = me.display_name;
   $("identities").innerHTML = (me.identities || [])
     .map(i => `<span class="id"><b>${i.provider}</b> · ${i.subject}</span>`).join("") || '<span class="muted">none</span>';

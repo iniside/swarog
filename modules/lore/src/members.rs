@@ -67,8 +67,8 @@ impl LorePlayer {
     pub(crate) async fn handles(&self, ids: Vec<String>) -> Result<HashMap<String, String>, Error> {
         let mut handles = HashMap::new();
         for batch in ids.chunks(MAX_LOOKUP_IDS) {
-            let found = self.players.players_by_id(batch.to_vec()).await?;
-            handles.extend(found.into_iter().map(|p| (p.player_id, p.handle)));
+            let found = self.players.users_by_id(batch.to_vec()).await?;
+            handles.extend(found.into_iter().map(|p| (p.user_id, p.handle)));
         }
         Ok(handles)
     }
@@ -111,7 +111,7 @@ impl LorePlayer {
         let Some(found) = self.players.find_by_handle(handle).await? else {
             return Err(Error::invalid(UNKNOWN_HANDLE));
         };
-        let principal = Principal { kind: PrincipalKind::User, id: found.player_id.clone() };
+        let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
         let granted = self.write.grant_checked(KIND.to_string(), repository.clone(), principal, None, role.clone(), None);
         let granted = granted.await;
         match granted {
@@ -119,8 +119,8 @@ impl LorePlayer {
             Err(e) if is_conflict(&e, authzapi::ALREADY_GRANTED) => return Err(Error::conflict(ALREADY_MEMBER)),
             Err(e) => return Err(member_write(e)),
         }
-        tracing::info!(repository = %repository, by = %caller.id, player = %found.player_id, role = %role, "lore: member added");
-        Ok(Member { player: found.player_id, handle: found.handle, role })
+        tracing::info!(repository = %repository, by = %caller.id, player = %found.user_id, role = %role, "lore: member added");
+        Ok(Member { player: found.user_id, handle: found.handle, role })
     }
 
     /// The member `player` a change or remove acts on: the caller manages the repository

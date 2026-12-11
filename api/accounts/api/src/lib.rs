@@ -31,7 +31,7 @@ pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
 /// discriminator.
 pub const MAX_HANDLE_BYTES: usize = MAX_DISPLAY_NAME_BYTES + 5;
 
-/// Maximum number of ids one [`Directory::players_by_id`] call may carry — the bound
+/// Maximum number of ids one [`Directory::users_by_id`] call may carry — the bound
 /// on the work a single batched lookup can ask of the store.
 pub const MAX_LOOKUP_IDS: usize = 256;
 
@@ -177,12 +177,12 @@ pub const GOOGLE_ENV_KEYS: &[&str] = &[
 ];
 
 /// The result of a successful register/login/refresh: the caller's product-scoped
-/// `player_id`, the short-lived opaque bearer token minted for it, and the refresh
+/// `user_id`, the short-lived opaque bearer token minted for it, and the refresh
 /// token that renews it. The serde field names are the public HTTP response shape
-/// (`{player_id, token, refresh_token, access_expires_in_secs}`).
+/// (`{user_id, token, refresh_token, access_expires_in_secs}`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
-    pub player_id: String,
+    pub user_id: String,
     pub token: String,
     /// The single-use refresh token: presenting it to [`Auth::refresh`] consumes it
     /// and yields its successor. It outlives `token` and belongs to a family whose
@@ -200,7 +200,7 @@ pub struct Session {
 /// re-derive it afterwards: only its digest is stored.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuestSession {
-    pub player_id: String,
+    pub user_id: String,
     pub token: String,
     /// The device's refresh token, rotated through [`Auth::refresh`] exactly like a
     /// [`Session`]'s, and empty under the same rule: when the client does not hold the
@@ -230,7 +230,7 @@ pub struct DeleteTicket {
 /// operator reads afterwards.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteReceipt {
-    pub player_id: String,
+    pub user_id: String,
     pub handle: String,
     pub deleted_at: String,
 }
@@ -251,20 +251,20 @@ pub struct IdentityRef {
 /// handle it had no way to learn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeView {
-    pub player_id: String,
+    pub user_id: String,
     pub display_name: String,
     pub handle: String,
     pub identities: Vec<IdentityRef>,
 }
 
-/// One player as the rest of the backend sees it: the product-scoped `player_id`, the
+/// One player as the rest of the backend sees it: the product-scoped `user_id`, the
 /// chosen `display_name`, the globally unique `handle` (`"Name#1234"` — a display name
 /// alone is NOT unique) and, as an RFC3339 instant, when the player's longest-lived
 /// live session expires. `online_until` is EMPTY when no session is live; it is a
 /// session fact, not socket presence — nothing here observes a connected client.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlayerSummary {
-    pub player_id: String,
+pub struct UserSummary {
+    pub user_id: String,
     pub display_name: String,
     pub handle: String,
     pub online_until: String,
@@ -284,14 +284,14 @@ pub trait Directory: Send + Sync {
     /// renders the rest of its list. Order does not follow `ids`. More than
     /// [`MAX_LOOKUP_IDS`] ids is `Invalid` (400).
     #[retry_safe]
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error>;
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error>;
 
     /// The player whose `"Name#1234"` handle matches, case-insensitively on the name
     /// half. `Ok(None)` is a genuine miss — an unknown handle and a malformed one are
     /// the same answer, so the method is not a grammar oracle. Over
     /// [`MAX_HANDLE_BYTES`] is `Invalid` (400).
     #[retry_safe]
-    async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error>;
+    async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error>;
 }
 
 /// One OIDC client as the rest of the backend sees it: its store-assigned `client_id`, the
@@ -348,21 +348,21 @@ pub struct TokenStateSnapshot {
     pub keys: Vec<PublicJwk>,
     /// Token families (`sid`) whose every token is refused.
     pub revoked_families: Vec<String>,
-    /// Cut-offs by player (`sub`).
-    pub revoked_players: Vec<Revoked>,
+    /// Cut-offs by user (`sub`).
+    pub revoked_users: Vec<Revoked>,
     /// Cut-offs by client (`client_id`).
     pub revoked_clients: Vec<Revoked>,
 }
 
-/// Who an access token speaks for: a player, or a confidential client holding a service token.
+/// Who an access token speaks for: a user, or a confidential client holding a service token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SubjectKind {
-    Player,
+    User,
     Client,
 }
 
-/// The subject of an access token [`TokenVerifier`] accepted: `id` is the player's id for
-/// [`SubjectKind::Player`] and the client's id for [`SubjectKind::Client`].
+/// The subject of an access token [`TokenVerifier`] accepted: `id` is the user's id for
+/// [`SubjectKind::User`] and the client's id for [`SubjectKind::Client`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifiedSubject {
     pub kind: SubjectKind,
@@ -378,7 +378,7 @@ pub trait TokenVerifier: Send + Sync {
     /// The subject of `token` when it is an ES256 `at+jwt` of this issuer, signed by a live
     /// key, for one of `audiences`, not expired and not revoked, and its player or client
     /// still exists. A token with `is_service_account` set is a [`SubjectKind::Client`]
-    /// token, refused by its client's cut-off; any other is a [`SubjectKind::Player`] token,
+    /// token, refused by its client's cut-off; any other is a [`SubjectKind::User`] token,
     /// refused by its family's, player's or client's. Every failed check is `Ok(None)`;
     /// `audiences` empty, over [`MAX_VERIFY_AUDIENCES`] or holding [`SWAROG_AUDIENCE`] is
     /// `Invalid`; keys, revocations or rows that cannot be read are `Unavailable`.
@@ -506,7 +506,7 @@ pub trait Auth: Send + Sync {
     async fn refresh(&self, refresh_token: String) -> Result<Session, Error>;
 
     /// The caller's own player + identities (identity injected by the gateway after
-    /// bearer verification — the AuthPlayer trust boundary). 200.
+    /// bearer verification — the AuthUser trust boundary). 200.
     #[http(verb = "GET", path = "/accounts/me", auth = "user", success = 200)]
     #[retry_safe]
     async fn me(&self, identity: Identity) -> Result<MeView, Error>;

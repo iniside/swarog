@@ -93,7 +93,7 @@ async fn player_label_answers_each_handle_and_leaves_out_a_missing_player() {
     let mut ids = Vec::new();
     for name in ["LabelA", "LabelB"] {
         let email = format!("{name}-{}@test.local", suffix());
-        ids.push(svc.register(email, "pw".into(), name.into(), test_client()).await.unwrap().player_id);
+        ids.push(svc.register(email, "pw".into(), name.into(), test_client()).await.unwrap().user_id);
     }
     let refs = vec![ids[0].clone(), NO_PLAYER.to_string(), "not-a-uuid".to_string(), ids[1].clone()];
     let answer = AccountsAdmin::new(Arc::clone(&svc)).panel(label_query(refs)).await;
@@ -131,7 +131,7 @@ async fn player_search_hit_links_to_the_player_entity() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("Seeker-{}@test.local", suffix());
-    let id = svc.register(email, "pw".into(), "Seeker".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), "Seeker".into(), test_client()).await.unwrap().user_id;
     let query = SearchQuery { module: "accounts".to_string(), kind: "player".to_string(), q: id.clone(), limit: 10 };
     let hits = AccountsAdmin::new(Arc::clone(&svc)).search(query).await;
     cleanup_player(&pool, &id).await;
@@ -195,7 +195,7 @@ async fn players_table_finds_by_id_handle_email_and_substring_and_filters_by_pro
     let (_ctx, svc) = wired(&pool).await;
     let name = format!("Find{}", suffix());
     let email = format!("{}@test.local", name.to_lowercase());
-    let id = svc.register(email.clone(), "pw".into(), name.clone(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email.clone(), "pw".into(), name.clone(), test_client()).await.unwrap().user_id;
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     let row = admin.svc.store.player_row(&id).await.unwrap().unwrap();
     let handle = format!("{}#{}", name.to_lowercase(), row.discriminator);
@@ -255,7 +255,7 @@ async fn nav_counter_draws_the_player_count_with_separators() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("count-{}@test.local", suffix());
-    let id = svc.register(email, "pw".into(), "Counted".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), "Counted".into(), test_client()).await.unwrap().user_id;
     let body = AccountsAdmin::new(Arc::clone(&svc)).panel(query("nav.players")).await;
     cleanup_player(&pool, &id).await;
 
@@ -285,7 +285,7 @@ async fn sessions_panel_lists_the_families_revoke_all_counts_newest_first() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("sess-{}@test.local", suffix());
     let registered = svc.register(email.clone(), "pw".into(), "Sess".into(), test_client()).await.unwrap();
-    let id = registered.player_id.clone();
+    let id = registered.user_id.clone();
     // A rotated family stays one live family.
     let rotated = svc.refresh(registered.refresh_token.clone()).await.unwrap();
     let second = svc.login(email.clone(), "pw".into(), test_client()).await.unwrap();
@@ -349,7 +349,7 @@ async fn identities_panel_masks_the_subject_and_counts_the_links() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("ident-{}@test.local", suffix().to_lowercase());
-    let id = svc.register(email.clone(), "pw".into(), "Ident".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email.clone(), "pw".into(), "Ident".into(), test_client()).await.unwrap().user_id;
     let linked = svc.link_identity(&id, "epic", &format!("ident-{}", suffix())).await.map(|_| ());
     let body = AccountsAdmin::new(Arc::clone(&svc)).panel(player_query("identities", &id)).await;
     cleanup_player(&pool, &id).await;
@@ -459,7 +459,7 @@ async fn player_panels_draw_the_handle_and_refuse_a_missing_or_absent_player() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("Head-{}@test.local", suffix());
-    let id = svc.register(email, "pw".into(), "Head".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), "Head".into(), test_client()).await.unwrap().user_id;
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     let header = admin.panel(player_query("header", &id)).await;
     let fact = admin.panel(player_query("fact.id", &id)).await;
@@ -486,7 +486,7 @@ async fn player_search_answers_nothing_for_another_kind_or_a_blank_query() {
     let (_ctx, svc) = wired(&pool).await;
     let name = format!("Srch{}", suffix().replace(['-', '_'], "x"));
     let email = format!("{name}@test.local");
-    let id = svc.register(email, "pw".into(), name.clone(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), name.clone(), test_client()).await.unwrap().user_id;
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     let search = |kind: &str, q: String| SearchQuery {
         module: "accounts".to_string(),
@@ -509,7 +509,7 @@ async fn active_tile_and_profile_draw_nothing_the_store_cannot_back() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prof-{}@test.local", suffix());
-    let id = svc.register(email, "pw".into(), "Prof".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), "Prof".into(), test_client()).await.unwrap().user_id;
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     let tile = admin.panel(query("tile.active")).await;
     let profile = admin.panel(player_query("profile", &id)).await;
@@ -641,7 +641,7 @@ async fn revoke_session_ends_one_family_and_a_repeat_or_a_foreign_family_is_noop
     let email = format!("rev1-{}@test.local", suffix());
     let first = svc.register(email.clone(), "pw".into(), "RevOne".into(), test_client()).await.unwrap();
     let second = svc.login(email, "pw".into(), test_client()).await.unwrap();
-    let id = first.player_id.clone();
+    let id = first.user_id.clone();
     let other_email = format!("rev1o-{}@test.local", suffix());
     let other = svc.register(other_email, "pw".into(), "RevOther".into(), test_client()).await.unwrap();
     let (a, b, foreign) = (
@@ -658,7 +658,7 @@ async fn revoke_session_ends_one_family_and_a_repeat_or_a_foreign_family_is_noop
     let cross = admin.invoke(revoke(REVOKE_SESSION, Some(&id), Some(&foreign))).await;
     let foreign_rows = family_rows(&pool, &foreign).await;
     cleanup_player(&pool, &id).await;
-    cleanup_player(&pool, &other.player_id).await;
+    cleanup_player(&pool, &other.user_id).await;
 
     assert!(matches!(revoked.unwrap(), InvokeOutcome::Ok { ref message, .. } if message == "Session revoked"));
     assert_eq!(rows.0, 0, "the revoked family keeps no token and no family row");
@@ -677,18 +677,18 @@ async fn revoke_all_ends_every_family_of_the_player_only_and_a_repeat_is_noop() 
     let email = format!("rev2-{}@test.local", suffix());
     let first = svc.register(email.clone(), "pw".into(), "RevAll".into(), test_client()).await.unwrap();
     svc.login(email, "pw".into(), test_client()).await.unwrap();
-    let id = first.player_id.clone();
+    let id = first.user_id.clone();
     let other_email = format!("rev2o-{}@test.local", suffix());
     let other = svc.register(other_email, "pw".into(), "RevAllOther".into(), test_client()).await.unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     let before = player_rows(&pool, &id).await;
     let revoked = admin.invoke(revoke(REVOKE_ALL, Some(&id), None)).await;
     let after = player_rows(&pool, &id).await;
-    let others = player_rows(&pool, &other.player_id).await;
+    let others = player_rows(&pool, &other.user_id).await;
     let repeat = admin.invoke(revoke(REVOKE_ALL, Some(&id), None)).await;
     let player_kept = svc.store.player_row(&id).await.unwrap().is_some();
     cleanup_player(&pool, &id).await;
-    cleanup_player(&pool, &other.player_id).await;
+    cleanup_player(&pool, &other.user_id).await;
 
     assert_eq!(before, 4, "two logins: two tokens and two families");
     assert!(matches!(revoked.unwrap(), InvokeOutcome::Ok { ref message, .. } if message == "All sessions revoked"));
@@ -726,7 +726,7 @@ async fn revoke_all_prepare_names_the_player_and_counts_live_sessions() {
     let email = format!("rev3-{}@test.local", suffix());
     let first = svc.register(email.clone(), "pw".into(), "RevPrep".into(), test_client()).await.unwrap();
     svc.login(email, "pw".into(), test_client()).await.unwrap();
-    let id = first.player_id.clone();
+    let id = first.user_id.clone();
     let handle = svc.store.player_row(&id).await.unwrap().map(|r| {
         crate::store::render_handle(&r.display_name, &r.discriminator)
     });
@@ -763,7 +763,7 @@ async fn revoke_all_waits_for_a_racing_login_and_revokes_it_whole() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev4-{}@test.local", suffix());
-    let id = svc.register(email.clone(), "pw".into(), "RevRace".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email.clone(), "pw".into(), "RevRace".into(), test_client()).await.unwrap().user_id;
     let mut stamp_gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut stamp_gate).await;
     sqlx::query("SELECT 1 FROM accounts.identities WHERE player_id = $1::uuid FOR UPDATE")
@@ -791,7 +791,7 @@ async fn revoke_all_waits_for_a_racing_login_and_revokes_it_whole() {
     assert!(login_pid.is_some(), "the login must park at its identity stamp");
     assert!(waited, "Revoke all must wait on the login holding the player row");
     let session = session.unwrap();
-    assert_eq!(session.player_id, id);
+    assert_eq!(session.user_id, id);
     assert!(matches!(revoked.unwrap(), InvokeOutcome::Ok { .. }));
     assert_eq!(left, 0, "the login that committed first is revoked whole: token and family");
 }
@@ -807,7 +807,7 @@ async fn a_refresh_racing_revoke_all_finishes_first_and_is_revoked_whole() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev6-{}@test.local", suffix());
     let first = svc.register(email, "pw".into(), "RevRefresh".into(), test_client()).await.unwrap();
-    let id = first.player_id.clone();
+    let id = first.user_id.clone();
     let mut token_gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut token_gate).await;
     sqlx::query("SELECT 1 FROM accounts.refresh_tokens WHERE token = $1 FOR UPDATE")
@@ -847,7 +847,7 @@ async fn revoke_all_counts_and_revokes_only_families_that_still_grant_access() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev7-{}@test.local", suffix());
-    let id = svc.register(email, "pw".into(), "RevDead".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), "RevDead".into(), test_client()).await.unwrap().user_id;
     for sql in [EXPIRE_PLAYER_REFRESH, EXPIRE_PLAYER_ACCESS] {
         sqlx::query(sql)
         .bind(&id)
@@ -883,7 +883,7 @@ async fn revoke_all_counts_and_ends_a_browser_session() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev6-{}@test.local", suffix());
-    let id = svc.register(email, "pw".into(), "RevBrowser".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), "RevBrowser".into(), test_client()).await.unwrap().user_id;
     let mut tx = pool.begin().await.unwrap();
     svc.store.kill_player_families_tx(&mut tx, &id).await.unwrap();
     tx.commit().await.unwrap();
@@ -924,7 +924,7 @@ async fn a_login_racing_revoke_all_waits_and_survives_whole() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev5-{}@test.local", suffix());
-    let id = svc.register(email.clone(), "pw".into(), "RevLate".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email.clone(), "pw".into(), "RevLate".into(), test_client()).await.unwrap().user_id;
     let mut gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut gate).await;
     let killed = svc.store.kill_player_families_tx(&mut gate, &id).await.unwrap();
@@ -1039,7 +1039,7 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
     assert!(!stored.1.contains(&password));
     assert_eq!(families_after_create, 0, "Create account mints no token family");
     assert_eq!(registered, 1, "one user.registered rides the create's tx");
-    assert_eq!(login.unwrap().player_id, id, "the revealed password signs in");
+    assert_eq!(login.unwrap().user_id, id, "the revealed password signs in");
     let email_error = |outcome: Result<InvokeOutcome, opsapi::Error>, key: &str| match outcome.unwrap() {
         InvokeOutcome::FieldErrors(errors) => errors.contains_key(key),
         other => panic!("a refused create is a field error: {other:?}"),
@@ -1059,7 +1059,7 @@ async fn reset_password_ends_every_login_and_only_the_new_password_signs_in() {
     let email = format!("Reset-{}@test.local", suffix());
     let lower = email.to_ascii_lowercase();
     let first = svc.register(email, "old-pw".into(), "ResetMe".into(), test_client()).await.unwrap();
-    let id = first.player_id.clone();
+    let id = first.user_id.clone();
     let browser = svc.store.create_browser_session(&id).await.unwrap().unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     let spec = admin.prepare(prepare_call(RESET_PASSWORD, Some(&id))).await;
@@ -1082,7 +1082,7 @@ async fn reset_password_ends_every_login_and_only_the_new_password_signs_in() {
     assert!(bearer.is_none(), "the old access token is refused");
     assert!(browser_left.is_none(), "the browser session is gone");
     assert_eq!(old_login.unwrap_err().status, Status::Unauthorized, "the old password fails");
-    assert_eq!(new_login.unwrap().player_id, id, "the revealed password signs in");
+    assert_eq!(new_login.unwrap().user_id, id, "the revealed password signs in");
     assert_ne!(second, password, "every reset generates a new password");
 }
 
@@ -1094,7 +1094,7 @@ async fn a_password_verified_before_a_reset_mints_no_session_after_it() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("stale-{}@test.local", suffix());
     let lower = email.to_ascii_lowercase();
-    let id = svc.register(email, "old-pw".into(), "Stale".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "old-pw".into(), "Stale".into(), test_client()).await.unwrap().user_id;
     let verified = svc.verify_password(&lower, "old-pw".into()).await.unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     admin.invoke(revoke(RESET_PASSWORD, Some(&id), None)).await.unwrap();
@@ -1179,7 +1179,7 @@ async fn sessions_panel_lists_live_browser_sessions_without_their_token() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("brw-{}@test.local", suffix());
-    let id = svc.register(email, "pw".into(), "BrowserRow".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), "BrowserRow".into(), test_client()).await.unwrap().user_id;
     let browser = svc.store.create_browser_session(&id).await.unwrap().unwrap();
     let expired = svc.store.create_browser_session(&id).await.unwrap().unwrap();
     sqlx::query("UPDATE accounts.browser_sessions SET expires_at = now() - interval '1 minute' WHERE token_digest = $1")
@@ -1885,7 +1885,7 @@ async fn a_client_delete_waits_for_a_racing_login_and_cascades_its_family() {
     let grants = [accountsapi::grant_types::PASSWORD, accountsapi::grant_types::REFRESH_TOKEN];
     let client = insert_client(&pool, &grants).await;
     let email = format!("delcl1-{}@test.local", suffix());
-    let id = svc.register(email.clone(), "pw".into(), "DelClLogin".into(), client.clone()).await.unwrap().player_id;
+    let id = svc.register(email.clone(), "pw".into(), "DelClLogin".into(), client.clone()).await.unwrap().user_id;
     let mut player_gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut player_gate).await;
     sqlx::query("SELECT 1 FROM accounts.players WHERE id = $1::uuid FOR UPDATE")
@@ -1914,7 +1914,7 @@ async fn a_client_delete_waits_for_a_racing_login_and_cascades_its_family() {
 
     assert!(login_pid.is_some(), "the login must park at its family insert");
     assert!(waited, "the client delete must wait on the login holding the client row");
-    assert_eq!(session.expect("the login commits first").player_id, id);
+    assert_eq!(session.expect("the login commits first").user_id, id);
     assert!(matches!(deleted.expect("the delete finishes without a 500"), InvokeOutcome::Ok { .. }));
     assert_eq!(families, 0, "the delete cascades the family the login committed");
     assert_eq!(left, 0, "no token or session of the deleted client is left");
@@ -1931,7 +1931,7 @@ async fn a_client_delete_waits_for_a_racing_refresh_and_cascades_its_family() {
     let client = insert_client(&pool, &grants).await;
     let email = format!("delcl2-{}@test.local", suffix());
     let first = svc.register(email, "pw".into(), "DelClRefresh".into(), client.clone()).await.unwrap();
-    let id = first.player_id.clone();
+    let id = first.user_id.clone();
     let mut token_gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut token_gate).await;
     sqlx::query("SELECT 1 FROM accounts.refresh_tokens WHERE token = $1 FOR UPDATE")
@@ -2009,7 +2009,7 @@ async fn race_families(first: FamilyDeleter, second: FamilyDeleter) {
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &[accountsapi::grant_types::PASSWORD]).await;
     let email = format!("racefam-{}@test.local", suffix());
-    let id = svc.register(email, "pw".into(), "RaceFamilies".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email, "pw".into(), "RaceFamilies".into(), test_client()).await.unwrap().user_id;
     let ids: Vec<String> = sqlx::query_scalar(
         "SELECT id::text FROM (SELECT gen_random_uuid() AS id FROM generate_series(1, 7)) AS ids \
           ORDER BY id DESC",
@@ -2155,9 +2155,9 @@ async fn prune_race(child: PruneChild) {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prunerace-{}@test.local", suffix());
-    let player = svc.register(email, "pw".into(), "PruneRace".into(), test_client()).await.unwrap().player_id;
+    let player = svc.register(email, "pw".into(), "PruneRace".into(), test_client()).await.unwrap().user_id;
     let email = format!("prunegate-{}@test.local", suffix());
-    let other = svc.register(email, "pw".into(), "PruneGate".into(), test_client()).await.unwrap().player_id;
+    let other = svc.register(email, "pw".into(), "PruneGate".into(), test_client()).await.unwrap().user_id;
     let (target, gated): (String, String) = sqlx::query_as(
         "SELECT least(a, b)::text, greatest(a, b)::text \
            FROM (SELECT gen_random_uuid() AS a, gen_random_uuid() AS b) AS ids",

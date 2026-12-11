@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use accountsapi::{Directory, PlayerSummary, SubjectKind, TokenVerifier};
+use accountsapi::{Directory, UserSummary, SubjectKind, TokenVerifier};
 use authzapi::{Principal, PrincipalKind};
 use axum::Router;
 use futures::Stream;
@@ -78,7 +78,7 @@ impl Api {
             .map_err(verifier_status)?
             .ok_or_else(|| tonic::Status::unauthenticated(REFUSED_TOKEN))?;
         let kind = match subject.kind {
-            SubjectKind::Player => PrincipalKind::User,
+            SubjectKind::User => PrincipalKind::User,
             SubjectKind::Client => PrincipalKind::Client,
         };
         Ok(Principal { kind, id: subject.id })
@@ -103,7 +103,7 @@ impl UserService for Api {
         if ids.is_empty() {
             return Ok(Response::new(UserGetResponse { user: Vec::new() }));
         }
-        let found = self.directory.players_by_id(ids).await.map_err(status)?;
+        let found = self.directory.users_by_id(ids).await.map_err(status)?;
         Ok(Response::new(UserGetResponse {
             user: found.into_iter().map(user).collect(),
         }))
@@ -217,9 +217,9 @@ fn bearer(metadata: &MetadataMap) -> Option<&str> {
 }
 
 /// The Lore CLI shows `display_name`, so it carries the unique handle, never the free-form name.
-fn user(summary: PlayerSummary) -> User {
+fn user(summary: UserSummary) -> User {
     User {
-        id: summary.player_id,
+        id: summary.user_id,
         display_name: summary.handle.clone(),
         username: summary.handle,
     }

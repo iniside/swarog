@@ -154,7 +154,7 @@ async fn browser_intent_sets_swarog_session_and_issues_no_player_session() {
         .register(format!("epic-browser-{}@test.local", suffix().to_ascii_lowercase()), "pw".into(), "Other".into(), test_client())
         .await
         .unwrap()
-        .player_id;
+        .user_id;
     let held = svc.store.create_browser_session(&other).await.unwrap().unwrap().token;
 
     let form = client().get(format!("{base}/accounts/oidc/login")).send().await.unwrap();
@@ -424,7 +424,7 @@ async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
         .register(format!("epic-refused-{}@test.local", suffix().to_ascii_lowercase()), "pw".into(), "Other".into(), test_client())
         .await
         .unwrap()
-        .player_id;
+        .user_id;
     let held = svc.store.create_browser_session(&other).await.unwrap().unwrap().token;
     let form = client().get(format!("{base}/accounts/oidc/login")).send().await.unwrap();
     let csrf = cookie_value(&set_cookie(&form, web::LOGIN_CSRF_COOKIE));
@@ -581,7 +581,7 @@ async fn a_link_start_needs_no_client_id() {
         .unwrap();
         states.push(rows);
     }
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
 
     assert_eq!(
         statuses,

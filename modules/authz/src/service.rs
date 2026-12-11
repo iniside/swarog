@@ -417,7 +417,7 @@ impl Service {
             .get()
             .expect("authz.init must resolve the accounts directory before any op");
         let found = directory
-            .players_by_id(vec![player_id.to_string()])
+            .users_by_id(vec![player_id.to_string()])
             .await
             .map_err(|e| Error::unavailable(format!("player directory unavailable: {}", e.msg)))?;
         if found.is_empty() {
@@ -467,7 +467,7 @@ impl Service {
             Status::Invalid => e,
             _ => Error::unavailable(format!("player directory unavailable: {}", e.msg)),
         })?;
-        Ok(found.map(|p| p.player_id))
+        Ok(found.map(|p| p.user_id))
     }
 
     /// The kind under `lock`, or NotFound [`UNKNOWN_KIND`].

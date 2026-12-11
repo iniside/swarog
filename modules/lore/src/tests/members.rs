@@ -135,9 +135,9 @@ impl MemberAuthz {
         }
     }
 
-    fn summary(&self, id: &str, handle: &str) -> PlayerSummary {
-        PlayerSummary {
-            player_id: id.into(),
+    fn summary(&self, id: &str, handle: &str) -> UserSummary {
+        UserSummary {
+            user_id: id.into(),
             display_name: handle.split('#').next().unwrap_or_default().into(),
             handle: handle.into(),
             online_until: String::new(),
@@ -287,12 +287,12 @@ impl AuthzWrite for MemberAuthz {
 
 #[async_trait]
 impl Directory for MemberAuthz {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         let found = self.players.iter().filter(|(id, _)| ids.contains(id));
         Ok(found.map(|(id, handle)| self.summary(id, handle)).collect())
     }
 
-    async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
         let found = self.players.iter().find(|(_, held)| held.eq_ignore_ascii_case(&handle));
         Ok(found.map(|(id, handle)| self.summary(id, handle)))
     }

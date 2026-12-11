@@ -12,7 +12,7 @@ use catalog::{
     ROOT_DOMAINS_VAR, SERVER_READY_CHECK,
 };
 use opsapi::{Error, Status};
-use accountsapi::{PlayerSummary, VerifiedSubject};
+use accountsapi::{UserSummary, VerifiedSubject};
 use service::{
     check_name, from_hex, to_hex, Listed, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
     MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_RENAME, MAY_NOT_UNREGISTER, OWNER_ACTION, REGISTERED_ELSEWHERE,
@@ -167,11 +167,11 @@ impl TokenVerifier for Unused {
 
 #[async_trait]
 impl Directory for Unused {
-    async fn players_by_id(&self, _: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, _: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         unreachable!("the kind loop resolves no player")
     }
 
-    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
         unreachable!("the kind loop resolves no player")
     }
 }

@@ -119,13 +119,13 @@ impl Service {
         let mut reviewers = Vec::with_capacity(found.len());
         for summary in found {
             let summary = summary.ok_or_else(|| Error::invalid(UNKNOWN_REVIEWER))?;
-            if summary.player_id.eq_ignore_ascii_case(author) {
+            if summary.user_id.eq_ignore_ascii_case(author) {
                 return Err(Error::invalid("the author cannot be a reviewer"));
             }
-            if !seen.insert(summary.player_id.to_ascii_lowercase()) {
+            if !seen.insert(summary.user_id.to_ascii_lowercase()) {
                 return Err(Error::invalid("a reviewer is named twice"));
             }
-            reviewers.push((summary.player_id, summary.handle));
+            reviewers.push((summary.user_id, summary.handle));
         }
         let reads = futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_read(id, repository))).await?;
         if reads.contains(&false) {
@@ -149,7 +149,7 @@ impl Service {
         let players: Vec<String> = found
             .into_iter()
             .flatten()
-            .map(|summary| summary.player_id)
+            .map(|summary| summary.user_id)
             .filter(|id| !id.eq_ignore_ascii_case(actor) && seen.insert(id.to_ascii_lowercase()))
             .collect();
         let reads = futures::future::try_join_all(players.iter().map(|id| self.may_read(id, repository))).await?;
@@ -312,12 +312,12 @@ impl Service {
     pub(crate) async fn handle_of(&self, player_id: &str) -> Result<String, Error> {
         let summaries = self
             .directory()
-            .players_by_id(vec![player_id.to_string()])
+            .users_by_id(vec![player_id.to_string()])
             .await
             .map_err(directory_unavailable)?;
         Ok(summaries
             .into_iter()
-            .find(|s| s.player_id.eq_ignore_ascii_case(player_id))
+            .find(|s| s.user_id.eq_ignore_ascii_case(player_id))
             .map(|s| s.handle)
             .unwrap_or_default())
     }

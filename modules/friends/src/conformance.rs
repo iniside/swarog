@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use accountsapi::{Directory, PlayerSummary};
+use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
 use bus::Bus;
 use controlplane::{EntityRef, InvokeCall, Provider as _};
@@ -28,11 +28,11 @@ struct FailingDirectory;
 
 #[async_trait]
 impl Directory for FailingDirectory {
-    async fn players_by_id(&self, _ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, _ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         Err(Error::internal("directory offline"))
     }
 
-    async fn find_by_handle(&self, _handle: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _handle: String) -> Result<Option<UserSummary>, Error> {
         Err(Error::internal("directory offline"))
     }
 }

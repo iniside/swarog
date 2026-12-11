@@ -14,7 +14,7 @@ publish = false
 # (archcheck's FORBIDDEN_API_DEPS).
 #
 # Deliberately NO `accountsapi`: the friends wire carries its OWN `Friend` DTO rather
-# than re-exporting `accountsapi::PlayerSummary`, so the directory capability's shape and
+# than re-exporting `accountsapi::UserSummary`, so the directory capability's shape and
 # the friends list's shape evolve independently.
 [dependencies]
 opsapi = { workspace = true }

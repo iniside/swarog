@@ -123,8 +123,8 @@ async fn login_and_verify_access_work_without_open_registration() {
 
     let login = closed.login(email, "pw".into(), test_client()).await;
     let verified = closed.tokens.verify_access(&sess.token).await;
-    cleanup_player(&pool, &sess.player_id).await;
+    cleanup_player(&pool, &sess.user_id).await;
 
-    assert_eq!(login.unwrap().player_id, sess.player_id, "login needs no flag");
-    assert_eq!(verified.unwrap().map(|c| c.sub), Some(sess.player_id.clone()));
+    assert_eq!(login.unwrap().user_id, sess.user_id, "login needs no flag");
+    assert_eq!(verified.unwrap().map(|c| c.sub), Some(sess.user_id.clone()));
 }

@@ -22,7 +22,7 @@ edge = { workspace = true }
 groupsapi = { workspace = true }
 groupsrpc = { workspace = true }
 groupsevents = { workspace = true }
-# The directory capability's CONTRACT (`Directory`, `PlayerSummary`) plus the byte cap on
+# The directory capability's CONTRACT (`Directory`, `UserSummary`) plus the byte cap on
 # a handle — the one authority for that bound, so groups declares no second const.
 accountsapi = { workspace = true }
 # The accounts EVENT contract only (an events crate is importable by any module): the

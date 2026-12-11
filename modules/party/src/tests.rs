@@ -21,7 +21,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use accountsapi::PlayerSummary;
+use accountsapi::UserSummary;
 use opsapi::{Error, Identity, Status};
 use partyapi::{InviteView, PartyView};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -75,7 +75,7 @@ fn next_uuid() -> String {
 /// An in-memory `accountsapi::Directory` (never the accounts impl — fortress rule) with
 /// switchable failures and call counters.
 pub(crate) struct FakeDirectory {
-    players: Mutex<HashMap<String, PlayerSummary>>,
+    players: Mutex<HashMap<String, UserSummary>>,
     pub(crate) fail_lookup: AtomicBool,
     pub(crate) fail_handle: AtomicBool,
     pub(crate) by_id_calls: AtomicUsize,
@@ -96,8 +96,8 @@ impl FakeDirectory {
     pub(crate) fn insert(&self, id: &str, handle: &str) {
         self.players.lock().unwrap().insert(
             id.to_string(),
-            PlayerSummary {
-                player_id: id.to_string(),
+            UserSummary {
+                user_id: id.to_string(),
                 display_name: handle.to_string(),
                 handle: handle.to_string(),
                 online_until: String::new(),
@@ -120,7 +120,7 @@ impl FakeDirectory {
 
 #[async_trait]
 impl Directory for FakeDirectory {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         self.by_id_calls.fetch_add(1, Ordering::SeqCst);
         if self.fail_lookup.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
@@ -137,7 +137,7 @@ impl Directory for FakeDirectory {
             .collect())
     }
 
-    async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
         self.by_handle_calls.fetch_add(1, Ordering::SeqCst);
         if self.fail_handle.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));

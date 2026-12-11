@@ -8,9 +8,9 @@ use loreapi::reasons::{MALFORMED_PLAYER, TOO_MANY_IDS};
 use loreapi::{Player, User, Users, MAX_PLAYER_ID_BYTES, MAX_USER_IDS};
 use std::sync::Mutex;
 
-/// accounts' player lookups over a fixed list, recording the ids of every `players_by_id` call.
+/// accounts' player lookups over a fixed list, recording the ids of every `users_by_id` call.
 struct Counted {
-    known: Vec<PlayerSummary>,
+    known: Vec<UserSummary>,
     calls: Mutex<Vec<Vec<String>>>,
 }
 
@@ -22,23 +22,23 @@ impl Counted {
 
 #[async_trait]
 impl Directory for Counted {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
-        let found = self.known.iter().filter(|p| ids.contains(&p.player_id)).cloned().collect();
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
+        let found = self.known.iter().filter(|p| ids.contains(&p.user_id)).cloned().collect();
         self.calls.lock().unwrap().push(ids);
         Ok(found)
     }
 
-    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
         unreachable!("lore.users resolves players by id")
     }
 }
 
-fn summary(id: &str, name: &str) -> PlayerSummary {
-    PlayerSummary {
-        player_id: id.into(),
+fn summary(id: &str, name: &str) -> UserSummary {
+    UserSummary {
+        user_id: id.into(),
         display_name: name.into(),
         handle: format!("{name}#1234"),
-        ..PlayerSummary::default()
+        ..UserSummary::default()
     }
 }
 

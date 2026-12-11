@@ -94,10 +94,10 @@ impl GroupsAdmin {
         let Some(directory) = self.svc.directory.get() else {
             return player_id.to_string();
         };
-        match directory.players_by_id(vec![player_id.to_string()]).await {
+        match directory.users_by_id(vec![player_id.to_string()]).await {
             Ok(rows) => rows
                 .into_iter()
-                .find(|s| s.player_id.eq_ignore_ascii_case(player_id) && !s.handle.is_empty())
+                .find(|s| s.user_id.eq_ignore_ascii_case(player_id) && !s.handle.is_empty())
                 .map(|s| s.handle)
                 .unwrap_or_else(|| player_id.to_string()),
             Err(_) => player_id.to_string(),

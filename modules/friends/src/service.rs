@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Directory, PlayerSummary, MAX_HANDLE_BYTES};
+use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use base64::Engine;
 use bus::{AnyTx, Bus};
@@ -164,10 +164,10 @@ fn wire_state(db_state: &str) -> Result<&'static str, Error> {
 /// The ONE join between the directory's ids and the database's. Both spaces are canonical
 /// lowercase today, so the case-insensitive compare changes no outcome — it exists so the
 /// two call sites cannot drift into disagreeing about what "the same player" means.
-fn summary_of<'a>(summaries: &'a [PlayerSummary], id: &str) -> Option<&'a PlayerSummary> {
+fn summary_of<'a>(summaries: &'a [UserSummary], id: &str) -> Option<&'a UserSummary> {
     summaries
         .iter()
-        .find(|s| s.player_id.eq_ignore_ascii_case(id))
+        .find(|s| s.user_id.eq_ignore_ascii_case(id))
 }
 
 /// One party of a relation as an event payload needs it: the id plus the handle SNAPSHOT
@@ -193,10 +193,10 @@ pub(crate) enum OperatorRemoval {
     Pending,
 }
 
-fn party(summaries: &[PlayerSummary], id: &str) -> Party {
+fn party(summaries: &[UserSummary], id: &str) -> Party {
     match summary_of(summaries, id) {
         Some(s) => Party {
-            id: s.player_id.clone(),
+            id: s.user_id.clone(),
             handle: s.handle.clone(),
         },
         None => Party {
@@ -213,10 +213,10 @@ fn friend_of(
     state: &str,
     requester_is_caller: bool,
     other_id: &str,
-    other: Option<&PlayerSummary>,
+    other: Option<&UserSummary>,
 ) -> Friend {
     Friend {
-        player_id: other.map(|s| s.player_id.clone()).unwrap_or_else(|| other_id.to_string()),
+        player_id: other.map(|s| s.user_id.clone()).unwrap_or_else(|| other_id.to_string()),
         display_name: other.map(|s| s.display_name.clone()).unwrap_or_default(),
         handle: other.map(|s| s.handle.clone()).unwrap_or_default(),
         online_until: other.map(|s| s.online_until.clone()).unwrap_or_default(),
@@ -267,7 +267,7 @@ impl Service {
     async fn parties(&self, me: &str, other_id: &str) -> Result<(Party, Party), Error> {
         let summaries = self
             .directory()
-            .players_by_id(vec![me.to_string(), other_id.to_string()])
+            .users_by_id(vec![me.to_string(), other_id.to_string()])
             .await
             .map_err(directory_unavailable)?;
         Ok((party(&summaries, me), party(&summaries, other_id)))
@@ -319,7 +319,7 @@ impl Service {
         edge_id: String,
         requester_id: String,
         requester_handle: String,
-        target: &PlayerSummary,
+        target: &UserSummary,
     ) -> Result<Friend, Error> {
         let outstanding = self
             .store
@@ -335,7 +335,7 @@ impl Service {
             edge_id: edge_id.clone(),
             requester_id,
             requester_handle,
-            addressee_id: target.player_id.clone(),
+            addressee_id: target.user_id.clone(),
             addressee_handle: target.handle.clone(),
         };
         self.bus
@@ -346,7 +346,7 @@ impl Service {
             edge_id,
             STATE_PENDING,
             true,
-            &target.player_id,
+            &target.user_id,
             Some(target),
         ))
     }
@@ -356,10 +356,10 @@ impl Service {
         tx: &mut Transaction<'_, Postgres>,
         me: &str,
         me_handle: String,
-        target: &PlayerSummary,
+        target: &UserSummary,
     ) -> Result<(Friend, bool), Error> {
         self.store
-            .lock_pair_tx(tx, me, &target.player_id)
+            .lock_pair_tx(tx, me, &target.user_id)
             .await
             .map_err(internal)?;
         if self.store.is_player_purged_tx(tx, me).await.map_err(internal)? {
@@ -367,7 +367,7 @@ impl Service {
         }
         if self
             .store
-            .is_player_purged_tx(tx, &target.player_id)
+            .is_player_purged_tx(tx, &target.user_id)
             .await
             .map_err(internal)?
         {
@@ -376,7 +376,7 @@ impl Service {
 
         if let Some((edge_id, requester_id)) = self
             .store
-            .insert_pending_tx(tx, me, &target.player_id, STATE_PENDING)
+            .insert_pending_tx(tx, me, &target.user_id, STATE_PENDING)
             .await
             .map_err(pair_write_error)?
         {
@@ -388,7 +388,7 @@ impl Service {
 
         if let Some((edge_id, addressee_id)) = self
             .store
-            .accept_crossing_tx(tx, me, &target.player_id, STATE_PENDING, STATE_ACCEPTED)
+            .accept_crossing_tx(tx, me, &target.user_id, STATE_PENDING, STATE_ACCEPTED)
             .await
             .map_err(pair_write_error)?
         {
@@ -396,7 +396,7 @@ impl Service {
             // answers, so the caller is the addressee even though it called `request`.
             let evt = friendsevents::Accepted {
                 edge_id: edge_id.clone(),
-                requester_id: target.player_id.clone(),
+                requester_id: target.user_id.clone(),
                 requester_handle: target.handle.clone(),
                 addressee_id,
                 addressee_handle: me_handle,
@@ -409,7 +409,7 @@ impl Service {
                 edge_id,
                 STATE_ACCEPTED,
                 false,
-                &target.player_id,
+                &target.user_id,
                 Some(target),
             );
             return Ok((friend, true));
@@ -417,7 +417,7 @@ impl Service {
 
         if let Some(row) = self
             .store
-            .find_pair_tx(tx, me, &target.player_id)
+            .find_pair_tx(tx, me, &target.user_id)
             .await
             .map_err(pair_write_error)?
         {
@@ -425,7 +425,7 @@ impl Service {
                 row.edge_id,
                 wire_state(&row.state)?,
                 row.requester_is_caller,
-                &target.player_id,
+                &target.user_id,
                 Some(target),
             );
             return Ok((friend, false));
@@ -438,7 +438,7 @@ impl Service {
         // unclassified failure it is.
         match self
             .store
-            .insert_pending_tx(tx, me, &target.player_id, STATE_PENDING)
+            .insert_pending_tx(tx, me, &target.user_id, STATE_PENDING)
             .await
             .map_err(pair_write_error)?
         {
@@ -488,7 +488,7 @@ impl Service {
             Vec::new()
         } else {
             self.directory()
-                .players_by_id(ids)
+                .users_by_id(ids)
                 .await
                 .map_err(directory_unavailable)?
         };
@@ -532,13 +532,13 @@ impl Player for Service {
         // Compared against the ACCOUNTS-MINTED identity, not the directory's answer for the
         // caller: a miss on the caller must not open a path to a self-pair, which the pair
         // CHECK would raise as an unmapped 23514.
-        if me.eq_ignore_ascii_case(&target.player_id) {
+        if me.eq_ignore_ascii_case(&target.user_id) {
             return Err(Error::invalid("cannot send a friend request to yourself"));
         }
         let me_summary = party(
             &self
                 .directory()
-                .players_by_id(vec![me.clone()])
+                .users_by_id(vec![me.clone()])
                 .await
                 .map_err(directory_unavailable)?,
             &me,

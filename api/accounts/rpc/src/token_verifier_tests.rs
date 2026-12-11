@@ -52,7 +52,7 @@ async fn over_edge(served: Arc<Served>) -> (Arc<dyn TokenVerifier>, edge::Runnin
 
 #[tokio::test]
 async fn verify_access_token_round_trips_every_answer_over_the_edge() {
-    let player = VerifiedSubject { kind: SubjectKind::Player, id: "p-1".into() };
+    let player = VerifiedSubject { kind: SubjectKind::User, id: "p-1".into() };
     let client = VerifiedSubject { kind: SubjectKind::Client, id: "c_svc".into() };
     for answer in [Some(player), Some(client), None] {
         let peer = served(Ok(answer.clone()));

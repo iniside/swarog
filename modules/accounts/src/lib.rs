@@ -695,7 +695,7 @@ impl Service {
         };
         let (token, minted) = self.sign_access(conn, player_id, &family_id).await?;
         let session = accountsapi::Session {
-            player_id: player_id.to_string(),
+            user_id: player_id.to_string(),
             token,
             refresh_token,
             access_expires_in_secs: store::access_expires_in_secs(),
@@ -1212,7 +1212,7 @@ impl Service {
             .map_err(internal)
     }
 
-    /// The `{player_id, display_name, handle, identities}` view of one player — shared
+    /// The `{user_id, display_name, handle, identities}` view of one player — shared
     /// by `me` and `link` so both answer with the same read.
     async fn me_view(&self, player_id: &str) -> Result<accountsapi::MeView, Error> {
         self.store
@@ -1378,7 +1378,7 @@ impl Service {
     ) -> Result<accountsapi::Session, Error> {
         let (token, _) = self.sign_access(conn, player_id, family_id).await?;
         Ok(accountsapi::Session {
-            player_id: player_id.to_string(),
+            user_id: player_id.to_string(),
             token,
             refresh_token,
             access_expires_in_secs: store::access_expires_in_secs(),
@@ -1540,10 +1540,10 @@ impl accountsapi::Directory for Service {
     /// The summaries for `ids`, omitting every id that names no player. Over
     /// [`accountsapi::MAX_LOOKUP_IDS`] ids is `Invalid` — the batch bound is refused,
     /// never silently truncated to a result the caller would read as complete.
-    async fn players_by_id(
+    async fn users_by_id(
         &self,
         ids: Vec<String>,
-    ) -> Result<Vec<accountsapi::PlayerSummary>, Error> {
+    ) -> Result<Vec<accountsapi::UserSummary>, Error> {
         if ids.len() > accountsapi::MAX_LOOKUP_IDS {
             return Err(Error::invalid("too many ids"));
         }
@@ -1554,7 +1554,7 @@ impl accountsapi::Directory for Service {
     async fn find_by_handle(
         &self,
         handle: String,
-    ) -> Result<Option<accountsapi::PlayerSummary>, Error> {
+    ) -> Result<Option<accountsapi::UserSummary>, Error> {
         if !handle_within_cap(&handle) {
             return Err(Error::invalid("handle too long"));
         }
@@ -1616,7 +1616,7 @@ impl accountsapi::TokenVerifier for Service {
             None => return Ok(None),
             Some(jwt::Verified::Player(claims)) => {
                 let row = self.store.player_summary(&claims.sub).await.map_err(|e| unavailable(&e))?;
-                row.map(|_| accountsapi::VerifiedSubject { kind: accountsapi::SubjectKind::Player, id: claims.sub })
+                row.map(|_| accountsapi::VerifiedSubject { kind: accountsapi::SubjectKind::User, id: claims.sub })
             }
             Some(jwt::Verified::Client(claims)) => {
                 let row = self.store.client_summary(&claims.client_id).await.map_err(|e| unavailable(&e))?;
@@ -1744,7 +1744,7 @@ impl accountsapi::Auth for Service {
             )
             .await?;
         Ok(accountsapi::GuestSession {
-            player_id: session.player_id,
+            user_id: session.user_id,
             token: session.token,
             refresh_token: session.refresh_token,
             access_expires_in_secs: session.access_expires_in_secs,

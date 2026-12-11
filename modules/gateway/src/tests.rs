@@ -412,7 +412,7 @@ async fn jwt_cache_hit_is_refused_by_a_revocation_one_pull_later() {
     let revocations: RevocationRows = [
         ("family", |s| s.revoked_families = vec!["fam-1".into()]),
         ("player", |s| {
-            s.revoked_players = vec![accountsapi::Revoked { id: "p1".into(), revoked_at_unix: NOW }]
+            s.revoked_users = vec![accountsapi::Revoked { id: "p1".into(), revoked_at_unix: NOW }]
         }),
         ("client", |s| {
             s.revoked_clients = vec![accountsapi::Revoked { id: "c1".into(), revoked_at_unix: NOW }]
@@ -589,7 +589,7 @@ async fn jwt_verifier_applies_family_player_and_client_revocations() {
     let key = test_key("k1");
     let mut snapshot = token_snapshot(&[&key]);
     snapshot.revoked_families = vec!["fam-dead".into()];
-    snapshot.revoked_players =
+    snapshot.revoked_users =
         vec![accountsapi::Revoked { id: "p-cut".into(), revoked_at_unix: NOW - 100 }];
     snapshot.revoked_clients =
         vec![accountsapi::Revoked { id: "c-cut".into(), revoked_at_unix: NOW - 100 }];

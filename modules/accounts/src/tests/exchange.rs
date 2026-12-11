@@ -238,12 +238,12 @@ async fn a_granted_resource_mints_its_token_for_the_subject() {
     assert_eq!(claims["root_domains"], serde_json::json!(ROOT_DOMAINS), "authz's root domains, not the subject's");
     assert!(claims["exp"].as_i64().unwrap() <= subject_claims["exp"].as_i64().unwrap(), "never past the subject");
     assert_eq!(body["expires_in"].as_i64().unwrap(), claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap());
-    assert_eq!(s.fake.asked(), [(user(&session.player_id), RESOURCE.to_string())]);
+    assert_eq!(s.fake.asked(), [(user(&session.user_id), RESOURCE.to_string())]);
     assert!(s.svc.tokens.verify_access(token).await.unwrap().is_none(), "never a Swarog bearer");
     assert!(!refresh_used(&pool, &session.refresh_token).await, "the refresh token is untouched");
     assert_eq!(access_expires_at(&pool, &family).await, expiry, "the family's access expiry is untouched");
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -257,7 +257,7 @@ async fn authz_is_asked_outside_any_accounts_transaction() {
     let session = subject(&s.svc, &s.client_id).await;
     let family = unverified_claims(&session.token)["sid"].as_str().unwrap().to_string();
     let probes: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (probe_pool, seen, player, client_id) = (pool.clone(), probes.clone(), session.player_id.clone(), s.client_id.clone());
+    let (probe_pool, seen, player, client_id) = (pool.clone(), probes.clone(), session.user_id.clone(), s.client_id.clone());
     s.fake.during(Arc::new(move || {
         let (pool, seen, player, family, client_id) =
             (probe_pool.clone(), seen.clone(), player.clone(), family.clone(), client_id.clone());
@@ -282,7 +282,7 @@ async fn authz_is_asked_outside_any_accounts_transaction() {
     assert_eq!(resp.status(), 200);
     assert_eq!(*probes.lock().unwrap(), ["client: free", "player: free", "family: free"]);
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -315,7 +315,7 @@ async fn each_authz_answer_maps_to_its_token_error() {
     let base = serve_default(no_authz).await;
     assert_error(post(&base, &form, None).await, 503, "temporarily_unavailable", "no authz query").await;
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -338,7 +338,7 @@ async fn an_audience_a_client_carries_is_never_minted() {
     delete_client(&pool, &relying_party).await;
     assert_eq!(post(&s.base, &form, None).await.status(), 200, "the same audience once no client carries it");
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -355,7 +355,7 @@ async fn an_audience_that_is_not_web_is_never_minted() {
     s.fake.answer(granted(&resource_audience()));
     assert_eq!(post(&s.base, &form, None).await.status(), 200, "a web audience mints");
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -388,7 +388,7 @@ async fn a_malformed_request_is_refused_before_authz() {
     let requested = set(form(), "requested_token_type", Some(TOKEN_TYPE_ACCESS));
     assert_eq!(post(&s.base, &requested, None).await.status(), 200, "an access token requested");
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -417,7 +417,7 @@ async fn a_subject_that_may_not_be_exchanged_is_invalid_grant() {
     let family = unverified_claims(&revoked.token)["sid"].as_str().unwrap().to_string();
     s.svc.store.insert_revocation_tx(&mut conn, Revocation::Family(&family)).await.unwrap();
     drop(conn);
-    cleanup_player(&pool, &deleted.player_id).await;
+    cleanup_player(&pool, &deleted.user_id).await;
 
     for (token, case) in [
         (others.token.as_str(), "another client's subject"),
@@ -430,10 +430,10 @@ async fn a_subject_that_may_not_be_exchanged_is_invalid_grant() {
     assert!(s.fake.asked().is_empty(), "refused before authz: {:?}", s.fake.asked());
     let form = exchange_form(&s.client_id, &deleted.token);
     assert_error(post(&s.base, &form, None).await, 400, "invalid_grant", "a deleted player").await;
-    assert_eq!(s.fake.asked(), [(user(&deleted.player_id), RESOURCE.to_string())]);
+    assert_eq!(s.fake.asked(), [(user(&deleted.user_id), RESOURCE.to_string())]);
 
     for session in [others, revoked, minter] {
-        cleanup_player(&pool, &session.player_id).await;
+        cleanup_player(&pool, &session.user_id).await;
     }
     delete_client(&pool, &other_client).await;
     delete_client(&pool, &s.client_id).await;
@@ -451,7 +451,7 @@ async fn a_subject_at_its_exp_is_refused() {
     assert!(verify(exp).await.unwrap().is_none(), "at its exp");
     assert!(verify(exp + 1).await.unwrap().is_none(), "past its exp");
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -481,7 +481,7 @@ async fn only_a_client_listing_the_grant_exchanges() {
     let resp = post(&s.base, &exchange_form(&s.client_id, &session.token), None).await;
     assert_error(resp, 400, "invalid_grant", "the grant dropped while authz answered").await;
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     for client_id in [confidential, unlisted, s.client_id.clone()] {
         delete_client(&pool, &client_id).await;
     }
@@ -498,7 +498,7 @@ async fn a_confidential_client_exchanges_its_own_token_with_its_secret() {
     let s = setup(&pool, granted(&audience)).await;
     let others = subject(&s.svc, &s.client_id).await;
     let confidential = token_client(&pool, &[AUTHORIZATION_CODE, PASSWORD, TOKEN_EXCHANGE], true).await;
-    let code = issue(&s.svc, &confidential, &others.player_id, "openid", None).await;
+    let code = issue(&s.svc, &confidential, &others.user_id, "openid", None).await;
     let resp = post(&s.base, &code_form(&confidential, &code), Some((&confidential, SECRET))).await;
     assert_eq!(resp.status(), 200, "the code grant mints the confidential client's own token");
     let own = json(resp).await["access_token"].as_str().unwrap().to_string();
@@ -515,17 +515,17 @@ async fn a_confidential_client_exchanges_its_own_token_with_its_secret() {
     let claims = unverified_claims(json(resp).await["access_token"].as_str().unwrap());
     assert_eq!(claims["aud"], audience.as_str());
     assert_eq!(claims["client_id"], confidential.as_str());
-    assert_eq!(claims["sub"], others.player_id.as_str());
+    assert_eq!(claims["sub"], others.user_id.as_str());
     let resp = post(&s.base, &exchange_form(&confidential, &own), Some((&confidential, SECRET))).await;
     assert_eq!(resp.status(), 200, "and by Basic");
-    let player = user(&others.player_id);
+    let player = user(&others.user_id);
     assert_eq!(s.fake.asked(), [(player.clone(), RESOURCE.to_string()), (player, RESOURCE.to_string())]);
 
     let email = format!("exchange-conf-{}@test.local", suffix().to_ascii_lowercase());
     let e = s.svc.register(email, "pw".into(), "Conf".into(), confidential.clone()).await.unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized, "no op-path login for a confidential client");
 
-    cleanup_player(&pool, &others.player_id).await;
+    cleanup_player(&pool, &others.user_id).await;
     delete_client(&pool, &confidential).await;
     delete_client(&pool, &s.client_id).await;
 }
@@ -558,8 +558,8 @@ async fn init_takes_the_authz_query_the_exchange_asks() {
 
     let resp = post(&base, &exchange_form(&client_id, &session.token), None).await;
     assert_eq!(resp.status(), 200);
-    assert_eq!(fake.asked(), [(user(&session.player_id), RESOURCE.to_string())]);
+    assert_eq!(fake.asked(), [(user(&session.user_id), RESOURCE.to_string())]);
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &client_id).await;
 }

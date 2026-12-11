@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use super::*;
 
-use accountsapi::{Directory, PlayerSummary};
+use accountsapi::{Directory, UserSummary};
 use bus::{AnyTx, Delivery, TxHandler};
 use friendsapi::{
     Player as _, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PENDING_OUTSTANDING,
@@ -146,9 +146,9 @@ where
 /// An in-memory `accountsapi::Directory` — never the real `accounts` impl crate (fortress
 /// rule: a module never imports another module's impl). The two `fail_*` flags are
 /// independent so a test can fail exactly ONE of the two calls `request` makes
-/// (`find_by_handle` then `players_by_id`) and pin each call site separately.
+/// (`find_by_handle` then `users_by_id`) and pin each call site separately.
 struct FakeDirectory {
-    players: Mutex<HashMap<String, PlayerSummary>>,
+    players: Mutex<HashMap<String, UserSummary>>,
     fail_lookup: AtomicBool,
     fail_handle: AtomicBool,
 }
@@ -165,8 +165,8 @@ impl FakeDirectory {
     fn insert(&self, id: &str, handle: &str) {
         self.players.lock().unwrap().insert(
             id.to_string(),
-            PlayerSummary {
-                player_id: id.to_string(),
+            UserSummary {
+                user_id: id.to_string(),
                 display_name: handle.to_string(),
                 handle: handle.to_string(),
                 online_until: String::new(),
@@ -200,7 +200,7 @@ impl Directory for FakeDirectory {
     // fake must inject a DIFFERENT status here — otherwise a test asserting Unavailable
     // would stay green even if that mapping were deleted and the fake's own status
     // propagated untouched through a bare `?`.
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         if self.fail_lookup.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
         }
@@ -216,7 +216,7 @@ impl Directory for FakeDirectory {
             .collect())
     }
 
-    async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
         if self.fail_handle.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
         }
@@ -481,7 +481,7 @@ async fn duplicate_own_pending_request_is_noop_and_emits_nothing() {
 
 // ============================================================================
 // Item — `request`'s OWN two `directory_unavailable` call sites (service.rs's
-// `find_by_handle` and the caller's `players_by_id`), distinct from `list`/`pending`'s.
+// `find_by_handle` and the caller's `users_by_id`), distinct from `list`/`pending`'s.
 // ============================================================================
 
 #[tokio::test]
@@ -515,7 +515,7 @@ async fn request_directory_failure_on_caller_lookup_is_unavailable() {
     dir.insert(&me, "Me#0001");
     dir.insert(&target, "Target#0002");
     // `find_by_handle` (the target) must still succeed; only the CALLER's own
-    // `players_by_id` lookup fails.
+    // `users_by_id` lookup fails.
     dir.set_failing_lookup(true);
 
     let ids = vec![me.clone(), target.clone()];

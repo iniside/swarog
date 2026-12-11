@@ -357,17 +357,17 @@ pub(super) struct Handles(pub(super) Vec<(String, String)>);
 
 #[async_trait]
 impl Directory for Handles {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         let known = self.0.iter().filter(|(id, _)| ids.contains(id));
-        let summary = |(id, handle): &(String, String)| PlayerSummary {
-            player_id: id.clone(),
+        let summary = |(id, handle): &(String, String)| UserSummary {
+            user_id: id.clone(),
             handle: handle.clone(),
-            ..PlayerSummary::default()
+            ..UserSummary::default()
         };
         Ok(known.map(summary).collect())
     }
 
-    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
         unreachable!("lore.list resolves players by id")
     }
 }
@@ -377,11 +377,11 @@ pub(super) struct NoAccounts;
 
 #[async_trait]
 impl Directory for NoAccounts {
-    async fn players_by_id(&self, _: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, _: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         Err(Error::unavailable("accounts unreachable"))
     }
 
-    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
         unreachable!("lore.list resolves players by id")
     }
 }

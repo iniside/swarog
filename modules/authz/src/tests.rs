@@ -37,16 +37,16 @@ struct FakeDirectory(Option<Vec<String>>);
 
 #[async_trait]
 impl accountsapi::Directory for FakeDirectory {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
         let known = self.0.as_ref().ok_or_else(|| Error::internal("directory offline"))?;
         Ok(ids
             .into_iter()
             .filter(|id| known.contains(id))
-            .map(|player_id| accountsapi::PlayerSummary { player_id, ..Default::default() })
+            .map(|player_id| accountsapi::UserSummary { user_id: player_id, ..Default::default() })
             .collect())
     }
 
-    async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
         self.0.as_ref().map(|_| None).ok_or_else(|| Error::internal("directory offline"))
     }
 }

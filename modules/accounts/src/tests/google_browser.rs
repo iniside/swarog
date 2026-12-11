@@ -168,7 +168,7 @@ async fn google_sign_in_sets_the_session_and_ends_the_replaced_one() {
         .register(format!("google-browser-{}@test.local", suffix().to_ascii_lowercase()), "pw".into(), "Other".into(), test_client())
         .await
         .unwrap()
-        .player_id;
+        .user_id;
     let held = svc.store.create_browser_session(&other).await.unwrap().unwrap().token;
 
     let form = client().get(format!("{base}/accounts/oidc/login")).send().await.unwrap();

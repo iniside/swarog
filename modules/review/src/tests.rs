@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use accountsapi::{Directory, PlayerSummary, MAX_HANDLE_BYTES};
+use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources, RoleInfo};
 use lifecycle::{Context, Module};
@@ -335,9 +335,9 @@ impl FakeDirectory {
         self.players.lock().unwrap().insert(id.to_string(), handle.to_string());
     }
 
-    fn summary(id: &str, handle: &str) -> PlayerSummary {
-        PlayerSummary {
-            player_id: id.to_string(),
+    fn summary(id: &str, handle: &str) -> UserSummary {
+        UserSummary {
+            user_id: id.to_string(),
             display_name: handle.to_string(),
             handle: handle.to_string(),
             online_until: String::new(),
@@ -348,7 +348,7 @@ impl FakeDirectory {
 #[async_trait]
 impl Directory for FakeDirectory {
     // Internal, not Unavailable: only the service's own mapping may produce Unavailable.
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         if *self.down.lock().unwrap() {
             return Err(Error::internal("fake directory down"));
         }
@@ -356,7 +356,7 @@ impl Directory for FakeDirectory {
         Ok(ids.iter().filter_map(|id| players.get(id).map(|h| Self::summary(id, h))).collect())
     }
 
-    async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
         if *self.down.lock().unwrap() || *self.handle_lookups_down.lock().unwrap() {
             return Err(Error::internal("fake directory down"));
         }

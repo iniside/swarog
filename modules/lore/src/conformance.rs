@@ -20,7 +20,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use accountsapi::{ClientDirectory, ClientSummary, Directory, PlayerSummary};
+use accountsapi::{ClientDirectory, ClientSummary, Directory, UserSummary};
 use authzapi::{Actions, AuthzQuery, AuthzWrite, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use controlplane::{InvokeCall, Provider as _};
 use loreapi::{Player as _, Revisions};
@@ -408,11 +408,11 @@ impl AuthzWrite for NoAuthz {
 
 #[async_trait]
 impl Directory for NoAuthz {
-    async fn players_by_id(&self, _: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, _: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         Err(Error::unavailable("no accounts in the conformance run"))
     }
 
-    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
         Err(Error::unavailable("no accounts in the conformance run"))
     }
 }

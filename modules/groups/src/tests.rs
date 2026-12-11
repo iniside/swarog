@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use accountsapi::{Directory, PlayerSummary};
+use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
 use opsapi::{Error, Status};
 use sqlx::PgPool;
@@ -127,7 +127,7 @@ pub(crate) fn fixed_uuid(tier: u8) -> String {
 /// An in-memory `accountsapi::Directory` — never the real `accounts` impl crate
 /// (fortress rule: a module never imports another module's impl).
 pub(crate) struct FakeDirectory {
-    players: Mutex<HashMap<String, PlayerSummary>>,
+    players: Mutex<HashMap<String, UserSummary>>,
     fail_lookup: AtomicBool,
     fail_handle: AtomicBool,
 }
@@ -144,8 +144,8 @@ impl FakeDirectory {
     pub(crate) fn insert(&self, id: &str, handle: &str) {
         self.players.lock().unwrap().insert(
             id.to_string(),
-            PlayerSummary {
-                player_id: id.to_string(),
+            UserSummary {
+                user_id: id.to_string(),
                 display_name: handle.to_string(),
                 handle: handle.to_string(),
                 online_until: String::new(),
@@ -153,7 +153,7 @@ impl FakeDirectory {
         );
     }
 
-    /// Every later `players_by_id` fails, as an unreachable accounts capability does.
+    /// Every later `users_by_id` fails, as an unreachable accounts capability does.
     pub(crate) fn fail_lookups(&self) {
         self.fail_lookup.store(true, Ordering::SeqCst);
     }
@@ -161,7 +161,7 @@ impl FakeDirectory {
 
 #[async_trait]
 impl Directory for FakeDirectory {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         if self.fail_lookup.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
         }
@@ -174,7 +174,7 @@ impl Directory for FakeDirectory {
             .collect())
     }
 
-    async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
         if self.fail_handle.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
         }

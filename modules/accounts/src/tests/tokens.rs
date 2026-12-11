@@ -47,7 +47,7 @@ async fn registered(svc: &Service, tag: &str) -> (String, String) {
         .register(format!("{tag}-{}@test.local", suffix()), "pw".into(), tag.into(), test_client())
         .await
         .unwrap();
-    (sess.player_id, sess.refresh_token)
+    (sess.user_id, sess.refresh_token)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -86,9 +86,9 @@ async fn a_swarog_clients_token_gains_only_the_players_handle() {
         .register(format!("swarog-{}@test.local", suffix()), "pw".into(), "Swarog".into(), test_client())
         .await
         .unwrap();
-    let handle = handle_of(&svc, &sess.player_id).await;
+    let handle = handle_of(&svc, &sess.user_id).await;
     let verified = svc.tokens.verify_access(&sess.token).await.unwrap();
-    cleanup_player(&pool, &sess.player_id).await;
+    cleanup_player(&pool, &sess.user_id).await;
 
     let claims = unverified_claims(&sess.token);
     let mut names: Vec<&str> = claims.as_object().unwrap().keys().map(String::as_str).collect();
@@ -621,7 +621,7 @@ async fn a_client_delete_whose_append_fails_leaves_the_client_its_families_and_n
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("delfail-{}@test.local", suffix());
-    let pid = svc.register(email, "pw".into(), "DelFail".into(), client.clone()).await.unwrap().player_id;
+    let pid = svc.register(email, "pw".into(), "DelFail".into(), client.clone()).await.unwrap().user_id;
     let families_before = client_rows(&pool, "accounts.token_families", &client).await;
 
     let failing_svc = wired_with_failing_bus(&pool).await;
@@ -732,9 +732,9 @@ async fn token_state_serves_the_keys_and_the_live_revocations() {
     let cut_off = |list: &[accountsapi::Revoked], id: &str| {
         list.iter().filter(|r| r.id == id).map(|r| r.revoked_at_unix).collect::<Vec<_>>()
     };
-    assert_eq!(cut_off(&state.revoked_players, &player), [base + 1], "two rows fold into the later, rounded up");
+    assert_eq!(cut_off(&state.revoked_users, &player), [base + 1], "two rows fold into the later, rounded up");
     assert_eq!(cut_off(&state.revoked_clients, &client), [base]);
-    assert!(cut_off(&state.revoked_players, &gone).is_empty(), "an expired revocation was served");
+    assert!(cut_off(&state.revoked_users, &gone).is_empty(), "an expired revocation was served");
 
     let tokens = &svc.tokens;
     let sid = random_uuid(&pool).await;
@@ -870,7 +870,7 @@ async fn a_mint_after_a_player_cut_off_verifies_and_one_before_it_stays_refused(
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("cut-player-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CutPlayer".into(), test_client()).await.unwrap().player_id;
+    let pid = svc.register(email.clone(), "pw".into(), "CutPlayer".into(), test_client()).await.unwrap().user_id;
     let cut = cut_off(&pool, Some(&pid), None, 5.0).await;
     assert_minted_past(&svc, cut, &pid, TEST_CLIENT_ID, &email).await;
     cleanup_player(&pool, &pid).await;
@@ -884,7 +884,7 @@ async fn a_mint_after_a_client_cut_off_verifies_and_one_before_it_stays_refused(
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cut-client-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CutClient".into(), client.clone()).await.unwrap().player_id;
+    let pid = svc.register(email.clone(), "pw".into(), "CutClient".into(), client.clone()).await.unwrap().user_id;
     let cut = cut_off(&pool, None, Some(&client), 5.0).await;
     assert_minted_past(&svc, cut, &pid, &client, &email).await;
     cleanup_player(&pool, &pid).await;
@@ -899,7 +899,7 @@ async fn a_second_player_revocation_refuses_a_token_minted_past_the_first() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("cut-twice-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CutTwice".into(), test_client()).await.unwrap().player_id;
+    let pid = svc.register(email.clone(), "pw".into(), "CutTwice".into(), test_client()).await.unwrap().user_id;
     cut_off(&pool, Some(&pid), None, 5.0).await;
     let between = svc.login(email, "pw".into(), test_client()).await.unwrap();
     assert!(svc.tokens.verify_access(&between.token).await.unwrap().is_some());
@@ -978,7 +978,7 @@ async fn a_revocation_refuses_a_mint_raised_past_the_other_kinds_cut_off() {
 
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cross-client-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CrossClient".into(), client.clone()).await.unwrap().player_id;
+    let pid = svc.register(email.clone(), "pw".into(), "CrossClient".into(), client.clone()).await.unwrap().user_id;
     let cut = cut_off(&pool, Some(&pid), None, 600.0).await;
     let raised = svc.login(email, "pw".into(), client.clone()).await.unwrap();
     let claims = svc.tokens.verify_access(&raised.token).await.unwrap().expect("the raised login did not verify");
@@ -993,7 +993,7 @@ async fn a_revocation_refuses_a_mint_raised_past_the_other_kinds_cut_off() {
 
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cross-player-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CrossPlayer".into(), client.clone()).await.unwrap().player_id;
+    let pid = svc.register(email.clone(), "pw".into(), "CrossPlayer".into(), client.clone()).await.unwrap().user_id;
     let cut = cut_off(&pool, None, Some(&client), 600.0).await;
     let raised = svc.login(email, "pw".into(), client.clone()).await.unwrap();
     let claims = svc.tokens.verify_access(&raised.token).await.unwrap().expect("the raised login did not verify");

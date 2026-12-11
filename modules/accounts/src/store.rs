@@ -115,7 +115,7 @@ fn split_handle(handle: &str) -> Option<(&str, &str)> {
     Some((name, disc))
 }
 
-/// The one projection every [`accountsapi::PlayerSummary`] read shares: the summary
+/// The one projection every [`accountsapi::UserSummary`] read shares: the summary
 /// columns plus the newest live access token's expiry over the player's token families,
 /// rendered RFC3339 (empty when none). `max(...)` over a join FILTERED to live families,
 /// so one statement answers for a whole batch — never a per-player follow-up query.
@@ -149,11 +149,11 @@ fn rfc3339(column: &str) -> String {
     format!("to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
 }
 
-fn summary_of(row: (String, String, String, String)) -> accountsapi::PlayerSummary {
+fn summary_of(row: (String, String, String, String)) -> accountsapi::UserSummary {
     let (player_id, display_name, discriminator, online_until) = row;
-    accountsapi::PlayerSummary {
+    accountsapi::UserSummary {
         handle: render_handle(&display_name, &discriminator),
-        player_id,
+        user_id: player_id,
         display_name,
         online_until,
     }
@@ -660,7 +660,7 @@ impl Store {
         .fetch_one(&mut *conn)
         .await?;
         Ok(accountsapi::DeleteReceipt {
-            player_id: player_id.to_string(),
+            user_id: player_id.to_string(),
             handle: handle.to_string(),
             deleted_at,
         })
@@ -686,7 +686,7 @@ impl Store {
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.map(|(player_id, handle, deleted_at)| accountsapi::DeleteReceipt {
-            player_id,
+            user_id: player_id,
             handle,
             deleted_at,
         }))
@@ -1445,7 +1445,7 @@ impl Store {
     }
 
     /// The summaries for `ids` in ONE statement, for the batched
-    /// [`accountsapi::Directory::players_by_id`]. Ids that name no player are simply
+    /// [`accountsapi::Directory::users_by_id`]. Ids that name no player are simply
     /// absent from the result, so the caller gets a short vector, never an error;
     /// non-canonical spellings are filtered out before binding and read as unknown.
     /// The `text[]` half of `$1::text[]::uuid[]` is spelled out so the bound array's
@@ -1453,7 +1453,7 @@ impl Store {
     pub async fn players_by_id(
         &self,
         ids: &[String],
-    ) -> Result<Vec<accountsapi::PlayerSummary>, sqlx::Error> {
+    ) -> Result<Vec<accountsapi::UserSummary>, sqlx::Error> {
         let ids: Vec<&str> = ids
             .iter()
             .map(String::as_str)
@@ -1477,7 +1477,7 @@ impl Store {
     pub async fn player_summary(
         &self,
         id: &str,
-    ) -> Result<Option<accountsapi::PlayerSummary>, sqlx::Error> {
+    ) -> Result<Option<accountsapi::UserSummary>, sqlx::Error> {
         let ids = [id.to_owned()];
         Ok(self.players_by_id(&ids).await?.into_iter().next())
     }
@@ -1490,7 +1490,7 @@ impl Store {
     pub async fn player_by_handle(
         &self,
         handle: &str,
-    ) -> Result<Option<accountsapi::PlayerSummary>, sqlx::Error> {
+    ) -> Result<Option<accountsapi::UserSummary>, sqlx::Error> {
         let Some((name, discriminator)) = split_handle(handle) else {
             return Ok(None);
         };
@@ -1526,7 +1526,7 @@ impl Store {
         Ok(row.map(|(player_id, display_name, discriminator, providers, subjects)| {
             accountsapi::MeView {
                 handle: render_handle(&display_name, &discriminator),
-                player_id,
+                user_id: player_id,
                 display_name,
                 identities: providers
                     .into_iter()

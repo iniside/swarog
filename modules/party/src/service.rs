@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Directory, PlayerSummary, MAX_HANDLE_BYTES};
+use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use partyapi::{
@@ -76,15 +76,15 @@ fn no_party(revision: i64) -> PartyView {
     }
 }
 
-fn handle_of(summaries: &[PlayerSummary], id: &str) -> String {
+fn handle_of(summaries: &[UserSummary], id: &str) -> String {
     summaries
         .iter()
-        .find(|s| s.player_id.eq_ignore_ascii_case(id))
+        .find(|s| s.user_id.eq_ignore_ascii_case(id))
         .map(|s| s.handle.clone())
         .unwrap_or_default()
 }
 
-fn view_of(row: &ViewRow, summaries: &[PlayerSummary]) -> PartyView {
+fn view_of(row: &ViewRow, summaries: &[UserSummary]) -> PartyView {
     PartyView {
         party_id: row.party_id.clone(),
         revision: row.revision,
@@ -179,16 +179,16 @@ impl Service {
             .await
             .map_err(directory_unavailable)?
             .ok_or_else(|| Error::not_found(NO_SUCH_PLAYER))?;
-        Ok(target.player_id.to_ascii_lowercase())
+        Ok(target.user_id.to_ascii_lowercase())
     }
 
     /// ONE batched lookup, after commit and outside any transaction. A failure answers no
     /// summaries: the mutation already committed, so the handles are empty, never an error.
-    async fn summaries(&self, ids: Vec<String>) -> Vec<PlayerSummary> {
+    async fn summaries(&self, ids: Vec<String>) -> Vec<UserSummary> {
         if ids.is_empty() {
             return Vec::new();
         }
-        match self.directory().players_by_id(ids).await {
+        match self.directory().users_by_id(ids).await {
             Ok(summaries) => summaries,
             Err(e) => {
                 tracing::warn!(reason = %e.msg, "party: handle lookup failed; answering empty handles");

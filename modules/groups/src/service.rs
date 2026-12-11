@@ -1,6 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Directory, PlayerSummary, MAX_HANDLE_BYTES};
+use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use base64::Engine;
 use bus::{AnyTx, Bus};
@@ -213,13 +213,13 @@ fn wire_state(db_state: &str) -> Result<&'static str, Error> {
 /// The ONE join between the directory's ids and the database's. Both spaces are canonical
 /// lowercase today, so the case-insensitive compare changes no outcome — it exists so the
 /// call sites cannot drift into disagreeing about what "the same player" means.
-fn summary_of<'a>(summaries: &'a [PlayerSummary], id: &str) -> Option<&'a PlayerSummary> {
+fn summary_of<'a>(summaries: &'a [UserSummary], id: &str) -> Option<&'a UserSummary> {
     summaries
         .iter()
-        .find(|s| s.player_id.eq_ignore_ascii_case(id))
+        .find(|s| s.user_id.eq_ignore_ascii_case(id))
 }
 
-fn member_of(row: MemberRow, summaries: &[PlayerSummary]) -> Result<MemberSummary, Error> {
+fn member_of(row: MemberRow, summaries: &[UserSummary]) -> Result<MemberSummary, Error> {
     let handle = summary_of(summaries, &row.player_id)
         .map(|s| s.handle.clone())
         .unwrap_or_default();
@@ -281,7 +281,7 @@ impl Service {
     /// ONE batched call per page, made after the rows are read and OUTSIDE any
     /// transaction: an RPC issued while holding one would pin the connection and the
     /// rows' locks across the network, so one accounts blip would stall every writer.
-    pub(crate) async fn hydrate(&self, rows: &[MemberRow]) -> Result<Vec<PlayerSummary>, Error> {
+    pub(crate) async fn hydrate(&self, rows: &[MemberRow]) -> Result<Vec<UserSummary>, Error> {
         let mut ids: Vec<String> = Vec::with_capacity(rows.len());
         for row in rows {
             if !ids.iter().any(|id| id == &row.player_id) {
@@ -292,7 +292,7 @@ impl Service {
             return Ok(Vec::new());
         }
         self.directory()
-            .players_by_id(ids)
+            .users_by_id(ids)
             .await
             .map_err(directory_unavailable)
     }
@@ -301,7 +301,7 @@ impl Service {
     async fn my_handle(&self, me: &str) -> Result<String, Error> {
         let summaries = self
             .directory()
-            .players_by_id(vec![me.to_string()])
+            .users_by_id(vec![me.to_string()])
             .await
             .map_err(directory_unavailable)?;
         Ok(summary_of(&summaries, me)
@@ -784,7 +784,7 @@ impl Player for Service {
             .ok_or_else(|| Error::not_found(NO_SUCH_PLAYER))?;
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        match self.invite_tx(&mut tx, &me, &group_id, &target.player_id).await {
+        match self.invite_tx(&mut tx, &me, &group_id, &target.user_id).await {
             Ok(()) => {
                 tx.commit().await.map_err(internal)?;
                 Ok(())

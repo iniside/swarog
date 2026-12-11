@@ -155,7 +155,7 @@ async fn begin_delete_upserts_same_ticket_until_expired() {
 
     let email = format!("begindel-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "BeginDel".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
     let _cleanup = on_drop({
         let pool = pool.clone();
         let pid = pid.clone();
@@ -199,8 +199,8 @@ async fn delete_account_wrong_player_ticket_is_not_found_and_not_consumed() {
         .register(format!("attackerB-{}@test.local", suffix()), "pw".into(), "B".into(), test_client())
         .await
         .unwrap();
-    let a_pid = a.player_id.clone();
-    let b_pid = b.player_id.clone();
+    let a_pid = a.user_id.clone();
+    let b_pid = b.user_id.clone();
     let _cleanup = on_drop({
         let pool = pool.clone();
         move || async move {
@@ -209,21 +209,21 @@ async fn delete_account_wrong_player_ticket_is_not_found_and_not_consumed() {
         }
     });
 
-    let ticket = svc.begin_delete(Identity::user(&a.player_id)).await.unwrap().ticket;
+    let ticket = svc.begin_delete(Identity::user(&a.user_id)).await.unwrap().ticket;
 
     let e = svc
-        .delete_account(Identity::user(&b.player_id), ticket.clone())
+        .delete_account(Identity::user(&b.user_id), ticket.clone())
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::NotFound, "another player's ticket must be NotFound");
 
     assert_eq!(
-        delete_ticket_row_count(&pool, &a.player_id, &ticket).await,
+        delete_ticket_row_count(&pool, &a.user_id, &ticket).await,
         1,
         "A's ticket row must survive a rejected cross-player attempt"
     );
-    assert_eq!(player_row_count(&pool, &a.player_id).await, 1, "A must still exist");
-    assert_eq!(player_row_count(&pool, &b.player_id).await, 1, "B must still exist");
+    assert_eq!(player_row_count(&pool, &a.user_id).await, 1, "A must still exist");
+    assert_eq!(player_row_count(&pool, &b.user_id).await, 1, "B must still exist");
 }
 
 // ============================================================================
@@ -239,7 +239,7 @@ async fn delete_account_expired_ticket_is_not_found_player_survives() {
         .register(format!("expdel-{}@test.local", suffix()), "pw".into(), "ExpDel".into(), test_client())
         .await
         .unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
     let _cleanup = on_drop({
         let pool = pool.clone();
         let pid = pid.clone();
@@ -277,7 +277,7 @@ async fn delete_account_reserves_handle_permanently_blocking_remint() {
         .register(format!("handledel-{}@test.local", suffix()), "pw".into(), "HandleDel".into(), test_client())
         .await
         .unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
     let me = svc.me(Identity::user(&pid)).await.unwrap();
     let (name_lower, disc) = split_handle(&me.handle);
 
@@ -324,7 +324,7 @@ async fn delete_account_replay_returns_identical_receipt_and_wipes_sessions() {
         .register(format!("replay-{}@test.local", suffix()), "pw".into(), "Replay".into(), test_client())
         .await
         .unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
 
     let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
     let receipt1 = svc
@@ -359,7 +359,7 @@ async fn delete_account_commits_one_event_with_sessions_emptied() {
         .register(format!("onetx-{}@test.local", suffix()), "pw".into(), "OneTx".into(), test_client())
         .await
         .unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
 
     let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
     svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
@@ -389,7 +389,7 @@ async fn delete_player_atomic_failure_after_receipt_insert_leaves_no_trace() {
         .register(format!("txfail-{}@test.local", suffix()), "pw".into(), "TxFail".into(), test_client())
         .await
         .unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
     let _cleanup = on_drop({
         let pool = pool.clone();
         let pid = pid.clone();

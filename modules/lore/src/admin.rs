@@ -652,7 +652,7 @@ impl LoreAdmin {
     /// holder accounts no longer knows is named as deleted.
     async fn holder_name(&self, p: &Principal) -> Result<String, Error> {
         Ok(match p.kind {
-            PrincipalKind::User => match self.access.players.players_by_id(vec![p.id.clone()]).await?.pop() {
+            PrincipalKind::User => match self.access.players.users_by_id(vec![p.id.clone()]).await?.pop() {
                 Some(player) => player.handle,
                 None => UNKNOWN_PLAYER_NAME.to_string(),
             },

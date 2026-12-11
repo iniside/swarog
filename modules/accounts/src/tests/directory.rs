@@ -57,8 +57,8 @@ async fn same_display_name_mints_distinct_handles_that_resolve_back() {
         .await
         .unwrap();
 
-    let (a_id, b_id) = (a.player_id.clone(), b.player_id.clone());
-    with_cleanup(&pool, vec![a.player_id.clone(), b.player_id.clone()], async move {
+    let (a_id, b_id) = (a.user_id.clone(), b.user_id.clone());
+    with_cleanup(&pool, vec![a.user_id.clone(), b.user_id.clone()], async move {
         let me_a = svc.me(Identity::user(&a_id)).await.unwrap();
         let me_b = svc.me(Identity::user(&b_id)).await.unwrap();
         assert_ne!(me_a.handle, me_b.handle, "same display name must mint distinct handles");
@@ -67,8 +67,8 @@ async fn same_display_name_mints_distinct_handles_that_resolve_back() {
 
         let found_a = svc.find_by_handle(me_a.handle.clone()).await.unwrap().unwrap();
         let found_b = svc.find_by_handle(me_b.handle.clone()).await.unwrap().unwrap();
-        assert_eq!(found_a.player_id, a_id);
-        assert_eq!(found_b.player_id, b_id);
+        assert_eq!(found_a.user_id, a_id);
+        assert_eq!(found_b.user_id, b_id);
     })
     .await;
 }
@@ -82,7 +82,7 @@ async fn find_by_handle_miss_is_ok_none() {
     assert_eq!(svc.find_by_handle(missing).await.unwrap(), None);
 }
 
-/// `players_by_id` OMITS ids that name no player: a mixed known+unknown batch comes
+/// `users_by_id` OMITS ids that name no player: a mixed known+unknown batch comes
 /// back SHORT, never an error (item 3).
 #[tokio::test]
 async fn players_by_id_omits_unknown_ids() {
@@ -94,14 +94,14 @@ async fn players_by_id_omits_unknown_ids() {
         .unwrap();
     let unknown = random_uuid();
 
-    let player_id = p.player_id.clone();
-    with_cleanup(&pool, vec![p.player_id.clone()], async move {
+    let player_id = p.user_id.clone();
+    with_cleanup(&pool, vec![p.user_id.clone()], async move {
         let got = svc
-            .players_by_id(vec![player_id.clone(), unknown])
+            .users_by_id(vec![player_id.clone(), unknown])
             .await
             .unwrap();
         assert_eq!(got.len(), 1, "the unknown id must be omitted, not erroring the batch");
-        assert_eq!(got[0].player_id, player_id);
+        assert_eq!(got[0].user_id, player_id);
     })
     .await;
 }
@@ -122,14 +122,14 @@ async fn malformed_id_in_batch_does_not_poison_the_valid_ones() {
         .await
         .unwrap();
 
-    let player_id = p.player_id.clone();
-    with_cleanup(&pool, vec![p.player_id.clone()], async move {
+    let player_id = p.user_id.clone();
+    with_cleanup(&pool, vec![p.user_id.clone()], async move {
         let got = svc
-            .players_by_id(vec![player_id.clone(), "not-a-uuid-at-all".into()])
+            .users_by_id(vec![player_id.clone(), "not-a-uuid-at-all".into()])
             .await
             .expect("a malformed id must not error the whole batch");
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].player_id, player_id);
+        assert_eq!(got[0].user_id, player_id);
     })
     .await;
 }
@@ -142,13 +142,13 @@ async fn players_by_id_over_max_lookup_ids_is_invalid() {
     let ids: Vec<String> = (0..accountsapi::MAX_LOOKUP_IDS + 1)
         .map(|_| random_uuid())
         .collect();
-    let e = svc.players_by_id(ids).await.unwrap_err();
+    let e = svc.users_by_id(ids).await.unwrap_err();
     assert_eq!(e.status, opsapi::Status::Invalid);
 
     let ok_ids: Vec<String> = (0..accountsapi::MAX_LOOKUP_IDS)
         .map(|_| random_uuid())
         .collect();
-    assert!(svc.players_by_id(ok_ids).await.is_ok(), "exactly the cap must still be accepted");
+    assert!(svc.users_by_id(ok_ids).await.is_ok(), "exactly the cap must still be accepted");
 }
 
 /// `MAX_HANDLE_BYTES` is bracketed the same way the lookup cap is: exactly the cap is
@@ -192,7 +192,7 @@ async fn register_display_name_is_bracketed_at_the_shared_byte_cap() {
         .await
         .unwrap();
 
-    with_cleanup(&pool, vec![ok.player_id.clone()], async move {
+    with_cleanup(&pool, vec![ok.user_id.clone()], async move {
         let over_cap = format!("{}a", "é".repeat(accountsapi::MAX_DISPLAY_NAME_BYTES / 2));
         assert_eq!(over_cap.len(), accountsapi::MAX_DISPLAY_NAME_BYTES + 1);
         let e = svc
@@ -265,10 +265,10 @@ async fn online_until_reflects_live_session_and_is_empty_when_expired() {
         .await
         .unwrap();
 
-    let (db, player_id) = (pool.clone(), p.player_id.clone());
-    with_cleanup(&pool, vec![p.player_id.clone()], async move {
+    let (db, player_id) = (pool.clone(), p.user_id.clone());
+    with_cleanup(&pool, vec![p.user_id.clone()], async move {
         // p's token was minted by register() itself and is still live.
-        let live = svc.players_by_id(vec![player_id.clone()]).await.unwrap();
+        let live = svc.users_by_id(vec![player_id.clone()]).await.unwrap();
         assert_eq!(live.len(), 1);
         assert!(!live[0].online_until.is_empty(), "a freshly minted session must be live");
 
@@ -282,7 +282,7 @@ async fn online_until_reflects_live_session_and_is_empty_when_expired() {
         .await
         .unwrap();
 
-        let expired = svc.players_by_id(vec![player_id.clone()]).await.unwrap();
+        let expired = svc.users_by_id(vec![player_id.clone()]).await.unwrap();
         assert_eq!(expired.len(), 1, "the player row itself must still be returned");
         assert!(
             expired[0].online_until.is_empty(),
@@ -305,13 +305,13 @@ async fn me_handle_round_trips_through_find_by_handle() {
         .await
         .unwrap();
 
-    let player_id = p.player_id.clone();
-    with_cleanup(&pool, vec![p.player_id.clone()], async move {
+    let player_id = p.user_id.clone();
+    with_cleanup(&pool, vec![p.user_id.clone()], async move {
         let me = svc.me(Identity::user(&player_id)).await.unwrap();
         assert!(me.handle.starts_with("Rounder#"));
 
         let found = svc.find_by_handle(me.handle.clone()).await.unwrap();
-        assert_eq!(found.map(|f| f.player_id), Some(player_id));
+        assert_eq!(found.map(|f| f.user_id), Some(player_id));
     })
     .await;
 }
@@ -333,8 +333,8 @@ async fn player_summary_succeeds_with_no_session_row() {
         .await
         .unwrap();
 
-    let (db, player_id) = (pool.clone(), p.player_id.clone());
-    with_cleanup(&pool, vec![p.player_id.clone()], async move {
+    let (db, player_id) = (pool.clone(), p.user_id.clone());
+    with_cleanup(&pool, vec![p.user_id.clone()], async move {
         // register() mints a live family as a side effect; delete it so the player has
         // NO row in accounts.token_families at all — the branch `me`'s callers never reach.
         sqlx::query("DELETE FROM accounts.token_families WHERE player_id = $1::uuid")
@@ -346,7 +346,7 @@ async fn player_summary_succeeds_with_no_session_row() {
         let summary = svc.store.player_summary(&player_id).await.unwrap();
         assert!(summary.is_some(), "an inner join would drop the sessionless player entirely");
         let summary = summary.unwrap();
-        assert_eq!(summary.player_id, player_id);
+        assert_eq!(summary.user_id, player_id);
         assert!(summary.online_until.is_empty());
         assert!(summary.handle.starts_with("Sessionless#"));
     })

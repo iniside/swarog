@@ -149,7 +149,7 @@ struct Loaded {
     validation: Validation,
     keys: HashMap<String, Arc<VerifyKey>>,
     revoked_families: HashSet<String>,
-    revoked_players: HashMap<String, i64>,
+    revoked_users: HashMap<String, i64>,
     revoked_clients: HashMap<String, i64>,
 }
 
@@ -209,7 +209,7 @@ impl Loaded {
             validation,
             keys,
             revoked_families: snapshot.revoked_families.into_iter().collect(),
-            revoked_players: cut_offs(snapshot.revoked_players),
+            revoked_users: cut_offs(snapshot.revoked_users),
             revoked_clients: cut_offs(snapshot.revoked_clients),
         }
     }
@@ -243,7 +243,7 @@ impl Loaded {
         let refused = |cut_offs: &HashMap<String, i64>, id: &str| {
             cut_offs.get(id).is_some_and(|revoked_at| claims.iat <= *revoked_at)
         };
-        !(refused(&self.revoked_players, &claims.sub)
+        !(refused(&self.revoked_users, &claims.sub)
             || refused(&self.revoked_clients, &claims.client_id))
     }
 }

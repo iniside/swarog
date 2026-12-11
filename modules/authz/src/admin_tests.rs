@@ -23,14 +23,14 @@ struct Handles;
 
 #[async_trait]
 impl accountsapi::Directory for Handles {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::PlayerSummary>, Error> {
-        Ok(ids.into_iter().map(|player_id| accountsapi::PlayerSummary { player_id, ..Default::default() }).collect())
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
+        Ok(ids.into_iter().map(|player_id| accountsapi::UserSummary { user_id: player_id, ..Default::default() }).collect())
     }
 
-    async fn find_by_handle(&self, handle: String) -> Result<Option<accountsapi::PlayerSummary>, Error> {
+    async fn find_by_handle(&self, handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
         Ok(handle
             .strip_prefix("player#")
-            .map(|id| accountsapi::PlayerSummary { player_id: id.to_string(), ..Default::default() }))
+            .map(|id| accountsapi::UserSummary { user_id: id.to_string(), ..Default::default() }))
     }
 }
 
@@ -567,11 +567,11 @@ struct Failing(Status);
 
 #[async_trait]
 impl accountsapi::Directory for Failing {
-    async fn players_by_id(&self, _ids: Vec<String>) -> Result<Vec<accountsapi::PlayerSummary>, Error> {
+    async fn users_by_id(&self, _ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
         Ok(Vec::new())
     }
 
-    async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
         Err(match self.0 {
             Status::Invalid => Error::invalid("handle too long"),
             _ => Error::internal("accounts down"),

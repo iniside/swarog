@@ -146,7 +146,7 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
     if !renew(svc, row).await? {
         return Ok(Outcome::Lost);
     }
-    let author_handle = match bounded("accounts: players_by_id", svc.handle_of(&row.pushed_by)).await {
+    let author_handle = match bounded("accounts: users_by_id", svc.handle_of(&row.pushed_by)).await {
         Ok(handle) => handle,
         Err(e) => return retry(svc, row, e).await,
     };

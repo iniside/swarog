@@ -72,7 +72,7 @@ async fn prune_deletes_only_expired_refresh_tokens_for_prune_name() {
     // A real player (register mints one) supplies the refresh tokens' FK targets.
     let email = format!("prune-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Prune".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
     let family = family_of(&pool, &sess.refresh_token).await;
 
     let expired = insert_refresh(&pool, &pid, &family, -1).await; // expires_at 1 day in the past
@@ -117,8 +117,8 @@ async fn prune_deletes_expired_delete_ticket_keeps_live_one() {
         .register(format!("prune-ticket-live-{}@test.local", suffix()), "pw".into(), "PruneTickLive".into(), test_client())
         .await
         .unwrap();
-    let expired_pid = expired_sess.player_id.clone();
-    let live_pid = live_sess.player_id.clone();
+    let expired_pid = expired_sess.user_id.clone();
+    let live_pid = live_sess.user_id.clone();
 
     let expired_ticket = svc.begin_delete(Identity::user(&expired_pid)).await.unwrap().ticket;
     let live_ticket = svc.begin_delete(Identity::user(&live_pid)).await.unwrap().ticket;
@@ -169,7 +169,7 @@ async fn foreign_schedule_name_is_a_committed_noop() {
 
     let email = format!("noop-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Noop".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
     let family = family_of(&pool, &sess.refresh_token).await;
     let expired = insert_refresh(&pool, &pid, &family, -1).await;
 
@@ -191,7 +191,7 @@ async fn prune_deletes_expired_browser_session_keeps_live_one() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prune-browser-{}@test.local", suffix());
-    let pid = svc.register(email, "pw".into(), "PruneBrowser".into(), test_client()).await.unwrap().player_id;
+    let pid = svc.register(email, "pw".into(), "PruneBrowser".into(), test_client()).await.unwrap().user_id;
     let expired = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     let live = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     sqlx::query(
@@ -232,7 +232,7 @@ async fn prune_deletes_a_family_only_once_nothing_in_it_grants_access() {
     let dead = svc.register(email.clone(), "pw".into(), "PruneFam".into(), test_client()).await.unwrap();
     let refreshable = svc.login(email.clone(), "pw".into(), test_client()).await.unwrap();
     let live_access = svc.login(email, "pw".into(), test_client()).await.unwrap();
-    let pid = dead.player_id.clone();
+    let pid = dead.user_id.clone();
     let dead_family = family_of(&pool, &dead.refresh_token).await;
     let refreshable_family = family_of(&pool, &refreshable.refresh_token).await;
     let live_access_family = family_of(&pool, &live_access.refresh_token).await;

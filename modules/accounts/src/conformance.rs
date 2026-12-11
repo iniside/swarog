@@ -657,7 +657,7 @@ pub fn conformance_mint_audience_rejected(len: usize) -> bool {
 }
 
 /// `accountsapi::MAX_LOOKUP_IDS`, an ITEM count, executed through
-/// `Directory::players_by_id` itself with `count` distinct canonical uuids, so the at-cap
+/// `Directory::users_by_id` itself with `count` distinct canonical uuids, so the at-cap
 /// batch is never filtered empty and reaches the dead store as `Internal`; over the cap
 /// only the batch bound answers `Invalid`.
 #[doc(hidden)]
@@ -665,7 +665,7 @@ pub fn conformance_players_by_id_rejected(count: usize) -> bool {
     let ids: Vec<String> = (0..count)
         .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
         .collect();
-    directory_rejected(|svc| async move { svc.players_by_id(ids).await })
+    directory_rejected(|svc| async move { svc.users_by_id(ids).await })
 }
 
 /// `accounts.loginFederated`'s provider-name cap, executed through `Auth::login_federated`

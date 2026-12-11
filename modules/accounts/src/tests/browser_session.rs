@@ -16,7 +16,7 @@ async fn a_browser_token_resolves_its_player_but_never_authenticates_an_op() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("browser-{}@test.local", suffix());
-    let pid = svc.register(email, "pw".into(), "Browser".into(), test_client()).await.unwrap().player_id;
+    let pid = svc.register(email, "pw".into(), "Browser".into(), test_client()).await.unwrap().user_id;
     let minted = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     let read = svc.store.browser_session(&minted.token).await.unwrap();
     let as_bearer = svc.tokens.verify_access(&minted.token).await.unwrap();
@@ -61,12 +61,12 @@ async fn killing_a_players_families_ends_its_browser_sessions() {
         .register(format!("browser-kill-{}@test.local", suffix()), "pw".into(), "BrKill".into(), test_client())
         .await
         .unwrap()
-        .player_id;
+        .user_id;
     let other = svc
         .register(format!("browser-keep-{}@test.local", suffix()), "pw".into(), "BrKeep".into(), test_client())
         .await
         .unwrap()
-        .player_id;
+        .user_id;
     let minted = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     svc.store.create_browser_session(&other).await.unwrap().unwrap();
     let mut tx = pool.begin().await.unwrap();
@@ -94,7 +94,7 @@ async fn deleting_the_player_removes_its_browser_sessions_and_refuses_new_ones()
         .register(format!("browser-del-{}@test.local", suffix()), "pw".into(), "BrDel".into(), test_client())
         .await
         .unwrap()
-        .player_id;
+        .user_id;
     svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     let mut tx = pool.begin().await.unwrap();
     let deleted = svc.store.delete_player_tx(&mut tx, &pid).await.unwrap();
@@ -119,7 +119,7 @@ async fn a_raw_player_delete_cascades_to_its_browser_sessions() {
         .register(format!("browser-cascade-{}@test.local", suffix()), "pw".into(), "BrCasc".into(), test_client())
         .await
         .unwrap()
-        .player_id;
+        .user_id;
     svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     sqlx::query("DELETE FROM accounts.players WHERE id = $1::uuid")
         .bind(&pid)
@@ -143,7 +143,7 @@ async fn a_browser_session_racing_deletion_is_refused() {
         .register(format!("browser-race-{}@test.local", suffix()), "pw".into(), "BrRace".into(), test_client())
         .await
         .unwrap()
-        .player_id;
+        .user_id;
     let mut gate = pool.begin().await.unwrap();
     let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *gate)

@@ -33,7 +33,7 @@ async fn login(pool: &PgPool, svc: &Service, audience: &str) -> (Session, String
 }
 
 fn player(id: &str) -> Option<VerifiedSubject> {
-    Some(VerifiedSubject { kind: SubjectKind::Player, id: id.to_string() })
+    Some(VerifiedSubject { kind: SubjectKind::User, id: id.to_string() })
 }
 
 async fn verify(svc: &Service, token: &str, audiences: &[&str]) -> Option<VerifiedSubject> {
@@ -83,10 +83,10 @@ async fn a_login_and_an_exchanged_token_verify_as_their_player() {
     let exchanged_subject = verify(&svc, &exchanged, &[&exchange_audience]).await;
     let exchanged_elsewhere = verify(&svc, &exchanged, &[&audience]).await;
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &client_id).await;
-    assert_eq!(login_subject, player(&session.player_id));
-    assert_eq!(exchanged_subject, player(&session.player_id));
+    assert_eq!(login_subject, player(&session.user_id));
+    assert_eq!(exchanged_subject, player(&session.user_id));
     assert_eq!(exchanged_elsewhere, None, "an exchanged token verifies only for its own audience");
 }
 
@@ -128,7 +128,7 @@ async fn a_deleted_player_or_client_token_is_refused() {
     assert!(verify(&svc, &session.token, &[&audience]).await.is_some());
     assert!(verify(&svc, &service, &[&audience]).await.is_some());
 
-    cleanup_player(&pool, &session.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
     delete_client(&pool, &service_client).await;
     let player_gone = verify(&svc, &session.token, &[&audience]).await;
     let client_gone = verify(&svc, &service, &[&audience]).await;
@@ -176,15 +176,15 @@ async fn each_failed_check_is_none() {
     revoke(&pool, "family_id", &claims.sid).await;
     refused.push(("a revoked family", verify(&svc, &session.token, &[&audience]).await));
     unrevoke(&pool, "family_id", &claims.sid).await;
-    revoke(&pool, "player_id", &session.player_id).await;
+    revoke(&pool, "player_id", &session.user_id).await;
     refused.push(("a player cut-off", verify(&svc, &session.token, &[&audience]).await));
-    unrevoke(&pool, "player_id", &session.player_id).await;
+    unrevoke(&pool, "player_id", &session.user_id).await;
 
-    cleanup_player(&pool, &session.player_id).await;
-    cleanup_player(&pool, &other.player_id).await;
+    cleanup_player(&pool, &session.user_id).await;
+    cleanup_player(&pool, &other.user_id).await;
     delete_client(&pool, &client_id).await;
     delete_client(&pool, &other_client).await;
-    assert_eq!(live, player(&session.player_id), "the unaltered token verifies");
+    assert_eq!(live, player(&session.user_id), "the unaltered token verifies");
     for (name, subject) in refused {
         assert_eq!(subject, None, "{name} must be refused");
     }

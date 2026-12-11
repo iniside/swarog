@@ -51,11 +51,11 @@ impl TokenVerifier for FakeVerifier {
             return Err(e);
         }
         let (audience, kind, id) = match token.as_str() {
-            LOGIN_P1 => (LOGIN_AUDIENCE, SubjectKind::Player, "p1"),
-            EXCHANGED_P1 => (AUDIENCE, SubjectKind::Player, "p1"),
-            LOGIN_P2 => (LOGIN_AUDIENCE, SubjectKind::Player, "p2"),
+            LOGIN_P1 => (LOGIN_AUDIENCE, SubjectKind::User, "p1"),
+            EXCHANGED_P1 => (AUDIENCE, SubjectKind::User, "p1"),
+            LOGIN_P2 => (LOGIN_AUDIENCE, SubjectKind::User, "p2"),
             SERVICE_CI => (AUDIENCE, SubjectKind::Client, "ci"),
-            SWAROG_P1 => (accountsapi::SWAROG_AUDIENCE, SubjectKind::Player, "p1"),
+            SWAROG_P1 => (accountsapi::SWAROG_AUDIENCE, SubjectKind::User, "p1"),
             _ => return Ok(None),
         };
         let accepted = audiences.iter().any(|accepted| accepted == audience);
@@ -82,13 +82,13 @@ impl FakeDirectory {
         *self.calls.lock().unwrap()
     }
 
-    fn answer(&self) -> Result<Vec<PlayerSummary>, Error> {
+    fn answer(&self) -> Result<Vec<UserSummary>, Error> {
         *self.calls.lock().unwrap() += 1;
         if let Some(e) = self.fails.lock().unwrap().clone() {
             return Err(e);
         }
-        let summary = |id: &str, name: &str| PlayerSummary {
-            player_id: id.into(),
+        let summary = |id: &str, name: &str| UserSummary {
+            user_id: id.into(),
             display_name: name.into(),
             handle: format!("{name}#1234"),
             online_until: String::new(),
@@ -99,15 +99,15 @@ impl FakeDirectory {
 
 #[async_trait]
 impl Directory for FakeDirectory {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         let players = self.answer()?;
         if ids.len() > accountsapi::MAX_LOOKUP_IDS {
             return Err(Error::invalid("too many ids"));
         }
-        Ok(players.into_iter().filter(|player| ids.contains(&player.player_id)).collect())
+        Ok(players.into_iter().filter(|player| ids.contains(&player.user_id)).collect())
     }
 
-    async fn find_by_handle(&self, handle: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
         Ok(self.answer()?.into_iter().find(|player| player.handle == handle))
     }
 }

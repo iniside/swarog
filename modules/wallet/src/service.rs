@@ -241,7 +241,7 @@ impl Service {
             .get()
             .expect("wallet.init must resolve the accounts directory before any op");
         let found = directory
-            .players_by_id(vec![id])
+            .users_by_id(vec![id])
             .await
             .map_err(|e| Error::unavailable(format!("player directory unavailable: {}", e.msg)))?;
         Ok(!found.is_empty())

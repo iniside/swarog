@@ -82,7 +82,7 @@ pub struct GroupSummary {
 /// One member/pending row as [`Player::members`]/[`Player::pending`] list it.
 ///
 /// `handle` is `"Name#1234"`, resolved once per page via
-/// `accountsapi::Directory::players_by_id` — empty when `accounts` has no row for the
+/// `accountsapi::Directory::users_by_id` — empty when `accounts` has no row for the
 /// id, never an error: a member whose account row vanished must not make the whole
 /// page fail.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

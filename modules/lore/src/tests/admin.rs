@@ -1884,15 +1884,15 @@ impl AuthzWrite for RoleAuthz {
 
 #[async_trait]
 impl Directory for RoleAuthz {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         if self.names_down {
             return Err(Error::unavailable("accounts unreachable"));
         }
         let known = ids.into_iter().filter_map(|id| self.names.get(&id).map(|handle| (id, handle.clone())));
-        Ok(known.map(|(player_id, handle)| PlayerSummary { player_id, handle, ..PlayerSummary::default() }).collect())
+        Ok(known.map(|(player_id, handle)| UserSummary { user_id: player_id, handle, ..UserSummary::default() }).collect())
     }
 
-    async fn find_by_handle(&self, _: String) -> Result<Option<PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
         unreachable!("the Access tab finds no handle")
     }
 }

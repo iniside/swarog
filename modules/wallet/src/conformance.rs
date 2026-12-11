@@ -198,14 +198,14 @@ struct EveryPlayer;
 
 #[async_trait]
 impl accountsapi::Directory for EveryPlayer {
-    async fn players_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::PlayerSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
         Ok(ids
             .into_iter()
-            .map(|player_id| accountsapi::PlayerSummary { player_id, ..Default::default() })
+            .map(|player_id| accountsapi::UserSummary { user_id: player_id, ..Default::default() })
             .collect())
     }
 
-    async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::PlayerSummary>, Error> {
+    async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
         Ok(None)
     }
 }

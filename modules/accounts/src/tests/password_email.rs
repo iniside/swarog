@@ -20,11 +20,11 @@ async fn mixed_case_register_then_lower_case_login_and_the_reverse() {
 
     let lower = svc.register(format!("b-{tag}@x.io"), "pw".into(), "Low".into(), test_client()).await.unwrap();
     let lower_login = svc.login(format!(" B-{tag}@X.IO "), "pw".into(), test_client()).await;
-    cleanup_player(&pool, &upper.player_id).await;
-    cleanup_player(&pool, &lower.player_id).await;
+    cleanup_player(&pool, &upper.user_id).await;
+    cleanup_player(&pool, &lower.user_id).await;
 
-    assert_eq!(upper_login.unwrap().player_id, upper.player_id, "A@X.io registered, a@x.io logs in");
-    assert_eq!(lower_login.unwrap().player_id, lower.player_id, "b@x.io registered, B@X.IO logs in");
+    assert_eq!(upper_login.unwrap().user_id, upper.user_id, "A@X.io registered, a@x.io logs in");
+    assert_eq!(lower_login.unwrap().user_id, lower.user_id, "b@x.io registered, B@X.IO logs in");
 }
 
 #[tokio::test]
@@ -34,7 +34,7 @@ async fn a_second_register_in_another_case_is_a_conflict() {
     let tag = suffix().to_ascii_lowercase();
     let first = svc.register(format!("dup-{tag}@x.io"), "pw".into(), "Dup".into(), test_client()).await.unwrap();
     let second = svc.register(format!("DUP-{tag}@X.io"), "pw".into(), "Dup".into(), test_client()).await;
-    cleanup_player(&pool, &first.player_id).await;
+    cleanup_player(&pool, &first.user_id).await;
 
     let e = second.map(|_| ()).unwrap_err();
     assert_eq!(e.status, opsapi::Status::Conflict, "one account per email in any case");

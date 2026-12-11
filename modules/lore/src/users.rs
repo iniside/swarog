@@ -41,10 +41,10 @@ impl LorePlayer {
         if ids.is_empty() {
             return Ok(Users::default());
         }
-        let found = self.players.players_by_id(ids).await?;
+        let found = self.players.users_by_id(ids).await?;
         let users = found
             .into_iter()
-            .map(|p| User { id: p.player_id, handle: p.handle, display_name: p.display_name })
+            .map(|p| User { id: p.user_id, handle: p.handle, display_name: p.display_name })
             .collect();
         Ok(Users { users })
     }

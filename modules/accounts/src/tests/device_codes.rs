@@ -570,7 +570,7 @@ async fn a_redeemed_device_code_mints_under_its_family() {
 
     let grant = redeemed(&svc, &refreshing, &pid, "openid").await;
     let (session, id_token) = mint_code(&svc, &grant).await.expect("a device code with the grant mints");
-    assert_eq!(session.player_id, pid);
+    assert_eq!(session.user_id, pid);
     assert!(!session.refresh_token.is_empty(), "no refresh token for a client holding the grant");
     assert!(id_token.is_some(), "no id_token for openid");
     assert_eq!(families_of(&pool, &grant.family_id).await, 1, "not minted under the redemption's family");

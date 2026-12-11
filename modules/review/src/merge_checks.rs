@@ -335,11 +335,11 @@ async fn mark_merged(
 /// The handle of `pusher`, empty when the directory does not know them or cannot answer: a merge
 /// is marked without the handle rather than waiting on accounts.
 async fn pusher_handle(svc: &Service, pusher: &str) -> String {
-    let asked = svc.directory().players_by_id(vec![pusher.to_string()]);
+    let asked = svc.directory().users_by_id(vec![pusher.to_string()]);
     match tokio::time::timeout(CALL_TIMEOUT, asked).await {
         Ok(Ok(summaries)) => summaries
             .into_iter()
-            .find(|s| s.player_id.eq_ignore_ascii_case(pusher))
+            .find(|s| s.user_id.eq_ignore_ascii_case(pusher))
             .map(|s| s.handle)
             .unwrap_or_default(),
         Ok(Err(e)) => {

@@ -614,7 +614,7 @@ async fn leave_x_then_accept_into_y_gives_a_higher_snapshot_revision() {
 /// Once-wrong branch: the post-commit Directory failure. The mutation committed, so the op
 /// still succeeds with EMPTY handles in both the response and the push (failing it would make
 /// a retry answer `Conflict`); a `get` and an accept degrade the same way; and the response
-/// costs exactly ONE `players_by_id` call.
+/// costs exactly ONE `users_by_id` call.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_directory_failure_after_commit_still_succeeds_with_empty_handles() {
     let Some(pool) = test_pool().await else { return };

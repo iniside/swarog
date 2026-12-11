@@ -432,7 +432,7 @@ impl Tokens {
         for (family, player, client, revoked_at_unix) in rows {
             match (family, player, client) {
                 (Some(family), _, _) => snapshot.revoked_families.push(family),
-                (None, Some(id), _) => snapshot.revoked_players.push(Revoked { id, revoked_at_unix }),
+                (None, Some(id), _) => snapshot.revoked_users.push(Revoked { id, revoked_at_unix }),
                 (None, None, Some(id)) => snapshot.revoked_clients.push(Revoked { id, revoked_at_unix }),
                 (None, None, None) => {}
             }
@@ -565,7 +565,7 @@ impl Tokens {
     /// player or client was revoked at or after its `iat`.
     pub(crate) fn cut_off(snapshot: &TokenStateSnapshot, claims: &AccessClaims) -> bool {
         snapshot.revoked_families.contains(&claims.sid)
-            || revoked_since(&snapshot.revoked_players, &claims.sub, claims.iat)
+            || revoked_since(&snapshot.revoked_users, &claims.sub, claims.iat)
             || revoked_since(&snapshot.revoked_clients, &claims.client_id, claims.iat)
     }
 

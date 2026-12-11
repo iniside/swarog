@@ -1458,7 +1458,7 @@ impl AccountsAdmin {
     /// Each requested player's handle, keyed by id; an id naming no player is left out.
     async fn labels(&self, req: &PanelQuery) -> Result<Primitive, Error> {
         let players = self.svc.store.players_by_id(&req.refs).await.map_err(internal)?;
-        let cells = players.into_iter().map(|p| (p.player_id, text(CellKind::Text, p.handle)));
+        let cells = players.into_iter().map(|p| (p.user_id, text(CellKind::Text, p.handle)));
         Ok(Primitive::ColumnCells(cells.collect()))
     }
 }

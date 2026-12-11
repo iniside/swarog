@@ -42,7 +42,7 @@ async fn register_and_login_stamp_and_refresh_does_not() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("used-{}@test.local", suffix().to_lowercase());
     let reg = svc.register(email.clone(), "pw".into(), "Used".into(), test_client()).await.unwrap();
-    let id = reg.player_id.clone();
+    let id = reg.user_id.clone();
     let registered = idle_secs(&pool, &id, "password").await;
 
     backdate(&pool, &id).await;
@@ -65,7 +65,7 @@ async fn a_mixed_case_password_login_stamps_the_one_identity() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("used-{}@test.local", suffix().to_lowercase());
-    let id = svc.register(email.clone(), "pw".into(), "Used".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email.clone(), "pw".into(), "Used".into(), test_client()).await.unwrap().user_id;
     backdate(&pool, &id).await;
 
     let login = svc.login(email.to_ascii_uppercase(), "pw".into(), test_client()).await.map(|_| ());
@@ -82,7 +82,7 @@ async fn external_login_stamps_on_first_and_later_sight() {
     let (_ctx, svc) = wired(&pool).await;
     let sub = format!("used-{}", suffix());
     let (first, _) = svc.external_login("epic", &sub, "epic:used", None, TEST_CLIENT_ID).await.unwrap();
-    let id = first.player_id.clone();
+    let id = first.user_id.clone();
     let provisioned = idle_secs(&pool, &id, "epic").await;
 
     backdate(&pool, &id).await;
@@ -100,8 +100,8 @@ async fn a_guest_session_stamps_the_guest_identity() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let guest = svc.create_guest(test_client()).await.unwrap();
-    let idle = idle_secs(&pool, &guest.player_id, "guest").await;
-    cleanup_player(&pool, &guest.player_id).await;
+    let idle = idle_secs(&pool, &guest.user_id, "guest").await;
+    cleanup_player(&pool, &guest.user_id).await;
 
     assert!(fresh(idle), "a guest session stamps its identity: {idle:?}");
 }
@@ -111,7 +111,7 @@ async fn a_linked_identity_stays_unused_until_a_session_goes_through_it() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("link-{}@test.local", suffix().to_lowercase());
-    let id = svc.register(email.clone(), "pw".into(), "Link".into(), test_client()).await.unwrap().player_id;
+    let id = svc.register(email.clone(), "pw".into(), "Link".into(), test_client()).await.unwrap().user_id;
     let sub = format!("used-link-{}", suffix());
     let linked = svc.link_identity(&id, "epic", &sub).await.map(|_| ());
     let after_link = idle_secs(&pool, &id, "epic").await;

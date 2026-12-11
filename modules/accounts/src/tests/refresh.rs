@@ -110,10 +110,10 @@ async fn rotation_kills_the_old_token_and_the_successor_works() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rot-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Rot".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
 
     let next = svc.refresh(sess.refresh_token.clone()).await.unwrap();
-    assert_eq!(next.player_id, pid);
+    assert_eq!(next.user_id, pid);
     assert_ne!(next.token, sess.token, "rotation must mint a fresh access token");
     assert_ne!(
         next.refresh_token, sess.refresh_token,
@@ -147,7 +147,7 @@ async fn replay_outside_grace_kills_only_its_own_family() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("fam-{}@test.local", suffix());
     let sess_a = svc.register(email.clone(), "pw".into(), "Fam".into(), test_client()).await.unwrap();
-    let pid = sess_a.player_id.clone();
+    let pid = sess_a.user_id.clone();
     let sess_b = svc.login(email, "pw".into(), test_client()).await.unwrap();
     assert_ne!(
         sess_a.refresh_token, sess_b.refresh_token,
@@ -201,7 +201,7 @@ async fn replay_inside_grace_returns_the_recorded_successor_and_kills_nothing() 
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("grace-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Grace".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
 
     let rotated = svc.refresh(sess.refresh_token.clone()).await.unwrap();
     set_used_at_offset(&pool, &sess.refresh_token, -5.0).await; // comfortably inside the 30s grace
@@ -212,7 +212,7 @@ async fn replay_inside_grace_returns_the_recorded_successor_and_kills_nothing() 
         "grace replay must hand back the recorded successor, not mint a new one"
     );
     assert_ne!(replay.token, rotated.token, "grace replay still mints a fresh access token");
-    assert_eq!(replay.player_id, pid);
+    assert_eq!(replay.user_id, pid);
 
     let family = refresh_row(&pool, &sess.refresh_token).await.unwrap().family_id;
     // parent (consumed) + the one successor rotation minted — no second refresh row.
@@ -247,13 +247,13 @@ async fn a_client_audience_rides_the_first_refreshed_and_grace_replay_tokens() {
     let rotated = svc.refresh(sess.refresh_token.clone()).await.unwrap();
     set_used_at_offset(&pool, &sess.refresh_token, -5.0).await;
     let replay = svc.refresh(sess.refresh_token.clone()).await.unwrap();
-    let handle = handle_of(&svc, &sess.player_id).await;
+    let handle = handle_of(&svc, &sess.user_id).await;
     let tokens = [("first", &sess.token), ("refreshed", &rotated.token), ("grace replay", &replay.token)];
     let mut verified = Vec::new();
     for (_, token) in tokens {
         verified.push(svc.tokens.verify_access(token).await.unwrap());
     }
-    cleanup_player(&pool, &sess.player_id).await;
+    cleanup_player(&pool, &sess.user_id).await;
     delete_client(&pool, &client).await;
 
     assert_eq!(replay.refresh_token, rotated.refresh_token, "the second refresh was not a grace replay");
@@ -284,7 +284,7 @@ async fn replay_inside_grace_is_refused_once_the_client_drops_refresh_token() {
     let expiry_before = family_access_expiry(&pool, &family).await;
     let replay = svc.refresh(sess.refresh_token.clone()).await;
     let expiry_after = family_access_expiry(&pool, &family).await;
-    cleanup_player(&pool, &sess.player_id).await;
+    cleanup_player(&pool, &sess.user_id).await;
     delete_client(&pool, &client).await;
 
     let e = replay.unwrap_err();
@@ -300,7 +300,7 @@ async fn expired_refresh_token_is_unauthorized() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("exp-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Exp".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
 
     set_expires_at_offset(&pool, &sess.refresh_token, -60.0).await;
 
@@ -318,7 +318,7 @@ async fn unknown_refresh_token_is_byte_identical_to_expired() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("unk-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Unk".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
 
     set_expires_at_offset(&pool, &sess.refresh_token, -60.0).await;
     let expired_err = svc.refresh(sess.refresh_token.clone()).await.unwrap_err();
@@ -350,7 +350,7 @@ async fn concurrent_refreshes_produce_exactly_one_rotation() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("race-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Race".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
     let family = refresh_row(&pool, &sess.refresh_token).await.unwrap().family_id;
 
     // The barrier: a test-owned transaction holding the very row both dials will
@@ -451,7 +451,7 @@ async fn rolled_back_rotation_leaves_the_original_token_usable() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rb-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Rb".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
 
     let mut tx = svc.store.pool.begin().await.unwrap();
     let doomed_successor = store::new_token();
@@ -484,7 +484,7 @@ async fn successor_inherits_the_parents_expiry_never_a_fresh_thirty_days() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("cap-{}@test.local", suffix());
     let sess = svc.register(email, "pw".into(), "Cap".into(), test_client()).await.unwrap();
-    let pid = sess.player_id.clone();
+    let pid = sess.user_id.clone();
 
     // Simulate a family late in its life: 5 minutes from expiry, not 30 days.
     set_expires_at_offset(&pool, &sess.refresh_token, 300.0).await;
