@@ -122,7 +122,8 @@ Step 8 and that is accepted. It is not wired into verifyctl or CI, so nothing ga
   and the per-crate `cargo test -p` runs for every step in that batch execute — one serialized pass, before the
   batch's review. Batches: Steps 1–8 (contract layers), Steps 9–22 (module internals, verified per group of
   modules), Steps 23–28. A step that fails at the boundary is fixed in a diagnosed follow-up commit on that step,
-  never folded into the next one.
+  never folded into the next one. The boundary also **regenerates `opscatalog`** (`cargo run -p opscatalog-gen`) after
+  any step that changes an op id, since the catalog is the producer side of every `auth`/route string compare.
 - **I8. No file splits, no behaviour change.** Each diff is a rename only. The lock-key separators
   `b"accounts.player.v1\0"` (`modules/accounts/src/store.rs:188`) and `b"authz.player/"`
   (`modules/authz/src/store.rs:27`) change their key space when renamed. That is expected under the wipe and is not a
@@ -276,7 +277,8 @@ Two overrides and one convention:
   - the conformance policy keys for the renamed fields (`tools/conformance/src/policy.rs`)
   - every compile reference, e.g. `cmd/gateway-svc/tests/stub_swap.rs:30-46`
 
-  `api/inventory` has no `trait Player`; its `player_id` DTO fields are renamed here.
+  `api/inventory` has no `trait Player` and no `player_id` DTO field either (`Holding` carries `owner_type`/`owner_id`),
+  so it needs nothing here; its internals are Step 17's.
 - (b) After Step 5.
 - (c) Verify with `cargo build --workspace --all-targets`, `cargo test -p` for every touched crate, and
   `cargo run -p topiccheck`.
@@ -422,6 +424,8 @@ showing no `player` hit left in the module outside the keep-list.
   - `docs/reference` (68 files, 41 with a hit), `docs/todo` (30 files), `docs/roadmap/feature-tracker.md` (the `:246`
     row is closed by this plan), `docs/design`, the dated `docs/*-status.md`, `docs/reviews`, `docs/summaries`,
     `docs/rust-sketch`.
+  - `api/*` doc prose that still names the old words (about 80 hits after Steps 6-7 renamed only the identifiers).
+    No other step owns it: Steps 9-22 are `modules/<m>` only, so without this line the Step 28 I4 grep fails.
   - `README.md`, `.claude/rules/domain-modules.md`, `.claude/skills/add-game-module`,
     `.claude/hooks/tests/test_hooks.py`, `.agents/shared/gamebackend.md:189`, `.agents/skills` hits (the
     `add-game-module` "player operation" wording included).
