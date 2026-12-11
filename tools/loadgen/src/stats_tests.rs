@@ -55,11 +55,11 @@ fn stats_tally_every_outcome_and_saturate_past_the_bound() {
     stats.record(Front::Http, "accounts.me", &refused, Duration::from_micros(500));
     stats.record(Front::Http, "accounts.me", &refused, Duration::from_secs(120));
     assert_eq!(stats.failures(), 2);
-    stats.players_started.fetch_add(2, Ordering::Relaxed);
-    stats.players_setup.fetch_add(1, Ordering::Relaxed);
+    stats.users_started.fetch_add(2, Ordering::Relaxed);
+    stats.users_setup.fetch_add(1, Ordering::Relaxed);
     let report = stats.report("gen-a", 5);
     assert_eq!(report.host, "gen-a");
-    assert_eq!((report.players_planned, report.players_started, report.players_setup), (5, 2, 1));
+    assert_eq!((report.users_planned, report.users_started, report.users_setup), (5, 2, 1));
     assert_eq!(report.ops.len(), 1);
     let op = &report.ops[0];
     assert_eq!(op.count, 3);
@@ -75,17 +75,17 @@ fn each_connect_failure_counts_once_and_counters_stay_per_front() {
     stats.front(Front::Quic).redials.fetch_add(1, Ordering::Relaxed);
     stats.front(Front::Ws).reconnects_after_close.fetch_add(1, Ordering::Relaxed);
     assert_eq!(stats.failures(), 2);
-    stats.player_stopped(Front::Ws, "unauthorized");
-    stats.player_stopped(Front::Ws, "unauthorized");
-    assert_eq!((stats.failures(), stats.players_stopped()), (2, 2));
+    stats.user_stopped(Front::Ws, "unauthorized");
+    stats.user_stopped(Front::Ws, "unauthorized");
+    assert_eq!((stats.failures(), stats.users_stopped()), (2, 2));
     let report = stats.report("gen-a", 2);
     let fronts: Vec<Front> = report.fronts.iter().map(|front| front.front).collect();
     assert_eq!(fronts, [Front::Quic, Front::Ws]);
     let (quic, ws) = (&report.fronts[0], &report.fronts[1]);
     assert_eq!((quic.redials, quic.reconnects_after_close, quic.connect_failures_outside_calls), (1, 0, 0));
     assert_eq!((ws.redials, ws.reconnects_after_close, ws.connect_failures_outside_calls), (0, 1, 1));
-    assert_eq!(ws.players_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 2)]));
-    assert!(quic.players_stopped_by_close.is_empty());
+    assert_eq!(ws.users_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 2)]));
+    assert!(quic.users_stopped_by_close.is_empty());
 }
 
 #[test]

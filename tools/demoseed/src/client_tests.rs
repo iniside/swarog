@@ -162,7 +162,7 @@ fn every_op_constant_is_in_the_catalog() {
 async fn call_returns_the_body_and_counts_the_op_covered() {
     let (base, lines) = canned(vec![(200, r#"[{"name":"Kestrel"}]"#)]);
     let gateway = gateway(&base);
-    let result = gateway.call("characters.list", &[], Caller::Player("t"), None, &[200]).await;
+    let result = gateway.call("characters.list", &[], Caller::User("t"), None, &[200]).await;
     assert_eq!(result, CallResult::Ok { status: 200, body: json!([{"name": "Kestrel"}]) });
     assert_eq!(lines.recv().unwrap(), "GET /characters HTTP/1.1");
     let report = gateway.take_report();
@@ -174,10 +174,10 @@ async fn call_returns_the_body_and_counts_the_op_covered() {
 async fn call_records_an_unexpected_status_and_does_not_abort() {
     let (base, lines) = canned(vec![(500, "boom"), (204, "")]);
     let gateway = gateway(&base);
-    let failed = gateway.call("characters.delete", &[("character_id", "c-9")], Caller::Player("t"), None, &[204]).await;
+    let failed = gateway.call("characters.delete", &[("character_id", "c-9")], Caller::User("t"), None, &[204]).await;
     assert_eq!(failed, CallResult::Failed);
     assert_eq!(lines.recv().unwrap(), "DELETE /characters/c-9 HTTP/1.1");
-    let next = gateway.call("characters.delete", &[("character_id", "c-9")], Caller::Player("t"), None, &[204]).await;
+    let next = gateway.call("characters.delete", &[("character_id", "c-9")], Caller::User("t"), None, &[204]).await;
     assert_eq!(next, CallResult::Ok { status: 204, body: Value::Null });
     let report = gateway.take_report();
     assert_eq!(
@@ -220,10 +220,10 @@ async fn call_accepts_a_listed_409_with_its_text_body() {
 
 #[tokio::test]
 async fn call_counts_the_declared_success_as_coverage() {
-    let (base, _lines) = canned(vec![(201, r#"{"player_id":"p"}"#)]);
+    let (base, _lines) = canned(vec![(201, r#"{"user_id":"p"}"#)]);
     let gateway = gateway(&base);
     let result = gateway.call("accounts.register", &[], Caller::Anonymous, Some(&json!({"clientId": accountsapi::DEV_GAME_CLIENT_ID})), &[201, 409]).await;
-    assert_eq!(result, CallResult::Ok { status: 201, body: json!({"player_id": "p"}) });
+    assert_eq!(result, CallResult::Ok { status: 201, body: json!({"user_id": "p"}) });
     let report = gateway.take_report();
     assert_eq!(report.calls["accounts.register"], crate::report::OpCalls { succeeded: 1, expected: 0, failed: 0 });
     assert_eq!(report.coverage(&[*route("accounts.register")]), crate::report::Coverage::default());
@@ -257,7 +257,7 @@ async fn call_records_a_refused_connection_as_a_transport_error() {
         format!("http://{}", listener.local_addr().expect("addr"))
     };
     let gateway = gateway(&base);
-    assert_eq!(gateway.call("accounts.me", &[], Caller::Player("t"), None, &[200]).await, CallResult::Failed);
+    assert_eq!(gateway.call("accounts.me", &[], Caller::User("t"), None, &[200]).await, CallResult::Failed);
     let report = gateway.take_report();
     assert_eq!(report.errors.len(), 1);
     assert!(matches!(report.errors[0].got, Got::Transport(_)), "{:?}", report.errors[0].got);

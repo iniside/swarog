@@ -1,4 +1,4 @@
-//! The op mix: a static weighted table every player loops over, and the body each op sends. Each
+//! The op mix: a static weighted table every user loops over, and the body each op sends. Each
 //! body carries the op's rpc arguments as its `#[http]` method in `api/<module>/api` names them.
 
 use serde_json::{json, Value};
@@ -15,10 +15,10 @@ const PAGE_LIMIT: i64 = 20;
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
     Read { op: &'static str, body: fn() -> Value },
-    /// Overwrites the player's one storage object at the version its last write returned.
+    /// Overwrites the user's one storage object at the version its last write returned.
     StoragePut,
     /// `party.create`, then `party.heartbeat` and `party.leave`; a plain `party.get` in a
-    /// `--party-hold-secs` run, whose party calls come from the player's party tick instead.
+    /// `--party-hold-secs` run, whose party calls come from the user's party tick instead.
     PartyCycle,
     /// `notifications.list` for the newest row, then `notifications.markRead` on it when there is one.
     MarkNewestRead,
@@ -66,7 +66,7 @@ pub static MIX: &[Entry] = &[
     Entry { action: Action::MarkNewestRead, weight: 9 },
 ];
 
-/// The ops a player calls once before its loop: the guest, its character, the storage object the
+/// The ops a user calls once before its loop: the guest, its character, the storage object the
 /// loop overwrites, and the friends pairing.
 pub const SETUP_OPS: &[&str] =
     &["accounts.createGuest", "characters.create", "storage.put", "accounts.me", "friends.request", "friends.accept"];
@@ -74,10 +74,10 @@ pub const SETUP_OPS: &[&str] =
 /// The ops whose catalog row is `auth = "none"`; every other op loadgen calls is `auth = "user"`.
 pub const ANONYMOUS_OPS: &[&str] = &["accounts.createGuest", "accounts.refresh", "leaderboard.topScores"];
 
-/// The op that rotates a player's session at 80% of its access token's lifetime.
+/// The op that rotates a user's session at 80% of its access token's lifetime.
 pub const REFRESH_OP: &str = "accounts.refresh";
 
-/// The stats cell of a WS player's `accounts.createGuest`. It goes over HTTP but is the WS player's
+/// The stats cell of a WS user's `accounts.createGuest`. It goes over HTTP but is the WS user's
 /// setup, so it is kept out of the HTTP front's `accounts.createGuest` cell.
 pub const WS_SETUP_GUEST: &str = "setup.createGuest";
 
@@ -169,7 +169,7 @@ pub fn refresh_body(refresh_token: &str) -> Value {
     json!({"refresh_token": refresh_token})
 }
 
-/// Every (front, op) a run over `used` can call. A WS player creates its guest over HTTP (the socket
+/// Every (front, op) a run over `used` can call. A WS user creates its guest over HTTP (the socket
 /// admits only a bearer, and the guest call is what mints one), recorded under [`WS_SETUP_GUEST`].
 pub fn cells(used: &[Front]) -> Vec<(Front, &'static str)> {
     cells_for(used, false)
@@ -191,8 +191,8 @@ pub fn cells_for(used: &[Front], party_hold: bool) -> Vec<(Front, &'static str)>
     cells
 }
 
-pub fn create_character_body(player: usize) -> Value {
-    json!({"name": format!("Load {player}"), "class": "warrior"})
+pub fn create_character_body(user: usize) -> Value {
+    json!({"name": format!("Load {user}"), "class": "warrior"})
 }
 
 pub fn friend_request_body(target_handle: &str) -> Value {

@@ -104,7 +104,7 @@ fn each_svc_constructs_its_own_module() {
     }
 }
 
-/// Step 6 (admin-hardening): every domain exposing player-facing HTTP ops (a `#[http(`
+/// Step 6 (admin-hardening): every domain exposing user-facing HTTP ops (a `#[http(`
 /// attribute in `api/<name>/api/src/lib.rs`) MUST be reachable from the front door. Since
 /// D2 (routing-as-data) gateway-svc builds its op route table from each peer's runtime
 /// `__describe` manifest, not a compile-time `<name>rpc` route import: the `remote::Stub`
@@ -142,7 +142,7 @@ fn gateway_stubs_every_http_domain() {
          #[http(-bearing domains (gateway hosts {gateway_names:?}) -- add \
          remote::Stub::new(\"<domain>\", ...) to cmd/gateway-svc/src/lib.rs so its PEER_SLOT \
          entry is present and the gateway's `__describe` fetch reaches it, lighting up its \
-         player-facing routes Remote in the split"
+         user-facing routes Remote in the split"
     );
 }
 

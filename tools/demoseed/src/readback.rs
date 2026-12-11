@@ -1,4 +1,4 @@
-//! Reads back every seeded kind as the seeded players (I5: reads, and the idempotent
+//! Reads back every seeded kind as the seeded users (I5: reads, and the idempotent
 //! `markRead`, only). Event-fed reads poll until the deadline (I7); every check that fails is
 //! recorded as an error of the op that showed it, never an abort.
 
@@ -53,14 +53,14 @@ struct ScoreRow {
 
 #[derive(Deserialize)]
 struct FriendRow {
-    player_id: String,
+    user_id: String,
     edge_id: String,
     direction: String,
 }
 
 #[derive(Deserialize)]
 struct MemberRow {
-    player_id: String,
+    user_id: String,
     state: String,
 }
 
@@ -140,7 +140,7 @@ pub(crate) async fn all_pages<T: DeserializeOwned>(
 /// starter grant writes a character's inventory, and its item is configurable
 /// (`inventory/starter_item`), so any holding is the starter item.
 pub(crate) async fn starter_items(gateway: &Gateway, session: &Session, characters: &[crate::CharacterRow], timeout: Duration) {
-    let caller = Caller::Player(&session.token);
+    let caller = Caller::User(&session.token);
     for character in characters {
         let id = [("character_id", character.id.as_str())];
         let deadline = Deadline::after(timeout);
@@ -166,9 +166,9 @@ pub(crate) async fn starter_items(gateway: &Gateway, session: &Session, characte
 }
 
 /// The currency catalog must hold the dev currencies; the balances are checked for shape only,
-/// since a registered player's starter currency depends on the wallet config.
+/// since a registered user's starter currency depends on the wallet config.
 pub(crate) async fn wallet(gateway: &Gateway, session: &Session) {
-    let caller = Caller::Player(&session.token);
+    let caller = Caller::User(&session.token);
     let currencies = gateway
         .call(ops::WALLET_LIST_CURRENCIES, &[], caller, None, expect::WALLET_LIST_CURRENCIES)
         .await
@@ -191,11 +191,11 @@ pub(crate) async fn wallet(gateway: &Gateway, session: &Session) {
     }
 }
 
-/// Reads the player's own private save back and lists its save collection, which must show
+/// Reads the user's own private save back and lists its save collection, which must show
 /// both planned keys.
-pub(crate) async fn own_saves(gateway: &Gateway, player: &crate::PlayerPlan, session: &Session) {
-    let caller = Caller::Player(&session.token);
-    let save = &player.save;
+pub(crate) async fn own_saves(gateway: &Gateway, user: &crate::UserPlan, session: &Session) {
+    let caller = Caller::User(&session.token);
+    let save = &user.save;
     let params = [("collection", save.collection.as_str()), ("key", save.key.as_str())];
     let read = gateway
         .call(ops::STORAGE_GET, &params, caller, Some(&json!({"owner_id": ""})), expect::STORAGE_GET)
@@ -203,7 +203,7 @@ pub(crate) async fn own_saves(gateway: &Gateway, player: &crate::PlayerPlan, ses
         .ok()
         .and_then(|(_, body)| gateway.typed::<StoredObject>(ops::STORAGE_GET, body));
     if let Some(read) = read {
-        if read.owner_id != session.player_id || read.key != save.key {
+        if read.owner_id != session.user_id || read.key != save.key {
             gateway.shape_error(
                 ops::STORAGE_GET,
                 format!("own read of {}/{} answered owner {} key {}", save.collection, save.key, read.owner_id, read.key),
@@ -215,7 +215,7 @@ pub(crate) async fn own_saves(gateway: &Gateway, player: &crate::PlayerPlan, ses
     else {
         return;
     };
-    for planned in [&player.save, &player.public_save] {
+    for planned in [&user.save, &user.public_save] {
         if planned.collection == save.collection && !listed.iter().any(|o| o.key == planned.key) {
             gateway.shape_error(ops::STORAGE_LIST, format!("collection {} does not list key {}", save.collection, planned.key));
         }
@@ -225,17 +225,17 @@ pub(crate) async fn own_saves(gateway: &Gateway, player: &crate::PlayerPlan, ses
 /// `reader` reads `owner`'s public save by `owner_id`.
 pub(crate) async fn public_save(gateway: &Gateway, save: &SavePlan, owner: &Session, reader: &Session) {
     let params = [("collection", save.collection.as_str()), ("key", save.key.as_str())];
-    let body = json!({"owner_id": owner.player_id});
+    let body = json!({"owner_id": owner.user_id});
     let read = gateway
-        .call(ops::STORAGE_GET, &params, Caller::Player(&reader.token), Some(&body), expect::STORAGE_GET)
+        .call(ops::STORAGE_GET, &params, Caller::User(&reader.token), Some(&body), expect::STORAGE_GET)
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<StoredObject>(ops::STORAGE_GET, body));
     if let Some(read) = read {
-        if read.owner_id != owner.player_id || read.acl != save.acl {
+        if read.owner_id != owner.user_id || read.acl != save.acl {
             gateway.shape_error(
                 ops::STORAGE_GET,
-                format!("public read answered owner {} acl {}, want {} {}", read.owner_id, read.acl, owner.player_id, save.acl),
+                format!("public read answered owner {} acl {}, want {} {}", read.owner_id, read.acl, owner.user_id, save.acl),
             );
         }
     }
@@ -274,7 +274,7 @@ pub(crate) async fn leaderboard(gateway: &Gateway, player_id: &str, timeout: Dur
 /// The target's pending list must show the request as incoming. `None` when it does not
 /// (recorded) or the list failed.
 pub(crate) async fn incoming_request(gateway: &Gateway, target: &Session, edge_id: &str) -> Option<()> {
-    let caller = Caller::Player(&target.token);
+    let caller = Caller::User(&target.token);
     let rows = all_pages::<FriendRow>(gateway, ops::FRIENDS_PENDING, &[], caller, json!({}), expect::FRIENDS_PENDING).await?;
     if rows.iter().any(|row| row.edge_id == edge_id && row.direction == DIRECTION_INCOMING) {
         return Some(());
@@ -285,12 +285,12 @@ pub(crate) async fn incoming_request(gateway: &Gateway, target: &Session, edge_i
 
 /// `viewer`'s friend list must show `friend`.
 pub(crate) async fn friend_listed(gateway: &Gateway, viewer: &Session, friend: &Session) {
-    let caller = Caller::Player(&viewer.token);
+    let caller = Caller::User(&viewer.token);
     let Some(rows) = all_pages::<FriendRow>(gateway, ops::FRIENDS_LIST, &[], caller, json!({}), expect::FRIENDS_LIST).await
     else {
         return;
     };
-    if !rows.iter().any(|row| row.player_id == friend.player_id) {
+    if !rows.iter().any(|row| row.user_id == friend.user_id) {
         gateway.shape_error(ops::FRIENDS_LIST, format!("{} does not list friend {}", viewer.handle, friend.handle));
     }
 }
@@ -298,12 +298,12 @@ pub(crate) async fn friend_listed(gateway: &Gateway, viewer: &Session, friend: &
 /// As the owner: the member list must show `joined` and the pending list `requested` as
 /// join requests.
 pub(crate) async fn group_rows(gateway: &Gateway, group_id: &str, owner: &Session, joined: &[&Session], requested: &[&Session]) {
-    let (caller, id) = (Caller::Player(&owner.token), [("group_id", group_id)]);
+    let (caller, id) = (Caller::User(&owner.token), [("group_id", group_id)]);
     if let Some(rows) =
         all_pages::<MemberRow>(gateway, ops::GROUPS_MEMBERS, &id, caller, json!({}), expect::GROUPS_MEMBERS).await
     {
         for member in joined {
-            if !rows.iter().any(|row| row.player_id == member.player_id) {
+            if !rows.iter().any(|row| row.user_id == member.user_id) {
                 gateway.shape_error(ops::GROUPS_MEMBERS, format!("group {group_id} does not list member {}", member.handle));
             }
         }
@@ -312,7 +312,7 @@ pub(crate) async fn group_rows(gateway: &Gateway, group_id: &str, owner: &Sessio
         all_pages::<MemberRow>(gateway, ops::GROUPS_PENDING, &id, caller, json!({}), expect::GROUPS_PENDING).await
     {
         for asker in requested {
-            if !rows.iter().any(|row| row.player_id == asker.player_id && row.state == STATE_REQUESTED) {
+            if !rows.iter().any(|row| row.user_id == asker.user_id && row.state == STATE_REQUESTED) {
                 gateway.shape_error(ops::GROUPS_PENDING, format!("group {group_id} does not list the request of {}", asker.handle));
             }
         }
@@ -323,7 +323,7 @@ pub(crate) async fn group_rows(gateway: &Gateway, group_id: &str, owner: &Sessio
 /// friendship so `inbox` can tell this run's rows from older ones. `None` when the list
 /// failed (recorded).
 pub(crate) async fn accepted_rows(gateway: &Gateway, session: &Session) -> Option<usize> {
-    let caller = Caller::Player(&session.token);
+    let caller = Caller::User(&session.token);
     let rows =
         all_pages::<NotificationRow>(gateway, ops::NOTIFICATIONS_LIST, &[], caller, json!({}), expect::NOTIFICATIONS_LIST)
             .await?;
@@ -332,15 +332,15 @@ pub(crate) async fn accepted_rows(gateway: &Gateway, session: &Session) -> Optio
 
 /// Polls the inbox until it holds `fresh` `friend.accepted` rows over the `baseline` that
 /// `accepted_rows` read before the friendships (`fresh` is the friendships this run accepted
-/// on the player's request; a row carries nothing naming its run, so only the count over the
+/// on the user's request; a row carries nothing naming its run, so only the count over the
 /// baseline tells a new row from an old one), then marks the first unread row read. With
 /// `fresh` 0 nothing is owed and the first list is enough.
 ///
 /// Known limit: the check is `count >= baseline + fresh`, so an unplanned `friend.accepted` row
-/// this run adds (a reverse pending request left by an earlier run with another `--players`,
+/// this run adds (a reverse pending request left by an earlier run with another `--users`,
 /// which this run's request auto-accepts) can stand in for an owed row that never arrived.
 pub(crate) async fn inbox(gateway: &Gateway, session: &Session, baseline: usize, fresh: usize, timeout: Duration) {
-    let caller = Caller::Player(&session.token);
+    let caller = Caller::User(&session.token);
     let deadline = Deadline::after(timeout);
     let owed = baseline + fresh;
     let rows = loop {

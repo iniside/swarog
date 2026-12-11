@@ -326,8 +326,8 @@ fn process_usage_sums_generators_per_tick_inside_the_window() {
 
 #[test]
 fn the_steady_window_runs_from_the_ramp_end_to_the_deadline() {
-    let config = |players: u64, ramp: u64, duration: u64| {
-        json!({"args": {"players_per_generator": players, "ramp_per_generator": ramp, "duration_secs": duration}})
+    let config = |users: u64, ramp: u64, duration: u64| {
+        json!({"args": {"users_per_generator": users, "ramp_per_generator": ramp, "duration_secs": duration}})
     };
     assert_eq!(steady_window_ms(&config(1000, 300, 60)), Some((4000, 60_000)));
     assert_eq!(steady_window_ms(&config(1000, 10, 60)), None, "a ramp past the deadline leaves no steady window");
@@ -352,16 +352,16 @@ fn front(front: Front, connections: u64, stopped: &[(&str, u64)]) -> FrontReport
         redials: 3,
         session_rebinds: 4,
         push_messages: 5,
-        players_stopped_by_close: stopped.iter().map(|(code, count)| (code.to_string(), *count)).collect(),
+        users_stopped_by_close: stopped.iter().map(|(code, count)| (code.to_string(), *count)).collect(),
     }
 }
 
 fn generator(host: &str, ws_stopped: &[(&str, u64)], quic_micros: &[u64]) -> GenReport {
     GenReport {
         host: host.to_string(),
-        players_planned: 10,
-        players_started: 9,
-        players_setup: 8,
+        users_planned: 10,
+        users_started: 9,
+        users_setup: 8,
         fronts: vec![front(Front::Quic, 4, &[]), front(Front::Ws, 3, ws_stopped)],
         ops: vec![
             op(Front::Http, "wallet.get", &[1000, 2000], &[("ok", 2)]),
@@ -405,13 +405,13 @@ fn merge_generators_sums_counts_and_merges_histograms() {
     ])
     .unwrap();
     assert_eq!(merged.generators, vec!["a", "b"]);
-    assert_eq!((merged.players_planned, merged.players_started, merged.players_setup), (20, 18, 16));
+    assert_eq!((merged.users_planned, merged.users_started, merged.users_setup), (20, 18, 16));
     assert_eq!(merged.fronts.len(), 2);
     let ws = merged.fronts.iter().find(|front| front.front == Front::Ws).unwrap();
     assert_eq!(ws.connections, 6);
     assert_eq!(ws.redials, 6);
     assert_eq!(ws.push_messages, 10);
-    assert_eq!(ws.players_stopped_by_close, BTreeMap::from([("1011".to_string(), 1), ("4001".to_string(), 3)]));
+    assert_eq!(ws.users_stopped_by_close, BTreeMap::from([("1011".to_string(), 1), ("4001".to_string(), 3)]));
     let quic = merged.ops.iter().find(|op| op.front == Front::Quic).unwrap();
     assert_eq!(quic.count, 5);
     assert_eq!(quic.outcomes, BTreeMap::from([("http_429".to_string(), 2), ("ok".to_string(), 3)]));
@@ -441,7 +441,7 @@ fn load_builds_the_report_from_a_run_directory() {
     write(
         "config.json",
         json!({
-            "args": {"players": 20, "players_per_generator": 10, "ramp_per_generator": 5, "duration_secs": 10},
+            "args": {"users": 20, "users_per_generator": 10, "ramp_per_generator": 5, "duration_secs": 10},
             "stack": {"os": "windows", "server_cpu": 15, "server_siblings": "14-15", "generator_cpus": "0-13"},
             "ports": {"http": 18080, "quic": "127.0.0.1:19100"},
             "udp_buffers": "n/a",
@@ -473,7 +473,7 @@ fn load_builds_the_report_from_a_run_directory() {
     assert_eq!(report.counters_delta["http_requests_total{method=\"GET\",route=\"/a\",status=\"200\"}"], 100.0);
     assert!(!report.counters_delta.contains_key("http_requests_total{method=\"POST\",route=\"/b,c\",status=\"200\"}"));
     assert_eq!(report.generator_exits.len(), 1);
-    assert_eq!(report.config["args"]["players"], 20);
+    assert_eq!(report.config["args"]["users"], 20);
     assert!(report.pg.statements.is_empty());
     assert_eq!(report.processes.window_ms, Some((2000, 10_000)));
     let markdown = markdown("test", &report);
@@ -489,7 +489,7 @@ fn load_builds_the_report_from_a_run_directory() {
         assert!(!markdown.contains(gone), "{gone} is gone: {markdown}");
     }
     assert!(markdown.contains("| ws | setup.createGuest | 2 | ok=2 |"), "{markdown}");
-    assert!(markdown.contains("A `setup.*` op is a player's setup call"), "{markdown}");
+    assert!(markdown.contains("A `setup.*` op is a user's setup call"), "{markdown}");
     assert!(markdown.contains("## Session refresh (client-side ms)"), "{markdown}");
     assert!(markdown.contains("| ws | 4 | 2 | ok=2 rate_limited=2 |"), "{markdown}");
     assert!(!markdown.contains("| ws | accounts.refresh |"), "a refresh is not an op row: {markdown}");

@@ -844,7 +844,7 @@ fn generator_and_smoke_argv_and_env() {
         fronts: "40,30,30".to_string(),
         api_key: "dev-key-client".to_string(),
     };
-    let load = GeneratorLoad { players: 2000, ramp_per_sec: 50, duration_secs: 120, party_hold_secs: 30 };
+    let load = GeneratorLoad { users: 2000, ramp_per_sec: 50, duration_secs: 120, party_hold_secs: 30 };
     let out = Path::new("/run/loadgen/current");
     let shared = [
         "drive", "--http-base", "http://127.0.0.1:18080", "--quic-addr", "127.0.0.1:19100", "--ca", "/run/loadgen-ca/edge-ca.crt",

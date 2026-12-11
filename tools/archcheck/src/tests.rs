@@ -128,7 +128,7 @@ fn every_svc_and_server_is_a_main_requiring_metrics() {
     assert!(cmd_is_a_main("characters-svc"));
     assert!(cmd_is_a_main("server"));
     // A hypothetical non-process cmd/ helper crate is not constrained.
-    assert!(!cmd_is_a_main("playercli"));
+    assert!(!cmd_is_a_main("clientcli"));
 }
 
 #[test]
@@ -175,14 +175,14 @@ fn same_schema_reference_is_clean() {
 #[test]
 fn reference_into_a_created_placeholder_schema_is_clean() {
     let text = "exec(format!(\"CREATE SCHEMA {schema}\"));\n\
-                exec(format!(\"CREATE TABLE {schema}.t (p int REFERENCES {schema}.players(id))\"));";
+                exec(format!(\"CREATE TABLE {schema}.t (p int REFERENCES {schema}.users(id))\"));";
     assert!(cross_schema_fk_violations(text, "mine").is_empty());
 }
 
 #[test]
 fn reference_into_an_uncreated_placeholder_or_a_foreign_schema_is_a_violation() {
     let text = "exec(format!(\"CREATE SCHEMA {schema}\"));\n\
-                exec(format!(\"CREATE TABLE {schema}.t (p int REFERENCES {other}.players(id))\"));\n\
+                exec(format!(\"CREATE TABLE {schema}.t (p int REFERENCES {other}.users(id))\"));\n\
                 exec(format!(\"CREATE TABLE {schema}.u (p int REFERENCES otherschema.foo(id))\"));";
     let v = cross_schema_fk_violations(text, "mine");
     assert_eq!(v.len(), 2, "{v:?}");

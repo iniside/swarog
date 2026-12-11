@@ -99,7 +99,7 @@ pub fn module_dirs(modules_root: &Path) -> std::io::Result<BTreeSet<String>> {
     Ok(domains)
 }
 
-/// The textual marker in a contract source that means "this domain exposes player-facing
+/// The textual marker in a contract source that means "this domain exposes user-facing
 /// HTTP ops" (an `#[http(…)]` attribute on an `#[rpc]` method). This is the ONLY
 /// authoritative signal for HTTP surface: the generated `route_bindings()` exists even for
 /// wire-only crates (e.g. `ratingrpc`), so the attribute — never the glue — is what the

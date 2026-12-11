@@ -144,14 +144,14 @@ fn every_front_opens_and_the_ws_front_refuses_tls() {
 
 #[test]
 fn a_guest_session_parses_from_the_create_guest_body() {
-    let body = json!({"player_id": "p", "token": "t", "refresh_token": "r", "access_expires_in_secs": 900, "device_secret": "s"});
+    let body = json!({"user_id": "p", "token": "t", "refresh_token": "r", "access_expires_in_secs": 900, "device_secret": "s"});
     let session = Session::from_body(&body).expect("session");
     assert_eq!(session, Session { token: "t".to_string(), refresh_token: "r".to_string(), access_expires_in_secs: 900 });
     assert_eq!(Session::from_body(&json!({"token": "t"})), None);
 }
 
 #[tokio::test]
-async fn an_http_player_call_routes_by_the_catalog_and_sends_its_bearer() {
+async fn an_http_user_call_routes_by_the_catalog_and_sends_its_bearer() {
     let (base, request) = canned(200, r#"{"version":2}"#);
     let fronts = fronts(&base, &[Front::Http]).expect("fronts");
     let mut conn = fronts.open(Front::Http).await.expect("open");
@@ -196,7 +196,7 @@ fn session(token: &str, refresh_token: &str) -> Session {
 }
 
 #[test]
-fn a_player_envelope_is_ok_only_on_status_ok() {
+fn a_user_envelope_is_ok_only_on_status_ok() {
     assert_eq!(classify_envelope(json!({"status": "Ok", "value": {"id": "c1"}})), Outcome::Ok(json!({"id": "c1"})));
     assert_eq!(classify_envelope(json!({"status": "Ok"})), Outcome::Ok(Value::Null));
     assert_eq!(
@@ -215,9 +215,9 @@ fn a_player_envelope_is_ok_only_on_status_ok() {
 
 #[test]
 fn a_quic_transport_fault_is_transport_unless_rate_limited() {
-    let limited = edge::Error::Remote("player request rate limit exceeded".to_string());
+    let limited = edge::Error::Remote("user request rate limit exceeded".to_string());
     assert_eq!(classify_quic_error(&limited), Failure::RateLimited);
-    let malformed = edge::Error::Remote("edge: malformed player request envelope".to_string());
+    let malformed = edge::Error::Remote("edge: malformed user request envelope".to_string());
     assert_eq!(classify_quic_error(&malformed), Failure::Transport);
     assert_eq!(classify_quic_error(&edge::Error::Connection("closed".to_string())), Failure::Transport);
 }
@@ -318,7 +318,7 @@ fn a_refresh_token_is_presented_once_and_the_rotated_one_replaces_it() {
 
 #[test]
 fn a_refresh_body_parses_as_a_session() {
-    let body = json!({"player_id": "p", "token": "t2", "refresh_token": "r2", "access_expires_in_secs": 900});
+    let body = json!({"user_id": "p", "token": "t2", "refresh_token": "r2", "access_expires_in_secs": 900});
     assert_eq!(Session::from_body(&body), Some(session("t2", "r2")));
 }
 
@@ -357,7 +357,7 @@ async fn send(socket: &mut ServerSocket, frame: Value) {
 }
 
 #[tokio::test]
-async fn a_ws_player_binds_by_headers_reconnects_on_a_retryable_close_and_stops_on_a_refusal() {
+async fn a_ws_user_binds_by_headers_reconnects_on_a_retryable_close_and_stops_on_a_refusal() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     let server = tokio::spawn(async move {
@@ -428,7 +428,7 @@ async fn a_dropped_ws_socket_redials_on_the_next_call_and_a_protocol_close_stays
     conn.authenticate(&session("a", "r")).await.expect("bind");
     let dropped = Outcome::Failed(Failure::WsClosed("1006".to_string()));
     assert_eq!(conn.call("party.get", Value::Null).await, dropped, "the call in flight fails with the drop");
-    assert_eq!(conn.final_close(), None, "a drop without a close frame does not end the player");
+    assert_eq!(conn.final_close(), None, "a drop without a close frame does not end the user");
     assert_eq!(conn.call("party.get", Value::Null).await, Outcome::Ok(Value::Null), "the next call redials");
     let closed = Outcome::Failed(Failure::WsClosed("1005".to_string()));
     assert_eq!(conn.call("party.get", Value::Null).await, closed);

@@ -181,7 +181,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
     let mut result = run_cases(ctx, &dotnet, &mut child, cases)?;
     let _ = child.shutdown(SHUTDOWN);
 
-    let tls = mint_player_chain(&ctx.log_dir.join("csharp-player-tls"))?;
+    let tls = mint_client_chain(&ctx.log_dir.join("csharp-client-tls"))?;
     if ports_occupied() {
         ctx.note("csharp TLS fixture requested port 8099/TCP or 9100/UDP is occupied")?;
         return Ok(Outcome::Fail);
@@ -301,7 +301,7 @@ fn run_cases(
     Ok(result)
 }
 
-/// The cases against the fixture serving [`mint_player_chain`]'s leaf: the pin to the
+/// The cases against the fixture serving [`mint_client_chain`]'s leaf: the pin to the
 /// root accepts it through the intermediate under the IP-literal default name
 /// `localhost`; another name, the OS trust store and a stranger root each refuse it,
 /// and each refusal's markers name its own cause.
@@ -335,7 +335,7 @@ fn tls_cases(root: &str, stranger_root: &str) -> Vec<(&'static str, Vec<String>,
     ]
 }
 
-struct PlayerChain {
+struct ClientChain {
     root: PathBuf,
     stranger_root: PathBuf,
     chain: PathBuf,
@@ -346,7 +346,7 @@ struct PlayerChain {
 /// the intermediate into `dir`: the root alone, the chain file (leaf then
 /// intermediate) and the leaf key. Also mints a stranger root with the root's name
 /// but its own key, which signed nothing in the chain.
-fn mint_player_chain(dir: &Path) -> Result<PlayerChain> {
+fn mint_client_chain(dir: &Path) -> Result<ClientChain> {
     std::fs::create_dir_all(dir)?;
     let ca_params = |name: &str, constraint: BasicConstraints| -> Result<CertificateParams> {
         let mut params = CertificateParams::new(Vec::<String>::new())?;
@@ -370,7 +370,7 @@ fn mint_player_chain(dir: &Path) -> Result<PlayerChain> {
     let leaf = leaf_params.signed_by(&leaf_key, &intermediate, &intermediate_key)?;
     let stranger_root = ca_params("verifyctl csharp root", BasicConstraints::Unconstrained)?
         .self_signed(&KeyPair::generate()?)?;
-    let chain = PlayerChain {
+    let chain = ClientChain {
         root: dir.join("root.pem"),
         stranger_root: dir.join("stranger-root.pem"),
         chain: dir.join("chain.pem"),

@@ -913,11 +913,11 @@ pub fn game_backend_fleet_with_environment(
     // accounts-svc asks authz-svc about a token exchange's resource through an optional stub,
     // so it needs the address but no `deps` entry: authz-svc already depends on accounts-svc.
     peer(&mut accounts.env, "AUTHZ", 9018);
-    // accounts-svc serves the `Directory` a grant checks its player against.
+    // accounts-svc serves the `Directory` a grant checks its user against.
     let mut authz = service("authz-svc", 8100, Some(9018), vec!["accounts-svc"]);
     peer(&mut authz.env, "ACCOUNTS", 9003);
     // authz-svc holds the catalog the lore kind is declared in and the grants on a repository;
-    // accounts-svc serves the token verifier and the player directory lore resolves at init.
+    // accounts-svc serves the token verifier and the user directory lore resolves at init.
     let mut lore = service("lore-svc", 8101, Some(9019), vec!["authz-svc", "accounts-svc"]);
     peer(&mut lore.env, "AUTHZ", 9018);
     peer(&mut lore.env, "ACCOUNTS", 9003);
@@ -955,7 +955,7 @@ pub fn game_backend_fleet_with_environment(
     // The `config-svc` dependency is real, not cosmetic: wallet's starter grant reads its
     // knobs through the injected `dyn Config`, and the split's `CachedConfig` is
     // boot-fill-or-fail-startup — wallet-svc cannot come up before config-svc. accounts-svc
-    // serves the `Directory` a portal grant checks its player against.
+    // serves the `Directory` a portal grant checks its user against.
     let mut wallet = service("wallet-svc", 8092, Some(9010), vec!["config-svc", "accounts-svc"]);
     peer(&mut wallet.env, "CONFIG", 9002);
     peer(&mut wallet.env, "ACCOUNTS", 9003);

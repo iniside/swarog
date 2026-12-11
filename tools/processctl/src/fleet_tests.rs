@@ -301,7 +301,7 @@ fn split_gateway_grpc_origin_is_lore_svc_http_port() {
     }
 }
 
-/// gateway-svc reaches lore's player ops at lore-svc's own edge port in every flavor, so a
+/// gateway-svc reaches lore's user ops at lore-svc's own edge port in every flavor, so a
 /// dropped or moved `LORE_EDGE_ADDR` goes red here rather than as a gateway-svc that dials
 /// nothing (or another svc) in a split proof.
 #[test]
@@ -414,7 +414,7 @@ fn provider_allowlists_match_the_accounts_provider_keys() {
 /// accounts-svc gets authz-svc's edge address and no `deps` entry, since authz-svc depends on
 /// accounts-svc. A key dropped from either builder, or a pair the validator refuses, fails here.
 /// Both also carry the pinned `LORE_LOGIN_AUDIENCE`, which lore's `migrate` requires, and lore-svc
-/// waits on accounts-svc and dials its edge for the token verifier and the player directory.
+/// waits on accounts-svc and dials its edge for the token verifier and the user directory.
 #[test]
 fn lore_resource_server_env_in_both_topologies() {
     let environment =

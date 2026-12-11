@@ -8,7 +8,7 @@ const CATALOG: &[OpInfo] = &[
 
 fn error(op: &'static str, got: Got) -> CallError {
     CallError {
-        scenario: "player demo-01@demo.local".to_string(),
+        scenario: "user demo-01@demo.local".to_string(),
         op,
         method: "POST",
         path: "/two".to_string(),
@@ -71,7 +71,7 @@ fn render_lists_errors_by_op_and_fails() {
     let text = &rendered.text;
     assert!(text.contains("errors (2):"), "{text}");
     assert!(
-        text.contains("  a.two (1)\n    [player demo-01@demo.local] POST /two expected [201], got HTTP 500: nope\n"),
+        text.contains("  a.two (1)\n    [user demo-01@demo.local] POST /two expected [201], got HTTP 500: nope\n"),
         "{text}"
     );
     assert!(text.contains("got transport error: refused"), "{text}");

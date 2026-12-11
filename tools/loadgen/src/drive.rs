@@ -1,6 +1,6 @@
-//! `loadgen drive`: ramps virtual players at a fixed rate, pins each to one front by ratio, runs its
+//! `loadgen drive`: ramps virtual users at a fixed rate, pins each to one front by ratio, runs its
 //! setup once and then the op mix until the deadline, and writes `<out-dir>/gen-<HOSTNAME>-<pid>-<nonce>.json`.
-//! `--smoke` instead runs two players per front through one session refresh and every op once, and
+//! `--smoke` instead runs two users per front through one session refresh and every op once, and
 //! fails on any non-success or on any op of an enabled front that was never called.
 
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ pub const USAGE: &str = "loadgen drive [--http-base <url>] [--quic-addr <host:po
 const SMOKE_BUDGET: Duration = Duration::from_secs(120);
 const SMOKE_POLL: Duration = Duration::from_millis(250);
 
-/// A player in a party heartbeats once this long has passed since its last party op. It is tied to
+/// A user in a party heartbeats once this long has passed since its last party op. It is tied to
 /// the party module's default 60 s lease (the native server env `loadgen run` builds leaves
 /// `PARTY_LEASE_SECS` unset, and loadgen cannot read the server's env): with ticks at most 1.5 x [`PARTY_HOLD_MAX_THINK_MS`]
 /// apart, a lease is renewed within 20 + 30 s and one call.
@@ -71,13 +71,13 @@ impl FrontRatio {
         Front::ALL.into_iter().filter(|front| self.weight(*front) > 0).collect()
     }
 
-    /// The front of each of `players` players: each next player goes to the front furthest below its
-    /// share, so every prefix of the ramp keeps the ratio as closely as whole players allow.
-    pub fn assign(&self, players: usize) -> Vec<Front> {
+    /// The front of each of `users` users: each next user goes to the front furthest below its
+    /// share, so every prefix of the ramp keeps the ratio as closely as whole users allow.
+    pub fn assign(&self, users: usize) -> Vec<Front> {
         let total = u64::from(self.total());
         let mut counts = [0u64; 3];
-        let mut fronts = Vec::with_capacity(players);
-        for placed in 1..=players as u64 {
+        let mut fronts = Vec::with_capacity(users);
+        for placed in 1..=users as u64 {
             let (index, front) = Front::ALL
                 .into_iter()
                 .enumerate()
@@ -101,7 +101,7 @@ pub struct DriveArgs {
     pub server_name: String,
     pub ca: Option<PathBuf>,
     pub api_key: String,
-    pub players: usize,
+    pub users: usize,
     pub ramp_per_sec: u64,
     pub duration_secs: u64,
     pub think_ms: u64,
@@ -109,13 +109,13 @@ pub struct DriveArgs {
     pub out_dir: PathBuf,
     pub smoke: bool,
     pub host: String,
-    /// `--party-hold-secs`: 0 runs the mix's create-heartbeat-leave cycle; above 0 every player
+    /// `--party-hold-secs`: 0 runs the mix's create-heartbeat-leave cycle; above 0 every user
     /// holds a party for this long, pairs as two members (see [`PartyHold`]).
     pub party_hold_secs: u64,
 }
 
 /// Parses the arguments after `drive`. `--users`, `--ramp-per-sec`, `--duration-secs` and
-/// `--party-hold-secs` fall back to `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS`
+/// `--party-hold-secs` fall back to `LOADGEN_USERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS`
 /// and `LOADGEN_PARTY_HOLD_SECS`, because scaled replicas share one argv; `host` is the generator id: `HOSTNAME` (else `COMPUTERNAME`), the pid and a random nonce.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<DriveArgs, String> {
     let mut drive = DriveArgs {
@@ -124,7 +124,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
         server_name: "localhost".to_string(),
         ca: None,
         api_key: DEFAULT_API_KEY.to_string(),
-        players: 100,
+        users: 100,
         ramp_per_sec: 50,
         duration_secs: 60,
         think_ms: 2000,
@@ -134,7 +134,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
         host: String::new(),
         party_hold_secs: 0,
     };
-    let (mut players, mut ramp, mut duration, mut hold) = (None, None, None, None);
+    let (mut users, mut ramp, mut duration, mut hold) = (None, None, None, None);
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
         if flag == "--smoke" {
@@ -148,7 +148,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             "--server-name" => drive.server_name = value,
             "--ca" => drive.ca = Some(PathBuf::from(value)),
             "--api-key" => drive.api_key = value,
-            "--users" => players = Some(value),
+            "--users" => users = Some(value),
             "--ramp-per-sec" => ramp = Some(value),
             "--duration-secs" => duration = Some(value),
             "--party-hold-secs" => hold = Some(value),
@@ -158,8 +158,8 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             other => return Err(format!("loadgen: unknown flag {other:?}\nusage: {USAGE}")),
         }
     }
-    if let Some(value) = players.or_else(|| env("LOADGEN_PLAYERS")) {
-        drive.players = number("--users", &value)?;
+    if let Some(value) = users.or_else(|| env("LOADGEN_USERS")) {
+        drive.users = number("--users", &value)?;
     }
     if let Some(value) = ramp.or_else(|| env("LOADGEN_RAMP_PER_SEC")) {
         drive.ramp_per_sec = number("--ramp-per-sec", &value)?;
@@ -178,16 +178,16 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             "loadgen: --party-hold-secs needs --think-ms at most {PARTY_HOLD_MAX_THINK_MS}, or a held party's lease can expire between ticks"
         ));
     }
-    for (flag, value) in [("--users", drive.players as u64), ("--ramp-per-sec", drive.ramp_per_sec), ("--duration-secs", drive.duration_secs)] {
+    for (flag, value) in [("--users", drive.users as u64), ("--ramp-per-sec", drive.ramp_per_sec), ("--duration-secs", drive.duration_secs)] {
         if value == 0 {
             return Err(format!("loadgen: {flag} must be positive"));
         }
     }
-    if !drive.smoke && drive.players as u128 > u128::from(drive.ramp_per_sec) * u128::from(drive.duration_secs) {
+    if !drive.smoke && drive.users as u128 > u128::from(drive.ramp_per_sec) * u128::from(drive.duration_secs) {
         return Err(format!(
-            "loadgen: {} players at --ramp-per-sec {} start their last player after --duration-secs {} ends; \
+            "loadgen: {} users at --ramp-per-sec {} start their last user after --duration-secs {} ends; \
 raise --ramp-per-sec or --duration-secs, or lower --users",
-            drive.players, drive.ramp_per_sec, drive.duration_secs
+            drive.users, drive.ramp_per_sec, drive.duration_secs
         ));
     }
     let host = env("HOSTNAME").or_else(|| env("COMPUTERNAME")).filter(|host| !host.is_empty()).unwrap_or_else(|| "local".to_string());
@@ -226,11 +226,11 @@ pub async fn run(args: DriveArgs) -> Result<bool, String> {
     };
     let fronts = Arc::new(Fronts::new(&config, &used, Arc::clone(&stats))?);
     let assignment: Vec<Front> =
-        if args.smoke { used.iter().flat_map(|front| [*front, *front]).collect() } else { args.fronts.assign(args.players) };
+        if args.smoke { used.iter().flat_map(|front| [*front, *front]).collect() } else { args.fronts.assign(args.users) };
     let start = Instant::now();
     let deadline = start + if args.smoke { SMOKE_BUDGET } else { Duration::from_secs(args.duration_secs) };
     let mut partners: Vec<Option<Partner>> = partners(assignment.len()).into_iter().map(Some).collect();
-    let mut players = JoinSet::new();
+    let mut users = JoinSet::new();
     for (index, front) in assignment.iter().enumerate() {
         if !args.smoke {
             let offset = Duration::from_nanos((index as u64).saturating_mul(1_000_000_000) / args.ramp_per_sec);
@@ -239,7 +239,7 @@ pub async fn run(args: DriveArgs) -> Result<bool, String> {
         if Instant::now() >= deadline {
             break;
         }
-        let player = PlayerRun {
+        let user = UserRun {
             index,
             front: *front,
             partner: partners[index].take().expect("loadgen: each partner is taken once"),
@@ -248,26 +248,26 @@ pub async fn run(args: DriveArgs) -> Result<bool, String> {
             think: Duration::from_millis(args.think_ms),
             party_hold: Duration::from_secs(args.party_hold_secs),
         };
-        stats.players_started.fetch_add(1, Ordering::Relaxed);
-        players.spawn(player.run(Arc::clone(&fronts)));
+        stats.users_started.fetch_add(1, Ordering::Relaxed);
+        users.spawn(user.run(Arc::clone(&fronts)));
     }
     drop(partners);
-    while let Some(joined) = players.join_next().await {
-        joined.map_err(|err| format!("loadgen: a player task failed: {err}"))?;
+    while let Some(joined) = users.join_next().await {
+        joined.map_err(|err| format!("loadgen: a user task failed: {err}"))?;
     }
     let report = stats.report(&args.host, assignment.len() as u64);
     write_report(&args.out_dir, &report)?;
     Ok(!args.smoke || smoke_passed(&stats))
 }
 
-/// A smoke run passes when no call or connect failed, no player was stopped by a final WS close,
+/// A smoke run passes when no call or connect failed, no user was stopped by a final WS close,
 /// and every (front, op) it could call was called.
 pub fn smoke_passed(stats: &Stats) -> bool {
     let uncalled = stats.uncalled();
     for (front, op) in &uncalled {
         eprintln!("loadgen smoke: {} {op} was never called", front.name());
     }
-    stats.failures() == 0 && stats.players_stopped() == 0 && uncalled.is_empty()
+    stats.failures() == 0 && stats.users_stopped() == 0 && uncalled.is_empty()
 }
 
 fn write_report(out_dir: &std::path::Path, report: &GenReport) -> Result<(), String> {
@@ -277,7 +277,7 @@ fn write_report(out_dir: &std::path::Path, report: &GenReport) -> Result<(), Str
     std::fs::write(&path, json).map_err(|err| format!("loadgen: write {}: {err}", path.display()))
 }
 
-/// The friends pairing: players 2k and 2k+1 are a pair. The odd player sends its handle to the even
+/// The friends pairing: users 2k and 2k+1 are a pair. The odd user sends its handle to the even
 /// one, which requests the friendship and sends the edge id back for the odd one to accept. Both
 /// share the pair's [`PairState`] for `--party-hold-secs`.
 pub enum Partner {
@@ -286,22 +286,22 @@ pub enum Partner {
     Accepter { handle: oneshot::Sender<String>, edge: oneshot::Receiver<String>, pair: Arc<Mutex<PairState>> },
 }
 
-pub fn partners(players: usize) -> Vec<Partner> {
-    let mut partners = Vec::with_capacity(players);
-    for _ in 0..players / 2 {
+pub fn partners(users: usize) -> Vec<Partner> {
+    let mut partners = Vec::with_capacity(users);
+    for _ in 0..users / 2 {
         let (handle_tx, handle_rx) = oneshot::channel();
         let (edge_tx, edge_rx) = oneshot::channel();
         let pair = Arc::new(Mutex::new(PairState::default()));
         partners.push(Partner::Requester { handle: handle_rx, edge: edge_tx, pair: Arc::clone(&pair) });
         partners.push(Partner::Accepter { handle: handle_tx, edge: edge_rx, pair });
     }
-    if players % 2 == 1 {
+    if users % 2 == 1 {
         partners.push(Partner::Alone);
     }
     partners
 }
 
-struct PlayerRun {
+struct UserRun {
     index: usize,
     front: Front,
     partner: Partner,
@@ -311,7 +311,7 @@ struct PlayerRun {
     party_hold: Duration,
 }
 
-struct Player {
+struct User {
     conn: Conn,
     session: Option<SessionKeeper>,
     stats: Arc<Stats>,
@@ -331,15 +331,15 @@ struct Player {
     party: Option<PartyHold>,
 }
 
-impl PlayerRun {
+impl UserRun {
     async fn run(self, fronts: Arc<Fronts>) {
         let Ok(conn) = fronts.open(self.front).await else {
             if self.smoke {
-                eprintln!("loadgen smoke: player {} could not open its {} front", self.index, self.front.name());
+                eprintln!("loadgen smoke: user {} could not open its {} front", self.index, self.front.name());
             }
             return;
         };
-        let mut player = Player {
+        let mut user = User {
             conn,
             session: None,
             stats: Arc::clone(fronts.stats()),
@@ -360,38 +360,38 @@ impl PlayerRun {
             Partner::Accepter { pair, .. } => (Arc::clone(pair), true),
         };
         let link = matches!(self.partner, Partner::Requester { .. }).then(|| RequesterLink::new(Arc::clone(&pair)));
-        if !player.setup(&fronts, self.partner, self.deadline).await {
+        if !user.setup(&fronts, self.partner, self.deadline).await {
             return;
         }
-        player.looping = true;
-        let role = (!self.smoke && !self.party_hold.is_zero()).then(|| hold_role(player.pair_handle.take(), accepter));
+        user.looping = true;
+        let role = (!self.smoke && !self.party_hold.is_zero()).then(|| hold_role(user.pair_handle.take(), accepter));
         let _link = settle_link(link, role.as_ref());
         if let Some(role) = role {
-            player.party = Some(PartyHold::new(role, pair, self.party_hold));
+            user.party = Some(PartyHold::new(role, pair, self.party_hold));
         }
         if self.smoke {
-            player.keep_session(true).await;
+            user.keep_session(true).await;
             for entry in mix::MIX {
-                if player.ended().is_some() {
+                if user.ended().is_some() {
                     return;
                 }
-                player.act(&entry.action).await;
+                user.act(&entry.action).await;
             }
-            let _ = player.ended();
+            let _ = user.ended();
             return;
         }
-        while player.ended().is_none() && Instant::now() < self.deadline {
-            player.keep_session(false).await;
-            player.party_tick().await;
-            let action = mix::pick(player.next_random());
-            player.act(action).await;
-            let think = jittered(self.think, player.next_random());
+        while user.ended().is_none() && Instant::now() < self.deadline {
+            user.keep_session(false).await;
+            user.party_tick().await;
+            let action = mix::pick(user.next_random());
+            user.act(action).await;
+            let think = jittered(self.think, user.next_random());
             tokio::time::sleep_until((Instant::now() + think).min(self.deadline)).await;
         }
     }
 }
 
-/// A think time spread uniformly over [t/2, 3t/2), so players ramped together drift apart.
+/// A think time spread uniformly over [t/2, 3t/2), so users ramped together drift apart.
 pub fn jittered(think: Duration, roll: u64) -> Duration {
     let millis = think.as_millis() as u64;
     if millis == 0 {
@@ -400,7 +400,7 @@ pub fn jittered(think: Duration, roll: u64) -> Duration {
     Duration::from_millis(millis / 2 + roll % millis)
 }
 
-impl Player {
+impl User {
     fn next_random(&mut self) -> u64 {
         self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.rng;
@@ -409,14 +409,14 @@ impl Player {
         z ^ (z >> 31)
     }
 
-    /// The close that ended the player's WS socket for good. The first time it is seen it is
-    /// counted as a stopped player; after that every call fails at once and is not recorded.
+    /// The close that ended the user's WS socket for good. The first time it is seen it is
+    /// counted as a stopped user; after that every call fails at once and is not recorded.
     fn ended(&mut self) -> Option<WsClose> {
         if self.ended.is_none() {
             let close = self.conn.final_close()?;
-            self.stats.player_stopped(self.conn.front(), &close.code);
+            self.stats.user_stopped(self.conn.front(), &close.code);
             if self.smoke {
-                eprintln!("loadgen smoke: player {} {} stopped: {}", self.index, self.conn.front().name(), close.failure().label());
+                eprintln!("loadgen smoke: user {} {} stopped: {}", self.index, self.conn.front().name(), close.failure().label());
             }
             self.ended = Some(close);
         }
@@ -441,7 +441,7 @@ impl Player {
         }
         if self.smoke {
             if let Outcome::Failed(failure) = outcome {
-                eprintln!("loadgen smoke: player {} {} {op}: {}", self.index, front.name(), failure.label());
+                eprintln!("loadgen smoke: user {} {} {op}: {}", self.index, front.name(), failure.label());
             }
         }
     }
@@ -459,7 +459,7 @@ impl Player {
 
     /// Rotates the session when it is due, or now when `force`d. A refresh whose outcome proves the
     /// token was not consumed is tried once more with it; any other failed refresh leaves no token to
-    /// present, so the player runs on until its access token expires and its calls say so.
+    /// present, so the user runs on until its access token expires and its calls say so.
     async fn keep_session(&mut self, force: bool) {
         let presented = match self.session.as_mut() {
             Some(keeper) if force || keeper.due(Instant::now()) => keeper.take_refresh_token(),
@@ -482,13 +482,13 @@ impl Player {
         keeper.rotate(next, Instant::now());
         if let Err(failure) = self.conn.authenticate(keeper.session()).await {
             if self.smoke {
-                eprintln!("loadgen smoke: player {} {} reconnect: {}", self.index, self.conn.front().name(), failure.label());
+                eprintln!("loadgen smoke: user {} {} reconnect: {}", self.index, self.conn.front().name(), failure.label());
             }
         }
     }
 
     /// The guest, its character, the storage object the loop overwrites, and the friends pairing.
-    /// `false` when the player has no session and cannot go on.
+    /// `false` when the user has no session and cannot go on.
     async fn setup(&mut self, fronts: &Fronts, partner: Partner, deadline: Instant) -> bool {
         let guest = self.create_guest(fronts).await;
         let Some(session) = guest.body().and_then(Session::from_body) else {
@@ -496,7 +496,7 @@ impl Player {
         };
         if let Err(failure) = self.conn.authenticate(&session).await {
             if self.smoke {
-                eprintln!("loadgen smoke: player {} could not connect its {} front: {}", self.index, self.conn.front().name(), failure.label());
+                eprintln!("loadgen smoke: user {} could not connect its {} front: {}", self.index, self.conn.front().name(), failure.label());
             }
             let _ = self.ended();
             return false;
@@ -505,7 +505,7 @@ impl Player {
         let character = self.call("characters.create", mix::create_character_body(self.index)).await;
         let stored = self.storage_put().await;
         if matches!(character, Outcome::Ok(_)) && stored {
-            self.stats.players_setup.fetch_add(1, Ordering::Relaxed);
+            self.stats.users_setup.fetch_add(1, Ordering::Relaxed);
         }
         self.pair_handle = self.befriend(partner, deadline).await;
         true
@@ -581,7 +581,7 @@ impl Player {
         }
     }
 
-    /// A smoke player polls an empty inbox until a row arrives or the budget ends, because its
+    /// A smoke user polls an empty inbox until a row arrives or the budget ends, because its
     /// friends notifications land through the async event plane; each poll is a recorded call.
     async fn mark_newest_read(&mut self) {
         loop {
@@ -606,8 +606,8 @@ impl Player {
     }
 }
 
-/// The held-party role of a player whose pairing exchanged `pair_handle`: a pairing that never
-/// exchanged a handle leaves its player Alone.
+/// The held-party role of a user whose pairing exchanged `pair_handle`: a pairing that never
+/// exchanged a handle leaves its user Alone.
 pub fn hold_role(pair_handle: Option<String>, accepter: bool) -> HoldRole {
     match pair_handle {
         Some(_) if accepter => HoldRole::Accepter,
@@ -642,8 +642,8 @@ impl PartyOp {
     }
 }
 
-/// What the two players of a pair share in-process. It stands in for the `party.invite` and
-/// `party.state` pushes a real client acts on: only WS players receive pushes, and pairs mix fronts.
+/// What the two users of a pair share in-process. It stands in for the `party.invite` and
+/// `party.state` pushes a real client acts on: only WS users receive pushes, and pairs mix fronts.
 /// The requester resets it on each create and leave, keeping `link`; the accepter sets `joined`.
 #[derive(Debug, Default)]
 pub struct PairState {
@@ -709,9 +709,9 @@ pub fn settle_link(link: Option<RequesterLink>, role: Option<&HoldRole>) -> Opti
     }
 }
 
-/// A player's part in a held party: the requester creates and invites its partner's handle, the
+/// A user's part in a held party: the requester creates and invites its partner's handle, the
 /// accepter joins on the pair's invite or, when its requester never runs its part, holds a
-/// one-member party, and a player without a pairing holds a one-member party.
+/// one-member party, and a user without a pairing holds a one-member party.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HoldRole {
     Requester { target: String },
@@ -719,7 +719,7 @@ pub enum HoldRole {
     Alone,
 }
 
-/// One player's held-party state. [`PartyHold::next`] and [`PartyHold::apply`] take `now` and do no
+/// One user's held-party state. [`PartyHold::next`] and [`PartyHold::apply`] take `now` and do no
 /// I/O; the loop makes at most one party call per iteration with them.
 #[derive(Debug)]
 pub struct PartyHold {
@@ -781,7 +781,7 @@ impl PartyHold {
         }
     }
 
-    /// Takes `op`'s outcome into the player's and the pair's state.
+    /// Takes `op`'s outcome into the user's and the pair's state.
     pub fn apply(&mut self, op: PartyOp, outcome: &Outcome, now: Instant) {
         if op == PartyOp::Invite {
             self.last_invite = Some(now);
@@ -862,7 +862,7 @@ impl PartyHold {
     }
 }
 
-/// A party Conflict or NotFound, in the HTTP and the domain encoding: the player's idea of its party
+/// A party Conflict or NotFound, in the HTTP and the domain encoding: the user's idea of its party
 /// is stale, so it reads the party again.
 pub fn party_resyncs(outcome: &Outcome) -> bool {
     match outcome {
@@ -878,7 +878,7 @@ pub fn refresh_unconsumed(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Failed(Failure::RateLimited | Failure::ConnectFailed))
 }
 
-/// The version the player's next `storage.put` expects: the one a successful `storage.get` or
+/// The version the user's next `storage.put` expects: the one a successful `storage.get` or
 /// `storage.put` returned, so a write that timed out but committed is picked up by the next read.
 pub fn storage_version_after(op: &str, outcome: &Outcome, current: i64) -> i64 {
     if op != "storage.get" && op != "storage.put" {

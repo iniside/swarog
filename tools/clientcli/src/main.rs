@@ -12,7 +12,7 @@
 //!       [--api-key dev-key-client] characters.create '{"name":"hero","class":""}'
 //!   clientcli --addr play.example.com:9100 --system-roots characters.list
 //!
-//! Exit code is the PINNED grammar from the QUIC player-front plan: 0 iff the
+//! Exit code is the PINNED grammar of the QUIC client plane: 0 iff the
 //! transport call succeeded (`ClientPlaneClient::call` returned `Ok` — transport `ok:true`)
 //! AND the payload JSON's `status` field is exactly `"Ok"`; 1 otherwise — including a
 //! transport `Err` (framing/handshake/ALPN fault) AND a transport-`Ok` domain failure

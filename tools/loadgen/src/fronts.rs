@@ -1,4 +1,4 @@
-//! The player fronts behind one call shape: [`Conn::call`] takes an op name and its rpc arguments as
+//! The user fronts behind one call shape: [`Conn::call`] takes an op name and its rpc arguments as
 //! one JSON object (path arguments included, under their rpc param names) and answers an [`Outcome`].
 //! [`Conn::authenticate`] attaches a session; a WebSocket answers it by (re)connecting, because its
 //! bearer binds at the upgrade.
@@ -123,7 +123,7 @@ impl Session {
     }
 }
 
-/// One player's session over the run: its current tokens and when to refresh them.
+/// One user's session over the run: its current tokens and when to refresh them.
 pub struct SessionKeeper {
     session: Session,
     refresh_at: Instant,
@@ -210,7 +210,7 @@ impl Fronts {
         HttpConn { client: self.http.clone(), base: Arc::clone(&self.http_base), api_key: Arc::clone(&self.api_key), token: None }
     }
 
-    /// A QUIC player dials here; a WS player connects when [`Conn::authenticate`] gives it a bearer.
+    /// A QUIC user dials here; a WS user connects when [`Conn::authenticate`] gives it a bearer.
     pub async fn open(&self, front: Front) -> Result<Conn, Failure> {
         match front {
             Front::Http => Ok(Conn::Http(self.http_conn())),
@@ -236,7 +236,7 @@ pub fn ws_url(http_base: &str) -> Result<String, String> {
     }
 }
 
-/// One player's handle on its front.
+/// One user's handle on its front.
 pub enum Conn {
     Http(HttpConn),
     Quic(QuicConn),
@@ -402,7 +402,7 @@ async fn dial_quic(target: &QuicTarget, counters: &FrontCounters, dial: Dial) ->
     client.ok_or(Failure::ConnectFailed)
 }
 
-/// The rpc arguments as the player envelope carries them: an op without arguments sends `{}`.
+/// The rpc arguments as the user envelope carries them: an op without arguments sends `{}`.
 pub fn invoke_payload(body: Value) -> Vec<u8> {
     if body.is_null() {
         return b"{}".to_vec();
@@ -410,7 +410,7 @@ pub fn invoke_payload(body: Value) -> Vec<u8> {
     serde_json::to_vec(&body).expect("loadgen: a JSON value always serializes")
 }
 
-/// The player envelope `{status, err, value}` a QUIC call answers and a WS `result` frame carries
+/// The user envelope `{status, err, value}` a QUIC call answers and a WS `result` frame carries
 /// verbatim. Success is `status == "Ok"`; a rate-limit refusal is `Unavailable` naming the limit.
 pub fn classify_envelope(mut envelope: Value) -> Outcome {
     match envelope.get("status").and_then(Value::as_str) {
@@ -446,7 +446,7 @@ type WsSocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// How a socket ended: the typed close's `code` and `retryable`, or the RFC 6455 close code when
 /// the server sent no typed close. A protocol close frame without a typed close is final; a socket
 /// that dropped without any close frame (`1006`) is retryable, so
-/// the player's next call redials.
+/// the user's next call redials.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WsClose {
     pub code: String,

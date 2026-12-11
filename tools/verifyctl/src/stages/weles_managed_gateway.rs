@@ -203,7 +203,7 @@ const SWAP_REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 const EDGE_DIAL_WAIT: Duration = Duration::from_secs(5);
 
 /// The dev API key seeded by `APIKEYS_DEV_SEED=1` (which weles's manifest sets on
-/// apikeys-svc) whose policy covers the player-facing list — `/leaderboard`
+/// apikeys-svc) whose policy covers the user-facing list — `/leaderboard`
 /// included, `match.report` not.
 const DEV_KEY: &str = "dev-key-client";
 
@@ -782,7 +782,7 @@ const ORIGIN_MARKER: &str = "weles-managed-gateway-swap-origin";
 /// apikeys-svc, or `/leaderboard` would never get far enough to dial anything.
 ///
 /// Runs while the fleet is up: the real peers and the CA weles minted both have
-/// to exist. Its gateway gets its OWN HTTP and player ports, so it never
+/// to exist. Its gateway gets its OWN HTTP and client ports, so it never
 /// contends with the fleet's front door.
 fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
     // The fake agent answers from weles's OWN parser and encoders (the
@@ -839,7 +839,7 @@ fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
         "ORCHESTRATOR_URL".into(),
         format!("http://127.0.0.1:{}", agent.port()),
     );
-    // Its OWN ports: the fleet's gateway holds 8082, the player plane's 9100, and — since
+    // Its OWN ports: the fleet's gateway holds 8082, the client plane's 9100, and — since
     // the front serves the push backplane's inbound face — the internal edge's 9013.
     // EDGE_ADDR must be stated: its default is `:9000`, which characters-svc is holding in
     // the fleet this probe runs alongside.
@@ -1019,10 +1019,10 @@ fn dead_port() -> Result<u16> {
     Ok(port)
 }
 
-/// The same, for a UDP port (the swap gateway's own player plane must not land on
+/// The same, for a UDP port (the swap gateway's own client plane must not land on
 /// the fleet's `:9100`).
 fn dead_udp_port() -> Result<u16> {
-    let socket = UdpSocket::bind(("127.0.0.1", 0)).context("reserve a player-plane port")?;
+    let socket = UdpSocket::bind(("127.0.0.1", 0)).context("reserve a client-plane port")?;
     let port = socket.local_addr()?.port();
     drop(socket);
     Ok(port)

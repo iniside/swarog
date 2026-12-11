@@ -80,7 +80,7 @@ pub const OPAQUE_REQUEST_TYPES: &[OpaqueType] = &[OpaqueType {
     why: "opsapi::Identity is set at exactly two trusted seams — the gateway front handler \
           after bearer verification, and the generated edge-server adapter from the \
           mTLS-authenticated request envelope's identity field — and never parsed from a \
-          caller-supplied request field. Its player_id IS written to storage by domain \
+          caller-supplied request field. Its user_id IS written to storage by domain \
           modules, so the property that matters is the provenance, not the destination; \
           the wrapped string is unreachable as a request DTO field because the type has no \
           public field at all",

@@ -72,7 +72,7 @@ fn every_write_and_setup_body_fills_its_route() {
 }
 
 #[test]
-fn a_ws_player_records_its_guest_in_a_setup_cell_and_refreshes_over_its_socket() {
+fn a_ws_user_records_its_guest_in_a_setup_cell_and_refreshes_over_its_socket() {
     let ws = cells(&[Front::Ws]);
     assert!(ws.contains(&(Front::Ws, WS_SETUP_GUEST)));
     assert!(!ws.iter().any(|(front, op)| *front == Front::Http || *op == "accounts.createGuest"));

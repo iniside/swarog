@@ -23,16 +23,16 @@ fn deletion(receipt: &'static str) -> [(u16, &'static str); 3] {
 }
 
 const GUEST_A: &str =
-    r#"{"player_id":"pa","token":"ta0","refresh_token":"ra0","access_expires_in_secs":900,"device_secret":"sa.x"}"#;
+    r#"{"user_id":"pa","token":"ta0","refresh_token":"ra0","access_expires_in_secs":900,"device_secret":"sa.x"}"#;
 const GUEST_B: &str =
-    r#"{"player_id":"pb","token":"tb0","refresh_token":"rb0","access_expires_in_secs":900,"device_secret":"sb.x"}"#;
+    r#"{"user_id":"pb","token":"tb0","refresh_token":"rb0","access_expires_in_secs":900,"device_secret":"sb.x"}"#;
 const GUEST_C: &str =
-    r#"{"player_id":"pc","token":"tc0","refresh_token":"rc0","access_expires_in_secs":900,"device_secret":"sc.x"}"#;
-const RECEIPT_A: &str = r#"{"player_id":"pa","handle":"ga#1","deleted_at":"t"}"#;
-const RECEIPT_B: &str = r#"{"player_id":"pb","handle":"gb#1","deleted_at":"t"}"#;
-const RECEIPT_C: &str = r#"{"player_id":"pc","handle":"gc#1","deleted_at":"t"}"#;
-const RECEIPT_D: &str = r#"{"player_id":"pd","handle":"Sim 0#1","deleted_at":"t"}"#;
-const PENDING_E1: &str = r#"{"items":[{"player_id":"pa","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#;
+    r#"{"user_id":"pc","token":"tc0","refresh_token":"rc0","access_expires_in_secs":900,"device_secret":"sc.x"}"#;
+const RECEIPT_A: &str = r#"{"user_id":"pa","handle":"ga#1","deleted_at":"t"}"#;
+const RECEIPT_B: &str = r#"{"user_id":"pb","handle":"gb#1","deleted_at":"t"}"#;
+const RECEIPT_C: &str = r#"{"user_id":"pc","handle":"gc#1","deleted_at":"t"}"#;
+const RECEIPT_D: &str = r#"{"user_id":"pd","handle":"Sim 0#1","deleted_at":"t"}"#;
+const PENDING_E1: &str = r#"{"items":[{"user_id":"pa","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#;
 
 /// Every answer of one scenario that loses nothing, in call order.
 fn happy_answers() -> Vec<(u16, &'static str)> {
@@ -41,15 +41,15 @@ fn happy_answers() -> Vec<(u16, &'static str)> {
         guest(GUEST_A),
         guest(GUEST_B),
         guest(GUEST_C),
-        (200, r#"{"player_id":"pa","token":"ta1","refresh_token":"ra1","access_expires_in_secs":900}"#),
-        (200, r#"{"player_id":"pa","token":"ta2","refresh_token":"ra2","access_expires_in_secs":900}"#),
-        (200, r#"{"player_id":"pa","display_name":"guest:a","handle":"ga#1","identities":[]}"#),
+        (200, r#"{"user_id":"pa","token":"ta1","refresh_token":"ra1","access_expires_in_secs":900}"#),
+        (200, r#"{"user_id":"pa","token":"ta2","refresh_token":"ra2","access_expires_in_secs":900}"#),
+        (200, r#"{"user_id":"pa","display_name":"guest:a","handle":"ga#1","identities":[]}"#),
         (200, r#"{"handle":"ga#1"}"#),
         (200, r#"{"handle":"gb#1"}"#),
         (200, r#"{"handle":"gc#1"}"#),
         // D registers, logs in and reads its profile.
-        (201, r#"{"player_id":"pd","token":"td0","refresh_token":"rd0","access_expires_in_secs":900}"#),
-        (200, r#"{"player_id":"pd","token":"td1","refresh_token":"rd1","access_expires_in_secs":900}"#),
+        (201, r#"{"user_id":"pd","token":"td0","refresh_token":"rd0","access_expires_in_secs":900}"#),
+        (200, r#"{"user_id":"pd","token":"td1","refresh_token":"rd1","access_expires_in_secs":900}"#),
         (200, r#"{"handle":"Sim 0#1"}"#),
         // Characters and inventory.
         (200, "{}"),
@@ -91,17 +91,17 @@ fn happy_answers() -> Vec<(u16, &'static str)> {
         // Match.
         (202, ""),
         // Party.
-        (201, r#"{"party_id":"py","leader_id":"pa","members":[{"player_id":"pa","ready":"not_ready"}]}"#),
+        (201, r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"}]}"#),
         (201, r#"{"invite_id":"i1"}"#),
         (201, r#"{"invite_id":"i2"}"#),
         (200, r#"{"invites":[{"invite_id":"i1"}]}"#),
-        (200, r#"{"party_id":"py","leader_id":"pa","members":[{"player_id":"pa","ready":"not_ready"},{"player_id":"pb","ready":"not_ready"}]}"#),
+        (200, r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"not_ready"}]}"#),
         (204, ""),
         (200, r#"{"lease_until":"t","revision":2}"#),
-        (200, r#"{"party_id":"py","leader_id":"pa","members":[{"player_id":"pa","ready":"not_ready"},{"player_id":"pb","ready":"ready"}]}"#),
-        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"player_id":"pa","ready":"not_ready"},{"player_id":"pb","ready":"ready"}]}"#),
-        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"player_id":"pb","ready":"ready"}]}"#),
-        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"player_id":"pb","ready":"ready"}]}"#),
+        (200, r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"ready"}]}"#),
+        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"ready"}]}"#),
+        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pb","ready":"ready"}]}"#),
+        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pb","ready":"ready"}]}"#),
         (200, r#"{"party_id":"","leader_id":"","members":[]}"#),
     ];
     for receipt in [RECEIPT_A, RECEIPT_B, RECEIPT_C, RECEIPT_D] {
@@ -169,8 +169,8 @@ fn without_guest_a(first: (u16, &'static str)) -> Vec<(u16, &'static str)> {
         guest(GUEST_C),
         (200, r#"{"handle":"gb#1"}"#),
         (200, r#"{"handle":"gc#1"}"#),
-        (201, r#"{"player_id":"pd","token":"td0","refresh_token":"rd0","access_expires_in_secs":900}"#),
-        (200, r#"{"player_id":"pd","token":"td1","refresh_token":"rd1","access_expires_in_secs":900}"#),
+        (201, r#"{"user_id":"pd","token":"td0","refresh_token":"rd0","access_expires_in_secs":900}"#),
+        (200, r#"{"user_id":"pd","token":"td1","refresh_token":"rd1","access_expires_in_secs":900}"#),
         (200, r#"{"handle":"Sim 0#1"}"#),
     ];
     for receipt in [RECEIPT_B, RECEIPT_C, RECEIPT_D] {
@@ -181,7 +181,7 @@ fn without_guest_a(first: (u16, &'static str)) -> Vec<(u16, &'static str)> {
 
 #[tokio::test]
 async fn a_guest_created_with_an_unreadable_answer_is_named_as_undeletable() {
-    let answers = without_guest_a(guest(r#"{"player_id":"pa"}"#));
+    let answers = without_guest_a(guest(r#"{"user_id":"pa"}"#));
     let total = answers.len();
     let (base, lines) = canned(answers);
     let gateway = gateway_on(&base);
@@ -212,7 +212,7 @@ async fn b_must_find_the_request_in_its_pending_list_before_it_declines() {
     ]);
     let gateway = gateway_on(&base);
     let session = |id: &str, handle: &str| Session {
-        player_id: id.to_string(),
+        user_id: id.to_string(),
         token: format!("t{id}"),
         handle: handle.to_string(),
     };
@@ -261,7 +261,7 @@ async fn a_profile_read_that_still_answers_after_the_delete_is_an_error() {
         (200, r#"{"handle":"ga#1"}"#),
     ]);
     let gateway = gateway_on(&base);
-    let account = Held { label: "A", player_id: "pa".to_string(), token: "ta".to_string() };
+    let account = Held { label: "A", user_id: "pa".to_string(), token: "ta".to_string() };
     delete_account(&gateway, &account).await;
     let report = gateway.take_report();
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);

@@ -430,11 +430,11 @@ pub struct ProcessUsage {
 }
 
 /// The steady window of a drive from config.json's `args`: from the end of the ramp (each generator starts
-/// `ramp_per_generator` players a second) to `--duration-secs`. None when the args are missing or the ramp
+/// `ramp_per_generator` users a second) to `--duration-secs`. None when the args are missing or the ramp
 /// never ends before the deadline.
 pub fn steady_window_ms(config: &Value) -> Option<(u64, u64)> {
     let arg = |name: &str| config.pointer(&format!("/args/{name}")).and_then(Value::as_u64);
-    let ramp_secs = arg("players_per_generator")?.div_ceil(arg("ramp_per_generator").filter(|rate| *rate > 0)?);
+    let ramp_secs = arg("users_per_generator")?.div_ceil(arg("ramp_per_generator").filter(|rate| *rate > 0)?);
     let (start, end) = (ramp_secs * 1000, arg("duration_secs")? * 1000);
     (start < end).then_some((start, end))
 }
@@ -478,9 +478,9 @@ pub fn process_usage(jsonl: &str, window_ms: Option<(u64, u64)>) -> ProcessUsage
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Merged {
     pub generators: Vec<String>,
-    pub players_planned: u64,
-    pub players_started: u64,
-    pub players_setup: u64,
+    pub users_planned: u64,
+    pub users_started: u64,
+    pub users_setup: u64,
     pub fronts: Vec<FrontReport>,
     pub ops: Vec<OpReport>,
     pub refresh: Vec<RefreshReport>,
@@ -491,9 +491,9 @@ pub struct Merged {
 pub fn merge_generators(reports: &[GenReport]) -> Result<Merged, String> {
     let mut merged = Merged {
         generators: Vec::new(),
-        players_planned: 0,
-        players_started: 0,
-        players_setup: 0,
+        users_planned: 0,
+        users_started: 0,
+        users_setup: 0,
         fronts: Vec::new(),
         ops: Vec::new(),
         refresh: Vec::new(),
@@ -505,9 +505,9 @@ pub fn merge_generators(reports: &[GenReport]) -> Result<Merged, String> {
     let mut refresh: BTreeMap<Front, RefreshReport> = BTreeMap::new();
     for report in reports {
         merged.generators.push(report.host.clone());
-        merged.players_planned += report.players_planned;
-        merged.players_started += report.players_started;
-        merged.players_setup += report.players_setup;
+        merged.users_planned += report.users_planned;
+        merged.users_started += report.users_started;
+        merged.users_setup += report.users_setup;
         for front in &report.fronts {
             let Some(total) = fronts.get_mut(&front.front) else {
                 fronts.insert(front.front, front.clone());
@@ -519,8 +519,8 @@ pub fn merge_generators(reports: &[GenReport]) -> Result<Merged, String> {
             total.redials += front.redials;
             total.session_rebinds += front.session_rebinds;
             total.push_messages += front.push_messages;
-            for (code, count) in &front.players_stopped_by_close {
-                *total.players_stopped_by_close.entry(code.clone()).or_insert(0) += count;
+            for (code, count) in &front.users_stopped_by_close {
+                *total.users_stopped_by_close.entry(code.clone()).or_insert(0) += count;
             }
         }
         for op in &report.ops {
@@ -770,11 +770,11 @@ pub fn markdown(title: &str, report: &Report) -> String {
     let mut out = format!("# Load run {title}\n\n");
     let load = &report.load;
     out.push_str(&format!(
-        "Generators: {}. Players planned {}, started {}, set up {}. {}\n\n",
+        "Generators: {}. Users planned {}, started {}, set up {}. {}\n\n",
         load.generators.len(),
-        load.players_planned,
-        load.players_started,
-        load.players_setup,
+        load.users_planned,
+        load.users_started,
+        load.users_setup,
         stack_line(&report.config)
     ));
     if !report.generator_exits.is_empty() {
@@ -784,9 +784,9 @@ pub fn markdown(title: &str, report: &Report) -> String {
         }
         out.push('\n');
     }
-    out.push_str("## Fronts\n\n| front | connections | connect failures outside calls | reconnects after close | redials | session rebinds | push messages | players stopped by close |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    out.push_str("## Fronts\n\n| front | connections | connect failures outside calls | reconnects after close | redials | session rebinds | push messages | users stopped by close |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for front in &load.fronts {
-        let stopped: Vec<String> = front.players_stopped_by_close.iter().map(|(code, count)| format!("{code}={count}")).collect();
+        let stopped: Vec<String> = front.users_stopped_by_close.iter().map(|(code, count)| format!("{code}={count}")).collect();
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
             front.front.name(),
@@ -816,7 +816,7 @@ pub fn markdown(title: &str, report: &Report) -> String {
         ));
     }
     if load.ops.iter().any(|op| op.op.starts_with("setup.")) {
-        out.push_str("\nA `setup.*` op is a player's setup call recorded apart from the front it went over: a WS player's guest goes over HTTP.\n");
+        out.push_str("\nA `setup.*` op is a user's setup call recorded apart from the front it went over: a WS user's guest goes over HTTP.\n");
     }
     out.push_str("\n## Session refresh (client-side ms)\n\n| front | attempts | retries | outcomes | p50 | p90 | p95 | p99 | max |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for front in &load.refresh {

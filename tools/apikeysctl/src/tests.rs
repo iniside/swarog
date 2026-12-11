@@ -176,9 +176,9 @@ async fn create_key_stores_only_the_digest_once() {
 }
 
 /// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
-/// `scripts/lib/portal.sh`) names every lore and review player op plus exactly the notifications
-/// `list`, `markRead` and `markAllRead` (never `delete`), so an op added to `loreapi::Player` or
-/// `reviewapi::Player` fails here instead of on a deployed portal.
+/// `scripts/lib/portal.sh`) names every lore and review user op plus exactly the notifications
+/// `list`, `markRead` and `markAllRead` (never `delete`), so an op added to `loreapi::User` or
+/// `reviewapi::User` fails here instead of on a deployed portal.
 #[test]
 fn the_installer_portal_policy_is_lore_ops_review_ops_and_three_inbox_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))

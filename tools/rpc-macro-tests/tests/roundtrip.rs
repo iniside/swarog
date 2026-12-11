@@ -46,7 +46,7 @@ impl Caller for RecordingCaller {
         self.modes.lock().unwrap().push(retry_mode);
         match method {
             "sample.ownerOf" => Ok(
-                br#"{"status":"Ok","value":{"player_id":"p","ok":true}}"#.to_vec(),
+                br#"{"status":"Ok","value":{"user_id":"p","ok":true}}"#.to_vec(),
             ),
             "sample.grant" => Ok(br#"{"status":"Ok","value":[]}"#.to_vec()),
             _ => unreachable!("unexpected method {method}"),
@@ -107,7 +107,7 @@ impl Sample for SampleImpl {
             return Err(Error::not_found("no such character"));
         }
         Ok(Owner {
-            player_id: format!("owner-of-{character_id}"),
+            user_id: format!("owner-of-{character_id}"),
             ok: true,
         })
     }
@@ -142,7 +142,7 @@ async fn client_server_roundtrip_over_edge() {
     let caller: Arc<dyn Caller> = Arc::new(edge_client);
     let client = sample_rpc::Client::new(caller);
 
-    // Identity threads through: grant sees the player_id the client stamped.
+    // Identity threads through: grant sees the user_id the client stamped.
     let holdings = client
         .grant(Identity::user("alice"), "sword".into(), 3)
         .await
@@ -161,7 +161,7 @@ async fn client_server_roundtrip_over_edge() {
     assert_eq!(
         owner,
         Owner {
-            player_id: "owner-of-c1".into(),
+            user_id: "owner-of-c1".into(),
             ok: true
         }
     );

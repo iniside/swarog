@@ -1,5 +1,5 @@
 //! Throwaway client scenarios: each one plays a short client life over the public ops the seeded
-//! phases never call, or call only when a row is missing, with players it creates itself and
+//! phases never call, or call only when a row is missing, with users it creates itself and
 //! deletes at its end (I5). So every catalog op answers its declared success on every run, a
 //! re-run included (I3). Steps inside one scenario run in order; a lost step is recorded and the
 //! steps that need its result are skipped with that cause (I2), never the whole run.
@@ -22,7 +22,7 @@ const STATE_PENDING: &str = "pending";
 const STATE_MEMBER: &str = "member";
 const STATE_REQUESTED: &str = "requested";
 const PARTY_READY: &str = "ready";
-// Storage is per player and every scenario's A is a fresh guest, so fixed names never clash.
+// Storage is per user and every scenario's A is a fresh guest, so fixed names never clash.
 const SAVE_COLLECTION: &str = "sim";
 const SAVE_KEY: &str = "slot";
 const STARTER_GRANT_ITEM: &str = "coin";
@@ -53,7 +53,7 @@ impl Client {
 // Local shapes (I4): the fields Verified facts lists for each op.
 #[derive(Deserialize)]
 struct GuestBody {
-    player_id: String,
+    user_id: String,
     token: String,
     // Shape only: A rotates the refresh token of its federated sign-in instead.
     #[allow(dead_code)]
@@ -63,7 +63,7 @@ struct GuestBody {
 
 #[derive(Deserialize)]
 struct RefreshableBody {
-    player_id: String,
+    user_id: String,
     token: String,
     refresh_token: String,
 }
@@ -78,7 +78,7 @@ struct TicketBody {
 #[allow(dead_code)]
 #[derive(Deserialize)]
 struct ReceiptBody {
-    player_id: String,
+    user_id: String,
     handle: String,
     deleted_at: String,
 }
@@ -103,7 +103,7 @@ struct PartyBody {
 
 #[derive(Deserialize)]
 struct PartyMember {
-    player_id: String,
+    user_id: String,
     ready: String,
 }
 
@@ -125,7 +125,7 @@ struct HeartbeatBody {
 /// An account this scenario created and holds a bearer for: deleted at its end.
 pub(crate) struct Held {
     pub(crate) label: &'static str,
-    pub(crate) player_id: String,
+    pub(crate) user_id: String,
     pub(crate) token: String,
 }
 
@@ -185,8 +185,8 @@ async fn guests(gateway: &Gateway) -> (Vec<Held>, [Option<Session>; 3]) {
         };
         sessions[slot] = me(gateway, &token)
             .await
-            .map(|handle| Session { player_id: guest.player_id.clone(), token: token.clone(), handle });
-        held.push(Held { label: LABELS[slot], player_id: guest.player_id, token });
+            .map(|handle| Session { user_id: guest.user_id.clone(), token: token.clone(), handle });
+        held.push(Held { label: LABELS[slot], user_id: guest.user_id, token });
     }
     (held, sessions)
 }
@@ -221,7 +221,7 @@ async fn sign_in_again(gateway: &Gateway, guest: &GuestBody) -> String {
     let mut token = guest.token.clone();
     match signed_in {
         Some(session) => {
-            same_player(gateway, ops::ACCOUNTS_LOGIN_FEDERATED, &guest.player_id, &session.player_id);
+            same_user(gateway, ops::ACCOUNTS_LOGIN_FEDERATED, &guest.user_id, &session.user_id);
             token = session.token;
             let body = json!({"refresh_token": session.refresh_token});
             let refreshed = gateway
@@ -230,14 +230,14 @@ async fn sign_in_again(gateway: &Gateway, guest: &GuestBody) -> String {
                 .ok()
                 .and_then(|(_, body)| gateway.typed::<RefreshableBody>(ops::ACCOUNTS_REFRESH, body));
             if let Some(refreshed) = refreshed {
-                same_player(gateway, ops::ACCOUNTS_REFRESH, &guest.player_id, &refreshed.player_id);
+                same_user(gateway, ops::ACCOUNTS_REFRESH, &guest.user_id, &refreshed.user_id);
                 token = refreshed.token;
             }
         }
         None => gateway.skip("refresh skipped: the guest sign-in failed"),
     }
     if let Some((_, body)) = gateway
-        .call(ops::ACCOUNTS_LINK, &[], Caller::Player(&token), Some(&credential), expect::ACCOUNTS_LINK)
+        .call(ops::ACCOUNTS_LINK, &[], Caller::User(&token), Some(&credential), expect::ACCOUNTS_LINK)
         .await
         .ok()
     {
@@ -246,16 +246,16 @@ async fn sign_in_again(gateway: &Gateway, guest: &GuestBody) -> String {
     token
 }
 
-fn same_player(gateway: &Gateway, op: &'static str, want: &str, got: &str) {
+fn same_user(gateway: &Gateway, op: &'static str, want: &str, got: &str) {
     if want != got {
-        gateway.shape_error(op, format!("answered player {got}, want the guest {want}"));
+        gateway.shape_error(op, format!("answered user {got}, want the guest {want}"));
     }
 }
 
 /// The caller's handle, `None` when `me` failed (recorded).
 async fn me(gateway: &Gateway, token: &str) -> Option<String> {
     let (_, body) =
-        gateway.call(ops::ACCOUNTS_ME, &[], Caller::Player(token), None, expect::ACCOUNTS_ME).await.ok()?;
+        gateway.call(ops::ACCOUNTS_ME, &[], Caller::User(token), None, expect::ACCOUNTS_ME).await.ok()?;
     gateway.typed::<MeBody>(ops::ACCOUNTS_ME, body).map(|me| me.handle)
 }
 
@@ -270,7 +270,7 @@ async fn registered(gateway: &Gateway, client: &Client) -> Option<Held> {
         .ok()
         .map(|(_, body)| body);
     let session = created::<SessionBody>(gateway, ops::ACCOUNTS_REGISTER, answered, "login, profile read and deletion of D")?;
-    let mut held = Held { label: "D", player_id: session.player_id, token: session.token };
+    let mut held = Held { label: "D", user_id: session.user_id, token: session.token };
     let login = json!({"email": email, "password": PASSWORD, "clientId": CLIENT_ID});
     let logged_in = gateway
         .call(ops::ACCOUNTS_LOGIN, &[], Caller::Anonymous, Some(&login), expect::ACCOUNTS_LOGIN)
@@ -278,7 +278,7 @@ async fn registered(gateway: &Gateway, client: &Client) -> Option<Held> {
         .ok()
         .and_then(|(_, body)| gateway.typed::<SessionBody>(ops::ACCOUNTS_LOGIN, body));
     if let Some(logged_in) = logged_in {
-        same_player(gateway, ops::ACCOUNTS_LOGIN, &held.player_id, &logged_in.player_id);
+        same_user(gateway, ops::ACCOUNTS_LOGIN, &held.user_id, &logged_in.user_id);
         held.token = logged_in.token;
     }
     me(gateway, &held.token).await;
@@ -287,7 +287,7 @@ async fn registered(gateway: &Gateway, client: &Client) -> Option<Held> {
 
 /// A grant, a character whose starter item is polled for, its delete, and a list without it.
 async fn characters(gateway: &Gateway, client: &Client, a: &Session) {
-    let caller = Caller::Player(&a.token);
+    let caller = Caller::User(&a.token);
     let grant = json!({"item_id": STARTER_GRANT_ITEM, "qty": 1});
     gateway.call(ops::INVENTORY_GRANT, &[], caller, Some(&grant), expect::INVENTORY_GRANT).await;
     let body = json!({"name": format!("Sim {}", client.index), "class": "warrior"});
@@ -319,7 +319,7 @@ async fn characters(gateway: &Gateway, client: &Client, a: &Session) {
 
 /// A put, a read of it, its delete, and a read that must answer 404.
 async fn storage(gateway: &Gateway, a: &Session) {
-    let caller = Caller::Player(&a.token);
+    let caller = Caller::User(&a.token);
     let params = [("collection", SAVE_COLLECTION), ("key", SAVE_KEY)];
     let put = json!({"value": json!({"level": 1}).to_string(), "expected_version": 0, "acl": "private"});
     let stored = gateway.call(ops::STORAGE_PUT, &params, caller, Some(&put), expect::STORAGE_PUT_FRESH).await.ok();
@@ -333,7 +333,7 @@ async fn storage(gateway: &Gateway, a: &Session) {
         .ok()
         .and_then(|(_, body)| gateway.typed::<StoredBody>(ops::STORAGE_GET, body));
     if let Some(read) = read {
-        if read.owner_id != a.player_id || read.key != SAVE_KEY {
+        if read.owner_id != a.user_id || read.key != SAVE_KEY {
             gateway.shape_error(ops::STORAGE_GET, format!("own read answered owner {} key {}", read.owner_id, read.key));
         }
     }
@@ -354,7 +354,7 @@ async fn friends(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c
             let listed = readback::incoming_request(gateway, b, edge).await;
             if or_skip(gateway, listed, "decline skipped: B's pending list does not show the request").is_some() {
                 let id = [("edge_id", edge.as_str())];
-                gateway.call(ops::FRIENDS_DECLINE, &id, Caller::Player(&b.token), None, expect::FRIENDS_DECLINE).await;
+                gateway.call(ops::FRIENDS_DECLINE, &id, Caller::User(&b.token), None, expect::FRIENDS_DECLINE).await;
             }
         }
         None => gateway.skip("pending list and decline skipped: the request to B failed"),
@@ -363,10 +363,10 @@ async fn friends(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c
         Some(edge) => {
             let id = [("edge_id", edge.as_str())];
             let accepted =
-                gateway.call(ops::FRIENDS_ACCEPT, &id, Caller::Player(&c.token), None, expect::FRIENDS_ACCEPT).await.ok();
+                gateway.call(ops::FRIENDS_ACCEPT, &id, Caller::User(&c.token), None, expect::FRIENDS_ACCEPT).await.ok();
             if or_skip(gateway, accepted, "accepted-row read and unfriend skipped: the accept failed").is_some() {
                 inbox_row(gateway, a, KIND_FRIEND_ACCEPTED, client.timeout).await;
-                gateway.call(ops::FRIENDS_REMOVE, &id, Caller::Player(&a.token), None, expect::FRIENDS_REMOVE).await;
+                gateway.call(ops::FRIENDS_REMOVE, &id, Caller::User(&a.token), None, expect::FRIENDS_REMOVE).await;
             }
         }
         None => gateway.skip("accept and unfriend skipped: the request to C failed"),
@@ -380,7 +380,7 @@ async fn friends(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c
         return;
     };
     let id = [("notification_id", row.id.as_str())];
-    let caller = Caller::Player(&b.token);
+    let caller = Caller::User(&b.token);
     gateway.call(ops::NOTIFICATIONS_MARK_READ, &id, caller, None, expect::NOTIFICATIONS_MARK_READ).await;
     gateway.call(ops::NOTIFICATIONS_DELETE, &id, caller, None, expect::NOTIFICATIONS_DELETE).await;
 }
@@ -389,7 +389,7 @@ async fn friends(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c
 async fn request(gateway: &Gateway, from: &Session, to: &Session) -> Option<String> {
     let body = json!({"target_handle": to.handle});
     let (_, body) = gateway
-        .call(ops::FRIENDS_REQUEST, &[], Caller::Player(&from.token), Some(&body), expect::FRIENDS_REQUEST)
+        .call(ops::FRIENDS_REQUEST, &[], Caller::User(&from.token), Some(&body), expect::FRIENDS_REQUEST)
         .await
         .ok()?;
     let friend: FriendBody = gateway.typed(ops::FRIENDS_REQUEST, body)?;
@@ -401,9 +401,9 @@ async fn request(gateway: &Gateway, from: &Session, to: &Session) -> Option<Stri
 }
 
 /// Polls the inbox until a row of `kind` shows (it is fed by events, I7). The scenario's
-/// players are fresh, so any such row is this scenario's.
+/// users are fresh, so any such row is this scenario's.
 async fn inbox_row(gateway: &Gateway, session: &Session, kind: &str, timeout: Duration) -> Option<NotificationRow> {
-    let caller = Caller::Player(&session.token);
+    let caller = Caller::User(&session.token);
     let deadline = Deadline::after(timeout);
     loop {
         let rows = readback::all_pages::<NotificationRow>(
@@ -437,7 +437,7 @@ async fn groups(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c:
         let path = [("group_id", id.as_str())];
         let invite = json!({"target_handle": c.handle});
         let invited = gateway
-            .call(ops::GROUPS_INVITE, &path, Caller::Player(&a.token), Some(&invite), expect::GROUPS_INVITE_FRESH)
+            .call(ops::GROUPS_INVITE, &path, Caller::User(&a.token), Some(&invite), expect::GROUPS_INVITE_FRESH)
             .await
             .ok();
         let mut holders = Vec::new();
@@ -445,7 +445,7 @@ async fn groups(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c:
             Some(_) => {
                 let accept = json!({"decision": "accept"});
                 gateway
-                    .call(ops::GROUPS_RESPOND, &path, Caller::Player(&c.token), Some(&accept), expect::GROUPS_RESPOND_FRESH)
+                    .call(ops::GROUPS_RESPOND, &path, Caller::User(&c.token), Some(&accept), expect::GROUPS_RESPOND_FRESH)
                     .await;
                 // Accepted or still invited, C holds a row that its leave drops.
                 holders.push(c);
@@ -459,9 +459,9 @@ async fn groups(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c:
         let mut holders = Vec::new();
         match join(gateway, &id, b, STATE_REQUESTED).await {
             Some(()) => {
-                let decide = json!({"subject_id": b.player_id, "decision": "accept"});
+                let decide = json!({"subject_id": b.user_id, "decision": "accept"});
                 gateway
-                    .call(ops::GROUPS_DECIDE, &path, Caller::Player(&a.token), Some(&decide), expect::GROUPS_DECIDE_FRESH)
+                    .call(ops::GROUPS_DECIDE, &path, Caller::User(&a.token), Some(&decide), expect::GROUPS_DECIDE_FRESH)
                     .await;
                 holders.push(b);
             }
@@ -474,7 +474,7 @@ async fn groups(gateway: &Gateway, client: &Client, a: &Session, b: &Session, c:
 async fn create_group(gateway: &Gateway, client: &Client, owner: &Session, policy: &str) -> Option<String> {
     let body = json!({"name": client.tag(policy), "join_policy": policy});
     let created = gateway
-        .call(ops::GROUPS_CREATE, &[], Caller::Player(&owner.token), Some(&body), expect::GROUPS_CREATE)
+        .call(ops::GROUPS_CREATE, &[], Caller::User(&owner.token), Some(&body), expect::GROUPS_CREATE)
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<GroupRow>(ops::GROUPS_CREATE, body));
@@ -484,7 +484,7 @@ async fn create_group(gateway: &Gateway, client: &Client, owner: &Session, polic
 /// `member` joins; `Some` when it now holds a row, which must be in `state`.
 async fn join(gateway: &Gateway, group_id: &str, member: &Session, state: &str) -> Option<()> {
     let (_, body) = gateway
-        .call(ops::GROUPS_JOIN, &[("group_id", group_id)], Caller::Player(&member.token), None, expect::GROUPS_JOIN_FRESH)
+        .call(ops::GROUPS_JOIN, &[("group_id", group_id)], Caller::User(&member.token), None, expect::GROUPS_JOIN_FRESH)
         .await
         .ok()?;
     if let Some(joined) = gateway.typed::<JoinBody>(ops::GROUPS_JOIN, body) {
@@ -502,19 +502,19 @@ async fn leave_all(gateway: &Gateway, group_id: &str, owner: &Session, holders: 
     let mut all_left = true;
     for holder in holders {
         let left =
-            gateway.call(ops::GROUPS_LEAVE, &path, Caller::Player(&holder.token), None, expect::GROUPS_LEAVE).await.ok();
+            gateway.call(ops::GROUPS_LEAVE, &path, Caller::User(&holder.token), None, expect::GROUPS_LEAVE).await.ok();
         all_left &= left.is_some();
     }
     if !all_left {
         gateway.skip("owner leave skipped: a member's leave failed");
         return;
     }
-    gateway.call(ops::GROUPS_LEAVE, &path, Caller::Player(&owner.token), None, expect::GROUPS_LEAVE).await;
+    gateway.call(ops::GROUPS_LEAVE, &path, Caller::User(&owner.token), None, expect::GROUPS_LEAVE).await;
 }
 
 /// A match A wins over B, under this scenario's own `ReportId`.
 async fn report_match(gateway: &Gateway, client: &Client, a: &Session, b: &Session) {
-    let body = json!({"ReportId": client.tag("match"), "Winner": a.player_id, "Loser": b.player_id});
+    let body = json!({"ReportId": client.tag("match"), "Winner": a.user_id, "Loser": b.user_id});
     gateway.call(ops::MATCH_REPORT, &[], Caller::Server, Some(&body), expect::MATCH_REPORT_FRESH).await;
 }
 
@@ -522,15 +522,15 @@ async fn report_match(gateway: &Gateway, client: &Client, a: &Session, b: &Sessi
 /// its lease, B readies, A hands B the lead, B kicks A, reads the party and leaves it.
 async fn party(gateway: &Gateway, a: &Session, b: &Session, c: &Session) {
     let created = gateway
-        .call(ops::PARTY_CREATE, &[], Caller::Player(&a.token), None, expect::PARTY_CREATE)
+        .call(ops::PARTY_CREATE, &[], Caller::User(&a.token), None, expect::PARTY_CREATE)
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<PartyBody>(ops::PARTY_CREATE, body));
     let Some(created) = or_skip(gateway, created, "the party flow skipped: the party create failed") else {
         return;
     };
-    if created.leader_id != a.player_id {
-        gateway.shape_error(ops::PARTY_CREATE, format!("new party led by {}, want the creator {}", created.leader_id, a.player_id));
+    if created.leader_id != a.user_id {
+        gateway.shape_error(ops::PARTY_CREATE, format!("new party led by {}, want the creator {}", created.leader_id, a.user_id));
     }
     let to_b = party_invite(gateway, a, b).await;
     let to_c = party_invite(gateway, a, c).await;
@@ -544,12 +544,12 @@ async fn party(gateway: &Gateway, a: &Session, b: &Session, c: &Session) {
     match to_c {
         Some(invite) => {
             let body = json!({"invite_id": invite});
-            gateway.call(ops::PARTY_DECLINE, &[], Caller::Player(&c.token), Some(&body), expect::PARTY_DECLINE).await;
+            gateway.call(ops::PARTY_DECLINE, &[], Caller::User(&c.token), Some(&body), expect::PARTY_DECLINE).await;
         }
         None => gateway.skip("C's decline skipped: the party invite to C failed"),
     }
     let renewed = gateway
-        .call(ops::PARTY_HEARTBEAT, &[], Caller::Player(&a.token), None, expect::PARTY_HEARTBEAT)
+        .call(ops::PARTY_HEARTBEAT, &[], Caller::User(&a.token), None, expect::PARTY_HEARTBEAT)
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<HeartbeatBody>(ops::PARTY_HEARTBEAT, body));
@@ -562,26 +562,26 @@ async fn party(gateway: &Gateway, a: &Session, b: &Session, c: &Session) {
     }
     let ready = json!({"state": PARTY_READY});
     if let Some(view) = party_call(gateway, ops::PARTY_SET_READY, b, Some(&ready), expect::PARTY_SET_READY).await {
-        if !view.members.iter().any(|m| m.player_id == b.player_id && m.ready == PARTY_READY) {
+        if !view.members.iter().any(|m| m.user_id == b.user_id && m.ready == PARTY_READY) {
             gateway.shape_error(ops::PARTY_SET_READY, format!("{} is not listed ready", b.handle));
         }
     }
-    let to_b = json!({"player_id": b.player_id});
+    let to_b = json!({"user_id": b.user_id});
     let promoted = party_call(gateway, ops::PARTY_PROMOTE, a, Some(&to_b), expect::PARTY_PROMOTE).await;
     let led_by_b = match promoted {
-        Some(view) if view.leader_id == b.player_id => true,
+        Some(view) if view.leader_id == b.user_id => true,
         Some(view) => {
-            gateway.shape_error(ops::PARTY_PROMOTE, format!("party led by {} after promoting {}", view.leader_id, b.player_id));
+            gateway.shape_error(ops::PARTY_PROMOTE, format!("party led by {} after promoting {}", view.leader_id, b.user_id));
             false
         }
         None => false,
     };
     let mut kicked = false;
     if led_by_b {
-        let to_a = json!({"player_id": a.player_id});
+        let to_a = json!({"user_id": a.user_id});
         if let Some(view) = party_call(gateway, ops::PARTY_KICK, b, Some(&to_a), expect::PARTY_KICK).await {
             kicked = true;
-            if view.members.iter().any(|m| m.player_id == a.player_id) {
+            if view.members.iter().any(|m| m.user_id == a.user_id) {
                 gateway.shape_error(ops::PARTY_KICK, format!("{} is still listed after the kick", a.handle));
             }
         }
@@ -589,9 +589,9 @@ async fn party(gateway: &Gateway, a: &Session, b: &Session, c: &Session) {
         gateway.skip("kick skipped: B does not lead the party");
     }
     if let Some(view) = party_call(gateway, ops::PARTY_GET, b, None, expect::PARTY_GET).await {
-        let mut want = if kicked { vec![b.player_id.as_str()] } else { vec![a.player_id.as_str(), b.player_id.as_str()] };
+        let mut want = if kicked { vec![b.user_id.as_str()] } else { vec![a.user_id.as_str(), b.user_id.as_str()] };
         want.sort_unstable();
-        let mut listed: Vec<&str> = view.members.iter().map(|m| m.player_id.as_str()).collect();
+        let mut listed: Vec<&str> = view.members.iter().map(|m| m.user_id.as_str()).collect();
         listed.sort_unstable();
         if view.party_id != created.party_id || listed != want {
             gateway.shape_error(ops::PARTY_GET, format!("B reads party {} with members {listed:?}", view.party_id));
@@ -612,7 +612,7 @@ async fn party_call(
     body: Option<&serde_json::Value>,
     expect: &[u16],
 ) -> Option<PartyBody> {
-    let (_, view) = gateway.call(op, &[], Caller::Player(&caller.token), body, expect).await.ok()?;
+    let (_, view) = gateway.call(op, &[], Caller::User(&caller.token), body, expect).await.ok()?;
     gateway.typed(op, view)
 }
 
@@ -620,7 +620,7 @@ async fn party_call(
 async fn party_invite(gateway: &Gateway, leader: &Session, to: &Session) -> Option<String> {
     let body = json!({"target_handle": to.handle});
     let (_, invite) = gateway
-        .call(ops::PARTY_INVITE, &[], Caller::Player(&leader.token), Some(&body), expect::PARTY_INVITE)
+        .call(ops::PARTY_INVITE, &[], Caller::User(&leader.token), Some(&body), expect::PARTY_INVITE)
         .await
         .ok()?;
     gateway.typed::<InviteBody>(ops::PARTY_INVITE, invite).map(|invite| invite.invite_id)
@@ -629,7 +629,7 @@ async fn party_invite(gateway: &Gateway, leader: &Session, to: &Session) -> Opti
 /// The invitee's invite list must show `invite`; it then accepts it. True once it is in
 /// `party_id`.
 async fn party_accept(gateway: &Gateway, invitee: &Session, invite: &str, party_id: &str) -> bool {
-    let caller = Caller::Player(&invitee.token);
+    let caller = Caller::User(&invitee.token);
     let listed = gateway
         .call(ops::PARTY_INVITES, &[], caller, None, expect::PARTY_INVITES)
         .await
@@ -651,7 +651,7 @@ async fn party_accept(gateway: &Gateway, invitee: &Session, invite: &str, party_
 /// `beginDelete`, `deleteAccount` with its ticket, then `me` on the dead bearer, which must
 /// answer 401.
 pub(crate) async fn delete_account(gateway: &Gateway, account: &Held) {
-    let caller = Caller::Player(&account.token);
+    let caller = Caller::User(&account.token);
     let label = account.label;
     let ticket = gateway
         .call(ops::ACCOUNTS_BEGIN_DELETE, &[], caller, None, expect::ACCOUNTS_BEGIN_DELETE)
@@ -671,10 +671,10 @@ pub(crate) async fn delete_account(gateway: &Gateway, account: &Held) {
     else {
         return;
     };
-    if receipt.player_id != account.player_id {
+    if receipt.user_id != account.user_id {
         gateway.shape_error(
             ops::ACCOUNTS_DELETE_ACCOUNT,
-            format!("deleting {label} answered player {}, want {}", receipt.player_id, account.player_id),
+            format!("deleting {label} answered user {}, want {}", receipt.user_id, account.user_id),
         );
     }
     gateway.call(ops::ACCOUNTS_ME, &[], caller, None, expect::ACCOUNTS_ME_DELETED).await;

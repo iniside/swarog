@@ -51,7 +51,7 @@ impl Tally {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
-    pub players: Tally,
+    pub users: Tally,
     pub characters: Tally,
     pub grants: Tally,
     pub saves: Tally,
@@ -67,7 +67,7 @@ impl Summary {
             format!("  {kind:<12} {:>4} {created:<10} {:>4} {existing}\n", tally.created, tally.existing)
         };
         let mut out = String::from("demoseed summary\n");
-        out += &row("players", &self.players, "created", "already registered");
+        out += &row("users", &self.users, "created", "already registered");
         out += &row("characters", &self.characters, "created", "already present");
         out += &row("inventory", &self.grants, "granted", "already at target");
         out += &row("saves", &self.saves, "created", "already saved");

@@ -22,7 +22,7 @@
 //!   7. **svc constructs its module** — beyond the Cargo dep, a `cmd/<name>-svc`'s
 //!      `src/lib.rs` must reference the `<module>::` token (heuristic source tripwire),
 //!      proving `modules()` actually constructs the fortress it boots.
-//!   8. **gateway stub coverage** — every domain exposing player-facing HTTP ops (a
+//!   8. **gateway stub coverage** — every domain exposing user-facing HTTP ops (a
 //!      `#[http(` attribute in `api/<name>/api/src/lib.rs`) must have a
 //!      `remote::Stub::new("<name>", …)` in `cmd/gateway-svc/src/lib.rs`, so the gateway
 //!      can dispatch those ops Remote in the split. Extra stubs are fine; a missing one
@@ -260,7 +260,7 @@ const RAW_DDL_SCOPE: [&str; 3] = ["modules/", "core/admin/", "tools/adminctl/"];
 /// cannot outlive the file it excuses.
 const LOCKING_DDL_EXCLUDE: [&str; 1] = [BAN_SELF_EXCLUDE];
 
-/// The textual marker that means "this domain exposes player-facing HTTP ops" — owned by
+/// The textual marker that means "this domain exposes user-facing HTTP ops" — owned by
 /// [`rpc_contract_model::HTTP_OP_MARKER`] so rules 17 and 21 and every other served-surface
 /// gate read one definition. Re-bound here only to keep the rule messages short.
 const HTTP_OP_MARKER: &str = rpc_contract_model::HTTP_OP_MARKER;
@@ -847,7 +847,7 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value]) -> Report {
     }
 
     // --- 17: gateway describe-fetch coverage — every #[http( domain is stubbed in gateway-svc ---
-    // A domain that exposes player-facing HTTP ops must be reachable from the front door.
+    // A domain that exposes user-facing HTTP ops must be reachable from the front door.
     // Since D2 (routing-as-data) the gateway builds its op route table NOT from a
     // compile-time `<name>rpc` route import but from each peer's runtime `__describe`
     // manifest. The `remote::Stub::new("<name>", …)` in cmd/gateway-svc no longer
@@ -1038,7 +1038,7 @@ fn svc_lib_references_module(lib_path: &Path, module: &str) -> bool {
 
 /// Every SERVED domain whose contracts declare at least one
 /// [`rpc_contract_model::HTTP_OP_MARKER`] (`#[http(`) — i.e. the domain exposes
-/// player-facing HTTP ops AND something can answer the call. The domain name is the
+/// user-facing HTTP ops AND something can answer the call. The domain name is the
 /// `api/<name>` DIR name, which IS the provider/stub name (see [`HTTP_OP_MARKER`]).
 ///
 /// The `#[http(` scan itself is [`rpc_contract_model::http_op_domains`] — the same
@@ -1104,7 +1104,7 @@ fn gateway_stub_coverage_violations(http_domains: &[String], gateway_lib: &str) 
                  (the D2 peer-only stub — routes come from `__describe`) or \
                  `remote::Stub::new(\"{d}\", ...)` (if it also provides a sync capability) to \
                  cmd/gateway-svc/src/lib.rs so its PEER_SLOT entry is present and the gateway's \
-                 `__describe` fetch reaches it, lighting up its player-facing routes Remote in \
+                 `__describe` fetch reaches it, lighting up its user-facing routes Remote in \
                  the split"
             )
         })

@@ -5,25 +5,25 @@ fn args(text: &str) -> Vec<String> {
 }
 
 #[test]
-fn parse_sizes_generators_by_players_and_quic_share() {
+fn parse_sizes_generators_by_users_and_quic_share() {
     let run = parse(&args("--users 100000 --duration-secs 600")).unwrap();
     assert_eq!(run.generators, 4);
-    assert_eq!(run.players_per_generator, 25_000);
-    assert_eq!(run.quic_players_per_generator, 7_500);
+    assert_eq!(run.users_per_generator, 25_000);
+    assert_eq!(run.quic_users_per_generator, 7_500);
     assert_eq!(run.ramp_per_sec, 334);
     assert_eq!(run.ramp_per_generator, 84);
     assert_eq!(run.fronts, "40,30,30");
     let quic_heavy = parse(&args("--users 100000 --duration-secs 600 --fronts 0,1,0")).unwrap();
     assert_eq!(quic_heavy.generators, 10);
-    assert_eq!(quic_heavy.quic_players_per_generator, 10_000);
+    assert_eq!(quic_heavy.quic_users_per_generator, 10_000);
     let small = parse(&args("--users 10000 --duration-secs 300 --ramp-per-sec 100")).unwrap();
-    assert_eq!((small.generators, small.players_per_generator, small.ramp_per_generator), (1, 10_000, 100));
+    assert_eq!((small.generators, small.users_per_generator, small.ramp_per_generator), (1, 10_000, 100));
 }
 
 #[test]
 fn parse_refuses_what_a_generator_cannot_run() {
     let err = parse(&args("--users 100000 --generators 2 --duration-secs 600 --fronts 0,1,0")).unwrap_err();
-    assert!(err.contains("QUIC players per generator"), "{err}");
+    assert!(err.contains("QUIC users per generator"), "{err}");
     let err = parse(&args("--users 10000 --duration-secs 10 --ramp-per-sec 10")).unwrap_err();
     assert!(err.contains("do not all start"), "{err}");
     assert!(parse(&args("--duration-secs 10")).unwrap_err().contains("--users is required"));
@@ -69,7 +69,7 @@ fn removed_docker_and_remote_flags_are_unknown() {
 fn smoke_only_needs_no_load_size() {
     let run = parse(&args("--smoke-only --fronts 1,0,1")).unwrap();
     assert!(run.smoke_only);
-    assert_eq!((run.generators, run.players_per_generator), (0, 0));
+    assert_eq!((run.generators, run.users_per_generator), (0, 0));
 }
 
 #[test]

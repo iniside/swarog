@@ -18,11 +18,11 @@ use tokio::sync::Semaphore;
 use crate::report::{excerpt, Answer, CallError, Got, Report, Summary};
 use crate::{CLIENT_KEY, MAX_ATTEMPTS, REQUEST_TIMEOUT, SERVER_KEY};
 
-/// The identity a call presents: every call sends an API key, a player call adds its bearer.
+/// The identity a call presents: every call sends an API key, a user call adds its bearer.
 #[derive(Clone, Copy, Debug)]
 pub enum Caller<'a> {
     Anonymous,
-    Player(&'a str),
+    User(&'a str),
     /// The full dev-server key, the only one whose policy allows `match.report`.
     Server,
 }
@@ -215,10 +215,10 @@ impl Gateway {
     async fn send(&self, method: Method, url: &str, caller: Caller<'_>, body: Option<&Value>) -> Result<(u16, String), String> {
         let key = match caller {
             Caller::Server => SERVER_KEY,
-            Caller::Anonymous | Caller::Player(_) => CLIENT_KEY,
+            Caller::Anonymous | Caller::User(_) => CLIENT_KEY,
         };
         let mut request = self.shared.http.request(method, url).header("X-Api-Key", key);
-        if let Caller::Player(token) = caller {
+        if let Caller::User(token) = caller {
             request = request.header("Authorization", format!("Bearer {token}"));
         }
         if let Some(body) = body {

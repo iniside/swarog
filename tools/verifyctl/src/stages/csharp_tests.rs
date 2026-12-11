@@ -138,7 +138,7 @@ fn tls_case_markers_match_only_their_own_cause() {
 async fn minted_chain_reaches_the_root_only_through_the_intermediate() {
     let dir = std::env::temp_dir().join(format!("verifyctl-csharp-chain-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let chain = mint_player_chain(&dir).unwrap();
+    let chain = mint_client_chain(&dir).unwrap();
     let chain_pem = std::fs::read_to_string(&chain.chain).unwrap();
     let blocks: Vec<&str> = chain_pem.split_inclusive("-----END CERTIFICATE-----").filter(|b| b.contains("BEGIN")).collect();
     assert_eq!(blocks.len(), 2, "the chain file is the leaf then the intermediate");

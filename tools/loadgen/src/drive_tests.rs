@@ -22,11 +22,11 @@ fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
 fn flags_parse_and_win_over_env() {
     let parsed = parse(
         &args("--http-base http://server:8080 --users 7 --think-ms 10 --fronts 100,0,0 --out-dir /out --api-key k1 --smoke"),
-        &env(&[("LOADGEN_PLAYERS", "99"), ("LOADGEN_DURATION_SECS", "30"), ("HOSTNAME", "abc123")]),
+        &env(&[("LOADGEN_USERS", "99"), ("LOADGEN_DURATION_SECS", "30"), ("HOSTNAME", "abc123")]),
     )
     .expect("parse");
     assert_eq!(parsed.http_base, "http://server:8080");
-    assert_eq!(parsed.players, 7);
+    assert_eq!(parsed.users, 7);
     assert_eq!(parsed.duration_secs, 30);
     assert_eq!(parsed.ramp_per_sec, 50);
     assert_eq!(parsed.think_ms, 10);
@@ -78,7 +78,7 @@ fn assignment_keeps_the_ratio_on_every_prefix() {
 }
 
 #[test]
-fn players_pair_up_two_by_two() {
+fn users_pair_up_two_by_two() {
     let partners = partners(5);
     assert!(matches!(partners[0], Partner::Requester { .. }));
     assert!(matches!(partners[1], Partner::Accepter { .. }));
@@ -95,10 +95,10 @@ fn think_time_is_jittered_around_its_mean() {
 }
 
 #[test]
-fn a_ramp_that_cannot_start_every_player_in_the_duration_is_refused() {
+fn a_ramp_that_cannot_start_every_user_in_the_duration_is_refused() {
     let err = parse(&args("--users 101 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).expect_err("refused");
     assert!(err.contains("--duration-secs 10"), "{err}");
-    assert!(parse(&args("--users 100 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).is_ok(), "the last player starts at 9.9 s");
+    assert!(parse(&args("--users 100 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).is_ok(), "the last user starts at 9.9 s");
     assert!(parse(&args("--users 101 --ramp-per-sec 10 --duration-secs 10 --smoke"), &env(&[])).is_ok());
 }
 
@@ -128,7 +128,7 @@ fn smoke_fails_on_an_op_that_never_ran() {
 }
 
 #[tokio::test]
-async fn the_report_counts_planned_started_and_set_up_players() {
+async fn the_report_counts_planned_started_and_set_up_users() {
     let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", closed.local_addr().expect("addr"));
     drop(closed);
@@ -143,7 +143,7 @@ async fn the_report_counts_planned_started_and_set_up_players() {
     let path = out_dir.join(format!("gen-{}.json", parsed_host));
     let report: GenReport = serde_json::from_slice(&std::fs::read(&path).expect("read report")).expect("decode report");
     let _ = std::fs::remove_dir_all(&out_dir);
-    assert_eq!((report.players_planned, report.players_started, report.players_setup), (3, 3, 0));
+    assert_eq!((report.users_planned, report.users_started, report.users_setup), (3, 3, 0));
 }
 
 /// Answers one HTTP request per response, in order, each on its own connection, and hands back
@@ -195,8 +195,8 @@ fn fronts_for(base: &str, front: Front) -> Fronts {
     Fronts::new(&config, &[front], Arc::new(Stats::with_cells(mix::cells(&[front])))).expect("fronts")
 }
 
-async fn player(fronts: &Fronts, front: Front, smoke: bool) -> Player {
-    Player {
+async fn user(fronts: &Fronts, front: Front, smoke: bool) -> User {
+    User {
         conn: fronts.open(front).await.expect("open"),
         session: None,
         stats: Arc::clone(fronts.stats()),
@@ -221,24 +221,24 @@ fn op_count(report: &GenReport, op: &str) -> u64 {
 async fn a_storage_read_in_the_loop_resyncs_the_version_the_next_write_expects() {
     let (base, requests) = serve(vec![success("storage.get", r#"{"version":7}"#), success("storage.put", r#"{"version":8}"#)]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, false).await;
-    player.storage_version = 3;
+    let mut user = user(&fronts, Front::Http, false).await;
+    user.storage_version = 3;
     let read = mix::MIX
         .iter()
         .map(|entry| &entry.action)
         .find(|action| matches!(action, Action::Read { op: "storage.get", .. }))
         .expect("the mix reads storage.get");
-    player.act(read).await;
-    player.act(&Action::StoragePut).await;
+    user.act(read).await;
+    user.act(&Action::StoragePut).await;
     requests.recv().expect("get");
     let put = requests.recv().expect("put");
     let body: Value = serde_json::from_str(put.split("\r\n\r\n").nth(1).expect("body")).expect("json body");
     assert_eq!(body["expected_version"], 7);
-    assert_eq!(player.storage_version, 8);
+    assert_eq!(user.storage_version, 8);
 }
 
 #[tokio::test]
-async fn a_completed_setup_counts_a_set_up_player() {
+async fn a_completed_setup_counts_a_set_up_user() {
     let guest = r#"{"token":"t","refresh_token":"r","access_expires_in_secs":900}"#;
     let (base, _requests) = serve(vec![
         success("accounts.createGuest", guest),
@@ -246,11 +246,11 @@ async fn a_completed_setup_counts_a_set_up_player() {
         success("storage.put", r#"{"version":1}"#),
     ]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, false).await;
-    let deadline = player.deadline;
-    assert!(player.setup(&fronts, Partner::Alone, deadline).await);
-    assert_eq!(fronts.stats().players_setup.load(Ordering::Relaxed), 1);
-    assert_eq!(player.storage_version, 1);
+    let mut user = user(&fronts, Front::Http, false).await;
+    let deadline = user.deadline;
+    assert!(user.setup(&fronts, Partner::Alone, deadline).await);
+    assert_eq!(fronts.stats().users_setup.load(Ordering::Relaxed), 1);
+    assert_eq!(user.storage_version, 1);
 }
 
 #[tokio::test]
@@ -265,14 +265,14 @@ async fn only_loop_calls_count_in_the_throughput_windows() {
         success("storage.put", r#"{"version":2}"#),
     ]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, false).await;
-    let deadline = player.deadline;
-    assert!(player.setup(&fronts, Partner::Alone, deadline).await);
+    let mut user = user(&fronts, Front::Http, false).await;
+    let deadline = user.deadline;
+    assert!(user.setup(&fronts, Partner::Alone, deadline).await);
     assert!(fronts.stats().report("gen", 1).windows.is_empty(), "setup calls are not loop calls");
-    player.looping = true;
-    player.keep_session(true).await;
+    user.looping = true;
+    user.keep_session(true).await;
     assert!(fronts.stats().report("gen", 1).windows.is_empty(), "a refresh is not a loop call");
-    player.act(&Action::StoragePut).await;
+    user.act(&Action::StoragePut).await;
     let report = fronts.stats().report("gen", 1);
     let calls: Vec<(Front, u64, u64)> = report.windows.iter().map(|window| (window.front, window.calls, window.failures)).collect();
     assert_eq!(calls, [(Front::Http, 1, 0)]);
@@ -280,15 +280,15 @@ async fn only_loop_calls_count_in_the_throughput_windows() {
 }
 
 #[tokio::test]
-async fn a_smoke_player_polls_an_empty_inbox_until_a_row_arrives_then_marks_it_read() {
+async fn a_smoke_user_polls_an_empty_inbox_until_a_row_arrives_then_marks_it_read() {
     let (base, requests) = serve(vec![
         success("notifications.list", r#"{"items":[]}"#),
         success("notifications.list", r#"{"items":[{"id":"n1"}]}"#),
         success("notifications.markRead", ""),
     ]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, true).await;
-    player.act(&Action::MarkNewestRead).await;
+    let mut user = user(&fronts, Front::Http, true).await;
+    user.act(&Action::MarkNewestRead).await;
     let lines: Vec<String> = (0..3)
         .map(|_| requests.recv_timeout(Duration::from_secs(5)).expect("request").lines().next().unwrap_or("").to_string())
         .collect();
@@ -299,7 +299,7 @@ async fn a_smoke_player_polls_an_empty_inbox_until_a_row_arrives_then_marks_it_r
 }
 
 #[tokio::test]
-async fn a_final_ws_close_stops_the_player_and_is_recorded_once() {
+async fn a_final_ws_close_stops_the_user_and_is_recorded_once() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     let server = tokio::spawn(async move {
@@ -316,20 +316,20 @@ async fn a_final_ws_close_stops_the_player_and_is_recorded_once() {
         let _ = socket.close(None).await;
     });
     let fronts = fronts_for(&base, Front::Ws);
-    let mut player = player(&fronts, Front::Ws, false).await;
+    let mut user = user(&fronts, Front::Ws, false).await;
     let session = Session { token: "a".to_string(), refresh_token: "r".to_string(), access_expires_in_secs: 900 };
-    player.conn.authenticate(&session).await.expect("bind");
+    user.conn.authenticate(&session).await.expect("bind");
     let refused = Outcome::Failed(Failure::WsClosed("unauthorized".to_string()));
-    assert_eq!(player.call("party.get", Value::Null).await, refused);
-    assert!(player.ended().is_some());
-    assert_eq!(player.call("party.get", Value::Null).await, refused);
+    assert_eq!(user.call("party.get", Value::Null).await, refused);
+    assert!(user.ended().is_some());
+    assert_eq!(user.call("party.get", Value::Null).await, refused);
     server.await.expect("server");
     let stats = fronts.stats();
     let report = stats.report("gen", 1);
     assert_eq!(op_count(&report, "party.get"), 1, "the call that saw the close records it, and no later call is timed");
     let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
-    assert_eq!(ws.players_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 1)]));
-    assert_eq!(stats.players_stopped(), 1);
+    assert_eq!(ws.users_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 1)]));
+    assert_eq!(stats.users_stopped(), 1);
     assert!(!smoke_passed(stats));
 }
 
@@ -360,12 +360,12 @@ async fn answer_http(listener: &tokio::net::TcpListener, status: u16, body: &str
 
 const GUEST: &str = r#"{"token":"t","refresh_token":"r","access_expires_in_secs":900}"#;
 
-fn ws_player_run(deadline: Instant) -> PlayerRun {
-    PlayerRun { index: 0, front: Front::Ws, partner: Partner::Alone, deadline, smoke: false, think: Duration::ZERO, party_hold: Duration::ZERO }
+fn ws_user_run(deadline: Instant) -> UserRun {
+    UserRun { index: 0, front: Front::Ws, partner: Partner::Alone, deadline, smoke: false, think: Duration::ZERO, party_hold: Duration::ZERO }
 }
 
 #[tokio::test]
-async fn a_player_whose_socket_closes_for_good_leaves_its_loop_before_the_deadline() {
+async fn a_user_whose_socket_closes_for_good_leaves_its_loop_before_the_deadline() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     let server = tokio::spawn(async move {
@@ -391,19 +391,19 @@ async fn a_player_whose_socket_closes_for_good_leaves_its_loop_before_the_deadli
     });
     let fronts = Arc::new(fronts_for(&base, Front::Ws));
     let started = Instant::now();
-    ws_player_run(started + Duration::from_secs(10)).run(Arc::clone(&fronts)).await;
+    ws_user_run(started + Duration::from_secs(10)).run(Arc::clone(&fronts)).await;
     assert!(started.elapsed() < Duration::from_secs(5), "the loop ended at the final close, not at the deadline");
     server.await.expect("server");
     let stats = fronts.stats();
-    assert_eq!(stats.players_setup.load(Ordering::Relaxed), 1, "the setup ran over the socket before the close");
-    assert_eq!(stats.players_stopped(), 1);
+    assert_eq!(stats.users_setup.load(Ordering::Relaxed), 1, "the setup ran over the socket before the close");
+    assert_eq!(stats.users_stopped(), 1);
     let report = stats.report("gen", 1);
-    assert_eq!(op_count(&report, mix::WS_SETUP_GUEST), 1, "the WS player's guest is a setup cell, not an HTTP op");
+    assert_eq!(op_count(&report, mix::WS_SETUP_GUEST), 1, "the WS user's guest is a setup cell, not an HTTP op");
     assert!(report.ops.iter().all(|op| op.front == Front::Ws));
 }
 
 #[tokio::test]
-async fn a_final_close_at_the_handshake_counts_a_stopped_player() {
+async fn a_final_close_at_the_handshake_counts_a_stopped_user() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
     let server = tokio::spawn(async move {
@@ -415,11 +415,11 @@ async fn a_final_close_at_the_handshake_counts_a_stopped_player() {
         let _ = socket.close(None).await;
     });
     let fronts = Arc::new(fronts_for(&base, Front::Ws));
-    ws_player_run(Instant::now() + Duration::from_secs(10)).run(Arc::clone(&fronts)).await;
+    ws_user_run(Instant::now() + Duration::from_secs(10)).run(Arc::clone(&fronts)).await;
     server.await.expect("server");
     let report = fronts.stats().report("gen", 1);
     let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
-    assert_eq!(ws.players_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 1)]));
+    assert_eq!(ws.users_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 1)]));
     assert_eq!(ws.connect_failures_outside_calls, 1);
 }
 
@@ -450,15 +450,15 @@ async fn a_rate_limited_refresh_is_retried_once_with_the_same_token() {
     let next = r#"{"token":"t2","refresh_token":"r2","access_expires_in_secs":900}"#;
     let (base, requests) = serve(vec![(429, String::new()), success(mix::REFRESH_OP, next)]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, false).await;
+    let mut user = user(&fronts, Front::Http, false).await;
     let first = Session { token: "t1".to_string(), refresh_token: "r1".to_string(), access_expires_in_secs: 900 };
-    player.session = Some(SessionKeeper::new(first, Instant::now()));
-    player.keep_session(true).await;
+    user.session = Some(SessionKeeper::new(first, Instant::now()));
+    user.keep_session(true).await;
     for _ in 0..2 {
         let request = requests.recv_timeout(Duration::from_secs(5)).expect("request");
         assert!(request.contains(r#""refresh_token":"r1""#), "{request}");
     }
-    assert_eq!(player.session.as_ref().expect("session").session().token, "t2");
+    assert_eq!(user.session.as_ref().expect("session").session().token, "t2");
     let report = fronts.stats().report("gen", 1);
     assert_eq!(refresh_of(&report), (2, 1));
     assert_eq!(op_count(&report, mix::REFRESH_OP), 0, "a refresh is not an op cell");
@@ -468,11 +468,11 @@ async fn a_rate_limited_refresh_is_retried_once_with_the_same_token() {
 async fn a_refused_refresh_is_not_retried() {
     let (base, _requests) = serve(vec![(401, String::new())]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, false).await;
+    let mut user = user(&fronts, Front::Http, false).await;
     let first = Session { token: "t1".to_string(), refresh_token: "r1".to_string(), access_expires_in_secs: 900 };
-    player.session = Some(SessionKeeper::new(first, Instant::now()));
-    player.keep_session(true).await;
-    let keeper = player.session.as_ref().expect("session");
+    user.session = Some(SessionKeeper::new(first, Instant::now()));
+    user.keep_session(true).await;
+    let keeper = user.session.as_ref().expect("session");
     assert_eq!((keeper.session().token.as_str(), keeper.session().refresh_token.as_str()), ("t1", ""));
     assert_eq!(refresh_of(&fronts.stats().report("gen", 1)), (1, 0));
 }
@@ -497,7 +497,7 @@ fn party_hold_refuses_the_smoke_and_a_think_time_that_outlives_the_lease() {
 const HOLD: Duration = Duration::from_secs(60);
 
 fn party_ok(members: usize) -> Outcome {
-    let members: Vec<Value> = (0..members).map(|index| json!({"player_id": format!("p{index}")})).collect();
+    let members: Vec<Value> = (0..members).map(|index| json!({"user_id": format!("p{index}")})).collect();
     Outcome::Ok(json!({"party_id": "party-1", "revision": 1, "leader_id": "p0", "members": members}))
 }
 
@@ -680,15 +680,15 @@ fn a_pairing_without_a_handle_runs_alone() {
 async fn a_requester_whose_partner_sent_no_handle_keeps_none() {
     let (base, _requests) = serve(vec![success("accounts.me", r#"{"handle":"Load#0"}"#)]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, false).await;
+    let mut user = user(&fronts, Front::Http, false).await;
     let mut partners = partners(2);
     let Partner::Accepter { handle, .. } = partners.pop().expect("accepter") else {
         panic!("the second partner accepts");
     };
     drop(handle);
     let requester = partners.pop().expect("requester");
-    let deadline = player.deadline;
-    assert_eq!(player.befriend(requester, deadline).await, None);
+    let deadline = user.deadline;
+    assert_eq!(user.befriend(requester, deadline).await, None);
 }
 
 #[tokio::test]
@@ -702,29 +702,29 @@ async fn an_accepter_whose_requester_fails_setup_after_the_handle_exchange_creat
     let requester_fronts = Arc::new(fronts_for(&requester_base, Front::Http));
     let deadline = Instant::now() + Duration::from_secs(20);
     let partner = partners.pop().expect("requester");
-    PlayerRun { index: 0, front: Front::Http, partner, deadline, smoke: false, think: Duration::ZERO, party_hold: HOLD }.run(requester_fronts).await;
+    UserRun { index: 0, front: Front::Http, partner, deadline, smoke: false, think: Duration::ZERO, party_hold: HOLD }.run(requester_fronts).await;
     assert_eq!(pair.lock().unwrap().link, PairLink::Failed);
-    let view = r#"{"party_id":"party-1","revision":1,"leader_id":"p1","members":[{"player_id":"p1"}]}"#;
+    let view = r#"{"party_id":"party-1","revision":1,"leader_id":"p1","members":[{"user_id":"p1"}]}"#;
     let (base, requests) = serve(vec![success("party.create", view)]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, false).await;
-    player.party = Some(PartyHold::new(hold_role(Some("Load#1".to_string()), true), pair, HOLD));
-    assert_eq!(player.party.as_ref().and_then(|party| party.next(Instant::now())), Some(PartyOp::Create));
-    player.party_tick().await;
+    let mut user = user(&fronts, Front::Http, false).await;
+    user.party = Some(PartyHold::new(hold_role(Some("Load#1".to_string()), true), pair, HOLD));
+    assert_eq!(user.party.as_ref().and_then(|party| party.next(Instant::now())), Some(PartyOp::Create));
+    user.party_tick().await;
     assert!(requests.recv().expect("create").starts_with("POST /party/create "));
 }
 
 #[tokio::test]
 async fn a_held_party_tick_and_the_mix_party_slot_go_out_and_are_recorded() {
-    let view = r#"{"party_id":"party-1","revision":1,"leader_id":"p0","members":[{"player_id":"p0"}]}"#;
+    let view = r#"{"party_id":"party-1","revision":1,"leader_id":"p0","members":[{"user_id":"p0"}]}"#;
     let (base, requests) = serve(vec![success("party.create", view), success("party.get", view)]);
     let fronts = fronts_for(&base, Front::Http);
-    let mut player = player(&fronts, Front::Http, false).await;
-    player.party = Some(PartyHold::new(HoldRole::Alone, Arc::default(), HOLD));
-    player.party_tick().await;
+    let mut user = user(&fronts, Front::Http, false).await;
+    user.party = Some(PartyHold::new(HoldRole::Alone, Arc::default(), HOLD));
+    user.party_tick().await;
     assert!(requests.recv().expect("create").starts_with("POST /party/create "));
-    player.party_tick().await;
-    player.act(&Action::PartyCycle).await;
+    user.party_tick().await;
+    user.act(&Action::PartyCycle).await;
     assert!(requests.recv().expect("get").starts_with("POST /party/get "), "the mix's party slot is a plain party.get");
     let report = fronts.stats().report("gen", 1);
     assert_eq!((op_count(&report, "party.create"), op_count(&report, "party.get"), op_count(&report, "party.leave")), (1, 1, 0));

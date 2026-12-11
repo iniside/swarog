@@ -403,7 +403,7 @@ fn credential_cap_findings_missing_accounts_entry_falls_back_to_empty_probed() {
 
     let na_entry = Entry {
         module: "accounts",
-        stances: vec![(Convention::InputByteCaps, na("no player input"))],
+        stances: vec![(Convention::InputByteCaps, na("no user input"))],
     };
     let findings_na = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[na_entry]);
     assert_eq!(findings, findings_na, "NotApplicable must behave the same as no entry");
@@ -488,7 +488,7 @@ fn full_entry(module: &'static str) -> Entry {
                     expect: "X",
                 }])),
             ),
-            (Convention::InputByteCaps, na("no player input")),
+            (Convention::InputByteCaps, na("no user input")),
             (Convention::InfraOutage503, na("no verifier")),
             (Convention::ArgonParity, na("no password hashing")),
         ],

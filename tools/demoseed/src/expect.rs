@@ -6,7 +6,7 @@
 
 use crate::ops;
 
-// The throwaway client scenarios (`scenarios.rs`) act only on players and rows they create in
+// The throwaway client scenarios (`scenarios.rs`) act only on users and rows they create in
 // the same scenario, so their lists hold the declared success alone: a `*_FRESH` list is the
 // strict twin of a seed list that accepts a convergent 409, and a 409 there is an error.
 pub const ACCOUNTS_BEGIN_DELETE: &[u16] = &[200];
@@ -17,7 +17,7 @@ pub const ACCOUNTS_LINK: &[u16] = &[200];
 pub const ACCOUNTS_LOGIN: &[u16] = &[200];
 pub const ACCOUNTS_LOGIN_FEDERATED: &[u16] = &[200];
 pub const ACCOUNTS_ME: &[u16] = &[200];
-// A deleted player's bearer: the session died with the player, so the gateway answers 401.
+// A deleted user's bearer: the session died with the user, so the gateway answers 401.
 pub const ACCOUNTS_ME_DELETED: &[u16] = &[401];
 // Used once per login, never replayed: a replay outside the grace window revokes the family.
 pub const ACCOUNTS_REFRESH: &[u16] = &[200];

@@ -329,7 +329,7 @@ fn expand(
             /// mapping — the same source `operations()`/`route_bindings()` are emitted
             /// from, so a describe manifest and a route binding for the same op are
             /// verb/path/auth/success-identical by construction. WIRE-ONLY methods (no
-            /// `#[http]`) are DELIBERATELY excluded — only player-facing HTTP ops are
+            /// `#[http]`) are DELIBERATELY excluded — only user-facing HTTP ops are
             /// gateway-routed. Deterministic order (methods sorted by name).
             pub fn describe() -> ::opsapi::DescribeManifest {
                 ::opsapi::DescribeManifest {

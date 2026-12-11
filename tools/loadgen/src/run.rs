@@ -24,7 +24,7 @@ pub const USAGE: &str = "loadgen run --users <n> --duration-secs <d> [--generato
 [--fronts <http,quic,ws>] [--api-key <key>] [--party-hold-secs <h>] [--smoke-only] [--server-cpu <n>] \
 [--generator-cpus <cpu-list>] [--server-bin <path>] [--psql <path>]";
 
-pub const PLAYERS_PER_GENERATOR: u64 = 25_000;
+pub const USERS_PER_GENERATOR: u64 = 25_000;
 pub const QUIC_PER_GENERATOR: u64 = 10_000;
 pub const MAX_QUIC_PER_GENERATOR: u64 = 20_000;
 
@@ -59,7 +59,7 @@ count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND pid <
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RunArgs {
-    pub players: u64,
+    pub users: u64,
     pub generators: u64,
     pub duration_secs: u64,
     pub ramp_per_sec: u64,
@@ -67,11 +67,11 @@ pub struct RunArgs {
     /// The client API key every generator presents.
     pub api_key: String,
     pub smoke_only: bool,
-    /// `--party-hold-secs`: how long each generator player holds a party; 0 keeps the mix's cycle.
+    /// `--party-hold-secs`: how long each generator user holds a party; 0 keeps the mix's cycle.
     pub party_hold_secs: u64,
-    pub players_per_generator: u64,
+    pub users_per_generator: u64,
     pub ramp_per_generator: u64,
-    pub quic_players_per_generator: u64,
+    pub quic_users_per_generator: u64,
     /// `--server-cpu`: the one CPU the server is pinned to; unset, the highest logical CPU.
     pub server_cpu: Option<usize>,
     /// `--generator-cpus` as a canonical CPU list: the CPUs every generator and the smoke run are pinned to; unset,
@@ -84,7 +84,7 @@ pub struct RunArgs {
 }
 
 pub fn parse(args: &[String]) -> Result<RunArgs, String> {
-    let (mut players, mut generators, mut duration, mut ramp) = (None, None, None, None);
+    let (mut users, mut generators, mut duration, mut ramp) = (None, None, None, None);
     let mut party_hold_secs = 0;
     let mut fronts = "40,30,30".to_string();
     let mut api_key = DEFAULT_API_KEY.to_string();
@@ -98,7 +98,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
             | "--server-cpu" | "--generator-cpus" | "--server-bin" | "--psql" => {
                 let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
                 match flag.as_str() {
-                    "--users" => players = Some(number(flag, value)?),
+                    "--users" => users = Some(number(flag, value)?),
                     "--generators" => generators = Some(number(flag, value)?),
                     "--duration-secs" => duration = Some(number(flag, value)?),
                     "--ramp-per-sec" => ramp = Some(number(flag, value)?),
@@ -124,7 +124,7 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     }
     let ratio = FrontRatio::parse(&fronts)?;
     let mut run = RunArgs {
-        players: 0,
+        users: 0,
         generators: 0,
         duration_secs: 0,
         ramp_per_sec: 0,
@@ -132,9 +132,9 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         api_key,
         smoke_only,
         party_hold_secs,
-        players_per_generator: 0,
+        users_per_generator: 0,
         ramp_per_generator: 0,
-        quic_players_per_generator: 0,
+        quic_users_per_generator: 0,
         server_cpu,
         generator_cpus,
         server_bin,
@@ -146,34 +146,34 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         }
         return Ok(run);
     }
-    run.players = positive("--users", players)?;
+    run.users = positive("--users", users)?;
     run.duration_secs = positive("--duration-secs", duration)?;
     run.generators = match generators {
         Some(count) => positive("--generators", Some(count))?,
-        None => default_generators(run.players, ratio),
+        None => default_generators(run.users, ratio),
     };
-    if run.generators > run.players {
-        return Err(format!("loadgen: --generators {} is more than --users {}", run.generators, run.players));
+    if run.generators > run.users {
+        return Err(format!("loadgen: --generators {} is more than --users {}", run.generators, run.users));
     }
     run.ramp_per_sec = match ramp {
         Some(rate) => positive("--ramp-per-sec", Some(rate))?,
-        None => run.players.saturating_mul(2).div_ceil(run.duration_secs).max(1),
+        None => run.users.saturating_mul(2).div_ceil(run.duration_secs).max(1),
     };
-    run.players_per_generator = run.players.div_ceil(run.generators);
+    run.users_per_generator = run.users.div_ceil(run.generators);
     run.ramp_per_generator = run.ramp_per_sec.div_ceil(run.generators);
-    run.quic_players_per_generator = quic_players(run.players_per_generator, ratio);
-    if run.quic_players_per_generator > MAX_QUIC_PER_GENERATOR {
+    run.quic_users_per_generator = quic_users(run.users_per_generator, ratio);
+    if run.quic_users_per_generator > MAX_QUIC_PER_GENERATOR {
         return Err(format!(
-            "loadgen: {} QUIC players per generator is above {MAX_QUIC_PER_GENERATOR}, and each holds its own UDP socket; \
+            "loadgen: {} QUIC users per generator is above {MAX_QUIC_PER_GENERATOR}, and each holds its own UDP socket; \
 raise --generators",
-            run.quic_players_per_generator
+            run.quic_users_per_generator
         ));
     }
-    if run.players_per_generator > run.ramp_per_generator.saturating_mul(run.duration_secs) {
+    if run.users_per_generator > run.ramp_per_generator.saturating_mul(run.duration_secs) {
         return Err(format!(
-            "loadgen: {} players per generator at {} per second do not all start within --duration-secs {}; \
+            "loadgen: {} users per generator at {} per second do not all start within --duration-secs {}; \
 raise --ramp-per-sec or --duration-secs",
-            run.players_per_generator, run.ramp_per_generator, run.duration_secs
+            run.users_per_generator, run.ramp_per_generator, run.duration_secs
         ));
     }
     Ok(run)
@@ -191,14 +191,14 @@ fn positive(flag: &str, value: Option<u64>) -> Result<u64, String> {
     }
 }
 
-pub fn quic_players(players: u64, ratio: FrontRatio) -> u64 {
+pub fn quic_users(users: u64, ratio: FrontRatio) -> u64 {
     let total = u64::from(ratio.http) + u64::from(ratio.quic) + u64::from(ratio.ws);
-    (players * u64::from(ratio.quic)).div_ceil(total.max(1))
+    (users * u64::from(ratio.quic)).div_ceil(total.max(1))
 }
 
-pub fn default_generators(players: u64, ratio: FrontRatio) -> u64 {
-    let mut generators = players.div_ceil(PLAYERS_PER_GENERATOR).max(1);
-    while quic_players(players.div_ceil(generators), ratio) > QUIC_PER_GENERATOR {
+pub fn default_generators(users: u64, ratio: FrontRatio) -> u64 {
+    let mut generators = users.div_ceil(USERS_PER_GENERATOR).max(1);
+    while quic_users(users.div_ceil(generators), ratio) > QUIC_PER_GENERATOR {
         generators += 1;
     }
     generators
@@ -736,7 +736,7 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         Vec::new()
     } else {
         let load = GeneratorLoad {
-            players: args.players_per_generator,
+            users: args.users_per_generator,
             ramp_per_sec: args.ramp_per_generator,
             duration_secs: args.duration_secs,
             party_hold_secs: args.party_hold_secs,

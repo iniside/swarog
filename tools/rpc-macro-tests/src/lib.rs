@@ -24,7 +24,7 @@ pub struct Holding {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Owner {
-    pub player_id: String,
+    pub user_id: String,
     pub ok: bool,
 }
 

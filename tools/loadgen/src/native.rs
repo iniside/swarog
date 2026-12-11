@@ -447,7 +447,7 @@ mod imp {
                 if libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &set) != 0 {
                     return Err(io::Error::last_os_error());
                 }
-                // A generator holds a UDP socket per player.
+                // A generator holds a UDP socket per user.
                 let mut files: libc::rlimit = std::mem::zeroed();
                 if libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) != 0 {
                     return Err(io::Error::last_os_error());
@@ -673,8 +673,8 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
     ("ACME_CACHE_DIR", "read only under TLS_MODE=acme"),
     ("TLS_CERT_PATH", "TLS_MODE=off"),
     ("TLS_KEY_PATH", "TLS_MODE=off"),
-    ("CLIENT_TLS_CERT_PATH", "the player front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
-    ("CLIENT_TLS_KEY_PATH", "the player front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
+    ("CLIENT_TLS_CERT_PATH", "the user front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
+    ("CLIENT_TLS_KEY_PATH", "the user front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
     ("ACME_DOMAINS", "read only under TLS_MODE=acme"),
     ("ACME_CONTACT", "read only under TLS_MODE=acme"),
     ("TRUSTED_PROXY_CIDRS", "no proxy: the generators dial the server on loopback"),
@@ -1178,7 +1178,7 @@ pub struct DriveTarget {
 /// One generator's share of the load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeneratorLoad {
-    pub players: u64,
+    pub users: u64,
     pub ramp_per_sec: u64,
     pub duration_secs: u64,
     pub party_hold_secs: u64,
@@ -1196,7 +1196,7 @@ pub fn generator_command(program: &Path, target: &DriveTarget, load: GeneratorLo
     let mut command = Command::new(program);
     command.args(drive_args(target));
     for (flag, value) in [
-        ("--users", load.players),
+        ("--users", load.users),
         ("--ramp-per-sec", load.ramp_per_sec),
         ("--duration-secs", load.duration_secs),
         ("--party-hold-secs", load.party_hold_secs),

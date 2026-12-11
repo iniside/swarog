@@ -92,7 +92,7 @@ pub struct FrontCounters {
     pub redials: AtomicU64,
     pub session_rebinds: AtomicU64,
     pub push_messages: AtomicU64,
-    players_stopped_by_close: Mutex<BTreeMap<String, u64>>,
+    users_stopped_by_close: Mutex<BTreeMap<String, u64>>,
 }
 
 impl FrontCounters {
@@ -106,12 +106,12 @@ impl FrontCounters {
             redials: count(&self.redials),
             session_rebinds: count(&self.session_rebinds),
             push_messages: count(&self.push_messages),
-            players_stopped_by_close: self.stopped().clone(),
+            users_stopped_by_close: self.stopped().clone(),
         }
     }
 
     fn stopped(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u64>> {
-        self.players_stopped_by_close.lock().expect("loadgen: stopped-player tally poisoned")
+        self.users_stopped_by_close.lock().expect("loadgen: stopped-user tally poisoned")
     }
 }
 
@@ -123,10 +123,10 @@ pub struct Stats {
     fronts: HashMap<Front, FrontCounters>,
     refresh_retries: HashMap<Front, AtomicU64>,
     // Per front, the loop calls by the start (unix ms) of the window they ended in; refreshes and
-    // the player's setup calls are kept out by the player, which alone knows which phase it is in.
+    // the user's setup calls are kept out by the user, which alone knows which phase it is in.
     windows: HashMap<Front, Mutex<BTreeMap<u64, WindowTally>>>,
-    pub players_started: AtomicU64,
-    pub players_setup: AtomicU64,
+    pub users_started: AtomicU64,
+    pub users_setup: AtomicU64,
 }
 
 impl Stats {
@@ -146,14 +146,14 @@ impl Stats {
                 refresh_retries.insert(key.0, AtomicU64::new(0));
             }
         }
-        Stats { cells, fronts, refresh_retries, windows, players_started: AtomicU64::new(0), players_setup: AtomicU64::new(0) }
+        Stats { cells, fronts, refresh_retries, windows, users_started: AtomicU64::new(0), users_setup: AtomicU64::new(0) }
     }
 
     pub fn front(&self, front: Front) -> &FrontCounters {
         self.fronts.get(&front).unwrap_or_else(|| panic!("loadgen: no counters for front {}", front.name()))
     }
 
-    pub fn player_stopped(&self, front: Front, close_code: &str) {
+    pub fn user_stopped(&self, front: Front, close_code: &str) {
         *self.front(front).stopped().entry(close_code.to_string()).or_insert(0) += 1;
     }
 
@@ -163,7 +163,7 @@ impl Stats {
         retries.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub fn players_stopped(&self) -> u64 {
+    pub fn users_stopped(&self) -> u64 {
         self.fronts.values().map(|counters| counters.stopped().values().sum::<u64>()).sum()
     }
 
@@ -176,7 +176,7 @@ impl Stats {
     }
 
     /// Counts a loop call that ended at `ended_unix_ms` in its front's window. The caller decides
-    /// what a loop call is: the player's own setup and its refreshes are not.
+    /// what a loop call is: the user's own setup and its refreshes are not.
     pub fn record_window(&self, front: Front, outcome: &Outcome, elapsed: Duration, ended_unix_ms: u64) {
         let windows = self.windows.get(&front).unwrap_or_else(|| panic!("loadgen: no windows for front {}", front.name()));
         let start = ended_unix_ms - ended_unix_ms % WINDOW_MS;
@@ -206,7 +206,7 @@ impl Stats {
         uncalled
     }
 
-    pub fn report(&self, host: &str, players_planned: u64) -> GenReport {
+    pub fn report(&self, host: &str, users_planned: u64) -> GenReport {
         let mut ops = Vec::new();
         let mut refresh = Vec::new();
         for ((front, op), cell) in &self.cells {
@@ -241,9 +241,9 @@ impl Stats {
         windows.sort_by_key(|window| (window.start_unix_ms, window.front));
         GenReport {
             host: host.to_string(),
-            players_planned,
-            players_started: self.players_started.load(Ordering::Relaxed),
-            players_setup: self.players_setup.load(Ordering::Relaxed),
+            users_planned,
+            users_started: self.users_started.load(Ordering::Relaxed),
+            users_setup: self.users_setup.load(Ordering::Relaxed),
             fronts,
             ops,
             refresh,
@@ -255,9 +255,9 @@ impl Stats {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GenReport {
     pub host: String,
-    pub players_planned: u64,
-    pub players_started: u64,
-    pub players_setup: u64,
+    pub users_planned: u64,
+    pub users_started: u64,
+    pub users_setup: u64,
     pub fronts: Vec<FrontReport>,
     pub ops: Vec<OpReport>,
     pub refresh: Vec<RefreshReport>,
@@ -294,10 +294,10 @@ pub struct RefreshReport {
 }
 
 /// One front's connections. `connect_failures_outside_calls` are failed dials no op recorded (a
-/// player's first connect, a WS rebind after a refresh); a dial inside a call is that call's
+/// user's first connect, a WS rebind after a refresh); a dial inside a call is that call's
 /// `connect_failed` outcome instead. `reconnects_after_close` follow a retryable WS close (a typed one, or a drop without a close frame),
 /// `redials` replace a connection that failed or dropped, `session_rebinds` reconnect a WS socket
-/// with a refreshed token, and `players_stopped_by_close` counts, by close code, the players a final
+/// with a refreshed token, and `users_stopped_by_close` counts, by close code, the users a final
 /// WS close ended.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FrontReport {
@@ -308,7 +308,7 @@ pub struct FrontReport {
     pub redials: u64,
     pub session_rebinds: u64,
     pub push_messages: u64,
-    pub players_stopped_by_close: BTreeMap<String, u64>,
+    pub users_stopped_by_close: BTreeMap<String, u64>,
 }
 
 /// One (front, op): its call count, outcome tally, the base64 of its V2-serialized histogram,
