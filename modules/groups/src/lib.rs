@@ -1,12 +1,12 @@
 //! `groups` — social groups: one row per group, one per membership, two roles and three
 //! membership states.
 //!
-//! The composite primary key `(group_id, player_id)` is what makes a DOUBLE JOIN one row —
+//! The composite primary key `(group_id, user_id)` is what makes a DOUBLE JOIN one row —
 //! that case alone. Every other decision is a read-then-write UNDER the group's advisory
 //! lock: the ops that decide from a count (`join`, `invite`, `leave`) and the ones that
 //! decide from the subject's state (`respond`, `decide`) all take it before their read,
 //! because a concurrent writer would invalidate what they read. `create` takes the creating
-//! player's lock, serializing it against that player's purge sweep. The retention
+//! user's lock, serializing it against that user's purge sweep. The retention
 //! sweep is the one writer that takes no group lock: it never requests one, so it cannot
 //! deadlock, and its `FOR UPDATE` re-check drops a concurrently accepted invite from the
 //! batch instead of deleting it — the cost is that an `accept`/`decide` on a swept row can
@@ -67,18 +67,18 @@ CREATE TABLE IF NOT EXISTS groups.groups (
 );
 CREATE TABLE IF NOT EXISTS groups.memberships (
     group_id   uuid        NOT NULL,
-    player_id  uuid        NOT NULL,
+    user_id    uuid        NOT NULL,
     state      text        NOT NULL,
     role       text        NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (group_id, player_id),
+    PRIMARY KEY (group_id, user_id),
     CONSTRAINT memberships_state_check CHECK (state IN ('member','invited','requested')),
     CONSTRAINT memberships_role_check
         CHECK ((state = 'member') = (role <> '')
                AND (role = '' OR role IN ('admin','member')))
 );
-CREATE TABLE IF NOT EXISTS groups.purged_players (
-    player_id  uuid PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS groups.purged_users (
+    user_id    uuid PRIMARY KEY,
     handle     text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
     swept_at   timestamptz,
@@ -152,14 +152,14 @@ impl Module for Groups {
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
-                "groups.memberships_player_idx",
-                "CREATE INDEX memberships_player_idx \
-                 ON groups.memberships (player_id, state, created_at DESC, group_id DESC)",
+                "groups.memberships_user_idx",
+                "CREATE INDEX memberships_user_idx \
+                 ON groups.memberships (user_id, state, created_at DESC, group_id DESC)",
             )
             .index(
                 "groups.memberships_group_idx",
                 "CREATE INDEX memberships_group_idx \
-                 ON groups.memberships (group_id, state, created_at DESC, player_id DESC)",
+                 ON groups.memberships (group_id, state, created_at DESC, user_id DESC)",
             )
             .index(
                 "groups.memberships_pending_idx",
@@ -167,9 +167,9 @@ impl Module for Groups {
                  ON groups.memberships (created_at) WHERE state IN ('invited','requested')",
             )
             .index(
-                "groups.purged_players_claim_idx",
-                "CREATE INDEX purged_players_claim_idx \
-                 ON groups.purged_players (skipped_at NULLS FIRST, player_id) \
+                "groups.purged_users_claim_idx",
+                "CREATE INDEX purged_users_claim_idx \
+                 ON groups.purged_users (skipped_at NULLS FIRST, user_id) \
                  WHERE swept_at IS NULL",
             )
             .run()
@@ -190,15 +190,15 @@ impl Module for Groups {
 
         let purger = svc.clone();
         ctx.bus().on_tx(
-            projection::PLAYER_DELETED_SUB,
+            projection::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
             move |delivery, e: accountsevents::UserDeleted| {
-                projection::on_player_deleted(purger.clone(), delivery, e)
+                projection::on_user_deleted(purger.clone(), delivery, e)
             },
         );
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
-        // `scheduler.fired` guarding on the shared `player-purge` name.
+        // `scheduler.fired` guarding on the shared `user-purge` name.
         let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
             svc: self.svc(),
         });

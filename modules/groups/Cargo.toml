@@ -9,7 +9,7 @@ publish = false
 category = "social"
 
 # The groups impl module: owns schema `groups` (one row per group, one per membership)
-# and provides the player-facing `Player` capability (create/list_mine/members/pending/
+# and provides the user-facing `User` capability (create/list_mine/members/pending/
 # join/leave/invite/respond/decide). It CONSUMES `accountsapi::Directory` to resolve an
 # invite target's handle and to hydrate a page's handles — a contract crate, so the
 # accounts impl is never reached. An impl crate: no other module imports it. `groupsrpc`
@@ -41,7 +41,7 @@ serde_json = { workspace = true }
 futures = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
-# The control-plane contract: `admin.rs` provides the player's Groups tab and the group page.
+# The control-plane contract: `admin.rs` provides the user's Groups tab and the group page.
 controlplane = { workspace = true }
 
 [dev-dependencies]

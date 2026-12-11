@@ -11,36 +11,36 @@ use groupsapi::{User as _, JOIN_OPEN, MAX_MEMBERS};
 use opsapi::{Identity, Status};
 use sqlx::PgPool;
 
-use crate::projection::GROUPS_PLAYERS_PER_FIRE;
-use crate::service::{NO_SUCH_PLAYER, PLAYER_DELETED};
+use crate::projection::GROUPS_USERS_PER_FIRE;
+use crate::service::{NO_SUCH_USER, USER_DELETED};
 use crate::store::Store;
 use crate::tests::{
     cleanup_groups, fixed_uuid, test_pool, with_cleanup, wired, FakeDirectory, DB_LOCK,
 };
 use crate::Service;
 
-async fn purge_swept_at(pool: &PgPool, player_id: &str) -> Option<Option<String>> {
+async fn purge_swept_at(pool: &PgPool, user_id: &str) -> Option<Option<String>> {
     sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT swept_at::text FROM groups.purged_players WHERE player_id = $1::uuid",
+        "SELECT swept_at::text FROM groups.purged_users WHERE user_id = $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_optional(pool)
     .await
     .unwrap()
     .map(|(s,)| s)
 }
 
-async fn stamp_purge_swept(pool: &PgPool, player_id: &str) {
-    sqlx::query("UPDATE groups.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn stamp_purge_swept(pool: &PgPool, user_id: &str) {
+    sqlx::query("UPDATE groups.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await
         .unwrap();
 }
 
-async fn cleanup_purge_row(pool: &PgPool, player_id: &str) {
-    let _ = sqlx::query("DELETE FROM groups.purged_players WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn cleanup_purge_row(pool: &PgPool, user_id: &str) {
+    let _ = sqlx::query("DELETE FROM groups.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await;
 }
@@ -54,24 +54,24 @@ async fn group_exists(pool: &PgPool, group_id: &str) -> bool {
         .is_some()
 }
 
-async fn membership_exists(pool: &PgPool, group_id: &str, player_id: &str) -> bool {
+async fn membership_exists(pool: &PgPool, group_id: &str, user_id: &str) -> bool {
     sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM groups.memberships WHERE group_id = $1::uuid AND player_id = $2::uuid",
+        "SELECT 1 FROM groups.memberships WHERE group_id = $1::uuid AND user_id = $2::uuid",
     )
     .bind(group_id)
-    .bind(player_id)
+    .bind(user_id)
     .fetch_optional(pool)
     .await
     .unwrap()
     .is_some()
 }
 
-async fn member_left_count(pool: &PgPool, player_id: &str, reason: &str) -> i64 {
+async fn member_left_count(pool: &PgPool, user_id: &str, reason: &str) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM asyncevents.events WHERE topic = 'group.member_left' \
           AND payload->>'user_id' = $1 AND payload->>'reason' = $2",
     )
-    .bind(player_id)
+    .bind(user_id)
     .bind(reason)
     .fetch_one(pool)
     .await
@@ -81,7 +81,7 @@ async fn member_left_count(pool: &PgPool, player_id: &str, reason: &str) -> i64 
 /// The tombstone insert is idempotent, and a redelivery after the sweep stamped
 /// `swept_at` must NOT reset it.
 #[tokio::test]
-async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
+async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
@@ -89,11 +89,11 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
     let pid = fixed_uuid(0x01);
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
 
     let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM groups.purged_players WHERE player_id = $1::uuid")
+        sqlx::query_as("SELECT count(*) FROM groups.purged_users WHERE user_id = $1::uuid")
             .bind(&pid)
             .fetch_one(&pool)
             .await
@@ -101,7 +101,7 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
     assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
     stamp_purge_swept(&pool, &pid).await;
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
     assert!(
         purge_swept_at(&pool, &pid).await.flatten().is_some(),
         "a redelivery after the sweep stamped swept_at must NOT reset it"
@@ -141,7 +141,7 @@ async fn sweep_dissolves_a_sole_admins_group_but_not_a_two_admin_group() {
     // Promote the second member to admin directly — this test targets the SWEEP's
     // dissolution logic, not the promote contract.
     sqlx::query(
-        "UPDATE groups.memberships SET role = 'admin' WHERE group_id = $1::uuid AND player_id = $2::uuid",
+        "UPDATE groups.memberships SET role = 'admin' WHERE group_id = $1::uuid AND user_id = $2::uuid",
     )
     .bind(&two_group)
     .bind(&two_admin_b)
@@ -160,14 +160,14 @@ async fn sweep_dissolves_a_sole_admins_group_but_not_a_two_admin_group() {
         let two_group = two_group.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &solo_admin, "SoloAdmin#0001").await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &two_admin_a, "TwoAdminA#0002").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &solo_admin, "SoloAdmin#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &two_admin_a, "TwoAdminA#0002").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &solo_admin).await;
             assert_claimed_by_the_next_fire(&pool, &two_admin_a).await;
 
             let mut tx = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx).await.unwrap();
+            svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
             assert!(!group_exists(&pool, &solo_group).await, "a sole admin's group must be DISSOLVED");
@@ -207,7 +207,7 @@ async fn sweep_dissolves_a_sole_admins_group_but_not_a_two_admin_group() {
 /// (ignoring the deleted row's OWN state) would have misread as "the last member
 /// left".
 #[tokio::test]
-async fn sweep_never_dissolves_a_group_over_a_purged_players_pending_relation() {
+async fn sweep_never_dissolves_a_group_over_a_purged_users_pending_relation() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
@@ -224,7 +224,7 @@ async fn sweep_never_dissolves_a_group_over_a_purged_players_pending_relation() 
         .unwrap()
         .id;
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role) \
          VALUES ($1::uuid, $2::uuid, 'invited', '')",
     )
     .bind(&group_id)
@@ -241,12 +241,12 @@ async fn sweep_never_dissolves_a_group_over_a_purged_players_pending_relation() 
         let group_id = group_id.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &pending, "PendingGuest#0002").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &pending, "PendingGuest#0002").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &pending).await;
 
             let mut tx = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx).await.unwrap();
+            svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
             assert!(
@@ -259,7 +259,7 @@ async fn sweep_never_dissolves_a_group_over_a_purged_players_pending_relation() 
             );
             assert!(
                 !membership_exists(&pool, &group_id, &pending).await,
-                "the purged player's own pending row must still be removed"
+                "the purged user's own pending row must still be removed"
             );
             assert_eq!(
                 member_left_count(&pool, &pending, groupsevents::REASON_ACCOUNT_DELETED).await,
@@ -273,7 +273,7 @@ async fn sweep_never_dissolves_a_group_over_a_purged_players_pending_relation() 
 }
 
 /// [`projection::GROUPS_PER_FIRE`] (64) bounds one fire's dissolved-group count: with
-/// 65 disjoint sole-admin groups tombstoned for one player, a single fire dissolves
+/// 65 disjoint sole-admin groups tombstoned for one user, a single fire dissolves
 /// exactly 64 and leaves the tombstone UNSTAMPED (`swept_at IS NULL`) so the next
 /// fire resumes and finishes the last one — pre-fix (no cap) a single fire would
 /// have tried all 65 in one transaction with no resumption boundary.
@@ -283,7 +283,7 @@ async fn sweep_hits_the_per_fire_group_cap_leaving_swept_at_null_until_the_next_
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
     let (_ctx, svc) = wired(&pool, dir).await;
-    let player = fixed_uuid(0x07);
+    let user = fixed_uuid(0x07);
 
     const N: i64 = (crate::projection::GROUPS_PER_FIRE as i64) + 1;
     let group_ids: Vec<String> = sqlx::query_scalar(
@@ -291,16 +291,16 @@ async fn sweep_hits_the_per_fire_group_cap_leaving_swept_at_null_until_the_next_
          SELECT 'CapGroup ' || g, 'open', $1::uuid FROM generate_series(1, $2) g \
          RETURNING id::text",
     )
-    .bind(&player)
+    .bind(&user)
     .bind(N)
     .fetch_all(&pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role) \
          SELECT gid, $1::uuid, 'member', 'admin' FROM unnest($2::uuid[]) AS gid",
     )
-    .bind(&player)
+    .bind(&user)
     .bind(&group_ids)
     .execute(&pool)
     .await
@@ -309,16 +309,16 @@ async fn sweep_hits_the_per_fire_group_cap_leaving_swept_at_null_until_the_next_
     with_cleanup(&pool, group_ids.clone(), {
         let pool = pool.clone();
         let svc = svc.clone();
-        let player = player.clone();
+        let user = user.clone();
         let group_ids = group_ids.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &player, "CapPlayer#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &user, "CapUser#0001").await.unwrap();
             drop(conn);
-            assert_claimed_by_the_next_fire(&pool, &player).await;
+            assert_claimed_by_the_next_fire(&pool, &user).await;
 
             let mut tx = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx).await.unwrap();
+            svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
             let (remaining,): (i64,) = sqlx::query_as(
@@ -330,12 +330,12 @@ async fn sweep_hits_the_per_fire_group_cap_leaving_swept_at_null_until_the_next_
             .unwrap();
             assert_eq!(remaining, 1, "one fire must dissolve exactly GROUPS_PER_FIRE groups, not all");
             assert!(
-                purge_swept_at(&pool, &player).await.flatten().is_none(),
+                purge_swept_at(&pool, &user).await.flatten().is_none(),
                 "the per-fire cap must leave the tombstone UNSTAMPED"
             );
 
             let mut tx2 = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx2).await.unwrap();
+            svc.sweep_purged_users(&mut tx2).await.unwrap();
             tx2.commit().await.unwrap();
 
             let (remaining2,): (i64,) = sqlx::query_as(
@@ -347,19 +347,19 @@ async fn sweep_hits_the_per_fire_group_cap_leaving_swept_at_null_until_the_next_
             .unwrap();
             assert_eq!(remaining2, 0, "the next fire must finish the last group");
             assert!(
-                purge_swept_at(&pool, &player).await.flatten().is_some(),
+                purge_swept_at(&pool, &user).await.flatten().is_some(),
                 "swept_at must now be stamped"
             );
 
-            cleanup_purge_row(&pool, &player).await;
+            cleanup_purge_row(&pool, &user).await;
         }
     })
     .await;
 }
 
 /// `create` is blocked by the tombstone PREDICATE, not "a tombstone exists
-/// somewhere": a purged player's create is Conflict with no group row, while a
-/// different, non-tombstoned player still succeeds.
+/// somewhere": a purged user's create is Conflict with no group row, while a
+/// different, non-tombstoned user still succeeds.
 #[tokio::test]
 async fn create_is_blocked_by_tombstone_predicate_not_presence() {
     let Some(pool) = test_pool().await else { return };
@@ -372,7 +372,7 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
     dir.insert(&other, "Other#0002");
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
     drop(conn);
 
     let e = svc
@@ -390,7 +390,7 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
     let created = svc
         .create(Identity::user(&other), "Alive".into(), JOIN_OPEN.into())
         .await
-        .expect("a different, non-tombstoned player must still be able to create");
+        .expect("a different, non-tombstoned user must still be able to create");
 
     cleanup_purge_row(&pool, &purged).await;
     with_cleanup(&pool, vec![created.id], async move {}).await;
@@ -399,17 +399,17 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
 async fn claimed_by_the_next_fire(pool: &PgPool) -> Vec<String> {
     let store = Store { pool: pool.clone() };
     let mut tx = pool.begin().await.unwrap();
-    let mut claimed = store.claim_due_tx(&mut tx, GROUPS_PLAYERS_PER_FIRE).await.unwrap();
+    let mut claimed = store.claim_due_tx(&mut tx, GROUPS_USERS_PER_FIRE).await.unwrap();
     tx.rollback().await.unwrap();
     claimed.sort();
     claimed
 }
 
-async fn assert_claimed_by_the_next_fire(pool: &PgPool, player_id: &str) {
+async fn assert_claimed_by_the_next_fire(pool: &PgPool, user_id: &str) {
     let claimed = claimed_by_the_next_fire(pool).await;
     assert!(
-        claimed.iter().any(|id| id == player_id),
-        "precondition: the next fire does not claim {player_id}"
+        claimed.iter().any(|id| id == user_id),
+        "precondition: the next fire does not claim {user_id}"
     );
 }
 
@@ -424,8 +424,8 @@ async fn assert_next_fire_claims_only(pool: &PgPool, ours: &[String], expected_l
 
 async fn unstamped_tombstones(pool: &PgPool, ids: &[String]) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT player_id::text FROM groups.purged_players \
-          WHERE player_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY player_id",
+        "SELECT user_id::text FROM groups.purged_users \
+          WHERE user_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY user_id",
     )
     .bind(ids)
     .fetch_all(pool)
@@ -433,12 +433,12 @@ async fn unstamped_tombstones(pool: &PgPool, ids: &[String]) -> Vec<String> {
     .unwrap()
 }
 
-async fn cleanup_players(pool: &PgPool, players: &[String]) {
+async fn cleanup_users(pool: &PgPool, users: &[String]) {
     let groups: Vec<String> = sqlx::query_scalar(
         "SELECT id::text FROM groups.groups WHERE creator_id = ANY($1::uuid[]) \
-         UNION SELECT group_id::text FROM groups.memberships WHERE player_id = ANY($1::uuid[])",
+         UNION SELECT group_id::text FROM groups.memberships WHERE user_id = ANY($1::uuid[])",
     )
-    .bind(players)
+    .bind(users)
     .fetch_all(pool)
     .await
     .unwrap_or_default();
@@ -447,15 +447,15 @@ async fn cleanup_players(pool: &PgPool, players: &[String]) {
         "DELETE FROM asyncevents.events \
           WHERE payload->>'user_id' = ANY($1) OR payload->>'creator_id' = ANY($1)",
     )
-    .bind(players)
+    .bind(users)
     .execute(pool)
     .await;
-    for id in players {
+    for id in users {
         cleanup_purge_row(pool, id).await;
     }
 }
 
-async fn with_purge_cleanup<Fut>(pool: &PgPool, apps: Vec<String>, players: Vec<String>, body: Fut)
+async fn with_purge_cleanup<Fut>(pool: &PgPool, apps: Vec<String>, users: Vec<String>, body: Fut)
 where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
@@ -476,7 +476,7 @@ where
             .unwrap();
         }
     }
-    cleanup_players(pool, &players).await;
+    cleanup_users(pool, &users).await;
     match outcome {
         Ok(Ok(())) => {}
         Ok(Err(e)) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
@@ -496,8 +496,8 @@ fn racer_pool(app: &str) -> PgPool {
         .connect_lazy_with(options)
 }
 
-fn racer_app(what: &str, player_id: &str) -> String {
-    format!("groups-{what}-{player_id}")
+fn racer_app(what: &str, user_id: &str) -> String {
+    format!("groups-{what}-{user_id}")
 }
 
 fn racer_service(svc: &Service, dir: &Arc<FakeDirectory>, app: &str) -> Arc<Service> {
@@ -596,13 +596,13 @@ async fn current_xid(conn: &mut sqlx::PgConnection) -> String {
         .unwrap()
 }
 
-async fn gate_membership(gate: &mut sqlx::PgConnection, group_id: &str, player_id: &str) -> String {
+async fn gate_membership(gate: &mut sqlx::PgConnection, group_id: &str, user_id: &str) -> String {
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role) \
          VALUES ($1::uuid, $2::uuid, 'invited', '')",
     )
     .bind(group_id)
-    .bind(player_id)
+    .bind(user_id)
     .execute(&mut *gate)
     .await
     .unwrap();
@@ -619,9 +619,9 @@ async fn held_advisory_keys(conn: &mut sqlx::PgConnection) -> Vec<i64> {
     .unwrap()
 }
 
-async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
+async fn taken_user_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     let mut tx = pool.begin().await.unwrap();
-    svc.store.lock_player_tx(&mut tx, spelling).await.unwrap();
+    svc.store.lock_user_tx(&mut tx, spelling).await.unwrap();
     let keys = held_advisory_keys(&mut tx).await;
     tx.rollback().await.unwrap();
     assert_eq!(keys.len(), 1, "exactly one advisory lock must be held, got {keys:?}");
@@ -637,13 +637,13 @@ async fn taken_group_key(pool: &PgPool, svc: &Service, group_id: &str) -> i64 {
     keys[0]
 }
 
-async fn plant(svc: &Service, pool: &PgPool, player_id: &str, handle: &str) {
+async fn plant(svc: &Service, pool: &PgPool, user_id: &str, handle: &str) {
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, player_id, handle).await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, user_id, handle).await.unwrap();
 }
 
-async fn swept(pool: &PgPool, player_id: &str) -> bool {
-    purge_swept_at(pool, player_id).await.flatten().is_some()
+async fn swept(pool: &PgPool, user_id: &str) -> bool {
+    purge_swept_at(pool, user_id).await.flatten().is_some()
 }
 
 fn spawn_sweep(svc: &Arc<Service>, app: &str) -> tokio::task::JoinHandle<Result<(), String>> {
@@ -651,37 +651,37 @@ fn spawn_sweep(svc: &Arc<Service>, app: &str) -> tokio::task::JoinHandle<Result<
     let racer = racer_pool(app);
     tokio::spawn(async move {
         let mut tx = racer.begin().await.map_err(|e| e.to_string())?;
-        svc.sweep_purged_players(&mut tx).await.map_err(|e| e.to_string())?;
+        svc.sweep_purged_users(&mut tx).await.map_err(|e| e.to_string())?;
         tx.commit().await.map_err(|e| e.to_string())
     })
 }
 
 #[tokio::test]
-async fn player_lock_key_is_one_per_uuid_across_spellings() {
+async fn user_lock_key_is_one_per_uuid_across_spellings() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
     let canon = "a2b7e8c1-0000-4000-8000-0000000000f1";
     let hex = canon.replace('-', "");
 
-    let key = taken_player_key(&pool, &svc, canon).await;
-    assert_eq!(key, taken_player_key(&pool, &svc, &canon.to_uppercase()).await, "case must not change the key");
+    let key = taken_user_key(&pool, &svc, canon).await;
+    assert_eq!(key, taken_user_key(&pool, &svc, &canon.to_uppercase()).await, "case must not change the key");
     assert_eq!(
         key,
-        taken_player_key(&pool, &svc, &format!("{{{canon}}}")).await,
+        taken_user_key(&pool, &svc, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_player_key(&pool, &svc, &hex).await, "hyphens must not change the key");
+    assert_eq!(key, taken_user_key(&pool, &svc, &hex).await, "hyphens must not change the key");
     assert_ne!(
         key,
-        taken_player_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
+        taken_user_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
         "a genuinely different uuid must take a different key"
     );
     assert_ne!(
         key,
         taken_group_key(&pool, &svc, canon).await,
-        "the player lock must not be the group lock of the same uuid"
+        "the user lock must not be the group lock of the same uuid"
     );
-    taken_player_key(&pool, &svc, "not-a-uuid").await;
+    taken_user_key(&pool, &svc, "not-a-uuid").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -691,7 +691,7 @@ async fn sweep_waits_for_an_in_flight_create_and_dissolves_its_group() {
     let dir = Arc::new(FakeDirectory::new());
     let (_ctx, svc) = wired(&pool, dir.clone()).await;
     let pid = fixed_uuid(0x0a);
-    let lock_key = taken_player_key(&pool, &svc, &pid).await;
+    let lock_key = taken_user_key(&pool, &svc, &pid).await;
     let gate_app = racer_app("race1-gate", &pid);
     let create_app = racer_app("race1-create", &pid);
     let sweep_app = racer_app("race1-sweep", &pid);
@@ -739,7 +739,7 @@ async fn sweep_waits_for_an_in_flight_create_and_dissolves_its_group() {
             assert!(!membership_exists(&pool, &group.id, &pid).await);
             assert_eq!(member_left_count(&pool, &pid, groupsevents::REASON_ACCOUNT_DELETED).await, 1);
             assert!(swept(&pool, &pid).await, "the fire must stamp swept_at");
-            assert!(parked, "the sweep must have parked on the player's advisory lock");
+            assert!(parked, "the sweep must have parked on the user's advisory lock");
         }
     })
     .await;
@@ -755,7 +755,7 @@ async fn sweep_waits_for_an_in_flight_join_and_purges_its_membership() {
     let joiner = fixed_uuid(0x0b);
     dir.insert(&owner, "JoinOwner#0001");
     dir.insert(&joiner, "Joiner#0002");
-    let lock_key = taken_player_key(&pool, &svc, &joiner).await;
+    let lock_key = taken_user_key(&pool, &svc, &joiner).await;
     let gate_app = racer_app("race1-gate", &joiner);
     let join_app = racer_app("race1-join", &joiner);
     let sweep_app = racer_app("race1-sweep", &joiner);
@@ -826,7 +826,7 @@ async fn sweep_waits_for_an_in_flight_invite_and_purges_the_invitation() {
     let target = fixed_uuid(0x0c);
     dir.insert(&admin, "InviteAdmin#0001");
     dir.insert(&target, "InviteTarget#0002");
-    let lock_key = taken_player_key(&pool, &svc, &target).await;
+    let lock_key = taken_user_key(&pool, &svc, &target).await;
     let gate_app = racer_app("race1-gate", &target);
     let invite_app = racer_app("race1-invite", &target);
     let sweep_app = racer_app("race1-sweep", &target);
@@ -886,7 +886,7 @@ async fn sweep_waits_for_an_in_flight_invite_and_purges_the_invitation() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn join_parks_behind_an_open_sweep_then_answers_player_deleted() {
+async fn join_parks_behind_an_open_sweep_then_answers_user_deleted() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
@@ -895,7 +895,7 @@ async fn join_parks_behind_an_open_sweep_then_answers_player_deleted() {
     let joiner = fixed_uuid(0x0d);
     dir.insert(&owner, "LateOwner#0001");
     dir.insert(&joiner, "LateJoiner#0002");
-    let lock_key = taken_player_key(&pool, &svc, &joiner).await;
+    let lock_key = taken_user_key(&pool, &svc, &joiner).await;
     let sweep_app = racer_app("race2-sweep", &joiner);
     let join_app = racer_app("race2-join", &joiner);
 
@@ -913,15 +913,15 @@ async fn join_parks_behind_an_open_sweep_then_answers_player_deleted() {
 
             let sweep_pool = racer_pool(&sweep_app);
             let mut sweep_tx = sweep_pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut sweep_tx).await.unwrap();
+            svc.sweep_purged_users(&mut sweep_tx).await.unwrap();
             let stamped: bool = sqlx::query_scalar(
-                "SELECT swept_at IS NOT NULL FROM groups.purged_players WHERE player_id = $1::uuid",
+                "SELECT swept_at IS NOT NULL FROM groups.purged_users WHERE user_id = $1::uuid",
             )
             .bind(&joiner)
             .fetch_one(&mut *sweep_tx)
             .await
             .unwrap();
-            assert!(stamped, "the open sweep must have locked and swept this player");
+            assert!(stamped, "the open sweep must have locked and swept this user");
 
             let join = tokio::spawn({
                 let racer = racer_service(&svc, &dir, &join_app);
@@ -940,7 +940,7 @@ async fn join_parks_behind_an_open_sweep_then_answers_player_deleted() {
             sweep_tx.commit().await.unwrap();
             assert_eq!(
                 finish("race-2 join", join).await,
-                Err((Status::Conflict, PLAYER_DELETED.to_string()))
+                Err((Status::Conflict, USER_DELETED.to_string()))
             );
             assert!(!membership_exists(&pool, &group_id, &joiner).await, "the refused join must add no row");
         }
@@ -949,7 +949,7 @@ async fn join_parks_behind_an_open_sweep_then_answers_player_deleted() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn invite_parks_behind_an_open_sweep_then_answers_no_such_player() {
+async fn invite_parks_behind_an_open_sweep_then_answers_no_such_user() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
@@ -958,7 +958,7 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_player() {
     let target = fixed_uuid(0x0d);
     dir.insert(&admin, "LateAdmin#0001");
     dir.insert(&target, "LateTarget#0002");
-    let lock_key = taken_player_key(&pool, &svc, &target).await;
+    let lock_key = taken_user_key(&pool, &svc, &target).await;
     let sweep_app = racer_app("race2-sweep", &target);
     let invite_app = racer_app("race2-invite", &target);
 
@@ -976,15 +976,15 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_player() {
 
             let sweep_pool = racer_pool(&sweep_app);
             let mut sweep_tx = sweep_pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut sweep_tx).await.unwrap();
+            svc.sweep_purged_users(&mut sweep_tx).await.unwrap();
             let stamped: bool = sqlx::query_scalar(
-                "SELECT swept_at IS NOT NULL FROM groups.purged_players WHERE player_id = $1::uuid",
+                "SELECT swept_at IS NOT NULL FROM groups.purged_users WHERE user_id = $1::uuid",
             )
             .bind(&target)
             .fetch_one(&mut *sweep_tx)
             .await
             .unwrap();
-            assert!(stamped, "the open sweep must have locked and swept this player");
+            assert!(stamped, "the open sweep must have locked and swept this user");
 
             let invite = tokio::spawn({
                 let racer = racer_service(&svc, &dir, &invite_app);
@@ -1002,7 +1002,7 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_player() {
             sweep_tx.commit().await.unwrap();
             assert_eq!(
                 finish("race-2 invite", invite).await,
-                Err((Status::NotFound, NO_SUCH_PLAYER.to_string())),
+                Err((Status::NotFound, NO_SUCH_USER.to_string())),
                 "a purged target must get exactly the directory-miss answer"
             );
             assert!(!membership_exists(&pool, &group_id, &target).await, "the refused invite must add no row");
@@ -1012,13 +1012,13 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_player() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
+async fn create_takes_the_user_lock_before_it_reads_the_tombstone() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
     let (_ctx, svc) = wired(&pool, dir.clone()).await;
     let pid = fixed_uuid(0x12);
-    let lock_key = taken_player_key(&pool, &svc, &pid).await;
+    let lock_key = taken_user_key(&pool, &svc, &pid).await;
     let gate_app = racer_app("guard-gate", &pid);
     let create_app = racer_app("guard-create", &pid);
 
@@ -1029,7 +1029,7 @@ async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
             assert_eq!(purge_swept_at(&pool, &pid).await, None, "precondition: no tombstone yet");
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
-            svc.store.lock_player_tx(&mut gate, &pid).await.unwrap();
+            svc.store.lock_user_tx(&mut gate, &pid).await.unwrap();
 
             let create = tokio::spawn({
                 let racer = racer_service(&svc, &dir, &create_app);
@@ -1043,14 +1043,14 @@ async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
                 }
             });
             let parked = wait_advisory_parked(&pool, &create_app, lock_key, &create).await;
-            assert!(parked, "the create must park on the player's lock before its tombstone read");
+            assert!(parked, "the create must park on the user's lock before its tombstone read");
 
             plant(&svc, &pool, &pid, "Guard#0001").await;
             gate.rollback().await.unwrap();
 
             assert_eq!(
                 finish("guard-order create", create).await,
-                Err((Status::Conflict, PLAYER_DELETED.to_string()))
+                Err((Status::Conflict, USER_DELETED.to_string()))
             );
             let created: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM groups.groups WHERE creator_id = $1::uuid",
@@ -1066,7 +1066,7 @@ async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn join_takes_the_player_lock_before_it_reads_the_tombstone() {
+async fn join_takes_the_user_lock_before_it_reads_the_tombstone() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
@@ -1075,7 +1075,7 @@ async fn join_takes_the_player_lock_before_it_reads_the_tombstone() {
     let joiner = fixed_uuid(0x13);
     dir.insert(&owner, "GuardOwner#0001");
     dir.insert(&joiner, "GuardJoiner#0002");
-    let lock_key = taken_player_key(&pool, &svc, &joiner).await;
+    let lock_key = taken_user_key(&pool, &svc, &joiner).await;
     let gate_app = racer_app("guard-gate", &joiner);
     let join_app = racer_app("guard-join", &joiner);
 
@@ -1091,7 +1091,7 @@ async fn join_takes_the_player_lock_before_it_reads_the_tombstone() {
             assert_eq!(purge_swept_at(&pool, &joiner).await, None, "precondition: no tombstone yet");
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
-            svc.store.lock_player_tx(&mut gate, &joiner).await.unwrap();
+            svc.store.lock_user_tx(&mut gate, &joiner).await.unwrap();
 
             let join = tokio::spawn({
                 let racer = racer_service(&svc, &dir, &join_app);
@@ -1112,7 +1112,7 @@ async fn join_takes_the_player_lock_before_it_reads_the_tombstone() {
 
             assert_eq!(
                 finish("guard-order join", join).await,
-                Err((Status::Conflict, PLAYER_DELETED.to_string()))
+                Err((Status::Conflict, USER_DELETED.to_string()))
             );
             assert!(
                 !membership_exists(&pool, &group_id, &joiner).await,
@@ -1133,7 +1133,7 @@ async fn invite_takes_the_target_lock_before_it_reads_the_target_tombstone() {
     let target = fixed_uuid(0x14);
     dir.insert(&admin, "GuardAdmin#0001");
     dir.insert(&target, "GuardTarget#0002");
-    let lock_key = taken_player_key(&pool, &svc, &target).await;
+    let lock_key = taken_user_key(&pool, &svc, &target).await;
     let gate_app = racer_app("guard-gate", &target);
     let invite_app = racer_app("guard-invite", &target);
 
@@ -1149,7 +1149,7 @@ async fn invite_takes_the_target_lock_before_it_reads_the_target_tombstone() {
             assert_eq!(purge_swept_at(&pool, &target).await, None, "precondition: no tombstone yet");
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
-            svc.store.lock_player_tx(&mut gate, &target).await.unwrap();
+            svc.store.lock_user_tx(&mut gate, &target).await.unwrap();
 
             let invite = tokio::spawn({
                 let racer = racer_service(&svc, &dir, &invite_app);
@@ -1169,7 +1169,7 @@ async fn invite_takes_the_target_lock_before_it_reads_the_target_tombstone() {
 
             assert_eq!(
                 finish("guard-order invite", invite).await,
-                Err((Status::NotFound, NO_SUCH_PLAYER.to_string())),
+                Err((Status::NotFound, NO_SUCH_USER.to_string())),
                 "a purged target must get exactly the directory-miss answer"
             );
             assert!(
@@ -1182,7 +1182,7 @@ async fn invite_takes_the_target_lock_before_it_reads_the_target_tombstone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sweep_takes_every_player_lock_before_a_group_lock() {
+async fn sweep_takes_every_user_lock_before_a_group_lock() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
@@ -1192,7 +1192,7 @@ async fn sweep_takes_every_player_lock_before_a_group_lock() {
     assert!(a < b);
     dir.insert(&a, "OrderA#0001");
     dir.insert(&b, "OrderB#0002");
-    let b_key = taken_player_key(&pool, &svc, &b).await;
+    let b_key = taken_user_key(&pool, &svc, &b).await;
     let gate_app = racer_app("order-gate", &b);
     let sweep_app = racer_app("order-sweep", &b);
     let join_app = racer_app("order-join", &b);
@@ -1212,7 +1212,7 @@ async fn sweep_takes_every_player_lock_before_a_group_lock() {
             let mut gate = gate_pool.begin().await.unwrap();
             sqlx::query(
                 "UPDATE groups.memberships SET role = role \
-                  WHERE group_id = $1::uuid AND player_id = $2::uuid",
+                  WHERE group_id = $1::uuid AND user_id = $2::uuid",
             )
             .bind(&g1)
             .bind(&a)
@@ -1249,20 +1249,20 @@ async fn sweep_takes_every_player_lock_before_a_group_lock() {
             let outcome = (finish("order sweep", sweep).await, finish("order join", join).await);
             assert_eq!(
                 outcome,
-                (Ok(()), Err((Status::Conflict, PLAYER_DELETED.to_string()))),
+                (Ok(()), Err((Status::Conflict, USER_DELETED.to_string()))),
                 "neither side may fail with a deadlock (40P01)"
             );
             assert_eq!(parked_on, Some(b_key), "the join must park on b's lock, taken before G1");
             assert!(!group_exists(&pool, &g1).await, "a's purge must dissolve G1");
             assert!(!membership_exists(&pool, &g1, &b).await);
-            assert!(swept(&pool, &a).await && swept(&pool, &b).await, "both players must be purged");
+            assert!(swept(&pool, &a).await && swept(&pool, &b).await, "both users must be purged");
         }
     })
     .await;
 }
 
 #[tokio::test]
-async fn invite_to_a_full_group_answers_no_such_player_for_a_purged_target() {
+async fn invite_to_a_full_group_answers_no_such_user_for_a_purged_target() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let dir = Arc::new(FakeDirectory::new());
@@ -1283,7 +1283,7 @@ async fn invite_to_a_full_group_answers_no_such_player_for_a_purged_target() {
                 .unwrap()
                 .id;
             sqlx::query(
-                "INSERT INTO groups.memberships (group_id, player_id, state, role) \
+                "INSERT INTO groups.memberships (group_id, user_id, state, role) \
                  SELECT $1::uuid, gen_random_uuid(), 'invited', '' FROM generate_series(2, $2)",
             )
             .bind(&group_id)
@@ -1309,7 +1309,7 @@ async fn invite_to_a_full_group_answers_no_such_player_for_a_purged_target() {
                 .unwrap_err();
             assert_eq!(
                 (e.status, e.msg.as_str()),
-                (Status::NotFound, NO_SUCH_PLAYER),
+                (Status::NotFound, NO_SUCH_USER),
                 "a purged target must get the directory-miss answer, not \"full\""
             );
             cleanup_groups(&pool, &[group_id]).await;
@@ -1319,7 +1319,7 @@ async fn invite_to_a_full_group_answers_no_such_player_for_a_purged_target() {
 }
 
 #[tokio::test]
-async fn one_sweep_fire_stamps_at_most_64_players() {
+async fn one_sweep_fire_stamps_at_most_64_users() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
@@ -1335,7 +1335,7 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
 
             assert_next_fire_claims_only(&pool, &ids, 64).await;
             let mut tx = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx).await.unwrap();
+            svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
             assert_eq!(
                 unstamped_tombstones(&pool, &ids).await,
@@ -1345,7 +1345,7 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
 
             assert_next_fire_claims_only(&pool, &ids, 1).await;
             let mut tx2 = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx2).await.unwrap();
+            svc.sweep_purged_users(&mut tx2).await.unwrap();
             tx2.commit().await.unwrap();
             assert!(
                 unstamped_tombstones(&pool, &ids).await.is_empty(),
@@ -1356,9 +1356,9 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
     .await;
 }
 
-async fn skipped_at(pool: &PgPool, player_id: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT skipped_at::text FROM groups.purged_players WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn skipped_at(pool: &PgPool, user_id: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT skipped_at::text FROM groups.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
         .fetch_one(pool)
         .await
         .unwrap()
@@ -1367,17 +1367,17 @@ async fn skipped_at(pool: &PgPool, player_id: &str) -> Option<String> {
 async fn sweep_under_lock_timeout(pool: &PgPool, svc: &Service) {
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SET LOCAL lock_timeout = '200ms'").execute(&mut *tx).await.unwrap();
-    svc.sweep_purged_players(&mut tx).await.unwrap();
+    svc.sweep_purged_users(&mut tx).await.unwrap();
     tx.commit().await.unwrap();
 }
 
 #[tokio::test]
-async fn a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later() {
+async fn a_skipped_user_rotates_behind_fresh_tombstones_and_is_purged_later() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
     let skipped = fixed_uuid(0x00);
-    let mut fresh: Vec<String> = (0..GROUPS_PLAYERS_PER_FIRE).map(|_| fixed_uuid(0x15)).collect();
+    let mut fresh: Vec<String> = (0..GROUPS_USERS_PER_FIRE).map(|_| fixed_uuid(0x15)).collect();
     fresh.sort();
     let late = fixed_uuid(0x15);
     assert!(skipped < fresh[0] && skipped < late);
@@ -1408,7 +1408,7 @@ async fn a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later() 
             sweep_under_lock_timeout(&pool, &svc).await;
             let first_skip = skipped_at(&pool, &skipped).await;
             assert!(first_skip.is_some(), "a group error must stamp skipped_at");
-            assert!(!swept(&pool, &skipped).await, "a skipped player must stay unswept");
+            assert!(!swept(&pool, &skipped).await, "a skipped user must stay unswept");
             assert!(group_exists(&pool, &group_id).await, "the failed group must be rolled back");
 
             for (i, id) in fresh.iter().enumerate() {
@@ -1423,7 +1423,7 @@ async fn a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later() 
             assert_eq!(
                 skipped_at(&pool, &skipped).await,
                 first_skip,
-                "the skipped player must not be claimed while fresh tombstones fill the fire"
+                "the skipped user must not be claimed while fresh tombstones fill the fire"
             );
             assert!(!swept(&pool, &skipped).await);
 
@@ -1436,9 +1436,9 @@ async fn a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later() 
             gate.rollback().await.unwrap();
             assert_next_fire_claims_only(&pool, &ours, 2).await;
             let mut tx = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx).await.unwrap();
+            svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
-            assert!(swept(&pool, &skipped).await, "the released skipped player must be purged");
+            assert!(swept(&pool, &skipped).await, "the released skipped user must be purged");
             assert!(swept(&pool, &late).await);
             assert!(!group_exists(&pool, &group_id).await && !group_exists(&pool, &late_group).await);
             let purge_order: Vec<String> = sqlx::query_scalar(
@@ -1462,14 +1462,14 @@ async fn a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later() 
 }
 
 #[tokio::test]
-async fn the_oldest_skipped_player_is_reclaimed_first() {
+async fn the_oldest_skipped_user_is_reclaimed_first() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
     let older = fixed_uuid(0x16);
     let newer = fixed_uuid(0x16);
-    let filler: Vec<String> = (0..GROUPS_PLAYERS_PER_FIRE - 1).map(|_| fixed_uuid(0x17)).collect();
-    let fresh: Vec<String> = (0..GROUPS_PLAYERS_PER_FIRE - 1).map(|_| fixed_uuid(0x18)).collect();
+    let filler: Vec<String> = (0..GROUPS_USERS_PER_FIRE - 1).map(|_| fixed_uuid(0x17)).collect();
+    let fresh: Vec<String> = (0..GROUPS_USERS_PER_FIRE - 1).map(|_| fixed_uuid(0x18)).collect();
     let mut ours = filler.clone();
     ours.extend(fresh.iter().cloned());
     ours.extend([older.clone(), newer.clone()]);
@@ -1506,7 +1506,7 @@ async fn the_oldest_skipped_player_is_reclaimed_first() {
             let older_skip = skipped_at(&pool, &older).await;
             assert!(
                 older_skip.is_some(),
-                "the gated older player must be skipped by the first fire"
+                "the gated older user must be skipped by the first fire"
             );
 
             plant(&svc, &pool, &newer, "Oldest#0001").await;
@@ -1519,17 +1519,17 @@ async fn the_oldest_skipped_player_is_reclaimed_first() {
             let newer_skip = skipped_at(&pool, &newer).await;
             assert!(
                 newer_skip.is_some(),
-                "the gated newer player must be skipped by the second fire"
+                "the gated newer user must be skipped by the second fire"
             );
             assert_eq!(
                 skipped_at(&pool, &older).await,
                 older_skip,
-                "the second fire is full of fresh tombstones and must not reclaim the older player"
+                "the second fire is full of fresh tombstones and must not reclaim the older user"
             );
             let strictly_older: bool = sqlx::query_scalar(
                 "SELECT o.skipped_at < n.skipped_at \
-                   FROM groups.purged_players o, groups.purged_players n \
-                  WHERE o.player_id = $1::uuid AND n.player_id = $2::uuid",
+                   FROM groups.purged_users o, groups.purged_users n \
+                  WHERE o.user_id = $1::uuid AND n.user_id = $2::uuid",
             )
             .bind(&older)
             .bind(&newer)
@@ -1538,7 +1538,7 @@ async fn the_oldest_skipped_player_is_reclaimed_first() {
             .unwrap();
             assert!(
                 strictly_older,
-                "precondition: the older player's skipped_at must sort strictly first"
+                "precondition: the older user's skipped_at must sort strictly first"
             );
 
             for (i, id) in fresh.iter().enumerate() {
@@ -1553,12 +1553,12 @@ async fn the_oldest_skipped_player_is_reclaimed_first() {
             let reskip = skipped_at(&pool, &older).await;
             assert!(
                 reskip.is_some() && reskip != older_skip,
-                "the last slot must reclaim the oldest skipped player"
+                "the last slot must reclaim the oldest skipped user"
             );
             assert_eq!(
                 skipped_at(&pool, &newer).await,
                 newer_skip,
-                "the newer skipped player must not take the last slot"
+                "the newer skipped user must not take the last slot"
             );
             assert!(!swept(&pool, &newer).await && !swept(&pool, &older).await);
             gate.rollback().await.unwrap();
@@ -1609,7 +1609,7 @@ async fn invite_releases_both_locks_before_it_answers_a_purged_target() {
     let target = fixed_uuid(0x10);
     dir.insert(&admin, "ReleaseAdmin#0001");
     dir.insert(&target, "ReleaseTarget#0002");
-    let player_key = taken_player_key(&pool, &svc, &target).await;
+    let user_key = taken_user_key(&pool, &svc, &target).await;
     let app = racer_app("release", &target);
 
     let group_id = svc
@@ -1622,20 +1622,20 @@ async fn invite_releases_both_locks_before_it_answers_a_purged_target() {
 
     let racer = racer_service(&svc, &dir, &app);
     let mut control = racer.store.pool.begin().await.unwrap();
-    racer.store.lock_player_tx(&mut control, &target).await.unwrap();
+    racer.store.lock_user_tx(&mut control, &target).await.unwrap();
     racer.store.lock_group_tx(&mut control, &group_id).await.unwrap();
-    let seen = (probe_holds_advisory(&app, player_key), probe_holds_advisory(&app, group_key));
+    let seen = (probe_holds_advisory(&app, user_key), probe_holds_advisory(&app, group_key));
     control.rollback().await.unwrap();
 
     let invited = racer
         .invite(Identity::user(&admin), group_id.clone(), "ReleaseTarget#0002".into())
         .await;
-    let held = (probe_holds_advisory(&app, player_key), probe_holds_advisory(&app, group_key));
+    let held = (probe_holds_advisory(&app, user_key), probe_holds_advisory(&app, group_key));
     drop(racer);
-    cleanup_players(&pool, &[admin.clone(), target.clone()]).await;
+    cleanup_users(&pool, &[admin.clone(), target.clone()]).await;
 
     assert_eq!(seen, (true, true), "the probe must see the racer's held locks");
     let Err(e) = invited else { panic!("an invite of a purged target must be refused") };
-    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, NO_SUCH_PLAYER));
+    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, NO_SUCH_USER));
     assert_eq!(held, (false, false), "a refused invite must not leave its transaction's locks held");
 }

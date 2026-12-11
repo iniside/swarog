@@ -18,7 +18,7 @@ use sqlx::PgPool;
 use crate::service::NOT_FOUND;
 use crate::tests::{fixed_uuid, test_pool, unique_uuid, with_cleanup, wired, FakeDirectory};
 
-async fn latest_member_left_reason(pool: &PgPool, group_id: &str, player_id: &str) -> (String, String) {
+async fn latest_member_left_reason(pool: &PgPool, group_id: &str, user_id: &str) -> (String, String) {
     let (payload,): (serde_json::Value,) = sqlx::query_as(
         "SELECT payload FROM asyncevents.events \
           WHERE topic = $1 AND payload->>'group_id' = $2 AND payload->>'user_id' = $3 \
@@ -26,7 +26,7 @@ async fn latest_member_left_reason(pool: &PgPool, group_id: &str, player_id: &st
     )
     .bind(groupsevents::MEMBER_LEFT.topic())
     .bind(group_id)
-    .bind(player_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap();
@@ -36,13 +36,13 @@ async fn latest_member_left_reason(pool: &PgPool, group_id: &str, player_id: &st
     )
 }
 
-async fn insert_member(pool: &PgPool, group_id: &str, player_id: &str, state: &str, role: &str) {
+async fn insert_member(pool: &PgPool, group_id: &str, user_id: &str, state: &str, role: &str) {
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role) \
          VALUES ($1::uuid, $2::uuid, $3, $4)",
     )
     .bind(group_id)
-    .bind(player_id)
+    .bind(user_id)
     .bind(state)
     .bind(role)
     .execute(pool)
@@ -349,7 +349,7 @@ async fn role_of_answers_the_same_empty_string_for_every_non_member_case() {
         assert_eq!(svc.role_of(group_id.clone(), outsider).await.unwrap(), "", "a non-member");
         assert_eq!(svc.role_of(group_id.clone(), pending).await.unwrap(), "", "a pending (requested) row");
         assert_eq!(svc.role_of(absent_group, unique_uuid(&pool2).await).await.unwrap(), "", "an absent group");
-        assert_eq!(svc.role_of(group_id.clone(), "not-a-uuid".into()).await.unwrap(), "", "a malformed player id");
+        assert_eq!(svc.role_of(group_id.clone(), "not-a-uuid".into()).await.unwrap(), "", "a malformed user id");
         assert_eq!(svc.role_of(group_id.clone(), admin.clone()).await.unwrap(), ROLE_ADMIN, "the real admin");
     })
     .await;

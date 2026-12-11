@@ -1,5 +1,5 @@
-//! The `groups` control-plane provider: the player entity's Groups tab (every membership row
-//! the player holds, all states), the tab's count, the dashboard's "Groups purges pending"
+//! The `groups` control-plane provider: the user entity's Groups tab (every membership row
+//! the user holds, all states), the tab's count, the dashboard's "Groups purges pending"
 //! attention item, the `group` entity kind with its header, and one operator write:
 //! `membership.promote` makes a member row an admin (`writes` is true).
 
@@ -44,9 +44,9 @@ impl GroupsAdmin {
         GroupsAdmin { svc }
     }
 
-    /// The Groups tab: one keyset page of the player's rows and the count of all of them.
+    /// The Groups tab: one keyset page of the user's rows and the count of all of them.
     async fn groups(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let after = decode_cursor(req.cursor.as_deref().unwrap_or(""))?;
         let after = after.as_ref().map(|(at, group)| (at.as_str(), group.as_str()));
         let total = self.svc.store.admin_count(id).await.map_err(internal)?;
@@ -65,9 +65,9 @@ impl GroupsAdmin {
         Ok(groups_body(&rows, total, next_cursor))
     }
 
-    /// The tab count: every row the player holds, all states.
+    /// The tab count: every row the user holds, all states.
     async fn count(&self, req: &PanelQuery) -> Result<i64, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         self.svc.store.admin_count(id).await.map_err(internal)
     }
 
@@ -88,69 +88,69 @@ impl GroupsAdmin {
         Ok(PanelBody::new(Primitive::EntityHeader(group_header(&group))))
     }
 
-    /// The player's handle for a message or a modal; the id itself when the directory is
+    /// The user's handle for a message or a modal; the id itself when the directory is
     /// not wired, fails or has no row, so a label never fails the write or the modal.
-    async fn player_label(&self, player_id: &str) -> String {
+    async fn user_label(&self, user_id: &str) -> String {
         let Some(directory) = self.svc.directory.get() else {
-            return player_id.to_string();
+            return user_id.to_string();
         };
-        match directory.users_by_id(vec![player_id.to_string()]).await {
+        match directory.users_by_id(vec![user_id.to_string()]).await {
             Ok(rows) => rows
                 .into_iter()
-                .find(|s| s.user_id.eq_ignore_ascii_case(player_id) && !s.handle.is_empty())
+                .find(|s| s.user_id.eq_ignore_ascii_case(user_id) && !s.handle.is_empty())
                 .map(|s| s.handle)
-                .unwrap_or_else(|| player_id.to_string()),
-            Err(_) => player_id.to_string(),
+                .unwrap_or_else(|| user_id.to_string()),
+            Err(_) => user_id.to_string(),
         }
     }
 
-    /// The promote modal's spec, naming the player and the group. A missing group is not
-    /// found; the player label falls back to the id (`player_label`).
+    /// The promote modal's spec, naming the user and the group. A missing group is not
+    /// found; the user label falls back to the id (`user_label`).
     async fn prepare_promote(&self, req: &PrepareCall) -> Result<Then, Error> {
-        let (player, group) = bound(req.entity.as_ref(), req.item.as_deref())?;
+        let (user, group) = bound(req.entity.as_ref(), req.item.as_deref())?;
         let name = {
             let mut conn = self.svc.store.pool.acquire().await.map_err(internal)?;
             let row = self.svc.store.group_name_tx(&mut conn, group).await.map_err(internal)?;
             row.ok_or_else(|| Error::not_found(format!("{MODULE}: no group {group}")))?.0
         };
-        let player = self.player_label(player).await;
-        Ok(Then::Confirm(promote_spec(format!("Promote {player} to admin of {name}?"))))
+        let user = self.user_label(user).await;
+        Ok(Then::Confirm(promote_spec(format!("Promote {user} to admin of {name}?"))))
     }
 
-    /// Makes the player's member row in the group an admin row, in one transaction under
+    /// Makes the user's member row in the group an admin row, in one transaction under
     /// the group lock, and emits `group.role_changed` with the operator as the actor. A
     /// repeat finds the admin role and answers NoOp, so no request id is kept.
     async fn promote(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let (player, group) = bound(req.entity.as_ref(), req.item.as_deref())?;
+        let (user, group) = bound(req.entity.as_ref(), req.item.as_deref())?;
         let store = &self.svc.store;
         let mut tx = store.pool.begin().await.map_err(internal)?;
         store.lock_group_tx(&mut tx, group).await.map_err(internal)?;
         let Some((name, group_id)) = store.group_name_tx(&mut tx, group).await.map_err(internal)? else {
             return Err(Error::not_found(format!("{MODULE}: no group {group}")));
         };
-        let Some((state, role, player_id)) =
-            store.membership_tx(&mut tx, &group_id, player).await.map_err(internal)?
+        let Some((state, role, user_id)) =
+            store.membership_tx(&mut tx, &group_id, user).await.map_err(internal)?
         else {
-            return Err(Error::invalid(format!("{MODULE}: {player} holds no row in {name}")));
+            return Err(Error::invalid(format!("{MODULE}: {user} holds no row in {name}")));
         };
         if state != STATE_MEMBER {
             return Err(Error::invalid(format!(
-                "{MODULE}: {player} holds a {state} row in {name}, not a member row"
+                "{MODULE}: {user} holds a {state} row in {name}, not a member row"
             )));
         }
         if role == ROLE_ADMIN {
             tx.rollback().await.map_err(internal)?;
-            let player = self.player_label(&player_id).await;
-            return Ok(InvokeOutcome::NoOp { message: format!("{player} was already an admin of {name}") });
+            let user = self.user_label(&user_id).await;
+            return Ok(InvokeOutcome::NoOp { message: format!("{user} was already an admin of {name}") });
         }
         // A role change: the predicate's state is written back unchanged, with the role in
         // the same statement (`memberships_role_check`).
         let updated = store
-            .promote_tx(&mut tx, &group_id, &player_id, STATE_MEMBER, STATE_MEMBER, ROLE_ADMIN)
+            .promote_tx(&mut tx, &group_id, &user_id, STATE_MEMBER, STATE_MEMBER, ROLE_ADMIN)
             .await
             .map_err(internal)?;
         if updated.is_none() {
-            return Err(Error::conflict(format!("{MODULE}: {player}'s row in {name} changed; refresh")));
+            return Err(Error::conflict(format!("{MODULE}: {user}'s row in {name} changed; refresh")));
         }
         self.svc
             .bus
@@ -159,7 +159,7 @@ impl GroupsAdmin {
                 &groupsevents::ROLE_CHANGED,
                 &groupsevents::RoleChanged {
                     group_id: group_id.clone(),
-                    user_id: player_id.clone(),
+                    user_id: user_id.clone(),
                     role: ROLE_ADMIN.to_string(),
                     actor_kind: groupsevents::ACTOR_OPERATOR.to_string(),
                     actor_id: String::new(),
@@ -168,21 +168,21 @@ impl GroupsAdmin {
             .await
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
-        let player = self.player_label(&player_id).await;
-        Ok(InvokeOutcome::Ok { message: format!("{player} is now an admin of {name}"), reveal: None, redirect: None })
+        let user = self.user_label(&user_id).await;
+        Ok(InvokeOutcome::Ok { message: format!("{user} is now an admin of {name}"), reveal: None, redirect: None })
     }
 }
 
-/// A promote's bound element: the entity is `player:<uuid>` and the item the group's
+/// A promote's bound element: the entity is `user:<uuid>` and the item the group's
 /// uuid, both uuid-shaped (shape only; case is not checked, since the lock key and the
 /// `::uuid` cast fold case), or the call is invalid before any statement.
 fn bound<'a>(entity: Option<&'a EntityRef>, item: Option<&'a str>) -> Result<(&'a str, &'a str), Error> {
-    let player = match entity {
+    let user = match entity {
         Some(e) if e.kind == KIND && is_uuid_text(&e.id) => e.id.as_str(),
-        _ => return Err(Error::invalid(format!("{MODULE}: the action needs a player"))),
+        _ => return Err(Error::invalid(format!("{MODULE}: the action needs a user"))),
     };
     match item {
-        Some(group) if is_uuid_text(group) => Ok((player, group)),
+        Some(group) if is_uuid_text(group) => Ok((user, group)),
         _ => Err(Error::invalid(format!("{MODULE}: the action needs a group"))),
     }
 }
@@ -202,12 +202,12 @@ fn promote_spec(body: String) -> ConfirmSpec {
     }
 }
 
-/// The entity id of a player panel's request.
-fn player_id(req: &PanelQuery) -> Result<&str, Error> {
+/// The entity id of a user panel's request.
+fn user_id(req: &PanelQuery) -> Result<&str, Error> {
     match &req.entity {
         Some(entity) if entity.kind == KIND && is_uuid_text(&entity.id) => Ok(&entity.id),
         Some(entity) if entity.kind == KIND => Err(Error::invalid(format!("{MODULE}: malformed id"))),
-        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a player"))),
+        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a user"))),
     }
 }
 
@@ -275,7 +275,7 @@ fn membership_row(m: &AdminMembershipRow) -> Row {
     }
 }
 
-/// The Groups tab panel: the page's rows, the meta "N" over every row the player holds,
+/// The Groups tab panel: the page's rows, the meta "N" over every row the user holds,
 /// and no total, so the portal draws a foot only when a next page exists.
 pub(crate) fn groups_body(rows: &[AdminMembershipRow], total: i64, next_cursor: Option<String>) -> PanelBody {
     let table = DataTable {
@@ -352,7 +352,7 @@ fn promote_decl() -> ActionDecl {
         danger: false,
         multi: false,
         min_role: Role::Operator,
-        then: Then::Confirm(promote_spec("Promote this player to admin of this group?".to_string())),
+        then: Then::Confirm(promote_spec("Promote this user to admin of this group?".to_string())),
         implemented: true,
         emphasis: Emphasis::Ghost,
         trailing_icon: false,

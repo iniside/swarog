@@ -118,7 +118,7 @@ fn unique_suffix() -> u64 {
 }
 
 /// A canonical-uuid-shaped, per-call-unique id — deterministic scaffolding rather than
-/// left to `gen_random_uuid()` chance, so a test needing a STABLE player id across
+/// left to `gen_random_uuid()` chance, so a test needing a STABLE user id across
 /// several calls (the self-kick guard) can reconstruct the same value.
 pub(crate) fn fixed_uuid(tier: u8) -> String {
     format!("{tier:02x}000000-0000-4000-8000-{:012x}", unique_suffix() & 0xFFFF_FFFF_FFFF)
@@ -127,7 +127,7 @@ pub(crate) fn fixed_uuid(tier: u8) -> String {
 /// An in-memory `accountsapi::Directory` — never the real `accounts` impl crate
 /// (fortress rule: a module never imports another module's impl).
 pub(crate) struct FakeDirectory {
-    players: Mutex<HashMap<String, UserSummary>>,
+    users: Mutex<HashMap<String, UserSummary>>,
     fail_lookup: AtomicBool,
     fail_handle: AtomicBool,
 }
@@ -135,14 +135,14 @@ pub(crate) struct FakeDirectory {
 impl FakeDirectory {
     pub(crate) fn new() -> Self {
         FakeDirectory {
-            players: Mutex::new(HashMap::new()),
+            users: Mutex::new(HashMap::new()),
             fail_lookup: AtomicBool::new(false),
             fail_handle: AtomicBool::new(false),
         }
     }
 
     pub(crate) fn insert(&self, id: &str, handle: &str) {
-        self.players.lock().unwrap().insert(
+        self.users.lock().unwrap().insert(
             id.to_string(),
             UserSummary {
                 user_id: id.to_string(),
@@ -165,11 +165,11 @@ impl Directory for FakeDirectory {
         if self.fail_lookup.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
         }
-        let players = self.players.lock().unwrap();
+        let users = self.users.lock().unwrap();
         Ok(ids
             .iter()
             .filter_map(|id| {
-                players.iter().find(|(k, _)| k.eq_ignore_ascii_case(id)).map(|(_, v)| v.clone())
+                users.iter().find(|(k, _)| k.eq_ignore_ascii_case(id)).map(|(_, v)| v.clone())
             })
             .collect())
     }
@@ -178,8 +178,8 @@ impl Directory for FakeDirectory {
         if self.fail_handle.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
         }
-        let players = self.players.lock().unwrap();
-        Ok(players.values().find(|p| p.handle.eq_ignore_ascii_case(&handle)).cloned())
+        let users = self.users.lock().unwrap();
+        Ok(users.values().find(|p| p.handle.eq_ignore_ascii_case(&handle)).cloned())
     }
 }
 

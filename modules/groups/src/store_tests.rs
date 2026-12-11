@@ -16,13 +16,13 @@ fn is_check_violation(e: &sqlx::Error) -> bool {
 }
 
 async fn try_insert(pool: &sqlx::PgPool, group_id: &str, state: &str, role: &str) -> Result<(), sqlx::Error> {
-    let player_id = unique_uuid(pool).await;
+    let user_id = unique_uuid(pool).await;
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role) \
          VALUES ($1::uuid, $2::uuid, $3, $4)",
     )
     .bind(group_id)
-    .bind(&player_id)
+    .bind(&user_id)
     .bind(state)
     .bind(role)
     .execute(pool)

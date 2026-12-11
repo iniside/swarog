@@ -30,7 +30,7 @@ pub(crate) struct MyGroupRow {
 
 /// One membership row of a group, as `members`/`pending` list it.
 pub(crate) struct MemberRow {
-    pub(crate) player_id: String,
+    pub(crate) user_id: String,
     pub(crate) state: String,
     pub(crate) role: String,
     pub(crate) created_at: String,
@@ -60,8 +60,8 @@ pub(crate) struct AdminGroupRow {
 /// The admin Groups tab's page size, as the friends and inventory tabs.
 pub(crate) const ADMIN_PAGE_SIZE: usize = 25;
 
-/// One row of a player's admin Groups tab, as [`Store::admin_page`] reads it: the
-/// player's membership row in one group, in any state, with the group's name and its
+/// One row of a user's admin Groups tab, as [`Store::admin_page`] reads it: the
+/// user's membership row in one group, in any state, with the group's name and its
 /// live member count taken in the SAME statement as the row.
 pub(crate) struct AdminMembershipRow {
     pub(crate) group_id: String,
@@ -71,7 +71,7 @@ pub(crate) struct AdminMembershipRow {
     pub(crate) role: String,
     /// The group's `member` rows; pending rows are not members.
     pub(crate) members: i64,
-    /// The UTC day (`YYYY-MM-DD`) the player's row in the group was CREATED: the join, the
+    /// The UTC day (`YYYY-MM-DD`) the user's row in the group was CREATED: the join, the
     /// invite or the request, whichever came first. Accepting an invite or a request does
     /// not move it, since no column records that instant.
     pub(crate) joined: String,
@@ -94,8 +94,8 @@ fn group_lock_key(group_id: &str) -> i64 {
     namespaced_key(b"groups.group/", group_id)
 }
 
-fn player_lock_key(player_id: &str) -> i64 {
-    namespaced_key(b"groups.player/", player_id)
+fn user_lock_key(user_id: &str) -> i64 {
+    namespaced_key(b"groups.user/", user_id)
 }
 
 fn namespaced_key(namespace: &[u8], id: &str) -> i64 {
@@ -122,14 +122,14 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) async fn is_player_purged_tx(
+    pub(crate) async fn is_user_purged_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM groups.purged_players WHERE player_id = $1::uuid")
-                .bind(player_id)
+            sqlx::query_scalar("SELECT 1 FROM groups.purged_users WHERE user_id = $1::uuid")
+                .bind(user_id)
                 .fetch_optional(&mut *conn)
                 .await?;
         Ok(found.is_some())
@@ -137,56 +137,56 @@ impl Store {
 
     /// The purge backlog: tombstones the sweep still owes work
     /// on, and the oldest one's UTC day `YYYY-MM-DD` (`""` when nothing is outstanding).
-    /// `purged_players_claim_idx` serves the predicate, so the cost tracks
-    /// outstanding work rather than the permanent row per deleted player.
+    /// `purged_users_claim_idx` serves the predicate, so the cost tracks
+    /// outstanding work rather than the permanent row per deleted user.
     pub(crate) async fn pending_purges(&self) -> Result<(i64, String), sqlx::Error> {
         let (count, oldest) = sqlx::query_as::<_, (i64, Option<String>)>(
             "SELECT count(*)::bigint, to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') \
-             FROM groups.purged_players WHERE swept_at IS NULL",
+             FROM groups.purged_users WHERE swept_at IS NULL",
         )
         .fetch_one(&self.pool)
         .await?;
         Ok((count, oldest.unwrap_or_default()))
     }
 
-    pub(crate) async fn plant_purged_player_tx(
+    pub(crate) async fn plant_purged_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         handle: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO groups.purged_players (player_id, handle) VALUES ($1::uuid, $2) \
+            "INSERT INTO groups.purged_users (user_id, handle) VALUES ($1::uuid, $2) \
              ON CONFLICT DO NOTHING",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(handle)
         .execute(&mut *conn)
         .await?;
         Ok(())
     }
 
-    /// The groups a purged player still holds a row in, up to `limit`. Ordered by
+    /// The groups a purged user still holds a row in, up to `limit`. Ordered by
     /// `groups.memberships.group_id` — the TABLE's column, not the `::text` output column an
     /// unqualified name would bind to, so the sort is on the stored value rather than on a
-    /// cast. No index serves either spelling (`memberships_player_idx` is
-    /// `(player_id, state, created_at DESC, group_id DESC)`, the primary key
-    /// `(group_id, player_id)`); the sort is affordable because it is bounded by one player's
+    /// cast. No index serves either spelling (`memberships_user_idx` is
+    /// `(user_id, state, created_at DESC, group_id DESC)`, the primary key
+    /// `(group_id, user_id)`); the sort is affordable because it is bounded by one user's
     /// memberships.
     ///
     /// The sweep deletes as it goes, so a later call inside the same transaction no longer
     /// sees what it already removed.
-    pub(crate) async fn player_groups_tx(
+    pub(crate) async fn user_groups_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         limit: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
         let rows = sqlx::query_as::<_, (String,)>(
-            "SELECT group_id::text FROM groups.memberships WHERE player_id = $1::uuid \
+            "SELECT group_id::text FROM groups.memberships WHERE user_id = $1::uuid \
               ORDER BY groups.memberships.group_id LIMIT $2",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(limit)
         .fetch_all(&mut *conn)
         .await?;
@@ -199,10 +199,10 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT player_id::text FROM groups.purged_players \
+            "SELECT user_id::text FROM groups.purged_users \
               WHERE swept_at IS NULL \
-              ORDER BY groups.purged_players.skipped_at NULLS FIRST, \
-                       groups.purged_players.player_id \
+              ORDER BY groups.purged_users.skipped_at NULLS FIRST, \
+                       groups.purged_users.user_id \
               LIMIT $1 FOR UPDATE SKIP LOCKED",
         )
         .bind(limit)
@@ -210,13 +210,13 @@ impl Store {
         .await
     }
 
-    pub(crate) async fn lock_player_tx(
+    pub(crate) async fn lock_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(player_lock_key(player_id))
+            .bind(user_lock_key(user_id))
             .execute(&mut *conn)
             .await?;
         Ok(())
@@ -244,13 +244,13 @@ impl Store {
     pub(crate) async fn visible_role(
         &self,
         group_id: &str,
-        player_id: &str,
+        user_id: &str,
         member: &str,
         required_role: &str,
     ) -> Result<Option<String>, sqlx::Error> {
         let res = sqlx::query_as::<_, (String, String)>(VISIBLE_ROLE_SQL)
             .bind(group_id)
-            .bind(player_id)
+            .bind(user_id)
             .bind(member)
             .bind(required_role)
             .fetch_optional(&self.pool)
@@ -264,19 +264,19 @@ impl Store {
 
     /// [`Store::visible_role`] re-asked inside the transaction, under the group lock: the
     /// pool read is only ever a pre-check, and a role that changed in between must not
-    /// authorize the write. Answers `(role, canonical player id)` — the write that
+    /// authorize the write. Answers `(role, canonical user id)` — the write that
     /// follows may put the caller's id in an event payload.
     pub(crate) async fn visible_role_tx(
         &self,
         conn: &mut PgConnection,
         group_id: &str,
-        player_id: &str,
+        user_id: &str,
         member: &str,
         required_role: &str,
     ) -> Result<Option<(String, String)>, sqlx::Error> {
         let res = sqlx::query_as::<_, (String, String)>(VISIBLE_ROLE_SQL)
             .bind(group_id)
-            .bind(player_id)
+            .bind(user_id)
             .bind(member)
             .bind(required_role)
             .fetch_optional(&mut *conn)
@@ -389,19 +389,19 @@ impl Store {
         &self,
         conn: &mut PgConnection,
         group_id: &str,
-        player_id: &str,
+        user_id: &str,
         state: &str,
         role: &str,
     ) -> Result<Option<(String, String, String)>, sqlx::Error> {
         sqlx::query_as::<_, (String, String, String)>(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO groups.memberships (group_id, player_id, state, role) \
+            "INSERT INTO groups.memberships (group_id, user_id, state, role) \
              VALUES ($1::uuid, $2::uuid, $3, $4) \
-             ON CONFLICT (group_id, player_id) DO NOTHING \
-             RETURNING group_id::text, player_id::text, {}",
+             ON CONFLICT (group_id, user_id) DO NOTHING \
+             RETURNING group_id::text, user_id::text, {}",
             created_text("created_at")
         )))
         .bind(group_id)
-        .bind(player_id)
+        .bind(user_id)
         .bind(state)
         .bind(role)
         .fetch_optional(&mut *conn)
@@ -411,22 +411,22 @@ impl Store {
     /// The subject's row, whatever state it holds. Read under the group lock, so the
     /// state it reports is the one the following write acts on.
     ///
-    /// Answers `(state, role, canonical player id)`. The id is the DATABASE's spelling:
-    /// the predicate is `player_id = $2::uuid`, so two textually different but uuid-EQUAL
+    /// Answers `(state, role, canonical user id)`. The id is the DATABASE's spelling:
+    /// the predicate is `user_id = $2::uuid`, so two textually different but uuid-EQUAL
     /// spellings both find this row, and a caller comparing subjects must compare what
     /// the column holds rather than what it was handed.
     pub(crate) async fn membership_tx(
         &self,
         conn: &mut PgConnection,
         group_id: &str,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<(String, String, String)>, sqlx::Error> {
         let res = sqlx::query_as::<_, (String, String, String)>(
-            "SELECT state, role, player_id::text FROM groups.memberships \
-              WHERE group_id = $1::uuid AND player_id = $2::uuid",
+            "SELECT state, role, user_id::text FROM groups.memberships \
+              WHERE group_id = $1::uuid AND user_id = $2::uuid",
         )
         .bind(group_id)
-        .bind(player_id)
+        .bind(user_id)
         .fetch_optional(&mut *conn)
         .await;
         match res {
@@ -444,18 +444,18 @@ impl Store {
         &self,
         conn: &mut PgConnection,
         group_id: &str,
-        player_id: &str,
+        user_id: &str,
         from_state: &str,
         member: &str,
         role: &str,
     ) -> Result<Option<(String, String)>, sqlx::Error> {
         sqlx::query_as::<_, (String, String)>(
             "UPDATE groups.memberships SET state = $4, role = $5 \
-              WHERE group_id = $1::uuid AND player_id = $2::uuid AND state = $3 \
-             RETURNING group_id::text, player_id::text",
+              WHERE group_id = $1::uuid AND user_id = $2::uuid AND state = $3 \
+             RETURNING group_id::text, user_id::text",
         )
         .bind(group_id)
-        .bind(player_id)
+        .bind(user_id)
         .bind(from_state)
         .bind(member)
         .bind(role)
@@ -469,15 +469,15 @@ impl Store {
         &self,
         conn: &mut PgConnection,
         group_id: &str,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<(String, String, String, String)>, sqlx::Error> {
         let res = sqlx::query_as::<_, (String, String, String, String)>(
             "DELETE FROM groups.memberships \
-              WHERE group_id = $1::uuid AND player_id = $2::uuid \
-             RETURNING state, role, group_id::text, player_id::text",
+              WHERE group_id = $1::uuid AND user_id = $2::uuid \
+             RETURNING state, role, group_id::text, user_id::text",
         )
         .bind(group_id)
-        .bind(player_id)
+        .bind(user_id)
         .fetch_optional(&mut *conn)
         .await;
         match res {
@@ -491,7 +491,7 @@ impl Store {
     /// `groups.groups` has no other collector, and a `groups.memberships` row pointing at
     /// a deleted group is unreachable by every op in the contract.
     ///
-    /// Returns the removed rows' player ids as the DATABASE spells them: each one is a
+    /// Returns the removed rows' user ids as the DATABASE spells them: each one is a
     /// pending relation that ends here, and its caller owes the log a terminal event.
     pub(crate) async fn delete_group_tx(
         &self,
@@ -500,7 +500,7 @@ impl Store {
     ) -> Result<Vec<String>, sqlx::Error> {
         let removed = sqlx::query_as::<_, (String,)>(
             "DELETE FROM groups.memberships WHERE group_id = $1::uuid \
-             RETURNING player_id::text",
+             RETURNING user_id::text",
         )
         .bind(group_id)
         .fetch_all(&mut *conn)
@@ -516,11 +516,11 @@ impl Store {
     /// breaks the tie on rows sharing a timestamp that a bare `created_at <` would skip or
     /// repeat.
     ///
-    /// A `player_id` that is not a uuid is an EMPTY page, not a 500: a non-uuid identity
+    /// A `user_id` that is not a uuid is an EMPTY page, not a 500: a non-uuid identity
     /// holds no membership.
     pub(crate) async fn page_mine(
         &self,
-        player_id: &str,
+        user_id: &str,
         after: Option<(&str, &str)>,
         limit: i64,
     ) -> Result<Vec<MyGroupRow>, sqlx::Error> {
@@ -532,7 +532,7 @@ impl Store {
                         "$4",
                     )),
                 )
-                .bind(player_id)
+                .bind(user_id)
                 .bind(created_at)
                 .bind(id)
                 .bind(limit)
@@ -543,7 +543,7 @@ impl Store {
                 sqlx::query_as::<_, (String, String, String, String, String, String, String)>(
                     sqlx::AssertSqlSafe(mine_sql("", "$2")),
                 )
-                .bind(player_id)
+                .bind(user_id)
                 .bind(limit)
                 .fetch_all(&self.pool)
                 .await
@@ -573,7 +573,7 @@ impl Store {
             Some((created_at, id)) => {
                 sqlx::query_as::<_, (String, String, String, String)>(sqlx::AssertSqlSafe(group_page_sql(
                     state_clause,
-                    "AND (created_at, player_id) < ($2::timestamptz, $3::uuid)",
+                    "AND (created_at, user_id) < ($2::timestamptz, $3::uuid)",
                     "$4",
                 )))
                 .bind(group_id)
@@ -627,14 +627,14 @@ impl Store {
         }
     }
 
-    /// One keyset page of EVERY row `player_id` holds, all states, newest row first:
+    /// One keyset page of EVERY row `user_id` holds, all states, newest row first:
     /// `page_mine`'s order and keyset `(m.created_at, m.group_id)`, plus each group's live
     /// member count. `member` is the member state (`COUNTS_LATERAL`'s `$1`). A
-    /// `player_id` that is not a uuid is an empty page.
+    /// `user_id` that is not a uuid is an empty page.
     pub(crate) async fn admin_page(
         &self,
         member: &str,
-        player_id: &str,
+        user_id: &str,
         after: Option<(&str, &str)>,
         limit: i64,
     ) -> Result<Vec<AdminMembershipRow>, sqlx::Error> {
@@ -646,7 +646,7 @@ impl Store {
                     "$5",
                 )))
                 .bind(member)
-                .bind(player_id)
+                .bind(user_id)
                 .bind(created_at)
                 .bind(id)
                 .bind(limit)
@@ -656,7 +656,7 @@ impl Store {
             None => {
                 sqlx::query_as::<_, Raw>(sqlx::AssertSqlSafe(admin_page_sql("", "$3")))
                     .bind(member)
-                    .bind(player_id)
+                    .bind(user_id)
                     .bind(limit)
                     .fetch_all(&self.pool)
                     .await
@@ -669,13 +669,13 @@ impl Store {
         }
     }
 
-    /// Every row `player_id` holds, all states: the Groups tab's count and meta. A
-    /// `player_id` that is not a uuid holds none.
-    pub(crate) async fn admin_count(&self, player_id: &str) -> Result<i64, sqlx::Error> {
+    /// Every row `user_id` holds, all states: the Groups tab's count and meta. A
+    /// `user_id` that is not a uuid holds none.
+    pub(crate) async fn admin_count(&self, user_id: &str) -> Result<i64, sqlx::Error> {
         let res = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM groups.memberships WHERE player_id = $1::uuid",
+            "SELECT count(*) FROM groups.memberships WHERE user_id = $1::uuid",
         )
-        .bind(player_id)
+        .bind(user_id)
         .fetch_one(&self.pool)
         .await;
         match res {
@@ -690,10 +690,10 @@ impl Store {
 /// non-admin and a nonexistent group leave by the same door.
 ///
 /// Selects the id as the DATABASE spells it alongside the role: the predicate is
-/// `player_id = $2::uuid`, so a uuid-EQUAL but differently-spelled caller id authorizes
+/// `user_id = $2::uuid`, so a uuid-EQUAL but differently-spelled caller id authorizes
 /// fine — and an id that goes on to reach an event payload must be the canonical one.
-const VISIBLE_ROLE_SQL: &str = "SELECT role, player_id::text FROM groups.memberships \
-      WHERE group_id = $1::uuid AND player_id = $2::uuid AND state = $3 \
+const VISIBLE_ROLE_SQL: &str = "SELECT role, user_id::text FROM groups.memberships \
+      WHERE group_id = $1::uuid AND user_id = $2::uuid AND state = $3 \
         AND ($4::text = '' OR role = $4::text)";
 
 pub(crate) const MEMBER_ROWS: &str = "state = 'member'";
@@ -708,7 +708,7 @@ fn mine_sql(cut: &str, limit: &str) -> String {
         "SELECT g.id::text, g.name, g.join_policy, {group_created}, m.state, m.role, \
                 {joined} \
            FROM groups.memberships m JOIN groups.groups g ON g.id = m.group_id \
-          WHERE m.player_id = $1::uuid {cut} \
+          WHERE m.user_id = $1::uuid {cut} \
           ORDER BY m.created_at DESC, m.group_id DESC LIMIT {limit}"
     )
 }
@@ -716,13 +716,13 @@ fn mine_sql(cut: &str, limit: &str) -> String {
 fn group_page_sql(state_clause: &str, cut: &str, limit: &str) -> String {
     let joined = created_text("created_at");
     format!(
-        "SELECT player_id::text, state, role, {joined} FROM groups.memberships \
+        "SELECT user_id::text, state, role, {joined} FROM groups.memberships \
           WHERE group_id = $1::uuid AND ({state_clause}) {cut} \
-          ORDER BY created_at DESC, player_id DESC LIMIT {limit}"
+          ORDER BY created_at DESC, user_id DESC LIMIT {limit}"
     )
 }
 
-/// `$1` is the member state (for `COUNTS_LATERAL`), `$2` the player; the keyed variant
+/// `$1` is the member state (for `COUNTS_LATERAL`), `$2` the user; the keyed variant
 /// adds the cursor at `$3`/`$4`, which is why `limit` moves.
 fn admin_page_sql(cut: &str, limit: &str) -> String {
     let sort_at = created_text("m.created_at");
@@ -731,7 +731,7 @@ fn admin_page_sql(cut: &str, limit: &str) -> String {
                 to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), {sort_at} \
            FROM groups.memberships m JOIN groups.groups g ON g.id = m.group_id \
            JOIN LATERAL ({COUNTS_LATERAL}) c ON true \
-          WHERE m.player_id = $2::uuid {cut} \
+          WHERE m.user_id = $2::uuid {cut} \
           ORDER BY m.created_at DESC, m.group_id DESC LIMIT {limit}"
     )
 }
@@ -765,9 +765,9 @@ fn row_to_my_group(
 }
 
 fn row_to_member(row: (String, String, String, String)) -> MemberRow {
-    let (player_id, state, role, created_at) = row;
+    let (user_id, state, role, created_at) = row;
     MemberRow {
-        player_id,
+        user_id,
         state,
         role,
         created_at,

@@ -22,14 +22,14 @@ use crate::store::{is_invalid_uuid, MemberRow, Store, MEMBER_ROWS, PENDING_ROWS}
 /// the operation: a 403 would confirm the id names a real group.
 pub(crate) const NOT_FOUND: &str = "group not found";
 
-pub(crate) const NO_SUCH_PLAYER: &str = "no player with that handle";
+pub(crate) const NO_SUCH_USER: &str = "no user with that handle";
 
 pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 
 /// What `create`/`join` answer a caller whose account is already tombstoned. `Conflict`, not
-/// `NotFound`: the request is well-formed and names a real past player — what is stale is
+/// `NotFound`: the request is well-formed and names a real past user — what is stale is
 /// the identity it carries.
-pub(crate) const PLAYER_DELETED: &str = "this account has been deleted";
+pub(crate) const USER_DELETED: &str = "this account has been deleted";
 
 /// `decision` on `respond`/`decide`. Not `groupsapi` consts: the contract states the two
 /// literals in prose, and adding exported consts is a contract change.
@@ -97,7 +97,7 @@ pub(crate) fn cursor_within_cap(cursor: &str) -> bool {
 }
 
 /// base64url-no-pad over `"{created_at}|{id}"` — opaque so the keyset stays this module's
-/// business. The id half is the group id for `list_mine` and the player id for
+/// business. The id half is the group id for `list_mine` and the user id for
 /// `members`/`pending`; both are uuids, so one codec serves both keysets.
 pub(crate) fn encode_cursor(created_at: &str, id: &str) -> String {
     B64.encode(format!("{created_at}|{id}"))
@@ -186,7 +186,7 @@ pub(crate) fn validate_name(name: &str) -> Result<(), Error> {
 /// unreachable. A MISS never reaches here: it is an absent summary, which keeps its row
 /// with an empty handle.
 fn directory_unavailable(e: Error) -> Error {
-    Error::unavailable(format!("player directory unavailable: {}", e.msg))
+    Error::unavailable(format!("user directory unavailable: {}", e.msg))
 }
 
 /// A `22P02` on a statement that binds the caller's own identity can only be that
@@ -194,7 +194,7 @@ fn directory_unavailable(e: Error) -> Error {
 /// binds it alone — so it is a 400, not the 500 the raw SQLSTATE would produce.
 fn write_error(e: sqlx::Error) -> Error {
     if is_invalid_uuid(&e) {
-        Error::invalid("player identity is not a valid uuid")
+        Error::invalid("user identity is not a valid uuid")
     } else {
         internal(e)
     }
@@ -212,7 +212,7 @@ fn wire_state(db_state: &str) -> Result<&'static str, Error> {
 
 /// The ONE join between the directory's ids and the database's. Both spaces are canonical
 /// lowercase today, so the case-insensitive compare changes no outcome — it exists so the
-/// call sites cannot drift into disagreeing about what "the same player" means.
+/// call sites cannot drift into disagreeing about what "the same user" means.
 fn summary_of<'a>(summaries: &'a [UserSummary], id: &str) -> Option<&'a UserSummary> {
     summaries
         .iter()
@@ -220,11 +220,11 @@ fn summary_of<'a>(summaries: &'a [UserSummary], id: &str) -> Option<&'a UserSumm
 }
 
 fn member_of(row: MemberRow, summaries: &[UserSummary]) -> Result<MemberSummary, Error> {
-    let handle = summary_of(summaries, &row.player_id)
+    let handle = summary_of(summaries, &row.user_id)
         .map(|s| s.handle.clone())
         .unwrap_or_default();
     Ok(MemberSummary {
-        user_id: row.player_id,
+        user_id: row.user_id,
         handle,
         state: wire_state(&row.state)?.to_string(),
         role: row.role,
@@ -259,7 +259,7 @@ impl Service {
         identity
             .user_id()
             .map(str::to_string)
-            .ok_or_else(|| Error::invalid("missing player identity"))
+            .ok_or_else(|| Error::invalid("missing user identity"))
     }
 
     /// The visibility gate for the two paged reads. `required_role` empty admits any
@@ -284,8 +284,8 @@ impl Service {
     pub(crate) async fn hydrate(&self, rows: &[MemberRow]) -> Result<Vec<UserSummary>, Error> {
         let mut ids: Vec<String> = Vec::with_capacity(rows.len());
         for row in rows {
-            if !ids.iter().any(|id| id == &row.player_id) {
-                ids.push(row.player_id.clone());
+            if !ids.iter().any(|id| id == &row.user_id) {
+                ids.push(row.user_id.clone());
             }
         }
         if ids.is_empty() {
@@ -334,7 +334,7 @@ impl Service {
         let has_more = rows.len() as i64 > limit;
         rows.truncate(limit as usize);
         let next_cursor = match rows.last() {
-            Some(last) if has_more => encode_cursor(&last.created_at, &last.player_id),
+            Some(last) if has_more => encode_cursor(&last.created_at, &last.user_id),
             _ => String::new(),
         };
 
@@ -356,16 +356,16 @@ impl Service {
         policy: &'static str,
     ) -> Result<GroupSummary, Error> {
         self.store
-            .lock_player_tx(&mut *conn, me)
+            .lock_user_tx(&mut *conn, me)
             .await
             .map_err(internal)?;
         if self
             .store
-            .is_player_purged_tx(&mut *conn, me)
+            .is_user_purged_tx(&mut *conn, me)
             .await
             .map_err(internal)?
         {
-            return Err(Error::conflict(PLAYER_DELETED));
+            return Err(Error::conflict(USER_DELETED));
         }
         let (group_id, creator_id, created_at) = self
             .store
@@ -426,7 +426,7 @@ impl Service {
         group_id: &str,
     ) -> Result<MemberSummary, Error> {
         self.store
-            .lock_player_tx(&mut *conn, me)
+            .lock_user_tx(&mut *conn, me)
             .await
             .map_err(internal)?;
         self.store
@@ -435,11 +435,11 @@ impl Service {
             .map_err(internal)?;
         if self
             .store
-            .is_player_purged_tx(&mut *conn, me)
+            .is_user_purged_tx(&mut *conn, me)
             .await
             .map_err(internal)?
         {
-            return Err(Error::conflict(PLAYER_DELETED));
+            return Err(Error::conflict(USER_DELETED));
         }
         let (policy, group_id) = self
             .store
@@ -469,7 +469,7 @@ impl Service {
             )));
         }
 
-        let (group_id, player_id, joined_at) = self
+        let (group_id, user_id, joined_at) = self
             .store
             .insert_membership_tx(&mut *conn, &group_id, me, state, role)
             .await
@@ -482,7 +482,7 @@ impl Service {
                     &groupsevents::MEMBER_JOINED,
                     &groupsevents::MemberJoined {
                         group_id,
-                        user_id: player_id.clone(),
+                        user_id: user_id.clone(),
                         role: role.to_string(),
                     },
                 )
@@ -491,7 +491,7 @@ impl Service {
         }
 
         Ok(MemberSummary {
-            user_id: player_id,
+            user_id: user_id,
             handle,
             state: state.to_string(),
             role: role.to_string(),
@@ -507,7 +507,7 @@ impl Service {
         target_id: &str,
     ) -> Result<(), Error> {
         self.store
-            .lock_player_tx(&mut *conn, target_id)
+            .lock_user_tx(&mut *conn, target_id)
             .await
             .map_err(internal)?;
         self.store
@@ -525,11 +525,11 @@ impl Service {
         }
         if self
             .store
-            .is_player_purged_tx(&mut *conn, target_id)
+            .is_user_purged_tx(&mut *conn, target_id)
             .await
             .map_err(internal)?
         {
-            return Err(Error::not_found(NO_SUCH_PLAYER));
+            return Err(Error::not_found(NO_SUCH_USER));
         }
         let counts = self
             .store
@@ -548,7 +548,7 @@ impl Service {
             .map_err(internal)?;
         if inserted.is_none() {
             return Err(Error::conflict(
-                "that player already has a relation to this group",
+                "that user already has a relation to this group",
             ));
         }
         Ok(())
@@ -580,7 +580,7 @@ impl User for Service {
         }
     }
 
-    /// The player id comes from `identity` (gateway-verified), NEVER from a body field.
+    /// The user id comes from `identity` (gateway-verified), NEVER from a body field.
     async fn list_mine(
         &self,
         identity: Identity,
@@ -701,7 +701,7 @@ impl User for Service {
             .delete_membership_tx(&mut tx, &group_id, &me)
             .await
             .map_err(internal)?;
-        let (deleted_state, _, group_id, player_id) = match deleted {
+        let (deleted_state, _, group_id, user_id) = match deleted {
             Some(row) => row,
             None => {
                 tx.rollback().await.map_err(internal)?;
@@ -730,8 +730,8 @@ impl User for Service {
                 &groupsevents::MEMBER_LEFT,
                 &groupsevents::MemberLeft {
                     group_id: group_id.clone(),
-                    user_id: player_id.clone(),
-                    actor_id: player_id.clone(),
+                    user_id: user_id.clone(),
+                    actor_id: user_id.clone(),
                     reason: reason.to_string(),
                 },
             )
@@ -781,7 +781,7 @@ impl User for Service {
             .find_by_handle(target_handle)
             .await
             .map_err(directory_unavailable)?
-            .ok_or_else(|| Error::not_found(NO_SUCH_PLAYER))?;
+            .ok_or_else(|| Error::not_found(NO_SUCH_USER))?;
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         match self.invite_tx(&mut tx, &me, &group_id, &target.user_id).await {
@@ -838,7 +838,7 @@ impl User for Service {
                 )
                 .await
                 .map_err(internal)?;
-            let (group_id, player_id) = match promoted {
+            let (group_id, user_id) = match promoted {
                 Some(row) => row,
                 None => {
                     tx.rollback().await.map_err(internal)?;
@@ -851,7 +851,7 @@ impl User for Service {
                     &groupsevents::MEMBER_JOINED,
                     &groupsevents::MemberJoined {
                         group_id,
-                        user_id: player_id,
+                        user_id: user_id,
                         role: ROLE_MEMBER.to_string(),
                     },
                 )
@@ -863,8 +863,8 @@ impl User for Service {
                 .delete_membership_tx(&mut tx, &group_id, &me)
                 .await
                 .map_err(internal)?;
-            let (group_id, player_id) = match deleted {
-                Some((_, _, group_id, player_id)) => (group_id, player_id),
+            let (group_id, user_id) = match deleted {
+                Some((_, _, group_id, user_id)) => (group_id, user_id),
                 None => {
                     tx.rollback().await.map_err(internal)?;
                     return Err(internal("invitation vanished while the group was locked"));
@@ -876,8 +876,8 @@ impl User for Service {
                     &groupsevents::MEMBER_LEFT,
                     &groupsevents::MemberLeft {
                         group_id,
-                        user_id: player_id.clone(),
-                        actor_id: player_id,
+                        user_id: user_id.clone(),
+                        actor_id: user_id,
                         reason: REASON_DECLINED.to_string(),
                     },
                 )
@@ -936,7 +936,7 @@ impl User for Service {
         // uuid-EQUAL while differing byte for byte (braced or hyphen-shifted -- not
         // case, which the prior `eq_ignore_ascii_case` guard already covered), so
         // comparing them directly lets an admin kick itself through `decide`. The
-        // subject's row was found by `player_id = $2::uuid`, so it is the same row the
+        // subject's row was found by `user_id = $2::uuid`, so it is the same row the
         // admin probe answered `actor_id` from.
         if subject_canonical == actor_id {
             tx.rollback().await.map_err(internal)?;
@@ -950,8 +950,8 @@ impl User for Service {
             if state != STATE_REQUESTED {
                 tx.rollback().await.map_err(internal)?;
                 return Err(Error::conflict(match state {
-                    STATE_INVITED => "an invitation is the invited player's to accept",
-                    _ => "that player is already a member",
+                    STATE_INVITED => "an invitation is the invited user's to accept",
+                    _ => "that user is already a member",
                 }));
             }
             let promoted = self
@@ -966,7 +966,7 @@ impl User for Service {
                 )
                 .await
                 .map_err(internal)?;
-            let (group_id, player_id) = match promoted {
+            let (group_id, user_id) = match promoted {
                 Some(row) => row,
                 None => {
                     tx.rollback().await.map_err(internal)?;
@@ -979,7 +979,7 @@ impl User for Service {
                     &groupsevents::MEMBER_JOINED,
                     &groupsevents::MemberJoined {
                         group_id,
-                        user_id: player_id,
+                        user_id: user_id,
                         role: ROLE_MEMBER.to_string(),
                     },
                 )
@@ -991,7 +991,7 @@ impl User for Service {
                 .delete_membership_tx(&mut tx, &group_id, &subject_id)
                 .await
                 .map_err(internal)?;
-            let (deleted_state, _, group_id, player_id) = match deleted {
+            let (deleted_state, _, group_id, user_id) = match deleted {
                 Some(row) => row,
                 None => {
                     tx.rollback().await.map_err(internal)?;
@@ -1011,7 +1011,7 @@ impl User for Service {
                     &groupsevents::MEMBER_LEFT,
                     &groupsevents::MemberLeft {
                         group_id,
-                        user_id: player_id,
+                        user_id: user_id,
                         actor_id,
                         reason: reason.to_string(),
                     },
@@ -1027,17 +1027,17 @@ impl User for Service {
 /// Wire-only, server-to-server: no `Identity`, so this trait decides nothing about a
 /// caller — its authorization is the internal mTLS edge it is registered on. Nothing
 /// routes it from the front door: `operations()`/`route_bindings()`/`describe()` are
-/// emitted for `#[http]` methods only, and the player-QUIC plane matches against that
-/// same table, so `groups.roleOf` is `NotFound` on both player planes.
+/// emitted for `#[http]` methods only, and the user-QUIC plane matches against that
+/// same table, so `groups.roleOf` is `NotFound` on both user planes.
 #[async_trait]
 impl Membership for Service {
-    async fn role_of(&self, group_id: String, player_id: String) -> Result<String, Error> {
+    async fn role_of(&self, group_id: String, user_id: String) -> Result<String, Error> {
         // The empty role is the ONE answer for a non-member, a pending row, a group that
         // does not exist and an id that is not a uuid — the contract's promise, and the
-        // same predicate the player face's visibility gate uses.
+        // same predicate the user face's visibility gate uses.
         Ok(self
             .store
-            .visible_role(&group_id, &player_id, STATE_MEMBER, ANY_ROLE)
+            .visible_role(&group_id, &user_id, STATE_MEMBER, ANY_ROLE)
             .await
             .map_err(internal)?
             .unwrap_or_default())

@@ -35,13 +35,13 @@ async fn insert_group(pool: &PgPool, name: &str, policy: &str, created: &str) ->
     id
 }
 
-async fn insert_row(pool: &PgPool, group_id: &str, player_id: &str, state: &str, role: &str, created: &str) {
+async fn insert_row(pool: &PgPool, group_id: &str, user_id: &str, state: &str, role: &str, created: &str) {
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role, created_at) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role, created_at) \
          VALUES ($1::uuid, $2::uuid, $3, $4, $5::timestamptz)",
     )
     .bind(group_id)
-    .bind(player_id)
+    .bind(user_id)
     .bind(state)
     .bind(role)
     .bind(created)
@@ -374,14 +374,14 @@ async fn purges_item_shows_a_live_unswept_tombstone() {
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
     let pid = unique_uuid(&pool).await;
-    sqlx::query("INSERT INTO groups.purged_players (player_id) VALUES ($1::uuid)")
+    sqlx::query("INSERT INTO groups.purged_users (user_id) VALUES ($1::uuid)")
         .bind(&pid)
         .execute(&pool)
         .await
         .unwrap();
     let admin = admin::GroupsAdmin::new(svc.clone());
     let body = admin.panel(query(admin::ATTENTION_PURGES, "user", &pid, None)).await;
-    let _ = sqlx::query("DELETE FROM groups.purged_players WHERE player_id = $1::uuid")
+    let _ = sqlx::query("DELETE FROM groups.purged_users WHERE user_id = $1::uuid")
         .bind(&pid)
         .execute(&pool)
         .await;
@@ -389,11 +389,11 @@ async fn purges_item_shows_a_live_unswept_tombstone() {
     assert!(matches!(&body.primitive, Primitive::AttentionItems(items) if items.len() == 1));
 }
 
-fn promote_call(player: &str, group: &str, input: BTreeMap<String, String>) -> InvokeCall {
+fn promote_call(user: &str, group: &str, input: BTreeMap<String, String>) -> InvokeCall {
     InvokeCall {
         module: "groups".into(),
         action: admin::PROMOTE.into(),
-        entity: Some(EntityRef { kind: "user".into(), id: player.into() }),
+        entity: Some(EntityRef { kind: "user".into(), id: user.into() }),
         input,
         expected_revision: None,
         reason: None,
@@ -404,23 +404,23 @@ fn promote_call(player: &str, group: &str, input: BTreeMap<String, String>) -> I
     }
 }
 
-fn prepare_call(player: &str, group: &str) -> PrepareCall {
+fn prepare_call(user: &str, group: &str) -> PrepareCall {
     PrepareCall {
         module: "groups".into(),
         action: admin::PROMOTE.into(),
-        entity: Some(EntityRef { kind: "user".into(), id: player.into() }),
+        entity: Some(EntityRef { kind: "user".into(), id: user.into() }),
         item: Some(group.into()),
         items: Vec::new(),
         operator: "op".into(),
     }
 }
 
-async fn role_of(pool: &PgPool, group_id: &str, player_id: &str) -> String {
+async fn role_of(pool: &PgPool, group_id: &str, user_id: &str) -> String {
     let (role,): (String,) = sqlx::query_as(
-        "SELECT role FROM groups.memberships WHERE group_id = $1::uuid AND player_id = $2::uuid",
+        "SELECT role FROM groups.memberships WHERE group_id = $1::uuid AND user_id = $2::uuid",
     )
     .bind(group_id)
-    .bind(player_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap();
@@ -474,7 +474,7 @@ async fn promote_makes_a_member_admin_once_and_logs_one_role_change() {
     .await;
 }
 
-/// A pending row and a player with no row are invalid, a missing group is not found, and
+/// A pending row and a user with no row are invalid, a missing group is not found, and
 /// none of them writes or logs anything.
 #[tokio::test]
 async fn promote_refuses_a_pending_row_a_non_member_and_a_missing_group() {
@@ -502,7 +502,7 @@ async fn promote_refuses_a_pending_row_a_non_member_and_a_missing_group() {
     .await;
 }
 
-/// A malformed player or group, a non-player entity and an over-cap input value are
+/// A malformed user or group, a non-user entity and an over-cap input value are
 /// invalid before any statement: the member row stays a member and nothing is logged.
 #[tokio::test]
 async fn promote_refuses_a_malformed_bound_element_and_an_over_cap_input() {
@@ -539,10 +539,10 @@ async fn promote_refuses_a_malformed_bound_element_and_an_over_cap_input() {
     .await;
 }
 
-/// The prepared modal is the Warn confirm naming the player's handle and the group; with
-/// no directory row, or the directory down, it names the player id instead of failing.
+/// The prepared modal is the Warn confirm naming the user's handle and the group; with
+/// no directory row, or the directory down, it names the user id instead of failing.
 #[tokio::test]
-async fn prepare_names_player_and_group_and_falls_back_to_the_id() {
+async fn prepare_names_user_and_group_and_falls_back_to_the_id() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let directory = Arc::new(FakeDirectory::new());

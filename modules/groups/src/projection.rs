@@ -16,8 +16,8 @@ pub(crate) const PRUNE_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
 /// `Genesis`, not `AfterRegistration`: a lost deletion is a permanent retention leak with
 /// no repair path, while a redelivery into an already-tombstoned module is a no-op. The id
 /// and the start position are an IMMUTABLE contract (`spec_hash`).
-pub(crate) const PLAYER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "groups.player-deleted.v1",
+pub(crate) const USER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "groups.user-deleted.v1",
     start: bus::StartPosition::Genesis,
 };
 
@@ -94,7 +94,7 @@ const STALE_BATCH_SQL: &str = "WITH stale AS ( \
      ), del AS ( \
        DELETE FROM groups.memberships m USING stale \
         WHERE m.ctid = stale.ctid \
-      RETURNING m.group_id::text AS gid, m.player_id::text AS pid, m.created_at AS ca \
+      RETURNING m.group_id::text AS gid, m.user_id::text AS pid, m.created_at AS ca \
      ) \
      SELECT gid, pid, (max(ca) OVER ())::text FROM del";
 
@@ -142,16 +142,16 @@ impl TxHandler for PruneHandler {
                 let deleted = rows.len() as i64;
                 let high = rows.last().map(|(_, _, high)| high.clone());
                 // Every removal path in this module owes the log a terminal event, and these
-                // rows are live relations a player could still have acted on. Ids are the
+                // rows are live relations a user could still have acted on. Ids are the
                 // DELETE's `RETURNING`, never a prior read.
-                for (group_id, player_id, _) in rows {
+                for (group_id, user_id, _) in rows {
                     self.bus
                         .emit_tx(
                             AnyTx::new(&mut *conn),
                             &groupsevents::MEMBER_LEFT,
                             &groupsevents::MemberLeft {
                                 group_id,
-                                user_id: player_id,
+                                user_id: user_id,
                                 actor_id: String::new(),
                                 reason: groupsevents::REASON_EXPIRED.to_string(),
                             },
@@ -183,14 +183,14 @@ impl TxHandler for PruneHandler {
 }
 
 /// Plants the purge tombstone on the HANDED delivery connection, so it commits with the
-/// subscription checkpoint, and does no other work: nothing bounds a player's memberships,
+/// subscription checkpoint, and does no other work: nothing bounds a user's memberships,
 /// while `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this handler at 10s, so deleting them here
 /// could make no progress and burn failures toward the plane's pause threshold. The deleting
 /// (and its `group.member_left` emits, and the group locks they need) belongs to the
 /// scheduled sweep, which resumes across fires; this row is that sweep's work item and,
-/// once swept, the permanent record that this player is gone — redelivery is
+/// once swept, the permanent record that this user is gone — redelivery is
 /// `ON CONFLICT DO NOTHING`, never a reset of `swept_at`.
-pub(crate) fn on_player_deleted<'a>(
+pub(crate) fn on_user_deleted<'a>(
     svc: Arc<crate::Service>,
     mut delivery: Delivery<'a>,
     e: accountsevents::UserDeleted,
@@ -198,14 +198,14 @@ pub(crate) fn on_player_deleted<'a>(
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
         svc.store
-            .plant_purged_player_tx(conn, &e.user_id, &e.handle)
+            .plant_purged_user_tx(conn, &e.user_id, &e.handle)
             .await
             .map_err(BusError::transport)
     })
 }
 
 /// The purge sweep's consumer-owned subscription id — a durable contract; renaming it
-/// abandons the checkpoint. Separate from both [`PRUNE_SUB`] and [`PLAYER_DELETED_SUB`] so a
+/// abandons the checkpoint. Separate from both [`PRUNE_SUB`] and [`USER_DELETED_SUB`] so a
 /// paused sweep never stalls the tombstone or the retention prune, and vice versa. `Genesis`
 /// because the sweep must run on a boot that has never subscribed before.
 pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -213,12 +213,12 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
     start: bus::StartPosition::Genesis,
 };
 
-/// ONE schedule for every module holding a `purged_players` table: the purge-latency promise
+/// ONE schedule for every module holding a `purged_users` table: the purge-latency promise
 /// is a maximum across all of them, so a per-module name would let an operator accelerate
 /// some and leave the rest slower.
 pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
 
-pub(crate) const GROUPS_PLAYERS_PER_FIRE: i64 = 64;
+pub(crate) const GROUPS_USERS_PER_FIRE: i64 = 64;
 
 /// Groups this fire may touch, and therefore the number of committed SAVEPOINTs the delivery
 /// transaction accumulates: the binding constraint is the backend's cached subxid array
@@ -226,42 +226,42 @@ pub(crate) const GROUPS_PLAYERS_PER_FIRE: i64 = 64;
 /// writes consumes a subtransaction id; past 64 of them in one transaction the backend is
 /// marked suboverflowed, and then EVERY other backend in the cluster resolves this
 /// transaction's tuple visibility through `pg_subtrans` for as long as the fire runs. The 128
-/// transaction-scoped advisory locks it holds alongside (64 groups, 64 players) are 1.3% of
+/// transaction-scoped advisory locks it holds alongside (64 groups, 64 users) are 1.3% of
 /// this cluster's shared lock table (`max_locks_per_transaction` x (`max_connections` +
 /// `max_prepared_transactions`) = 64 x 150 = 9600 slots).
 ///
 /// Unlike the retention sweep this IS a per-fire cap, and it costs throughput: a backlog
-/// above 64 groups per fire drains over successive fires. A player whose groups outrun one fire
+/// above 64 groups per fire drains over successive fires. A user whose groups outrun one fire
 /// keeps an unstamped tombstone and resumes on what is left — the deletes already done are
 /// committed, so every fire makes progress.
 pub(crate) const GROUPS_PER_FIRE: usize = 64;
 
 /// The sweep's whole wall-clock budget, checked after every GROUP (once its savepoint is
-/// released) and at every player boundary, never between a membership delete and the
+/// released) and at every user boundary, never between a membership delete and the
 /// `group.member_left` that ends it — one dissolution alone emits up to `MAX_MEMBERS` events,
-/// so a player boundary is far too coarse to be the only check. A module may not read the
+/// so a user boundary is far too coarse to be the only check. A module may not read the
 /// plane's env, so it is a bare constant; the operator constraint that comes with it is that
 /// `ASYNCEVENTS_HANDLER_TIMEOUT` must stay above 5s (default 10s, and nothing in the tree
 /// sets it), below which the plane terminates the delivery backend instead and 20 such fires
 /// pause the subscription.
 pub(crate) const SWEEP_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What one player's groups did within this fire.
-enum PlayerOutcome {
+/// What one user's groups did within this fire.
+enum UserOutcome {
     /// Every group is gone; the tombstone may be stamped.
     Purged,
-    /// [`GROUPS_PER_FIRE`] is exhausted; the fire ends with this player unstamped.
+    /// [`GROUPS_PER_FIRE`] is exhausted; the fire ends with this user unstamped.
     CapReached,
-    /// [`SWEEP_BUDGET`] ran out between two of this player's groups; the fire ends with this
-    /// player unstamped.
+    /// [`SWEEP_BUDGET`] ran out between two of this user's groups; the fire ends with this
+    /// user unstamped.
     BudgetSpent,
-    /// One group failed and was rolled back to its savepoint; this player is stamped
+    /// One group failed and was rolled back to its savepoint; this user is stamped
     /// `skipped_at`, which claims it after every fresh tombstone, and the fire continues.
     Skipped,
 }
 
 impl crate::Service {
-    /// Drains the tombstones planted on `user.deleted`: every purged player's memberships
+    /// Drains the tombstones planted on `user.deleted`: every purged user's memberships
     /// are deleted, and a group left with no admin (or no member) is DISSOLVED rather than
     /// succeeded — deleted along with every remaining row, one `group.member_left` per row.
     /// Every delete, every emit, every `swept_at` stamp and the subscription checkpoint
@@ -269,9 +269,9 @@ impl crate::Service {
     ///
     /// The sweep never answers `Conflict` the way `leave` does for a sole admin: a `Conflict`
     /// out of a durable handler is an `Err`, which backs the subscription off and pauses it
-    /// after 20 failures, stranding every later player behind the cursor. It RESOLVES the
+    /// after 20 failures, stranding every later user behind the cursor. It RESOLVES the
     /// last-admin invariant instead of reporting it.
-    pub(crate) async fn sweep_purged_players(
+    pub(crate) async fn sweep_purged_users(
         &self,
         conn: &mut PgConnection,
     ) -> Result<(), BusError> {
@@ -279,58 +279,58 @@ impl crate::Service {
         let mut slots = GROUPS_PER_FIRE;
         let due = self
             .store
-            .claim_due_tx(&mut *conn, GROUPS_PLAYERS_PER_FIRE)
+            .claim_due_tx(&mut *conn, GROUPS_USERS_PER_FIRE)
             .await
             .map_err(BusError::transport)?;
         let mut lock_order: Vec<&str> = due.iter().map(String::as_str).collect();
         lock_order.sort_unstable();
-        // Every player lock of the fire before any group lock, outside every `purge_group`.
-        for player_id in lock_order {
+        // Every user lock of the fire before any group lock, outside every `purge_group`.
+        for user_id in lock_order {
             self.store
-                .lock_player_tx(&mut *conn, player_id)
+                .lock_user_tx(&mut *conn, user_id)
                 .await
                 .map_err(BusError::transport)?;
         }
-        for player_id in &due {
+        for user_id in &due {
             match self
-                .purge_player_groups(conn, player_id, &mut slots, started)
+                .purge_user_groups(conn, user_id, &mut slots, started)
                 .await?
             {
-                PlayerOutcome::BudgetSpent => {
+                UserOutcome::BudgetSpent => {
                     tracing::warn!(
                         elapsed_ms = started.elapsed().as_millis() as u64,
-                        player_id,
-                        "groups: purge sweep hit its budget mid-player — resuming next fire"
+                        user_id,
+                        "groups: purge sweep hit its budget mid-user — resuming next fire"
                     );
                     return Ok(());
                 }
-                PlayerOutcome::CapReached => {
+                UserOutcome::CapReached => {
                     tracing::warn!(
-                        player_id,
+                        user_id,
                         groups_per_fire = GROUPS_PER_FIRE,
                         "groups: purge sweep hit its per-fire group cap — resuming next fire"
                     );
                     return Ok(());
                 }
                 // The tombstone stays this sweep's work item, behind every fresh one. The
-                // budget below still runs, so a batch of failing players cannot outrun
+                // budget below still runs, so a batch of failing users cannot outrun
                 // `ASYNCEVENTS_HANDLER_TIMEOUT` unchecked.
-                PlayerOutcome::Skipped => {
+                UserOutcome::Skipped => {
                     sqlx::query(
-                        "UPDATE groups.purged_players SET skipped_at = now() \
-                          WHERE player_id = $1::uuid",
+                        "UPDATE groups.purged_users SET skipped_at = now() \
+                          WHERE user_id = $1::uuid",
                     )
-                    .bind(player_id)
+                    .bind(user_id)
                     .execute(&mut *conn)
                     .await
                     .map_err(BusError::transport)?;
                 }
-                PlayerOutcome::Purged => {
+                UserOutcome::Purged => {
                     sqlx::query(
-                        "UPDATE groups.purged_players SET swept_at = now() \
-                          WHERE player_id = $1::uuid",
+                        "UPDATE groups.purged_users SET swept_at = now() \
+                          WHERE user_id = $1::uuid",
                     )
-                    .bind(player_id)
+                    .bind(user_id)
                     .execute(&mut *conn)
                     .await
                     .map_err(BusError::transport)?;
@@ -347,42 +347,42 @@ impl crate::Service {
         Ok(())
     }
 
-    /// One player's groups, each under its own SAVEPOINT. The savepoint is what lets a
-    /// failing group cost only its own player: rolling back to it releases the advisory lock
+    /// One user's groups, each under its own SAVEPOINT. The savepoint is what lets a
+    /// failing group cost only its own user: rolling back to it releases the advisory lock
     /// that subtransaction took and leaves the delivery transaction usable, so the fire
     /// carries on with the next tombstone instead of returning an `Err` that discards every
-    /// player already swept and walks the subscription toward a pause.
+    /// user already swept and walks the subscription toward a pause.
     ///
     /// An `Err` here is therefore never a group's own failure — only the savepoint statements
     /// themselves failing, which means the connection is gone.
     ///
-    /// [`SWEEP_BUDGET`] is checked here, per group, because a player is unbounded in groups
+    /// [`SWEEP_BUDGET`] is checked here, per group, because a user is unbounded in groups
     /// and each group is unbounded in rows.
-    async fn purge_player_groups(
+    async fn purge_user_groups(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         slots: &mut usize,
         started: std::time::Instant,
-    ) -> Result<PlayerOutcome, BusError> {
+    ) -> Result<UserOutcome, BusError> {
         loop {
             if *slots == 0 {
-                return Ok(PlayerOutcome::CapReached);
+                return Ok(UserOutcome::CapReached);
             }
             let groups = self
                 .store
-                .player_groups_tx(&mut *conn, player_id, *slots as i64)
+                .user_groups_tx(&mut *conn, user_id, *slots as i64)
                 .await
                 .map_err(BusError::transport)?;
             if groups.is_empty() {
-                return Ok(PlayerOutcome::Purged);
+                return Ok(UserOutcome::Purged);
             }
             for group_id in groups {
                 sqlx::query("SAVEPOINT purge_group")
                     .execute(&mut *conn)
                     .await
                     .map_err(BusError::transport)?;
-                match self.purge_one_group(&mut *conn, &group_id, player_id).await {
+                match self.purge_one_group(&mut *conn, &group_id, user_id).await {
                     Ok(()) => {
                         sqlx::query("RELEASE SAVEPOINT purge_group")
                             .execute(&mut *conn)
@@ -390,10 +390,10 @@ impl crate::Service {
                             .map_err(BusError::transport)?;
                         *slots -= 1;
                         // The released savepoint is the only resumption boundary inside a
-                        // player: the tombstone is still unstamped, so the next fire's
-                        // `player_groups_tx` re-reads exactly what is left.
+                        // user: the tombstone is still unstamped, so the next fire's
+                        // `user_groups_tx` re-reads exactly what is left.
                         if started.elapsed() >= SWEEP_BUDGET {
-                            return Ok(PlayerOutcome::BudgetSpent);
+                            return Ok(UserOutcome::BudgetSpent);
                         }
                     }
                     Err(e) => {
@@ -402,32 +402,32 @@ impl crate::Service {
                             .await
                             .map_err(BusError::transport)?;
                         tracing::warn!(
-                            player_id,
+                            user_id,
                             group_id,
                             error = %e,
-                            "groups: purge sweep skipped a player whose group failed — its \
+                            "groups: purge sweep skipped a user whose group failed — its \
                              tombstone stays unswept"
                         );
-                        return Ok(PlayerOutcome::Skipped);
+                        return Ok(UserOutcome::Skipped);
                     }
                 }
             }
         }
     }
 
-    /// The purged player's row in ONE group, under that group's advisory lock — the same lock
+    /// The purged user's row in ONE group, under that group's advisory lock — the same lock
     /// `join`/`leave`/`respond`/`decide` take before the read they decide from, so the counts
     /// this dissolution decides from cannot change under it.
     ///
     /// Dissolution is D7: a group that just lost its last admin, or its last member, is
     /// deleted along with every row still pointing at it. `groups.groups.creator_id` keeps
-    /// naming the deleted player and is left alone — it is a plain id column with no live
+    /// naming the deleted user and is left alone — it is a plain id column with no live
     /// group behind it once this runs.
     async fn purge_one_group(
         &self,
         conn: &mut PgConnection,
         group_id: &str,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), BusError> {
         self.store
             .lock_group_tx(&mut *conn, group_id)
@@ -440,11 +440,11 @@ impl crate::Service {
             .map_err(BusError::transport)?;
         let deleted = self
             .store
-            .delete_membership_tx(&mut *conn, group_id, player_id)
+            .delete_membership_tx(&mut *conn, group_id, user_id)
             .await
             .map_err(BusError::transport)?;
-        // The row can be gone already: `player_groups_tx` read it before this lock was taken.
-        let Some((state, role, group_id, player_id)) = deleted else {
+        // The row can be gone already: `user_groups_tx` read it before this lock was taken.
+        let Some((state, role, group_id, user_id)) = deleted else {
             return Ok(());
         };
         self.bus
@@ -453,8 +453,8 @@ impl crate::Service {
                 &groupsevents::MEMBER_LEFT,
                 &groupsevents::MemberLeft {
                     group_id: group_id.clone(),
-                    user_id: player_id.clone(),
-                    actor_id: player_id.clone(),
+                    user_id: user_id.clone(),
+                    actor_id: user_id.clone(),
                     reason: groupsevents::REASON_ACCOUNT_DELETED.to_string(),
                 },
             )
@@ -477,7 +477,7 @@ impl crate::Service {
                     &groupsevents::MemberLeft {
                         group_id: group_id.clone(),
                         user_id: swept_id,
-                        // No party ended these relations: the deleted player never acted on
+                        // No party ended these relations: the deleted user never acted on
                         // them, the group did.
                         actor_id: String::new(),
                         reason: groupsevents::REASON_GROUP_DISSOLVED.to_string(),
@@ -505,7 +505,7 @@ impl TxHandler for PurgeSweepHandler {
             if fired.name != PURGE_SCHEDULE_NAME {
                 return Ok(());
             }
-            self.svc.sweep_purged_players(conn).await
+            self.svc.sweep_purged_users(conn).await
         })
     }
 }

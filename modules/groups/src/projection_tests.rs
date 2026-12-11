@@ -19,13 +19,13 @@ use crate::projection::{
 };
 use crate::tests::{cleanup_groups, ensure_schema, test_pool, unique_uuid, DB_LOCK};
 
-async fn seed_aged(pool: &PgPool, group_id: &str, player_id: &str, state: &str, role: &str, age_days: i32) {
+async fn seed_aged(pool: &PgPool, group_id: &str, user_id: &str, state: &str, role: &str, age_days: i32) {
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role, created_at) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role, created_at) \
          VALUES ($1::uuid, $2::uuid, $3, $4, now() - make_interval(days => $5))",
     )
     .bind(group_id)
-    .bind(player_id)
+    .bind(user_id)
     .bind(state)
     .bind(role)
     .bind(age_days)
@@ -42,14 +42,14 @@ async fn row_states(pool: &PgPool, group_id: &str) -> Vec<String> {
         .unwrap()
 }
 
-async fn member_left_events(pool: &PgPool, group_id: &str, player_id: &str) -> Vec<(String, String)> {
+async fn member_left_events(pool: &PgPool, group_id: &str, user_id: &str) -> Vec<(String, String)> {
     let rows: Vec<(serde_json::Value,)> = sqlx::query_as(
         "SELECT payload FROM asyncevents.events \
           WHERE topic = $1 AND payload->>'group_id' = $2 AND payload->>'user_id' = $3",
     )
     .bind(groupsevents::MEMBER_LEFT.topic())
     .bind(group_id)
-    .bind(player_id)
+    .bind(user_id)
     .fetch_all(pool)
     .await
     .unwrap();
@@ -145,7 +145,7 @@ async fn prune_batch_loop_terminates_across_a_tie_at_the_256_row_boundary() {
     };
 
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role, created_at) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role, created_at) \
          SELECT $1::uuid, gen_random_uuid(), 'invited', '', now() - make_interval(days => 40) \
            FROM generate_series(1, 200)",
     )
@@ -154,7 +154,7 @@ async fn prune_batch_loop_terminates_across_a_tie_at_the_256_row_boundary() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO groups.memberships (group_id, player_id, state, role, created_at) \
+        "INSERT INTO groups.memberships (group_id, user_id, state, role, created_at) \
          SELECT $1::uuid, gen_random_uuid(), 'requested', '', now() - make_interval(days => 35) \
            FROM generate_series(1, 100)",
     )
@@ -210,8 +210,8 @@ async fn prune_ignores_a_foreign_schedule_name() {
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
 
     let group_id = unique_uuid(&pool).await;
-    let player_id = unique_uuid(&pool).await;
-    seed_aged(&pool, &group_id, &player_id, STATE_INVITED, "", DEFAULT_RETENTION_DAYS + 5).await;
+    let user_id = unique_uuid(&pool).await;
+    seed_aged(&pool, &group_id, &user_id, STATE_INVITED, "", DEFAULT_RETENTION_DAYS + 5).await;
 
     let handler = PruneHandler {
         retention_days: DEFAULT_RETENTION_DAYS,
@@ -229,7 +229,7 @@ async fn prune_ignores_a_foreign_schedule_name() {
 
     assert_eq!(row_states(&pool, &group_id).await, vec![STATE_INVITED.to_string()], "nothing deleted");
     assert!(
-        member_left_events(&pool, &group_id, &player_id).await.is_empty(),
+        member_left_events(&pool, &group_id, &user_id).await.is_empty(),
         "nothing emitted for a schedule this handler does not own"
     );
 

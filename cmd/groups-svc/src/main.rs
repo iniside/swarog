@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
     let mods = groups_svc::modules(&wiring);
 
     // Serves groups ops on its own edge (`EDGE_ADDR`) so gateway-svc can dispatch
-    // `groups.*` Remote to it. No player front here either way — this process is
-    // fronted by gateway-svc, never directly by players.
+    // `groups.*` Remote to it. No user front here either way — this process is
+    // fronted by gateway-svc, never directly by users.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }
