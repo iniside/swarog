@@ -65,7 +65,7 @@ impl Service {
     }
 
     /// Whether `caller` holds `read` on `repository`, globally or on the repository.
-    async fn may_read(&self, caller: &str, repository: &str) -> Result<bool, Error> {
+    pub(crate) async fn may_read(&self, caller: &str, repository: &str) -> Result<bool, Error> {
         let principal = Principal { kind: PrincipalKind::User, id: caller.to_string() };
         let held = self
             .query()
@@ -242,7 +242,73 @@ impl Service {
         }
     }
 
-    async fn handle_of(&self, player_id: &str) -> Result<String, Error> {
+    /// Opens the transaction of a new merge request by `author` naming the `named` reviewers: the
+    /// players' locks, the repository's lock and tombstone, and the registration `generation` read
+    /// before access was checked. A swept tombstone or a purged author is NotFound; a pending
+    /// tombstone, one marked to clear, or a moved generation is Unavailable.
+    pub(crate) async fn begin_open(
+        &self,
+        repository: &str,
+        author: &str,
+        named: &[&str],
+        generation: i64,
+    ) -> Result<Transaction<'static, Postgres>, Error> {
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        self.lock_players(&mut tx, Some(author), named, NO_REPOSITORY).await?;
+        self.store.lock_repository_tx(&mut tx, repository).await.map_err(internal)?;
+        match self.store.repository_tombstone_tx(&mut tx, repository).await.map_err(internal)? {
+            Some((true, false)) => return Err(Error::not_found(NO_REPOSITORY)),
+            Some(_) => return Err(Error::unavailable(REPOSITORY_PURGING)),
+            None => {}
+        }
+        if self.store.registration_generation(&mut *tx, repository).await.map_err(internal)? != generation {
+            return Err(Error::unavailable(REPOSITORY_PURGING));
+        }
+        Ok(tx)
+    }
+
+    /// Inserts `new` with its `reviewers` in a transaction [`Service::begin_open`] opened, queues its
+    /// source re-check and emits `review.opened`. An open merge request between the same branches
+    /// is Conflict [`OPEN_EXISTS`].
+    pub(crate) async fn insert_opened(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        new: &NewMergeRequest<'_>,
+        reviewers: Vec<(String, String)>,
+    ) -> Result<MergeRequest, Error> {
+        let merge_request = match self.store.insert_merge_request_tx(tx, new).await {
+            Ok(mr) => mr,
+            Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
+            Err(e) => return Err(internal(e)),
+        };
+        self.store
+            .insert_reviewers_tx(tx, &merge_request.id, &reviewers)
+            .await
+            .map_err(internal)?;
+        // A push delivered between the caller's head read and this insert moved no merge request.
+        self.store
+            .queue_source_recheck_tx(tx, &merge_request)
+            .await
+            .map_err(internal)?;
+        let event = reviewevents::Opened {
+            merge_request_id: merge_request.id.clone(),
+            repository: merge_request.repository.clone(),
+            source_branch: merge_request.source_branch.clone(),
+            target_branch: merge_request.target_branch.clone(),
+            title: merge_request.title.clone(),
+            author_id: new.author_id.to_string(),
+            author_handle: new.author_handle.to_string(),
+            draft: merge_request.draft,
+            reviewer_ids: reviewers.into_iter().map(|(id, _)| id).collect(),
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut **tx), &reviewevents::OPENED, &event)
+            .await
+            .map_err(internal)?;
+        Ok(merge_request)
+    }
+
+    pub(crate) async fn handle_of(&self, player_id: &str) -> Result<String, Error> {
         let summaries = self
             .directory()
             .players_by_id(vec![player_id.to_string()])
@@ -382,18 +448,8 @@ impl Player for Service {
         let source = self.revisions().branch_head(repository.clone(), source_branch.clone()).await?;
         let target = self.revisions().branch_head(repository.clone(), target_branch.clone()).await?;
 
-        let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let named: Vec<&str> = reviewers.iter().map(|(player_id, _)| player_id.as_str()).collect();
-        self.lock_players(&mut tx, Some(&caller), &named, NO_REPOSITORY).await?;
-        self.store.lock_repository_tx(&mut tx, &repository).await.map_err(internal)?;
-        match self.store.repository_tombstone_tx(&mut tx, &repository).await.map_err(internal)? {
-            Some((true, false)) => return Err(Error::not_found(NO_REPOSITORY)),
-            Some(_) => return Err(Error::unavailable(REPOSITORY_PURGING)),
-            None => {}
-        }
-        if self.store.registration_generation(&mut *tx, &repository).await.map_err(internal)? != generation {
-            return Err(Error::unavailable(REPOSITORY_PURGING));
-        }
+        let mut tx = self.begin_open(&repository, &caller, &named, generation).await?;
         let new = NewMergeRequest {
             repository: &repository,
             source_branch: &source_branch,
@@ -407,35 +463,7 @@ impl Player for Service {
             draft: draft == 1,
             labels: &labels,
         };
-        let merge_request = match self.store.insert_merge_request_tx(&mut tx, &new).await {
-            Ok(mr) => mr,
-            Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
-            Err(e) => return Err(internal(e)),
-        };
-        self.store
-            .insert_reviewers_tx(&mut tx, &merge_request.id, &reviewers)
-            .await
-            .map_err(internal)?;
-        // A push delivered between the head read above and this insert moved no merge request.
-        self.store
-            .queue_source_recheck_tx(&mut tx, &merge_request)
-            .await
-            .map_err(internal)?;
-        let event = reviewevents::Opened {
-            merge_request_id: merge_request.id.clone(),
-            repository: merge_request.repository.clone(),
-            source_branch: merge_request.source_branch.clone(),
-            target_branch: merge_request.target_branch.clone(),
-            title: merge_request.title.clone(),
-            author_id: caller,
-            author_handle,
-            draft: merge_request.draft,
-            reviewer_ids: reviewers.into_iter().map(|(id, _)| id).collect(),
-        };
-        self.bus
-            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::OPENED, &event)
-            .await
-            .map_err(internal)?;
+        let merge_request = self.insert_opened(&mut tx, &new, reviewers).await?;
         tx.commit().await.map_err(internal)?;
         Ok(merge_request)
     }

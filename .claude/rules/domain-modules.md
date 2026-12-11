@@ -175,7 +175,11 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`opened/updated/commented/reviewed/closed/reopened/merged`, `MinRetention{30}`) commit in one transaction under the
   repository's advisory lock. `lore.branch_pushed` keeps the source head of open and closed merge requests and queues
   `review.merge_checks` rows; a worker started in `start` (5 s poll, `/readyz` check `review-merge-checks`, red only
-  when the loop died) drains them through `loreapi::Revisions::merged_heads` and marks matches merged. Purge:
+  when the loop died) drains them through `loreapi::Revisions::merged_heads` and marks matches merged.
+  `lore.branch_created` naming a pusher queues a `review.auto_opens` row (none for a purged repository or a branch
+  that ever had a merge request); the same worker opens a draft from it into the default branch
+  (`Revisions::default_branch`), titled with the branch name and authored by the pusher if they read the repository,
+  and drops it for no default branch, the default branch itself or a deleted branch. Purge:
   `player.deleted` and `lore.repository_changed` plant tombstones, the `player-purge` fire drains them (64 merge
   requests per fire). Limits: `docs/todo/review.md`, detection: `docs/reference/lore.md`.
 - **characters / inventory** — the modularity reference case: plain-id relations,

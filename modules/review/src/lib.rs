@@ -6,6 +6,8 @@
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
 //! re-check in it; `reopen` makes no remote call. `lore.branch_pushed` keeps the source heads of
 //! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
+//! `lore.branch_created` naming a pusher queues a draft merge request into the default branch, which
+//! the same worker opens (`auto_open`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
@@ -14,12 +16,14 @@
 //! NotFound, a pending one or one marked to clear Unavailable. `purge` plants the tombstones and
 //! drains them on the `player-purge` fire.
 
+mod auto_open;
 mod checks;
 pub mod conformance;
 mod merge_checks;
 mod purge;
 mod service;
 mod store;
+mod store_auto_open;
 mod store_purge;
 #[cfg(test)]
 mod tests;
@@ -52,6 +56,7 @@ use tokio::task::JoinHandle;
 /// `closed_by_*` and `closed_at` are written by `close` and cleared by `reopen`; `merged_by_*` name the
 /// pusher of the target push a merge was found in (a `merge_checks` row's `pushed_by`, set only on a
 /// target push row), NULL and empty otherwise. `comments.side` is `old` or `new` on a line comment.
+/// An `auto_opens` row is a draft to open from a new branch its pusher created, claimed like a merge check.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -139,6 +144,17 @@ CREATE TABLE IF NOT EXISTS review.purged_repositories (
 CREATE TABLE IF NOT EXISTS review.repository_generations (
     repository text PRIMARY KEY,
     generation bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review.auto_opens (
+    id            uuid PRIMARY KEY,
+    repository    text NOT NULL,
+    source_branch text NOT NULL,
+    pushed_by     text NOT NULL,
+    claim         uuid,
+    attempts      int NOT NULL DEFAULT 0,
+    not_before    timestamptz NOT NULL DEFAULT now(),
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT auto_opens_source_key UNIQUE (repository, source_branch)
 );"#;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
@@ -275,6 +291,14 @@ impl Module for Review {
                 "CREATE INDEX merge_checks_due_idx ON review.merge_checks (not_before, id)",
             )
             .index(
+                "review.auto_opens_due_idx",
+                "CREATE INDEX auto_opens_due_idx ON review.auto_opens (not_before, id)",
+            )
+            .index(
+                "review.auto_opens_pusher_idx",
+                "CREATE INDEX auto_opens_pusher_idx ON review.auto_opens (pushed_by)",
+            )
+            .index(
                 "review.comments_page_idx",
                 "CREATE INDEX comments_page_idx ON review.comments (merge_request_id, created_at, id)",
             )
@@ -306,6 +330,12 @@ impl Module for Review {
             merge_checks::BRANCH_PUSHED_SUB,
             &loreevents::BRANCH_PUSHED,
             move |delivery, e: loreevents::BranchPushed| merge_checks::on_branch_pushed(pushed_svc.clone(), delivery, e),
+        );
+        let created_svc = self.svc();
+        ctx.bus().on_tx(
+            auto_open::BRANCH_CREATED_SUB,
+            &loreevents::BRANCH_CREATED,
+            move |delivery, e: loreevents::BranchCreated| auto_open::on_branch_created(created_svc.clone(), delivery, e),
         );
         let planter = self.svc();
         ctx.bus().on_tx(

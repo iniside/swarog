@@ -30,6 +30,8 @@ use crate::checks::{
 };
 use crate::{Review, Service};
 
+#[path = "auto_open_tests.rs"]
+mod auto_open;
 #[path = "merge_checks_tests.rs"]
 mod merge_checks;
 #[path = "list_tests.rs"]
@@ -252,6 +254,8 @@ struct FakeLore {
     /// What `branch_head` answers instead of a head.
     head_failure: Mutex<Option<fn() -> Error>>,
     truncated: Mutex<bool>,
+    /// Each repository's default branch id; a repository not named has none.
+    defaults: Mutex<HashMap<String, String>>,
     /// `(head, stop_at, candidates)` of each answered `merged_heads`.
     calls: Mutex<Vec<(String, String, usize)>>,
     /// `(entered, release)` pairs: each `merged_heads` call takes the first, signals `entered` and
@@ -283,9 +287,13 @@ impl Revisions for FakeLore {
         Ok(BranchHead { name: format!("branch-{branch}"), head })
     }
 
-    /// No repository names a default branch.
-    async fn default_branch(&self, _repository: String) -> Result<Option<loreapi::DefaultBranch>, Error> {
-        Ok(None)
+    async fn default_branch(&self, repository: String) -> Result<Option<loreapi::DefaultBranch>, Error> {
+        let repositories = self.repositories.lock().unwrap().clone();
+        if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
+            return Err(Error::unavailable("fake lore down"));
+        }
+        let branch = self.defaults.lock().unwrap().get(&repository).cloned();
+        Ok(branch.map(|branch| loreapi::DefaultBranch { name: format!("branch-{branch}"), branch }))
     }
 
     async fn merged_heads(&self, repository: String, head: String, stop_at: String, candidates: Vec<String>)
@@ -426,7 +434,7 @@ fn lore_id() -> String {
 }
 
 /// Deletes every row and event the tests wrote for `repositories`: merge requests (reviewers and
-/// comments cascade), merge checks, tombstones, and the events named by those merge requests' ids.
+/// comments cascade), merge checks, auto-opens, tombstones, and the events named by those merge requests' ids.
 async fn cleanup(pool: &PgPool, repositories: &[String]) {
     let _ = sqlx::query(
         "DELETE FROM asyncevents.events WHERE payload->>'merge_request_id' IN \
@@ -440,6 +448,10 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         .execute(pool)
         .await;
     let _ = sqlx::query("DELETE FROM review.merge_checks WHERE repository = ANY($1)")
+        .bind(repositories)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM review.auto_opens WHERE repository = ANY($1)")
         .bind(repositories)
         .execute(pool)
         .await;

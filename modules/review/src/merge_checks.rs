@@ -36,11 +36,11 @@ pub(crate) const READY_CHECK: &str = "review-merge-checks";
 
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// Bounds each lore call; the lease, renewed after each, outlasts one.
-const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-const LEASE: Duration = Duration::from_secs(CALL_TIMEOUT.as_secs() * 2);
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const LEASE: Duration = Duration::from_secs(CALL_TIMEOUT.as_secs() * 2);
 const BACKOFF_BASE: Duration = Duration::from_secs(5);
 const BACKOFF_MAX: Duration = Duration::from_secs(300);
-const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub(crate) const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(crate) const ROWS_PER_PASS: usize = 64;
 /// Under the app's 5 s module stop grace.
 const STOP_GRACE: Duration = Duration::from_secs(4);
@@ -379,6 +379,9 @@ async fn run_loop(svc: Arc<Service>, mut stop: watch::Receiver<bool>) {
         }
         if let Err(e) = run_pass(&svc, &stop).await {
             tracing::error!(error = %e.msg, "review merge-check pass failed");
+        }
+        if let Err(e) = crate::auto_open::run_pass(&svc, &stop).await {
+            tracing::error!(error = %e.msg, "review draft auto-open pass failed");
         }
     }
 }
