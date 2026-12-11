@@ -159,7 +159,7 @@ impl GroupsAdmin {
                 &groupsevents::ROLE_CHANGED,
                 &groupsevents::RoleChanged {
                     group_id: group_id.clone(),
-                    player_id: player_id.clone(),
+                    user_id: player_id.clone(),
                     role: ROLE_ADMIN.to_string(),
                     actor_kind: groupsevents::ACTOR_OPERATOR.to_string(),
                     actor_id: String::new(),

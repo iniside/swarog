@@ -254,7 +254,7 @@ impl WalletAdmin {
         }
         let movement = Movement {
             idempotency_key: format!("{ADMIN_KEY_PREFIX}{request_id}"),
-            player_id: player.to_string(),
+            user_id: player.to_string(),
             currency: currency.clone(),
             amount,
             reason,

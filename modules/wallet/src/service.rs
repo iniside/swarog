@@ -7,7 +7,7 @@ use configapi::Config;
 use opsapi::{Error, Identity};
 use sqlx::{PgConnection, PgPool};
 use walletapi::{
-    Balance, Currency, Movement, Player, Wallet, MAX_CURRENCY_CODE_BYTES,
+    Balance, Currency, Movement, User, Wallet, MAX_CURRENCY_CODE_BYTES,
     MAX_IDEMPOTENCY_KEY_BYTES, MAX_MOVEMENT_AMOUNT, MAX_REASON_BYTES,
 };
 
@@ -77,7 +77,7 @@ pub(crate) fn validate_movement(m: &Movement) -> Result<(), Error> {
             "idempotency_key exceeds {MAX_IDEMPOTENCY_KEY_BYTES} bytes"
         )));
     }
-    if m.player_id.trim().is_empty() {
+    if m.user_id.trim().is_empty() {
         return Err(Error::invalid("player_id is required"));
     }
     if m.currency.is_empty() {
@@ -189,7 +189,7 @@ fn same_movement(existing: &ExistingMovement, m: &Movement, delta: i64) -> bool 
     existing.delta == delta
         && existing.currency == m.currency
         && existing.reason == m.reason
-        && player_id_eq(&existing.player_id, &m.player_id)
+        && player_id_eq(&existing.player_id, &m.user_id)
 }
 
 /// The balance the caller observes; `Duplicate` carries the ORIGINAL movement's stored
@@ -302,12 +302,12 @@ impl Service {
     ) -> Result<Outcome, Error> {
         validate_movement(m)?;
         self.store
-            .lock_player_tx(conn, &m.player_id)
+            .lock_player_tx(conn, &m.user_id)
             .await
             .map_err(movement_error)?;
         if self
             .store
-            .is_player_purged_tx(conn, &m.player_id)
+            .is_player_purged_tx(conn, &m.user_id)
             .await
             .map_err(movement_error)?
         {
@@ -324,7 +324,7 @@ impl Service {
             .insert_ledger_tx(
                 conn,
                 &m.idempotency_key,
-                &m.player_id,
+                &m.user_id,
                 &m.currency,
                 delta,
                 &m.reason,
@@ -351,7 +351,7 @@ impl Service {
 
         let balance = self
             .store
-            .apply_balance_tx(conn, &m.player_id, &m.currency, delta)
+            .apply_balance_tx(conn, &m.user_id, &m.currency, delta)
             .await
             .map_err(balance_error)?;
 
@@ -364,7 +364,7 @@ impl Service {
         // connection, so the event is durable iff the movement is. The player id is the
         // DB-canonical spelling from `RETURNING`, not the caller's argument.
         let evt = walletevents::Changed {
-            player_id: canonical_player_id,
+            user_id: canonical_player_id,
             currency: m.currency.clone(),
             delta,
             balance_after: balance,
@@ -431,7 +431,7 @@ impl Wallet for Service {
 }
 
 #[async_trait]
-impl Player for Service {
+impl User for Service {
     /// The player id comes from `identity` (gateway-verified), NEVER from a body field —
     /// so a client cannot read another player's wallet.
     async fn my_balances(&self, identity: Identity) -> Result<Vec<Balance>, Error> {

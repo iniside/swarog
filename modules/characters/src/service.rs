@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use bus::{AnyTx, Bus};
-use charactersapi::{Character, Ownership, Player};
+use charactersapi::{Character, Ownership, User};
 use configapi::Config;
 use opsapi::{Error, Identity};
 
@@ -30,11 +30,11 @@ pub(crate) fn class_within_cap(class: &str) -> bool {
 }
 
 // ============================================================================
-// Service — backs Ownership + Player (the registry capabilities + the generated
+// Service — backs Ownership + User (the registry capabilities + the generated
 // edge faces + the gateway's in-process invokers).
 // ============================================================================
 
-/// What other modules get from `require::<dyn Ownership>` / `require::<dyn Player>`.
+/// What other modules get from `require::<dyn Ownership>` / `require::<dyn User>`.
 /// Holds the store (for the domain writes) and the bus (for the atomic durable event append).
 pub struct Service {
     pub(crate) store: Store,
@@ -58,12 +58,12 @@ impl Ownership for Service {
             .get(&character_id)
             .await
             .map_err(internal)?
-            .map(|c| c.player_id))
+            .map(|c| c.user_id))
     }
 }
 
 #[async_trait]
-impl Player for Service {
+impl User for Service {
     /// Adds a character owned by the caller (user_id from `identity`, NEVER an
     /// argument). The domain INSERT + the `character.created` durable event append commit in
     /// ONE tx: the event is durable iff the character is. A missing identity or empty
@@ -136,7 +136,7 @@ impl Player for Service {
                 .map_err(internal)?;
             let evt = charactersevents::Created {
                 character_id: c.id.clone(),
-                player_id: c.player_id.clone(),
+                user_id: c.user_id.clone(),
                 name: c.name.clone(),
                 class: c.class.clone(),
             };
@@ -203,7 +203,7 @@ impl Player for Service {
         };
         let evt = charactersevents::Deleted {
             character_id: canonical_id,
-            player_id: canonical_player_id,
+            user_id: canonical_player_id,
         };
         self.bus
             .emit_tx(AnyTx::new(&mut *tx), &charactersevents::DELETED, &evt)

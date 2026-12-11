@@ -25,7 +25,7 @@ use std::sync::{Arc, OnceLock};
 
 use accountsapi::Directory;
 use async_trait::async_trait;
-use friendsapi::Player;
+use friendsapi::User;
 use lifecycle::{Context, Ddl, Module};
 
 /// `CHECK (low_id < high_id)` plus `friends_pair_idx` are the pair authority: the ordered
@@ -109,7 +109,7 @@ impl Module for Friends {
             .map_err(|_| anyhow::anyhow!("friends.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Player>(friendsapi::player_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn User>(friendsapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -158,7 +158,7 @@ impl Module for Friends {
             .require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         let _ = svc.directory.set(directory);
 
-        for op in friendsapi::player_rpc::operations(svc.clone()) {
+        for op in friendsapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
@@ -169,11 +169,11 @@ impl Module for Friends {
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
-                friendsrpc::player_rpc::register_server(server, svc.clone());
+                friendsrpc::user_rpc::register_server(server, svc.clone());
             }),
         );
 
-        ctx.contribute(opsapi::DESCRIBE_SLOT, friendsrpc::player_rpc::describe());
+        ctx.contribute(opsapi::DESCRIBE_SLOT, friendsrpc::user_rpc::describe());
 
         // Contributed unconditionally: whichever process hosts friends serves its admin panels.
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::FriendsAdmin::new(self.svc()));

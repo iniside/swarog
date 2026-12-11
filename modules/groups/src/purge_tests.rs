@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use groupsapi::{Player as _, JOIN_OPEN, MAX_MEMBERS};
+use groupsapi::{User as _, JOIN_OPEN, MAX_MEMBERS};
 use opsapi::{Identity, Status};
 use sqlx::PgPool;
 
@@ -69,7 +69,7 @@ async fn membership_exists(pool: &PgPool, group_id: &str, player_id: &str) -> bo
 async fn member_left_count(pool: &PgPool, player_id: &str, reason: &str) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM asyncevents.events WHERE topic = 'group.member_left' \
-          AND payload->>'player_id' = $1 AND payload->>'reason' = $2",
+          AND payload->>'user_id' = $1 AND payload->>'reason' = $2",
     )
     .bind(player_id)
     .bind(reason)
@@ -445,7 +445,7 @@ async fn cleanup_players(pool: &PgPool, players: &[String]) {
     cleanup_groups(pool, &groups).await;
     let _ = sqlx::query(
         "DELETE FROM asyncevents.events \
-          WHERE payload->>'player_id' = ANY($1) OR payload->>'creator_id' = ANY($1)",
+          WHERE payload->>'user_id' = ANY($1) OR payload->>'creator_id' = ANY($1)",
     )
     .bind(players)
     .execute(pool)
@@ -1442,8 +1442,8 @@ async fn a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later() 
             assert!(swept(&pool, &late).await);
             assert!(!group_exists(&pool, &group_id).await && !group_exists(&pool, &late_group).await);
             let purge_order: Vec<String> = sqlx::query_scalar(
-                "SELECT payload->>'player_id' FROM asyncevents.events \
-                  WHERE payload->>'reason' = $1 AND payload->>'player_id' = ANY($2) \
+                "SELECT payload->>'user_id' FROM asyncevents.events \
+                  WHERE payload->>'reason' = $1 AND payload->>'user_id' = ANY($2) \
                   ORDER BY tie_breaker",
             )
             .bind(groupsevents::REASON_ACCOUNT_DELETED)

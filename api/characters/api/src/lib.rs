@@ -7,13 +7,13 @@
 //! rather than hand-written. The edge-dependent glue (`Client`, `register_server`,
 //! `provide_remote`) lives in the sibling `charactersrpc` crate, which expands this
 //! crate's metadata-callback macros (`characters_ownership_meta!` /
-//! `characters_player_meta!`) — so THIS crate never depends on `edge`.
+//! `characters_user_meta!`) — so THIS crate never depends on `edge`.
 //!
 //! The identity convention (see `rpc_macro`): a method needing the caller's VERIFIED
 //! player identity declares a leading `opsapi::Identity` parameter — the macro strips
 //! it from the wire body and reconstructs it from the mutually-authenticated envelope
 //! on the server side. `Ownership::owner_of` is wire-only (no identity, no `#[http]`);
-//! `Player`'s create/list/delete are identity-bearing and HTTP-bound.
+//! `User`'s create/list/delete are identity-bearing and HTTP-bound.
 //!
 //! Domain CONSUMERS import this ONLY to name a trait for `registry::require`
 //! (rule-4's nominal-typing cost); they never import the `characters` impl crate.
@@ -23,9 +23,9 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
-/// A player-owned character. `player_id` is a plain reference to accounts.players —
+/// A player-owned character. `user_id` is a plain reference to accounts.players —
 /// no cross-module foreign key (logical isolation). It lives here (not in the impl
-/// crate) because it is a return type of the `Player` capability, so the generated
+/// crate) because it is a return type of the `User` capability, so the generated
 /// glue must be able to name it; the `characters` module re-exports it.
 ///
 /// `created_at` is carried as a String (the Postgres `timestamptz::text` rendering),
@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Character {
     pub id: String,
-    pub player_id: String,
+    pub user_id: String,
     pub name: String,
     pub class: String,
     pub created_at: String,
@@ -60,7 +60,7 @@ pub trait Ownership: Send + Sync {
 /// the single source the gateway route table + both backends read.
 #[rpc(prefix = "characters")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// Create a character owned by the caller. `class` defaults to `"novice"` when
     /// empty (in the impl). 201 on success.
     #[http(verb = "POST", path = "/characters", auth = "user", success = 201)]

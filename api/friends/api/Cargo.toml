@@ -5,11 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# The friends module's PURE, transport-free contract: the player-facing `Player`
+# The friends module's PURE, transport-free contract: the player-facing `User`
 # capability (request/accept/decline/remove/list/pending), the `Friend`/`Page` wire types
 # and the paging + outstanding-request bounds. `#[rpc]` generates the transport-FREE
 # surface (wire envelopes, METHOD_* consts, operations()/route_bindings()) into the child
-# `player_rpc` module, plus the metadata-callback macro the sibling `friendsrpc` glue
+# `user_rpc` module, plus the metadata-callback macro the sibling `friendsrpc` glue
 # crate expands into the edge-dependent glue. NO `edge`/`remote`/transport dependency
 # (archcheck's FORBIDDEN_API_DEPS).
 #

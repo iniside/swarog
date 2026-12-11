@@ -11,7 +11,7 @@
 //! **Money never moves at a player's own request.** `credit`/`debit` carry no `#[http]`
 //! binding and no caller `Identity`, so they are reachable only by a TRUSTED CALLER —
 //! in-process through `registry::require`, or from a peer over the internal mTLS edge in a
-//! split. `Player` is reads only.
+//! split. `User` is reads only.
 //!
 //! Domain CONSUMERS import this ONLY to name a trait for `registry::require`; they never
 //! import the `wallet` impl crate.
@@ -46,26 +46,26 @@ pub struct Currency {
 /// no-op returning the ORIGINAL movement's resulting balance — which is what licenses
 /// `#[retry_safe]` on the mutating methods below.
 ///
-/// **The replayed-movement identity is `(player_id, currency, signed delta, reason)`** —
+/// **The replayed-movement identity is `(user_id, currency, signed delta, reason)`** —
 /// every field except the key. A resubmit under the same key differing in ANY of them,
 /// `reason` included, is a `Status::Conflict`, not a silent success; a genuine wire replay
 /// carries a byte-identical payload and still collapses to the no-op.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Movement {
     /// **The key namespace is the WHOLE wallet, not one player** — `UNIQUE
-    /// (idempotency_key)` carries no `player_id`, deliberately, so a key reused across two
+    /// (idempotency_key)` carries no `user_id`, deliberately, so a key reused across two
     /// players is a loud `Status::Conflict` rather than a silently absorbed caller bug. One
     /// key per BUSINESS EVENT credited to 200 players is therefore 1 movement and 199
     /// unpaid: mint per `(player, business event)`,
-    /// e.g. `"season-3-payout-batch-7:{player_id}"`.
+    /// e.g. `"season-3-payout-batch-7:{user_id}"`.
     ///
     /// **`starter:` is RESERVED.** The module's durable starter grant mints
-    /// `starter:{player_id}`, and because the namespace is the whole wallet, a caller
+    /// `starter:{user_id}`, and because the namespace is the whole wallet, a caller
     /// sending that key first permanently pre-empts that player's grant — the grant then
     /// sees a key recording a different movement and, deliberately, skips rather than
     /// poisons its subscription. Never mint a key under this prefix.
     pub idempotency_key: String,
-    pub player_id: String,
+    pub user_id: String,
     pub currency: String,
     /// Always positive; the direction is the method. Bounded by [`MAX_MOVEMENT_AMOUNT`].
     pub amount: i64,
@@ -109,7 +109,7 @@ pub trait Wallet: Send + Sync {
     /// EVERY balance row the player holds, including a currency debited back to zero. An
     /// unknown player is an empty `Vec`, not an error.
     #[retry_safe]
-    async fn balances(&self, player_id: String) -> Result<Vec<Balance>, Error>;
+    async fn balances(&self, user_id: String) -> Result<Vec<Balance>, Error>;
 
     /// The currency catalog.
     #[retry_safe]
@@ -118,7 +118,7 @@ pub trait Wallet: Send + Sync {
     /// Adds `movement.amount` to the player's balance and appends the ledger row in one
     /// transaction, returning the resulting balance.
     ///
-    /// A duplicate `idempotency_key` whose `(player_id, currency, signed delta, reason)`
+    /// A duplicate `idempotency_key` whose `(user_id, currency, signed delta, reason)`
     /// matches the stored row returns THAT row's `balance_after` without moving money; a
     /// duplicate key differing in any of those fields is `Status::Conflict` (409).
     /// `amount` outside `1 ..= MAX_MOVEMENT_AMOUNT` is `Status::Invalid` (400); an
@@ -142,7 +142,7 @@ pub trait Wallet: Send + Sync {
 /// player's balances.
 #[rpc(prefix = "wallet")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// The caller's own balances.
     #[http(verb = "GET", path = "/wallet/me", auth = "user", success = 200)]
     #[retry_safe]

@@ -40,7 +40,7 @@ use std::sync::{Arc, OnceLock};
 
 use accountsapi::Directory;
 use async_trait::async_trait;
-use groupsapi::{Membership, Player};
+use groupsapi::{Membership, User};
 use lifecycle::{Context, Ddl, Module};
 
 /// `memberships_role_check` is an EQUIVALENCE, not an implication: a `member` row must
@@ -141,7 +141,7 @@ impl Module for Groups {
         ctx.registry()
             .provide::<dyn Membership>(groupsapi::membership_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn Player>(groupsapi::player_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn User>(groupsapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -219,7 +219,7 @@ impl Module for Groups {
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::GroupsAdmin::new(svc.clone()));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
 
-        for op in groupsapi::player_rpc::operations(svc.clone()) {
+        for op in groupsapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
@@ -230,7 +230,7 @@ impl Module for Groups {
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
-                groupsrpc::player_rpc::register_server(server, svc.clone());
+                groupsrpc::user_rpc::register_server(server, svc.clone());
                 // The wire-only roster predicate: reachable ONLY here, on the internal
                 // mTLS edge, never from the front door.
                 groupsrpc::membership_rpc::register_server(server, svc.clone());
@@ -242,7 +242,7 @@ impl Module for Groups {
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([
-                groupsrpc::player_rpc::describe(),
+                groupsrpc::user_rpc::describe(),
                 groupsrpc::membership_rpc::describe(),
             ]),
         );

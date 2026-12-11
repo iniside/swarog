@@ -293,7 +293,7 @@ impl Module for Inventory {
                 let recorder = recorder.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    recorder.record_character_owner(conn, &e.character_id, &e.player_id).await
+                    recorder.record_character_owner(conn, &e.character_id, &e.user_id).await
                 })
             },
         );

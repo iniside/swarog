@@ -453,7 +453,7 @@ impl crate::Service {
                 &groupsevents::MEMBER_LEFT,
                 &groupsevents::MemberLeft {
                     group_id: group_id.clone(),
-                    player_id: player_id.clone(),
+                    user_id: player_id.clone(),
                     actor_id: player_id.clone(),
                     reason: groupsevents::REASON_ACCOUNT_DELETED.to_string(),
                 },
@@ -476,7 +476,7 @@ impl crate::Service {
                     &groupsevents::MEMBER_LEFT,
                     &groupsevents::MemberLeft {
                         group_id: group_id.clone(),
-                        player_id: swept_id,
+                        user_id: swept_id,
                         // No party ended these relations: the deleted player never acted on
                         // them, the group did.
                         actor_id: String::new(),

@@ -129,7 +129,7 @@ pub(crate) async fn cleanup(pool: &PgPool, players: &[&str], currencies: &[&str]
             .bind(pid)
             .execute(pool)
             .await;
-        let _ = asyncevents::testing::cleanup_events(pool, "player_id", pid).await;
+        let _ = asyncevents::testing::cleanup_events(pool, "user_id", pid).await;
     }
     for code in currencies {
         let _ = sqlx::query("DELETE FROM wallet.currencies WHERE code = $1")
@@ -142,7 +142,7 @@ pub(crate) async fn cleanup(pool: &PgPool, players: &[&str], currencies: &[&str]
 fn movement(key: &str, player_id: &str, currency: &str, amount: i64, reason: &str) -> Movement {
     Movement {
         idempotency_key: key.into(),
-        player_id: player_id.into(),
+        user_id: player_id.into(),
         currency: currency.into(),
         amount,
         reason: reason.into(),
@@ -815,7 +815,7 @@ async fn credit_emits_wallet_changed_once() {
         .await
         .unwrap();
 
-    let n = asyncevents::testing::events_count(&pool, "wallet.changed", "player_id", &pid)
+    let n = asyncevents::testing::events_count(&pool, "wallet.changed", "user_id", &pid)
         .await
         .unwrap();
     assert_eq!(n, 1, "a single credit must append exactly one wallet.changed event");
@@ -834,7 +834,7 @@ async fn duplicate_credit_emits_no_second_event() {
     svc.credit(m.clone()).await.unwrap();
     svc.credit(m).await.unwrap();
 
-    let n = asyncevents::testing::events_count(&pool, "wallet.changed", "player_id", &pid)
+    let n = asyncevents::testing::events_count(&pool, "wallet.changed", "user_id", &pid)
         .await
         .unwrap();
     assert_eq!(n, 1, "a replayed key must NOT append a second wallet.changed event");
@@ -931,13 +931,13 @@ fn validate_movement_rejects_oversized_fields() {
     assert_eq!(validate_movement(&empty_key).unwrap_err().status, Status::Invalid);
 
     let empty_player = Movement {
-        player_id: "".into(),
+        user_id: "".into(),
         ..base.clone()
     };
     assert_eq!(validate_movement(&empty_player).unwrap_err().status, Status::Invalid);
 
     let whitespace_player = Movement {
-        player_id: "   ".into(),
+        user_id: "   ".into(),
         ..base.clone()
     };
     assert_eq!(
@@ -1639,7 +1639,7 @@ async fn starter_grant_is_idempotent_across_redelivery() {
         1,
         "the deterministic starter key must yield exactly one ledger row"
     );
-    let changed = asyncevents::testing::events_count(&pool, "wallet.changed", "player_id", &pid)
+    let changed = asyncevents::testing::events_count(&pool, "wallet.changed", "user_id", &pid)
         .await
         .unwrap();
     assert_eq!(
@@ -1986,7 +1986,7 @@ async fn the_starter_key_is_shared_across_both_subscriptions() {
         1,
         "one ledger row despite two grant_starter invocations from two different subscriptions"
     );
-    let changed = asyncevents::testing::events_count(&pool, "wallet.changed", "player_id", &pid)
+    let changed = asyncevents::testing::events_count(&pool, "wallet.changed", "user_id", &pid)
         .await
         .unwrap();
     assert_eq!(

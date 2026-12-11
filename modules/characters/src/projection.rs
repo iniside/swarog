@@ -89,7 +89,7 @@ impl Service {
             for (character_id, canonical_player_id) in removed {
                 let evt = charactersevents::Deleted {
                     character_id,
-                    player_id: canonical_player_id,
+                    user_id: canonical_player_id,
                 };
                 self.bus
                     .emit_tx(AnyTx::new(&mut *conn), &charactersevents::DELETED, &evt)

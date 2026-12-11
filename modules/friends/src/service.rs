@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use bus::{AnyTx, Bus};
 use friendsapi::{
-    Friend, FriendPage, Player, DEFAULT_PAGE_LIMIT, DIRECTION_INCOMING, DIRECTION_OUTGOING,
+    Friend, FriendPage, User, DEFAULT_PAGE_LIMIT, DIRECTION_INCOMING, DIRECTION_OUTGOING,
     MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PENDING_OUTSTANDING, STATE_ACCEPTED, STATE_PENDING,
 };
 use friendsevents::{REASON_DECLINED, REASON_OPERATOR_REMOVED, REASON_UNFRIENDED, REASON_WITHDRAWN};
@@ -52,7 +52,7 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 
 /// The codec is the sole authority on what reaches `$2::timestamptz`, so the calendar is
 /// checked HERE: a digit-SHAPED but impossible instant (`2026-13-45`, hour 25, year 0000)
-/// would otherwise raise 22008 and answer 500, contradicting `Player::list`'s promise of a
+/// would otherwise raise 22008 and answer 500, contradicting `User::list`'s promise of a
 /// 400 for a malformed cursor.
 pub(crate) fn is_cursor_time(s: &str) -> bool {
     let shaped = s.len() == CURSOR_TIME_SHAPE.len()
@@ -216,7 +216,7 @@ fn friend_of(
     other: Option<&UserSummary>,
 ) -> Friend {
     Friend {
-        player_id: other.map(|s| s.user_id.clone()).unwrap_or_else(|| other_id.to_string()),
+        user_id: other.map(|s| s.user_id.clone()).unwrap_or_else(|| other_id.to_string()),
         display_name: other.map(|s| s.display_name.clone()).unwrap_or_default(),
         handle: other.map(|s| s.handle.clone()).unwrap_or_default(),
         online_until: other.map(|s| s.online_until.clone()).unwrap_or_default(),
@@ -509,7 +509,7 @@ impl Service {
 }
 
 #[async_trait]
-impl Player for Service {
+impl User for Service {
     /// Branched by statement, never by a duplicate-key exception: a conflict on the pair
     /// index has three distinct causes, and turning it blindly into an acceptance would let
     /// a player accept their OWN request with a second POST. The repeat branch emits

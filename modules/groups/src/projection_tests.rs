@@ -45,7 +45,7 @@ async fn row_states(pool: &PgPool, group_id: &str) -> Vec<String> {
 async fn member_left_events(pool: &PgPool, group_id: &str, player_id: &str) -> Vec<(String, String)> {
     let rows: Vec<(serde_json::Value,)> = sqlx::query_as(
         "SELECT payload FROM asyncevents.events \
-          WHERE topic = $1 AND payload->>'group_id' = $2 AND payload->>'player_id' = $3",
+          WHERE topic = $1 AND payload->>'group_id' = $2 AND payload->>'user_id' = $3",
     )
     .bind(groupsevents::MEMBER_LEFT.topic())
     .bind(group_id)

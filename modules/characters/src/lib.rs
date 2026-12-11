@@ -29,7 +29,7 @@ pub use service::Service;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use charactersapi::{Ownership, Player};
+use charactersapi::{Ownership, User};
 use configapi::Config;
 use lifecycle::{Context, Ddl, Module};
 use registry::key;
@@ -133,7 +133,7 @@ impl Module for Characters {
         ctx.registry()
             .provide::<dyn Ownership>(charactersapi::ownership_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn Player>(charactersapi::player_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn User>(charactersapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -160,7 +160,7 @@ impl Module for Characters {
 
     /// Only wires up — no I/O (#8). Contributes (a) the three player operations into
     /// the opsapi slots so the gateway fronts POST/GET/DELETE /characters, (b) the
-    /// generated Ownership + Player RPC faces to the edge slot so a peer can reach
+    /// generated Ownership + User RPC faces to the edge slot so a peer can reach
     /// `characters.*` over QUIC when this process serves an internal edge, and
     /// subscribes (c) to durable `user.deleted`. It also contributes (d) the control-plane
     /// provider.
@@ -174,10 +174,10 @@ impl Module for Characters {
         let cfg = ctx.registry().require::<dyn Config>(&key("config", "reader"));
         let _ = svc.config.set(cfg);
 
-        // (a) Player operations: the generated `operations()` yields one OpSet per
+        // (a) User operations: the generated `operations()` yields one OpSet per
         // #[http] method; contribute each half to its slot (LocalBackend + the future
         // RemoteBackend consume the SAME wire envelopes).
-        for op in charactersapi::player_rpc::operations(svc.clone()) {
+        for op in charactersapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
@@ -192,21 +192,21 @@ impl Module for Characters {
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
                 charactersrpc::ownership_rpc::register_server(server, svc.clone());
-                charactersrpc::player_rpc::register_server(server, svc);
+                charactersrpc::user_rpc::register_server(server, svc);
             }),
         );
 
         // Routing-as-data SERVE side (D1.5b): this module's `#[http]` op manifest as
         // pure DATA, contributed UNCONDITIONALLY (topology-blind) — `app::run` drains
         // `DESCRIBE_SLOT`, concats every module's manifest, and serves the union under
-        // the ONE reserved `__describe` op iff this process serves an edge. `player_rpc`
+        // the ONE reserved `__describe` op iff this process serves an edge. `user_rpc`
         // carries the create/list/delete HTTP ops; `ownership_rpc` is wire-only (its
         // `describe()` is empty) — concatenated so a future `#[http]` op on either
         // contract flows through with no edit here.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([
-                charactersrpc::player_rpc::describe(),
+                charactersrpc::user_rpc::describe(),
                 charactersrpc::ownership_rpc::describe(),
             ]),
         );

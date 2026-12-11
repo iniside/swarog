@@ -23,7 +23,7 @@ pub(crate) fn is_unknown_currency(e: &sqlx::Error) -> bool {
     })
 }
 
-/// "Invalid text representation": the contract carries `player_id: String` while the
+/// "Invalid text representation": the contract carries `user_id: String` while the
 /// columns are `uuid`, so a malformed id arrives as this SQLSTATE from the `$n::uuid` cast
 /// — without the arm it is a 500 instead of a 400.
 pub(crate) fn is_invalid_uuid(e: &sqlx::Error) -> bool {

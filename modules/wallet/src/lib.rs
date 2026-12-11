@@ -27,7 +27,7 @@ use async_trait::async_trait;
 use configapi::Config;
 use lifecycle::{Context, Ddl, Module};
 use registry::key;
-use walletapi::{Player, Wallet};
+use walletapi::{User, Wallet};
 
 /// `balances_amount_check`'s lower bound makes "insufficient funds" a DB verdict rather
 /// than a read-then-write race — the service never pre-checks a balance; its upper bound
@@ -197,7 +197,7 @@ impl Module for WalletModule {
         ctx.registry()
             .provide::<dyn Wallet>(walletapi::wallet_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
-            .provide::<dyn Player>(walletapi::player_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn User>(walletapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -349,7 +349,7 @@ impl Module for WalletModule {
             sweeper,
         );
 
-        for op in walletapi::player_rpc::operations(svc.clone()) {
+        for op in walletapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
@@ -361,7 +361,7 @@ impl Module for WalletModule {
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
                 walletrpc::wallet_rpc::register_server(server, svc.clone());
-                walletrpc::player_rpc::register_server(server, svc);
+                walletrpc::user_rpc::register_server(server, svc);
             }),
         );
 
@@ -370,7 +370,7 @@ impl Module for WalletModule {
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([
-                walletrpc::player_rpc::describe(),
+                walletrpc::user_rpc::describe(),
                 walletrpc::wallet_rpc::describe(),
             ]),
         );

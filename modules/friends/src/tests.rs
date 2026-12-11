@@ -16,7 +16,7 @@ use super::*;
 use accountsapi::{Directory, UserSummary};
 use bus::{AnyTx, Delivery, TxHandler};
 use friendsapi::{
-    Player as _, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PENDING_OUTSTANDING,
+    User as _, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PENDING_OUTSTANDING,
     STATE_ACCEPTED, STATE_PENDING,
 };
 use friendsevents::{REASON_DECLINED, REASON_UNFRIENDED, REASON_WITHDRAWN};
@@ -992,7 +992,7 @@ async fn list_row_with_directory_miss_keeps_empty_name_and_handle() {
             .expect("the edge must still be listed despite the directory miss");
         assert_eq!(row.display_name, "");
         assert_eq!(row.handle, "");
-        assert_eq!(row.player_id, fr, "the row keeps the raw id even without a directory hit");
+        assert_eq!(row.user_id, fr, "the row keeps the raw id even without a directory hit");
     })
     .await;
 }

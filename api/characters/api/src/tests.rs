@@ -1,10 +1,10 @@
 //! `describe()` for `characters` — the PATH-WILDCARD case and the wire-only-exclusion
-//! case (D1). `Player::delete` binds `/characters/{id}` with the `{id}` wildcard riding
+//! case (D1). `User::delete` binds `/characters/{id}` with the `{id}` wildcard riding
 //! into the wire field `character_id`; `Ownership::owner_of` is wire-only (no `#[http]`)
 //! and must NOT appear in any describe manifest — only player-facing HTTP ops are
 //! gateway-routed.
 
-use crate::{ownership_rpc, player_rpc};
+use crate::{ownership_rpc, user_rpc};
 use opsapi::{ArgSource, AuthReq, RetryMode};
 
 /// `describe()` reflects `delete`'s path wildcard as an `ArgSource::Path` mapping: the
@@ -14,7 +14,7 @@ use opsapi::{ArgSource, AuthReq, RetryMode};
 /// `decode` does; a data-driven gateway replays it from this data.
 #[test]
 fn describe_reflects_delete_path_wildcard() {
-    let manifest = player_rpc::describe();
+    let manifest = user_rpc::describe();
     let delete = manifest
         .ops
         .iter()
@@ -40,7 +40,7 @@ fn describe_reflects_delete_path_wildcard() {
 #[test]
 fn describe_covers_all_player_http_ops() {
     let methods: std::collections::BTreeSet<String> =
-        player_rpc::describe().ops.into_iter().map(|o| o.method).collect();
+        user_rpc::describe().ops.into_iter().map(|o| o.method).collect();
     assert_eq!(
         methods,
         ["characters.create", "characters.delete", "characters.list"]
@@ -58,7 +58,7 @@ fn describe_covers_all_player_http_ops() {
 /// carries, from the SAME `#[retry_safe]` marker.
 #[test]
 fn describe_carries_per_op_retry_mode() {
-    let by_method: std::collections::HashMap<String, RetryMode> = player_rpc::describe()
+    let by_method: std::collections::HashMap<String, RetryMode> = user_rpc::describe()
         .ops
         .into_iter()
         .map(|o| (o.method, o.retry_mode))
@@ -68,7 +68,7 @@ fn describe_carries_per_op_retry_mode() {
     assert_eq!(by_method["characters.delete"], RetryMode::Never);
 
     // Byte-identical to the routed `Operation`s (one authority — no describe/route drift).
-    for b in player_rpc::route_bindings() {
+    for b in user_rpc::route_bindings() {
         assert_eq!(
             by_method[&b.operation.method], b.operation.retry_mode,
             "method {}", b.operation.method
@@ -89,7 +89,7 @@ fn describe_excludes_wire_only_methods() {
 #[test]
 fn describe_covers_exactly_the_route_bindings() {
     for (described, routed) in [
-        (player_rpc::describe(), player_rpc::route_bindings()),
+        (user_rpc::describe(), user_rpc::route_bindings()),
         (ownership_rpc::describe(), ownership_rpc::route_bindings()),
     ] {
         let d: std::collections::BTreeSet<String> =

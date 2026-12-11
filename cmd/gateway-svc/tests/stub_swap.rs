@@ -27,13 +27,13 @@ fn characters_stub_provides_capability_keys() {
     );
     assert!(
         ctx.registry()
-            .try_require::<dyn charactersapi::Player>(charactersapi::player_rpc::REGISTRY_KEY)
+            .try_require::<dyn charactersapi::User>(charactersapi::user_rpc::REGISTRY_KEY)
             .is_some(),
-        "characters.player must resolve to an Arc<dyn Player> (front-door dep)"
+        "characters.user must resolve to an Arc<dyn User> (front-door dep)"
     );
 }
 
-/// The `"characters"` stub contributes the player ops' `Operation`+`OpBinding` to the
+/// The `"characters"` stub contributes the user ops' `Operation`+`OpBinding` to the
 /// two route-table slots (matching the generated `route_bindings()`), and NOTHING to
 /// `LOCAL_SLOT` — so the gateway resolves them Remote, over the edge.
 #[test]
@@ -43,11 +43,11 @@ fn characters_stub_contributes_route_bindings_but_no_local() {
         .register(&ctx)
         .unwrap();
 
-    let expected: Vec<String> = charactersapi::player_rpc::route_bindings()
+    let expected: Vec<String> = charactersapi::user_rpc::route_bindings()
         .into_iter()
         .map(|rb| rb.operation.method)
         .collect();
-    assert!(!expected.is_empty(), "player has #[http] ops to contribute");
+    assert!(!expected.is_empty(), "user has #[http] ops to contribute");
 
     let ops: Vec<opsapi::Operation> = ctx.contributions(opsapi::SLOT);
     let bindings: Vec<opsapi::OpBinding> = ctx.contributions(opsapi::BINDING_SLOT);
@@ -56,7 +56,7 @@ fn characters_stub_contributes_route_bindings_but_no_local() {
     assert_eq!(
         ops.iter().map(|o| o.method.clone()).collect::<Vec<_>>(),
         expected,
-        "SLOT carries exactly the player route Operations"
+        "SLOT carries exactly the user route Operations"
     );
     assert_eq!(
         bindings.iter().map(|b| b.method.clone()).collect::<Vec<_>>(),

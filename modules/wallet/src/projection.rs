@@ -104,7 +104,7 @@ impl Service {
 
         let movement = Movement {
             idempotency_key: format!("starter:{player_id}"),
-            player_id: player_id.to_string(),
+            user_id: player_id.to_string(),
             currency,
             amount,
             reason: REASON.to_string(),

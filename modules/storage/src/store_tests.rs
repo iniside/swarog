@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use opsapi::Status;
-use storageapi::{Player, ACL_PRIVATE, MAX_OBJECTS_PER_OWNER};
+use storageapi::{User, ACL_PRIVATE, MAX_OBJECTS_PER_OWNER};
 
 use crate::service::{decode_admin_cursor, encode_admin_cursor};
 use crate::service_tests::{rejected, Fixture, DB_LOCK};

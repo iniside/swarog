@@ -19,4 +19,4 @@ use opsapi::{Error, Identity};
 use walletapi::*;
 
 walletapi::wallet_wallet_meta!(rpc_macro::generate_glue);
-walletapi::wallet_player_meta!(rpc_macro::generate_glue);
+walletapi::wallet_user_meta!(rpc_macro::generate_glue);

@@ -1,6 +1,6 @@
 //! `groupsrpc` — the groups domain's GENERATED transport glue: the edge-dependent half
 //! of the `#[rpc]` codegen, expanded from `groupsapi`'s metadata-callback macros. The
-//! `player_rpc`/`membership_rpc` modules each carry the `Client`, `register_server`
+//! `user_rpc`/`membership_rpc` modules each carry the `Client`, `register_server`
 //! and `provide_remote`, and `pub use` the api crate's pure module, so
 //! `groupsrpc::<snake>_rpc::*` is a drop-in superset.
 //!
@@ -21,5 +21,5 @@
 use groupsapi::*;
 use opsapi::{Error, Identity};
 
-groupsapi::groups_player_meta!(rpc_macro::generate_glue);
+groupsapi::groups_user_meta!(rpc_macro::generate_glue);
 groupsapi::groups_membership_meta!(rpc_macro::generate_glue);

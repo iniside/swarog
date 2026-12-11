@@ -1,13 +1,13 @@
 //! Minimal factual probes consumed by `tools/conformance`.
 //!
-//! Each probe drives `charactersapi::Player::create` itself against a pool that cannot
+//! Each probe drives `charactersapi::User::create` itself against a pool that cannot
 //! connect, every other input valid: within the caps the op opens its transaction on that
 //! pool and answers `Internal`, so `Invalid` can only come from the cap under test. A probe
 //! on the `*_within_cap` helper would stay green with `create`'s call to it deleted.
 
 use std::sync::{Arc, OnceLock};
 
-use charactersapi::Player as _;
+use charactersapi::User as _;
 use opsapi::Identity;
 use sqlx::PgPool;
 

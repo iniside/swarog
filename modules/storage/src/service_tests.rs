@@ -1,7 +1,7 @@
 use base64::Engine;
 use opsapi::{Error, Identity, Status};
 use sqlx::PgPool;
-use storageapi::{Player, ACL_PRIVATE, ACL_PUBLIC_READ, MAX_COLLECTION_BYTES, MAX_KEY_BYTES, MAX_VALUE_BYTES};
+use storageapi::{User, ACL_PRIVATE, ACL_PUBLIC_READ, MAX_COLLECTION_BYTES, MAX_KEY_BYTES, MAX_VALUE_BYTES};
 
 use crate::service::{self, Service};
 

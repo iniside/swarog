@@ -462,7 +462,7 @@ async fn promote_makes_a_member_admin_once_and_logs_one_role_change() {
         assert_eq!(role_of(&p, &g, &me).await, ROLE_ADMIN);
         let events = role_changed(&p, &g).await;
         assert_eq!(events.len(), 1, "{events:?}");
-        assert_eq!(events[0]["player_id"], me.as_str());
+        assert_eq!(events[0]["user_id"], me.as_str());
         assert_eq!(events[0]["role"], ROLE_ADMIN);
         assert_eq!(events[0]["actor_kind"], groupsevents::ACTOR_OPERATOR);
         assert_eq!(events[0]["actor_id"], "");

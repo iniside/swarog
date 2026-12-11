@@ -1,12 +1,12 @@
 //! Minimal factual probes consumed by `tools/conformance`.
 //!
 //! Policy and expected outcomes live in the tool. These probes only exercise the same
-//! production code real requests traverse — `Player::put`, `get`, `delete` and `list` themselves,
+//! production code real requests traverse — `User::put`, `get`, `delete` and `list` themselves,
 //! never a re-stated arithmetic check.
 
 use opsapi::Identity;
 use sqlx::PgPool;
-use storageapi::{Player as _, ACL_PRIVATE};
+use storageapi::{User as _, ACL_PRIVATE};
 
 use crate::service::cursor_too_long_message;
 use crate::Service;
@@ -65,7 +65,7 @@ fn put_rejected(collection: String, key: String, value: String) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
-/// `storageapi::MAX_COLLECTION_BYTES`, executed through `Player::put` itself against a pool
+/// `storageapi::MAX_COLLECTION_BYTES`, executed through `User::put` itself against a pool
 /// that cannot connect. The discriminant is the STATUS: `validate_address` runs before the
 /// store, so an at-cap collection passes it and dies on the unreachable pool as
 /// `Internal`; only the cap's own rejection is `Invalid`. Delete the guard and the
@@ -84,7 +84,7 @@ pub fn conformance_key_rejected(len: usize) -> bool {
     put_rejected("c".to_string(), legal(len), "{}".to_string())
 }
 
-/// `storageapi::MAX_VALUE_BYTES`, executed through `Player::put`. `validate_value` checks
+/// `storageapi::MAX_VALUE_BYTES`, executed through `User::put`. `validate_value` checks
 /// the length BEFORE the json parse, and the probe's document is well-formed at every
 /// length, so the parse arm can never decide either call. The at-cap call reaches the
 /// unreachable pool and is `Internal`, never `Invalid`.
@@ -107,7 +107,7 @@ fn delete_rejected(collection: String, key: String) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
-/// `storageapi::MAX_COLLECTION_BYTES`, executed through `Player::get` itself on the
+/// `storageapi::MAX_COLLECTION_BYTES`, executed through `User::get` itself on the
 /// `put` probes' discriminant: `validate_address` runs before the store, so an at-cap
 /// collection reaches the dead pool as `Internal` and only the cap's own rejection is
 /// `Invalid`.
@@ -116,25 +116,25 @@ pub fn conformance_get_collection_rejected(len: usize) -> bool {
     get_rejected(legal(len), "k".to_string())
 }
 
-/// `storageapi::MAX_KEY_BYTES`, executed through `Player::get` itself.
+/// `storageapi::MAX_KEY_BYTES`, executed through `User::get` itself.
 #[doc(hidden)]
 pub fn conformance_get_key_rejected(len: usize) -> bool {
     get_rejected("c".to_string(), legal(len))
 }
 
-/// `storageapi::MAX_COLLECTION_BYTES`, executed through `Player::delete` itself.
+/// `storageapi::MAX_COLLECTION_BYTES`, executed through `User::delete` itself.
 #[doc(hidden)]
 pub fn conformance_delete_collection_rejected(len: usize) -> bool {
     delete_rejected(legal(len), "k".to_string())
 }
 
-/// `storageapi::MAX_KEY_BYTES`, executed through `Player::delete` itself.
+/// `storageapi::MAX_KEY_BYTES`, executed through `User::delete` itself.
 #[doc(hidden)]
 pub fn conformance_delete_key_rejected(len: usize) -> bool {
     delete_rejected("c".to_string(), legal(len))
 }
 
-/// `storageapi::MAX_COLLECTION_BYTES`, executed through `Player::list` itself with no
+/// `storageapi::MAX_COLLECTION_BYTES`, executed through `User::list` itself with no
 /// cursor: `validate_segment` runs ahead of the paging read, so an at-cap collection
 /// reaches the dead pool as `Internal` and only the cap's own rejection is `Invalid`.
 #[doc(hidden)]
@@ -145,7 +145,7 @@ pub fn conformance_list_collection_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
-/// `storageapi::MAX_CURSOR_BYTES`, executed through `Player::list` itself. The
+/// `storageapi::MAX_CURSOR_BYTES`, executed through `User::list` itself. The
 /// discriminant is the MESSAGE, not the status: the cap is checked ahead of the decode, and
 /// an at-cap filler is `Invalid` too — as a MALFORMED cursor, a different verdict from the
 /// cap's own. The message comes from the same `cursor_too_long_message` production calls, so

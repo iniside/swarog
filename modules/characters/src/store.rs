@@ -31,8 +31,8 @@ pub(crate) struct PanelCharacter {
     pub(crate) created: String,
 }
 
-fn to_character((id, player_id, name, class, created_at): Row) -> Character {
-    Character { id, player_id, name, class, created_at }
+fn to_character((id, user_id, name, class, created_at): Row) -> Character {
+    Character { id, user_id, name, class, created_at }
 }
 
 /// `true` for a Postgres "invalid text representation" (22P02) — a malformed uuid in

@@ -23,7 +23,7 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
-/// Upper bound on the `limit` accepted by [`Player::list`] and [`Player::pending`]; a
+/// Upper bound on the `limit` accepted by [`User::list`] and [`User::pending`]; a
 /// larger value is clamped to this, not rejected.
 pub const MAX_PAGE_LIMIT: i64 = 100;
 
@@ -47,7 +47,7 @@ pub const DIRECTION_INCOMING: &str = "incoming";
 pub const DIRECTION_OUTGOING: &str = "outgoing";
 
 /// How many requests one player may have OUTSTANDING — rows they authored that are still
-/// awaiting an answer. A [`Player::request`] that would exceed it is
+/// awaiting an answer. A [`User::request`] that would exceed it is
 /// [`opsapi::Status::Conflict`] (409) — the same answer `characters::create` gives when
 /// its per-player cap is reached, and not a 400, because the request itself is
 /// well-formed and becomes acceptable again once the caller's queue drains. It bounds the
@@ -58,7 +58,7 @@ pub const MAX_PENDING_OUTSTANDING: i64 = 100;
 
 /// One entry of the caller's social graph: the OTHER player, plus the relation itself.
 ///
-/// `player_id`, `display_name` and `handle` describe the other party. `online_until` is an
+/// `user_id`, `display_name` and `handle` describe the other party. `online_until` is an
 /// RFC3339 timestamp and is EMPTY when the player has no live session — a timestamp rather
 /// than a `bool` because a session outlives a quit by up to its access-token lifetime, and
 /// the client, not this contract, decides what to render from that.
@@ -67,12 +67,12 @@ pub const MAX_PENDING_OUTSTANDING: i64 = 100;
 /// A player id the directory does not return keeps its row with those two fields empty, so
 /// a name lost from `accounts` cannot drop a friendship out of the page. A directory
 /// FAILURE is a different outcome entirely: the read propagates it rather than serving
-/// blanks — see [`Player::list`].
+/// blanks — see [`User::list`].
 ///
 /// `edge_id` is the relation's id and the argument every mutating op takes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Friend {
-    pub player_id: String,
+    pub user_id: String,
     pub display_name: String,
     pub handle: String,
     pub online_until: String,
@@ -82,14 +82,14 @@ pub struct Friend {
     /// Who ASKED: [`DIRECTION_INCOMING`] (the other player did) or [`DIRECTION_OUTGOING`]
     /// (the caller did). Populated on every row, in both states — on an accepted one it
     /// records who originally asked, which the admin page reads too. It is what makes a
-    /// [`Player::pending`] page actionable: only an incoming request can be accepted or
+    /// [`User::pending`] page actionable: only an incoming request can be accepted or
     /// declined. The alternative — publishing the requester's id and having each client
-    /// compare it against its own — would force a client to know its own `player_id` to
+    /// compare it against its own — would force a client to know its own `user_id` to
     /// render a screen whose every other field is already caller-relative.
     pub direction: String,
 }
 
-/// One page of [`Player::list`] or [`Player::pending`], newest first. Named `FriendPage`,
+/// One page of [`User::list`] or [`User::pending`], newest first. Named `FriendPage`,
 /// not the generic `Page`, because `csharp-client-gen`'s cross-crate DTO registry is
 /// flat-namespaced across every `api/*/api` crate and `notificationsapi` already owns
 /// `Page` — a same-named struct in two crates is a hard `bail!` there (`rename one`).
@@ -112,7 +112,7 @@ pub struct FriendPage {
 /// body, and has no query-parameter source.
 #[rpc(prefix = "friends")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// Requests friendship with the player whose `"Name#1234"` handle matches. Returns the
     /// resulting relation, so a caller learns from [`Friend::state`] whether it is now
     /// [`STATE_PENDING`] or was immediately [`STATE_ACCEPTED`] — which is what a request
@@ -143,7 +143,7 @@ pub trait Player: Send + Sync {
     /// is why this is not `#[retry_safe]` — a replay after an ambiguous failure cannot be
     /// told apart from an accept of an edge the caller never had.
     ///
-    /// Like [`Player::list`], the `accounts` directory being unreachable is
+    /// Like [`User::list`], the `accounts` directory being unreachable is
     /// [`opsapi::Status::Unavailable`] (503) and the edge is NOT accepted: the
     /// `friend.accepted` event carries both parties' handles, so it cannot be emitted —
     /// and the relation must not change — while they are unresolvable.
@@ -153,7 +153,7 @@ pub trait Player: Send + Sync {
 
     /// Refuses the pending request named by `edge_id`, dropping the relation. Same party
     /// rule, same replay behaviour, same 404 and same directory-outage 503 as
-    /// [`Player::accept`].
+    /// [`User::accept`].
     #[http(verb = "POST", path = "/friends/requests/{id}/decline", auth = "user",
            success = 204, path_args(edge_id = "id"))]
     async fn decline(&self, identity: Identity, edge_id: String) -> Result<(), Error>;
@@ -162,7 +162,7 @@ pub trait Player: Send + Sync {
     /// so this also withdraws a request the caller itself authored. NOT `#[retry_safe]`:
     /// a replay after a successful removal is a [`opsapi::Status::NotFound`] (404),
     /// exactly like `notificationsapi::Player::delete`. Same directory-outage 503 as
-    /// [`Player::accept`], and for the same reason.
+    /// [`User::accept`], and for the same reason.
     #[http(verb = "DELETE", path = "/friends/{id}", auth = "user",
            success = 204, path_args(edge_id = "id"))]
     async fn remove(&self, identity: Identity, edge_id: String) -> Result<(), Error>;
@@ -188,7 +188,7 @@ pub trait Player: Send + Sync {
     /// whichever side authored it — [`Friend::direction`] is what separates the ones the
     /// caller can accept ([`DIRECTION_INCOMING`]) from the ones it is waiting on
     /// ([`DIRECTION_OUTGOING`]). Same paging rules and same directory-failure answer as
-    /// [`Player::list`].
+    /// [`User::list`].
     #[http(verb = "POST", path = "/friends/requests/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn pending(&self, identity: Identity, cursor: String, limit: i64) -> Result<FriendPage, Error>;

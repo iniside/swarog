@@ -178,7 +178,7 @@ pub(crate) async fn cleanup(pool: &PgPool, players: &[&str]) {
             .bind(pid)
             .execute(pool)
             .await;
-        let _ = asyncevents::testing::cleanup_events(pool, "player_id", pid).await;
+        let _ = asyncevents::testing::cleanup_events(pool, "user_id", pid).await;
     }
 }
 
@@ -189,7 +189,7 @@ async fn event_count(pool: &PgPool, topic: &str, character_id: &str) -> i64 {
 }
 
 async fn events_count_by_player(pool: &PgPool, topic: &str, player_id: &str) -> i64 {
-    asyncevents::testing::events_count(pool, topic, "player_id", player_id)
+    asyncevents::testing::events_count(pool, topic, "user_id", player_id)
         .await
         .unwrap()
 }
@@ -227,7 +227,7 @@ async fn create_persists_character_and_durable_event_atomically() {
         .create(Identity::user(&pid), "Aragorn".into(), String::new())
         .await
         .unwrap();
-    assert_eq!(c.player_id, pid);
+    assert_eq!(c.user_id, pid);
     assert_eq!(c.class, "novice");
 
     assert_eq!(char_count(&pool, &c.id).await, 1, "character row must exist");
@@ -472,11 +472,11 @@ async fn delete_emits_canonical_ids_for_noncanonical_input() {
         "character.deleted must NOT carry the raw braced character_id echo (fails pre-fix)"
     );
 
-    // The event carries the canonical (unbraced) player_id too — the sibling branch.
+    // The event carries the canonical (unbraced) user_id too — the sibling branch.
     assert_eq!(
-        events_count_by_player(&pool, "character.deleted", &c.player_id).await,
+        events_count_by_player(&pool, "character.deleted", &c.user_id).await,
         1,
-        "character.deleted must carry the canonical (RETURNING) player_id"
+        "character.deleted must carry the canonical (RETURNING) user_id"
     );
     assert_eq!(
         events_count_by_player(&pool, "character.deleted", &braced_player).await,
@@ -533,7 +533,7 @@ async fn list_returns_only_callers_characters() {
 
     let mine = svc.list(Identity::user(&me)).await.unwrap();
     assert_eq!(mine.len(), 2);
-    assert!(mine.iter().all(|c| c.player_id == me));
+    assert!(mine.iter().all(|c| c.user_id == me));
 
     cleanup(&pool, &[&me, &them]).await;
 }

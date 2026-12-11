@@ -10,7 +10,7 @@
 //! sibling `storagerpc`, which expands this crate's metadata-callback macro, so THIS
 //! crate never depends on `edge`.
 //!
-//! One capability: [`Player`], the `#[http]` player face. The server never interprets a
+//! One capability: [`User`], the `#[http]` player face. The server never interprets a
 //! stored value, so nothing here is wire-only and nothing downstream can project it.
 //!
 //! **Scalars here are `i64` and `String` only.** `tools/csharp-client-gen`'s type lattice
@@ -54,11 +54,11 @@ pub const MAX_OBJECTS_PER_OWNER: i64 = 10_000;
 /// (400) before it is decoded.
 pub const MAX_CURSOR_BYTES: usize = 256;
 
-/// Upper bound on the `limit` accepted by [`Player::list`]; a larger value is clamped to
+/// Upper bound on the `limit` accepted by [`User::list`]; a larger value is clamped to
 /// this, not rejected.
 pub const MAX_PAGE_LIMIT: i64 = 100;
 
-/// The page size [`Player::list`] uses when `limit == 0`.
+/// The page size [`User::list`] uses when `limit == 0`.
 pub const DEFAULT_PAGE_LIMIT: i64 = 25;
 
 /// Readable only by its owner. The default for a newly created object.
@@ -104,16 +104,16 @@ pub struct StorageObject {
     pub updated_at: String,
 }
 
-/// What a successful [`Player::put`] answers: the version the write COMMITTED at, which
+/// What a successful [`User::put`] answers: the version the write COMMITTED at, which
 /// is the value the caller's next `expected_version` must carry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectVersion {
     pub version: i64,
 }
 
-/// One row of [`Player::list`]. Deliberately carries no `value`: a page of up to
+/// One row of [`User::list`]. Deliberately carries no `value`: a page of up to
 /// [`MAX_PAGE_LIMIT`] documents at [`MAX_VALUE_BYTES`] each is a response nobody asked
-/// for. A listing names objects; [`Player::get`] fetches one.
+/// for. A listing names objects; [`User::get`] fetches one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectSummary {
     pub collection: String,
@@ -126,7 +126,7 @@ pub struct ObjectSummary {
     pub updated_at: String,
 }
 
-/// One page of [`Player::list`], newest first. `next_cursor` is opaque and EMPTY when the
+/// One page of [`User::list`], newest first. `next_cursor` is opaque and EMPTY when the
 /// page is the last one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectPage {
@@ -141,7 +141,7 @@ pub struct ObjectPage {
 /// or the JSON body, and has no query-parameter source.
 #[rpc(prefix = "storage")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// Writes the caller's own object under optimistic concurrency control.
     ///
     /// `expected_version` is the version the caller last read. `0` means CREATE: the

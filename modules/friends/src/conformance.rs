@@ -1,7 +1,7 @@
 //! Minimal factual probes consumed by `tools/conformance`.
 //!
 //! Policy and expected outcomes live in the tool. These probes only exercise the same
-//! production code real requests traverse — `Player::request`/`Player::list` themselves,
+//! production code real requests traverse — `User::request`/`User::list` themselves,
 //! never a re-stated arithmetic check.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
 use bus::Bus;
 use controlplane::{EntityRef, InvokeCall, Provider as _};
-use friendsapi::Player as _;
+use friendsapi::User as _;
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
 
@@ -54,7 +54,7 @@ fn service_with_failing_directory() -> Service {
     svc
 }
 
-/// `accountsapi::MAX_HANDLE_BYTES`, executed through `Player::request` itself: the length
+/// `accountsapi::MAX_HANDLE_BYTES`, executed through `User::request` itself: the length
 /// guard runs BEFORE any directory call, so an at-cap handle reaches the (failing)
 /// directory and answers `Unavailable`, never `Invalid` — only an over-cap handle is
 /// rejected by the cap. Discriminated on status rather than on reaching a live directory,
@@ -73,7 +73,7 @@ pub fn conformance_target_handle_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
-/// `friendsapi::MAX_CURSOR_BYTES`, executed through `Player::list` itself: `decode_cursor`
+/// `friendsapi::MAX_CURSOR_BYTES`, executed through `User::list` itself: `decode_cursor`
 /// checks the cap BEFORE the base64 decode, so an at-cap filler still fails (as a malformed
 /// cursor, not a cap violation) and only the over-cap case is the cap's own rejection —
 /// discriminated by message, the same shape `notifications.list`'s cursor case uses.
@@ -95,8 +95,8 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != crate::service::MALFORMED_CURSOR)
 }
 
-/// `friendsapi::MAX_CURSOR_BYTES`, executed through `Player::pending` itself on the same
-/// discriminant as the `Player::list` probe above: an at-cap filler is the malformed-cursor
+/// `friendsapi::MAX_CURSOR_BYTES`, executed through `User::pending` itself on the same
+/// discriminant as the `User::list` probe above: an at-cap filler is the malformed-cursor
 /// Invalid, only the over-cap one is the cap's own.
 #[doc(hidden)]
 pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
@@ -116,7 +116,7 @@ pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != crate::service::MALFORMED_CURSOR)
 }
 
-/// The directory-outage story: `Player::request` against a `Directory` that fails every
+/// The directory-outage story: `User::request` against a `Directory` that fails every
 /// call, proving `directory_unavailable` folds it into `Status::Unavailable` (503) rather
 /// than surfacing the underlying error or a blank success.
 #[doc(hidden)]

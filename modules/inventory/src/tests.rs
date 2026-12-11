@@ -355,7 +355,7 @@ async fn character_owner_follows_created_and_deleted_via_on_tx() {
     let mut tx = pool.begin().await.unwrap();
     let created = charactersevents::Created {
         character_id: cid.clone(),
-        player_id: pid.clone(),
+        user_id: pid.clone(),
         name: "Eowyn".into(),
         class: "novice".into(),
     };
@@ -378,7 +378,7 @@ async fn character_owner_follows_created_and_deleted_via_on_tx() {
     let mut tx = pool.begin().await.unwrap();
     let deleted = charactersevents::Deleted {
         character_id: cid.clone(),
-        player_id: pid.clone(),
+        user_id: pid.clone(),
     };
     ctx.bus()
         .emit_tx(AnyTx::new(&mut *tx), &charactersevents::DELETED, &deleted)
@@ -591,7 +591,7 @@ async fn grant_on_created_via_on_tx() {
     let mut tx = pool.begin().await.unwrap();
     let created = charactersevents::Created {
         character_id: cid.clone(),
-        player_id: pid,
+        user_id: pid,
         name: "Boromir".into(),
         class: "novice".into(),
     };
@@ -720,7 +720,7 @@ async fn deleted_before_created_tombstones_and_skips_late_grant() {
         .emit_tx(
             AnyTx::new(&mut *tx),
             &charactersevents::DELETED,
-            &charactersevents::Deleted { character_id: cid.clone(), player_id: pid.clone() },
+            &charactersevents::Deleted { character_id: cid.clone(), user_id: pid.clone() },
         )
         .await
         .unwrap();
@@ -745,7 +745,7 @@ async fn deleted_before_created_tombstones_and_skips_late_grant() {
                 &charactersevents::CREATED,
                 &charactersevents::Created {
                     character_id: character_id.to_string(),
-                    player_id: pid.clone(),
+                    user_id: pid.clone(),
                     name: "Banquo".into(),
                     class: "novice".into(),
                 },
@@ -963,7 +963,7 @@ async fn starter_qty_out_of_range_degrades_to_default() {
     let mut tx = pool.begin().await.unwrap();
     let created = charactersevents::Created {
         character_id: cid.clone(),
-        player_id: pid,
+        user_id: pid,
         name: "Faramir".into(),
         class: "novice".into(),
     };

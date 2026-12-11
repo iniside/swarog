@@ -27,7 +27,7 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Module};
-use storageapi::Player;
+use storageapi::User;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
     opsapi::Error::internal(e.to_string())
@@ -79,7 +79,7 @@ impl Module for Storage {
             .map_err(|_| anyhow::anyhow!("storage.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Player>(storageapi::player_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn User>(storageapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -90,7 +90,7 @@ impl Module for Storage {
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         let svc = self.svc();
 
-        for op in storageapi::player_rpc::operations(svc.clone()) {
+        for op in storageapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
@@ -101,13 +101,13 @@ impl Module for Storage {
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
-                storagerpc::player_rpc::register_server(server, svc.clone());
+                storagerpc::user_rpc::register_server(server, svc.clone());
             }),
         );
 
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
-            storagerpc::player_rpc::describe(),
+            storagerpc::user_rpc::describe(),
         );
 
         // Contributed unconditionally: whichever process hosts storage serves its admin panels.

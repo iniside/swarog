@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// field add.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changed {
-    pub player_id: String,
+    pub user_id: String,
     pub currency: String,
     pub delta: i64,
     pub balance_after: i64,
@@ -44,7 +44,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
         "wallet.changed",
         1,
         serde_json::to_value(Changed {
-            player_id: "player-1".to_string(),
+            user_id: "player-1".to_string(),
             currency: "gold".to_string(),
             delta: -25,
             balance_after: 75,

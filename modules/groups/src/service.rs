@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use base64::Engine;
 use bus::{AnyTx, Bus};
 use groupsapi::{
-    GroupPage, GroupSummary, MemberPage, MemberSummary, Membership, Player, DEFAULT_PAGE_LIMIT,
+    GroupPage, GroupSummary, MemberPage, MemberSummary, Membership, User, DEFAULT_PAGE_LIMIT,
     JOIN_INVITE,
     JOIN_OPEN, JOIN_REQUEST, MAX_CURSOR_BYTES, MAX_MEMBERS, MAX_NAME_BYTES, MAX_PAGE_LIMIT,
     ROLE_ADMIN, ROLE_MEMBER, STATE_INVITED, STATE_MEMBER, STATE_REQUESTED,
@@ -224,7 +224,7 @@ fn member_of(row: MemberRow, summaries: &[UserSummary]) -> Result<MemberSummary,
         .map(|s| s.handle.clone())
         .unwrap_or_default();
     Ok(MemberSummary {
-        player_id: row.player_id,
+        user_id: row.player_id,
         handle,
         state: wire_state(&row.state)?.to_string(),
         role: row.role,
@@ -401,7 +401,7 @@ impl Service {
                 &groupsevents::MEMBER_JOINED,
                 &groupsevents::MemberJoined {
                     group_id: group_id.clone(),
-                    player_id: creator_id,
+                    user_id: creator_id,
                     role: ROLE_ADMIN.to_string(),
                 },
             )
@@ -482,7 +482,7 @@ impl Service {
                     &groupsevents::MEMBER_JOINED,
                     &groupsevents::MemberJoined {
                         group_id,
-                        player_id: player_id.clone(),
+                        user_id: player_id.clone(),
                         role: role.to_string(),
                     },
                 )
@@ -491,7 +491,7 @@ impl Service {
         }
 
         Ok(MemberSummary {
-            player_id,
+            user_id: player_id,
             handle,
             state: state.to_string(),
             role: role.to_string(),
@@ -556,7 +556,7 @@ impl Service {
 }
 
 #[async_trait]
-impl Player for Service {
+impl User for Service {
     async fn create(
         &self,
         identity: Identity,
@@ -730,7 +730,7 @@ impl Player for Service {
                 &groupsevents::MEMBER_LEFT,
                 &groupsevents::MemberLeft {
                     group_id: group_id.clone(),
-                    player_id: player_id.clone(),
+                    user_id: player_id.clone(),
                     actor_id: player_id.clone(),
                     reason: reason.to_string(),
                 },
@@ -747,7 +747,7 @@ impl Player for Service {
                     &groupsevents::MEMBER_LEFT,
                     &groupsevents::MemberLeft {
                         group_id: group_id.clone(),
-                        player_id: swept_id,
+                        user_id: swept_id,
                         actor_id: String::new(),
                         reason: REASON_GROUP_DISSOLVED.to_string(),
                     },
@@ -876,7 +876,7 @@ impl Player for Service {
                     &groupsevents::MEMBER_LEFT,
                     &groupsevents::MemberLeft {
                         group_id,
-                        player_id: player_id.clone(),
+                        user_id: player_id.clone(),
                         actor_id: player_id,
                         reason: REASON_DECLINED.to_string(),
                     },
@@ -1011,7 +1011,7 @@ impl Player for Service {
                     &groupsevents::MEMBER_LEFT,
                     &groupsevents::MemberLeft {
                         group_id,
-                        player_id,
+                        user_id: player_id,
                         actor_id,
                         reason: reason.to_string(),
                     },

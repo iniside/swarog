@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 # The characters module's PURE, transport-free capability contract (port of Go's
-# api/characters/charactersapi): the Ownership / Player / Admin traits + the
+# api/characters/charactersapi): the Ownership / User / Admin traits + the
 # Character wire type. `#[rpc]` generates the transport-FREE surface (wire
 # envelopes, METHOD_* consts, operations()/route_bindings()) into child `*_rpc`
 # modules, plus a metadata-callback macro the sibling `charactersrpc` glue crate

@@ -4,7 +4,7 @@ use opsapi::{Error, Identity};
 use pgpipe::Pipe;
 use sqlx::PgPool;
 use storageapi::{
-    is_legal_segment, ObjectPage, ObjectVersion, Player, StorageObject, ACL_PRIVATE,
+    is_legal_segment, ObjectPage, ObjectVersion, User, StorageObject, ACL_PRIVATE,
     ACL_PUBLIC_READ, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_OBJECTS_PER_OWNER,
     MAX_PAGE_LIMIT, MAX_VALUE_BYTES,
 };
@@ -298,7 +298,7 @@ impl Service {
 }
 
 #[async_trait]
-impl Player for Service {
+impl User for Service {
     async fn put(
         &self,
         identity: Identity,

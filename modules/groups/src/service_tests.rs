@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use groupsapi::{
-    Membership as _, Player as _, JOIN_OPEN, JOIN_REQUEST, MAX_MEMBERS, ROLE_ADMIN, ROLE_MEMBER,
+    Membership as _, User as _, JOIN_OPEN, JOIN_REQUEST, MAX_MEMBERS, ROLE_ADMIN, ROLE_MEMBER,
     STATE_MEMBER, STATE_REQUESTED,
 };
 use groupsevents::REASON_KICKED;
@@ -21,7 +21,7 @@ use crate::tests::{fixed_uuid, test_pool, unique_uuid, with_cleanup, wired, Fake
 async fn latest_member_left_reason(pool: &PgPool, group_id: &str, player_id: &str) -> (String, String) {
     let (payload,): (serde_json::Value,) = sqlx::query_as(
         "SELECT payload FROM asyncevents.events \
-          WHERE topic = $1 AND payload->>'group_id' = $2 AND payload->>'player_id' = $3 \
+          WHERE topic = $1 AND payload->>'group_id' = $2 AND payload->>'user_id' = $3 \
           ORDER BY tie_breaker DESC LIMIT 1",
     )
     .bind(groupsevents::MEMBER_LEFT.topic())

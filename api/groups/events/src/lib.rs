@@ -25,7 +25,7 @@ pub const REASON_DECLINED: &str = "declined";
 /// `GROUPS_RETENTION_DAYS`. No party ended it, so [`MemberLeft::actor_id`] is empty.
 pub const REASON_EXPIRED: &str = "expired";
 /// [`MemberLeft::reason`] for the row of a player whose account was deleted, removed by the
-/// purge sweep. [`MemberLeft::actor_id`] is that player.
+/// purge sweep. [`MemberLeft::actor_id`] is that user.
 pub const REASON_ACCOUNT_DELETED: &str = "account-deleted";
 /// [`MemberLeft::reason`] for a row the group's DISSOLUTION removed: the last member left,
 /// or the purge sweep took the last admin (or last member) with a deleted account, and a
@@ -40,9 +40,9 @@ pub const REASON_GROUP_DISSOLVED: &str = "group-dissolved";
 /// [`RoleChanged::actor_id`] is empty for it: the acting human is named by the portal's own
 /// `admin.action` row, correlated by time.
 pub const ACTOR_OPERATOR: &str = "operator";
-/// [`RoleChanged::actor_kind`] for a change made by a player of the group, whose
-/// [`RoleChanged::actor_id`] is that player's id.
-pub const ACTOR_PLAYER: &str = "player";
+/// [`RoleChanged::actor_kind`] for a change made by a user of the group, whose
+/// [`RoleChanged::actor_id`] is that user's id.
+pub const ACTOR_USER: &str = "user";
 
 /// A group was created. `join_policy` is one of `groupsapi::JOIN_OPEN`/`JOIN_REQUEST`/
 /// `JOIN_INVITE`.
@@ -64,7 +64,7 @@ pub struct Created {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberJoined {
     pub group_id: String,
-    pub player_id: String,
+    pub user_id: String,
     pub role: String,
 }
 
@@ -84,7 +84,7 @@ pub struct MemberJoined {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberLeft {
     pub group_id: String,
-    pub player_id: String,
+    pub user_id: String,
     pub actor_id: String,
     pub reason: String,
 }
@@ -93,7 +93,7 @@ pub struct MemberLeft {
 /// `groupsapi::STATE_MEMBER` row. `role` is the NEW role
 /// (`groupsapi::ROLE_ADMIN`/`ROLE_MEMBER`).
 ///
-/// `actor_kind` names WHO changed it ([`ACTOR_OPERATOR`]/[`ACTOR_PLAYER`], an open
+/// `actor_kind` names WHO changed it ([`ACTOR_OPERATOR`]/[`ACTOR_USER`], an open
 /// vocabulary — treat an unrecognised value as "some authority did this"), and
 /// `actor_id` identifies them when the acting seam knows an id. It is EMPTY otherwise,
 /// never a stand-in id, on the rule [`MemberLeft::actor_id`] already sets.
@@ -102,7 +102,7 @@ pub struct MemberLeft {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleChanged {
     pub group_id: String,
-    pub player_id: String,
+    pub user_id: String,
     pub role: String,
     pub actor_kind: String,
     pub actor_id: String,
@@ -148,7 +148,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(MemberJoined {
                 group_id: "group-1".to_string(),
-                player_id: "player-1".to_string(),
+                user_id: "player-1".to_string(),
                 role: "admin".to_string(),
             })
             .expect("MemberJoined serializes to json"),
@@ -158,7 +158,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(MemberLeft {
                 group_id: "group-1".to_string(),
-                player_id: "player-2".to_string(),
+                user_id: "player-2".to_string(),
                 actor_id: "player-1".to_string(),
                 reason: REASON_KICKED.to_string(),
             })
@@ -169,7 +169,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(RoleChanged {
                 group_id: "group-1".to_string(),
-                player_id: "player-2".to_string(),
+                user_id: "player-2".to_string(),
                 role: "admin".to_string(),
                 actor_kind: ACTOR_OPERATOR.to_string(),
                 actor_id: String::new(),

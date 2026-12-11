@@ -22,7 +22,7 @@ use charactersapi::*;
 use opsapi::{Error, Identity};
 
 charactersapi::characters_ownership_meta!(rpc_macro::generate_glue);
-charactersapi::characters_player_meta!(rpc_macro::generate_glue);
+charactersapi::characters_user_meta!(rpc_macro::generate_glue);
 
 /// The characters provider's client-registration closures for a process where the
 /// provider lives in a PEER process. Consumed by [`remote::Stub`]: the composition
@@ -31,15 +31,15 @@ charactersapi::characters_player_meta!(rpc_macro::generate_glue);
 /// applies these closures); this glue names it as a dependency:
 ///
 ///   - `characters.ownership` — the [`Ownership`] client (inventory's authz dep),
-///   - `characters.player` — the [`Player`] client, PLUS the player ops'
+///   - `characters.user` — the [`User`] client, PLUS the player ops'
 ///     `route_bindings()` into the gateway slots (no `LOCAL_SLOT` — no in-process
 ///     invoker exists, so the gateway dispatches these ops remotely).
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
     vec![
         Box::new(|ctx, caller| ownership_rpc::provide_remote(ctx.registry(), caller)),
         Box::new(|ctx, caller| {
-            player_rpc::provide_remote(ctx.registry(), caller);
-            for rb in player_rpc::route_bindings() {
+            user_rpc::provide_remote(ctx.registry(), caller);
+            for rb in user_rpc::route_bindings() {
                 ctx.contribute(opsapi::SLOT, rb.operation);
                 ctx.contribute(opsapi::BINDING_SLOT, rb.binding);
             }

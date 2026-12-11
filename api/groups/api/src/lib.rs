@@ -3,10 +3,10 @@
 //! lives in the sibling `groupsrpc`, which expands this crate's metadata-callback
 //! macros, so THIS crate never depends on `edge`.
 //!
-//! Two capabilities: [`Player`] is the `#[http]` player face, [`Membership`] is a
+//! Two capabilities: [`User`] is the `#[http]` player face, [`Membership`] is a
 //! wire-only server-to-server predicate `chat` will consume to authorize a group
 //! channel — shipped in the same rollout as the player face rather than as a later
-//! retrofit (`walletapi::Wallet` beside `walletapi::Player` is the shipped precedent).
+//! retrofit (`walletapi::Wallet` beside `walletapi::User` is the shipped precedent).
 //!
 //! **Scalars here are `i64` and `String` only.** `tools/csharp-client-gen`'s type
 //! lattice does not model `bool`, `u32` or `usize`, and every `#[http]`-reachable DTO
@@ -54,13 +54,13 @@ pub const ROLE_ADMIN: &str = "admin";
 /// A plain, non-admin member.
 pub const ROLE_MEMBER: &str = "member";
 
-/// [`Player::join`] admits immediately.
+/// [`User::join`] admits immediately.
 pub const JOIN_OPEN: &str = "open";
-/// [`Player::join`] records a [`STATE_REQUESTED`] row an admin decides via
-/// [`Player::decide`].
+/// [`User::join`] records a [`STATE_REQUESTED`] row an admin decides via
+/// [`User::decide`].
 pub const JOIN_REQUEST: &str = "request";
-/// [`Player::join`] is refused; only [`Player::invite`] followed by
-/// [`Player::respond`] admits.
+/// [`User::join`] is refused; only [`User::invite`] followed by
+/// [`User::respond`] admits.
 pub const JOIN_INVITE: &str = "invite";
 
 /// One group as the caller sees it: its own metadata plus the CALLER's own row.
@@ -79,7 +79,7 @@ pub struct GroupSummary {
     pub my_role: String,
 }
 
-/// One member/pending row as [`Player::members`]/[`Player::pending`] list it.
+/// One member/pending row as [`User::members`]/[`User::pending`] list it.
 ///
 /// `handle` is `"Name#1234"`, resolved once per page via
 /// `accountsapi::Directory::users_by_id` — empty when `accounts` has no row for the
@@ -87,7 +87,7 @@ pub struct GroupSummary {
 /// page fail.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberSummary {
-    pub player_id: String,
+    pub user_id: String,
     pub handle: String,
     pub state: String,
     pub role: String,
@@ -95,7 +95,7 @@ pub struct MemberSummary {
     pub joined_at: String,
 }
 
-/// One page of [`Player::list_mine`], newest first. `next_cursor` is opaque and EMPTY
+/// One page of [`User::list_mine`], newest first. `next_cursor` is opaque and EMPTY
 /// when the page is the last one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupPage {
@@ -103,7 +103,7 @@ pub struct GroupPage {
     pub next_cursor: String,
 }
 
-/// One page of [`Player::members`]/[`Player::pending`], newest first. `next_cursor` is
+/// One page of [`User::members`]/[`User::pending`], newest first. `next_cursor` is
 /// opaque and EMPTY when the page is the last one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberPage {
@@ -118,7 +118,7 @@ pub struct MemberPage {
 /// JSON body, and has no query-parameter source.
 #[rpc(prefix = "groups")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// Creates a group with the given `join_policy` (one of [`JOIN_OPEN`],
     /// [`JOIN_REQUEST`], [`JOIN_INVITE`] — anything else is
     /// [`opsapi::Status::Invalid`]) and admits the caller as its [`ROLE_ADMIN`]
@@ -146,7 +146,7 @@ pub trait Player: Send + Sync {
 
     /// [`STATE_REQUESTED`] and [`STATE_INVITED`] rows. ADMIN ONLY — a non-admin caller
     /// answers [`opsapi::Status::NotFound`], the same as a nonexistent group. This is
-    /// the op that hands an admin the `subject_id` that [`Player::decide`] needs.
+    /// the op that hands an admin the `subject_id` that [`User::decide`] needs.
     #[http(verb = "POST", path = "/groups/{id}/pending/list", auth = "user",
            success = 200, path_args(group_id = "id"))]
     #[retry_safe]
@@ -194,7 +194,7 @@ pub trait Player: Send + Sync {
     /// [`STATE_MEMBER`]/[`ROLE_MEMBER`] and reject deletes; on a [`STATE_MEMBER`]
     /// subject, accept is [`opsapi::Status::Conflict`] and reject deletes (a kick).
     /// The subject being the caller itself is [`opsapi::Status::Conflict`] — use
-    /// [`Player::leave`]. NOT `#[retry_safe]`.
+    /// [`User::leave`]. NOT `#[retry_safe]`.
     #[http(verb = "POST", path = "/groups/{id}/decide", auth = "user", success = 204,
            path_args(group_id = "id"))]
     async fn decide(&self, identity: Identity, group_id: String, subject_id: String,
@@ -215,5 +215,5 @@ pub trait Membership: Send + Sync {
     /// No `Identity`: this must never be reachable from the front door, where it
     /// would be an oracle over group rosters.
     #[retry_safe]
-    async fn role_of(&self, group_id: String, player_id: String) -> Result<String, Error>;
+    async fn role_of(&self, group_id: String, user_id: String) -> Result<String, Error>;
 }

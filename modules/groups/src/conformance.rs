@@ -1,7 +1,7 @@
 //! Minimal factual probes consumed by `tools/conformance`.
 //!
 //! Policy and expected outcomes live in the tool. These probes only exercise the same
-//! production code real requests traverse — `Player::create`/`list_mine`/`invite`
+//! production code real requests traverse — `User::create`/`list_mine`/`invite`
 //! themselves, never a re-stated arithmetic check.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
 use bus::Bus;
 use controlplane::{EntityRef, InvokeCall, Provider as _};
-use groupsapi::{Player as _, JOIN_OPEN};
+use groupsapi::{User as _, JOIN_OPEN};
 use opsapi::{Error, Identity};
 use sqlx::PgPool;
 
@@ -83,7 +83,7 @@ fn uuid_shaped(len: usize) -> String {
         .collect()
 }
 
-/// `groupsapi::MAX_NAME_BYTES`, executed through `Player::create` itself against a pool that
+/// `groupsapi::MAX_NAME_BYTES`, executed through `User::create` itself against a pool that
 /// cannot connect. The discriminant is the STATUS: `validate_name` runs before the
 /// transaction opens, so an at-cap name reaches the store and answers `Internal`, and only
 /// the cap's own rejection is `Invalid`. Delete `validate_name` and the over-cap name
@@ -103,7 +103,7 @@ pub fn conformance_name_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
-/// `groupsapi::MAX_CURSOR_BYTES`, executed through `Player::list_mine` itself: `decode_cursor`
+/// `groupsapi::MAX_CURSOR_BYTES`, executed through `User::list_mine` itself: `decode_cursor`
 /// checks the cap BEFORE the base64 decode, so an at-cap filler still fails (as a malformed
 /// cursor, not a cap violation) and only the over-cap case is the cap's own rejection —
 /// discriminated by MESSAGE, since both arms are `Status::Invalid`.
@@ -122,7 +122,7 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
-/// `groupsapi::MAX_CURSOR_BYTES`, executed through `Player::members` itself: `page_group`
+/// `groupsapi::MAX_CURSOR_BYTES`, executed through `User::members` itself: `page_group`
 /// decodes the cursor before the visibility check and any store read, so the discriminant
 /// is the same MESSAGE as the `list_mine` probe above.
 #[doc(hidden)]
@@ -141,7 +141,7 @@ pub fn conformance_members_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
-/// `groupsapi::MAX_CURSOR_BYTES`, executed through `Player::pending` itself, on the same
+/// `groupsapi::MAX_CURSOR_BYTES`, executed through `User::pending` itself, on the same
 /// `page_group` path and discriminant as the member page.
 #[doc(hidden)]
 pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
@@ -159,7 +159,7 @@ pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
-/// `accountsapi::MAX_HANDLE_BYTES`, executed through `Player::invite` itself. The handle cap
+/// `accountsapi::MAX_HANDLE_BYTES`, executed through `User::invite` itself. The handle cap
 /// runs before `require_role`, so an at-cap handle reaches the dead store and answers
 /// `Internal`; only the over-cap value answers `Invalid`.
 #[doc(hidden)]

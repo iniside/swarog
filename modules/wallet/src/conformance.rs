@@ -46,7 +46,7 @@ const PROBE_REQUEST_ID: &str = "conformance-probe";
 fn movement_with(field: fn(&mut Movement, String), len: usize) -> Movement {
     let mut m = Movement {
         idempotency_key: "conformance-key".into(),
-        player_id: "conformance-player".into(),
+        user_id: "conformance-player".into(),
         currency: "gold".into(),
         amount: 1,
         reason: "conformance".into(),
