@@ -47,7 +47,7 @@ of `loreapi` or `reviewapi`; splitproof assertions (F1.6, after F1.5).
 
 Each step: one mechanism, tests in the same step to the bar "revert the change and the
 test fails", `cargo test` only for the crates the step touches (safe-verification, one
-rollout at a time). Goldens and `verifyctl` once, in step 9.
+rollout at a time). No goldens and no `verifyctl` in F1.1 (step 9 dropped, owner 2026-12-11).
 
 ### Step 1: contracts `api/tracker/{api,events,rpc}` [core-implementer, opus]
 - `api`: project type, key rule (2-10 ASCII uppercase letters, unique), visibility; the
@@ -139,7 +139,10 @@ rollout at a time). Goldens and `verifyctl` once, in step 9.
   No routecheck entry: the tracker has no route-gating env var.
 - Tests: each tool's own tests pass with tracker present.
 
-### Step 9: goldens and full verification [main session]
+### Step 9: goldens and full verification [main session] — dropped by the owner 2026-12-11
+- Owner 2026-12-11: no step 9 in F1.1 ("odpusc ten punkt 9"). The goldens stay unblessed for
+  the tracker additions and no `verifyctl` runs here; the first later `verifyctl` will show the
+  public-api, topiccheck and contracts goldens red for tracker, to be blessed then.
 - Prerequisite met 2026-12-11: the player-to-user rename's step 28 landed (bless
   183f58e8, clippy fix e94a3dcb), so the goldens start green and step 9 blesses only the
   tracker's additions.
