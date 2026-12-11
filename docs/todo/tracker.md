@@ -19,3 +19,31 @@ _None._
   callers of `handles` (`member_list`, the member change path). Fix: a direct
   probe of the handle lookup, plus one op run over a stub whose authz allows and
   whose directory is down.
+
+### Known limits (tracker-f1-1-skeleton step 4)
+
+- [ ] **Member change answers Unavailable after a landed write**
+  `member_change` looks up the holder's handle after the grant commits, so an
+  accounts outage answers Unavailable for a change that landed. Lore has the same
+  shape (`modules/lore/src/members.rs`); fix both modules together.
+- [ ] **Area add race on a deleted project**
+  A project deleted between the admin check and the area insert surfaces as a raw
+  23503 foreign-key error instead of NotFound.
+- [ ] **Unarchive an area**
+  Areas can be archived but not restored; no op exists.
+- [ ] **Area count cap**
+  A project can hold any number of areas.
+- [ ] **Missing tests: ROLE_NOT_HELD, pending project, authz down**
+  No test drives a member change to `ROLE_NOT_HELD`, an area op on a pending
+  project, or a member op with authz down.
+
+### Known limits (tracker-f1-1-skeleton step 3)
+
+- [ ] **No test for the update_pending 0-row race**
+  `store::update_pending` matching no row (another caller finished or deleted the
+  registration first) has no test.
+
+### Known limits (tracker-f1-1-skeleton step 6)
+
+- [ ] **cargo fmt drift in server tests**
+  `cmd/server/tests/feature_tests.rs` and `tls_front.rs` differ from `cargo fmt`.

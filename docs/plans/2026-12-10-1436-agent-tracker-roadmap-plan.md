@@ -266,7 +266,8 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   links idempotent and recorded with their source; claim atomicity, lease expiry takeover
   and `claimed_for` release in sequential unit tests; structured `DuplicatesFound` on
   create and override path; bounded cursor pagination; a private project never visible
-  through a public op. **Link visibility:** a link, a link count, an automatic `mentions`
+  through a public op; creating an item in, or moving one to, an archived area is refused
+  (archived areas stay readable on old items). **Link visibility:** a link, a link count, an automatic `mentions`
   link or a "linked to X" search never reveals an item the caller cannot read; the far
   end is filtered out (test with a private project linked from a public one). No durable
   events published in F1.
