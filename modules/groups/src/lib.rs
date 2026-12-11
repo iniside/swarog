@@ -191,8 +191,8 @@ impl Module for Groups {
         let purger = svc.clone();
         ctx.bus().on_tx(
             projection::PLAYER_DELETED_SUB,
-            &accountsevents::PLAYER_DELETED,
-            move |delivery, e: accountsevents::PlayerDeleted| {
+            &accountsevents::USER_DELETED,
+            move |delivery, e: accountsevents::UserDeleted| {
                 projection::on_player_deleted(purger.clone(), delivery, e)
             },
         );

@@ -324,12 +324,12 @@ impl Module for Party {
         let purger = svc.clone();
         ctx.bus().on_tx(
             PLAYER_DELETED_SUB,
-            &accountsevents::PLAYER_DELETED,
-            move |mut delivery, e: accountsevents::PlayerDeleted| {
+            &accountsevents::USER_DELETED,
+            move |mut delivery, e: accountsevents::UserDeleted| {
                 let purger = purger.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    purger.purge_player_tx(conn, &e.player_id).await
+                    purger.purge_player_tx(conn, &e.user_id).await
                 })
             },
         );

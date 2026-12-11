@@ -233,7 +233,7 @@ impl Module for Inventory {
     ///   1. resolve `characters` ownership → inject into the shared state,
     ///   2/3. the three character-lifecycle DURABLE `on_tx` subscriptions (grant-starter,
     ///        character-owner record, wipe; on the HANDED conn so the effect is atomic with the checkpoint commit
-    ///        in the delivery tx), then the `player.deleted` purge tombstone on the same
+    ///        in the delivery tx), then the `user.deleted` purge tombstone on the same
     ///        contract,
     ///   4. resolve `config` (HARD — fail-loud, this is why config is in `requires`);
     ///      `grant_starter` reads it directly, no second cache/subscription needed,
@@ -329,12 +329,12 @@ impl Module for Inventory {
                 id: "inventory.player-deleted.v1",
                 start: bus::StartPosition::Genesis,
             },
-            &accountsevents::PLAYER_DELETED,
-            move |mut delivery, e: accountsevents::PlayerDeleted| {
+            &accountsevents::USER_DELETED,
+            move |mut delivery, e: accountsevents::UserDeleted| {
                 let purger = purger.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    purger.plant_purged_player(conn, &e.player_id, &e.handle).await
+                    purger.plant_purged_player(conn, &e.user_id, &e.handle).await
                 })
             },
         );

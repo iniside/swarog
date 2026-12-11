@@ -39,9 +39,9 @@ async fn emit_deleted(ctx: &Context, pool: &PgPool, player: &str) {
     ctx.bus()
         .emit_tx(
             AnyTx::new(&mut *tx),
-            &accountsevents::PLAYER_DELETED,
-            &accountsevents::PlayerDeleted {
-                player_id: player.to_string(),
+            &accountsevents::USER_DELETED,
+            &accountsevents::UserDeleted {
+                user_id: player.to_string(),
                 handle: "Gone#0000".to_string(),
             },
         )
@@ -160,7 +160,7 @@ async fn purge_ignores_a_non_uuid_id_and_is_idempotent_on_redelivery() {
 }
 
 /// Once-wrong branch: a deleted player's token still verifies until the gateway's next pull, so
-/// after a DELIVERED `player.deleted` both create paths refuse the caller with `NotFound` and
+/// after a DELIVERED `user.deleted` both create paths refuse the caller with `NotFound` and
 /// leave no membership. The invite is issued AFTER the purge (the purge drops earlier ones), so
 /// `accept` reaches the guard rather than the missing invite. Another player is unaffected.
 #[tokio::test(flavor = "multi_thread")]

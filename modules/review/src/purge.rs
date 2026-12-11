@@ -1,4 +1,4 @@
-//! Purge (R4, R5). `player.deleted` and `lore.repository_changed` only write tombstones, in the
+//! Purge (R4, R5). `user.deleted` and `lore.repository_changed` only write tombstones, in the
 //! delivery transaction; the `player-purge` fire drains them, at most [`MRS_PER_FIRE`] merge
 //! requests a fire. A repository sweep deletes the repository's merge requests and merge checks
 //! under its lock; a player sweep deletes the player's merge requests and viewed files and clears
@@ -39,11 +39,11 @@ pub(crate) const MRS_PER_FIRE: i64 = 64;
 pub(crate) fn on_player_deleted<'a>(
     svc: Arc<Service>,
     mut delivery: Delivery<'a>,
-    e: accountsevents::PlayerDeleted,
+    e: accountsevents::UserDeleted,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
-        svc.store.plant_purged_player_tx(conn, &e.player_id).await.map_err(BusError::transport)
+        svc.store.plant_purged_player_tx(conn, &e.user_id).await.map_err(BusError::transport)
     })
 }
 

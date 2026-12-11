@@ -169,7 +169,7 @@ pub(crate) fn wallet_credit_body(e: &walletevents::Changed) -> String {
     )
 }
 
-pub(crate) fn promoted_body(e: &accountsevents::PlayerPromoted) -> String {
+pub(crate) fn promoted_body(e: &accountsevents::UserPromoted) -> String {
     format!(
         "Your guest account is now a permanent {} account. Your progress is saved.",
         e.to_provider
@@ -216,7 +216,7 @@ pub(crate) fn on_wallet_changed<'a>(
 pub(crate) fn on_player_promoted<'a>(
     svc: Arc<Service>,
     mut delivery: Delivery<'a>,
-    e: accountsevents::PlayerPromoted,
+    e: accountsevents::UserPromoted,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let event_id = delivery.event_id;
@@ -225,7 +225,7 @@ pub(crate) fn on_player_promoted<'a>(
             &svc,
             conn,
             &NewNotification {
-                player_id: &e.player_id,
+                player_id: &e.user_id,
                 kind: KIND_ACCOUNT_PROMOTED,
                 title: "Welcome — your account is permanent",
                 body: &promoted_body(&e),
@@ -306,12 +306,12 @@ struct FiredName {
 pub(crate) fn on_player_deleted<'a>(
     svc: Arc<Service>,
     mut delivery: Delivery<'a>,
-    e: accountsevents::PlayerDeleted,
+    e: accountsevents::UserDeleted,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
         svc.store
-            .plant_purged_player_tx(conn, &e.player_id, &e.handle)
+            .plant_purged_player_tx(conn, &e.user_id, &e.handle)
             .await
             .map_err(BusError::transport)
     })

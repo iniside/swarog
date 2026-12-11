@@ -25,7 +25,7 @@ pub(super) async fn repository_changed(f: &Fixture, pool: &PgPool, repository: &
 
 async fn player_deleted(f: &Fixture, pool: &PgPool, player_id: &str) {
     let mut tx = pool.begin().await.unwrap();
-    let event = accountsevents::PlayerDeleted { player_id: player_id.to_string(), handle: "Gone#0000".to_string() };
+    let event = accountsevents::UserDeleted { user_id: player_id.to_string(), handle: "Gone#0000".to_string() };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
     on_player_deleted(f.svc.clone(), delivery, event).await.unwrap();
     tx.commit().await.unwrap();

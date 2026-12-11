@@ -141,26 +141,26 @@ async fn derives_every_logged_topic() {
             [SYSTEM_ACTOR.into(), "deleted".into(), format!("character:c-{m}"), format!("player:{p}")],
         ),
         (
-            "player.registered",
-            payload(accountsevents::PlayerRegistered {
-                player_id: p.clone(),
+            "user.registered",
+            payload(accountsevents::UserRegistered {
+                user_id: p.clone(),
                 display_name: "Neo".into(),
                 provider: "guest".into(),
             }),
             [SYSTEM_ACTOR.into(), "registered".into(), format!("player:{p}"), "Neo · guest".into()],
         ),
         (
-            "player.promoted",
-            payload(accountsevents::PlayerPromoted {
-                player_id: p.clone(),
+            "user.promoted",
+            payload(accountsevents::UserPromoted {
+                user_id: p.clone(),
                 from_provider: "guest".into(),
                 to_provider: "epic".into(),
             }),
             [SYSTEM_ACTOR.into(), "promoted".into(), format!("player:{p}"), "guest → epic".into()],
         ),
         (
-            "player.deleted",
-            payload(accountsevents::PlayerDeleted { player_id: p.clone(), handle: "Neo#1234".into() }),
+            "user.deleted",
+            payload(accountsevents::UserDeleted { user_id: p.clone(), handle: "Neo#1234".into() }),
             [SYSTEM_ACTOR.into(), "deleted".into(), format!("player:{p}"), "Neo#1234".into()],
         ),
         (

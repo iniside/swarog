@@ -170,7 +170,7 @@ struct FiredName {
 }
 
 impl Service {
-    /// Drains the tombstones planted on `player.deleted`: every purged player's balances are
+    /// Drains the tombstones planted on `user.deleted`: every purged player's balances are
     /// deleted and their ledger rows re-owned to `Store::PURGE_SENTINEL`. Every write, every
     /// `swept_at` stamp and the subscription checkpoint commit together on the handed
     /// delivery tx.

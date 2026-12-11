@@ -193,12 +193,12 @@ impl TxHandler for PruneHandler {
 pub(crate) fn on_player_deleted<'a>(
     svc: Arc<crate::Service>,
     mut delivery: Delivery<'a>,
-    e: accountsevents::PlayerDeleted,
+    e: accountsevents::UserDeleted,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
         svc.store
-            .plant_purged_player_tx(conn, &e.player_id, &e.handle)
+            .plant_purged_player_tx(conn, &e.user_id, &e.handle)
             .await
             .map_err(BusError::transport)
     })
@@ -261,7 +261,7 @@ enum PlayerOutcome {
 }
 
 impl crate::Service {
-    /// Drains the tombstones planted on `player.deleted`: every purged player's memberships
+    /// Drains the tombstones planted on `user.deleted`: every purged player's memberships
     /// are deleted, and a group left with no admin (or no member) is DISSOLVED rather than
     /// succeeded — deleted along with every remaining row, one `group.member_left` per row.
     /// Every delete, every emit, every `swept_at` stamp and the subscription checkpoint

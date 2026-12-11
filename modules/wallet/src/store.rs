@@ -455,7 +455,7 @@ impl Store {
     /// transaction and pauses the subscription) and never a DELETE: the ledger is also the
     /// dedup registry ([`Store::insert_ledger_tx`]'s `ON CONFLICT (idempotency_key)`), and
     /// the starter grant's key is `starter:{player_id}` — dropping the row frees that key,
-    /// so a `player.registered` redelivery would grant the currency a second time. The nil
+    /// so a `user.registered` redelivery would grant the currency a second time. The nil
     /// uuid can never name a real player: every player id is minted by `gen_random_uuid()`,
     /// which only ever emits version-4 uuids, and nil is version 0.
     pub(crate) const PURGE_SENTINEL: &str = "00000000-0000-0000-0000-000000000000";

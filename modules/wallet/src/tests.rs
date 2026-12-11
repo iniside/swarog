@@ -966,7 +966,7 @@ fn validate_movement_rejects_oversized_fields() {
     assert!(validate_movement(&at_cap).is_ok());
 }
 
-// ---- 11: the optional starter grant on `player.registered` (Step 6) ---------
+// ---- 11: the optional starter grant on `user.registered` (Step 6) ---------
 //
 // POSTURE A is the property under test: `grant_starter` must never return `Err` for a
 // data-quality problem, because an `Err` backs the ONE subscription off and, after 20 of
@@ -983,7 +983,7 @@ const STARTER_SUB: &str = "wallet.player-registered.v1";
 /// is the positive control for the non-poisoning assertions.
 const DECOY_SUB: &str = "wallet.tests.poison-decoy.v1";
 
-/// The subscription id `WalletModule::init` registers on `player.promoted` (Step 11) —
+/// The subscription id `WalletModule::init` registers on `user.promoted` (Step 11) —
 /// same immutable-contract convention as `STARTER_SUB`.
 const PROMOTED_SUB: &str = "wallet.player-promoted.v1";
 
@@ -1054,7 +1054,7 @@ impl Config for UnsetConfig {
 
 /// Drops the subscription's checkpoint row so the next `reconcile` re-materializes it at
 /// `AfterRegistration` = now. Without this a test inherits whatever cursor an earlier run
-/// left behind and replays every `player.registered` still in the shared log — foreign
+/// left behind and replays every `user.registered` still in the shared log — foreign
 /// payloads this suite makes no claim about.
 async fn reset_starter_subscription(pool: &PgPool) {
     sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1")
@@ -1064,7 +1064,7 @@ async fn reset_starter_subscription(pool: &PgPool) {
         .unwrap();
 }
 
-/// Same purpose as [`reset_starter_subscription`], for the `player.promoted` subscription.
+/// Same purpose as [`reset_starter_subscription`], for the `user.promoted` subscription.
 async fn reset_promoted_subscription(pool: &PgPool) {
     sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1")
         .bind(PROMOTED_SUB)
@@ -1127,7 +1127,7 @@ async fn wired_for_dual_delivery(
     (ctx, w.svc(), transport)
 }
 
-/// Appends a durable `player.registered` in its own committed transaction — the shape
+/// Appends a durable `user.registered` in its own committed transaction — the shape
 /// accounts uses inside its registration store tx.
 async fn emit_registered(ctx: &Context, pool: &PgPool, player_id: &str) {
     emit_registered_as(ctx, pool, player_id, accountsevents::providers::PASSWORD).await;
@@ -1137,15 +1137,15 @@ async fn emit_registered(ctx: &Context, pool: &PgPool, player_id: &str) {
 /// real-provider-still-granted tests.
 async fn emit_registered_as(ctx: &Context, pool: &PgPool, player_id: &str, provider: &str) {
     let mut tx = pool.begin().await.unwrap();
-    let registered = accountsevents::PlayerRegistered {
-        player_id: player_id.into(),
+    let registered = accountsevents::UserRegistered {
+        user_id: player_id.into(),
         display_name: "Test Player".into(),
         provider: provider.into(),
     };
     ctx.bus()
         .emit_tx(
             AnyTx::new(&mut *tx),
-            &accountsevents::PLAYER_REGISTERED,
+            &accountsevents::USER_REGISTERED,
             &registered,
         )
         .await
@@ -1153,7 +1153,7 @@ async fn emit_registered_as(ctx: &Context, pool: &PgPool, player_id: &str, provi
     tx.commit().await.unwrap();
 }
 
-/// Appends a durable `player.promoted` in its own committed transaction — the Step 11
+/// Appends a durable `user.promoted` in its own committed transaction — the Step 11
 /// counterpart of [`emit_registered_as`].
 async fn emit_promoted(
     ctx: &Context,
@@ -1163,13 +1163,13 @@ async fn emit_promoted(
     to_provider: &str,
 ) {
     let mut tx = pool.begin().await.unwrap();
-    let promoted = accountsevents::PlayerPromoted {
-        player_id: player_id.into(),
+    let promoted = accountsevents::UserPromoted {
+        user_id: player_id.into(),
         from_provider: from_provider.into(),
         to_provider: to_provider.into(),
     };
     ctx.bus()
-        .emit_tx(AnyTx::new(&mut *tx), &accountsevents::PLAYER_PROMOTED, &promoted)
+        .emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_PROMOTED, &promoted)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -1211,7 +1211,7 @@ async fn assert_subscription_unpoisoned(pool: &PgPool) {
     assert_named_subscription_unpoisoned(pool, STARTER_SUB).await;
 }
 
-/// Same proof as [`assert_subscription_unpoisoned`], for the `player.promoted`
+/// Same proof as [`assert_subscription_unpoisoned`], for the `user.promoted`
 /// subscription (Step 11).
 async fn assert_promoted_subscription_unpoisoned(pool: &PgPool) {
     assert_named_subscription_unpoisoned(pool, PROMOTED_SUB).await;
@@ -1235,7 +1235,7 @@ async fn assert_named_subscription_unpoisoned(pool: &PgPool, subscription_id: &s
 
 /// How far `subscription_id`'s checkpoint has advanced over THIS test's own events:
 /// `(matching events, of those already behind the cursor)` for the `topic` rows whose
-/// payload carries `player_id`. The player id is minted per test, so neither number can
+/// payload carries `user_id`. The player id is minted per test, so neither number can
 /// be moved by what another crate's tests append to the shared log.
 async fn checkpoint_progress(
     pool: &PgPool,
@@ -1248,7 +1248,7 @@ async fn checkpoint_progress(
                 count(*) FILTER (WHERE (s.cursor_generation, s.cursor_xid, s.cursor_tie) \
                                        >= (e.generation, e.producer_xid, e.tie_breaker)) \
          FROM asyncevents.events e, asyncevents.subscriptions s \
-         WHERE s.subscription_id = $1 AND e.topic = $2 AND e.payload->>'player_id' = $3",
+         WHERE s.subscription_id = $1 AND e.topic = $2 AND e.payload->>'user_id' = $3",
     )
     .bind(subscription_id)
     .bind(topic)
@@ -1265,7 +1265,7 @@ async fn checkpoint_progress(
 ///
 /// A one-shot `deliver_all() == n` cannot serve as that proof — the log and the
 /// checkpoint table are shared with every other crate's tests, so the tally
-/// OVER-counts (a foreign `player.registered` drained in the same pass) and
+/// OVER-counts (a foreign `user.registered` drained in the same pass) and
 /// UNDER-counts (a foreign open transaction pins `pg_snapshot_xmin`, deferring a
 /// just-committed event past this pass; see the frontier clause in
 /// `worker::deliver_one_on`). The deadline is a hang guard, not a timing assertion:
@@ -1310,7 +1310,7 @@ async fn deliver_registrations(
         transport,
         pool,
         STARTER_SUB,
-        accountsevents::PLAYER_REGISTERED.topic(),
+        accountsevents::USER_REGISTERED.topic(),
         player_id,
         copies,
     )
@@ -1327,7 +1327,7 @@ async fn deliver_promotion(
         transport,
         pool,
         PROMOTED_SUB,
-        accountsevents::PLAYER_PROMOTED.topic(),
+        accountsevents::USER_PROMOTED.topic(),
         player_id,
         1,
     )
@@ -1608,7 +1608,7 @@ async fn starter_grant_skips_a_malformed_player_id_without_poisoning() {
 
 // ---- 11.4: at-least-once redelivery ---------------------------------------
 
-/// Two `player.registered` events for the SAME player — the at-least-once shape, driven
+/// Two `user.registered` events for the SAME player — the at-least-once shape, driven
 /// end to end rather than by calling `grant_starter` twice by hand. The deterministic
 /// `starter:{player_id}` key must collapse the second into `Outcome::Duplicate`: one
 /// ledger row, a single-application balance, and NO second `wallet.changed` (a consumer
@@ -1696,8 +1696,8 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
             id: DECOY_SUB,
             start: bus::StartPosition::AfterRegistration,
         },
-        &accountsevents::PLAYER_REGISTERED,
-        |_delivery, _e: accountsevents::PlayerRegistered| {
+        &accountsevents::USER_REGISTERED,
+        |_delivery, _e: accountsevents::UserRegistered| {
             Box::pin(async move {
                 Err(bus::Error::transport(std::io::Error::other(
                     "decoy handler: always fails",
@@ -1714,7 +1714,7 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
     let (_, decoyed) = checkpoint_progress(
         &pool,
         DECOY_SUB,
-        accountsevents::PLAYER_REGISTERED.topic(),
+        accountsevents::USER_REGISTERED.topic(),
         &first,
     )
     .await;
@@ -1749,7 +1749,7 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
     let (_, decoyed) = checkpoint_progress(
         &pool,
         DECOY_SUB,
-        accountsevents::PLAYER_REGISTERED.topic(),
+        accountsevents::USER_REGISTERED.topic(),
         &second,
     )
     .await;
@@ -1809,7 +1809,7 @@ async fn starter_grant_reflects_a_live_config_change() {
 // ---- 11.6: the grant's moved trigger (Step 11 — guest skip / promotion) ----
 //
 // `wallet.player-registered.v1` now skips a `guest` provider; a new
-// `wallet.player-promoted.v1` calls the same `grant_starter` on `player.promoted`.
+// `wallet.player-promoted.v1` calls the same `grant_starter` on `user.promoted`.
 // Both use the deterministic `starter:{player_id}` key.
 
 /// The branch decision 3 exists for: a GUEST registration must grant nothing, proven
@@ -1843,7 +1843,7 @@ async fn guest_registration_grants_nothing_even_after_delivery_settles() {
     cleanup(&pool, &[&guest], &[&currency]).await;
 }
 
-/// `player.promoted` grants exactly one ledger row at the configured amount — the new
+/// `user.promoted` grants exactly one ledger row at the configured amount — the new
 /// subscription this step adds. Deleting the `wallet.player-promoted.v1` handler (or its
 /// `grant_starter` call) is what turns this red.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2528,7 +2528,7 @@ async fn apply_on_purged_player_claims_no_key_so_a_live_player_can_reuse_it() {
     cleanup_purge_row(&pool, &purged).await;
 }
 
-/// `grant_starter` (the `player.registered` starter-grant reaction) skips a purged
+/// `grant_starter` (the `user.registered` starter-grant reaction) skips a purged
 /// player on BOTH the first call and a REDELIVERED one — the "granting nothing" must
 /// hold across a redelivery, not just once.
 #[tokio::test]
@@ -2552,7 +2552,7 @@ async fn grant_starter_skips_a_purged_player_on_first_and_redelivered_calls() {
     assert_eq!(
         ledger_row_count(&pool, &starter_key).await,
         0,
-        "a redelivered player.registered must also grant nothing"
+        "a redelivered user.registered must also grant nothing"
     );
 
     cleanup(&pool, &[&pid], &[&currency]).await;

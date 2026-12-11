@@ -1013,7 +1013,7 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
             .fetch_one(&pool)
             .await
             .unwrap();
-    let registered = asyncevents::testing::events_count(&pool, "player.registered", "player_id", &id)
+    let registered = asyncevents::testing::events_count(&pool, "user.registered", "user_id", &id)
         .await
         .unwrap();
     let login = svc.login(lower.clone(), password.clone(), test_client()).await;
@@ -1038,7 +1038,7 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
     assert!(stored.1.starts_with("$argon2id$"), "only the argon2 hash is stored");
     assert!(!stored.1.contains(&password));
     assert_eq!(families_after_create, 0, "Create account mints no token family");
-    assert_eq!(registered, 1, "one player.registered rides the create's tx");
+    assert_eq!(registered, 1, "one user.registered rides the create's tx");
     assert_eq!(login.unwrap().player_id, id, "the revealed password signs in");
     let email_error = |outcome: Result<InvokeOutcome, opsapi::Error>, key: &str| match outcome.unwrap() {
         InvokeOutcome::FieldErrors(errors) => errors.contains_key(key),

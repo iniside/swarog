@@ -19,7 +19,7 @@ fn random_uuid() -> String {
 }
 
 /// Runs `body` on its own task and deletes every listed player (and its orphaned
-/// `player.registered` durable event row, via `cleanup_player`) even when `body`
+/// `user.registered` durable event row, via `cleanup_player`) even when `body`
 /// panicked, then re-raises the panic. A `Drop` guard cannot `await`, so it cannot
 /// reach the shared `asyncevents` log's cleanup — this must join first and clean up
 /// after, mirroring `leaderboard`'s `with_cleanup`.

@@ -678,7 +678,7 @@ async fn third_login_queues_and_thirty_third_is_shed() {
 // ============================================================================
 // Live Postgres integration (the local DB is the test DB) — port of Go's
 // TestStoreRegisterLoginSession / TestStoreFindOrCreateExternal /
-// TestEpicOAuthLinkFlow, plus the durable player.registered assertions.
+// TestEpicOAuthLinkFlow, plus the durable user.registered assertions.
 // ============================================================================
 
 use testdb::test_pool;
@@ -861,7 +861,7 @@ pub(crate) async fn cleanup_player(pool: &PgPool, player_id: &str) {
         .bind(player_id)
         .execute(pool)
         .await;
-    let _ = asyncevents::testing::cleanup_events(pool, "player_id", player_id).await;
+    let _ = asyncevents::testing::cleanup_events(pool, "user_id", player_id).await;
 }
 
 /// Polls until a backend waits on a lock held by `holder` and answers the query it runs;
@@ -887,13 +887,13 @@ pub(crate) async fn blocked_query(pool: &PgPool, holder: i32) -> Option<String> 
 }
 
 async fn registered_events(pool: &PgPool, player_id: &str) -> i64 {
-    asyncevents::testing::events_count(pool, "player.registered", "player_id", player_id)
+    asyncevents::testing::events_count(pool, "user.registered", "user_id", player_id)
         .await
         .unwrap()
 }
 
 async fn promoted_events(pool: &PgPool, player_id: &str) -> i64 {
-    asyncevents::testing::events_count(pool, "player.promoted", "player_id", player_id)
+    asyncevents::testing::events_count(pool, "user.promoted", "user_id", player_id)
         .await
         .unwrap()
 }
@@ -947,7 +947,7 @@ async fn wait_for_identity_lock_waiters(pool: &PgPool, key: i64, expected: i64) 
 }
 
 /// THE ATOMIC EMIT PROOF + the register/login/session round-trip: register writes
-/// the player+identity rows AND the `player.registered` log event in one tx;
+/// the player+identity rows AND the `user.registered` log event in one tx;
 /// login verifies the stored argon2 hash; the minted session resolves back to the
 /// player; garbage tokens resolve to nobody; a duplicate email is Conflict.
 #[tokio::test]
@@ -966,7 +966,7 @@ async fn register_login_session_roundtrip_with_durable_event() {
         Some(sess.player_id.clone())
     );
 
-    // Durable rule: exactly one player.registered log event, provider dev.
+    // Durable rule: exactly one user.registered log event, provider dev.
     assert_eq!(registered_events(&pool, &sess.player_id).await, 1);
 
     // Duplicate email → Conflict, and no second event.
@@ -1036,7 +1036,7 @@ async fn a_refused_mint_rolls_back_registration_and_event() {
             .unwrap();
     let event_rows = asyncevents::testing::events_count(
         &pool,
-        "player.registered",
+        "user.registered",
         "display_name",
         &attempted_display,
     )
@@ -1048,7 +1048,7 @@ async fn a_refused_mint_rolls_back_registration_and_event() {
     assert!(result.is_err(), "a mint refused for an unknown client must fail registration");
     assert_eq!(identity_rows, 0, "identity insert must roll back");
     assert_eq!(player_rows, 0, "player insert must roll back");
-    assert_eq!(event_rows, 0, "player.registered append must roll back");
+    assert_eq!(event_rows, 0, "user.registered append must roll back");
 }
 
 /// An UNKNOWN email (valid input, no identity row) takes the decoy verify path:
@@ -1324,7 +1324,7 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
 
 // ============================================================================
 // Step 10 — `Service::link_identity`'s promotion authority: the player lock,
-// the pre-insert `had_real` read, and the same-tx `player.promoted` emit.
+// the pre-insert `had_real` read, and the same-tx `user.promoted` emit.
 // ============================================================================
 
 /// The race Step 9 exists for: `identity_lock_key` is `(provider, subject)`-scoped, so
@@ -1363,7 +1363,7 @@ async fn concurrent_links_of_different_providers_emit_exactly_one_promotion() {
     let promoted = promoted_events(&pool, &guest.player_id).await;
     let to_provider: String = sqlx::query_scalar(
         "SELECT payload->>'to_provider' FROM asyncevents.events \
-          WHERE topic = 'player.promoted' AND payload->>'player_id' = $1",
+          WHERE topic = 'user.promoted' AND payload->>'user_id' = $1",
     )
     .bind(&guest.player_id)
     .fetch_one(&pool)
@@ -1490,7 +1490,7 @@ async fn relinking_same_identity_is_idempotent_with_no_second_promotion() {
     assert_eq!(promoted, 1, "re-linking the same identity must not emit a second promotion");
 }
 
-/// A guest gaining its first real identity emits exactly one `player.promoted`, with
+/// A guest gaining its first real identity emits exactly one `user.promoted`, with
 /// `from_provider` fixed at `"guest"` and `to_provider` the provider just linked.
 #[tokio::test]
 async fn guest_linking_real_provider_emits_promotion_with_correct_providers() {
@@ -1504,7 +1504,7 @@ async fn guest_linking_real_provider_emits_promotion_with_correct_providers() {
     assert_eq!(promoted_events(&pool, &guest.player_id).await, 1);
     let (from_provider, to_provider): (String, String) = sqlx::query_as(
         "SELECT payload->>'from_provider', payload->>'to_provider' FROM asyncevents.events \
-          WHERE topic = 'player.promoted' AND payload->>'player_id' = $1",
+          WHERE topic = 'user.promoted' AND payload->>'user_id' = $1",
     )
     .bind(&guest.player_id)
     .fetch_one(&pool)
@@ -1520,7 +1520,7 @@ async fn guest_linking_real_provider_emits_promotion_with_correct_providers() {
 /// A guest linking a SECOND guest identity satisfies `outcome == Linked && !had_real`
 /// (guest is excluded from `has_real_identity_tx`, so a guest-only player always
 /// reads `had_real == false`) — only `provider != GUEST` stops this from promoting
-/// a guest to itself. `player.promoted` is durable and 7-day-retained, and a
+/// a guest to itself. `user.promoted` is durable and 7-day-retained, and a
 /// starter-grant consumer keys off it, so a bogus guest-to-guest promotion is a
 /// self-serve currency exploit, not just a bookkeeping wart.
 #[tokio::test]

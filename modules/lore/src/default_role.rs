@@ -1,5 +1,5 @@
 //! The default global role: with `LORE_DEFAULT_GLOBAL_ROLE` set, a player who registers with a
-//! non-guest identity (`player.registered`) and a guest who gains one (`player.promoted`) each
+//! non-guest identity (`user.registered`) and a guest who gains one (`user.promoted`) each
 //! receive that global role on kind `lore`, written by two durable subscriptions through authz's
 //! checked global grant expecting no global role. A player who already holds a global role there,
 //! any one, keeps it, so a redelivery writes nothing. Both subscriptions start `AfterRegistration`:
@@ -15,7 +15,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use accountsevents::{PlayerPromoted, PlayerRegistered};
+use accountsevents::{UserPromoted, UserRegistered};
 use authzapi::{AuthzWrite, Principal, PrincipalKind, RoleInfo};
 use opsapi::{Error, Status};
 
@@ -27,13 +27,13 @@ pub(crate) const ROLE_VAR: &str = "LORE_DEFAULT_GLOBAL_ROLE";
 /// absent when none is configured.
 pub(crate) const READY_CHECK: &str = "lore-default-role";
 
-/// The subscription on `player.registered`. The id and start position are a durable contract:
+/// The subscription on `user.registered`. The id and start position are a durable contract:
 /// changing either is a new subscription.
 pub(crate) const REGISTERED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "lore.player-registered.v1",
     start: bus::StartPosition::AfterRegistration,
 };
-/// The subscription on `player.promoted`, the guest who gains a non-guest identity.
+/// The subscription on `user.promoted`, the guest who gains a non-guest identity.
 pub(crate) const PROMOTED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "lore.player-promoted.v1",
     start: bus::StartPosition::AfterRegistration,
@@ -68,17 +68,17 @@ impl DefaultRole {
         DefaultRole { role, write, catalog }
     }
 
-    /// `player.registered`: a guest is granted at its promotion, never here.
-    pub(crate) async fn registered(&self, e: &PlayerRegistered) -> Result<(), Error> {
+    /// `user.registered`: a guest is granted at its promotion, never here.
+    pub(crate) async fn registered(&self, e: &UserRegistered) -> Result<(), Error> {
         if e.provider == accountsevents::providers::GUEST {
             return Ok(());
         }
-        self.grant(&e.player_id).await
+        self.grant(&e.user_id).await
     }
 
-    /// `player.promoted`.
-    pub(crate) async fn promoted(&self, e: &PlayerPromoted) -> Result<(), Error> {
-        self.grant(&e.player_id).await
+    /// `user.promoted`.
+    pub(crate) async fn promoted(&self, e: &UserPromoted) -> Result<(), Error> {
+        self.grant(&e.user_id).await
     }
 
     /// Grants the role to `player_id` unless it holds a global role on the kind. Ok also for a

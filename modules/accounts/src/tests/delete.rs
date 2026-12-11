@@ -345,7 +345,7 @@ async fn delete_account_replay_returns_identical_receipt_and_wipes_sessions() {
 }
 
 // ============================================================================
-// Branch 6 — one transaction: exactly one `player.deleted`, sessions gone at the SAME
+// Branch 6 — one transaction: exactly one `user.deleted`, sessions gone at the SAME
 // commit; a forced failure after the receipt insert leaves no reservation/receipt and an
 // intact player.
 // ============================================================================
@@ -365,13 +365,13 @@ async fn delete_account_commits_one_event_with_sessions_emptied() {
     svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
 
     let deleted_events =
-        asyncevents::testing::events_count(&pool, "player.deleted", "player_id", &pid)
+        asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &pid)
             .await
             .unwrap();
-    assert_eq!(deleted_events, 1, "exactly one player.deleted must be appended");
+    assert_eq!(deleted_events, 1, "exactly one user.deleted must be appended");
     assert_eq!(family_row_count(&pool, &pid).await, 0, "token families must be empty at the same commit");
 
-    let _ = asyncevents::testing::cleanup_events(&pool, "player_id", &pid).await;
+    let _ = asyncevents::testing::cleanup_events(&pool, "user_id", &pid).await;
 }
 
 /// A forced failure AFTER the receipt insert (the durable `emit_tx`, the last write of

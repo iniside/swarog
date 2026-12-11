@@ -57,7 +57,7 @@ struct FiredName {
 }
 
 impl Service {
-    /// Drains the tombstones planted on `player.deleted`: a purged owner's objects, in every
+    /// Drains the tombstones planted on `user.deleted`: a purged owner's objects, in every
     /// collection, deleted under that owner's advisory lock. Every delete, every `swept_at`
     /// stamp and the subscription checkpoint commit together on the handed delivery tx.
     ///

@@ -11,7 +11,7 @@ category = "platform"
 # The accounts impl module (port of Go's modules/accounts): owns schema `accounts`,
 # is a trusted VERIFIER of external identities (Epic OIDC) with a gated local
 # dev/password provider, mints opaque DB-backed sessions, and emits
-# player.registered on the DURABLE plane atomic with the registration write. An
+# user.registered on the DURABLE plane atomic with the registration write. An
 # impl crate — no OTHER module imports it; consumers use `accountsapi` (traits) +
 # `accountsevents` (events). `accountsrpc` is its OWN glue (sanctioned): the edge
 # register_server faces.
@@ -66,7 +66,7 @@ ring = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
-# The durable plane under test: registration emits player.registered via emit_tx,
+# The durable plane under test: registration emits user.registered via emit_tx,
 # so the integration tests install asyncevents' `bus::Transport` and assert the
 # durable event append (asyncevents is a core crate, not an api/ crate — no boundary violation).
 asyncevents = { workspace = true }

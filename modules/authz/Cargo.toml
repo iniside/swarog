@@ -26,7 +26,7 @@ controlplane = { workspace = true }
 # `Directory` whether its player exists. In the split a `remote::Stub` provides an
 # edge-backed client under the same registry key.
 accountsapi = { workspace = true }
-# The accounts and scheduler EVENT contracts: the purge tombstone reacts to `player.deleted`,
+# The accounts and scheduler EVENT contracts: the purge tombstone reacts to `user.deleted`,
 # the sweep is a raw sink on `scheduler.fired` guarding on `schedule_names::PLAYER_PURGE`.
 accountsevents = { workspace = true }
 schedulerevents = { workspace = true }

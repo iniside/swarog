@@ -159,7 +159,7 @@ async fn wired_with_guest(pool: &PgPool) -> (Context, Arc<Service>) {
 
 /// The Step 8(a) round trip: `create_guest` provisions a player and reveals a ticket
 /// exactly once; the returning device replays it through `login_federated("guest", …)`
-/// and resolves to the SAME player, with a durable `player.registered` on the
+/// and resolves to the SAME player, with a durable `user.registered` on the
 /// provisioning tx only.
 #[tokio::test(flavor = "multi_thread")]
 async fn mint_then_login_round_trip() {

@@ -138,9 +138,9 @@ fn derived_columns() -> String {
          WHEN 'admin.action' THEN {admin} \
          WHEN 'character.created' THEN {character} \
          WHEN 'character.deleted' THEN {character} \
-         WHEN 'player.registered' THEN {player} \
-         WHEN 'player.promoted' THEN {player} \
-         WHEN 'player.deleted' THEN {player} \
+         WHEN 'user.registered' THEN {account} \
+         WHEN 'user.promoted' THEN {account} \
+         WHEN 'user.deleted' THEN {account} \
          WHEN 'config.changed' THEN coalesce(nullif(payload->>'namespace', '') || '/' || \
               nullif(payload->>'key', ''), '{MISSING}') \
          WHEN 'match.finished' THEN {match_} \
@@ -168,6 +168,7 @@ fn derived_columns() -> String {
         admin = field("target"),
         character = subject("character", "character_id"),
         player = subject("player", "player_id"),
+        account = subject("player", "user_id"),
         match_ = subject("match", "match_id"),
         edge = subject("friendship", "edge_id"),
         group = subject("group", "group_id"),
@@ -179,9 +180,9 @@ fn derived_columns() -> String {
          WHEN 'admin.action' THEN {admin} \
          WHEN 'character.created' THEN {name} || ' · ' || {class} \
          WHEN 'character.deleted' THEN {owner} \
-         WHEN 'player.registered' THEN {display_name} || ' · ' || {provider} \
-         WHEN 'player.promoted' THEN {from_provider} || ' → ' || {to_provider} \
-         WHEN 'player.deleted' THEN {handle} \
+         WHEN 'user.registered' THEN {display_name} || ' · ' || {provider} \
+         WHEN 'user.promoted' THEN {from_provider} || ' → ' || {to_provider} \
+         WHEN 'user.deleted' THEN {handle} \
          WHEN 'config.changed' THEN {operation} || ' · rev ' || {revision} \
          WHEN 'match.finished' THEN 'winner ' || {winner} || ' · loser ' || {loser} \
          WHEN 'wallet.changed' THEN {wallet_delta} || ' ' || {currency} || ' · ' || {reason} \

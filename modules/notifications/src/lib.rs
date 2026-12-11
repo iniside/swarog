@@ -191,8 +191,8 @@ impl Module for NotificationsModule {
         let promoted_svc = svc.clone();
         ctx.bus().on_tx(
             projection::PLAYER_PROMOTED_SUB,
-            &accountsevents::PLAYER_PROMOTED,
-            move |delivery, e: accountsevents::PlayerPromoted| {
+            &accountsevents::USER_PROMOTED,
+            move |delivery, e: accountsevents::UserPromoted| {
                 projection::on_player_promoted(promoted_svc.clone(), delivery, e)
             },
         );
@@ -218,8 +218,8 @@ impl Module for NotificationsModule {
         let purge_svc = svc.clone();
         ctx.bus().on_tx(
             projection::PLAYER_DELETED_SUB,
-            &accountsevents::PLAYER_DELETED,
-            move |delivery, e: accountsevents::PlayerDeleted| {
+            &accountsevents::USER_DELETED,
+            move |delivery, e: accountsevents::UserDeleted| {
                 projection::on_player_deleted(purge_svc.clone(), delivery, e)
             },
         );

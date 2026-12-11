@@ -429,16 +429,16 @@ impl Module for Lore {
         let on_registered = granter.clone();
         ctx.bus().on_tx(
             default_role::REGISTERED_SUB,
-            &accountsevents::PLAYER_REGISTERED,
-            move |_, e: accountsevents::PlayerRegistered| {
+            &accountsevents::USER_REGISTERED,
+            move |_, e: accountsevents::UserRegistered| {
                 let granter = on_registered.clone();
                 Box::pin(async move { granter.registered(&e).await.map_err(bus::Error::transport) })
             },
         );
         ctx.bus().on_tx(
             default_role::PROMOTED_SUB,
-            &accountsevents::PLAYER_PROMOTED,
-            move |_, e: accountsevents::PlayerPromoted| {
+            &accountsevents::USER_PROMOTED,
+            move |_, e: accountsevents::UserPromoted| {
                 let granter = granter.clone();
                 Box::pin(async move { granter.promoted(&e).await.map_err(bus::Error::transport) })
             },

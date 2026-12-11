@@ -194,9 +194,9 @@ fn defined_topics() -> Vec<Contract> {
         }
     }
     vec![
-        of(accountsevents::PLAYER_REGISTERED.contract()),
-        of(accountsevents::PLAYER_PROMOTED.contract()),
-        of(accountsevents::PLAYER_DELETED.contract()),
+        of(accountsevents::USER_REGISTERED.contract()),
+        of(accountsevents::USER_PROMOTED.contract()),
+        of(accountsevents::USER_DELETED.contract()),
         of(accountsevents::CLIENT_DELETED.contract()),
         of(charactersevents::CREATED.contract()),
         of(charactersevents::DELETED.contract()),

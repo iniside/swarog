@@ -249,14 +249,14 @@ impl Module for Authz {
         let planter = self.svc();
         ctx.bus().on_tx(
             projection::TOMBSTONE_SUB,
-            &accountsevents::PLAYER_DELETED,
-            move |mut delivery, e: accountsevents::PlayerDeleted| {
+            &accountsevents::USER_DELETED,
+            move |mut delivery, e: accountsevents::UserDeleted| {
                 let planter = planter.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     planter
                         .store
-                        .plant_purged_player_tx(conn, &e.player_id)
+                        .plant_purged_player_tx(conn, &e.user_id)
                         .await
                         .map_err(bus::Error::transport)
                 })

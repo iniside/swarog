@@ -288,7 +288,7 @@ impl Service {
         player_id: &str,
     ) -> Result<(), bus::Error> {
         if !is_uuid_text(player_id) {
-            tracing::warn!(player_id, "party: player.deleted names no uuid; nothing to purge");
+            tracing::warn!(player_id, "party: user.deleted names no uuid; nothing to purge");
             return Ok(());
         }
         let player_id = player_id.to_ascii_lowercase();

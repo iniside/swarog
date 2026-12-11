@@ -37,7 +37,7 @@
 //!     `GOOGLE_CLIENT_SECRET` is configured.
 //!
 //! Durable-events rule (deliberate deviation from Go's plain `Emit`):
-//! `player.registered` is emitted via `bus::emit_tx` INSIDE the registration store
+//! `user.registered` is emitted via `bus::emit_tx` INSIDE the registration store
 //! transaction — the event is durable iff the player row is.
 
 mod admin;
@@ -573,7 +573,7 @@ const TICKET_NOT_FOUND: &str = "delete ticket not found";
 // ============================================================================
 
 /// What other modules get from `require::<dyn TokenState>` / `require::<dyn Auth>`.
-/// Holds the store, the bus (for the atomic `player.registered` emit) and — once
+/// Holds the store, the bus (for the atomic `user.registered` emit) and — once
 /// `init` has parsed the provider configuration — the credential verifiers.
 pub struct Service {
     pub(crate) store: Store,
@@ -624,7 +624,7 @@ impl Service {
     /// `via.secret_hash` (a password sign-in) the identity must still store the hash that
     /// was verified, else nothing is minted and the answer is the wrong-password 401. All
     /// three commit with whatever else that transaction carries (the player row, the
-    /// `player.registered` append); a refresh rotates inside a family and never comes here,
+    /// `user.registered` append); a refresh rotates inside a family and never comes here,
     /// so it never stamps.
     ///
     /// Lock order: whatever the caller already holds (a registration or first external
@@ -871,7 +871,7 @@ impl Service {
     }
 
     /// Inserts a player with its `password` identity `email` (already normalised) and
-    /// appends `player.registered` on the caller's tx: the core self-registration and the
+    /// appends `user.registered` on the caller's tx: the core self-registration and the
     /// operator's Create account share. A refusal leaves the tx for the caller to roll back.
     async fn insert_password_player_tx(
         &self,
@@ -898,7 +898,7 @@ impl Service {
     }
 
     /// The operator's Create account: a player with a `password` identity `email` (already
-    /// normalised) and a fresh random password, inserted with its `player.registered` in
+    /// normalised) and a fresh random password, inserted with its `user.registered` in
     /// one tx and no session. Answers the player and the password, which nothing stores
     /// readably.
     pub(crate) async fn create_password_account(
@@ -1045,7 +1045,7 @@ impl Service {
     }
 
     /// Locks the external identity, re-reads under that lock and creates at most one
-    /// player (with its durable `player.registered`) inside `tx`. The caller rolls back
+    /// player (with its durable `user.registered`) inside `tx`. The caller rolls back
     /// on `Err`.
     async fn external_player_tx(
         &self,
@@ -1133,7 +1133,7 @@ impl Service {
     /// second. The identity lock alone serializes writers of one `(provider,
     /// subject)`, which two links of different providers to the same player never
     /// share — without the player lock both would read "no non-guest identity" under
-    /// READ COMMITTED and both would emit `player.promoted`. Any future site taking
+    /// READ COMMITTED and both would emit `user.promoted`. Any future site taking
     /// both takes them in this order (`external_login` takes only the identity lock,
     /// since it creates a player rather than mutating one).
     ///
@@ -1191,7 +1191,7 @@ impl Service {
         Ok(outcome)
     }
 
-    /// Appends the `player.promoted` durable event on the caller's tx.
+    /// Appends the `user.promoted` durable event on the caller's tx.
     async fn emit_promoted_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1201,9 +1201,9 @@ impl Service {
         self.bus
             .emit_tx(
                 AnyTx::new(&mut **tx),
-                &accountsevents::PLAYER_PROMOTED,
-                &accountsevents::PlayerPromoted {
-                    player_id: player_id.to_string(),
+                &accountsevents::USER_PROMOTED,
+                &accountsevents::UserPromoted {
+                    user_id: player_id.to_string(),
                     from_provider: GUEST.to_string(),
                     to_provider: to_provider.to_string(),
                 },
@@ -1388,7 +1388,7 @@ impl Service {
     /// Erases one player in ONE transaction: consume the ticket, reserve the handle
     /// permanently, write the receipt, delete the player row — whose cascades take its
     /// identities, token families, refresh tokens and remaining ticket — and append
-    /// `player.deleted`.
+    /// `user.deleted`.
     ///
     /// The player revocation shares this transaction with the append, and a consumer
     /// becomes eligible for an event only once the appending transaction is globally
@@ -1482,9 +1482,9 @@ impl Service {
         self.bus
             .emit_tx(
                 AnyTx::new(&mut **tx),
-                &accountsevents::PLAYER_DELETED,
-                &accountsevents::PlayerDeleted {
-                    player_id: player_id.to_string(),
+                &accountsevents::USER_DELETED,
+                &accountsevents::UserDeleted {
+                    user_id: player_id.to_string(),
                     handle,
                 },
             )
@@ -1493,7 +1493,7 @@ impl Service {
         Ok(receipt)
     }
 
-    /// Appends the `player.registered` durable event (`emit_tx`) on the caller's
+    /// Appends the `user.registered` durable event (`emit_tx`) on the caller's
     /// tx — the durable rule: the event commits iff the registration does.
     async fn emit_registered_tx(
         &self,
@@ -1504,9 +1504,9 @@ impl Service {
         self.bus
             .emit_tx(
                 AnyTx::new(&mut **tx),
-                &accountsevents::PLAYER_REGISTERED,
-                &accountsevents::PlayerRegistered {
-                    player_id: p.id.clone(),
+                &accountsevents::USER_REGISTERED,
+                &accountsevents::UserRegistered {
+                    user_id: p.id.clone(),
                     display_name: p.display_name.clone(),
                     provider: provider.to_string(),
                 },
@@ -1640,7 +1640,7 @@ impl accountsapi::TokenState for Service {
 #[async_trait]
 impl accountsapi::Auth for Service {
     /// Password self-registration (AuthNone): creates a player + password identity
-    /// and appends the `player.registered` durable event in ONE tx, then mints a session.
+    /// and appends the `user.registered` durable event in ONE tx, then mints a session.
     /// `NotFound` (404) unless registration is open; missing email/password → `Invalid`
     /// (400); an email already registered in any letter case → `Conflict` (409).
     async fn register(
@@ -1700,7 +1700,7 @@ impl accountsapi::Auth for Service {
 
     /// Federated login (AuthNone): resolves `provider`, verifies `credential` with
     /// it and logs the player in, provisioning on first sight (which emits
-    /// `player.registered` durably). An unknown provider name and an unconfigured
+    /// `user.registered` durably). An unknown provider name and an unconfigured
     /// one are DIFFERENT answers — `Invalid` (400) is caller-supplied garbage,
     /// `Unavailable` (503) is a deployment fact about this process. A rejected
     /// credential is `Unauthorized` (401); an IdP infrastructure failure is 503, the
@@ -1723,7 +1723,7 @@ impl accountsapi::Auth for Service {
     }
 
     /// Mints a guest player (AuthNone): provisions player + `guest` identity, appends
-    /// `player.registered` durably and issues a session in ONE transaction — the same
+    /// `user.registered` durably and issues a session in ONE transaction — the same
     /// provisioning path a first-sight federated login takes, differing only in that
     /// this identity carries a secret digest. The ticket is returned here and nowhere
     /// else: `guest::mint_ticket` is the only place the plaintext exists, and the

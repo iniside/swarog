@@ -456,7 +456,7 @@ pub trait TokenState: Send + Sync {
 #[async_trait]
 pub trait Auth: Send + Sync {
     /// Password self-registration: creates a player + `password` identity, emits
-    /// `player.registered` (durably, inside the store tx), mints a session. `NotFound`
+    /// `user.registered` (durably, inside the store tx), mints a session. `NotFound`
     /// (404) unless the deployment opened registration; missing email/password →
     /// `Invalid` (400); an email already registered, compared trimmed and
     /// ASCII-case-insensitively → `Conflict` (409). 201.
@@ -478,7 +478,7 @@ pub trait Auth: Send + Sync {
 
     /// Federated (external identity provider) login: verifies `credential` with the
     /// named `provider` and logs the player in, provisioning on first sight (implicit
-    /// registration, emitting `player.registered` then). An over-long provider name
+    /// registration, emitting `user.registered` then). An over-long provider name
     /// (checked first, before the name is ever used as a lookup key), a provider name
     /// this build cannot verify, an empty or over-long credential → `Invalid` (400); a
     /// provider this build can verify but this deployment did not configure, or an
@@ -488,7 +488,7 @@ pub trait Auth: Send + Sync {
     async fn login_federated(&self, provider: String, credential: String, client_id: String) -> Result<Session, Error>;
 
     /// Mints a brand-new guest player: provisions the player + its `guest` identity,
-    /// emits `player.registered` durably in the same transaction, mints a session and
+    /// emits `user.registered` durably in the same transaction, mints a session and
     /// reveals the device ticket EXACTLY ONCE (only its SHA-256 digest is stored, so
     /// no later read can return it). Takes only the client — a guest has nothing to
     /// present yet; the returning device replays the ticket through
@@ -517,7 +517,7 @@ pub trait Auth: Send + Sync {
     /// [`Auth::login_federated`], so the same 400/401/503 answers apply. Re-linking an
     /// identity the caller already owns is an idempotent success; an identity owned by
     /// ANOTHER player is `Conflict` (409) — accounts are never merged. A guest player
-    /// gaining its first non-guest identity emits `player.promoted` durably, in the
+    /// gaining its first non-guest identity emits `user.promoted` durably, in the
     /// transaction that writes the identity. Answers with the caller's refreshed
     /// view. 200.
     #[http(verb = "POST", path = "/accounts/link", auth = "user", success = 200)]
@@ -536,7 +536,7 @@ pub trait Auth: Send + Sync {
     /// Erases the CALLING player: the ticket is consumed, its handle is reserved
     /// permanently (it can never be minted again), a receipt is written, a player revocation
     /// is written and its token families deleted, the player row is deleted — cascading its
-    /// identities — and `player.deleted` is appended, ALL in one transaction. An unknown
+    /// identities — and `user.deleted` is appended, ALL in one transaction. An unknown
     /// ticket, an expired one, and one belonging to another player are the same `NotFound` (404),
     /// never `Forbidden` — a 403 would confirm the ticket exists.
     ///

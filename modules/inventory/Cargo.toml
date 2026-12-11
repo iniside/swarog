@@ -29,7 +29,7 @@ charactersapi = { workspace = true }
 charactersevents = { workspace = true }
 configapi = { workspace = true }
 # The accounts EVENT contract only (an events crate is importable by any module): the
-# purge tombstone reacts to durable `player.deleted`.
+# purge tombstone reacts to durable `user.deleted`.
 accountsevents = { workspace = true }
 # The scheduler EVENT contract only: the purge sweep is a raw sink on `scheduler.fired`,
 # guarding on `schedule_names::PLAYER_PURGE`.

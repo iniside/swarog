@@ -209,7 +209,7 @@ async fn browser_intent_sets_swarog_session_and_issues_no_player_session() {
     assert_eq!(second_player.as_deref(), Some(player.as_str()), "the second sign-in resolves the same player");
     assert!(!first_after, "the second sign-in ends the first browser session");
     assert_eq!(tokens_after_second, (0, 0));
-    assert_eq!(registered, 1, "one player.registered for the created player");
+    assert_eq!(registered, 1, "one user.registered for the created player");
 }
 
 /// A form start reuses the binding a JSON start (or an earlier form start) set, so every

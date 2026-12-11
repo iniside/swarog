@@ -30,7 +30,7 @@ controlplane = { workspace = true }
 # `remote::Stub` swaps a CachedConfig under the same registry key.
 configapi = { workspace = true }
 # The accounts EVENT contract only (an events crate is importable by any module): the
-# optional starter grant reacts to durable `player.registered`.
+# optional starter grant reacts to durable `user.registered`.
 accountsevents = { workspace = true }
 # The accounts CONTRACT trait only (never `accountsrpc` glue): a portal grant or revoke asks
 # `Directory` whether its player exists. In the split a `remote::Stub` provides an

@@ -191,7 +191,7 @@ async fn handle_start(
 
 /// Epic's own intents once the neutral callback has redeemed the state and verified the
 /// id_token: LINK to the originating session's player or LOG IN (provisioning on first
-/// sight, which emits `player.registered` durably inside the store tx). Every failure
+/// sight, which emits `user.registered` durably inside the store tx). Every failure
 /// redirects to `/?epic=error` exactly as Go's `handleEpicCallback`.
 async fn complete(svc: &Service, outcome: Outcome) -> Response {
     let (intent, subject) = match outcome {
@@ -233,7 +233,7 @@ async fn complete(svc: &Service, outcome: Outcome) -> Response {
 }
 
 /// LOGIN flow: find or create a player for this Epic identity (durable
-/// player.registered on first sight), mint a session for the client that started the
+/// user.registered on first sight), mint a session for the client that started the
 /// login, hand BOTH tokens back via the URL fragment for the page to pick up — the
 /// access token alone would strand the browser at its expiry with nothing to
 /// renew from. `refresh` is empty when that client lacks the `refresh_token` grant.

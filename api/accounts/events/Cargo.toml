@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 # The published event vocabulary of the "accounts" domain (Go's
-# api/accounts/accountsevents): the player.registered payload + its descriptor.
+# api/accounts/accountsevents): the user.registered payload + its descriptor.
 # Anyone who reacts to player lifecycle imports this; nobody imports the accounts
 # implementation. Imports only the `bus` leaf.
 [dependencies]

@@ -361,8 +361,8 @@ impl Module for Review {
         let planter = self.svc();
         ctx.bus().on_tx(
             purge::PLAYER_DELETED_SUB,
-            &accountsevents::PLAYER_DELETED,
-            move |delivery, e: accountsevents::PlayerDeleted| purge::on_player_deleted(planter.clone(), delivery, e),
+            &accountsevents::USER_DELETED,
+            move |delivery, e: accountsevents::UserDeleted| purge::on_player_deleted(planter.clone(), delivery, e),
         );
         let planter = self.svc();
         ctx.bus().on_tx(

@@ -261,7 +261,7 @@ impl Module for WalletModule {
 
         // The optional starter grant, on the HANDED delivery conn so the credit, its ledger
         // row, the `wallet.changed` append and the checkpoint commit as one unit in BOTH
-        // topologies. `AfterRegistration`, not `Genesis`: `player.registered` retains 7 days,
+        // topologies. `AfterRegistration`, not `Genesis`: `user.registered` retains 7 days,
         // so Genesis would promise a retroactive grant the log cannot deliver — and the id +
         // start position are an IMMUTABLE contract (`spec_hash`), so changing either later is
         // a new subscription id, never an edit.
@@ -276,15 +276,15 @@ impl Module for WalletModule {
                 id: "wallet.player-registered.v1",
                 start: bus::StartPosition::AfterRegistration,
             },
-            &accountsevents::PLAYER_REGISTERED,
-            move |mut delivery, e: accountsevents::PlayerRegistered| {
+            &accountsevents::USER_REGISTERED,
+            move |mut delivery, e: accountsevents::UserRegistered| {
                 let granter = granter.clone();
                 Box::pin(async move {
                     if e.provider == accountsevents::providers::GUEST {
                         return Ok(());
                     }
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    granter.grant_starter(conn, &e.player_id).await
+                    granter.grant_starter(conn, &e.user_id).await
                 })
             },
         );
@@ -295,12 +295,12 @@ impl Module for WalletModule {
                 id: "wallet.player-promoted.v1",
                 start: bus::StartPosition::AfterRegistration,
             },
-            &accountsevents::PLAYER_PROMOTED,
-            move |mut delivery, e: accountsevents::PlayerPromoted| {
+            &accountsevents::USER_PROMOTED,
+            move |mut delivery, e: accountsevents::UserPromoted| {
                 let granter = promotion_granter.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    granter.grant_starter(conn, &e.player_id).await
+                    granter.grant_starter(conn, &e.user_id).await
                 })
             },
         );
@@ -324,14 +324,14 @@ impl Module for WalletModule {
                 id: "wallet.player-deleted.v1",
                 start: bus::StartPosition::Genesis,
             },
-            &accountsevents::PLAYER_DELETED,
-            move |mut delivery, e: accountsevents::PlayerDeleted| {
+            &accountsevents::USER_DELETED,
+            move |mut delivery, e: accountsevents::UserDeleted| {
                 let purger = purger.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purger
                         .store
-                        .plant_purged_player_tx(conn, &e.player_id, &e.handle)
+                        .plant_purged_player_tx(conn, &e.user_id, &e.handle)
                         .await
                         .map_err(bus::Error::transport)
                 })

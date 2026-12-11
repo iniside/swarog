@@ -1,11 +1,11 @@
 //! `accountsevents` — the published event vocabulary of the "accounts" domain (port
-//! of Go's `api/accounts/accountsevents`). Anyone who reacts to player lifecycle
+//! of Go's `api/accounts/accountsevents`). Anyone who reacts to user lifecycle
 //! imports this; nobody imports the accounts implementation.
 //!
 //! Deliberate deviation from Go (the durable-events rule, plan Step 6): Go emitted
-//! `player.registered` on the plain sync bus; here it rides the **durable** plane —
+//! `user.registered` on the plain sync bus; here it rides the **durable** plane —
 //! the accounts module `emit_tx`s it INSIDE the registration store transaction, so
-//! the event is durable iff the player row is, and a cross-process consumer
+//! the event is durable iff the user row is, and a cross-process consumer
 //! (audit-svc from Step 8 on) receives it by pulling from its own checkpointed
 //! subscription against the shared event log.
 
@@ -14,34 +14,34 @@ use std::sync::LazyLock;
 use bus::{define, EventType, HistoryPolicy};
 use serde::{Deserialize, Serialize};
 
-/// Fires the first time an identity provisions a NEW player. `provider` is the
+/// Fires the first time an identity provisions a NEW user. `provider` is the
 /// `accounts.identities.provider` column value the provisioning path wrote — NOT the
 /// credential-verifier registry, which is a strictly narrower set: the federated paths
 /// write a registered provider name (`epic`, `google`, `guest` today), while
 /// password registration writes `password`, a provider no verifier exists for. A
 /// consumer filtering this field must compare it against [`providers`], the naming
-/// authority, not the verifier registry. It carries our product-scoped player id, never
+/// authority, not the verifier registry. It carries our product-scoped user id, never
 /// a provider's external id. Evolve additively (constraint #6).
 ///
 /// `Serialize`/`Deserialize` are load-bearing: the durable transport collapses the
 /// payload to JSON at the `emit_tx`/`on_tx` boundary.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlayerRegistered {
-    pub player_id: String,
+pub struct UserRegistered {
+    pub user_id: String,
     pub display_name: String,
     pub provider: String,
 }
 
-/// The `player.registered` topic. Consumed by `audit` (the raw ledger sink), by
+/// The `user.registered` topic. Consumed by `audit` (the raw ledger sink), by
 /// `wallet` (the non-guest starter grant) and by `lore` (the non-guest default global role).
 ///
 /// `bus::define` is not `const`, so the descriptor is a `LazyLock` static; callers
-/// pass it as `&*accountsevents::PLAYER_REGISTERED`.
-pub static PLAYER_REGISTERED: LazyLock<EventType<PlayerRegistered>> =
-    LazyLock::new(|| define("player.registered", 1, HistoryPolicy::MinRetention { days: 7 }));
+/// pass it as `&*accountsevents::USER_REGISTERED`.
+pub static USER_REGISTERED: LazyLock<EventType<UserRegistered>> =
+    LazyLock::new(|| define("user.registered", 1, HistoryPolicy::MinRetention { days: 7 }));
 
-/// Fires when a player that held ONLY guest identities gains its first non-guest
-/// identity — the promotion a consumer treats as "this player became real". Emitted
+/// Fires when a user that held ONLY guest identities gains its first non-guest
+/// identity — the promotion a consumer treats as "this user became real". Emitted
 /// in the same transaction as the identity row, so it is durable iff the link is.
 ///
 /// `from_provider` is the constant `"guest"`: guest is the only promotable state this
@@ -52,37 +52,37 @@ pub static PLAYER_REGISTERED: LazyLock<EventType<PlayerRegistered>> =
 /// `Serialize`/`Deserialize` are load-bearing: the durable transport collapses the
 /// payload to JSON at the `emit_tx`/`on_tx` boundary.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlayerPromoted {
-    pub player_id: String,
+pub struct UserPromoted {
+    pub user_id: String,
     pub from_provider: String,
     pub to_provider: String,
 }
 
-/// The `player.promoted` topic. Retained 7 days like `player.registered`, so a
+/// The `user.promoted` topic. Retained 7 days like `user.registered`, so a
 /// consumer subscribing `AfterRegistration` sees a promotion that happened while it
 /// was down.
-pub static PLAYER_PROMOTED: LazyLock<EventType<PlayerPromoted>> =
-    LazyLock::new(|| define("player.promoted", 1, HistoryPolicy::MinRetention { days: 7 }));
+pub static USER_PROMOTED: LazyLock<EventType<UserPromoted>> =
+    LazyLock::new(|| define("user.promoted", 1, HistoryPolicy::MinRetention { days: 7 }));
 
-/// Fires once, when `delete_account` commits — the final record of a player that no
+/// Fires once, when `delete_account` commits — the final record of a user that no
 /// longer exists. `handle` is the reserved, permanently-unrecyclable handle (D4/D5 of
 /// the account-deletion plan), carried so a purge consumer or the audit ledger can
-/// still name the player after the row is gone.
+/// still name the user after the row is gone.
 ///
 /// `Serialize`/`Deserialize` are load-bearing: the durable transport collapses the
 /// payload to JSON at the `emit_tx`/`on_tx` boundary.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlayerDeleted {
-    pub player_id: String,
+pub struct UserDeleted {
+    pub user_id: String,
     pub handle: String,
 }
 
-/// The `player.deleted` topic. `MinRetention { days: 90 }`, not `KeepForever`: the
+/// The `user.deleted` topic. `MinRetention { days: 90 }`, not `KeepForever`: the
 /// retention sweep only scans `policy = 'min_retention'`
-/// (`core/asyncevents/src/retention.rs`), so `KeepForever` would retain the player id
+/// (`core/asyncevents/src/retention.rs`), so `KeepForever` would retain the user id
 /// and handle permanently — the opposite of an erasure feature's intent.
-pub static PLAYER_DELETED: LazyLock<EventType<PlayerDeleted>> =
-    LazyLock::new(|| define("player.deleted", 1, HistoryPolicy::MinRetention { days: 90 }));
+pub static USER_DELETED: LazyLock<EventType<UserDeleted>> =
+    LazyLock::new(|| define("user.deleted", 1, HistoryPolicy::MinRetention { days: 90 }));
 
 /// Fires once, when a client delete commits.
 ///
@@ -93,12 +93,12 @@ pub struct ClientDeleted {
     pub client_id: String,
 }
 
-/// The `client.deleted` topic, retained 90 days like `player.deleted`.
+/// The `client.deleted` topic, retained 90 days like `user.deleted`.
 pub static CLIENT_DELETED: LazyLock<EventType<ClientDeleted>> =
     LazyLock::new(|| define("client.deleted", 1, HistoryPolicy::MinRetention { days: 90 }));
 
-/// The `provider` vocabulary of [`PlayerRegistered::provider`] and
-/// [`PlayerPromoted`] — the `accounts.identities.provider` column values the
+/// The `provider` vocabulary of [`UserRegistered::provider`] and
+/// [`UserPromoted`] — the `accounts.identities.provider` column values the
 /// provisioning paths write. A consumer filtering the field names one of these
 /// constants instead of its own literal, so a rename moves both sides in one compile
 /// (`schedulerevents::schedule_names`' convention).
@@ -125,33 +125,33 @@ pub mod providers {
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     vec![
         (
-            "player.registered",
+            "user.registered",
             1,
-            serde_json::to_value(PlayerRegistered {
-                player_id: "player-1".to_string(),
+            serde_json::to_value(UserRegistered {
+                user_id: "user-1".to_string(),
                 display_name: "Aria".to_string(),
                 provider: "password".to_string(),
             })
-            .expect("PlayerRegistered serializes to json"),
+            .expect("UserRegistered serializes to json"),
         ),
         (
-            "player.promoted",
+            "user.promoted",
             1,
-            serde_json::to_value(PlayerPromoted {
-                player_id: "player-1".to_string(),
+            serde_json::to_value(UserPromoted {
+                user_id: "user-1".to_string(),
                 from_provider: "guest".to_string(),
                 to_provider: "epic".to_string(),
             })
-            .expect("PlayerPromoted serializes to json"),
+            .expect("UserPromoted serializes to json"),
         ),
         (
-            "player.deleted",
+            "user.deleted",
             1,
-            serde_json::to_value(PlayerDeleted {
-                player_id: "player-1".to_string(),
+            serde_json::to_value(UserDeleted {
+                user_id: "user-1".to_string(),
                 handle: "Aria#1234".to_string(),
             })
-            .expect("PlayerDeleted serializes to json"),
+            .expect("UserDeleted serializes to json"),
         ),
         (
             "client.deleted",

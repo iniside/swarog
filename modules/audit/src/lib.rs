@@ -47,9 +47,9 @@ mod store;
 const DURABLE_TOPICS: &[&str] = &[
     "character.created",
     "character.deleted",
-    "player.registered",
-    "player.promoted",
-    "player.deleted",
+    "user.registered",
+    "user.promoted",
+    "user.deleted",
     "config.changed",
     "match.finished",
     "admin.action",

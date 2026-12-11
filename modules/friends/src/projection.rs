@@ -42,7 +42,7 @@ struct FiredName {
 }
 
 impl Service {
-    /// Drains the tombstones planted on `player.deleted`: every purged player's edges are
+    /// Drains the tombstones planted on `user.deleted`: every purged player's edges are
     /// deleted and one `friend.removed` is emitted per row. Every delete, every emit, every
     /// `swept_at` stamp and the subscription checkpoint commit together on the handed
     /// delivery tx.
@@ -50,7 +50,7 @@ impl Service {
     /// The other party's handle is EMPTY, the value `party()` already produces for a
     /// directory miss: resolving it would mean a cross-process `accountsapi::Directory` call
     /// while holding the delivery transaction open, which this module's event contract rules
-    /// out. `actor_handle` is the tombstone's, carried from the `player.deleted` payload.
+    /// out. `actor_handle` is the tombstone's, carried from the `user.deleted` payload.
     ///
     /// The emitted rows are the `DELETE … RETURNING` values, never a prior read, so a
     /// redelivery — which deletes nothing — emits nothing.

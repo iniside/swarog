@@ -2,7 +2,7 @@
 //! the start check on a test sleep, and the config and wiring `init` reads.
 
 use super::*;
-use accountsevents::{PlayerPromoted, PlayerRegistered};
+use accountsevents::{UserPromoted, UserRegistered};
 use authzapi::{ALREADY_GRANTED, GRANT_CHANGED, PLAYER_DELETED, UNKNOWN_PLAYER, UNKNOWN_ROLE};
 use crate::default_role::{check_until_declared, configured, DefaultRole, PROMOTED_SUB, REGISTERED_SUB, ROLE_VAR};
 
@@ -114,12 +114,12 @@ fn granter(role: Option<&str>, fake: &Arc<FakeGlobal>) -> DefaultRole {
     DefaultRole::new(role.map(String::from), fake.clone(), declared_catalog())
 }
 
-fn registered(player: &str, provider: &str) -> PlayerRegistered {
-    PlayerRegistered { player_id: player.into(), display_name: "Ann".into(), provider: provider.into() }
+fn registered(player: &str, provider: &str) -> UserRegistered {
+    UserRegistered { user_id: player.into(), display_name: "Ann".into(), provider: provider.into() }
 }
 
-fn promoted(player: &str) -> PlayerPromoted {
-    PlayerPromoted { player_id: player.into(), from_provider: "guest".into(), to_provider: "password".into() }
+fn promoted(player: &str) -> UserPromoted {
+    UserPromoted { user_id: player.into(), from_provider: "guest".into(), to_provider: "password".into() }
 }
 
 fn user(player: &str) -> Principal {
@@ -267,7 +267,7 @@ fn the_role_config_is_optional_and_format_checked() {
 async fn init_subscribes_to_both_topics_and_checks_a_configured_role() {
     let (ctx, _module) = try_wired(FakeCatalog::new([]), env(&[(ROLE_VAR, ROLE)])).unwrap();
     let subs = ctx.bus().subscriptions();
-    for (id, topic) in [(REGISTERED_SUB.id, "player.registered"), (PROMOTED_SUB.id, "player.promoted")] {
+    for (id, topic) in [(REGISTERED_SUB.id, "user.registered"), (PROMOTED_SUB.id, "user.promoted")] {
         assert!(subs.contains(&(id.to_string(), topic.to_string())), "{id} on {topic}: {subs:?}");
     }
     assert_eq!(ready_checks(&ctx, crate::default_role::READY_CHECK).len(), 1);

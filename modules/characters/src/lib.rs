@@ -162,7 +162,7 @@ impl Module for Characters {
     /// the opsapi slots so the gateway fronts POST/GET/DELETE /characters, (b) the
     /// generated Ownership + Player RPC faces to the edge slot so a peer can reach
     /// `characters.*` over QUIC when this process serves an internal edge, and
-    /// subscribes (c) to durable `player.deleted`. It also contributes (d) the control-plane
+    /// subscribes (c) to durable `user.deleted`. It also contributes (d) the control-plane
     /// provider.
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         let svc = self.svc();
@@ -229,14 +229,14 @@ impl Module for Characters {
                 id: "characters.player-deleted.v1",
                 start: bus::StartPosition::Genesis,
             },
-            &accountsevents::PLAYER_DELETED,
-            move |mut delivery, e: accountsevents::PlayerDeleted| {
+            &accountsevents::USER_DELETED,
+            move |mut delivery, e: accountsevents::UserDeleted| {
                 let purger = purger.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purger
                         .store
-                        .plant_purged_player_tx(conn, &e.player_id, &e.handle)
+                        .plant_purged_player_tx(conn, &e.user_id, &e.handle)
                         .await
                         .map_err(bus::Error::transport)
                 })

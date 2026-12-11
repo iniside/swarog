@@ -42,7 +42,7 @@ struct FiredName {
 }
 
 impl Service {
-    /// Drains the tombstones planted on `player.deleted`: every purged player's characters are
+    /// Drains the tombstones planted on `user.deleted`: every purged player's characters are
     /// deleted and one `character.deleted` is emitted per row. Every delete, every emit, every
     /// `swept_at` stamp and the subscription checkpoint commit together on the handed delivery
     /// tx.

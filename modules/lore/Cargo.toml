@@ -36,7 +36,7 @@ blake3 = { workspace = true }
 # transaction that settles a registration.
 bus = { workspace = true }
 loreevents = { workspace = true }
-# The accounts EVENT contract only: `player.registered` and `player.promoted` grant the default
+# The accounts EVENT contract only: `user.registered` and `user.promoted` grant the default
 # global role (`default_role.rs`).
 accountsevents = { workspace = true }
 # The scheduler EVENT contract only: the `lore.events` prune is a raw sink on `scheduler.fired`.
