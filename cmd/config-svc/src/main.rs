@@ -29,7 +29,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mods = config_svc::modules(&ProcessWiring::new());
 
-    // Serves config.snapshot on its own mTLS edge (EDGE_ADDR); no player front — config
-    // is infrastructure, fronted by peers over the internal edge, never by players.
+    // Serves config.snapshot on its own mTLS edge (EDGE_ADDR); no user front — config
+    // is infrastructure, fronted by peers over the internal edge, never by users.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }
