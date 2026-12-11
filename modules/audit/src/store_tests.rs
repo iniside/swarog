@@ -25,9 +25,9 @@ fn admin(actor: &str, action: &str, target: &str, detail: &str) -> Value {
     payload(AdminAction { actor: actor.into(), action: action.into(), target: target.into(), detail: detail.into() })
 }
 
-fn wallet(player_id: &str, currency: &str, delta: i64, balance_after: i64, reason: &str, ledger_id: &str) -> Value {
+fn wallet(user_id: &str, currency: &str, delta: i64, balance_after: i64, reason: &str, ledger_id: &str) -> Value {
     payload(walletevents::Changed {
-        user_id: player_id.into(),
+        user_id: user_id.into(),
         currency: currency.into(),
         delta,
         balance_after,
@@ -122,8 +122,8 @@ async fn derives_every_logged_topic() {
     let cases: Vec<(&str, Value, [String; 4])> = vec![
         (
             "admin.action",
-            admin(&format!("op-{m}"), "wallet.credit", &format!("player:{p}"), "ok"),
-            [format!("op-{m}"), "wallet.credit".into(), format!("player:{p}"), "ok".into()],
+            admin(&format!("op-{m}"), "wallet.credit", &format!("user:{p}"), "ok"),
+            [format!("op-{m}"), "wallet.credit".into(), format!("user:{p}"), "ok".into()],
         ),
         (
             "character.created",
@@ -138,7 +138,7 @@ async fn derives_every_logged_topic() {
         (
             "character.deleted",
             payload(charactersevents::Deleted { character_id: format!("c-{m}"), user_id: p.clone() }),
-            [SYSTEM_ACTOR.into(), "deleted".into(), format!("character:c-{m}"), format!("player:{p}")],
+            [SYSTEM_ACTOR.into(), "deleted".into(), format!("character:c-{m}"), format!("user:{p}")],
         ),
         (
             "user.registered",
@@ -147,7 +147,7 @@ async fn derives_every_logged_topic() {
                 display_name: "Neo".into(),
                 provider: "guest".into(),
             }),
-            [SYSTEM_ACTOR.into(), "registered".into(), format!("player:{p}"), "Neo · guest".into()],
+            [SYSTEM_ACTOR.into(), "registered".into(), format!("user:{p}"), "Neo · guest".into()],
         ),
         (
             "user.promoted",
@@ -156,12 +156,12 @@ async fn derives_every_logged_topic() {
                 from_provider: "guest".into(),
                 to_provider: "epic".into(),
             }),
-            [SYSTEM_ACTOR.into(), "promoted".into(), format!("player:{p}"), "guest → epic".into()],
+            [SYSTEM_ACTOR.into(), "promoted".into(), format!("user:{p}"), "guest → epic".into()],
         ),
         (
             "user.deleted",
             payload(accountsevents::UserDeleted { user_id: p.clone(), handle: "Neo#1234".into() }),
-            [SYSTEM_ACTOR.into(), "deleted".into(), format!("player:{p}"), "Neo#1234".into()],
+            [SYSTEM_ACTOR.into(), "deleted".into(), format!("user:{p}"), "Neo#1234".into()],
         ),
         (
             "config.changed",
@@ -182,7 +182,7 @@ async fn derives_every_logged_topic() {
         (
             "wallet.changed",
             wallet(&p, "gold", 50, 150, "quest", "l1"),
-            [SYSTEM_ACTOR.into(), "changed".into(), format!("player:{p}"), "+50 gold · quest".into()],
+            [SYSTEM_ACTOR.into(), "changed".into(), format!("user:{p}"), "+50 gold · quest".into()],
         ),
         (
             "friend.requested",
@@ -231,7 +231,7 @@ async fn derives_every_logged_topic() {
         (
             "group.member_joined",
             payload(groupsevents::MemberJoined { group_id: format!("g-{m}"), user_id: p.clone(), role: "member".into() }),
-            [SYSTEM_ACTOR.into(), "member_joined".into(), format!("group:g-{m}"), format!("player:{p} · member")],
+            [SYSTEM_ACTOR.into(), "member_joined".into(), format!("group:g-{m}"), format!("user:{p} · member")],
         ),
         (
             "group.member_left",
@@ -241,7 +241,7 @@ async fn derives_every_logged_topic() {
                 actor_id: p.clone(),
                 reason: "left".into(),
             }),
-            [SYSTEM_ACTOR.into(), "member_left".into(), format!("group:g-{m}"), format!("player:{p} · left")],
+            [SYSTEM_ACTOR.into(), "member_left".into(), format!("group:g-{m}"), format!("user:{p} · left")],
         ),
         (
             "group.role_changed",
@@ -252,7 +252,7 @@ async fn derives_every_logged_topic() {
                 actor_kind: "operator".into(),
                 actor_id: "op".into(),
             }),
-            [SYSTEM_ACTOR.into(), "role_changed".into(), format!("group:g-{m}"), format!("player:{p} → officer")],
+            [SYSTEM_ACTOR.into(), "role_changed".into(), format!("group:g-{m}"), format!("user:{p} → officer")],
         ),
         (
             "lore.branch_pushed",
@@ -468,9 +468,9 @@ async fn derives_every_logged_topic() {
 }
 
 /// D7: a `friend.removed` with `reason = "operator-removed"` reads "removed by operator" and
-/// names both players (neither acted); every other reason keeps `<reason> · <actor> → <other>`.
+/// names both users (neither acted); every other reason keeps `<reason> · <actor> → <other>`.
 #[tokio::test(flavor = "multi_thread")]
-async fn friend_removed_operator_reason_names_both_players() {
+async fn friend_removed_operator_reason_names_both_users() {
     assert_eq!(OPERATOR_REMOVED, friendsevents::REASON_OPERATOR_REMOVED, "audit's literal drifted");
     let Some(pool) = test_pool().await else { return };
     let m = marker(&pool).await;
@@ -510,7 +510,7 @@ async fn malformed_payloads_derive_dashes() {
         }
     }
     let unknown = format!("test.{m}");
-    ids.push((unknown.as_str(), insert(&pool, &unknown, &json!({"player_id": "x"}), 0.0).await));
+    ids.push((unknown.as_str(), insert(&pool, &unknown, &json!({"user_id": "x"}), 0.0).await));
     let empty_admin = admin("", "", "", "");
     ids.push(("admin.action", insert(&pool, "admin.action", &empty_admin, 0.0).await));
     let mut got = Vec::new();
@@ -631,7 +631,7 @@ async fn filters_narrow_the_page_and_the_total() {
     let Some(pool) = test_pool().await else { return };
     let m = marker(&pool).await;
     let (op, op2) = (format!("op-{m}"), format!("op2-{m}"));
-    let r1 = insert(&pool, "admin.action", &admin(&op, "wallet.credit", &format!("player:alpha-{m}"), "ok"), 40.0).await;
+    let r1 = insert(&pool, "admin.action", &admin(&op, "wallet.credit", &format!("user:alpha-{m}"), "ok"), 40.0).await;
     let r2 = insert(&pool, "admin.action", &admin(&op2, "x", "", &format!("failed: beta-{m}")), 30.0).await;
     let r3 = insert(&pool, "wallet.changed", &wallet(&format!("alpha-{m}"), "gold", 5, 5, "q", "l"), 20.0).await;
     let r4 = insert(&pool, "group.created", &payload(groupsevents::Created {
@@ -696,7 +696,7 @@ async fn actor_options_are_operator_logins_then_system() {
         insert(&pool, "admin.action", &admin(&upper, "d", "", ""), 0.0).await,
         insert(&pool, "admin.action", &admin(&hyphen, "e", "", ""), 0.0).await,
         insert(&pool, "admin.action", &admin(&plain, "f", "", ""), 0.0).await,
-        insert(&pool, "wallet.changed", &json!({"actor": not_op, "player_id": "x"}), 0.0).await,
+        insert(&pool, "wallet.changed", &json!({"actor": not_op, "user_id": "x"}), 0.0).await,
     ];
     let options = Store::new(pool.clone()).actor_options().await.unwrap();
     delete(&pool, &ids).await;

@@ -53,8 +53,8 @@ CREATE TABLE IF NOT EXISTS storage.objects (
     CONSTRAINT storage_value_len_check      CHECK (octet_length(value::text) <= 131072),
     CONSTRAINT storage_acl_check            CHECK (acl IN ('private','public_read'))
 );
-CREATE TABLE IF NOT EXISTS storage.purged_players (
-    player_id  uuid PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS storage.purged_users (
+    user_id  uuid PRIMARY KEY,
     handle     text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
     swept_at   timestamptz
@@ -68,7 +68,7 @@ DECLARE
     v_version bigint;
 BEGIN
     PERFORM pg_advisory_xact_lock(p_owner_key);
-    IF EXISTS (SELECT 1 FROM storage.purged_players WHERE player_id = p_owner) THEN
+    IF EXISTS (SELECT 1 FROM storage.purged_users WHERE user_id = p_owner) THEN
         RETURN QUERY SELECT 'purged'::text, NULL::bigint;
         RETURN;
     END IF;
@@ -362,9 +362,9 @@ impl Store {
                  ON storage.objects (owner_id, collection, created_at DESC, key DESC)",
             )
             .index(
-                "storage.purged_players_pending_idx",
-                "CREATE INDEX purged_players_pending_idx \
-                 ON storage.purged_players (player_id) WHERE swept_at IS NULL",
+                "storage.purged_users_pending_idx",
+                "CREATE INDEX purged_users_pending_idx \
+                 ON storage.purged_users (user_id) WHERE swept_at IS NULL",
             )
             .run()
             .await?;
@@ -563,29 +563,29 @@ impl Store {
 
     /// The purge backlog: tombstones the sweep still owes work on, and
     /// the oldest one's UTC day `YYYY-MM-DD` (`""` when nothing is outstanding).
-    /// `purged_players_pending_idx` serves the predicate, so the cost tracks outstanding work
-    /// rather than the permanent row per deleted player.
+    /// `purged_users_pending_idx` serves the predicate, so the cost tracks outstanding work
+    /// rather than the permanent row per deleted user.
     pub(crate) async fn pending_purges(&self) -> Result<(i64, String), sqlx::Error> {
         let (count, oldest) = sqlx::query_as::<_, (i64, Option<String>)>(
             "SELECT count(*)::bigint, to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') \
-             FROM storage.purged_players WHERE swept_at IS NULL",
+             FROM storage.purged_users WHERE swept_at IS NULL",
         )
         .fetch_one(&self.pool)
         .await?;
         Ok((count, oldest.unwrap_or_default()))
     }
 
-    pub(crate) async fn plant_purged_player_tx(
+    pub(crate) async fn plant_purged_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         handle: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO storage.purged_players (player_id, handle) VALUES ($1::uuid, $2) \
+            "INSERT INTO storage.purged_users (user_id, handle) VALUES ($1::uuid, $2) \
              ON CONFLICT DO NOTHING",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(handle)
         .execute(&mut *conn)
         .await?;

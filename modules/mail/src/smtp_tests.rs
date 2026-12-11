@@ -54,7 +54,7 @@ use crate::worker::{attempt, backoff_secs, disposition, Drain};
 const FROM: &str = "noreply@mail-fixture.test";
 const FROM_DOMAIN: &str = "mail-fixture.test";
 const HELLO: &str = "EHLO mail-fixture.test";
-const RECIPIENT: &str = "player@example.com";
+const RECIPIENT: &str = "user@example.com";
 const SUBJECT: &str = "Verify your address";
 const BODY: &str = "verify your address";
 

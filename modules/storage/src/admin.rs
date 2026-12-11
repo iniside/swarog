@@ -1,5 +1,5 @@
-//! The `storage` control-plane provider: the player entity's Cloud saves tab (one keyset
-//! page of the player's objects, read-only), the dashboard's "Cloud saves used" tile and its
+//! The `storage` control-plane provider: the user entity's Cloud saves tab (one keyset
+//! page of the user's objects, read-only), the dashboard's "Cloud saves used" tile and its
 //! "Storage purges pending" attention item. `writes` is false and the manifest declares no
 //! action: the tab is read-only and no download carrier exists in the control plane.
 
@@ -45,10 +45,10 @@ impl StorageAdmin {
         StorageAdmin { svc }
     }
 
-    /// The Cloud saves tab: one keyset page of the player's objects, newest write first,
-    /// and the meta over every object the player holds.
+    /// The Cloud saves tab: one keyset page of the user's objects, newest write first,
+    /// and the meta over every object the user holds.
     async fn saves(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let after = decode_admin_cursor(req.cursor.as_deref().unwrap_or(""))?;
         let after = after.as_ref().map(|(at, c, k)| (at.as_str(), c.as_str(), k.as_str()));
         let (count, bytes) = self.svc.store.admin_owner_totals(id).await.map_err(internal)?;
@@ -68,12 +68,12 @@ impl StorageAdmin {
     }
 }
 
-/// The entity id of a player panel's request.
-fn player_id(req: &PanelQuery) -> Result<&str, Error> {
+/// The entity id of a user panel's request.
+fn user_id(req: &PanelQuery) -> Result<&str, Error> {
     match &req.entity {
         Some(entity) if entity.kind == KIND && is_uuid_text(&entity.id) => Ok(&entity.id),
         Some(entity) if entity.kind == KIND => Err(Error::invalid(format!("{MODULE}: malformed id"))),
-        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a player"))),
+        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a user"))),
     }
 }
 
@@ -125,7 +125,7 @@ fn thousands(n: i64) -> String {
 }
 
 /// The tab's meta: "{N} of 10,000 slots · {size}", the count and the size of every object
-/// the player holds against the per-owner object cap. No byte quota exists, so the cap is
+/// the user holds against the per-owner object cap. No byte quota exists, so the cap is
 /// the one truthful ceiling; "slots" counts the cap, so it stays plural at N = 1.
 pub(crate) fn meta_text(count: i64, bytes: i64) -> String {
     format!("{} of {} slots · {}", thousands(count), thousands(MAX_OBJECTS_PER_OWNER), size_text(bytes))
@@ -216,7 +216,7 @@ pub(crate) fn tile_body(bytes: i64) -> PanelBody {
         unit: Some(unit.to_string()),
         delta: Some(Delta {
             value: String::new(),
-            period: format!("{} slots / player", thousands(MAX_OBJECTS_PER_OWNER)),
+            period: format!("{} slots / user", thousands(MAX_OBJECTS_PER_OWNER)),
             tone: None,
         }),
         series: Vec::new(),

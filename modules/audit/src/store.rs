@@ -144,7 +144,7 @@ fn derived_columns() -> String {
          WHEN 'config.changed' THEN coalesce(nullif(payload->>'namespace', '') || '/' || \
               nullif(payload->>'key', ''), '{MISSING}') \
          WHEN 'match.finished' THEN {match_} \
-         WHEN 'wallet.changed' THEN {player} \
+         WHEN 'wallet.changed' THEN {user} \
          WHEN 'friend.requested' THEN {edge} \
          WHEN 'friend.accepted' THEN {edge} \
          WHEN 'friend.removed' THEN {edge} \
@@ -167,8 +167,8 @@ fn derived_columns() -> String {
          ELSE '{MISSING}' END",
         admin = field("target"),
         character = subject("character", "character_id"),
-        player = subject("player", "user_id"),
-        account = subject("player", "user_id"),
+        user = subject("user", "user_id"),
+        account = subject("user", "user_id"),
         match_ = subject("match", "match_id"),
         edge = subject("friendship", "edge_id"),
         group = subject("group", "group_id"),
@@ -211,7 +211,7 @@ fn derived_columns() -> String {
         admin = field("detail"),
         name = field("name"),
         class = field("class"),
-        owner = subject("player", "user_id"),
+        owner = subject("user", "user_id"),
         display_name = field("display_name"),
         provider = field("provider"),
         from_provider = field("from_provider"),
@@ -228,7 +228,7 @@ fn derived_columns() -> String {
         actor_handle = field("actor_handle"),
         other_handle = field("other_handle"),
         join_policy = field("join_policy"),
-        member = subject("player", "user_id"),
+        member = subject("user", "user_id"),
         role = field("role"),
         branch_name = field("branch_name"),
         head = field("head"),

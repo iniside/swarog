@@ -25,7 +25,7 @@ fn dead_pool() -> PgPool {
 /// Uuid-shaped on purpose: [`crate::service::Service::caller`] settles the caller id's
 /// shape ahead of every input cap, so a probe identity outside it would answer `Internal`
 /// before the cap under test ever ran.
-const PROBE_PLAYER: &str = "00000000-0000-4000-8000-000000000000";
+const PROBE_USER: &str = "00000000-0000-4000-8000-000000000000";
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -55,7 +55,7 @@ fn put_rejected(collection: String, key: String, value: String) -> bool {
     let rt = runtime();
     let svc = service(&rt);
     let outcome = rt.block_on(svc.put(
-        Identity::user(PROBE_PLAYER),
+        Identity::user(PROBE_USER),
         collection,
         key,
         value,
@@ -96,14 +96,14 @@ pub fn conformance_value_rejected(len: usize) -> bool {
 fn get_rejected(collection: String, key: String) -> bool {
     let rt = runtime();
     let svc = service(&rt);
-    let outcome = rt.block_on(svc.get(Identity::user(PROBE_PLAYER), collection, key, String::new()));
+    let outcome = rt.block_on(svc.get(Identity::user(PROBE_USER), collection, key, String::new()));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
 fn delete_rejected(collection: String, key: String) -> bool {
     let rt = runtime();
     let svc = service(&rt);
-    let outcome = rt.block_on(svc.delete(Identity::user(PROBE_PLAYER), collection, key));
+    let outcome = rt.block_on(svc.delete(Identity::user(PROBE_USER), collection, key));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
@@ -141,7 +141,7 @@ pub fn conformance_delete_key_rejected(len: usize) -> bool {
 pub fn conformance_list_collection_rejected(len: usize) -> bool {
     let rt = runtime();
     let svc = service(&rt);
-    let outcome = rt.block_on(svc.list(Identity::user(PROBE_PLAYER), legal(len), String::new(), 0));
+    let outcome = rt.block_on(svc.list(Identity::user(PROBE_USER), legal(len), String::new(), 0));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
@@ -155,7 +155,7 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
     let rt = runtime();
     let svc = service(&rt);
     let outcome = rt.block_on(svc.list(
-        Identity::user(PROBE_PLAYER),
+        Identity::user(PROBE_USER),
         "c".to_string(),
         legal(len),
         0,

@@ -128,7 +128,7 @@ fn tile_draws_the_byte_sum_and_the_cap_delta_with_no_series() {
     let Primitive::KpiTile(tile) = &body.primitive else { panic!("a KPI tile, got {:?}", body.primitive) };
     assert_eq!((tile.label.as_str(), tile.value.as_str(), tile.unit.as_deref()), ("Cloud saves used", "1.8", Some("TB")));
     let delta = tile.delta.as_ref().expect("the cap delta");
-    assert_eq!((delta.value.as_str(), delta.period.as_str(), delta.tone), ("", "10,000 slots / player", None));
+    assert_eq!((delta.value.as_str(), delta.period.as_str(), delta.tone), ("", "10,000 slots / user", None));
     assert_eq!(tile.spark, Palette::Chart2);
     assert!(tile.series.is_empty(), "storage keeps no history of its byte total");
     assert!(tile.link.is_none() && tile.capacity.is_none());
@@ -147,7 +147,7 @@ fn purges_body_is_empty_at_zero_and_one_item_otherwise() {
         Primitive::AttentionItems(items) => {
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].title, "Storage purges pending");
-            assert!(items[0].text.contains("2 players"), "{}", items[0].text);
+            assert!(items[0].text.contains("2 users"), "{}", items[0].text);
         }
         other => panic!("an attention list, got {other:?}"),
     }
@@ -249,7 +249,7 @@ async fn tile_and_purges_item_read_the_live_tables() {
     let tile = provider.panel(query(admin::TILE_USED, "user", &f.owners[0], None)).await.unwrap();
     assert_eq!(tile, admin::tile_body(used));
 
-    sqlx::query("INSERT INTO storage.purged_players (player_id, handle) VALUES ($1::uuid, 'Gone#0001')")
+    sqlx::query("INSERT INTO storage.purged_users (user_id, handle) VALUES ($1::uuid, 'Gone#0001')")
         .bind(&f.owners[1])
         .execute(f.pool())
         .await
@@ -265,8 +265,8 @@ async fn tile_and_purges_item_read_the_live_tables() {
 #[test]
 fn purges_body_text_names_the_backlog_and_the_oldest_day() {
     for (pending, want) in [
-        (1, "1 player awaiting sweep · oldest 2026-01-02"),
-        (3, "3 players awaiting sweep · oldest 2026-01-02"),
+        (1, "1 user awaiting sweep · oldest 2026-01-02"),
+        (3, "3 users awaiting sweep · oldest 2026-01-02"),
     ] {
         match &admin::purges_body(pending, "2026-01-02").primitive {
             Primitive::AttentionItems(items) => {
@@ -299,7 +299,7 @@ async fn purges_item_names_the_oldest_unswept_tombstone_over_the_live_table() {
     assert_eq!(zone, "Pacific/Kiritimati");
     let provider = admin::StorageAdmin::new(Arc::new(Service::new(zoned, f.svc.store.pipe.clone())));
     sqlx::query(
-        "INSERT INTO storage.purged_players (player_id, handle, created_at) \
+        "INSERT INTO storage.purged_users (user_id, handle, created_at) \
          VALUES ($1::uuid, 'Old#0001', '2001-02-03 12:00:00+00'), ($2::uuid, 'Swept#0002', '2000-01-01 12:00:00+00')",
     )
     .bind(&f.owners[0])
@@ -307,22 +307,22 @@ async fn purges_item_names_the_oldest_unswept_tombstone_over_the_live_table() {
     .execute(f.pool())
     .await
     .unwrap();
-    sqlx::query("UPDATE storage.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
+    sqlx::query("UPDATE storage.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
         .bind(&f.owners[1])
         .execute(f.pool())
         .await
         .unwrap();
-    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.purged_players WHERE swept_at IS NULL")
+    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.purged_users WHERE swept_at IS NULL")
         .fetch_one(f.pool())
         .await
         .unwrap();
-    let players = if pending == 1 { "1 player".to_string() } else { format!("{pending} players") };
+    let users = if pending == 1 { "1 user".to_string() } else { format!("{pending} users") };
     let item = provider.panel(query(admin::ATTENTION_PURGES, "user", &f.owners[0], None)).await.unwrap();
     match &item.primitive {
         Primitive::AttentionItems(items) => {
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].title, "Storage purges pending");
-            assert_eq!(items[0].text, format!("{players} awaiting sweep · oldest 2001-02-03"));
+            assert_eq!(items[0].text, format!("{users} awaiting sweep · oldest 2001-02-03"));
         }
         other => panic!("an attention list, got {other:?}"),
     }
@@ -337,7 +337,7 @@ async fn invoke_refuses_any_action_and_leaves_the_object() {
     let f = Fixture::new().await;
     f.put(0, "slot-1", "{\"a\": 1}", 0, ACL_PRIVATE).await.unwrap();
     let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone(), f.svc.store.pipe.clone())));
-    for action in ["saves.download-all", "saves.delete", "save.download", "player.download-saves"] {
+    for action in ["saves.download-all", "saves.delete", "save.download", "user.download-saves"] {
         let call = InvokeCall {
             module: "storage".into(),
             action: action.into(),

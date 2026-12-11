@@ -46,7 +46,7 @@ impl Fixture {
         for owner in &self.owners {
             sqlx::query("DELETE FROM storage.objects WHERE owner_id = $1::uuid")
                 .bind(owner).execute(self.pool()).await.unwrap();
-            sqlx::query("DELETE FROM storage.purged_players WHERE player_id = $1::uuid")
+            sqlx::query("DELETE FROM storage.purged_users WHERE user_id = $1::uuid")
                 .bind(owner).execute(self.pool()).await.unwrap();
         }
         self.pool().close().await;
@@ -171,7 +171,7 @@ async fn all_operations_classify_absent_and_malformed_caller_before_sql() {
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy(testdb::DEFAULT_DSN).unwrap();
     pool.close().await;
     let svc = Service::new(pool, closed_pipe());
-    for (id, status) in [(Identity::none(), Status::Unauthorized), (Identity::user("dev-player"), Status::Internal)] {
+    for (id, status) in [(Identity::none(), Status::Unauthorized), (Identity::user("dev-user"), Status::Internal)] {
         rejected(svc.put(id.clone(), "saves".into(), "key".into(), "{}".into(), 0, "".into()).await, status);
         rejected(svc.get(id.clone(), "saves".into(), "key".into(), "".into()).await, status);
         rejected(svc.delete(id.clone(), "saves".into(), "key".into()).await, status);

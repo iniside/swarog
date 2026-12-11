@@ -1,7 +1,7 @@
 //! `storage-svc` — the storage fortress process. It hosts storage and stands up one
 //! shared QUIC edge server; `storage` contributes its `storage.*` face to
 //! `edge::EDGE_SLOT` (topology-blind), and `app::run` installs it here so gateway-svc can
-//! dispatch the player ops Remote over the mutually-authenticated edge.
+//! dispatch the user ops Remote over the mutually-authenticated edge.
 //!
 //! It hosts NO gateway (FrontDoor) module: the single public front door lives only in
 //! gateway-svc + the monolith, so it needs no accounts stub for a bearer verifier. HTTP

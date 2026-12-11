@@ -69,7 +69,7 @@ fn row(id: i64, actor: &str, topic: &str) -> LogRow {
         actor: actor.to_string(),
         topic: topic.to_string(),
         action: "wallet.credit".to_string(),
-        target: "player:p1".to_string(),
+        target: "user:p1".to_string(),
         detail: "ok".to_string(),
     }
 }
@@ -155,7 +155,7 @@ fn entries(body: &PanelBody) -> &[TimelineEntry] {
 #[test]
 fn activity_entries_draw_actor_action_and_meta_line() {
     let body = activity_body(&[
-        activity("wallet.adjust", "player:p1", "ok"),
+        activity("wallet.adjust", "user:p1", "ok"),
         activity("logout", MISSING, "ok"),
         ActivityRow { actor: MISSING.to_string(), ..activity("x", "session", "ok") },
     ]);
@@ -170,7 +170,7 @@ fn activity_entries_draw_actor_action_and_meta_line() {
     assert_eq!((actor.kind, actor.value.as_str()), (CellKind::User, "marta.k"));
     assert_eq!(actor.link, Some(actor_link("marta.k")));
     assert_eq!(e[0].verb, "wallet.adjust");
-    assert_eq!(e[0].detail.as_deref(), Some("player:p1 · ok"));
+    assert_eq!(e[0].detail.as_deref(), Some("user:p1 · ok"));
     assert!(e[0].target.is_none() && e[0].title.is_none() && e[0].summary.is_empty());
     assert_eq!(e[1].detail.as_deref(), Some("ok"));
     let missing = e[2].actor.as_ref().unwrap();
@@ -259,7 +259,7 @@ fn operator_actor_links_to_the_actor_filtered_page() {
     let kinds: Vec<CellKind> = t.rows[0].cells.iter().map(|c| c.kind).collect();
     assert_eq!(kinds, [CellKind::Mono, CellKind::User, CellKind::Ref, CellKind::Mono, CellKind::Mono, CellKind::Dim]);
     let values: Vec<&str> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();
-    assert_eq!(values, ["10:00:00", "marta.k", "admin.action", "wallet.credit", "player:p1", "ok"]);
+    assert_eq!(values, ["10:00:00", "marta.k", "admin.action", "wallet.credit", "user:p1", "ok"]);
     let want = Link::Page {
         module: "audit".to_string(),
         page: "log".to_string(),
@@ -370,7 +370,7 @@ async fn filter_params_narrow_the_page_and_the_total() {
     let Some(pool) = test_pool().await else { return };
     let m = marker(&pool).await;
     let op = format!("op-{m}");
-    let (t1, t2, t3) = (format!("player:a-{m}"), format!("player:b-{m}"), format!("group:c-{m}"));
+    let (t1, t2, t3) = (format!("user:a-{m}"), format!("user:b-{m}"), format!("group:c-{m}"));
     let (t1, t2, t3) = (t1.as_str(), t2.as_str(), t3.as_str());
     let r1 = insert(&pool, "admin.action", &json!({"actor": op, "action": "wallet.credit", "target": t1, "detail": "ok"}), 30.0).await;
     let r2 = insert(&pool, "admin.action", &json!({"actor": "someone-else", "action": "x", "target": t2, "detail": "ok"}), 20.0).await;
@@ -412,7 +412,7 @@ async fn search_is_trimmed_and_caps_are_inclusive() {
     let Some(pool) = test_pool().await else { return };
     let m = marker(&pool).await;
     let op = format!("op-{m}");
-    let target = format!("player:{m}");
+    let target = format!("user:{m}");
     let id = insert(&pool, "admin.action", &json!({"actor": op, "action": "a", "target": target, "detail": "ok"}), 0.0).await;
     let p = AuditAdmin::new(pool.clone());
     let padded = p.panel(log_query(&format!("  {m}  "), &[])).await;

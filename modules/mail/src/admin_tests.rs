@@ -251,7 +251,7 @@ async fn cancel_prepares_from_the_row_then_moves_a_pending_row_once() {
     match p.prepare(prepare(Some(&id))).await.unwrap() {
         Then::Confirm(spec) => {
             let impact: Vec<_> = spec.impact.iter().map(|(k, c)| (k.as_str(), c.value.as_str())).collect();
-            assert_eq!(impact, [("Recipient", "player@example.com"), ("Template", "verification")]);
+            assert_eq!(impact, [("Recipient", "user@example.com"), ("Template", "verification")]);
         }
         other => panic!("cancel prepares a confirm, got {other:?}"),
     }
@@ -346,10 +346,10 @@ async fn the_outbox_maps_a_row_and_drops_the_total_when_narrowed() {
     assert_eq!((item.id.as_str(), item.state.as_str()), (id.as_str(), "pending"));
     assert_eq!(item.actions, ["cancel"]);
     assert_eq!(item.max_attempts, DEFAULT_MAX_ATTEMPTS as u32);
-    assert_eq!(item.cells[0].value, "player@example.com");
+    assert_eq!(item.cells[0].value, "user@example.com");
     assert_eq!(item.cells[1].value, "verification");
     let to = BTreeMap::from([
-        (PAGE_PARAM_SEARCH.to_string(), "player@example.com".to_string()),
+        (PAGE_PARAM_SEARCH.to_string(), "user@example.com".to_string()),
         (PAGE_PARAM_QUEUE_STATE.to_string(), "pending".to_string()),
     ]);
     assert_eq!(
@@ -693,7 +693,7 @@ async fn cancel_parked_moves_a_parked_row_once_and_keeps_its_body() {
     match p.prepare(prepare_action("cancel-parked", Some(&id))).await.unwrap() {
         Then::Confirm(spec) => {
             let impact: Vec<_> = spec.impact.iter().map(|(k, c)| (k.as_str(), c.value.as_str())).collect();
-            assert_eq!(impact, [("Recipient", "player@example.com"), ("Template", "verification")]);
+            assert_eq!(impact, [("Recipient", "user@example.com"), ("Template", "verification")]);
         }
         other => panic!("cancel-parked prepares a confirm, got {other:?}"),
     }

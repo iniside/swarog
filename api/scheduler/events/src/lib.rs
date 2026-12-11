@@ -78,7 +78,7 @@ pub mod schedule_names {
     /// The daily cadence on which `lore` deletes `lore.events` rows older than 90 days. The
     /// scheduler seeds this schedule (86400s); lore reacts to `scheduler.fired{name}` matching it.
     pub const LORE_EVENTS_PRUNE: &str = "lore-events-prune";
-    /// The cadence on which EVERY module holding `<schema>.purged_players` tombstones
+    /// The cadence on which EVERY module holding `<schema>.purged_users` tombstones
     /// drains them — ONE schedule for all of them, not one per module: the
     /// deletion-latency promise is the MAXIMUM over those modules, so changing the drain
     /// rate is one operator edit of one row. The scheduler seeds it at 300s; each module

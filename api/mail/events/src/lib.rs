@@ -74,8 +74,8 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
         "mail.send_requested",
         1,
         serde_json::to_value(SendRequested {
-            idempotency_key: "verify-player-1".to_string(),
-            to: "player@example.com".to_string(),
+            idempotency_key: "verify-user-1".to_string(),
+            to: "user@example.com".to_string(),
             subject: "Verify your address".to_string(),
             body: "Click the link to verify.".to_string(),
             kind: "verification".to_string(),

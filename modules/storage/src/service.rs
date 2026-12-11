@@ -18,9 +18,9 @@ use crate::store::{
 pub(crate) const NOT_FOUND: &str = "no such object";
 
 /// What `put` answers a caller whose account is already tombstoned. `Conflict`, not the
-/// address's [`NOT_FOUND`]: the request is well-formed and names a real past player — what is
+/// address's [`NOT_FOUND`]: the request is well-formed and names a real past user — what is
 /// stale is the identity it carries.
-pub(crate) const PLAYER_DELETED: &str = "this account has been deleted";
+pub(crate) const USER_DELETED: &str = "this account has been deleted";
 
 /// The ONE address verdict, worded identically for `collection` and `key`. The byte half
 /// is [`ColumnCap`]'s, so Rust and the column CHECK cannot word the limit two ways.
@@ -255,7 +255,7 @@ impl Service {
     fn caller(identity: &Identity) -> Result<String, Error> {
         let me = identity
             .user_id()
-            .ok_or_else(|| Error::unauthorized("a player identity is required"))?;
+            .ok_or_else(|| Error::unauthorized("a user identity is required"))?;
         if !is_uuid_text(me) {
             return Err(Error::internal(MALFORMED_IDENTITY));
         }
@@ -281,7 +281,7 @@ impl Service {
             .map_err(pipe_error)?;
         match outcome {
             CreateOutcome::Created(version) => Ok(ObjectVersion { version }),
-            CreateOutcome::Purged => Err(Error::conflict(PLAYER_DELETED)),
+            CreateOutcome::Purged => Err(Error::conflict(USER_DELETED)),
             // An owner at the cap rewriting an address it already holds gets this 409 rather
             // than the address-taken one: same status, misleading remedy.
             CreateOutcome::AtCap => Err(Error::conflict(format!(

@@ -9,12 +9,12 @@ use crate::service::Service;
 /// The tombstone's consumer-owned subscription id — a durable contract; renaming it abandons
 /// the checkpoint. `Genesis` because a lost deletion is a permanent retention leak with no
 /// repair path, while a redelivery into an already-tombstoned module is a no-op.
-pub(crate) const PLAYER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "storage.player-deleted.v1",
+pub(crate) const USER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "storage.user-deleted.v1",
     start: bus::StartPosition::Genesis,
 };
 
-/// The sweep's own subscription id, separate from [`PLAYER_DELETED_SUB`] so a paused sweep
+/// The sweep's own subscription id, separate from [`USER_DELETED_SUB`] so a paused sweep
 /// never stalls the tombstone, and vice versa. `Genesis` because the sweep must run on a boot
 /// that has never subscribed before.
 pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -22,7 +22,7 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
     start: bus::StartPosition::Genesis,
 };
 
-/// ONE schedule for every module holding a `purged_players` table: the purge-latency promise
+/// ONE schedule for every module holding a `purged_users` table: the purge-latency promise
 /// is a maximum across all of them, so a per-module name would let an operator accelerate
 /// some and leave the rest slower.
 pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
@@ -37,11 +37,11 @@ pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::US
 ///
 /// It is equally the claim statement's `LIMIT`: ONE constant decides how many tombstones a
 /// fire claims and how many it may work, so the two cannot disagree. A backlog above 64
-/// players per fire drains over successive fires, and every fire commits what it swept, so each
+/// users per fire drains over successive fires, and every fire commits what it swept, so each
 /// one makes progress.
 pub(crate) const STORAGE_OWNERS_PER_FIRE: i64 = 64;
 
-/// The sweep's whole wall-clock budget. Exhausting it ends the fire with the players swept so
+/// The sweep's whole wall-clock budget. Exhausting it ends the fire with the users swept so
 /// far KEPT — they commit with the subscription checkpoint and the next fire resumes from
 /// there. A module may not read the plane's env, so it is a bare constant; the operator
 /// constraint that comes with it is that `ASYNCEVENTS_HANDLER_TIMEOUT` must stay above 5s
@@ -69,19 +69,19 @@ impl Service {
     ///
     /// Lock order is identical on both sides — advisory lock, then row locks — so a `put` and
     /// this sweep cannot deadlock; the sweep waits for a live `put`, never the reverse.
-    pub(crate) async fn sweep_purged_players(
+    pub(crate) async fn sweep_purged_users(
         &self,
         conn: &mut PgConnection,
     ) -> Result<(), BusError> {
         let started = std::time::Instant::now();
-        // `ORDER BY` names the TABLE's `player_id`: unqualified it binds to the
-        // `player_id::text` output column, which `purged_players_pending_idx` can serve as
+        // `ORDER BY` names the TABLE's `user_id`: unqualified it binds to the
+        // `user_id::text` output column, which `purged_users_pending_idx` can serve as
         // neither the ordering nor an index condition, leaving a seq scan plus a sort that
         // spills to disk inside the delivery transaction.
         let due: Vec<(String,)> = sqlx::query_as(
-            "SELECT player_id::text FROM storage.purged_players \
+            "SELECT user_id::text FROM storage.purged_users \
               WHERE swept_at IS NULL \
-              ORDER BY storage.purged_players.player_id \
+              ORDER BY storage.purged_users.user_id \
               LIMIT $1 FOR UPDATE SKIP LOCKED",
         )
         .bind(STORAGE_OWNERS_PER_FIRE)
@@ -89,24 +89,24 @@ impl Service {
         .await
         .map_err(BusError::transport)?;
         let mut swept = 0usize;
-        for (player_id,) in &due {
+        for (user_id,) in &due {
             self.store
-                .lock_owner_delivery(&mut *conn, player_id)
+                .lock_owner_delivery(&mut *conn, user_id)
                 .await
                 .map_err(BusError::transport)?;
             self.store
-                .delete_owner_objects_tx(&mut *conn, player_id)
+                .delete_owner_objects_tx(&mut *conn, user_id)
                 .await
                 .map_err(BusError::transport)?;
             sqlx::query(
-                "UPDATE storage.purged_players SET swept_at = now() WHERE player_id = $1::uuid",
+                "UPDATE storage.purged_users SET swept_at = now() WHERE user_id = $1::uuid",
             )
-            .bind(player_id)
+            .bind(user_id)
             .execute(&mut *conn)
             .await
             .map_err(BusError::transport)?;
             swept += 1;
-            // The budget is spent only at a player boundary — after the delete AND the stamp,
+            // The budget is spent only at a user boundary — after the delete AND the stamp,
             // never between them, or the fire would commit a swept owner it never stamped and
             // sweep it again. One owner's delete is a single statement bounded by
             // `MAX_OBJECTS_PER_OWNER`, so the coarse granularity cannot strand a fire.
@@ -139,7 +139,7 @@ impl TxHandler for PurgeSweepHandler {
             if fired.name != PURGE_SCHEDULE_NAME {
                 return Ok(());
             }
-            self.svc.sweep_purged_players(conn).await
+            self.svc.sweep_purged_users(conn).await
         })
     }
 }

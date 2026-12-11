@@ -11,7 +11,7 @@ publish = false
 # `scheduler` and is a DURABLE PRODUCER (its `scheduler.fired` events ride the shared log),
 # so this process needs a DB pool and thus hosts the durable-events plane (app-owned,
 # DB ⇒ plane). No gateway module: it
-# fronts no typed ops and no player plane — it is a pure event source.
+# fronts no typed ops and no client plane — it is a pure event source.
 [[bin]]
 name = "scheduler-svc"
 path = "src/main.rs"

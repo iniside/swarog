@@ -353,7 +353,7 @@ async fn a_claim_burns_an_attempt_bumps_the_generation_and_pushes_the_lease_out(
         .unwrap()
         .expect("a due row must be claimable");
     tx.commit().await.unwrap();
-    assert_eq!(row.recipient, "player@example.com");
+    assert_eq!(row.recipient, "user@example.com");
     assert_eq!(row.body, "hello");
     assert_eq!(row.attempts, 1, "the claim burns the attempt up front");
     assert_eq!(row.generation, 1);

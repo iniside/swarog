@@ -75,7 +75,7 @@ pub(crate) async fn minted_test_key(pool: &PgPool) -> String {
 pub(crate) fn mail_of<'a>(key: &'a str, body: &'a str) -> NewMail<'a> {
     NewMail {
         idempotency_key: key,
-        recipient: "player@example.com",
+        recipient: "user@example.com",
         subject: "Verify your address",
         body,
         kind: "verification",
@@ -238,7 +238,7 @@ async fn a_guard_that_cannot_block_degrades_instead_of_aborting() {
 
 fn existing(state: &str, body: &str) -> ExistingMail {
     ExistingMail {
-        recipient: "player@example.com".into(),
+        recipient: "user@example.com".into(),
         subject: "Verify your address".into(),
         body: body.into(),
         kind: "verification".into(),
@@ -529,7 +529,7 @@ fn every_address_branch_is_refused_with_its_own_reason() {
     assert!(reason.contains(&MAX_ADDRESS_BYTES.to_string()), "got {reason:?}");
     // The positive control: the parser accepts a real address, so the rejections above are
     // not "everything is refused".
-    parse_address("player@example.com").expect("a routable address must parse");
+    parse_address("user@example.com").expect("a routable address must parse");
 }
 
 // ============================================================================

@@ -26,10 +26,10 @@ async fn main() -> anyhow::Result<()> {
     // `cp.*` face from it on this server after Build, then `listen`s it.
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
 
-    // No gateway (no ops, no player front).
+    // No gateway (no ops, no user front).
     let mods = audit_svc::modules(&ProcessWiring::new());
 
-    // Serves the `cp.*` face on its own mTLS edge (EDGE_ADDR); no player front — audit
+    // Serves the `cp.*` face on its own mTLS edge (EDGE_ADDR); no user front — audit
     // is a pure sink, fronted only by a remote admin over the internal edge.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

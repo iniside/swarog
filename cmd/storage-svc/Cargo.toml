@@ -8,7 +8,7 @@ publish = false
 # The storage fortress process: hosts storage and stands up one shared QUIC edge server.
 # It dials no peer — storage consumes no other module's capability. It hosts NO gateway
 # (FrontDoor): the single public front door lives only in gateway-svc + the monolith, so
-# it serves its player ops ONLY over the internal mTLS edge and gateway-svc dispatches
+# it serves its user ops ONLY over the internal mTLS edge and gateway-svc dispatches
 # them Remote.
 [[bin]]
 name = "storage-svc"

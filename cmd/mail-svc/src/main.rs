@@ -27,6 +27,6 @@ async fn main() -> anyhow::Result<()> {
 
     let mods = mail_svc::modules(&ProcessWiring::new());
 
-    // No player front: mail has no player-facing surface at all.
+    // No user front: mail has no user-facing surface at all.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

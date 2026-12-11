@@ -9,7 +9,7 @@ publish = false
 category = "services"
 
 # The storage impl module: owns schema `storage` (one row per cloud-save object) and
-# provides the player-facing `Player` capability (put/get/delete/list). It consumes no
+# provides the user-facing `User` capability (put/get/delete/list). It consumes no
 # other module's capability — the owner id is the caller's own identity. An impl crate:
 # no other module imports it. `storagerpc` is its OWN glue (sanctioned): the edge
 # register_server face.
@@ -38,7 +38,7 @@ tracing = { workspace = true }
 # `bus::TxHandler` returns a `futures::future::BoxFuture`, which `bus` does not re-export.
 futures = { workspace = true }
 serde = { workspace = true }
-# The control-plane contract: `admin.rs` provides the player's Cloud saves tab and the dashboard tile.
+# The control-plane contract: `admin.rs` provides the user's Cloud saves tab and the dashboard tile.
 controlplane = { workspace = true }
 
 [dev-dependencies]

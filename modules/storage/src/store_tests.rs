@@ -338,8 +338,8 @@ async fn create_behind_the_sweeps_owner_lock_reads_the_tombstone_and_inserts_not
     let f = Fixture::with_pipe(long_lock_pipe()).await;
     let mut sweep = f.pool().begin().await.unwrap();
     let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *sweep).await.unwrap();
-    f.svc.store.plant_purged_player_tx(&mut sweep, &f.owners[0], "Gone#0001").await.unwrap();
-    f.svc.sweep_purged_players(&mut sweep).await.unwrap();
+    f.svc.store.plant_purged_user_tx(&mut sweep, &f.owners[0], "Gone#0001").await.unwrap();
+    f.svc.sweep_purged_users(&mut sweep).await.unwrap();
     let create = f.put(0, "late", "{}", 0, "");
     let release = async {
         wait_behind_owner_lock(f.pool(), holder).await;
@@ -347,7 +347,7 @@ async fn create_behind_the_sweeps_owner_lock_reads_the_tombstone_and_inserts_not
     };
     let (created, ()) = tokio::join!(create, release);
     let err = rejected(created, Status::Conflict);
-    assert_eq!(err.msg, crate::service::PLAYER_DELETED);
+    assert_eq!(err.msg, crate::service::USER_DELETED);
     assert_eq!(owner_rows(&f, 0).await, 0);
     f.cleanup().await;
 }
@@ -364,10 +364,10 @@ async fn sweep_behind_a_creates_owner_lock_deletes_the_created_row() {
         .fetch_one(&mut *tx).await.unwrap();
     assert_eq!(CreateOutcome::from_row(outcome, version), CreateOutcome::Created(1));
     let mut plant = f.pool().begin().await.unwrap();
-    f.svc.store.plant_purged_player_tx(&mut plant, &f.owners[0], "Gone#0001").await.unwrap();
+    f.svc.store.plant_purged_user_tx(&mut plant, &f.owners[0], "Gone#0001").await.unwrap();
     plant.commit().await.unwrap();
     let mut sweep = f.pool().begin().await.unwrap();
-    let swept = f.svc.sweep_purged_players(&mut sweep);
+    let swept = f.svc.sweep_purged_users(&mut sweep);
     let release = async {
         wait_behind_owner_lock(f.pool(), holder).await;
         tx.commit().await.unwrap();
@@ -376,7 +376,7 @@ async fn sweep_behind_a_creates_owner_lock_deletes_the_created_row() {
     swept.unwrap();
     sweep.commit().await.unwrap();
     assert_eq!(owner_rows(&f, 0).await, 0);
-    let stamped: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM storage.purged_players WHERE player_id = $1::uuid")
+    let stamped: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM storage.purged_users WHERE user_id = $1::uuid")
         .bind(&f.owners[0]).fetch_one(f.pool()).await.unwrap();
     assert!(stamped);
     f.cleanup().await;

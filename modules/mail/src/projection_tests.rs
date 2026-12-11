@@ -183,7 +183,7 @@ async fn a_durable_request_becomes_one_outbox_row() {
     let _cleanup = cleanup(&pool, &[&key]);
     let _cleanup_events = cleanup_event(&pool, &key);
 
-    emit_send_requested(&ctx, &pool, &key, "player@example.com", "hello").await;
+    emit_send_requested(&ctx, &pool, &key, "user@example.com", "hello").await;
     assert_eq!(transport.deliver_all().await.unwrap(), 1);
 
     assert_eq!(rows_for(&pool, &key).await, vec![(STATE_PENDING.to_string(), "hello".to_string())]);
@@ -202,8 +202,8 @@ async fn a_repeated_request_is_deduplicated_without_faulting_the_subscription() 
     let _cleanup = cleanup(&pool, &[&key]);
     let _cleanup_events = cleanup_event(&pool, &key);
 
-    emit_send_requested(&ctx, &pool, &key, "player@example.com", "hello").await;
-    emit_send_requested(&ctx, &pool, &key, "player@example.com", "hello").await;
+    emit_send_requested(&ctx, &pool, &key, "user@example.com", "hello").await;
+    emit_send_requested(&ctx, &pool, &key, "user@example.com", "hello").await;
     assert_eq!(transport.deliver_all().await.unwrap(), 2, "both events ARE delivered");
 
     assert_eq!(rows_for(&pool, &key).await.len(), 1);
@@ -222,11 +222,11 @@ async fn a_reused_key_holding_a_different_message_is_counted_and_skipped() {
     let _cleanup = cleanup(&pool, &[&key]);
     let _cleanup_events = cleanup_event(&pool, &key);
 
-    emit_send_requested(&ctx, &pool, &key, "player@example.com", "hello").await;
+    emit_send_requested(&ctx, &pool, &key, "user@example.com", "hello").await;
     assert_eq!(transport.deliver_all().await.unwrap(), 1);
     let before = enqueue_conflicts().get();
 
-    emit_send_requested(&ctx, &pool, &key, "player@example.com", "a different body").await;
+    emit_send_requested(&ctx, &pool, &key, "user@example.com", "a different body").await;
     assert_eq!(
         transport.deliver_all().await.unwrap(),
         1,
@@ -278,7 +278,7 @@ async fn an_infrastructure_failure_faults_the_delivery_and_keeps_the_event() {
     let key = unique_key(&pool, "ingress-infra").await;
     let _cleanup = cleanup(&pool, &[&key]);
     let _cleanup_events = cleanup_event(&pool, &key);
-    emit_send_requested(&ctx, &pool, &key, "player@example.com", "hello").await;
+    emit_send_requested(&ctx, &pool, &key, "user@example.com", "hello").await;
 
     let delivered;
     let health;
@@ -361,7 +361,7 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
     let key = unique_key(&pool, "decoy").await;
     let _cleanup = cleanup(&pool, &[&key]);
     let _cleanup_events = cleanup_event(&pool, &key);
-    emit_send_requested(&ctx, &pool, &key, "player@example.com", "hello").await;
+    emit_send_requested(&ctx, &pool, &key, "user@example.com", "hello").await;
     assert_eq!(
         transport.deliver_all().await.unwrap(),
         1,
@@ -390,7 +390,7 @@ async fn seed_aged(pool: &PgPool, key: &str, state: &str, age_days: i32) {
     sqlx::query(
         "INSERT INTO mail.outbox \
              (idempotency_key, recipient, subject, body, kind, state, created_at, sent_at) \
-         VALUES ($1, 'player@example.com', 's', 'b', 'k', $2, \
+         VALUES ($1, 'user@example.com', 's', 'b', 'k', $2, \
                  now() - make_interval(days => $3), now() - make_interval(days => $3))",
     )
     .bind(key)
@@ -527,7 +527,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
     sqlx::query(
         "INSERT INTO mail.outbox \
              (idempotency_key, recipient, subject, body, kind, state, created_at) \
-         SELECT $1 || '-' || n, 'player@example.com', 's', 'b', 'k', 'sent', \
+         SELECT $1 || '-' || n, 'user@example.com', 's', 'b', 'k', 'sent', \
                 now() - make_interval(days => 99) \
            FROM generate_series(1, $2) AS n",
     )

@@ -9,7 +9,7 @@ use apikeysapi::Keys as _;
 
 // ---- Unit: the dev-seed contract (no DB) -----------------------------------
 
-/// The `dev-client` ROLE carries the player-facing methods but NOT `match.report` (the
+/// The `dev-client` ROLE carries the user-facing methods but NOT `match.report` (the
 /// trusted-server op — the harness's real negative case); `dev-server` is `full`. The dev
 /// KEYS map to those roles with the well-known plaintext secrets.
 #[test]
@@ -26,9 +26,9 @@ fn dev_seed_role_and_key_contract() {
         "dev-client must NOT carry match.report (trusted-server op)"
     );
 
-    // Wallet's split: the two READS are player-facing, the two MOVEMENTS are not. A
-    // player-facing key that could reach `wallet.credit`/`wallet.debit` would let a client
-    // move its own money — the one thing the contract's "no player-facing mutation" rules
+    // Wallet's split: the two READS are user-facing, the two MOVEMENTS are not. A
+    // user-facing key that could reach `wallet.credit`/`wallet.debit` would let a client
+    // move its own money — the one thing the contract's "no user-facing mutation" rules
     // out. Asserted as whole entries, in BOTH directions: a positive-only check stays green
     // if someone pastes the full method list in.
     assert!(client_policy.split(',').any(|m| m == "wallet.myBalances"));
@@ -36,7 +36,7 @@ fn dev_seed_role_and_key_contract() {
     for movement in ["wallet.credit", "wallet.debit"] {
         assert!(
             !client_policy.split(',').any(|m| m == movement),
-            "dev-client must NOT carry {movement} — money is never movable from a player key"
+            "dev-client must NOT carry {movement} — money is never movable from a user key"
         );
     }
 
@@ -86,7 +86,7 @@ fn dev_client_policy_entries_exist_in_the_op_catalog() {
     }
 }
 
-/// Player-facing ops deliberately OUTSIDE the dev-client role, each with the reason the
+/// User-facing ops deliberately OUTSIDE the dev-client role, each with the reason the
 /// reverse containment below demands instead of a silent omission.
 const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[(
     "match.report",
@@ -96,12 +96,12 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[(
 
 /// The converse of the containment above, and the drift this module could not otherwise
 /// see: a NEW `#[http]` op is reachable through the gateway the moment it is contributed
-/// (the player allow-list is derived from ops, not hand-listed), so forgetting it in
+/// (the user allow-list is derived from ops, not hand-listed), so forgetting it in
 /// `DEV_CLIENT_POLICY` leaves every gate green and only a runtime 403 for
 /// `dev-key-client` in both topologies. Every catalog op must be either in the policy or
 /// in [`DEV_CLIENT_EXCLUDED`] with its rationale.
 #[test]
-fn player_facing_catalog_ops_are_all_in_the_dev_client_policy() {
+fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
     let policy: std::collections::BTreeSet<&str> = DEV_CLIENT_POLICY.split(',').collect();
     let excluded: std::collections::BTreeSet<&str> =
         DEV_CLIENT_EXCLUDED.iter().map(|(m, _)| *m).collect();
@@ -123,7 +123,7 @@ fn player_facing_catalog_ops_are_all_in_the_dev_client_policy() {
         }
         assert!(
             policy.contains(op.method),
-            "{} is a player-facing operation the gateway dispatches, but DEV_CLIENT_POLICY \
+            "{} is a user-facing operation the gateway dispatches, but DEV_CLIENT_POLICY \
              does not grant it — add it, or add it to DEV_CLIENT_EXCLUDED with the reason",
             op.method
         );

@@ -5,7 +5,7 @@
 //! role → roles.name, revision, …)` (one credential referencing exactly one role). A key
 //! points AT a role; editing a role's policy immediately changes the effective policy of
 //! every key that references it (the lookup JOINs `keys → roles`). A session bearer
-//! authorizes the *player*; a key authorizes the *client class* — the two are orthogonal.
+//! authorizes the *user*; a key authorizes the *client class* — the two are orthogonal.
 //!
 //! Secrets are SERVER-GENERATED and stored ONLY as a SHA-256 digest (`secret_hash`, an
 //! indexed O(1) lookup) plus a display `prefix`. The plaintext is surfaced exactly once
@@ -102,7 +102,7 @@ fn internal<E: std::fmt::Display>(e: E) -> Error {
     Error::internal(e.to_string())
 }
 
-// The dev seed (Decision 7). The `dev-client` ROLE carries exactly the player-facing
+// The dev seed (Decision 7). The `dev-client` ROLE carries exactly the user-facing
 // wire methods (the strings match the `METHOD_*` consts the `#[rpc]` macro generates —
 // `<prefix>.<lowerCamel(method)>`); the `dev-server` role is `full`. `match.report` is
 // deliberately ABSENT from `dev-client` — it is the trusted-server op, which gives the
@@ -340,7 +340,7 @@ impl Module for ApiKeys {
         if dev_seed_explicitly_on() {
             tracing::warn!(
                 "APIKEYS_DEV_SEED is ON — upserting well-known dev roles + keys \
-                 `dev-key-client` (player-facing policy) and `dev-key-server` (full). These \
+                 `dev-key-client` (user-facing policy) and `dev-key-server` (full). These \
                  are dev trust artifacts — NEVER enable in production."
             );
             let store = &self.svc().store;

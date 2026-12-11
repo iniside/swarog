@@ -11,7 +11,7 @@ publish = false
 # (gateway-svc/admin-svc) it needs a DB pool and thus hosts the durable-events plane
 # (app-owned, DB ⇒ plane; its pull workers drain audit's subscriptions from the shared log). No
 # gateway module: audit fronts
-# no typed ops and no player plane — it is a pure event sink.
+# no typed ops and no client plane — it is a pure event sink.
 [[bin]]
 name = "audit-svc"
 path = "src/main.rs"

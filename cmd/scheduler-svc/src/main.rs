@@ -8,7 +8,7 @@
 //! (app-owned, DB ⇒ plane) — but it is a PRODUCER: its 1s emission loop `emit_tx`s
 //! `scheduler.fired` for every due schedule, one append onto the shared XID-ordered
 //! log in the SAME tx as the `last_fired` bump; audit-svc's prune subscription pulls
-//! it with its own worker and checkpoint. It serves NO player front and fronts no
+//! it with its own worker and checkpoint. It serves NO user front and fronts no
 //! typed ops, so no gateway module.
 //!
 //! Durable delivery needs NO per-process env (no origins, no subscriber routing).
@@ -28,10 +28,10 @@ async fn main() -> anyhow::Result<()> {
     // registers the `cp.*` face from it onto this server after Build, then `listen`s it.
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
 
-    // No gateway (no ops, no player front).
+    // No gateway (no ops, no user front).
     let mods = scheduler_svc::modules(&ProcessWiring::new());
 
-    // Serves the scheduler's `cp.*` face on its own mTLS edge (EDGE_ADDR); no player front —
+    // Serves the scheduler's `cp.*` face on its own mTLS edge (EDGE_ADDR); no user front —
     // scheduler is a pure durable producer, fronted only by a remote admin over the edge.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

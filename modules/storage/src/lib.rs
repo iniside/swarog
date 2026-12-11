@@ -1,11 +1,11 @@
-//! `storage` — player cloud-save: opaque, caller-authored JSON documents addressed by
+//! `storage` — user cloud-save: opaque, caller-authored JSON documents addressed by
 //! `(owner_id, collection, key)` and written under optimistic concurrency control.
 //!
 //! The value is opaque to the server, so nothing downstream can project it and this
 //! module publishes no durable event. It consumes no other module's capability either:
 //! the owner id is the caller's own identity, resolved at the front door.
 //!
-//! `admin` is its control-plane provider: the player's read-only Cloud saves tab, the
+//! `admin` is its control-plane provider: the user's read-only Cloud saves tab, the
 //! dashboard's "Cloud saves used" tile and the purge backlog item.
 
 mod admin;
@@ -119,11 +119,11 @@ impl Module for Storage {
         // `MAX_OBJECTS_PER_OWNER` objects, while `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this
         // handler at 10s. The deleting is the scheduled sweep's, which resumes across fires;
         // this row is that sweep's work item, the guard `Service::create` reads, and, once
-        // swept, the permanent record that the player is gone — redelivery is
+        // swept, the permanent record that the user is gone — redelivery is
         // `ON CONFLICT DO NOTHING`, never a reset of `swept_at`.
         let purger = self.svc();
         ctx.bus().on_tx(
-            projection::PLAYER_DELETED_SUB,
+            projection::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
             move |mut delivery, e: accountsevents::UserDeleted| {
                 let purger = purger.clone();
@@ -131,7 +131,7 @@ impl Module for Storage {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purger
                         .store
-                        .plant_purged_player_tx(conn, &e.user_id, &e.handle)
+                        .plant_purged_user_tx(conn, &e.user_id, &e.handle)
                         .await
                         .map_err(bus::Error::transport)
                 })
@@ -139,7 +139,7 @@ impl Module for Storage {
         );
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
-        // `scheduler.fired` guarding on the shared `player-purge` name.
+        // `scheduler.fired` guarding on the shared `user-purge` name.
         let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
             svc: self.svc(),
         });
