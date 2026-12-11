@@ -199,7 +199,7 @@ pub fn conformance_admin_group_rejected(len: usize) -> bool {
 /// The promoted user's id shape (the bound entity's id), on the same authority and the
 /// same reasoning as the group's.
 #[doc(hidden)]
-pub fn conformance_admin_player_rejected(len: usize) -> bool {
+pub fn conformance_admin_user_rejected(len: usize) -> bool {
     promote_refused(BTreeMap::new(), uuid_shaped(len), uuid_shaped(UUID_SHAPE_BYTES))
 }
 
