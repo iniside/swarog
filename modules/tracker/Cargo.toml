@@ -9,16 +9,23 @@ publish = false
 category = "services"
 
 # The tracker impl module: owns schema `tracker` (projects, their areas and the global
-# vocabulary). An impl crate: no other module imports it.
+# vocabulary), declares authz kind `tracker` and serves `trackerapi::User`. An impl crate: no
+# other module imports it. `trackerrpc` is its OWN glue (sanctioned): the edge register_server face.
 [dependencies]
 lifecycle = { workspace = true }
+opsapi = { workspace = true }
+edge = { workspace = true }
+httpmw = { workspace = true }
+trackerapi = { workspace = true }
+trackerrpc = { workspace = true }
+# The authz capability contracts: the kind declaration, the creator grant and the checks.
+authzapi = { workspace = true }
 sqlx = { workspace = true }
 pgpipe = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
-# The schema tests pin the project CHECKs to the contract's limits.
-trackerapi = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync"] }

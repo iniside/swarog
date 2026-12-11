@@ -2,7 +2,7 @@ use sqlx::PgPool;
 
 use crate::schema::migrate;
 
-static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const DEFAULT_TYPES: [&str; 8] = ["feature", "bug", "limit", "perf", "test-gap", "debt", "chore", "content"];
 const DEFAULT_FLAGS: [&str; 2] = ["security", "unconfirmed"];

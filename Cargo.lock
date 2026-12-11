@@ -5926,12 +5926,18 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "authzapi",
+ "edge",
+ "httpmw",
  "lifecycle",
+ "opsapi",
  "pgpipe",
  "sqlx",
  "testdb",
  "tokio",
+ "tracing",
  "trackerapi",
+ "trackerrpc",
 ]
 
 [[package]]

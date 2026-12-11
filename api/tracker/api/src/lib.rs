@@ -41,6 +41,8 @@ pub const DEFAULT_ROLES: [(&str, &[&str]); 4] = [
     (MAINTAINER_ROLE, &[READ, WRITE, DECIDE]),
     (ADMIN_ROLE, &[READ, WRITE, DECIDE, ADMIN]),
 ];
+/// The global role the tracker declares with its kind, holding only [`CREATE_PROJECT`].
+pub const PROJECT_CREATOR_ROLE: &str = "project-creator";
 
 /// Letters in the shortest project key.
 pub const MIN_KEY_LEN: usize = 2;

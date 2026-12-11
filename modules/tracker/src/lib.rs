@@ -1,26 +1,39 @@
 //! `tracker` — the agent tracker: projects (each an authz resource of kind `tracker`), their
 //! areas, and the global item vocabulary (types, flags, priorities) that `migrate` seeds and
-//! the operator edits. Schema, extension and seed: `schema.rs`.
+//! the operator edits. Schema, extension and seed: `schema.rs`. `start` declares the kind and
+//! its roles in the background (`catalog.rs`); the project ops are `service.rs`.
 
+mod catalog;
 mod schema;
+mod service;
+mod store;
+#[cfg(test)]
+mod catalog_tests;
 #[cfg(test)]
 mod schema_tests;
+#[cfg(test)]
+mod service_tests;
 
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
+use authzapi::{AuthzCatalog, AuthzQuery, AuthzWrite};
+use catalog::CatalogState;
 use lifecycle::{Context, Module};
 use pgpipe::Pipe;
 use sqlx::PgPool;
+use tokio::task::JoinHandle;
 
 pub(crate) struct Store {
     pub(crate) pool: PgPool,
-    #[expect(dead_code, reason = "the project ops run on it")]
     pub(crate) pipe: Pipe,
 }
 
 pub struct Tracker {
     store: OnceLock<Store>,
+    catalog: OnceLock<Arc<dyn AuthzCatalog>>,
+    catalog_state: Arc<CatalogState>,
+    declaring: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Default for Tracker {
@@ -33,6 +46,9 @@ impl Tracker {
     pub fn new() -> Tracker {
         Tracker {
             store: OnceLock::new(),
+            catalog: OnceLock::new(),
+            catalog_state: Arc::new(CatalogState::new()),
+            declaring: Mutex::new(None),
         }
     }
 
@@ -72,7 +88,56 @@ impl Module for Tracker {
         schema::migrate(&self.store().pool).await
     }
 
-    fn init(&self, _ctx: &Context) -> anyhow::Result<()> {
+    fn init(&self, ctx: &Context) -> anyhow::Result<()> {
+        // Resolved in `init`, never lazily: `requirecheck` observes `register` + `init` only.
+        let registry = ctx.registry();
+        let catalog = registry.require::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY);
+        let write = registry.require::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY);
+        let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
+        self.catalog
+            .set(catalog)
+            .map_err(|_| anyhow::anyhow!("tracker.init ran twice"))?;
+        ctx.contribute(httpmw::READINESS_SLOT, catalog::readiness_check(self.catalog_state.clone()));
+
+        let projects = Arc::new(service::Projects {
+            pipe: self.store().pipe.clone(),
+            query,
+            write,
+        });
+        for op in trackerapi::user_rpc::operations(projects.clone()) {
+            ctx.contribute(opsapi::SLOT, op.operation);
+            ctx.contribute(opsapi::BINDING_SLOT, op.binding);
+            ctx.contribute(opsapi::LOCAL_SLOT, op.local);
+        }
+        // Contributed unconditionally: `app::run` applies it iff this process serves an internal edge.
+        ctx.contribute(
+            edge::EDGE_SLOT,
+            edge::EdgeReg::new(move |server| trackerrpc::user_rpc::register_server(server, projects.clone())),
+        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, trackerrpc::user_rpc::describe());
+        Ok(())
+    }
+
+    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let catalog = self
+            .catalog
+            .get()
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("tracker.init must run before start"))?;
+        let state = self.catalog_state.clone();
+        let task = tokio::spawn(async move {
+            catalog::declare_until_done(&*catalog, &state, tokio::time::sleep).await;
+        });
+        *self.declaring.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let task = self.declaring.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
         Ok(())
     }
 }

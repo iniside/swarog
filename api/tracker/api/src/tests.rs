@@ -32,6 +32,14 @@ fn the_default_roles_name_only_declared_actions() {
     }
 }
 
+#[test]
+fn the_project_creator_role_is_a_global_role_of_its_own() {
+    authzapi::check_name("role", PROJECT_CREATOR_ROLE).unwrap();
+    assert_ne!(PROJECT_CREATOR_ROLE, authzapi::CREATOR_ROLE);
+    assert!(DEFAULT_ROLES.iter().all(|(name, _)| *name != PROJECT_CREATOR_ROLE));
+    assert!(ACTIONS.contains(&CREATE_PROJECT));
+}
+
 // Callers match on these exact values; a change is a contract break.
 #[test]
 fn contract_constants_are_pinned() {
@@ -41,5 +49,6 @@ fn contract_constants_are_pinned() {
         DEFAULT_ROLES.map(|(name, _)| name),
         ["viewer", "contributor", "maintainer", "admin"]
     );
+    assert_eq!(PROJECT_CREATOR_ROLE, "project-creator");
     assert_eq!((MIN_KEY_LEN, MAX_KEY_LEN), (2, 10));
 }
