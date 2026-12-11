@@ -27,7 +27,7 @@ fn pick_lands_on_each_entry_exactly_its_weight_times() {
 fn every_op_is_in_the_catalog_with_the_auth_loadgen_expects() {
     for op in all_ops() {
         let row = OPERATIONS.iter().find(|row| row.method == op).unwrap_or_else(|| panic!("{op} is not in opscatalog::OPERATIONS"));
-        let expected = if ANONYMOUS_OPS.contains(&op) { "none" } else { "player" };
+        let expected = if ANONYMOUS_OPS.contains(&op) { "none" } else { "user" };
         assert_eq!(row.auth, expected, "{op}");
     }
     for op in ANONYMOUS_OPS {
@@ -86,7 +86,7 @@ fn a_ws_player_records_its_guest_in_a_setup_cell_and_refreshes_over_its_socket()
 fn the_party_hold_ops_are_in_the_catalog_and_only_in_a_hold_run() {
     for op in PARTY_HOLD_OPS {
         let row = OPERATIONS.iter().find(|row| row.method == *op).unwrap_or_else(|| panic!("{op} is not in opscatalog::OPERATIONS"));
-        assert_eq!(row.auth, "player", "{op}");
+        assert_eq!(row.auth, "user", "{op}");
         assert!(!all_ops().contains(op), "{op} is called only with --party-hold-secs");
         assert!(all_ops_for(true).contains(op), "{op}");
     }

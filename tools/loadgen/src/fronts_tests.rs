@@ -111,7 +111,7 @@ fn fill_path_reads_the_rows_path_args() {
         method: "things.rename",
         verb: "POST",
         path: "/things/{id}/owners/{owner}",
-        auth: "player",
+        auth: "user",
         success: 200,
         path_args: &[("owner_id", "owner"), ("thing_id", "id")],
     };

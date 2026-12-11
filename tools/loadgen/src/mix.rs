@@ -71,7 +71,7 @@ pub static MIX: &[Entry] = &[
 pub const SETUP_OPS: &[&str] =
     &["accounts.createGuest", "characters.create", "storage.put", "accounts.me", "friends.request", "friends.accept"];
 
-/// The ops whose catalog row is `auth = "none"`; every other op loadgen calls is `auth = "player"`.
+/// The ops whose catalog row is `auth = "none"`; every other op loadgen calls is `auth = "user"`.
 pub const ANONYMOUS_OPS: &[&str] = &["accounts.createGuest", "accounts.refresh", "leaderboard.topScores"];
 
 /// The op that rotates a player's session at 80% of its access token's lifetime.

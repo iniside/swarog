@@ -117,14 +117,14 @@ fn a_row_renders_its_declared_success_status_and_path_args() {
         method: "demo.create".to_string(),
         verb: "POST".to_string(),
         path: "/demo/{id}".to_string(),
-        auth: "player",
+        auth: "user",
         success: 201,
         path_args: vec![("demo_id".to_string(), "id".to_string())],
     }];
     let rendered = render_rows(&rows);
     let expected = concat!(
         "    OpInfo { method: \"demo.create\", verb: \"POST\", path: \"/demo/{id}\", ",
-        "auth: \"player\", success: 201, path_args: &[(\"demo_id\", \"id\")] },\n",
+        "auth: \"user\", success: 201, path_args: &[(\"demo_id\", \"id\")] },\n",
     );
     assert!(rendered.contains(expected), "{rendered}");
 }

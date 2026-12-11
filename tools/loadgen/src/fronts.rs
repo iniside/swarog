@@ -307,7 +307,7 @@ impl HttpConn {
         let method = Method::from_bytes(row.verb.as_bytes())
             .unwrap_or_else(|_| panic!("loadgen: {op} has an invalid verb {:?}", row.verb));
         let mut request = self.client.request(method, format!("{}{path}", self.base)).header("X-Api-Key", &*self.api_key);
-        if row.auth == "player" {
+        if row.auth == "user" {
             if let Some(token) = &self.token {
                 request = request.bearer_auth(token);
             }
@@ -343,7 +343,7 @@ impl QuicConn {
             }
         }
         let client = self.client.as_ref().expect("loadgen: the QUIC client was dialed above");
-        let token = if route(op).auth == "player" { self.token.as_deref() } else { None };
+        let token = if route(op).auth == "user" { self.token.as_deref() } else { None };
         match client.call(op, token, Some(&*self.target.api_key), &invoke_payload(body)).await {
             Ok(bytes) => classify_envelope_bytes(&bytes),
             Err(err) => {

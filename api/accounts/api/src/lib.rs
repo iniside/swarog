@@ -442,7 +442,7 @@ pub trait TokenState: Send + Sync {
 /// are `auth = "none"` (they CREATE or RENEW the session, so they take no caller
 /// identity — `refresh` authenticates by the refresh token in its body); `me` and
 /// `link` are
-/// `auth = "player"` — they take their caller identity as the leading `Identity` param
+/// `auth = "user"` — they take their caller identity as the leading `Identity` param
 /// (injected by the gateway after bearer verification), NEVER a body field. The
 /// `body_names` remap keeps Go's public body key `displayName` byte-identical.
 ///
@@ -507,7 +507,7 @@ pub trait Auth: Send + Sync {
 
     /// The caller's own player + identities (identity injected by the gateway after
     /// bearer verification — the AuthPlayer trust boundary). 200.
-    #[http(verb = "GET", path = "/accounts/me", auth = "player", success = 200)]
+    #[http(verb = "GET", path = "/accounts/me", auth = "user", success = 200)]
     #[retry_safe]
     async fn me(&self, identity: Identity) -> Result<MeView, Error>;
 
@@ -520,7 +520,7 @@ pub trait Auth: Send + Sync {
     /// gaining its first non-guest identity emits `player.promoted` durably, in the
     /// transaction that writes the identity. Answers with the caller's refreshed
     /// view. 200.
-    #[http(verb = "POST", path = "/accounts/link", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/accounts/link", auth = "user", success = 200)]
     async fn link(&self, identity: Identity, provider: String, credential: String) -> Result<MeView, Error>;
 
     /// Mints the confirmation ticket [`Auth::delete_account`] requires — the second
@@ -530,7 +530,7 @@ pub trait Auth: Send + Sync {
     /// this call can never invalidate the ticket it already showed its user. Not
     /// `#[retry_safe]` — minting is a mutation; the upsert is what makes a repeat safe.
     /// 200.
-    #[http(verb = "POST", path = "/accounts/delete/begin", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/accounts/delete/begin", auth = "user", success = 200)]
     async fn begin_delete(&self, identity: Identity) -> Result<DeleteTicket, Error>;
 
     /// Erases the CALLING player: the ticket is consumed, its handle is reserved
@@ -546,7 +546,7 @@ pub trait Auth: Send + Sync {
     /// cover a client re-POST: once the gateway's next `token_state` pull carries the player
     /// revocation, its verifier answers 401 before the request reaches this method. A client
     /// learns the outcome from the first response or not at all. 200.
-    #[http(verb = "POST", path = "/accounts/delete", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/accounts/delete", auth = "user", success = 200)]
     #[retry_safe]
     async fn delete_account(&self, identity: Identity, ticket: String) -> Result<DeleteReceipt, Error>;
 }

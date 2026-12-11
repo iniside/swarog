@@ -120,11 +120,11 @@ pub struct HeartbeatView {
 pub trait Player: Send + Sync {
     /// Creates a party led by the caller. A caller already in a party is
     /// [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/party/create", auth = "player", success = 201)]
+    #[http(verb = "POST", path = "/party/create", auth = "user", success = 201)]
     async fn create(&self, identity: Identity) -> Result<PartyView, Error>;
 
     /// The caller's party, or the "no party" view — never an error for being in none.
-    #[http(verb = "POST", path = "/party/get", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/party/get", auth = "user", success = 200)]
     #[retry_safe]
     async fn get(&self, identity: Identity) -> Result<PartyView, Error>;
 
@@ -135,55 +135,55 @@ pub trait Player: Send + Sync {
     /// [`opsapi::Status::NotFound`]; a target already in this party is
     /// [`opsapi::Status::Conflict`]; a directory outage is
     /// [`opsapi::Status::Unavailable`].
-    #[http(verb = "POST", path = "/party/invite", auth = "player", success = 201)]
+    #[http(verb = "POST", path = "/party/invite", auth = "user", success = 201)]
     async fn invite(&self, identity: Identity, target_handle: String)
         -> Result<InviteView, Error>;
 
     /// The caller's own unexpired invites.
-    #[http(verb = "POST", path = "/party/invites", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/party/invites", auth = "user", success = 200)]
     #[retry_safe]
     async fn invites(&self, identity: Identity) -> Result<InviteList, Error>;
 
     /// Joins the inviting party and consumes the invite. An invite that is not the
     /// caller's, expired or nonexistent is [`opsapi::Status::NotFound`]; a caller already
     /// in a party or a party at [`MAX_MEMBERS`] is [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/party/accept", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/party/accept", auth = "user", success = 200)]
     async fn accept(&self, identity: Identity, invite_id: String) -> Result<PartyView, Error>;
 
     /// Drops the caller's own invite. An invite that is not the caller's or nonexistent is
     /// [`opsapi::Status::NotFound`], so a replay is a 404.
-    #[http(verb = "POST", path = "/party/decline", auth = "player", success = 204)]
+    #[http(verb = "POST", path = "/party/decline", auth = "user", success = 204)]
     async fn decline(&self, identity: Identity, invite_id: String) -> Result<(), Error>;
 
     /// Leaves the caller's party and answers the "no party" view. A leaving leader hands
     /// leadership to the earliest-joined remaining member; the last member leaving
     /// dissolves the party. A caller in no party gets the "no party" view, not an error.
-    #[http(verb = "POST", path = "/party/leave", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/party/leave", auth = "user", success = 200)]
     async fn leave(&self, identity: Identity) -> Result<PartyView, Error>;
 
     /// LEADER ONLY. Removes `player_id` from the caller's party. The caller itself is
     /// [`opsapi::Status::Invalid`] — use [`Player::leave`] — checked BEFORE the leader
     /// check, so a non-leader self-kick is also `Invalid`. Otherwise a non-leader caller or
     /// a target not in the caller's party is [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/party/kick", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/party/kick", auth = "user", success = 200)]
     async fn kick(&self, identity: Identity, player_id: String) -> Result<PartyView, Error>;
 
     /// LEADER ONLY. Hands leadership to `player_id`. The caller itself is
     /// [`opsapi::Status::Invalid`], checked BEFORE the leader check, so a non-leader
     /// self-promote is also `Invalid`. Otherwise a non-leader caller or a target not in the
     /// caller's party is [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/party/promote", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/party/promote", auth = "user", success = 200)]
     async fn promote(&self, identity: Identity, player_id: String)
         -> Result<PartyView, Error>;
 
     /// Sets the caller's own ready state to [`READY`] or [`NOT_READY`]; any other value is
     /// [`opsapi::Status::Invalid`]. A caller in no party is [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/party/set_ready", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/party/set_ready", auth = "user", success = 200)]
     async fn set_ready(&self, identity: Identity, state: String) -> Result<PartyView, Error>;
 
     /// Renews the caller's lease and answers its new expiry, or an empty `lease_until`
     /// when the caller is in no party — never an error for being in none.
-    #[http(verb = "POST", path = "/party/heartbeat", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/party/heartbeat", auth = "user", success = 200)]
     #[retry_safe]
     async fn heartbeat(&self, identity: Identity) -> Result<HeartbeatView, Error>;
 }

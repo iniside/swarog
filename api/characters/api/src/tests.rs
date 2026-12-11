@@ -23,7 +23,7 @@ fn describe_reflects_delete_path_wildcard() {
 
     assert_eq!(delete.verb, "DELETE");
     assert_eq!(delete.path, "/characters/{id}");
-    assert_eq!(delete.auth, AuthReq::Player);
+    assert_eq!(delete.auth, AuthReq::User);
     assert_eq!(delete.success, 204);
 
     // The identity leading param is stripped from the wire request by the macro, so it

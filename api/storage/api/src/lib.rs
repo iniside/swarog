@@ -159,7 +159,7 @@ pub trait Player: Send + Sync {
     ///
     /// NOT `#[retry_safe]`: a replay of a CAS write after an ambiguous network result
     /// would carry a now-stale expectation, so the client re-reads and re-CASes instead.
-    #[http(verb = "POST", path = "/storage/{collection}/{key}", auth = "player",
+    #[http(verb = "POST", path = "/storage/{collection}/{key}", auth = "user",
            success = 200, path_args(collection = "collection", key = "key"))]
     async fn put(&self, identity: Identity, collection: String, key: String, value: String,
                  expected_version: i64, acl: String) -> Result<ObjectVersion, Error>;
@@ -170,7 +170,7 @@ pub trait Player: Send + Sync {
     ///
     /// A nonexistent object, another owner's private object and a malformed `owner_id`
     /// all answer the SAME [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/storage/{collection}/{key}/get", auth = "player",
+    #[http(verb = "POST", path = "/storage/{collection}/{key}/get", auth = "user",
            success = 200, path_args(collection = "collection", key = "key"))]
     #[retry_safe]
     async fn get(&self, identity: Identity, collection: String, key: String, owner_id: String)
@@ -182,14 +182,14 @@ pub trait Player: Send + Sync {
     /// The address is then free to be created again, and the new object starts at version
     /// 1: `version` identifies a write within ONE incarnation of an address, not across
     /// deletions.
-    #[http(verb = "DELETE", path = "/storage/{collection}/{key}", auth = "player",
+    #[http(verb = "DELETE", path = "/storage/{collection}/{key}", auth = "user",
            success = 204, path_args(collection = "collection", key = "key"))]
     async fn delete(&self, identity: Identity, collection: String, key: String)
         -> Result<(), Error>;
 
     /// The caller's OWN objects in `collection`, newest first. There is no cross-owner
     /// listing: a public object is readable by whoever can name it, never discoverable.
-    #[http(verb = "POST", path = "/storage/list", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/storage/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(&self, identity: Identity, collection: String, cursor: String, limit: i64)
         -> Result<ObjectPage, Error>;

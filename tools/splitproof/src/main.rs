@@ -5301,7 +5301,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_chec
     }
 
     // --- Wallet ---------------------------------------------------------------------
-    // [WL1]/[WL2] are the player-facing reads through gateway-svc (auth = "player", so a
+    // [WL1]/[WL2] are the player-facing reads through gateway-svc (auth = "user", so a
     // real bearer AND the player-facing api key). [WL3]-[WL6] drive the money path on the
     // topology that is actually at risk: gateway-svc (/admin passthrough) -> admin-svc
     // (session + CSRF, renders the REMOTE form fetched over the edge) -> `admin.adminSubmit`

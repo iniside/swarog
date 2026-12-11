@@ -107,7 +107,7 @@ fn player_facing_catalog_ops_are_all_in_the_dev_client_policy() {
         DEV_CLIENT_EXCLUDED.iter().map(|(m, _)| *m).collect();
     for op in opscatalog::OPERATIONS {
         assert!(
-            matches!(op.auth, "none" | "player"),
+            matches!(op.auth, "none" | "user"),
             "{} carries auth {:?}, an identity class this test has never reviewed against \
              the dev-client role — decide whether dev-key-client should reach it",
             op.method,

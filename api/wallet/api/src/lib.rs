@@ -144,13 +144,13 @@ pub trait Wallet: Send + Sync {
 #[async_trait]
 pub trait Player: Send + Sync {
     /// The caller's own balances.
-    #[http(verb = "GET", path = "/wallet/me", auth = "player", success = 200)]
+    #[http(verb = "GET", path = "/wallet/me", auth = "user", success = 200)]
     #[retry_safe]
     async fn my_balances(&self, identity: Identity) -> Result<Vec<Balance>, Error>;
 
     /// The currency catalog, as the client needs it to label amounts. Identity-bearing
     /// rather than public: the catalog is game data.
-    #[http(verb = "GET", path = "/wallet/currencies", auth = "player", success = 200)]
+    #[http(verb = "GET", path = "/wallet/currencies", auth = "user", success = 200)]
     #[retry_safe]
     async fn list_currencies(&self, identity: Identity) -> Result<Vec<Currency>, Error>;
 }

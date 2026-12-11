@@ -49,7 +49,7 @@ fn only_reads_are_retry_safe() {
 #[test]
 fn every_op_is_a_player_post_and_ids_ride_the_path() {
     for op in player_rpc::describe().ops {
-        assert_eq!(op.auth, AuthReq::Player, "{}", op.method);
+        assert_eq!(op.auth, AuthReq::User, "{}", op.method);
         assert_eq!(op.verb, "POST", "{}", op.method);
         let path_args: Vec<_> = op
             .args

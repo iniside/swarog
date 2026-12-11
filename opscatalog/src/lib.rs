@@ -31,7 +31,7 @@ pub struct OpInfo {
     pub verb: &'static str,
     /// HTTP path pattern, e.g. `"/leaderboard"`.
     pub path: &'static str,
-    /// Identity the gateway establishes before dispatch: `"none"` or `"player"`.
+    /// Identity the gateway establishes before dispatch: `"none"` or `"user"`.
     pub auth: &'static str,
     /// HTTP status the gateway writes when the op succeeds (`opsapi::Operation::success`,
     /// from the method's `#[http(success = …)]`), e.g. `201`.

@@ -123,7 +123,7 @@ pub trait Player: Send + Sync {
     /// [`JOIN_REQUEST`], [`JOIN_INVITE`] — anything else is
     /// [`opsapi::Status::Invalid`]) and admits the caller as its [`ROLE_ADMIN`]
     /// member in the same transaction.
-    #[http(verb = "POST", path = "/groups", auth = "player", success = 201)]
+    #[http(verb = "POST", path = "/groups", auth = "user", success = 201)]
     async fn create(&self, identity: Identity, name: String, join_policy: String)
         -> Result<GroupSummary, Error>;
 
@@ -131,14 +131,14 @@ pub trait Player: Send + Sync {
     /// and [`STATE_REQUESTED`] alike, each carrying its own state. This is also the
     /// invitation inbox: without pending rows here an invited player has no way to
     /// discover the invitation.
-    #[http(verb = "POST", path = "/groups/list", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/groups/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list_mine(&self, identity: Identity, cursor: String, limit: i64)
         -> Result<GroupPage, Error>;
 
     /// [`STATE_MEMBER`] rows only. Any member of the group may read it; a non-member
     /// or a nonexistent group both answer [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/groups/{id}/members/list", auth = "player",
+    #[http(verb = "POST", path = "/groups/{id}/members/list", auth = "user",
            success = 200, path_args(group_id = "id"))]
     #[retry_safe]
     async fn members(&self, identity: Identity, group_id: String, cursor: String, limit: i64)
@@ -147,7 +147,7 @@ pub trait Player: Send + Sync {
     /// [`STATE_REQUESTED`] and [`STATE_INVITED`] rows. ADMIN ONLY — a non-admin caller
     /// answers [`opsapi::Status::NotFound`], the same as a nonexistent group. This is
     /// the op that hands an admin the `subject_id` that [`Player::decide`] needs.
-    #[http(verb = "POST", path = "/groups/{id}/pending/list", auth = "player",
+    #[http(verb = "POST", path = "/groups/{id}/pending/list", auth = "user",
            success = 200, path_args(group_id = "id"))]
     #[retry_safe]
     async fn pending(&self, identity: Identity, group_id: String, cursor: String, limit: i64)
@@ -159,7 +159,7 @@ pub trait Player: Send + Sync {
     /// A caller already holding ANY row is [`opsapi::Status::Conflict`], never a
     /// silent second row. NOT `#[retry_safe]`: a replay after an ambiguous failure
     /// cannot be told apart from a second, intentional call.
-    #[http(verb = "POST", path = "/groups/{id}/join", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/groups/{id}/join", auth = "user", success = 200,
            path_args(group_id = "id"))]
     async fn join(&self, identity: Identity, group_id: String) -> Result<MemberSummary, Error>;
 
@@ -167,14 +167,14 @@ pub trait Player: Send + Sync {
     /// deletes the group row in the same transaction. The last [`ROLE_ADMIN`] leaving
     /// a group that still has other members is [`opsapi::Status::Conflict`] — without
     /// this the group freezes forever. NOT `#[retry_safe]`.
-    #[http(verb = "POST", path = "/groups/{id}/leave", auth = "player", success = 204,
+    #[http(verb = "POST", path = "/groups/{id}/leave", auth = "user", success = 204,
            path_args(group_id = "id"))]
     async fn leave(&self, identity: Identity, group_id: String) -> Result<(), Error>;
 
     /// ADMIN ONLY. Creates a [`STATE_INVITED`] row for the player named by
     /// `target_handle`. A subject already holding any row is
     /// [`opsapi::Status::Conflict`]. NOT `#[retry_safe]`.
-    #[http(verb = "POST", path = "/groups/{id}/invites", auth = "player", success = 201,
+    #[http(verb = "POST", path = "/groups/{id}/invites", auth = "user", success = 201,
            path_args(group_id = "id"))]
     async fn invite(&self, identity: Identity, group_id: String, target_handle: String)
         -> Result<(), Error>;
@@ -184,7 +184,7 @@ pub trait Player: Send + Sync {
     /// accept promotes the row to [`STATE_MEMBER`]/[`ROLE_MEMBER`], reject deletes it.
     /// A row not in [`STATE_INVITED`] answers [`opsapi::Status::NotFound`]. NOT
     /// `#[retry_safe]`.
-    #[http(verb = "POST", path = "/groups/{id}/respond", auth = "player", success = 204,
+    #[http(verb = "POST", path = "/groups/{id}/respond", auth = "user", success = 204,
            path_args(group_id = "id"))]
     async fn respond(&self, identity: Identity, group_id: String, decision: String)
         -> Result<(), Error>;
@@ -195,7 +195,7 @@ pub trait Player: Send + Sync {
     /// subject, accept is [`opsapi::Status::Conflict`] and reject deletes (a kick).
     /// The subject being the caller itself is [`opsapi::Status::Conflict`] — use
     /// [`Player::leave`]. NOT `#[retry_safe]`.
-    #[http(verb = "POST", path = "/groups/{id}/decide", auth = "player", success = 204,
+    #[http(verb = "POST", path = "/groups/{id}/decide", auth = "user", success = 204,
            path_args(group_id = "id"))]
     async fn decide(&self, identity: Identity, group_id: String, subject_id: String,
                     decision: String) -> Result<(), Error>;

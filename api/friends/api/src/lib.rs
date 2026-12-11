@@ -131,7 +131,7 @@ pub trait Player: Send + Sync {
     /// (409). The `accounts` directory being unreachable is
     /// [`opsapi::Status::Unavailable`] (503) and NOTHING is written: the handle is what
     /// this op resolves, and the events it emits carry both parties' handles.
-    #[http(verb = "POST", path = "/friends/requests", auth = "player", success = 201)]
+    #[http(verb = "POST", path = "/friends/requests", auth = "user", success = 201)]
     async fn request(&self, identity: Identity, target_handle: String) -> Result<Friend, Error>;
 
     /// Accepts the pending request named by `edge_id`. Only the party who did NOT author
@@ -147,14 +147,14 @@ pub trait Player: Send + Sync {
     /// [`opsapi::Status::Unavailable`] (503) and the edge is NOT accepted: the
     /// `friend.accepted` event carries both parties' handles, so it cannot be emitted —
     /// and the relation must not change — while they are unresolvable.
-    #[http(verb = "POST", path = "/friends/requests/{id}/accept", auth = "player",
+    #[http(verb = "POST", path = "/friends/requests/{id}/accept", auth = "user",
            success = 204, path_args(edge_id = "id"))]
     async fn accept(&self, identity: Identity, edge_id: String) -> Result<(), Error>;
 
     /// Refuses the pending request named by `edge_id`, dropping the relation. Same party
     /// rule, same replay behaviour, same 404 and same directory-outage 503 as
     /// [`Player::accept`].
-    #[http(verb = "POST", path = "/friends/requests/{id}/decline", auth = "player",
+    #[http(verb = "POST", path = "/friends/requests/{id}/decline", auth = "user",
            success = 204, path_args(edge_id = "id"))]
     async fn decline(&self, identity: Identity, edge_id: String) -> Result<(), Error>;
 
@@ -163,7 +163,7 @@ pub trait Player: Send + Sync {
     /// a replay after a successful removal is a [`opsapi::Status::NotFound`] (404),
     /// exactly like `notificationsapi::Player::delete`. Same directory-outage 503 as
     /// [`Player::accept`], and for the same reason.
-    #[http(verb = "DELETE", path = "/friends/{id}", auth = "player",
+    #[http(verb = "DELETE", path = "/friends/{id}", auth = "user",
            success = 204, path_args(edge_id = "id"))]
     async fn remove(&self, identity: Identity, edge_id: String) -> Result<(), Error>;
 
@@ -180,7 +180,7 @@ pub trait Player: Send + Sync {
     /// a 200 carrying a screenful of nameless friends is indistinguishable from a real
     /// list of deleted accounts, so the client would render, and may cache, an anonymous
     /// friend list with nothing reporting the outage.
-    #[http(verb = "POST", path = "/friends/list", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/friends/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<FriendPage, Error>;
 
@@ -189,7 +189,7 @@ pub trait Player: Send + Sync {
     /// caller can accept ([`DIRECTION_INCOMING`]) from the ones it is waiting on
     /// ([`DIRECTION_OUTGOING`]). Same paging rules and same directory-failure answer as
     /// [`Player::list`].
-    #[http(verb = "POST", path = "/friends/requests/list", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/friends/requests/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn pending(&self, identity: Identity, cursor: String, limit: i64) -> Result<FriendPage, Error>;
 }

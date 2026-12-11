@@ -254,7 +254,7 @@ pub trait Player: Send + Sync {
     /// read; a set one the caller cannot read is NotFound. `author_id` keeps the merge requests
     /// that player opened, `reviewer_id` those naming that player as a reviewer in any state;
     /// each is a player id, empty for any, at most [`MAX_ID_BYTES`].
-    #[http(verb = "POST", path = "/review/merge-requests/list", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/review/merge-requests/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(
         &self,
@@ -272,13 +272,13 @@ pub trait Player: Send + Sync {
     /// [`MAX_COUNTED_REPOSITORIES`] ids, or an id that is not [`LORE_ID_LEN`] lowercase hex, is
     /// Invalid. A repository the caller cannot read is left out of the answer, never an error; a
     /// readable one with no open merge request answers `open: 0`.
-    #[http(verb = "POST", path = "/review/merge-requests/open-counts", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/review/merge-requests/open-counts", auth = "user", success = 200)]
     #[retry_safe]
     async fn open_counts(&self, identity: Identity, repositories: Vec<String>) -> Result<Vec<RepositoryCount>, Error>;
 
     /// One merge request with its reviewers, approvals and a page of comments from
     /// `cursor`. The only read of comments and reviewer states.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/get", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/get", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     #[retry_safe]
     async fn get(
@@ -300,7 +300,7 @@ pub trait Player: Send + Sync {
     /// repository, or the caller's own, is Invalid. `draft`
     /// is `0` or `1`, anything else Invalid. Labels are set here and not editable later;
     /// [`Player::edit`] changes the title and description.
-    #[http(verb = "POST", path = "/review/merge-requests", auth = "player", success = 201)]
+    #[http(verb = "POST", path = "/review/merge-requests", auth = "user", success = 201)]
     async fn create(
         &self,
         identity: Identity,
@@ -318,7 +318,7 @@ pub trait Player: Send + Sync {
     /// repository): marks a draft ready for review by clearing its draft flag. A merge
     /// request that is not a draft is Invalid. Only an open merge request is marked ready; a
     /// closed or merged one is [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/ready", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/ready", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn ready(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 
@@ -326,7 +326,7 @@ pub trait Player: Send + Sync {
     /// repository): replaces the title and description, both checked as in [`Player::create`].
     /// Only an open merge request is edited; a closed or merged one is
     /// [`opsapi::Status::Conflict`]. The same title and description as stored change nothing.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/edit", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/edit", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn edit(&self, identity: Identity, merge_request_id: String, title: String, description: String)
         -> Result<MergeRequest, Error>;
@@ -340,7 +340,7 @@ pub trait Player: Send + Sync {
     /// handle, a player without `read` on the repository, the author's own, or a list naming
     /// one handle twice is Invalid. Only an open
     /// merge request takes reviewers; a closed or merged one is [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/reviewers", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/reviewers", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn set_reviewers(&self, identity: Identity, merge_request_id: String, reviewers: Vec<String>)
         -> Result<Vec<Reviewer>, Error>;
@@ -353,7 +353,7 @@ pub trait Player: Send + Sync {
     /// a closed or merged one is [`opsapi::Status::Conflict`]. `@Name#1234` handles in
     /// `body` are resolved for `review.commented`; accounts or authz unreachable while
     /// resolving them is Unavailable.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/comments", auth = "player", success = 201,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/comments", auth = "user", success = 201,
            path_args(merge_request_id = "id"))]
     async fn comment(
         &self,
@@ -370,7 +370,7 @@ pub trait Player: Send + Sync {
     /// Marks the thread started by `comment_id` resolved; resolving a resolved thread is Ok.
     /// A reply, or a comment of another merge request, is Invalid. Only a thread of an open
     /// merge request is resolved; a closed or merged one is [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/resolve", auth = "player", success = 204,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/resolve", auth = "user", success = 204,
            path_args(merge_request_id = "id"))]
     async fn resolve(&self, identity: Identity, merge_request_id: String, comment_id: String)
         -> Result<(), Error>;
@@ -382,7 +382,7 @@ pub trait Player: Send + Sync {
     /// `review.reviewed`, which carries the body, never `review.commented`. Only an open
     /// merge request is reviewed; a closed or merged one is [`opsapi::Status::Conflict`].
     /// Mentions in `body` resolve as in [`Player::comment`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/review", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/review", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String)
         -> Result<Reviewer, Error>;
@@ -393,7 +393,7 @@ pub trait Player: Send + Sync {
     /// alike; any other length, empty included, is Invalid. Only an open merge request takes
     /// marks; a closed or merged one is [`opsapi::Status::Conflict`].
     /// [`Player::viewed_files`] reads the marks back.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed", auth = "player", success = 204,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed", auth = "user", success = 204,
            path_args(merge_request_id = "id"))]
     async fn viewed(
         &self,
@@ -412,7 +412,7 @@ pub trait Player: Send + Sync {
     /// negative `limit`, or a cursor that is malformed or longer than
     /// [`MAX_VIEWED_CURSOR_BYTES`], is Invalid. A merge request in a repository the caller cannot
     /// read is [`opsapi::Status::NotFound`]. The wire method is `review.viewedFiles`.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed/list", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed/list", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     #[retry_safe]
     async fn viewed_files(
@@ -425,14 +425,14 @@ pub trait Player: Send + Sync {
 
     /// Closes an open merge request; anyone with `read` may. A closed or merged one is
     /// [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/close", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/close", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn close(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 
     /// Reopens a closed merge request; anyone with `read` may. An open or merged one, or a
     /// second open merge request for the same source and target, is
     /// [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/reopen", auth = "player", success = 200,
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/reopen", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn reopen(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 }

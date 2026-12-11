@@ -47,7 +47,7 @@ pub struct Holding {
 #[async_trait]
 pub trait Holdings: Send + Sync {
     /// The caller's own (player-owned) holdings. 200.
-    #[http(verb = "GET", path = "/inventory/me", auth = "player", success = 200)]
+    #[http(verb = "GET", path = "/inventory/me", auth = "user", success = 200)]
     #[retry_safe]
     async fn list_mine(&self, identity: Identity) -> Result<Vec<Holding>, Error>;
 
@@ -58,7 +58,7 @@ pub trait Holdings: Send + Sync {
     #[http(
         verb = "GET",
         path = "/inventory/character/{id}",
-        auth = "player",
+        auth = "user",
         success = 200,
         path_args(character_id = "id")
     )]
@@ -73,7 +73,7 @@ pub trait Holdings: Send + Sync {
     #[http(
         verb = "POST",
         path = "/inventory/me/grant",
-        auth = "player",
+        auth = "user",
         success = 200,
         body_names(item_id = "item_id")
     )]

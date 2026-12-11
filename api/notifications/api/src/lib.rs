@@ -119,7 +119,7 @@ pub trait Player: Send + Sync {
     /// `Status::Invalid`); a non-empty `repository` or `kind` keeps rows with exactly that
     /// value. A body that omits a filter key reads it as 0 or empty, so it filters nothing.
     /// A cursor is only meaningful with the filters of the page that minted it.
-    #[http(verb = "POST", path = "/notifications/list", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/notifications/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(
         &self,
@@ -144,7 +144,7 @@ pub trait Player: Send + Sync {
     /// the key reads it as empty, and so does a screen whose filtered page was empty and has
     /// nothing to mark. A malformed one, or one longer than [`MAX_CURSOR_BYTES`], is
     /// `Status::Invalid` too.
-    #[http(verb = "POST", path = "/notifications/read", auth = "player", success = 204)]
+    #[http(verb = "POST", path = "/notifications/read", auth = "user", success = 204)]
     #[retry_safe]
     async fn mark_all_read(
         &self,
@@ -157,14 +157,14 @@ pub trait Player: Send + Sync {
     /// Stamps the row read, keeping the FIRST read timestamp, so a replay returns the same
     /// state — which is what licenses `#[retry_safe]`. A row belonging to another player is
     /// `Status::NotFound` (404), indistinguishable from an absent one.
-    #[http(verb = "POST", path = "/notifications/{id}/read", auth = "player",
+    #[http(verb = "POST", path = "/notifications/{id}/read", auth = "user",
            success = 204, path_args(notification_id = "id"))]
     #[retry_safe]
     async fn mark_read(&self, identity: Identity, notification_id: String) -> Result<(), Error>;
 
     /// Removes one of the caller's rows. NOT `#[retry_safe]`: a replay after a successful
     /// delete is a `Status::NotFound` (404), exactly like `charactersapi::Player::delete`.
-    #[http(verb = "DELETE", path = "/notifications/{id}", auth = "player",
+    #[http(verb = "DELETE", path = "/notifications/{id}", auth = "user",
            success = 204, path_args(notification_id = "id"))]
     async fn delete(&self, identity: Identity, notification_id: String) -> Result<(), Error>;
 }

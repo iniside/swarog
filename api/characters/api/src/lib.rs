@@ -63,18 +63,18 @@ pub trait Ownership: Send + Sync {
 pub trait Player: Send + Sync {
     /// Create a character owned by the caller. `class` defaults to `"novice"` when
     /// empty (in the impl). 201 on success.
-    #[http(verb = "POST", path = "/characters", auth = "player", success = 201)]
+    #[http(verb = "POST", path = "/characters", auth = "user", success = 201)]
     async fn create(&self, identity: Identity, name: String, class: String) -> Result<Character, Error>;
 
     /// List the caller's own characters. 200.
-    #[http(verb = "GET", path = "/characters", auth = "player", success = 200)]
+    #[http(verb = "GET", path = "/characters", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(&self, identity: Identity) -> Result<Vec<Character>, Error>;
 
     /// Delete one of the caller's characters; deleting a non-owned/absent character
     /// is `Status::NotFound` (→ 404). The `{id}` path wildcard rides into the wire
     /// field `character_id`. 204 (no body) on success.
-    #[http(verb = "DELETE", path = "/characters/{id}", auth = "player", success = 204, path_args(character_id = "id"))]
+    #[http(verb = "DELETE", path = "/characters/{id}", auth = "user", success = 204, path_args(character_id = "id"))]
     async fn delete(&self, identity: Identity, character_id: String) -> Result<(), Error>;
 }
 
