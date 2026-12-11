@@ -754,7 +754,7 @@ async fn keyset_paging_walks_rows_sharing_one_created_at_exactly_once() {
     .await
     .unwrap();
 
-    let identity = Identity::player(pid.as_str());
+    let identity = Identity::user(pid.as_str());
     let mut seen: Vec<String> = Vec::new();
     let mut cursor = String::new();
     let mut pages = 0;
@@ -809,7 +809,7 @@ async fn another_players_mark_read_is_not_found_and_changes_nothing() {
     let id = seed_row(&svc, &pool, &owner, "owner's mail").await;
 
     let e = svc
-        .mark_read(Identity::player(stranger.as_str()), id.clone())
+        .mark_read(Identity::user(stranger.as_str()), id.clone())
         .await
         .expect_err("a stranger must not mark another player's row read");
     assert_eq!(
@@ -823,7 +823,7 @@ async fn another_players_mark_read_is_not_found_and_changes_nothing() {
         "the owner's row must be UNREAD and still present after the stranger's call"
     );
 
-    svc.mark_read(Identity::player(owner.as_str()), id.clone())
+    svc.mark_read(Identity::user(owner.as_str()), id.clone())
         .await
         .expect("the owner's own mark_read must succeed — the 404 above is not a broken query");
 
@@ -840,7 +840,7 @@ async fn another_players_delete_is_not_found_and_changes_nothing() {
     let id = seed_row(&svc, &pool, &owner, "owner's mail").await;
 
     let e = svc
-        .delete(Identity::player(stranger.as_str()), id.clone())
+        .delete(Identity::user(stranger.as_str()), id.clone())
         .await
         .expect_err("a stranger must not delete another player's row");
     assert_eq!(e.status, Status::NotFound);
@@ -850,12 +850,12 @@ async fn another_players_delete_is_not_found_and_changes_nothing() {
         "the owner's row must survive the stranger's delete"
     );
 
-    svc.delete(Identity::player(owner.as_str()), id.clone())
+    svc.delete(Identity::user(owner.as_str()), id.clone())
         .await
         .expect("the owner's own delete must succeed");
     assert!(rows_of(&pool, &owner).await.is_empty());
     assert_eq!(
-        svc.delete(Identity::player(owner.as_str()), id)
+        svc.delete(Identity::user(owner.as_str()), id)
             .await
             .unwrap_err()
             .status,
@@ -876,7 +876,7 @@ async fn mark_read_twice_keeps_the_first_read_at() {
     let (_ctx, svc) = wired(&pool).await;
     let pid = unique_player(&pool).await;
     let id = seed_row(&svc, &pool, &pid, "read me").await;
-    let identity = Identity::player(pid.as_str());
+    let identity = Identity::user(pid.as_str());
 
     svc.mark_read(identity.clone(), id.clone()).await.unwrap();
     let first = rows_of(&pool, &pid).await[0].2.clone();
@@ -2549,7 +2549,7 @@ async fn list_ids(
 ) -> (Vec<String>, i64) {
     let page = svc
         .list(
-            Identity::player(pid),
+            Identity::user(pid),
             String::new(),
             0,
             unread_only,
@@ -2574,7 +2574,7 @@ async fn list_filters_rows_and_counts_unread_over_the_whole_inbox() {
     let r3 = seed_review_row(&svc, &pool, &pid, "review.requested", "repo-b").await;
     let r4 = seed_review_row(&svc, &pool, &pid, "wallet.credit", "").await;
     seed_review_row(&svc, &pool, &stranger, "review.requested", "repo-a").await;
-    svc.mark_read(Identity::player(pid.as_str()), r1.clone()).await.unwrap();
+    svc.mark_read(Identity::user(pid.as_str()), r1.clone()).await.unwrap();
 
     let sorted = |mut ids: Vec<String>| {
         ids.sort();
@@ -2602,7 +2602,7 @@ async fn list_filters_rows_and_counts_unread_over_the_whole_inbox() {
     assert_eq!(unread, 3, "an empty page still carries the unread count");
 
     let e = svc
-        .list(Identity::player(pid.as_str()), String::new(), 0, 2, String::new(), String::new())
+        .list(Identity::user(pid.as_str()), String::new(), 0, 2, String::new(), String::new())
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid, "unread_only is 0 or 1, nothing else");
@@ -2613,7 +2613,7 @@ async fn list_filters_rows_and_counts_unread_over_the_whole_inbox() {
     for _ in 0..4 {
         let page = svc
             .list(
-                Identity::player(pid.as_str()),
+                Identity::user(pid.as_str()),
                 cursor.clone(),
                 1,
                 0,
@@ -2632,7 +2632,7 @@ async fn list_filters_rows_and_counts_unread_over_the_whole_inbox() {
 
     let page = svc
         .list(
-            Identity::player(pid.as_str()),
+            Identity::user(pid.as_str()),
             String::new(),
             0,
             0,
@@ -2683,7 +2683,7 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
     .await
     .unwrap();
 
-    let identity = Identity::player(pid.as_str());
+    let identity = Identity::user(pid.as_str());
     let up_to = newest_of(&svc, &pid).await;
     svc.mark_all_read(identity.clone(), up_to.clone(), String::new(), String::new()).await.unwrap();
     let after_once = rows_of(&pool, &pid).await;
@@ -2705,7 +2705,7 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
     );
     assert_eq!(list_ids(&svc, &pid, 0, "", "").await.1, 0);
 
-    svc.mark_all_read(Identity::player("not-a-uuid"), up_to, String::new(), String::new())
+    svc.mark_all_read(Identity::user("not-a-uuid"), up_to, String::new(), String::new())
         .await
         .unwrap();
 
@@ -2715,7 +2715,7 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
 /// The `newest` of the caller's first unfiltered page.
 async fn newest_of(svc: &Service, pid: &str) -> String {
     let page = svc
-        .list(Identity::player(pid), String::new(), 0, 0, String::new(), String::new())
+        .list(Identity::user(pid), String::new(), 0, 0, String::new(), String::new())
         .await
         .unwrap();
     let first = page.items.first().expect("the inbox has a row");
@@ -2729,7 +2729,7 @@ async fn mark_all_read_leaves_a_row_newer_than_the_listed_page_unread() {
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let pid = unique_player(&pool).await;
-    let identity = Identity::player(pid.as_str());
+    let identity = Identity::user(pid.as_str());
 
     let page = svc
         .list(identity.clone(), String::new(), 0, 0, String::new(), String::new())
@@ -2792,7 +2792,7 @@ async fn a_mark_all_read_body_without_up_to_is_refused() {
         .expect("mark_all_read is an #[http] op");
     let wire = (op.binding.decode)(Some(b"{}"), &Default::default())
         .expect("a body without up_to decodes");
-    let response = (op.local.invoke)(Identity::player(pid.as_str()), wire).await.unwrap();
+    let response = (op.local.invoke)(Identity::user(pid.as_str()), wire).await.unwrap();
     let answer: serde_json::Value = serde_json::from_slice(&response).unwrap();
     assert_eq!(answer["status"], "Invalid", "{answer}");
     assert_eq!(answer["err"], EMPTY_UP_TO, "{answer}");
@@ -2812,7 +2812,7 @@ async fn a_delivery_committed_after_the_list_sorts_above_it_whatever_its_start()
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let pid = unique_player(&pool).await;
-    let identity = Identity::player(pid.as_str());
+    let identity = Identity::user(pid.as_str());
 
     let mut a = pool.begin().await.unwrap();
     let (a_started,): (String,) =
@@ -2919,7 +2919,7 @@ async fn mark_all_read_stamps_only_the_rows_its_filters_list() {
 
     let page = svc
         .list(
-            Identity::player(pid.as_str()),
+            Identity::user(pid.as_str()),
             String::new(),
             0,
             0,
@@ -2930,7 +2930,7 @@ async fn mark_all_read_stamps_only_the_rows_its_filters_list() {
         .unwrap();
     assert_eq!(page.items.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), [listed.as_str()]);
     svc.mark_all_read(
-        Identity::player(pid.as_str()),
+        Identity::user(pid.as_str()),
         page.newest,
         "repo-x".to_string(),
         "review.mentioned".to_string(),
@@ -3076,7 +3076,7 @@ async fn a_list_body_without_the_filter_fields_lists_everything() {
     let pid = unique_player(&pool).await;
     let read = seed_row(&svc, &pool, &pid, "read").await;
     seed_row(&svc, &pool, &pid, "unread").await;
-    svc.mark_read(Identity::player(pid.as_str()), read).await.unwrap();
+    svc.mark_read(Identity::user(pid.as_str()), read).await.unwrap();
 
     let op = notificationsapi::player_rpc::operations(svc.clone())
         .into_iter()
@@ -3084,7 +3084,7 @@ async fn a_list_body_without_the_filter_fields_lists_everything() {
         .expect("list is an #[http] op");
     let wire = (op.binding.decode)(Some(br#"{"cursor":"","limit":0}"#), &Default::default())
         .expect("a body without the filter keys decodes");
-    let response = (op.local.invoke)(Identity::player(pid.as_str()), wire).await.unwrap();
+    let response = (op.local.invoke)(Identity::user(pid.as_str()), wire).await.unwrap();
     let (body, status) = (op.binding.encode)(&response).unwrap();
     assert_eq!(status, Status::Ok);
     let page: Page = serde_json::from_slice(&body.unwrap()).unwrap();

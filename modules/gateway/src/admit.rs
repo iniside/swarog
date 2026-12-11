@@ -21,7 +21,7 @@ use crate::verifier::{SessionVerifier, VerifyUnavailable};
 /// and override it via [`crate::Gateway::with_admission_budget`]; the module never reads env.
 pub(crate) const DEFAULT_ADMISSION_BUDGET: Duration = Duration::from_millis(5000);
 
-/// The ONE bearer admission: for an `AuthReq::Player` op (or a `/push` dial) the token is
+/// The ONE bearer admission: for an `AuthReq::User` op (or a `/push` dial) the token is
 /// required and verified, and only the VERIFIED player_id becomes an [`Identity`];
 /// `AuthReq::None` runs with [`Identity::none`].
 ///
@@ -35,12 +35,12 @@ pub(crate) async fn verify_bearer(
     auth: AuthReq,
 ) -> Result<Identity, AdmissionDenial> {
     match auth {
-        AuthReq::Player => {
+        AuthReq::User => {
             let Some(token) = bearer else {
                 return Err(AdmissionDenial::MissingBearer);
             };
             match verifier.verify(token).await {
-                Ok(Some(pid)) => Ok(Identity::player(pid)),
+                Ok(Some(pid)) => Ok(Identity::user(pid)),
                 Ok(None) => Err(AdmissionDenial::InvalidSession),
                 Err(VerifyUnavailable) => Err(AdmissionDenial::SessionUnavailable),
             }
@@ -58,7 +58,7 @@ pub(crate) enum AdmissionDenial {
     /// The api-key check refused the request (missing / invalid / policy miss / the
     /// verifier itself unavailable — see [`KeyDenial`]).
     Key(KeyDenial),
-    /// An `AuthReq::Player` op arrived with no bearer token.
+    /// An `AuthReq::User` op arrived with no bearer token.
     MissingBearer,
     /// The bearer was definitively rejected by the session verifier.
     InvalidSession,

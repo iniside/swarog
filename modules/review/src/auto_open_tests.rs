@@ -303,7 +303,7 @@ async fn a_branch_that_had_a_merge_request_opens_nothing() {
         created(&f, &p, &repository, &source, Some(&pusher)).await;
         assert_eq!(queued(&p, &repository).await.len(), 1);
         let mr = create_plain(&f, &pusher, &repository, &source, &default).await.unwrap();
-        f.svc.close(Identity::player(&pusher), mr.id.clone()).await.unwrap();
+        f.svc.close(Identity::user(&pusher), mr.id.clone()).await.unwrap();
 
         assert_eq!(auto_pass(&f, &repository).await, vec![Outcome::Skipped], "the worker re-checks under the lock");
         assert!(queued(&p, &repository).await.is_empty());

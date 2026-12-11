@@ -57,7 +57,7 @@ async fn a_reviewer_who_cannot_read_the_repository_is_refused_like_an_unknown_ha
             let reviewers: Vec<String> = reviewers.into_iter().map(str::to_string).collect();
             async move {
                 f.svc
-                    .create(Identity::player(&author), repository, lore_id(), target, "t".into(), String::new(), 0, Vec::new(), reviewers)
+                    .create(Identity::user(&author), repository, lore_id(), target, "t".into(), String::new(), 0, Vec::new(), reviewers)
                     .await
             }
         };
@@ -209,7 +209,7 @@ async fn commented_reads_the_reviewers_and_draft_under_the_row_lock() {
 
         let commenting = {
             let svc = f.svc.clone();
-            let (id, who) = (mr.id.clone(), Identity::player(&author));
+            let (id, who) = (mr.id.clone(), Identity::user(&author));
             tokio::spawn(async move {
                 svc.comment(who, id, "x".into(), String::new(), 0, String::new(), String::new(), String::new()).await
             })
@@ -244,10 +244,10 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
         let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
 
         f.svc
-            .review(Identity::player(&max), mr.id.clone(), "request_changes".into(), "@Ann#0001 @Rex#0002 @Nox#0004 @Max#0003 fix".into())
+            .review(Identity::user(&max), mr.id.clone(), "request_changes".into(), "@Ann#0001 @Rex#0002 @Nox#0004 @Max#0003 fix".into())
             .await
             .unwrap();
-        f.svc.review(Identity::player(&rex), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
+        f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
         let events = events_of(&p, "review.reviewed", &mr.id).await;
         let with_body = events.iter().find(|e| e["actor_id"] == max.as_str()).expect("the body's event");
         assert_eq!(strings(&with_body["mentioned_ids"]), vec![author.clone(), rex.clone()]);
@@ -255,7 +255,7 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
         assert!(strings(&plain["mentioned_ids"]).is_empty());
 
         *f.directory.handle_lookups_down.lock().unwrap() = true;
-        let down = f.svc.review(Identity::player(&rex), mr.id.clone(), "approve".into(), "@Ann#0001".into()).await;
+        let down = f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), "@Ann#0001".into()).await;
         assert_eq!(down.unwrap_err().status, Status::Unavailable);
         assert_eq!(events_of(&p, "review.reviewed", &mr.id).await.len(), 2);
     })

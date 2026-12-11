@@ -123,7 +123,7 @@ async fn run(
         .admit(
             creds.api_key.as_deref(),
             creds.bearer.as_deref(),
-            opsapi::AuthReq::Player,
+            opsapi::AuthReq::User,
             // Presence and validity only: a fixed route has no wire method to match a
             // policy against.
             KeyCheck::PresenceOnly,
@@ -135,9 +135,9 @@ async fn run(
             return write_close(&mut socket, close_for(&denial), limits.write_deadline).await
         }
     };
-    // Admitted against `AuthReq::Player`, which denies a missing bearer and resolves an
+    // Admitted against `AuthReq::User`, which denies a missing bearer and resolves an
     // identity only from a verified session, so both are `Some` here.
-    let (Some(player), Some(bearer)) = (identity.player_id().map(str::to_string), creds.bearer)
+    let (Some(player), Some(bearer)) = (identity.user_id().map(str::to_string), creds.bearer)
     else {
         return write_close(&mut socket, CloseCode::Unauthorized, limits.write_deadline).await;
     };
@@ -319,7 +319,7 @@ async fn serve(
                     break;
                 }
                 match inbound.front.reverify_push(&inbound.bearer).await {
-                    Ok(identity) if identity.player_id() == Some(player) => {
+                    Ok(identity) if identity.user_id() == Some(player) => {
                         last_ok = Instant::now();
                     }
                     // A token that now resolves to a DIFFERENT player is not this

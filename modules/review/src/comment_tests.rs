@@ -19,7 +19,7 @@ async fn comment_stores_a_thread_and_emits_commented() {
 
         let root = f
             .svc
-            .comment(Identity::player(&reader), mr.id.clone(), "Why?".into(), "src/a.rs".into(), 7, "new".into(), rev('c'), String::new())
+            .comment(Identity::user(&reader), mr.id.clone(), "Why?".into(), "src/a.rs".into(), 7, "new".into(), rev('c'), String::new())
             .await
             .unwrap();
         assert_eq!((root.author_id.as_str(), root.author_handle.as_str()), (reader.as_str(), "Rex#0002"));
@@ -28,7 +28,7 @@ async fn comment_stores_a_thread_and_emits_commented() {
         // An uppercase spelling of the root names the same comment.
         let reply = comment_on(&f, &author, &mr.id, "Because.", &root.id.to_uppercase()).await.unwrap();
         assert_eq!(reply.thread_root, root.id);
-        let view = f.svc.get(Identity::player(&reader), mr.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&reader), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.comments, vec![root.clone(), reply.clone()]);
         assert_eq!(view.merge_request.comment_count, 2, "the count holds the reply");
         assert_eq!(root.side, "new");
@@ -53,7 +53,7 @@ async fn comment_stores_a_thread_and_emits_commented() {
         assert_eq!(second["actor_handle"], "Ann#0001");
 
         let foreign = comment_on(&f, &reader, &other.id, "Elsewhere", "").await.unwrap();
-        let listed = f.svc.list(Identity::player(&reader), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await.unwrap();
+        let listed = f.svc.list(Identity::user(&reader), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await.unwrap();
         let counts: Vec<(String, i64)> = listed.items.iter().map(|m| (m.id.clone(), m.comment_count)).collect();
         assert_eq!(counts, vec![(other.id.clone(), 1), (mr.id.clone(), 2)], "each row counts only its own comments");
         let refused = [
@@ -85,7 +85,7 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&stranger, "Sam#0003");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        let who = Identity::player(&author);
+        let who = Identity::user(&author);
         let cases: Vec<(String, String, i64, &str, String, &str)> = vec![
             (String::new(), String::new(), 0, "", String::new(), "an empty body"),
             ("b".repeat(MAX_BODY_BYTES + 1), String::new(), 0, "", String::new(), "a body over the cap"),
@@ -185,18 +185,18 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
 
         let commented = comment_on(&f, &reviewer, &mr.id, "x", "").await;
         assert_err(commented, Status::NotFound, NO_MERGE_REQUEST, "comment");
-        let resolved = f.svc.resolve(Identity::player(&author), mr.id.clone(), root.id.clone()).await;
+        let resolved = f.svc.resolve(Identity::user(&author), mr.id.clone(), root.id.clone()).await;
         assert_err(resolved, Status::NotFound, NO_MERGE_REQUEST, "resolve");
-        let reviewed = f.svc.review(Identity::player(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
+        let reviewed = f.svc.review(Identity::user(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
         assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
         assert_err(mark(&f, &reviewer, &mr.id, "src/a.rs", &rev('d'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
-        let readied = f.svc.ready(Identity::player(&author), mr.id.clone()).await;
+        let readied = f.svc.ready(Identity::user(&author), mr.id.clone()).await;
         assert_err(readied, Status::NotFound, NO_MERGE_REQUEST, "ready");
-        let set = f.svc.set_reviewers(Identity::player(&author), mr.id.clone(), vec!["Rex#0002".into()]).await;
+        let set = f.svc.set_reviewers(Identity::user(&author), mr.id.clone(), vec!["Rex#0002".into()]).await;
         assert_err(set, Status::NotFound, NO_MERGE_REQUEST, "set_reviewers");
-        assert_err(f.svc.close(Identity::player(&reviewer), mr.id.clone()).await, Status::NotFound, NO_MERGE_REQUEST, "close");
+        assert_err(f.svc.close(Identity::user(&reviewer), mr.id.clone()).await, Status::NotFound, NO_MERGE_REQUEST, "close");
         set_state(&p, &mr.id, "closed").await;
-        assert_err(f.svc.reopen(Identity::player(&reviewer), mr.id.clone()).await, Status::NotFound, NO_MERGE_REQUEST, "reopen");
+        assert_err(f.svc.reopen(Identity::user(&reviewer), mr.id.clone()).await, Status::NotFound, NO_MERGE_REQUEST, "reopen");
         set_state(&p, &mr.id, "open").await;
         for topic in ["review.updated", "review.closed", "review.reopened"] {
             assert!(events_of(&p, topic, &mr.id).await.is_empty(), "a refused write emits no {topic}");
@@ -204,7 +204,7 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
         assert_eq!(comment_count(&p, &mr.id).await, 1, "a refused write adds no comment");
         assert_eq!(events_of(&p, "review.commented", &mr.id).await.len(), 1, "a refused comment emits nothing");
         assert!(events_of(&p, "review.reviewed", &mr.id).await.is_empty(), "a refused review emits nothing");
-        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.comments[0].resolved, 0, "a refused resolve leaves the thread open");
         assert!(view.reviewers.is_empty(), "a refused review records no verdict");
         let viewed = viewed_page(&f, &reviewer, &mr.id, "", 0).await.unwrap();
@@ -237,7 +237,7 @@ async fn a_close_committed_while_a_comment_waits_on_the_row_lock_refuses_it() {
 
         let commenting = {
             let svc = f.svc.clone();
-            let (id, who) = (mr.id.clone(), Identity::player(&author));
+            let (id, who) = (mr.id.clone(), Identity::user(&author));
             tokio::spawn(async move {
                 svc.comment(who, id, "x".into(), String::new(), 0, String::new(), String::new(), String::new()).await
             })
@@ -270,10 +270,10 @@ async fn a_failing_append_leaves_no_comment_or_review() {
         let mr = create_plain(&good, &author, &repository, &lore_id(), &target).await.unwrap();
         let commented = comment_on(&bad, &reviewer, &mr.id, "x", "").await;
         assert_eq!(commented.expect_err("the comment's append fails").status, Status::Internal);
-        let reviewed = bad.svc.review(Identity::player(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
+        let reviewed = bad.svc.review(Identity::user(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
         assert_eq!(reviewed.expect_err("the review's append fails").status, Status::Internal);
         assert_eq!(comment_count(&p, &mr.id).await, 0, "the comment rolls back with its event");
-        let view = good.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        let view = good.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert!(view.reviewers.is_empty(), "the verdict rolls back with its event");
     })
     .await;
@@ -294,7 +294,7 @@ async fn resolve_marks_a_thread_and_refuses_a_reply_or_a_foreign_comment() {
         let root = comment_on(&f, &author, &mr.id, "root", "").await.unwrap();
         let reply = comment_on(&f, &author, &mr.id, "reply", &root.id).await.unwrap();
         let foreign = comment_on(&f, &author, &other.id, "foreign", "").await.unwrap();
-        let who = Identity::player(&author);
+        let who = Identity::user(&author);
         let resolve = |comment: String| f.svc.resolve(who.clone(), mr.id.clone(), comment);
 
         resolve(root.id.clone()).await.unwrap();
@@ -310,7 +310,7 @@ async fn resolve_marks_a_thread_and_refuses_a_reply_or_a_foreign_comment() {
         assert_err(over, Status::Invalid, &id_over_cap("comment_id"), "an over-cap id");
         let foreign_view = f.svc.get(who.clone(), other.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(foreign_view.comments[0].resolved, 0);
-        let by_stranger = f.svc.resolve(Identity::player(&stranger), mr.id.clone(), root.id.clone()).await;
+        let by_stranger = f.svc.resolve(Identity::user(&stranger), mr.id.clone(), root.id.clone()).await;
         assert_err(by_stranger, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
         for state in ["closed", "merged"] {
             set_state(&p, &mr.id, state).await;
@@ -337,7 +337,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
         let mr = f
             .svc
             .create(
-                Identity::player(&author),
+                Identity::user(&author),
                 repository.clone(),
                 lore_id(),
                 target.clone(),
@@ -350,16 +350,16 @@ async fn review_records_the_verdict_and_emits_reviewed() {
             .await
             .unwrap();
 
-        let approved = f.svc.review(Identity::player(&named), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
+        let approved = f.svc.review(Identity::user(&named), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
         assert_eq!((approved.player_id.as_str(), approved.handle.as_str(), approved.state.as_str()), (named.as_str(), "Rex#0002", REVIEWER_APPROVED));
         let changes = f
             .svc
-            .review(Identity::player(&walk_in), mr.id.clone(), "request_changes".into(), "Needs tests".into())
+            .review(Identity::user(&walk_in), mr.id.clone(), "request_changes".into(), "Needs tests".into())
             .await
             .unwrap();
         assert_eq!((changes.handle.as_str(), changes.state.as_str()), ("Max#0003", REVIEWER_CHANGES_REQUESTED));
 
-        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.reviewers, vec![approved.clone(), changes.clone()], "a walk-in joins after the named reviewers");
         assert_eq!(view.approvals, 1);
         assert_eq!(view.comments.len(), 1);
@@ -380,14 +380,14 @@ async fn review_records_the_verdict_and_emits_reviewed() {
         assert_eq!(with_body["body"], "Needs tests");
         assert_eq!(with_body["comment_id"], stored.id.as_str());
 
-        let flipped = f.svc.review(Identity::player(&named), mr.id.clone(), "request_changes".into(), String::new()).await.unwrap();
+        let flipped = f.svc.review(Identity::user(&named), mr.id.clone(), "request_changes".into(), String::new()).await.unwrap();
         assert_eq!(flipped.state, REVIEWER_CHANGES_REQUESTED);
-        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.reviewers.iter().map(|r| r.player_id.clone()).collect::<Vec<_>>(), vec![named.clone(), walk_in.clone()]);
         assert_eq!(view.approvals, 0);
 
-        let who = Identity::player(&named);
-        let own = f.svc.review(Identity::player(&author), mr.id.clone(), "approve".into(), String::new()).await;
+        let who = Identity::user(&named);
+        let own = f.svc.review(Identity::user(&author), mr.id.clone(), "approve".into(), String::new()).await;
         assert_eq!(own.unwrap_err().status, Status::Invalid, "the author's own review");
         let bad_verdict = f.svc.review(who.clone(), mr.id.clone(), "lgtm".into(), String::new()).await;
         assert_eq!(bad_verdict.unwrap_err().status, Status::Invalid);
@@ -395,7 +395,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
         assert_eq!(long.unwrap_err().status, Status::Invalid);
         let nul = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), "a\0b".into()).await;
         assert_eq!(nul.unwrap_err().status, Status::Invalid);
-        let by_stranger = f.svc.review(Identity::player(&stranger), mr.id.clone(), "approve".into(), String::new()).await;
+        let by_stranger = f.svc.review(Identity::user(&stranger), mr.id.clone(), "approve".into(), String::new()).await;
         assert_err(by_stranger, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
         for state in ["closed", "merged"] {
             set_state(&p, &mr.id, state).await;

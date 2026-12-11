@@ -17,7 +17,7 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
         let mr = f
             .svc
             .create(
-                Identity::player(&author),
+                Identity::user(&author),
                 repository.clone(),
                 source.clone(),
                 target.clone(),
@@ -37,7 +37,7 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
         assert_eq!(mr.author_handle, "Ann#0001");
         assert_eq!(mr.labels, vec!["ui".to_string()]);
 
-        let view = f.svc.get(Identity::player(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.merge_request, mr);
         assert_eq!(view.reviewers.len(), 1);
         assert_eq!(view.reviewers[0].player_id, bob);
@@ -73,7 +73,7 @@ async fn numbers_increase_across_repositories_and_ride_every_event() {
         let b1 = create_plain(&f, &author, &second, &lore_id(), &target).await.unwrap();
         let a2 = create_plain(&f, &author, &first, &lore_id(), &target).await.unwrap();
         assert!(0 < a1.number && a1.number < b1.number && b1.number < a2.number, "one sequence for every repository: {a1:?} {b1:?} {a2:?}");
-        let view = f.svc.get(Identity::player(&author), a2.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&author), a2.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.merge_request.number, a2.number);
 
         let mut opened: Vec<(String, i64)> = opened_events(&p, &first)
@@ -85,16 +85,16 @@ async fn numbers_increase_across_repositories_and_ride_every_event() {
         assert_eq!(opened, vec![(a1.id.clone(), a1.number), (a2.id.clone(), a2.number)]);
 
         f.svc
-            .edit(Identity::player(&author), a2.id.clone(), "Renamed".to_string(), String::new())
+            .edit(Identity::user(&author), a2.id.clone(), "Renamed".to_string(), String::new())
             .await
             .unwrap();
         comment_on(&f, &bob, &a2.id, "Looks right", "").await.unwrap();
         f.svc
-            .review(Identity::player(&bob), a2.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new())
+            .review(Identity::user(&bob), a2.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new())
             .await
             .unwrap();
-        f.svc.close(Identity::player(&author), a2.id.clone()).await.unwrap();
-        f.svc.reopen(Identity::player(&author), a2.id.clone()).await.unwrap();
+        f.svc.close(Identity::user(&author), a2.id.clone()).await.unwrap();
+        f.svc.reopen(Identity::user(&author), a2.id.clone()).await.unwrap();
         for topic in ["review.updated", "review.commented", "review.reviewed", "review.closed", "review.reopened"] {
             let events = events_of(&p, topic, &a2.id).await;
             assert_eq!(events.len(), 1, "{topic}");
@@ -139,18 +139,18 @@ async fn a_repository_the_caller_cannot_read_is_not_found() {
         assert_eq!(rows_in(&p, &repository).await, 0);
         let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
 
-        let list = f.svc.list(Identity::player(&stranger), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await;
+        let list = f.svc.list(Identity::user(&stranger), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await;
         assert_err(list, Status::NotFound, NO_REPOSITORY, "list");
         // The same answer as a merge request that does not exist: no oracle.
-        let get = f.svc.get(Identity::player(&stranger), mr.id.clone(), String::new(), 0).await;
+        let get = f.svc.get(Identity::user(&stranger), mr.id.clone(), String::new(), 0).await;
         assert_err(get, Status::NotFound, NO_MERGE_REQUEST, "get");
-        let missing = f.svc.get(Identity::player(&author), ID.to_string(), String::new(), 0).await;
+        let missing = f.svc.get(Identity::user(&author), ID.to_string(), String::new(), 0).await;
         assert_err(missing, Status::NotFound, NO_MERGE_REQUEST, "get unknown");
 
         // A global read is enough.
-        let page = f.svc.list(Identity::player(&admin), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await.unwrap();
+        let page = f.svc.list(Identity::user(&admin), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await.unwrap();
         assert_eq!(page.items, vec![mr.clone()]);
-        f.svc.get(Identity::player(&admin), mr.id.clone(), String::new(), 0).await.unwrap();
+        f.svc.get(Identity::user(&admin), mr.id.clone(), String::new(), 0).await.unwrap();
     })
     .await;
 }
@@ -169,7 +169,7 @@ async fn authz_down_or_undeclared_is_unavailable() {
         let other = lore_id();
         for mode in [AuthzMode::Down, AuthzMode::Undeclared] {
             f.authz.set_mode(mode);
-            let who = Identity::player(&author);
+            let who = Identity::user(&author);
             let created = create_plain(&f, &author, &repository, &other, &target).await;
             assert_eq!(created.unwrap_err().status, Status::Unavailable);
             let listed = f.svc.list(who.clone(), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await;
@@ -318,7 +318,7 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
             let refused = f
                 .svc
                 .create(
-                    Identity::player(&author),
+                    Identity::user(&author),
                     repository.clone(),
                     source.clone(),
                     target.clone(),
@@ -337,7 +337,7 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
         let at_cap = f
             .svc
             .create(
-                Identity::player(&author),
+                Identity::user(&author),
                 repository.clone(),
                 source.clone(),
                 target.clone(),
@@ -350,7 +350,7 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
             .await
             .unwrap();
         assert_eq!(at_cap.labels, cap_labels);
-        let view = f.svc.get(Identity::player(&author), at_cap.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&author), at_cap.id.clone(), String::new(), 0).await.unwrap();
         let named: Vec<String> = view.reviewers.into_iter().map(|r| r.handle).collect();
         assert_eq!(named, handles[..MAX_REVIEWERS].to_vec());
         assert_eq!(rows_in(&p, &repository).await, 1);
@@ -377,7 +377,7 @@ async fn unknown_own_or_repeated_reviewer_is_invalid_and_a_down_directory_unavai
             async move {
                 f.svc
                     .create(
-                        Identity::player(&author),
+                        Identity::user(&author),
                         repository,
                         source,
                         target,
@@ -443,11 +443,11 @@ async fn get_pages_comments_oldest_first() {
         let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
         for body in ["one", "two", "three"] {
             f.svc
-                .comment(Identity::player(&author), mr.id.clone(), body.into(), String::new(), 0, String::new(), String::new(), String::new())
+                .comment(Identity::user(&author), mr.id.clone(), body.into(), String::new(), 0, String::new(), String::new(), String::new())
                 .await
                 .unwrap();
         }
-        let who = Identity::player(&author);
+        let who = Identity::user(&author);
         let first = f.svc.get(who.clone(), mr.id.clone(), String::new(), 2).await.unwrap();
         assert_eq!(first.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), vec!["one", "two"]);
         assert!(!first.next_cursor.is_empty());
@@ -482,7 +482,7 @@ async fn a_nul_in_a_stored_create_string_is_invalid() {
             let created = f
                 .svc
                 .create(
-                    Identity::player(&author),
+                    Identity::user(&author),
                     repository.clone(),
                     lore_id(),
                     target.clone(),

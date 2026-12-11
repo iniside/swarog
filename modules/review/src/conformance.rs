@@ -101,7 +101,7 @@ fn other_id() -> String {
 }
 
 fn player() -> Identity {
-    Identity::player("00000000-0000-4000-8000-0000000000aa")
+    Identity::user("00000000-0000-4000-8000-0000000000aa")
 }
 
 /// The inputs of a `create` that passes every check before authz.

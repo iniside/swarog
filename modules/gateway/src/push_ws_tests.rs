@@ -2477,7 +2477,7 @@ impl Drop for DropGuard {
 /// The `{status, pid, echo}` response every echo-shaped fake op answers with: the verified
 /// identity the front threaded, and the request bytes it received.
 fn echo_response(ident: &Identity, req: &[u8]) -> Result<Vec<u8>, opsapi::Error> {
-    let pid = ident.player_id().ok_or_else(|| opsapi::Error::invalid("no identity"))?;
+    let pid = ident.user_id().ok_or_else(|| opsapi::Error::invalid("no identity"))?;
     Ok(format!(
         r#"{{"status":"Ok","pid":"{pid}","echo":{}}}"#,
         String::from_utf8_lossy(req)
@@ -2540,7 +2540,7 @@ fn ops_slots(ops: Vec<(&str, LocalInvoker)>) -> Arc<Slots> {
                 method: method.into(),
                 verb: "POST".into(),
                 path: format!("/{}", method.replace('.', "/")),
-                auth: AuthReq::Player,
+                auth: AuthReq::User,
                 success: 200,
                 retry_mode: RetryMode::Never,
             },

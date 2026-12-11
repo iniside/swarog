@@ -17,7 +17,7 @@ async fn list_pages_newest_first_and_filters_by_state() {
         for _ in 0..3 {
             made.push(create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap());
         }
-        let who = Identity::player(&author);
+        let who = Identity::user(&author);
         let first = f.svc.list(who.clone(), repository.clone(), String::new(), String::new(), String::new(), String::new(), 2).await.unwrap();
         assert_eq!(first.items, vec![made[2].clone(), made[1].clone()]);
         assert!(!first.next_cursor.is_empty());
@@ -59,7 +59,7 @@ struct Ask<'a> {
 async fn list_as(f: &Fixture, caller: &str, ask: Ask<'_>) -> Result<MergeRequestPage, Error> {
     f.svc
         .list(
-            Identity::player(caller),
+            Identity::user(caller),
             ask.repository.to_string(),
             ask.state.to_string(),
             ask.author.to_string(),
@@ -110,7 +110,7 @@ async fn the_draft_state_lists_and_counts_open_drafts_apart_from_open() {
         assert_eq!(ids_of(&across), vec![second_draft.id.clone(), first_draft.id.clone()]);
 
         // The repository badge still counts every open merge request, drafts included.
-        let badge = f.svc.open_counts(Identity::player(&author), vec![repository.clone()]).await.unwrap();
+        let badge = f.svc.open_counts(Identity::user(&author), vec![repository.clone()]).await.unwrap();
         assert_eq!(badge.iter().map(|c| c.open).collect::<Vec<_>>(), vec![3]);
     })
     .await;

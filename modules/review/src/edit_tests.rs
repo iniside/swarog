@@ -3,7 +3,7 @@
 use super::*;
 
 async fn edit_as(f: &Fixture, caller: &str, merge_request_id: &str, title: &str, description: &str) -> Result<MergeRequest, Error> {
-    f.svc.edit(Identity::player(caller), merge_request_id.to_string(), title.to_string(), description.to_string()).await
+    f.svc.edit(Identity::user(caller), merge_request_id.to_string(), title.to_string(), description.to_string()).await
 }
 
 #[tokio::test]

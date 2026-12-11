@@ -142,18 +142,18 @@ async fn verify_bearer_paths() {
     let v = DevSessionVerifier::new();
 
     // Valid bearer → identity threaded.
-    let id = match verify_bearer(&v, Some("dev-alice"), AuthReq::Player).await {
+    let id = match verify_bearer(&v, Some("dev-alice"), AuthReq::User).await {
         Ok(id) => id,
         Err(denial) => panic!("expected an identity, got {}", denial.message()),
     };
-    assert_eq!(id.player_id(), Some("alice"));
+    assert_eq!(id.user_id(), Some("alice"));
 
     // Missing bearer → 401.
-    let denial = verify_bearer(&v, None, AuthReq::Player).await.expect_err("denied");
+    let denial = verify_bearer(&v, None, AuthReq::User).await.expect_err("denied");
     assert_eq!(denial_status(&denial), StatusCode::UNAUTHORIZED);
 
     // Invalid token → 401.
-    let denial = verify_bearer(&v, Some("nope"), AuthReq::Player).await.expect_err("denied");
+    let denial = verify_bearer(&v, Some("nope"), AuthReq::User).await.expect_err("denied");
     assert_eq!(denial_status(&denial), StatusCode::UNAUTHORIZED);
 }
 
@@ -162,7 +162,7 @@ async fn verify_bearer_verifier_outage_is_503_not_401() {
     // A verifier that cannot reach accounts must surface as 503 SERVICE_UNAVAILABLE —
     // NOT 401 (which would mass-log-out players the moment accounts blips). The token
     // is well-formed; only the dependency is down.
-    let denial = verify_bearer(&UnavailableVerifier, Some("dev-alice"), AuthReq::Player)
+    let denial = verify_bearer(&UnavailableVerifier, Some("dev-alice"), AuthReq::User)
         .await
         .expect_err("an unavailable verifier denies");
     assert_eq!(denial_status(&denial), StatusCode::SERVICE_UNAVAILABLE);
@@ -179,11 +179,11 @@ async fn verify_bearer_overlong_token_is_401_ahead_of_the_snapshot() {
     let at_cap = "x".repeat(accountsapi::MAX_ACCESS_TOKEN_BYTES);
     let over_cap = "x".repeat(accountsapi::MAX_ACCESS_TOKEN_BYTES + 1);
 
-    let denial = verify_bearer(&verifier, Some(&at_cap), AuthReq::Player)
+    let denial = verify_bearer(&verifier, Some(&at_cap), AuthReq::User)
         .await
         .expect_err("no snapshot denies");
     assert_eq!(denial_status(&denial), StatusCode::SERVICE_UNAVAILABLE);
-    let denial = verify_bearer(&verifier, Some(&over_cap), AuthReq::Player)
+    let denial = verify_bearer(&verifier, Some(&over_cap), AuthReq::User)
         .await
         .expect_err("an over-long token is denied");
     assert_eq!(denial_status(&denial), StatusCode::UNAUTHORIZED);
@@ -362,7 +362,7 @@ async fn jwt_verifier_answers_503_without_a_snapshot_or_with_one_older_than_60s(
 
     verifier.refresh_once().await;
     assert!(verifier.verify(&token).await.is_err(), "no snapshot yet is unavailable");
-    let denial = verify_bearer(&verifier, Some(&token), AuthReq::Player)
+    let denial = verify_bearer(&verifier, Some(&token), AuthReq::User)
         .await
         .expect_err("no snapshot denies");
     assert_eq!(denial_status(&denial), StatusCode::SERVICE_UNAVAILABLE);
@@ -604,7 +604,7 @@ async fn jwt_verifier_applies_family_player_and_client_revocations() {
     let denial = verify_bearer(
         &verifier,
         Some(&mint(&key, &access_claims("p1", "c1", "fam-dead", NOW))),
-        AuthReq::Player,
+        AuthReq::User,
     )
     .await
     .expect_err("a revoked family is denied");
@@ -650,7 +650,7 @@ async fn jwt_verifier_refuses_a_wrong_aud_iss_kid_or_signature() {
         ("bad signature", mint(&forger, &good)),
     ];
     for (case, token) in refused {
-        let denial = verify_bearer(&verifier, Some(&token), AuthReq::Player)
+        let denial = verify_bearer(&verifier, Some(&token), AuthReq::User)
             .await
             .expect_err(case);
         assert_eq!(denial_status(&denial), StatusCode::UNAUTHORIZED, "{case}");
@@ -667,7 +667,7 @@ async fn jwt_verifier_accepts_a_player_token_minted_for_a_confidential_client() 
     let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
 
     assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
-    let admitted = verify_bearer(&verifier, Some(&token), AuthReq::Player).await;
+    let admitted = verify_bearer(&verifier, Some(&token), AuthReq::User).await;
     assert!(admitted.is_ok(), "a player op admits the portal's login token");
 }
 
@@ -687,7 +687,7 @@ async fn jwt_verifier_refuses_a_token_whose_typ_is_not_at_jwt() {
         Some("p1")
     );
     for (case, typ) in [("an id token", Some("JWT")), ("no typ", None)] {
-        let denial = verify_bearer(&verifier, Some(&with_typ(typ)), AuthReq::Player)
+        let denial = verify_bearer(&verifier, Some(&with_typ(typ)), AuthReq::User)
             .await
             .expect_err(case);
         assert_eq!(denial_status(&denial), StatusCode::UNAUTHORIZED, "{case}");
@@ -836,12 +836,12 @@ async fn gateway_start_runs_the_token_pull_and_stop_ends_it() {
 // ---- (b/c) end-to-end through the axum fallback ----
 
 /// A LocalInvoker echoing the caller identity + the wire request bytes as a
-/// JSON object (an AuthPlayer op: rejects a missing identity with Invalid).
+/// JSON object (an AuthUser op: rejects a missing identity with Invalid).
 fn echo_invoker() -> LocalInvoker {
     Arc::new(|ident: Identity, req: Vec<u8>| {
         Box::pin(async move {
             let pid = ident
-                .player_id()
+                .user_id()
                 .ok_or_else(|| Error::invalid("no identity"))?
                 .to_string();
             let req = String::from_utf8(req).unwrap();
@@ -850,7 +850,7 @@ fn echo_invoker() -> LocalInvoker {
     })
 }
 
-/// Builds a demo `OpSet` for `POST /demo/{id}` (AuthPlayer, success 200) whose
+/// Builds a demo `OpSet` for `POST /demo/{id}` (AuthUser, success 200) whose
 /// decode packs `{id, body}`, invoke echoes identity, and encode drops the status
 /// envelope on Ok / surfaces a non-Ok status as an `Err`.
 fn demo_opset() -> OpSet {
@@ -877,7 +877,7 @@ fn demo_opset() -> OpSet {
             method: "demo.echo".into(),
             verb: "POST".into(),
             path: "/demo/{id}".into(),
-            auth: AuthReq::Player,
+            auth: AuthReq::User,
             success: 200,
             retry_mode: RetryMode::Never,
         },
@@ -1071,7 +1071,7 @@ fn find_by_method_hit_and_miss() {
 
     let route = table.find_by_method("demo.echo").expect("bound op is found");
     assert_eq!(route.op.method, "demo.echo");
-    assert_eq!(route.op.auth, AuthReq::Player);
+    assert_eq!(route.op.auth, AuthReq::User);
 
     // A wire-only internal method was never contributed → invisible (the
     // allow-list gate the player plane relies on).
@@ -1397,7 +1397,7 @@ async fn player_auth_none_op_runs_with_no_identity() {
     let encode: EncodeFn = Arc::new(|resp: &[u8]| Ok((Some(resp.to_vec()), Status::Ok)));
     let invoke: LocalInvoker = Arc::new(|ident: Identity, _req| {
         Box::pin(async move {
-            if ident.player_id().is_some() {
+            if ident.user_id().is_some() {
                 return Err(Error::internal("AuthNone op must see Identity::none()"));
             }
             Ok(br#"{"status":"Ok","anon":true}"#.to_vec())
@@ -1806,12 +1806,12 @@ async fn remote_backend_relays_method_identity_and_payload() {
         method: "characters.create".into(),
         verb: "POST".into(),
         path: "/characters".into(),
-        auth: AuthReq::Player,
+        auth: AuthReq::User,
         success: 201,
         retry_mode: RetryMode::Never,
     };
     let resp = backend
-        .invoke(&op, Identity::player("bob"), b"{\"name\":\"x\"}".to_vec())
+        .invoke(&op, Identity::user("bob"), b"{\"name\":\"x\"}".to_vec())
         .await
         .unwrap();
     assert_eq!(resp, br#"{"status":"Ok","relayed":true}"#);
@@ -1842,12 +1842,12 @@ async fn remote_dispatch_to_unserved_method_surfaces_as_not_found() {
         method: "characters.create".into(),
         verb: "POST".into(),
         path: "/characters".into(),
-        auth: AuthReq::Player,
+        auth: AuthReq::User,
         success: 201,
         retry_mode: RetryMode::Never,
     };
     let err = backend
-        .invoke(&op, Identity::player("bob"), b"{}".to_vec())
+        .invoke(&op, Identity::user("bob"), b"{}".to_vec())
         .await
         .unwrap_err();
     assert_eq!(err.status, Status::NotFound, "{err:?}");
@@ -2321,7 +2321,7 @@ fn manifest_characters_delete() -> opsapi::OpManifest {
         method: "characters.delete".into(),
         verb: "DELETE".into(),
         path: "/characters/{id}".into(),
-        auth: AuthReq::Player,
+        auth: AuthReq::User,
         success: 204,
         retry_mode: RetryMode::Never,
         args: vec![opsapi::ArgMapping {
@@ -2404,7 +2404,7 @@ async fn describe_built_route_reaches_the_right_peer_with_full_op_shape() {
         .find("DELETE", "/characters/char-9")
         .expect("characters.delete route matches a concrete path");
     assert_eq!(del.op.method, "characters.delete");
-    assert_eq!(del.op.auth, AuthReq::Player);
+    assert_eq!(del.op.auth, AuthReq::User);
     assert_eq!(del.op.success, 204);
     assert_eq!(del.op.retry_mode, RetryMode::Never);
     assert_eq!(del_args.get("id").map(String::as_str), Some("char-9"));

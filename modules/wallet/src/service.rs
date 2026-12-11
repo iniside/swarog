@@ -436,7 +436,7 @@ impl Player for Service {
     /// so a client cannot read another player's wallet.
     async fn my_balances(&self, identity: Identity) -> Result<Vec<Balance>, Error> {
         let player_id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         self.store.list_balances(player_id).await.map_err(internal)
     }

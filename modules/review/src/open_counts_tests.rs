@@ -10,7 +10,7 @@ fn counted(pairs: &[(&str, i64)]) -> Vec<RepositoryCount> {
 }
 
 async fn open_counts_as(f: &Fixture, caller: &str, repositories: &[&str]) -> Result<Vec<RepositoryCount>, Error> {
-    f.svc.open_counts(Identity::player(caller), repositories.iter().map(|r| r.to_string()).collect()).await
+    f.svc.open_counts(Identity::user(caller), repositories.iter().map(|r| r.to_string()).collect()).await
 }
 
 #[tokio::test]

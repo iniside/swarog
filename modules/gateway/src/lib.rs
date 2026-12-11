@@ -24,7 +24,7 @@
 //!      the matched method (see [`KeyVerifier`]) — missing → 401, unknown/revoked →
 //!      401, policy miss → 403. Non-op routes (`/healthz`, `/metrics`,
 //!      the passthroughs) never reach this check by construction.
-//!   3. **Auth-once:** for an `AuthReq::Player` op it verifies the `Authorization:
+//!   3. **Auth-once:** for an `AuthReq::User` op it verifies the `Authorization:
 //!      Bearer <token>` header via the [`SessionVerifier`] and threads the resolved
 //!      player_id as an `opsapi::Identity`. This is the SINGLE trust boundary —
 //!      downstream (local invoker or peer over the edge) never re-verifies. An

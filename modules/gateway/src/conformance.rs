@@ -61,7 +61,7 @@ pub async fn conformance_session_outage_status() -> StatusCode {
     match crate::verify_bearer(
         &UnavailableVerifier,
         Some("conformance-probe-token"),
-        opsapi::AuthReq::Player,
+        opsapi::AuthReq::User,
     )
     .await
     {
@@ -111,7 +111,7 @@ pub fn conformance_session_token_rejected(len: usize) -> bool {
     let verifier = JwtVerifier::new(Arc::new(UnavailableTokenState));
     let outcome = rt.block_on(async {
         verifier.refresh_once().await;
-        crate::verify_bearer(&verifier, Some(&"a".repeat(len)), opsapi::AuthReq::Player).await
+        crate::verify_bearer(&verifier, Some(&"a".repeat(len)), opsapi::AuthReq::User).await
     });
     match outcome {
         Err(denial) => {

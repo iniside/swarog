@@ -28,7 +28,7 @@ impl Fixture {
     }
 
     pub(crate) fn pool(&self) -> &PgPool { &self.svc.store.pool }
-    pub(crate) fn id(&self, n: usize) -> Identity { Identity::player(&self.owners[n]) }
+    pub(crate) fn id(&self, n: usize) -> Identity { Identity::user(&self.owners[n]) }
 
     pub(crate) async fn put(&self, n: usize, key: &str, value: &str, version: i64, acl: &str)
         -> Result<storageapi::ObjectVersion, Error>
@@ -146,7 +146,7 @@ async fn validation_rejects_before_touching_a_closed_pool() {
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy(testdb::DEFAULT_DSN).unwrap();
     pool.close().await;
     let svc = Service::new(pool, closed_pipe());
-    let id = Identity::player("aabbccdd-1234-5678-90ab-aabbccddeeff");
+    let id = Identity::user("aabbccdd-1234-5678-90ab-aabbccddeeff");
     for (collection, key, value, version, acl) in [
         ("saves".into(), "save".into(), "{".into(), 0, ""),
         ("saves".into(), "save".into(), "null".into(), -1, ""),
@@ -171,7 +171,7 @@ async fn all_operations_classify_absent_and_malformed_caller_before_sql() {
     let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy(testdb::DEFAULT_DSN).unwrap();
     pool.close().await;
     let svc = Service::new(pool, closed_pipe());
-    for (id, status) in [(Identity::none(), Status::Unauthorized), (Identity::player("dev-player"), Status::Internal)] {
+    for (id, status) in [(Identity::none(), Status::Unauthorized), (Identity::user("dev-player"), Status::Internal)] {
         rejected(svc.put(id.clone(), "saves".into(), "key".into(), "{}".into(), 0, "".into()).await, status);
         rejected(svc.get(id.clone(), "saves".into(), "key".into(), "".into()).await, status);
         rejected(svc.delete(id.clone(), "saves".into(), "key".into()).await, status);

@@ -469,7 +469,7 @@ impl Player for Service {
         kind: String,
     ) -> Result<Page, Error> {
         let player_id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         let limit = resolve_limit(limit)?;
         let filter = ListFilter {
@@ -512,7 +512,7 @@ impl Player for Service {
         kind: String,
     ) -> Result<(), Error> {
         let player_id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         let filter = ListFilter {
             unread_only: false,
@@ -528,7 +528,7 @@ impl Player for Service {
 
     async fn mark_read(&self, identity: Identity, notification_id: String) -> Result<(), Error> {
         let player_id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?
             .to_string();
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;
@@ -545,7 +545,7 @@ impl Player for Service {
 
     async fn delete(&self, identity: Identity, notification_id: String) -> Result<(), Error> {
         let player_id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?
             .to_string();
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;

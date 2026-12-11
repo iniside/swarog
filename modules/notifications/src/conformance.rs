@@ -114,7 +114,7 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
         Service::new(dead_pool(), Arc::new(push::Push::new()))
     };
     let outcome = rt.block_on(svc.list(
-        Identity::player("conformance-cursor-probe"),
+        Identity::user("conformance-cursor-probe"),
         "a".repeat(len),
         0,
         0,
@@ -136,7 +136,7 @@ pub fn conformance_up_to_rejected(len: usize) -> bool {
         Service::new(dead_pool(), Arc::new(push::Push::new()))
     };
     let outcome = rt.block_on(svc.mark_all_read(
-        Identity::player("conformance-up-to-probe"),
+        Identity::user("conformance-up-to-probe"),
         "a".repeat(len),
         String::new(),
         String::new(),

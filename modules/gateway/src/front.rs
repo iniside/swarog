@@ -241,7 +241,7 @@ impl FrontDoor {
     ///      unknown/revoked → Unauthorized, policy miss → Forbidden.
     ///   4. **Auth-once:** `token` is ATTACKER-CONTROLLED input (a claim, not an
     ///      identity — the player envelope carries no identity field by design).
-    ///      For an `AuthReq::Player` op it is required and verified via the
+    ///      For an `AuthReq::User` op it is required and verified via the
     ///      [`SessionVerifier`]; only the VERIFIED player_id becomes the `Identity`
     ///      threaded downstream, and nothing downstream re-verifies. `AuthReq::None`
     ///      runs with `Identity::none()`.
@@ -295,7 +295,7 @@ impl FrontDoor {
     }
 
     /// The ONE credential-admission seam both public planes funnel through: the api-key
-    /// policy check THEN — for an `AuthReq::Player` op — the session verify, resolved to
+    /// policy check THEN — for an `AuthReq::User` op — the session verify, resolved to
     /// the caller [`Identity`] threaded downstream (`Identity::none()` for `AuthReq::None`).
     /// The WHOLE thing is wrapped in a single [`tokio::time::timeout`] on the process's
     /// [`FrontDoor::admission_budget`], because the underlying `edge::Client` bounds only
@@ -371,7 +371,7 @@ impl FrontDoor {
     pub(crate) async fn reverify_push(&self, bearer: &str) -> Result<Identity, AdmissionDenial> {
         match tokio::time::timeout(
             self.admission_budget,
-            verify_bearer(&*self.verifier, Some(bearer), AuthReq::Player),
+            verify_bearer(&*self.verifier, Some(bearer), AuthReq::User),
         )
         .await
         {

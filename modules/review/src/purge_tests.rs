@@ -153,7 +153,7 @@ async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
         comment_on(&f, &other, &open.id, "looks fine", "").await.unwrap();
         mark(&f, &other, &open.id, "src/a.rs", &rev('a'), 1).await.unwrap();
         let closed = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        f.svc.close(Identity::player(&author), closed.id.clone()).await.unwrap();
+        f.svc.close(Identity::user(&author), closed.id.clone()).await.unwrap();
         let survivor = create_plain(&f, &author, &kept, &lore_id(), &target).await.unwrap();
         sqlx::query(
             "INSERT INTO review.merge_checks (id, repository, target_branch, previous_head, head, not_before) \
@@ -206,7 +206,7 @@ async fn a_player_purge_deletes_their_requests_and_marks_and_clears_their_handle
         let theirs = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
         let other = create_with(&f, &author, &repository, &target, 0, &["Gus#0003"]).await;
         let said = comment_on(&f, &gone, &other.id, "from a deleted player", "").await.unwrap();
-        f.svc.review(Identity::player(&gone), other.id.clone(), "approve".into(), String::new()).await.unwrap();
+        f.svc.review(Identity::user(&gone), other.id.clone(), "approve".into(), String::new()).await.unwrap();
         mark(&f, &gone, &other.id, "src/a.rs", &rev('a'), 1).await.unwrap();
         mark(&f, &author, &other.id, "src/a.rs", &rev('a'), 1).await.unwrap();
 
@@ -216,7 +216,7 @@ async fn a_player_purge_deletes_their_requests_and_marks_and_clears_their_handle
         assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
 
         assert!(f.svc.store.merge_request(&theirs.id).await.unwrap().is_none(), "their merge request is gone");
-        let view = f.svc.get(Identity::player(&author), other.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&author), other.id.clone(), String::new(), 0).await.unwrap();
         let comment = view.comments.iter().find(|c| c.id == said.id).expect("their comment stays");
         assert_eq!((comment.author_id.as_str(), comment.author_handle.as_str()), (gone.as_str(), ""));
         let reviewer = view.reviewers.iter().find(|r| r.player_id == gone).expect("their review stays");
@@ -278,8 +278,8 @@ async fn a_player_purge_clears_them_as_closer_and_merger() {
         let closed = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         let merged = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         let bystander = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        f.svc.close(Identity::player(&gone), closed.id.clone()).await.unwrap();
-        f.svc.close(Identity::player(&kept), bystander.id.clone()).await.unwrap();
+        f.svc.close(Identity::user(&gone), closed.id.clone()).await.unwrap();
+        f.svc.close(Identity::user(&kept), bystander.id.clone()).await.unwrap();
         sqlx::query(
             "UPDATE review.merge_requests SET state = 'merged', merged_at = now(), merged_by_id = $2, \
              merged_by_handle = 'Gus#0003' WHERE id = $1::uuid",
@@ -312,7 +312,7 @@ async fn a_player_purge_clears_them_as_closer_and_merger() {
             }
             assert_eq!((merged_by_id, merged_by_handle.as_str()), (None, ""), "{id}");
         }
-        let view = f.svc.get(Identity::player(&author), closed.id.clone(), String::new(), 0).await.unwrap();
+        let view = f.svc.get(Identity::user(&author), closed.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.merge_request.closed_by_handle, "");
         assert!(!view.merge_request.closed_at.is_empty(), "the close time stays");
         assert_eq!(handle_repositories(&p, &gone).await, 0);
@@ -652,16 +652,16 @@ async fn a_write_by_a_purged_player_is_refused() {
 
         let commented = comment_on(&f, &gone, &open.id, "after", "").await;
         assert_err(commented, Status::NotFound, NO_MERGE_REQUEST, "comment");
-        let reviewed = f.svc.review(Identity::player(&gone), open.id.clone(), "approve".into(), String::new()).await;
+        let reviewed = f.svc.review(Identity::user(&gone), open.id.clone(), "approve".into(), String::new()).await;
         assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
         assert_err(mark(&f, &gone, &open.id, "src/a.rs", &rev('a'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
         let created = create_plain(&f, &gone, &repository, &lore_id(), &target).await;
         assert_err(created, Status::NotFound, NO_REPOSITORY, "create");
-        let closed = f.svc.close(Identity::player(&gone), open.id.clone()).await;
+        let closed = f.svc.close(Identity::user(&gone), open.id.clone()).await;
         assert_err(closed, Status::NotFound, NO_MERGE_REQUEST, "close");
         assert_eq!(closed_by(&p, &open.id).await, (None, String::new(), false), "a refused close writes nothing");
         assert!(events_of(&p, "review.closed", &open.id).await.is_empty());
-        let named = f.svc.set_reviewers(Identity::player(&author), open.id.clone(), vec!["Gus#0003".into()]).await;
+        let named = f.svc.set_reviewers(Identity::user(&author), open.id.clone(), vec!["Gus#0003".into()]).await;
         assert_err(named, Status::Invalid, UNKNOWN_REVIEWER, "a purged reviewer");
         let comments = count(&p, "SELECT count(*) FROM review.comments WHERE author_id = $1", &gone).await;
         let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE player_id = $1", &gone).await;
@@ -691,7 +691,7 @@ async fn writes_by_a_purged_player_are_refused() {
         let open = create_with(&f, &author, &repository, &target, 0, &[]).await;
         let thread = comment_on(&f, &author, &open.id, "a thread", "").await.unwrap();
         let closed = create_with(&f, &author, &repository, &target, 0, &[]).await;
-        f.svc.close(Identity::player(&author), closed.id.clone()).await.unwrap();
+        f.svc.close(Identity::user(&author), closed.id.clone()).await.unwrap();
         let resolved = |id: String| {
             let p = p.clone();
             async move {
@@ -705,14 +705,14 @@ async fn writes_by_a_purged_player_are_refused() {
 
         player_deleted(&f, &p, &gone).await;
         let before = (f.svc.store.merge_request(&draft.id).await.unwrap(), f.svc.store.merge_request(&closed.id).await.unwrap());
-        let ready = f.svc.ready(Identity::player(&gone), draft.id.clone()).await;
+        let ready = f.svc.ready(Identity::user(&gone), draft.id.clone()).await;
         assert_err(ready, Status::NotFound, NO_MERGE_REQUEST, "ready");
         assert_eq!(f.svc.store.merge_request(&draft.id).await.unwrap(), before.0, "a refused ready writes nothing");
-        let named = f.svc.set_reviewers(Identity::player(&gone), draft.id.clone(), vec!["Rex#0002".into()]).await;
+        let named = f.svc.set_reviewers(Identity::user(&gone), draft.id.clone(), vec!["Rex#0002".into()]).await;
         assert_err(named, Status::NotFound, NO_MERGE_REQUEST, "set_reviewers");
         let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE merge_request_id = $1::uuid", &draft.id).await;
         assert_eq!(reviewers, 0, "a refused set_reviewers writes nothing");
-        let edited = f.svc.edit(Identity::player(&gone), draft.id.clone(), "Renamed".into(), String::new()).await;
+        let edited = f.svc.edit(Identity::user(&gone), draft.id.clone(), "Renamed".into(), String::new()).await;
         assert_err(edited, Status::NotFound, NO_MERGE_REQUEST, "edit");
         assert_eq!(f.svc.store.merge_request(&draft.id).await.unwrap(), before.0, "a refused edit writes nothing");
         for swept in [false, true] {
@@ -720,9 +720,9 @@ async fn writes_by_a_purged_player_are_refused() {
                 sweep(&f, &p, MRS_PER_FIRE).await;
                 assert!(player_swept(&p, &gone).await);
             }
-            let reopened = f.svc.reopen(Identity::player(&gone), closed.id.clone()).await;
+            let reopened = f.svc.reopen(Identity::user(&gone), closed.id.clone()).await;
             assert_err(reopened, Status::NotFound, NO_MERGE_REQUEST, "reopen");
-            let resolving = f.svc.resolve(Identity::player(&gone), open.id.clone(), thread.id.clone()).await;
+            let resolving = f.svc.resolve(Identity::user(&gone), open.id.clone(), thread.id.clone()).await;
             assert_err(resolving, Status::NotFound, NO_MERGE_REQUEST, "resolve");
             assert!(!resolved(thread.id.clone()).await, "a refused resolve writes nothing");
         }

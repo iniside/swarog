@@ -70,7 +70,7 @@ async fn dispatch_matched_op(
     body: Body,
 ) -> Response {
     // (2)+(3) Credential admission: the api-key check (post-match, pre-auth —
-    // Decision 5's exact three-way, `AuthReq::None` included) THEN, for an AuthPlayer
+    // Decision 5's exact three-way, `AuthReq::None` included) THEN, for an AuthUser
     // op, the auth-once bearer verify — the WHOLE thing bounded by the process's
     // admission budget via [`FrontDoor::admit`], so a hung apikeys/accounts backend
     // surfaces as the existing 503 class instead of pinning the handler. The denial →

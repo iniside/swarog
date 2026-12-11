@@ -509,7 +509,7 @@ async fn create_plain(
 ) -> Result<MergeRequest, Error> {
     f.svc
         .create(
-            Identity::player(caller),
+            Identity::user(caller),
             repository.to_string(),
             source.to_string(),
             target.to_string(),
@@ -564,7 +564,7 @@ async fn comment_count(pool: &PgPool, merge_request_id: &str) -> i64 {
 async fn comment_on(f: &Fixture, caller: &str, merge_request_id: &str, body: &str, thread_root: &str) -> Result<ReviewComment, Error> {
     f.svc
         .comment(
-            Identity::player(caller),
+            Identity::user(caller),
             merge_request_id.to_string(),
             body.to_string(),
             String::new(),
@@ -578,13 +578,13 @@ async fn comment_on(f: &Fixture, caller: &str, merge_request_id: &str, body: &st
 
 async fn mark(f: &Fixture, caller: &str, merge_request_id: &str, file: &str, revision: &str, viewed: i64) -> Result<(), Error> {
     f.svc
-        .viewed(Identity::player(caller), merge_request_id.to_string(), file.to_string(), revision.to_string(), viewed)
+        .viewed(Identity::user(caller), merge_request_id.to_string(), file.to_string(), revision.to_string(), viewed)
         .await
 }
 
 async fn viewed_page(f: &Fixture, caller: &str, merge_request_id: &str, cursor: &str, limit: i64) -> Result<ViewedFilePage, Error> {
     f.svc
-        .viewed_files(Identity::player(caller), merge_request_id.to_string(), cursor.to_string(), limit)
+        .viewed_files(Identity::user(caller), merge_request_id.to_string(), cursor.to_string(), limit)
         .await
 }
 
@@ -613,7 +613,7 @@ async fn wait_blocked_by<T>(pool: &PgPool, blocker: i32, task: &tokio::task::Joi
 async fn create_with(f: &Fixture, author: &str, repository: &str, target: &str, draft: i64, reviewers: &[&str]) -> MergeRequest {
     f.svc
         .create(
-            Identity::player(author),
+            Identity::user(author),
             repository.to_string(),
             lore_id(),
             target.to_string(),
@@ -644,7 +644,7 @@ async fn closed_by(pool: &PgPool, merge_request_id: &str) -> (Option<String>, St
 
 async fn set_list(f: &Fixture, caller: &str, merge_request_id: &str, handles: &[&str]) -> Result<Vec<Reviewer>, Error> {
     f.svc
-        .set_reviewers(Identity::player(caller), merge_request_id.to_string(), handles.iter().map(|h| h.to_string()).collect())
+        .set_reviewers(Identity::user(caller), merge_request_id.to_string(), handles.iter().map(|h| h.to_string()).collect())
         .await
 }
 

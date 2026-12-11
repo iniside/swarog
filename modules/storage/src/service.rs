@@ -254,7 +254,7 @@ impl Service {
     /// rather than an outcome to swallow.
     fn caller(identity: &Identity) -> Result<String, Error> {
         let me = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::unauthorized("a player identity is required"))?;
         if !is_uuid_text(me) {
             return Err(Error::internal(MALFORMED_IDENTITY));

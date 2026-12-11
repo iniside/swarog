@@ -235,7 +235,7 @@ async fn a_closed_request_or_a_purged_repository_is_not_marked() {
         let _serial = PASSES.lock().await;
         let _purges = PURGES.lock().await;
         let closed = open_request(&f, &repository, &source, &target).await;
-        f.svc.close(Identity::player(&closed.author_id), closed.id.clone()).await.unwrap();
+        f.svc.close(Identity::user(&closed.author_id), closed.id.clone()).await.unwrap();
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
         assert!(checks(&p, &repository, &target).await.is_empty(), "no open request targets the branch");
 
@@ -575,7 +575,7 @@ async fn the_source_recheck_never_overwrites_a_newer_head() {
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('e'));
 
         let closed = create_request(&f, &repository, &lore_id(), &target).await;
-        f.svc.close(Identity::player(&closed.author_id), closed.id.clone()).await.unwrap();
+        f.svc.close(Identity::user(&closed.author_id), closed.id.clone()).await.unwrap();
         f.lore.heads.lock().unwrap().insert(closed.source_branch.clone(), rev('c'));
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: true }], "a closed request moves, unchecked");
         assert_eq!(stored(&f, &closed.id).await.source_head, rev('c'));
@@ -854,7 +854,7 @@ async fn a_source_pushed_while_closed_is_the_head_after_reopen() {
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
         let mr = open_request(&f, &repository, &source, &target).await;
-        let author = Identity::player(&mr.author_id);
+        let author = Identity::user(&mr.author_id);
         f.svc.close(author.clone(), mr.id.clone()).await.unwrap();
         push(&f, &p, &repository, &source, &head_of(&source), &rev('d')).await;
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'), "a closed request is tracked");
@@ -882,7 +882,7 @@ async fn a_target_merged_while_closed_ends_merged_after_reopen() {
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
         let mr = open_request(&f, &repository, &source, &target).await;
-        let author = Identity::player(&mr.author_id);
+        let author = Identity::user(&mr.author_id);
         f.svc.close(author.clone(), mr.id.clone()).await.unwrap();
         f.lore.merged.lock().unwrap().push(head_of(&source));
         f.lore.heads.lock().unwrap().insert(target.clone(), rev('b'));

@@ -98,7 +98,7 @@ impl OperationBackend for RemoteBackend {
         // capability is the opposite case and must fold its dependency's status instead of
         // republishing it (see `modules/match`'s `read_mmr`).
         self.caller
-            .call(&op.method, identity.player_id(), &req, op.retry_mode)
+            .call(&op.method, identity.user_id(), &req, op.retry_mode)
             .await
     }
 }
