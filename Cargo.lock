@@ -5921,6 +5921,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "trackerapi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "authzapi",
+ "opsapi",
+ "rpc-macro",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "trackerevents"
+version = "0.1.0"
+
+[[package]]
+name = "trackerrpc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "edge",
+ "opsapi",
+ "registry",
+ "rpc-macro",
+ "serde_json",
+ "trackerapi",
+]
+
+[[package]]
 name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

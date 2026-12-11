@@ -147,6 +147,9 @@ members = [
     "api/groups/api",
     "api/groups/rpc",
     "api/groups/events",
+    "api/tracker/api",
+    "api/tracker/rpc",
+    "api/tracker/events",
     "api/storage/api",
     "api/storage/rpc",
     "api/party/api",
@@ -443,6 +446,9 @@ friendsevents = { path = "api/friends/events" }
 groupsapi = { path = "api/groups/api" }
 groupsrpc = { path = "api/groups/rpc" }
 groupsevents = { path = "api/groups/events" }
+trackerapi = { path = "api/tracker/api" }
+trackerrpc = { path = "api/tracker/rpc" }
+trackerevents = { path = "api/tracker/events" }
 storageapi = { path = "api/storage/api" }
 storagerpc = { path = "api/storage/rpc" }
 partyapi = { path = "api/party/api" }

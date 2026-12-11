@@ -1,0 +1,11 @@
+[package]
+name = "trackerevents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The published event vocabulary of the tracker domain. Empty until phase F4 of the agent
+# tracker roadmap defines the durable `tracker.*` topics; it then imports only the `bus`
+# leaf, as every `<name>events` crate does.
+[dependencies]
