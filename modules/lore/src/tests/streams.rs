@@ -2,8 +2,9 @@
 //! a stream reconciles once its headers arrived, hints coalesce and carry the pusher, pushes on two
 //! branches each keep their pusher, a push heard writes the repository's last push (the later one
 //! wins, a failed write leaves the stream open), a stream reconcile that succeeds drops the pushes it
-//! committed, a push listed only after its event (an existing branch or a new one) names its pusher
-//! through a recheck and one the head moved past is dropped, the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
+//! committed, a push listed only after its event (an existing branch, a new one, or one first listed
+//! at its creation head) names its pusher through a later reconcile, rechecks stop after their cap
+//! and a push older than the hold is dropped and hidden from the sweep, the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
 //! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is
 //! recorded in the readiness, and a refused setup costs one mint and ends the sweep at its first
 //! repository; the board shows each stream's opens and last error, drops a closed stream and
@@ -12,7 +13,7 @@
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::{wire_branch, FakeLore};
-use super::reconcile::{bridge, created, created_by, events, last_push, pushed};
+use super::reconcile::{bridge, created, created_new, events, first_pushed, last_push, pushed};
 use super::token_cache::{token, Mint};
 use super::*;
 use crate::bridge::BridgeConfig;
@@ -362,13 +363,13 @@ async fn a_push_listed_after_its_event_names_its_pusher() {
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(50));
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(200));
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
 
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
-    until("the push's reconcile on the old head", || activity.reconciles() == 2).await;
+    until("the push's reconcile on the old head", || activity.reconciles() >= 2).await;
     assert_eq!(activity.held_pushes(), 1, "the unmatched push stays held");
     rig.set_head(0xbb);
     until("a recheck on the new head", || activity.held_pushes() == 0).await;
@@ -390,44 +391,116 @@ async fn a_branch_listed_after_its_push_event_is_created_naming_its_pusher() {
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(50));
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(200));
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
 
     rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 3));
-    until("the push's reconcile without the branch", || activity.reconciles() == 2).await;
+    until("the push's reconcile without the branch", || activity.reconciles() >= 2).await;
     assert_eq!(activity.held_pushes(), 1, "the unmatched push stays held");
     rig.set_heads(0xaa, 0xcc);
     until("a recheck listing the branch", || activity.held_pushes() == 0).await;
 
-    let want = vec![created(&id, &main_at(0xaa)), created_by(&id, &side_at(0xcc), Some("bob"))];
+    let want = vec![created(&id, &main_at(0xaa)), created_new(&id, &side_at(0xcc), Some("bob"))];
     assert_eq!(events(&rig.pool, &id).await, want, "the branch is created naming its pusher");
     drop(streams);
 }
 
-/// A held push whose branch the listing shows at a third revision is dropped: the head moved past
-/// it, so the push that moved it names no pusher.
+/// A push heard before loreserver lists its new branch stays held while the listing shows the branch
+/// at its creation head, and names its pusher, as the branch's first push, once the listing shows it.
 #[tokio::test]
-async fn a_held_push_the_head_moved_past_is_dropped() {
+async fn a_push_heard_before_its_branch_is_listed_names_its_pusher_after_the_creation_head() {
     let Some(rig) = rig().await else { return };
     let inserted = Inserted::new(&rig.pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(50));
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 3));
+    until("the push's reconcile without the branch", || activity.reconciles() >= 2).await;
+    rig.set_heads(0xaa, 0xbb);
+    rig.fake.publish(lock_event(&id));
+    until("a reconcile listing the creation head", || activity.reconciles() == 3).await;
+    assert_eq!(activity.held_pushes(), 1, "the push stays held past a listing of another head");
+    rig.set_heads(0xaa, 0xcc);
+    rig.fake.publish(lock_event(&id));
+    until("a reconcile listing the pushed head", || activity.reconciles() == 4).await;
+    assert_eq!(activity.held_pushes(), 0, "the reconcile that used the push drops it");
+
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        created_new(&id, &side_at(0xbb), None),
+        first_pushed(&id, &side_at(0xbb), &side_at(0xcc), Some(&push_hint(&SIDE, 0xcc, "bob", 3))),
+    ];
+    assert_eq!(events(&rig.pool, &id).await, want, "the first push names its pusher");
+    drop(streams);
+}
+
+/// A held push older than the hold is not offered to the sweep and the next stream reconcile drops it.
+#[tokio::test]
+async fn a_push_older_than_the_hold_is_hidden_from_the_sweep_and_dropped() {
+    let Some(rig) = rig().await else { return };
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    rig.set_head(0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).hold(Duration::from_millis(200));
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
 
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
-    until("the push's reconcile on the old head", || activity.reconciles() == 2).await;
+    until("the push's reconcile on the old head", || activity.reconciles() >= 2).await;
     assert_eq!(activity.held_pushes(), 1, "the unmatched push stays held");
-    rig.set_head(0xcc);
-    until("a recheck on another head", || activity.held_pushes() == 0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    rig.set_head(0xbb);
+    streams.sweep().await.unwrap();
+    let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xbb), None)];
+    assert_eq!(events(&rig.pool, &id).await, want, "the sweep is not offered the stale push");
+    assert_eq!(activity.held_pushes(), 1, "the sweep reads a copy");
 
-    let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xcc), None)];
-    assert_eq!(events(&rig.pool, &id).await, want, "the moved head names no pusher");
+    rig.set_head(0xcc);
+    rig.fake.publish(lock_event(&id));
+    until("a stream reconcile on another head", || activity.reconciles() == 3).await;
+    assert_eq!(activity.held_pushes(), 0, "the stream reconcile drops the stale push");
+    drop(streams);
+}
+
+/// A push the listing never shows gets at most `RECHECKS` rechecks, and stays held after them, so a
+/// later reconcile that lists it still names its pusher.
+#[tokio::test]
+async fn rechecks_stop_at_their_cap_and_the_push_stays_held() {
+    let Some(rig) = rig().await else { return };
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    rig.set_head(0xaa);
+    let first = Duration::from_millis(20);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(first);
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    let capped = 2 + crate::streams::RECHECKS as usize;
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
+    until("the push's reconcile and its rechecks", || activity.reconciles() == capped).await;
+    tokio::time::sleep(first * 2u32.pow(crate::streams::RECHECKS + 1)).await;
+    assert_eq!(activity.reconciles(), capped, "no recheck past the cap");
+    assert_eq!(activity.held_pushes(), 1, "the push stays held");
+
+    rig.set_head(0xbb);
+    rig.fake.publish(lock_event(&id));
+    until("a reconcile on the pushed head", || activity.reconciles() == capped + 1).await;
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+    ];
+    assert_eq!(events(&rig.pool, &id).await, want, "the push names its pusher");
     drop(streams);
 }
 

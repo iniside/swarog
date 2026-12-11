@@ -1,7 +1,10 @@
 //! The bridge's state and its reconcile: what Lore last showed of a repository's branches and
 //! locks, in `lore.branch_heads` and `lore.locks`, and the transaction that diffs a fresh read
 //! of Lore against it and emits one durable `loreevents` event per difference, each with its
-//! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs. The
+//! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs.
+//! `lore.first_pushes` holds the branches created with no pusher after the repository's first
+//! reconcile, until the reconcile that emits their first head change with `first_push` set; a
+//! branch's row goes with its `lore.branch_heads` row. The
 //! repository row's `last_push_at` and `last_push_by` are not the reconcile's: the stream writes
 //! them as it hears a push (`streams.rs`).
 
@@ -192,6 +195,7 @@ async fn apply_branches(
             .bind(&repository[..])
             .fetch_all(&mut *conn)
             .await?;
+    let seeded = rows.is_empty();
     let mut known: BTreeMap<BranchKey, (String, Vec<u8>)> =
         rows.into_iter().map(|(branch, name, head)| (branch, (name, head))).collect();
     let seen: BTreeMap<BranchKey, Branch> = branches.into_iter().map(|branch| (branch.id.clone(), branch)).collect();
@@ -214,7 +218,15 @@ async fn apply_branches(
                     branch_name: branch.name.clone(),
                     head: to_hex(&branch.head),
                     pushed_by: hint.map(|hint| hint.pushed_by.clone()),
+                    seeded,
                 };
+                if !seeded && created.pushed_by.is_none() {
+                    sqlx::query("INSERT INTO lore.first_pushes (repository, branch) VALUES ($1, $2)")
+                        .bind(&repository[..])
+                        .bind(id)
+                        .execute(&mut *conn)
+                        .await?;
+                }
                 let row = Row { repository, branch: Some(&id[..]), actor: created.pushed_by.as_deref() };
                 record(conn, bus, &BRANCH_CREATED, &created, row).await?;
                 emitted += 1;
@@ -234,6 +246,14 @@ async fn apply_branches(
                     continue;
                 }
                 let hint = hint_for(hints, id, &branch.head);
+                let first_push =
+                    sqlx::query("DELETE FROM lore.first_pushes WHERE repository = $1 AND branch = $2")
+                        .bind(&repository[..])
+                        .bind(id)
+                        .execute(&mut *conn)
+                        .await?
+                        .rows_affected()
+                        == 1;
                 let pushed = BranchPushed {
                     repository: repo.clone(),
                     branch: to_hex(id),
@@ -242,6 +262,7 @@ async fn apply_branches(
                     head: to_hex(&branch.head),
                     pushed_by: hint.map(|hint| hint.pushed_by.clone()),
                     revision_number: hint.map(|hint| hint.revision_number),
+                    first_push,
                 };
                 let row = Row { repository, branch: Some(&id[..]), actor: pushed.pushed_by.as_deref() };
                 record(conn, bus, &BRANCH_PUSHED, &pushed, row).await?;

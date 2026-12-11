@@ -114,22 +114,43 @@ fn lock(owner: &str) -> Lock {
 }
 
 
+/// A branch seen by the repository's first reconcile.
 pub(super) fn created(id: &RepositoryId, b: &Branch) -> (String, serde_json::Value) {
-    created_by(id, b, None)
+    created_event(id, b, None, true)
 }
 
-pub(super) fn created_by(id: &RepositoryId, b: &Branch, pushed_by: Option<&str>) -> (String, serde_json::Value) {
+/// A branch seen after the repository's first reconcile.
+pub(super) fn created_new(id: &RepositoryId, b: &Branch, pushed_by: Option<&str>) -> (String, serde_json::Value) {
+    created_event(id, b, pushed_by, false)
+}
+
+fn created_event(id: &RepositoryId, b: &Branch, pushed_by: Option<&str>, seeded: bool) -> (String, serde_json::Value) {
     let created = BranchCreated {
         repository: to_hex(id),
         branch: to_hex(&b.id),
         branch_name: b.name.clone(),
         head: to_hex(&b.head),
         pushed_by: pushed_by.map(str::to_string),
+        seeded,
     };
     (loreevents::BRANCH_CREATED.topic().to_string(), serde_json::to_value(created).unwrap())
 }
 
 pub(super) fn pushed(id: &RepositoryId, from: &Branch, to: &Branch, hint: Option<&Hint>) -> (String, serde_json::Value) {
+    pushed_event(id, from, to, hint, false)
+}
+
+pub(super) fn first_pushed(id: &RepositoryId, from: &Branch, to: &Branch, hint: Option<&Hint>) -> (String, serde_json::Value) {
+    pushed_event(id, from, to, hint, true)
+}
+
+fn pushed_event(
+    id: &RepositoryId,
+    from: &Branch,
+    to: &Branch,
+    hint: Option<&Hint>,
+    first_push: bool,
+) -> (String, serde_json::Value) {
     let pushed = BranchPushed {
         repository: to_hex(id),
         branch: to_hex(&to.id),
@@ -138,6 +159,7 @@ pub(super) fn pushed(id: &RepositoryId, from: &Branch, to: &Branch, hint: Option
         head: to_hex(&to.head),
         pushed_by: hint.map(|hint| hint.pushed_by.clone()),
         revision_number: hint.map(|hint| hint.revision_number),
+        first_push,
     };
     (loreevents::BRANCH_PUSHED.topic().to_string(), serde_json::to_value(pushed).unwrap())
 }
@@ -245,6 +267,15 @@ async fn heads(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, String, Vec<u8
         .unwrap()
 }
 
+/// The branches of `id` in `lore.first_pushes`.
+pub(super) async fn first_pushes(pool: &PgPool, id: &RepositoryId) -> Vec<Vec<u8>> {
+    sqlx::query_scalar("SELECT branch FROM lore.first_pushes WHERE repository = $1 ORDER BY branch")
+        .bind(&id[..])
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
 async fn held(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, Vec<u8>, String, String)> {
     sqlx::query_as("SELECT branch, hash, path, owner FROM lore.locks WHERE repository = $1 ORDER BY branch, hash")
         .bind(&id[..])
@@ -268,6 +299,7 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
 
     assert_eq!(reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(2));
     assert_eq!(events(&pool, &id).await, vec![created(&id, &main), created(&id, &dev)], "created only, no push");
+    assert!(first_pushes(&pool, &id).await.is_empty(), "a seeded creation awaits no first push");
     let stored = vec![(MAIN.to_vec(), "main".to_string(), vec![0xaa; 32]), (DEV.to_vec(), "dev".to_string(), vec![0xbb; 32])];
     assert_eq!(heads(&pool, &id).await, stored);
 
@@ -286,7 +318,7 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
     reads.set_branches(vec![main.clone(), dev.clone(), feature.clone()]);
     let applied = reconcile(&BOUND, &pool, &bus, &reads, &id, std::slice::from_ref(&hint)).await.unwrap();
     assert_eq!(applied, Reconciled::Applied(1));
-    let want = vec![created(&id, &main), created(&id, &dev), created_by(&id, &feature, Some("p2"))];
+    let want = vec![created(&id, &main), created(&id, &dev), created_new(&id, &feature, Some("p2"))];
     assert_eq!(events(&pool, &id).await, want, "a branch pushed new is created only, its event naming the hint's pusher");
     assert_eq!(event_rows(&pool, &id).await[2], ("lore.branch_created".to_string(), Some(feature.id.clone()), Some("p2".to_string())));
     assert!(push_ats(&pool, &id).await.is_empty(), "no lore.branch_pushed for a new branch");
@@ -298,7 +330,77 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
     let applied = reconcile(&BOUND, &pool, &bus, &reads, &id, std::slice::from_ref(&stale)).await.unwrap();
     assert_eq!(applied, Reconciled::Applied(2));
     let created_now = events(&pool, &id).await.split_off(3);
-    assert_eq!(created_now, vec![created(&id, &old), created(&id, &other)], "a hint for another revision, or none, names no pusher");
+    assert_eq!(
+        created_now,
+        vec![created_new(&id, &old, None), created_new(&id, &other, None)],
+        "a hint for another revision, or none, names no pusher"
+    );
+}
+
+/// A branch created after the repository's first reconcile with no pusher awaits its first push:
+/// its first head change is emitted with `first_push` once, a later one without, and a branch
+/// created naming its pusher awaits none.
+#[tokio::test]
+async fn an_unseeded_branch_without_a_pusher_emits_its_first_push_once() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    let reads = FakeReads::default();
+    let main = branch(MAIN, "main", 0xaa);
+    reads.set_branches(vec![main.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+
+    let (f1, f2, f3) = (branch(DEV, "feature", 0xcc), branch(DEV, "feature", 0xdd), branch(DEV, "feature", 0xee));
+    let by_p3 = branch([3; 16], "by-p3", 0x11);
+    let p3 = Hint { branch: by_p3.id.clone(), revision: by_p3.head.clone(), pushed_by: "p3".into(), revision_number: 1 };
+    reads.set_branches(vec![main.clone(), f1.clone(), by_p3.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, std::slice::from_ref(&p3)).await.unwrap();
+    assert_eq!(first_pushes(&pool, &id).await, vec![DEV.to_vec()], "only the creation naming no pusher awaits");
+
+    let p2 = Hint { branch: DEV.to_vec(), revision: f2.head.clone(), pushed_by: "p2".into(), revision_number: 2 };
+    reads.set_branches(vec![main.clone(), f2.clone(), by_p3.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, std::slice::from_ref(&p2)).await.unwrap();
+    assert!(first_pushes(&pool, &id).await.is_empty(), "the first push ends the wait");
+    reads.set_branches(vec![main.clone(), f3.clone(), by_p3.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+
+    let want = vec![
+        created(&id, &main),
+        created_new(&id, &f1, None),
+        created_new(&id, &by_p3, Some("p3")),
+        first_pushed(&id, &f1, &f2, Some(&p2)),
+        pushed(&id, &f2, &f3, None),
+    ];
+    assert_eq!(events(&pool, &id).await, want, "one first push, then plain pushes");
+}
+
+/// A deleted branch's first-push record goes with it, and an unregistered repository's too.
+#[tokio::test]
+async fn a_deleted_branch_or_repository_drops_its_first_push_record() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    let reads = FakeReads::default();
+    let (main, dev) = (branch(MAIN, "main", 0xaa), branch(DEV, "dev", 0xbb));
+    reads.set_branches(vec![main.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    reads.set_branches(vec![main.clone(), dev.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    assert_eq!(first_pushes(&pool, &id).await, vec![DEV.to_vec()]);
+
+    reads.set_branches(vec![main.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    assert!(first_pushes(&pool, &id).await.is_empty(), "the deletion drops the record");
+
+    reads.set_branches(vec![main.clone(), dev.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    assert_eq!(first_pushes(&pool, &id).await, vec![DEV.to_vec()]);
+    sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&id[..]).execute(&pool).await.unwrap();
+    assert!(first_pushes(&pool, &id).await.is_empty(), "the repository's deletion drops the record");
 }
 
 #[tokio::test]

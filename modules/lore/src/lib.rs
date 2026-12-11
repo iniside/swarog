@@ -160,6 +160,14 @@ CREATE TABLE IF NOT EXISTS lore.branch_heads (
 	CONSTRAINT branch_heads_pkey PRIMARY KEY (repository, branch)
 );
 
+CREATE TABLE IF NOT EXISTS lore.first_pushes (
+	repository bytea NOT NULL,
+	branch     bytea NOT NULL,
+	CONSTRAINT first_pushes_pkey PRIMARY KEY (repository, branch),
+	CONSTRAINT first_pushes_branch_fkey FOREIGN KEY (repository, branch)
+		REFERENCES lore.branch_heads (repository, branch) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS lore.locks (
 	repository bytea NOT NULL REFERENCES lore.repositories (id) ON DELETE CASCADE,
 	branch     bytea NOT NULL CONSTRAINT locks_branch_check CHECK (octet_length(branch) = 16),

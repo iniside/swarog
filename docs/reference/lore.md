@@ -150,10 +150,17 @@ reconciles every granted repository each period. Events are state differences, n
 reads is one push A→C, and A→B→A or a lock plus unlock inside one window emit nothing. A branch rename emits no event.
 `lore.branch_pushed` and `lore.branch_created` name the pusher (`pushed_by`) when the stream heard a push of that
 branch at the new head before the reconcile; a branch first seen without one (by the sweep, while the stream was down,
-or after a rebuilt `lore` schema) names none. loreserver sends a push's event before `BranchList` shows it, so the
-stream holds a push its reconcile did not list and reconciles again 1 s later, doubling, at most 4 times per push; it
-drops the push once a listing shows the branch at that revision, or other than the first listing after the event did,
-or after 5 minutes (`modules/lore/src/streams.rs`).
+or after a rebuilt `lore` schema) names none. `lore.branch_created` carries `seeded`: true when `lore.branch_heads`
+held no branch of the repository before that reconcile (its first reconcile, or a rebuilt `lore` schema), so the
+branch may be old. A branch created unseeded with no pusher is recorded in `lore.first_pushes` until the reconcile
+that first lists it at another head, which deletes the record and emits that `lore.branch_pushed` with
+`first_push` true; a deleted branch's record goes with its `lore.branch_heads` row. loreserver sends a push's event
+before `BranchList` shows it, so the stream holds a push until a listing shows its branch at that revision or the
+push is 5 minutes old; a push matches by exact revision only, so holding it never names the pusher of another head.
+After each of the first 4 stream reconciles that leave a push unmatched the stream reconciles again, waiting 1 s,
+then 2 s, 4 s and 8 s (a reconcile a new event asks for sooner takes the waiting one's place); later stream reconciles
+and the sweep still match the push, and the sweep is offered only held pushes younger than 5 minutes
+(`modules/lore/src/streams.rs`).
 A reconcile reads loreserver with no pool connection held and commits only while the repository row's generation is
 the one it read before (else it reads again, at most 3 times, then fails for the backoff); at most 4 reconciles run
 at once per process (`modules/lore/src/reconcile.rs`).

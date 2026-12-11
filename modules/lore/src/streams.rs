@@ -8,12 +8,13 @@
 //! the only catch for an event dropped while a stream stays open.
 //!
 //! A push event is held per branch, so two pushes on two branches each name their pusher, until a
-//! stream reconcile lists the branch at the pushed revision, lists it other than the first stream
-//! reconcile after the event did (the head moved past the push, or the branch is gone), or the push
-//! is older than [`HOLD`]. Loreserver's `BranchList` can show a push only after its event arrived,
-//! so while a held push is unmatched the stream asks for one more reconcile [`FIRST_RECHECK`] later,
-//! doubling, at most [`RECHECKS`] times per push; the sweep catches it after that. The sweep reads a
-//! copy of the held pushes, so a push the sweep commits first still names its pusher.
+//! stream reconcile lists the branch at the pushed revision or the push is older than [`HOLD`]; a
+//! reconcile matches a push by its exact revision, so a held push never names the pusher of another
+//! head. Loreserver's `BranchList` can show a push only after its event arrived, so a stream
+//! reconcile that leaves a held push unmatched asks for another one [`FIRST_RECHECK`] later, the
+//! wait doubling with each, after at most [`RECHECKS`] such reconciles per push; the sweep and any
+//! later stream reconcile still match it until it is [`HOLD`] old. The sweep reads a copy of the
+//! held pushes younger than [`HOLD`], so a push the sweep commits first still names its pusher.
 //!
 //! A push event also names the repository's last pusher: the stream keeps the user of the latest
 //! push it heard, and the repository's apply loop, before its next reconcile, writes it to the row's
@@ -55,7 +56,7 @@ use crate::service::to_hex;
 use crate::store::RepositoryId;
 use crate::token::is_setup_error;
 
-/// How long an unmatched push stays held.
+/// How long an unmatched push stays held and offered to the sweep.
 pub(crate) const HOLD: Duration = Duration::from_secs(300);
 
 /// The first wait before a stream reconciles again for an unmatched held push; it doubles.
@@ -76,6 +77,8 @@ struct Shared {
     first_retry: Duration,
     /// The first wait before a reconcile for an unmatched held push; it doubles.
     first_recheck: Duration,
+    /// How long an unmatched push stays held.
+    hold: Duration,
 }
 
 /// A push the stream heard, held for the reconciles that may attribute it.
@@ -83,27 +86,18 @@ struct Shared {
 struct Held {
     hint: Hint,
     heard: Instant,
-    /// The head of the branch the first stream reconcile after the push listed, `None` inside
-    /// for a branch it did not list; unset until that reconcile.
-    first_listed: Option<Option<Vec<u8>>>,
     /// Reconciles asked for this push while it was unmatched.
     rechecks: u32,
 }
 
 impl Held {
+    fn fresh(&self, hold: Duration) -> bool {
+        self.heard.elapsed() < hold
+    }
+
     /// Whether the push stays held after a stream reconcile that listed `heads`.
-    fn unmatched_after(&mut self, heads: &Heads) -> bool {
-        let listed = heads.get(&self.hint.branch);
-        if listed == Some(&self.hint.revision) || self.heard.elapsed() >= HOLD {
-            return false;
-        }
-        match &self.first_listed {
-            None => {
-                self.first_listed = Some(listed.cloned());
-                true
-            }
-            Some(first) => first.as_ref() == listed,
-        }
+    fn unmatched_after(&self, heads: &Heads, hold: Duration) -> bool {
+        heads.get(&self.hint.branch) != Some(&self.hint.revision) && self.fresh(hold)
     }
 }
 
@@ -139,7 +133,7 @@ impl Activity {
     fn heard(&self, event: &Event) {
         if let Some(hint) = hint_of(event) {
             *self.last_pusher.lock().unwrap_or_else(|e| e.into_inner()) = Some(hint.pushed_by.clone());
-            let held = Held { hint, heard: Instant::now(), first_listed: None, rechecks: 0 };
+            let held = Held { hint, heard: Instant::now(), rechecks: 0 };
             self.lock_pushes().insert(held.hint.branch.clone(), held);
         }
         self.hints.fetch_add(1, Ordering::SeqCst);
@@ -150,9 +144,9 @@ impl Activity {
         self.pushes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The held pushes, left in place.
-    fn pushes(&self) -> Vec<Hint> {
-        self.lock_pushes().values().map(|held| held.hint.clone()).collect()
+    /// The held pushes younger than `hold`, left in place.
+    fn pushes(&self, hold: Duration) -> Vec<Hint> {
+        self.lock_pushes().values().filter(|held| held.fresh(hold)).map(|held| held.hint.clone()).collect()
     }
 
     /// Puts back the pushes a reconcile took; a push heard since the take is newer than the taken
@@ -259,7 +253,7 @@ impl Streams {
     pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, lore: LoreClient, board: Arc<StreamBoard>) -> Streams {
         let bound = Semaphore::new(CONCURRENT_RECONCILES);
         let shared =
-            Arc::new(Shared { pool, bus, lore, bound, first_retry: FIRST_BACKOFF, first_recheck: FIRST_RECHECK });
+            Arc::new(Shared { pool, bus, lore, bound, first_retry: FIRST_BACKOFF, first_recheck: FIRST_RECHECK, hold: HOLD });
         Streams { shared, followers: BTreeMap::new(), board, scope: None, swept: 0 }
     }
 
@@ -276,6 +270,13 @@ impl Streams {
     #[cfg(test)]
     pub(crate) fn first_recheck(mut self, first_recheck: Duration) -> Streams {
         Arc::get_mut(&mut self.shared).expect("set before any stream opens").first_recheck = first_recheck;
+        self
+    }
+
+    /// Streams that hold an unmatched push for `hold`. Set before any stream opens.
+    #[cfg(test)]
+    pub(crate) fn hold(mut self, hold: Duration) -> Streams {
+        Arc::get_mut(&mut self.shared).expect("set before any stream opens").hold = hold;
         self
     }
 
@@ -352,7 +353,7 @@ impl Streams {
         let shared = &self.shared;
         let mut failed = 0;
         for repository in &listed {
-            let pushes = self.followers.get(repository).map(|follower| follower.activity.pushes()).unwrap_or_default();
+            let pushes = self.followers.get(repository).map(|follower| follower.activity.pushes(shared.hold)).unwrap_or_default();
             self.swept += 1;
             if let Err(e) = reconcile(&shared.bound, &shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
                 if is_setup_error(&e) {
@@ -497,9 +498,9 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
                 retry = shared.first_retry;
                 let mut unmatched: Vec<Held> = match heads {
                     Some(heads) => {
-                        taken.into_values().filter_map(|mut held| held.unmatched_after(&heads).then_some(held)).collect()
+                        taken.into_values().filter(|held| held.unmatched_after(&heads, shared.hold)).collect()
                     }
-                    None => taken.into_values().filter(|held| held.heard.elapsed() < HOLD).collect(),
+                    None => taken.into_values().filter(|held| held.fresh(shared.hold)).collect(),
                 };
                 let fewest = unmatched.iter().map(|held| held.rechecks).filter(|n| *n < RECHECKS).min();
                 if let Some(fewest) = fewest {

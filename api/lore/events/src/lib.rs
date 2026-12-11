@@ -8,7 +8,8 @@
 //! granted one, so the event is durable iff the registration change is.
 //!
 //! A branch's first sighting emits [`BRANCH_CREATED`] only, its `head` being the state; a later
-//! head change emits [`BRANCH_PUSHED`].
+//! head change emits [`BRANCH_PUSHED`]. A branch created after lore first saw its repository, with
+//! no pusher, has its first head change emitted with [`BranchPushed::first_push`] set.
 
 use std::sync::LazyLock;
 
@@ -38,6 +39,10 @@ pub struct BranchPushed {
     pub head: String,
     pub pushed_by: Option<String>,
     pub revision_number: Option<u64>,
+    /// The first head change of a branch whose `lore.branch_created` had `seeded` false and no
+    /// pusher; false for every later one and in an event emitted before this field existed.
+    #[serde(default)]
+    pub first_push: bool,
 }
 
 /// A branch was seen for the first time, at `head`.
@@ -55,6 +60,11 @@ pub struct BranchCreated {
     /// this field existed.
     #[serde(default)]
     pub pushed_by: Option<String>,
+    /// True when lore held no branch of this repository before the reconcile that saw this one (a
+    /// first sighting of the repository or a rebuilt `lore` schema), so the branch may be old; false
+    /// in an event emitted before this field existed.
+    #[serde(default)]
+    pub seeded: bool,
 }
 
 /// A known branch is gone; `last_head` is the head it was last seen at.
@@ -139,6 +149,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 head: "bb".repeat(32),
                 pushed_by: Some("player-1".to_string()),
                 revision_number: Some(7),
+                first_push: true,
             })
             .expect("BranchPushed serializes to json"),
         ),
@@ -153,6 +164,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 head: "cc".repeat(32),
                 pushed_by: None,
                 revision_number: None,
+                first_push: false,
             })
             .expect("BranchPushed serializes to json"),
         ),
@@ -165,6 +177,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 branch_name: "main".to_string(),
                 head: "aa".repeat(32),
                 pushed_by: Some("player-1".to_string()),
+                seeded: true,
             })
             .expect("BranchCreated serializes to json"),
         ),
@@ -177,6 +190,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 branch_name: "dev".to_string(),
                 head: "bb".repeat(32),
                 pushed_by: None,
+                seeded: false,
             })
             .expect("BranchCreated serializes to json"),
         ),
@@ -230,6 +244,7 @@ mod tests {
             branch_name: "feature".into(),
             head: "aa".repeat(32),
             pushed_by: Some("player-1".into()),
+            seeded: true,
         };
         let json = serde_json::to_value(&created).unwrap();
         assert_eq!(json["pushed_by"], "player-1");
@@ -237,7 +252,31 @@ mod tests {
 
         let mut older = serde_json::to_value(&created).unwrap();
         older.as_object_mut().unwrap().remove("pushed_by");
+        older.as_object_mut().unwrap().remove("seeded");
         let read: BranchCreated = serde_json::from_value(older).unwrap();
-        assert_eq!(read, BranchCreated { pushed_by: None, ..created }, "a payload from before the field has no pusher");
+        let want = BranchCreated { pushed_by: None, seeded: false, ..created };
+        assert_eq!(read, want, "a payload from before the fields has no pusher and is not seeded");
+    }
+
+    #[test]
+    fn branch_pushed_round_trips_first_push_and_reads_an_older_payload_as_false() {
+        let pushed = BranchPushed {
+            repository: "0123456789abcdef0123456789abcdef".into(),
+            branch: "fedcba9876543210fedcba9876543210".into(),
+            branch_name: "feature".into(),
+            previous_head: "aa".repeat(32),
+            head: "bb".repeat(32),
+            pushed_by: Some("player-1".into()),
+            revision_number: Some(3),
+            first_push: true,
+        };
+        let json = serde_json::to_value(&pushed).unwrap();
+        assert_eq!(json["first_push"], true);
+        assert_eq!(serde_json::from_value::<BranchPushed>(json).unwrap(), pushed);
+
+        let mut older = serde_json::to_value(&pushed).unwrap();
+        older.as_object_mut().unwrap().remove("first_push");
+        let read: BranchPushed = serde_json::from_value(older).unwrap();
+        assert_eq!(read, BranchPushed { first_push: false, ..pushed }, "a payload from before the field is no first push");
     }
 }
