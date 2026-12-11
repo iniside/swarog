@@ -60,10 +60,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   unknown/expired/foreign ticket is `NotFound`, never `Forbidden`. `#[retry_safe]` on
   `delete_account` covers only the gateway→accounts internal-edge replay (the receipt
   answers it); a client re-POST is a 401 only once the gateway's next `token_state` pull
-  carries the user revocation. Ten modules
+  carries the user revocation. Eleven modules
   (`characters`, `inventory`, `friends`, `groups`, `notifications`, `wallet`,
-  `storage`, `authz`, `review`, `party`) subscribe to `user.deleted` (`audit` logs it as an eleventh
-  subscriber, a sink), nine of them tombstone the user in a per-module
+  `storage`, `authz`, `review`, `tracker`, `party`) subscribe to `user.deleted` (`audit` logs it as a twelfth
+  subscriber, a sink), ten of them tombstone the user in a per-module
   table and drain it via a five-minute `user-purge` sweep (`party`
   purges in the delivery tx and keeps a permanent tombstone). Tracker row and open gaps:
   `docs/roadmap/feature-tracker.md` (`accounts` self-delete),
