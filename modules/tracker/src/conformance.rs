@@ -1,6 +1,6 @@
 //! Minimal factual probes consumed by `tools/conformance`.
 //!
-//! Policy and expected outcomes live in the tool. Each probe runs a `trackerapi::User` op itself,
+//! Policy and expected outcomes live in the tool. Each probe runs a `trackerapi::User` or `Items` op itself,
 //! never a re-stated length check: every cap below is checked BEFORE the op's first pool, authz or
 //! directory call, so an at-cap value gets past the guard and reaches the unreachable capabilities
 //! (answering Unavailable, or NotFound for a project id that is no uuid), and only an over-cap value
@@ -16,8 +16,9 @@ use authzapi::{
 };
 use opsapi::{Error, Identity, Status};
 use pgpipe::{Config, Pipe};
-use trackerapi::User as _;
+use trackerapi::{Items as _, User as _};
 
+use crate::items::CreateItem;
 use crate::service::Projects;
 
 /// A well-formed user id for the directory to look up.
@@ -251,4 +252,68 @@ pub fn conformance_add_area_name_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_rename_area_name_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.rename_area(id, NO_PROJECT.into(), NO_PROJECT.into(), filler(len)).await })
+}
+
+/// `Items::create_item` in `NO_PROJECT` with one field set by `set`; every other field passes its cap.
+fn create_item_rejected(set: impl FnOnce(&mut CreateItem)) -> bool {
+    let mut new = CreateItem {
+        project: NO_PROJECT.into(),
+        title: "title".into(),
+        body: String::new(),
+        item_type: "bug".into(),
+        priority: String::new(),
+        flags: Vec::new(),
+        area: String::new(),
+        owner: String::new(),
+        delegate: String::new(),
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut new);
+    invalid(|svc, id| async move {
+        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model } = new;
+        svc.create_item(id, project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_TITLE_BYTES`, through `Items::create_item`.
+#[doc(hidden)]
+pub fn conformance_create_item_title_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.title = filler(len))
+}
+
+/// `trackerapi::MAX_BODY_BYTES`, through `Items::create_item`.
+#[doc(hidden)]
+pub fn conformance_create_item_body_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.body = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::create_item`.
+#[doc(hidden)]
+pub fn conformance_create_item_model_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.model = filler(len))
+}
+
+/// `trackerapi::MAX_FLAGS`, through `Items::create_item`: `len` distinct flags.
+#[doc(hidden)]
+pub fn conformance_create_item_flags_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.flags = (0..len).map(|i| format!("flag-{i}")).collect())
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `owner`, through `Items::create_item`.
+#[doc(hidden)]
+pub fn conformance_create_item_owner_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.owner = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `delegate`, through `Items::create_item`.
+#[doc(hidden)]
+pub fn conformance_create_item_delegate_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.delegate = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::create_item`.
+#[doc(hidden)]
+pub fn conformance_create_item_on_behalf_of_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.on_behalf_of = filler(len))
 }

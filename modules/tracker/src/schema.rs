@@ -130,7 +130,36 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
     ('later', 'With a decision record, replaces Deferred.', 3)
 ON CONFLICT (name) DO NOTHING;"#;
 
+/// Columns added to a table after its first release; `migrate` refuses a table without one.
+const ADDED_COLUMNS: [(&str, &str); 1] = [("projects", "next_n")];
+
+/// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`]. An absent table passes;
+/// the DDL creates it.
+async fn refuse_stale_tables(pool: &PgPool) -> anyhow::Result<()> {
+    for (table, column) in ADDED_COLUMNS {
+        let stale: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
+                             WHERE table_schema = 'tracker' AND table_name = $1) \
+                AND NOT EXISTS (SELECT 1 FROM information_schema.columns \
+                                 WHERE table_schema = 'tracker' AND table_name = $1 \
+                                   AND column_name = $2)",
+        )
+        .bind(table)
+        .bind(column)
+        .fetch_one(pool)
+        .await?;
+        if stale {
+            anyhow::bail!(
+                "tracker: tracker.{table} has no {column} column. \
+                 Remedy: DROP SCHEMA tracker CASCADE; and reboot."
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
+    refuse_stale_tables(pool).await?;
     Ddl::new(pool)
         .sql(SCHEMA_DDL)
         .sql(ITEM_DDL)

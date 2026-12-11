@@ -143,3 +143,20 @@ async fn project_checks_match_the_contract_limits() {
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
 }
+
+#[tokio::test]
+async fn migrate_refuses_a_projects_table_without_next_n() {
+    let _lock = DB_LOCK.lock().await;
+    let pool = pool().await;
+    drop_schema(&pool).await;
+    sqlx::query("CREATE SCHEMA tracker").execute(&pool).await.unwrap();
+    sqlx::query("CREATE TABLE tracker.projects (id uuid PRIMARY KEY, key text NOT NULL)").execute(&pool).await.unwrap();
+    let err = migrate(&pool).await.unwrap_err().to_string();
+    assert_eq!(
+        err,
+        "tracker: tracker.projects has no next_n column. Remedy: DROP SCHEMA tracker CASCADE; and reboot."
+    );
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    assert_booted(&pool).await;
+}

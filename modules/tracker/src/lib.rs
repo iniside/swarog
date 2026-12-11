@@ -26,6 +26,10 @@ mod schema_tests;
 #[cfg(test)]
 mod areas_tests;
 #[cfg(test)]
+mod item_purge_tests;
+#[cfg(test)]
+mod items_tests;
+#[cfg(test)]
 mod members_tests;
 #[cfg(test)]
 mod purge_tests;

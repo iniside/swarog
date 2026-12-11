@@ -1,4 +1,4 @@
-//! The project, member and area ops' fixture: the local Postgres, an in-memory authz and an
+//! The project, member, area and item ops' fixture: the local Postgres, an in-memory authz and an
 //! in-memory accounts directory.
 
 use std::collections::HashMap;
@@ -12,8 +12,9 @@ use authzapi::{
 };
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
-use trackerapi::{User, ACTIONS, CREATE_PROJECT, DEFAULT_ROLES, PROJECT_CREATOR_ROLE};
+use trackerapi::{Items, User, ACTIONS, CREATE_PROJECT, DEFAULT_ROLES, PROJECT_CREATOR_ROLE};
 
+use crate::items::CreateItem;
 use crate::schema::migrate;
 use crate::schema_tests::DB_LOCK;
 use crate::service::Projects;
@@ -322,13 +323,14 @@ pub(crate) struct Fixture {
     _lock: tokio::sync::MutexGuard<'static, ()>,
 }
 
-/// An empty `tracker.projects`, held for the test against the schema tests' drops. `ALICE` holds
+/// An empty `tracker.items` and `tracker.projects`, held for the test against the schema tests' drops. `ALICE` holds
 /// the global create-project; ALICE, BOB and CAROL have handles.
 pub(crate) async fn fixture() -> Fixture {
     let lock = DB_LOCK.lock().await;
     assert!(!testdb::skip_allowed(), "tracker tests require strict testdb");
     let pool = testdb::test_pool().await.expect("live Postgres required");
     migrate(&pool).await.unwrap();
+    sqlx::query("DELETE FROM tracker.items").execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM tracker.projects").execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM tracker.purged_users").execute(&pool).await.unwrap();
     let pipe = testdb::test_pipe().await.expect("live Postgres required");
@@ -355,6 +357,15 @@ impl Fixture {
         store::by_key(&self.pipe, key).await.unwrap()
     }
 
+    /// `new` through `Items::create_item` as `user`.
+    pub(crate) async fn create_item(&self, user: &str, new: CreateItem) -> Result<trackerapi::Item, Error> {
+        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model } = new;
+        let items: &dyn Items = &self.projects;
+        items
+            .create_item(who(user), project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model)
+            .await
+    }
+
     /// A pending row of `ALICE`: her create whose grant answered Unavailable.
     pub(crate) async fn pending(&self, key: &str, public: bool) -> ProjectRow {
         self.authz.grant_answers.lock().unwrap().push(Error::unavailable("authz down"));
@@ -363,6 +374,23 @@ impl Fixture {
         let row = self.row(key).await.expect("the unanswered grant leaves the row");
         assert!(!row.granted);
         row
+    }
+}
+
+/// A `bug` titled `title` in `project`, every other field not given.
+pub(crate) fn new_item(project: &str, title: &str) -> CreateItem {
+    CreateItem {
+        project: project.into(),
+        title: title.into(),
+        body: String::new(),
+        item_type: "bug".into(),
+        priority: String::new(),
+        flags: Vec::new(),
+        area: String::new(),
+        owner: String::new(),
+        delegate: String::new(),
+        on_behalf_of: String::new(),
+        model: String::new(),
     }
 }
 
