@@ -188,8 +188,8 @@ fn the_installer_portal_policy_is_lore_ops_review_ops_and_three_inbox_ops() {
         .find_map(|line| line.trim().strip_prefix("SWAROG_PORTAL_API_POLICY="))
         .expect("portal.sh sets SWAROG_PORTAL_API_POLICY");
     let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
-    let mut ops: Vec<&str> = loreapi::player_rpc::wire_ops().iter().map(|op| op.method).collect();
-    ops.extend(reviewapi::player_rpc::wire_ops().iter().map(|op| op.method));
+    let mut ops: Vec<&str> = loreapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
+    ops.extend(reviewapi::user_rpc::wire_ops().iter().map(|op| op.method));
     ops.extend(["notifications.list", "notifications.markRead", "notifications.markAllRead"]);
     wanted.sort_unstable();
     ops.sort_unstable();
@@ -197,7 +197,7 @@ fn the_installer_portal_policy_is_lore_ops_review_ops_and_three_inbox_ops() {
     assert_eq!(wanted, ops);
 
     // The three inbox names are real wire ops, and the policy leaves out the one it must.
-    let inbox: Vec<&str> = notificationsapi::player_rpc::wire_ops().iter().map(|op| op.method).collect();
+    let inbox: Vec<&str> = notificationsapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
     for name in ["notifications.list", "notifications.markRead", "notifications.markAllRead"] {
         assert!(inbox.contains(&name), "{name} is not a notifications wire op");
     }

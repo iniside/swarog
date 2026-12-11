@@ -50,11 +50,11 @@ fn phase_a() -> Vec<(&'static str, Vec<opsapi::RouteBinding>)> {
         ("match", matchapi::match_rpc::route_bindings()),
         ("leaderboard", leaderboardapi::leaderboard_rpc::route_bindings()),
         ("wallet", walletapi::user_rpc::route_bindings()),
-        ("notifications", notificationsapi::player_rpc::route_bindings()),
+        ("notifications", notificationsapi::user_rpc::route_bindings()),
         ("friends", friendsapi::user_rpc::route_bindings()),
         ("groups", groupsapi::user_rpc::route_bindings()),
         ("storage", storageapi::user_rpc::route_bindings()),
-        ("party", partyapi::player_rpc::route_bindings()),
+        ("party", partyapi::user_rpc::route_bindings()),
     ]
 }
 

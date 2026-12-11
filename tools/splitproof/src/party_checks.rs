@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use partyapi::player_rpc::{
+use partyapi::user_rpc::{
     METHOD_ACCEPT, METHOD_CREATE, METHOD_HEARTBEAT, METHOD_INVITE, METHOD_KICK, METHOD_LEAVE,
 };
 use partyapi::{NOT_READY, PUSH_INVITE_TOPIC, PUSH_STATE_TOPIC};
