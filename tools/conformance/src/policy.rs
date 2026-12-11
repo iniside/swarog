@@ -3746,7 +3746,9 @@ fn tracker() -> Entry {
                 // resolve handles (`find_by_handle`) and hydrate holders (`users_by_id`) through
                 // it, and its Unavailable must pass through too, never a default that answers
                 // UNKNOWN_HANDLE or blank handles. The member ops ask authz first, so the second
-                // case drives the hydrate (`Projects::handles`) directly.
+                // case drives the hydrate (`Projects::handles`) directly; it proves only that
+                // helper. The `find_by_handle` lookup and the callers of `handles` have no case
+                // yet (docs/todo/tracker.md).
                 Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
                     name: "tracker create over an unreachable authz capability",
                     probe: Arc::new(|| {
