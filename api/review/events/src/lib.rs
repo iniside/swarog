@@ -4,7 +4,7 @@
 //! Each topic is emitted INSIDE the transaction that writes the change, so the event is
 //! durable iff the change is. `merge_request_id` is in every payload and is a consumer's key;
 //! ordering is per subscription, so never infer order across topics. `number` is the merge
-//! request's short number in its repository (`reviewapi::MergeRequest::number`), `0` on an event
+//! request's short number, one sequence for every repository (`reviewapi::MergeRequest::number`), `0` on an event
 //! written before it existed.
 //!
 //! **Payloads carry the actor's HANDLE and the merge request's title and author**, as

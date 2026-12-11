@@ -23,7 +23,7 @@ use crate::checks::{
     UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::internal;
-use crate::store::{is_unique_violation, ListFilter, NewComment, NewMergeRequest, Store};
+use crate::store::{is_open_pair_violation, ListFilter, NewComment, NewMergeRequest, Store};
 
 pub struct Service {
     pub(crate) store: Store,
@@ -278,7 +278,7 @@ impl Service {
     ) -> Result<MergeRequest, Error> {
         let merge_request = match self.store.insert_merge_request_tx(tx, new).await {
             Ok(mr) => mr,
-            Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
+            Err(e) if is_open_pair_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
             Err(e) => return Err(internal(e)),
         };
         self.store
@@ -827,7 +827,7 @@ impl Player for Service {
         let mut tx = self.begin_in(&merge_request, STATE_CLOSED, Some(&caller), &[]).await?;
         let reopened = match self.store.reopen_tx(&mut tx, &id).await {
             Ok(mr) => mr,
-            Err(e) if is_unique_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
+            Err(e) if is_open_pair_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
             Err(e) => return Err(internal(e)),
         };
         // Target pushes while the request was closed were not checked.

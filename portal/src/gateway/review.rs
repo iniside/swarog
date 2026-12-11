@@ -15,7 +15,7 @@ fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct MergeRequest {
     pub(crate) id: String,
-    /// The merge request's number in its repository, `!1`, `!2`…: what users see; the id stays in URLs.
+    /// The merge request's number, one sequence for every repository, `!1`, `!2`…: what users see; the id stays in URLs.
     pub(crate) number: i64,
     pub(crate) repository: String,
     pub(crate) source_branch: String,

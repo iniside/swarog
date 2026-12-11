@@ -776,6 +776,20 @@ impl Fixture {
     async fn revisions(&self) -> (StatusCode, String) {
         self.page(&format!("{}/revisions", self.path(&self.mine))).await
     }
+
+    /// The number the fake gave merge request `id`.
+    pub(crate) fn number_of(&self, id: &str) -> i64 {
+        let state = self.gateway.state.lock().unwrap();
+        state.reviews.merge_requests.iter().find(|m| m["id"] == id).expect("no such merge request")["number"].as_i64().unwrap()
+    }
+}
+
+/// The crumb and the header of a merge request sub-page, each showing `!number`.
+pub(crate) fn assert_numbered(body: &str, title: &str, number: i64) {
+    let crumb = format!(r#"">!{number}</a><span class="sep">/</span>"#);
+    assert!(body.contains(&crumb), "the crumb {crumb} missing: {body}");
+    let header = format!(r#"{title} <span class="mr-id" style="font-size: 16px">!{number}</span></h1>"#);
+    assert!(body.contains(&header), "the header {header} missing: {body}");
 }
 
 impl Fixture {
@@ -826,6 +840,7 @@ async fn revisions_are_listed_newest_first_back_to_the_fork_point_each_linking_i
     assert!(links.windows(2).all(|w| w[0] < w[1]), "newest first: {links:?}");
     assert!(!body.contains(">Change 2</a>"), "the fork point is the target's revision, not listed: {body}");
     assert!(body.contains("<b>3 revisions</b>") && !body.contains("fork point unknown"), "{body}");
+    assert_numbered(&body, "Mine open", f.number_of(&f.mine));
     let walked = f.lore.state.lock().unwrap().histories.clone();
     assert_eq!(walked.len(), 1, "one history read");
     assert_eq!((walked[0].source.clone(), walked[0].target.clone()), (Some(sig(5)), Some(sig(2))));

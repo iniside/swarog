@@ -89,7 +89,7 @@ pub(crate) struct Fan {
     pub(crate) repository: String,
     /// The merge request id.
     pub(crate) subject: String,
-    /// The merge request's number in its repository.
+    /// The merge request's number, one sequence for every repository.
     pub(crate) number: i64,
     /// The merge request title.
     pub(crate) title: String,

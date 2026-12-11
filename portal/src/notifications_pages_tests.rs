@@ -1,7 +1,7 @@
 //! The notifications page end to end over the fake gateway: the Unread and All tabs (one `notifications.list` call each,
 //! the unread count on the Unread tab only), the review links (plus the file's anchor), the cursor, the inbox-unknown
 //! state of a failed read, and the Mark as read and Mark all as read forms: CSRF first, one op call, 303 back to the
-//! tab, a refusal's banner. Merge requests show as `!number` (per repository) on a list, a page header and a row,
+//! tab, a refusal's banner. Merge requests show as `!number` (one sequence for every repository) on a list, a page header and a row,
 //! never as their id. The shell's bell: its unread count from one list read on an ordinary signed-in page (none
 //! for a count of 0 or a failed read, which never fails the page), the notifications page's own read reused, and no
 //! call for a signed-out page.
@@ -27,7 +27,9 @@ impl Fixture {
     }
 
     fn inbox_amend(&self, id: &str, fields: Value) {
-        self.gateway.state.lock().unwrap().inbox.amend(id, fields);
+        let mut state = self.gateway.state.lock().unwrap();
+        let state = &mut *state;
+        state.inbox.amend(id, fields, &state.reviews.merge_requests);
     }
 
     /// The calls the gateway took to `path`.
@@ -90,6 +92,9 @@ async fn review_rows_link_their_merge_request_plus_the_file_and_other_kinds_link
     f.inbox_amend(&requested, json!({ "subject": f.mine, "actor_handle": "Bob#5678" }));
     let mail = f.inbox_notify("operator.mail", "Maintenance tonight", false);
     f.inbox_amend(&mail, json!({ "repository": "" }));
+    // A row written before rows carried a number reads 0: no `!0`.
+    let unnumbered = f.inbox_notify("review.closed", "Unnumbered MR", false);
+    f.inbox_amend(&unnumbered, json!({ "subject": "00000000-0000-4000-8000-00000000dead", "actor_handle": "Bob#5678" }));
     let (status, page) = f.page("/notifications?tab=all").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let mr = format!("/r/{REPO}/mr/{}", f.mine);
@@ -102,18 +107,24 @@ async fn review_rows_link_their_merge_request_plus_the_file_and_other_kinds_link
     assert!(page.contains(r#"<div class="n-quote">Why here?</div>"#), "{page}");
     assert!(page.contains("Maintenance tonight"), "{page}");
     assert!(!page.contains(r#">Maintenance tonight</a>"#), "a kind that is no review links nothing: {page}");
+    let mine = f.gateway.state.lock().unwrap().reviews.merge_requests.iter().find(|m| m["id"] == f.mine.as_str()).unwrap()["number"].as_i64().unwrap();
+    let numbered = format!(r#"commented on <span class="mr-id">!{mine}</span> <a href="{}">Commented MR</a>"#, escaped(&format!("{mr}/files")));
+    assert!(page.contains(&numbered), "{numbered} missing: {page}");
+    let bare = format!(r#"<a href="{}">Unnumbered MR</a>"#, escaped(&format!("/r/{REPO}/mr/00000000-0000-4000-8000-00000000dead")));
+    assert!(page.contains(&bare), "{bare} missing: {page}");
+    assert!(!page.contains("!0<"), "no row shows !0: {page}");
 }
 
 #[tokio::test]
 async fn merge_requests_show_their_number_in_the_repository_and_never_the_id() {
     let f = fixture().await;
-    // The fixture adds `mine` then `theirs` to REPO and `elsewhere` to OTHER: !1, !2 and a fresh !1.
+    // The fixture adds `mine` then `theirs` to REPO and `elsewhere` to OTHER: one counter numbers them !1, !2, !3.
     let numbers: Vec<(String, String, i64)> = f.gateway.state.lock().unwrap().reviews.merge_requests.iter()
         .map(|m| (m["title"].as_str().unwrap().to_string(), m["id"].as_str().unwrap().to_string(), m["number"].as_i64().unwrap()))
         .collect();
     let by_title = |title: &str| numbers.iter().find(|(t, _, _)| t == title).map(|(_, id, n)| (id.clone(), *n)).unwrap();
     let ((mine, one), (theirs, two), (_, other)) = (by_title("Mine open"), by_title("Theirs open"), by_title("Elsewhere open"));
-    assert_eq!((mine.as_str(), one, two, other), (f.mine.as_str(), 1, 2, 1), "numbers count per repository");
+    assert_eq!((mine.as_str(), one, two, other), (f.mine.as_str(), 1, 2, 3), "one sequence for every repository");
     let shown_as_id = |page: &str, id: &str| page.contains(&format!(">{id}<")) || page.contains(&format!("!{id}"));
 
     let (status, list) = f.page(&format!("/r/{REPO}/merge-requests")).await;
@@ -131,7 +142,7 @@ async fn merge_requests_show_their_number_in_the_repository_and_never_the_id() {
     assert!(!shown_as_id(&page, &theirs), "the page shows the id: {page}");
 
     let commented = f.inbox_notify("review.commented", "Theirs open", false);
-    f.inbox_amend(&commented, json!({ "subject": theirs, "number": 2, "actor_handle": "Bob#5678" }));
+    f.inbox_amend(&commented, json!({ "subject": theirs, "actor_handle": "Bob#5678" }));
     let (status, page) = f.page("/notifications?tab=all").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"commented on <span class="mr-id">!2</span>"#), "the row: {page}");

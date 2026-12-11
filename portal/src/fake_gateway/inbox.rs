@@ -65,10 +65,18 @@ impl Inbox {
         value
     }
 
-    /// Sets `fields` (an object) on the row whose id is `id`: a subject, a file, an actor, say.
-    pub(crate) fn amend(&mut self, id: &str, fields: Value) {
+    /// Sets `fields` (an object) on the row whose id is `id`: a subject, a file, an actor, say. A `subject` naming
+    /// one of `merge_requests` also sets that merge request's `number` unless `fields` sets one, as notifications
+    /// copies it from the event.
+    pub(crate) fn amend(&mut self, id: &str, fields: Value, merge_requests: &[Value]) {
         let row = self.rows.iter_mut().find(|r| r.value["id"] == id).expect("no such notification");
-        for (key, value) in fields.as_object().expect("an object") {
+        let fields = fields.as_object().expect("an object");
+        if let Some(subject) = fields.get("subject") {
+            if let Some(mr) = merge_requests.iter().find(|m| &m["id"] == subject) {
+                row.value["number"] = mr["number"].clone();
+            }
+        }
+        for (key, value) in fields {
             row.value[key] = value.clone();
         }
     }

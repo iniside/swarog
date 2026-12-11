@@ -230,6 +230,35 @@ async fn a_player_purge_deletes_their_requests_and_marks_and_clears_their_handle
     .await;
 }
 
+/// Purging the author of the highest-numbered merge request of a live repository frees no number: the
+/// next merge request there takes a greater one.
+#[tokio::test]
+async fn a_purged_highest_number_is_never_reused() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    let gone = player();
+    with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
+        let _purges = PURGES.lock().await;
+        f.authz.grant_read(&gone, &repository);
+        f.directory.insert(&gone, "Gus#0003");
+        let author = reader(&f, &repository, "Ann#0001");
+        let kept = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let newest = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
+        assert!(kept.number < newest.number);
+
+        player_deleted(&f, &p, &gone).await;
+        assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
+        assert!(f.svc.store.merge_request(&newest.id).await.unwrap().is_none(), "the newest is purged");
+        assert!(f.svc.store.merge_request(&kept.id).await.unwrap().is_some(), "the repository stays live");
+
+        let next = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        assert!(next.number > newest.number, "the purged !{} came back as !{}", newest.number, next.number);
+    })
+    .await;
+}
+
 /// The closer and merger columns name a player who wrote no comment or reviewer row: the sweep
 /// still reaches their repository and clears both ids and handles, and leaves another player's.
 #[tokio::test]

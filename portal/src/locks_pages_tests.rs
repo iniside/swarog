@@ -370,6 +370,13 @@ fn mr_link(repository: &str, id: &str, title: &str) -> String {
     format!(r#"<a href="{}">{title}</a>"#, escaped(&format!("/r/{repository}/mr/{id}")))
 }
 
+/// `mr_link` after the merge request's `!number`, as a lock row shows it.
+fn numbered_link(f: &Fixture, repository: &str, id: &str, title: &str) -> String {
+    let state = f.gateway.state.lock().unwrap();
+    let number = state.reviews.merge_requests.iter().find(|m| m["id"] == id).unwrap()["number"].as_i64().unwrap();
+    format!(r#"<span class="mr-id">!{number}</span> {}"#, mr_link(repository, id, title))
+}
+
 #[tokio::test]
 async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_list_and_one_listing_per_repository() {
     let f = mine(vec![
@@ -384,6 +391,8 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page.matches(&mr_link(REPO, &here, "Game work")).count(), 2, "{page}");
     assert_eq!(page.matches(&mr_link(OTHER, &there, "Art work")).count(), 1, "{page}");
+    assert_eq!(page.matches(&numbered_link(&f, REPO, &here, "Game work")).count(), 2, "{page}");
+    assert_eq!(page.matches(&numbered_link(&f, OTHER, &there, "Art work")).count(), 1, "{page}");
     assert!(page.contains("1 of your locks is stale."), "{page}");
     assert!(page.contains(&format!(r#"href="{}">art</a>"#, escaped(&format!("/r/{OTHER}")))), "{page}");
     let locks = f.calls_to("/lore/my-locks/list");

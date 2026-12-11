@@ -179,8 +179,13 @@ pub(crate) struct NewComment<'a> {
     pub(crate) thread_root: Option<&'a str>,
 }
 
-pub(crate) fn is_unique_violation(e: &sqlx::Error) -> bool {
-    matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("23505"))
+/// The partial unique index of open merge requests, one per repository, source and target.
+pub(crate) const OPEN_PAIR_INDEX: &str = "merge_requests_open_idx";
+
+/// `e` is a unique violation of [`OPEN_PAIR_INDEX`]; any other unique violation is not.
+pub(crate) fn is_open_pair_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(db)
+        if db.code().as_deref() == Some("23505") && db.constraint() == Some(OPEN_PAIR_INDEX))
 }
 
 /// A queued merge check as a worker claimed it; `previous_head` is where the walk stops. With a
@@ -435,18 +440,16 @@ impl Store {
         Ok(rows.into_iter().map(|(file, revision)| ViewedFile { file, revision }).collect())
     }
 
-    /// Numbers the row `max(number) + 1` of its repository; the caller holds the repository's lock.
+    /// The row's number comes from the column's identity sequence, one for every repository.
     pub(crate) async fn insert_merge_request_tx(
         &self,
         conn: &mut PgConnection,
         new: &NewMergeRequest<'_>,
     ) -> Result<MergeRequest, sqlx::Error> {
         let sql = format!(
-            "INSERT INTO review.merge_requests (id, repository, number, source_branch, target_branch, source_head, \
+            "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, \
              base_head, title, description, author_id, author_handle, state, draft, labels) \
-             VALUES (gen_random_uuid(), $1, \
-                     (SELECT coalesce(max(number), 0) + 1 FROM review.merge_requests WHERE repository = $1), \
-                     $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {}",
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {}",
             *MR_COLUMNS
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))

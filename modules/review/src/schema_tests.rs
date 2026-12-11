@@ -31,6 +31,12 @@ async fn stale_table_guard_names_every_added_column() {
             run(format!("ALTER TABLE {schema}.{owner} ADD COLUMN {column} text")).await;
             checked += 1;
         }
+        if table == "merge_requests" {
+            let refused = crate::refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
+            assert!(refused.contains("merge_requests.number is not an identity column") && refused.contains(&remedy), "{refused}");
+            run(format!("ALTER TABLE {schema}.merge_requests DROP COLUMN number")).await;
+            run(format!("ALTER TABLE {schema}.merge_requests ADD COLUMN number bigint GENERATED ALWAYS AS IDENTITY")).await;
+        }
         crate::refuse_stale_tables(&pool, &schema).await.expect("current tables pass");
     }
     assert_eq!(checked, crate::ADDED_COLUMNS.len(), "every added column belongs to one of the three tables");

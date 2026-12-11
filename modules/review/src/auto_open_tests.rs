@@ -151,10 +151,11 @@ async fn a_create_racing_an_auto_open_gets_another_number() {
         let created = created.unwrap();
         let mut numbers: Vec<i64> = requests(&f, &repository).await.iter().map(|mr| mr.number).collect();
         numbers.sort();
-        assert_eq!(numbers, vec![1, 2], "the create numbered {}", created.number);
+        assert!(numbers.len() == 2 && numbers[0] < numbers[1], "two distinct numbers: {numbers:?}");
+        assert!(numbers.contains(&created.number), "the create numbered {}", created.number);
         let mut opened: Vec<i64> = opened_events(&p, &repository).await.iter().map(|e| e["number"].as_i64().unwrap()).collect();
         opened.sort();
-        assert_eq!(opened, vec![1, 2]);
+        assert_eq!(opened, numbers);
     })
     .await;
 }

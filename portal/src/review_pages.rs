@@ -103,7 +103,7 @@ struct Link {
 struct Row {
     title: String,
     href: String,
-    /// The merge request's number in its repository, shown as `!number`.
+    /// The merge request's number, shown as `!number`.
     number: i64,
     draft: bool,
     labels: Vec<String>,

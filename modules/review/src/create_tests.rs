@@ -56,7 +56,7 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
 }
 
 #[tokio::test]
-async fn numbers_count_up_per_repository_and_ride_every_event() {
+async fn numbers_increase_across_repositories_and_ride_every_event() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (first, second, target) = (lore_id(), lore_id(), lore_id());
@@ -72,9 +72,9 @@ async fn numbers_count_up_per_repository_and_ride_every_event() {
         let a1 = create_plain(&f, &author, &first, &lore_id(), &target).await.unwrap();
         let b1 = create_plain(&f, &author, &second, &lore_id(), &target).await.unwrap();
         let a2 = create_plain(&f, &author, &first, &lore_id(), &target).await.unwrap();
-        assert_eq!((a1.number, a2.number, b1.number), (1, 2, 1), "one sequence per repository");
+        assert!(0 < a1.number && a1.number < b1.number && b1.number < a2.number, "one sequence for every repository: {a1:?} {b1:?} {a2:?}");
         let view = f.svc.get(Identity::player(&author), a2.id.clone(), String::new(), 0).await.unwrap();
-        assert_eq!(view.merge_request.number, 2);
+        assert_eq!(view.merge_request.number, a2.number);
 
         let mut opened: Vec<(String, i64)> = opened_events(&p, &first)
             .await
@@ -82,7 +82,7 @@ async fn numbers_count_up_per_repository_and_ride_every_event() {
             .map(|e| (e["merge_request_id"].as_str().unwrap().to_string(), e["number"].as_i64().unwrap()))
             .collect();
         opened.sort_by_key(|(_, n)| *n);
-        assert_eq!(opened, vec![(a1.id.clone(), 1), (a2.id.clone(), 2)]);
+        assert_eq!(opened, vec![(a1.id.clone(), a1.number), (a2.id.clone(), a2.number)]);
 
         f.svc
             .edit(Identity::player(&author), a2.id.clone(), "Renamed".to_string(), String::new())
@@ -98,7 +98,7 @@ async fn numbers_count_up_per_repository_and_ride_every_event() {
         for topic in ["review.updated", "review.commented", "review.reviewed", "review.closed", "review.reopened"] {
             let events = events_of(&p, topic, &a2.id).await;
             assert_eq!(events.len(), 1, "{topic}");
-            assert_eq!(events[0]["number"].as_i64(), Some(2), "{topic} carries the number");
+            assert_eq!(events[0]["number"].as_i64(), Some(a2.number), "{topic} carries the number");
         }
     })
     .await;

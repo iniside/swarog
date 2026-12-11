@@ -596,4 +596,6 @@ a. **review** [opus] — `review.merge_requests` gains `number bigint NOT NULL` 
 b. **notifications** [opus] — a review row stores the number (a new column on the inbox table, `ADDED_COLUMNS` or the module's equivalent; rolls out by DROP of the notifications schema), returned by `list` beside `subject`. Crates: notifications, notificationsapi.
 c. **portal** [opus] — show `!{number}` instead of the uuid: merge-request.html (crumb, h1, sidebar Id), merge-request-files.html, merge-request-revisions.html, merge-request-lists.html, my-locks.html, and the notification rows; the fake gateway carries the number. Crates: portal.
 
+Errata (owner ruling 2026-12-11): the number is a plain global increment, not per repository. `number` is `bigint GENERATED ALWAYS AS IDENTITY` with `UNIQUE (number)`, one sequence for every repository, never reused (a per-repository `max+1` gave a purged highest number to the next merge request while inbox rows still showed it); an existing `review` schema whose `number` is not an identity column is refused at `migrate` (`DROP SCHEMA review CASCADE`). Only the open-pair unique index maps to Conflict `OPEN_EXISTS`; the portal prints no `!0` for a notification row without a number.
+
 No golden bless or verifyctl here; contracts.txt and the public-api baseline (reviewapi, notificationsapi) are blessed at Step 15.

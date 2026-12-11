@@ -116,7 +116,7 @@ struct Kept {
 /// What every page of a merge request shows over its tabs.
 #[derive(Serialize)]
 pub(crate) struct Head {
-    /// The merge request's number in its repository, shown as `!number`.
+    /// The merge request's number, shown as `!number`.
     number: i64,
     title: String,
     badge: &'static str,

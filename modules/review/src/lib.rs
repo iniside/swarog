@@ -58,12 +58,14 @@ use tokio::task::JoinHandle;
 /// pusher of the target push a merge was found in (a `merge_checks` row's `pushed_by`, set only on a
 /// target push row), NULL and empty otherwise. `comments.side` is `old` or `new` on a line comment.
 /// An `auto_opens` row is a draft to open from a new branch at its first push, claimed like a merge check.
+/// `merge_requests.number` comes from one identity sequence for every repository: never written by an insert,
+/// never reused, a purged row's number included.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
     id            uuid PRIMARY KEY,
     repository    text NOT NULL,
-    number        bigint NOT NULL,
+    number        bigint GENERATED ALWAYS AS IDENTITY,
     source_branch text NOT NULL,
     target_branch text NOT NULL,
     source_head   text NOT NULL,
@@ -86,7 +88,7 @@ CREATE TABLE IF NOT EXISTS review.merge_requests (
     merged_by_handle text NOT NULL DEFAULT '',
     CONSTRAINT merge_requests_state_check CHECK (state IN ('open','closed','merged')),
     CONSTRAINT merge_requests_branches_differ CHECK (source_branch <> target_branch),
-    CONSTRAINT merge_requests_number_key UNIQUE (repository, number)
+    CONSTRAINT merge_requests_number_key UNIQUE (number)
 );
 CREATE TABLE IF NOT EXISTS review.reviewers (
     merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
@@ -199,6 +201,21 @@ async fn refuse_stale_tables(pool: &sqlx::PgPool, schema: &str) -> anyhow::Resul
                  Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
             );
         }
+    }
+    // Numbered per repository before the global sequence: the column exists but no insert fills it.
+    let unsequenced: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns \
+                         WHERE table_schema = $1 AND table_name = 'merge_requests' \
+                           AND column_name = 'number' AND is_identity = 'NO')",
+    )
+    .bind(schema)
+    .fetch_one(pool)
+    .await?;
+    if unsequenced {
+        anyhow::bail!(
+            "review: {schema}.merge_requests.number is not an identity column. \
+             Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
+        );
     }
     Ok(())
 }

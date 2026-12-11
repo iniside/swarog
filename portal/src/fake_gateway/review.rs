@@ -38,6 +38,8 @@ pub(crate) struct Reviews {
     /// The answer every op on one merge request but `get` gives, when set.
     pub(crate) write_refusal: Option<(StatusCode, &'static str)>,
     next_id: u64,
+    /// The last number `add` gave: one counter for every repository, as review's sequence.
+    last_number: i64,
 }
 
 impl Default for Reviews {
@@ -55,6 +57,7 @@ impl Default for Reviews {
             unreadable: Vec::new(),
             write_refusal: None,
             next_id: 0,
+            last_number: 0,
         }
     }
 }
@@ -123,7 +126,8 @@ impl Reviews {
     pub(crate) fn add(&mut self, repository: &str, source: &str, target: &str, title: &str, author_id: &str, state: &str) -> Value {
         assert!(is_lore_id(source) && is_lore_id(target), "branch ids, not names: {source:?} {target:?}");
         let id = self.next_uuid();
-        let number = 1 + self.merge_requests.iter().filter(|m| m["repository"] == repository).count();
+        self.last_number += 1;
+        let number = self.last_number;
         let handle = self.handle_of(author_id);
         let merge_request = json!({
             "id": id,

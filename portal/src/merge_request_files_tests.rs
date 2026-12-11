@@ -214,6 +214,7 @@ async fn the_page_shows_the_tabs_with_files_changed_on() {
     let tabs = tabs(&body);
     assert!(tabs.contains(&format!(r#"<a class="tab on" href="{href}/files">Files changed</a>"#)), "{tabs}");
     assert_eq!(tabs.matches(" on\"").count(), 1, "one tab on: {tabs}");
+    crate::merge_request_pages::tests::assert_numbered(&body, "Mine open", f.number_of(&f.mine));
 }
 
 /// The form under a row, the row after the threads row when it has threads.

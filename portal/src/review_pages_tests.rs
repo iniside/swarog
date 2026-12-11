@@ -591,6 +591,8 @@ async fn recently_merged_reads_the_merged_state_of_the_asked_filter_on_the_open_
     let merged = panel(&page);
     assert!(merged.contains("<th>Source revision</th>"), "{page}");
     assert!(merged.contains(">Mine merged</a>"), "{page}");
+    let number = f.gateway.state.lock().unwrap().reviews.merge_requests.iter().find(|m| m["title"] == "Mine merged").unwrap()["number"].as_i64().unwrap();
+    assert!(merged.contains(&format!(r#"<span class="mono">!{number}</span> · "#)), "Mine merged's !{number}: {page}");
     assert!(merged.contains("Bob#5678</span>"), "{page}");
     let revision = "a".repeat(64);
     let link = format!(r#"<a class="mono" href="{}">rev:{revision}</a>"#, escaped(&format!("/r/{REPO}/rev/{revision}")));

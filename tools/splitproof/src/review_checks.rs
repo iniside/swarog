@@ -513,9 +513,9 @@ pub(super) async fn seed_purge(pool: &PgPool, s: &FriendPlayer, t: &FriendPlayer
     let mut ids = Vec::new();
     for (player, source) in [(s, "aa"), (t, "bb")] {
         let id: String = sqlx::query_scalar(
-            "INSERT INTO review.merge_requests (id, repository, number, source_branch, target_branch, source_head, base_head, \
+            "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, base_head, \
                      title, description, author_id, author_handle, state, draft, labels) \
-             VALUES (gen_random_uuid(), $1, $5, repeat($2, 16), repeat('cc', 16), repeat('1', 64), repeat('2', 64), \
+             VALUES (gen_random_uuid(), $1, repeat($2, 16), repeat('cc', 16), repeat('1', 64), repeat('2', 64), \
                      'purge fixture', '', $3::uuid::text, $4, 'open', false, '{}') \
              RETURNING id::text",
         )
@@ -523,7 +523,6 @@ pub(super) async fn seed_purge(pool: &PgPool, s: &FriendPlayer, t: &FriendPlayer
         .bind(source)
         .bind(&player.player_id)
         .bind(&player.handle)
-        .bind(ids.len() as i64 + 1)
         .fetch_one(&mut *tx)
         .await
         .context("seed a review purge merge request")?;

@@ -192,7 +192,7 @@ struct MineParams {
 
 #[derive(Serialize)]
 struct MergeRequestLink {
-    /// The merge request's number in its repository, shown as `!number`.
+    /// The merge request's number, shown as `!number`.
     number: i64,
     title: String,
     href: String,

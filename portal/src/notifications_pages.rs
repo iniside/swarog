@@ -81,7 +81,7 @@ struct Row {
     actor: String,
     /// What happened, after the actor; for a kind that is no review, the notification's title.
     verb: String,
-    /// The merge request's number in its repository, for a review notification.
+    /// The merge request's number, for a review notification.
     number: i64,
     title: String,
     /// The merge request's page, plus the file's anchor when the notification names a file; empty for other kinds.
