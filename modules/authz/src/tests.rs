@@ -537,7 +537,7 @@ async fn grant_checks_its_principal() {
     let too_long = format!("{user}0");
     for bad in ["not-a-uuid", "", moved_hyphen.as_str(), too_long.as_str()] {
         expect_err(grant(&svc, &kind, "r", bad, CREATOR_ROLE).await, Status::Invalid, MALFORMED_USER_ID);
-        expect_err(svc.revoke(kind.clone(), "r".into(), user(bad)).await, Status::Invalid, MALFORMED_USER_ID);
+        expect_err(svc.revoke(kind.clone(), "r".into(), self::user(bad)).await, Status::Invalid, MALFORMED_USER_ID);
     }
     let oversized = "a".repeat(MAX_PRINCIPAL_ID_BYTES + 1);
     let e = grant(&svc, &kind, "r", &oversized, CREATOR_ROLE).await.unwrap_err();
@@ -559,9 +559,9 @@ async fn grant_checks_its_principal() {
     assert_eq!(grant_of(&pool, &kind, "r", &user).await.as_deref(), Some("viewer"));
     assert_eq!(grants_on(&pool, &kind, "r").await, 1, "two spellings of one uuid made two principals");
 
-    let r = down.grant(kind.clone(), "r2".into(), user(&user), CREATOR_ROLE.into()).await;
+    let r = down.grant(kind.clone(), "r2".into(), self::user(&user), CREATOR_ROLE.into()).await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
-    let r = down.grant_creator(kind.clone(), "r2".into(), user(&user)).await;
+    let r = down.grant_creator(kind.clone(), "r2".into(), self::user(&user)).await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
     let e = down.grant(kind.clone(), "r2".into(), bot(), CREATOR_ROLE.into()).await.unwrap_err();
     assert_eq!(e.status, Status::Unavailable);
@@ -938,19 +938,19 @@ async fn set_global_role_replaces_and_clear_is_idempotent() {
     declare(&svc, &kind, &["read"]).await;
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
 
-    svc.set_global_role(&kind, &user(&user), "viewer").await.unwrap();
-    svc.set_global_role(&kind, &user(&user.to_uppercase()), CREATOR_ROLE).await.unwrap();
+    svc.set_global_role(&kind, &self::user(&user), "viewer").await.unwrap();
+    svc.set_global_role(&kind, &self::user(&user.to_uppercase()), CREATOR_ROLE).await.unwrap();
     assert_eq!(global_of(&pool, &kind, &user).await.as_deref(), Some(CREATOR_ROLE));
-    let r = svc.set_global_role(&kind, &user(&user), "ghost").await;
+    let r = svc.set_global_role(&kind, &self::user(&user), "ghost").await;
     expect_err(r, Status::NotFound, UNKNOWN_ROLE);
-    let r = svc.set_global_role(&kind, &user(&stranger), "viewer").await;
+    let r = svc.set_global_role(&kind, &self::user(&stranger), "viewer").await;
     expect_err(r, Status::NotFound, UNKNOWN_USER);
-    let r = down.set_global_role(&kind, &user(&user), "viewer").await;
+    let r = down.set_global_role(&kind, &self::user(&user), "viewer").await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
     assert_eq!(global_of(&pool, &kind, &user).await.as_deref(), Some(CREATOR_ROLE));
 
-    svc.clear_global_role(&kind, &user(&user)).await.unwrap();
-    svc.clear_global_role(&kind, &user(&user)).await.unwrap();
+    svc.clear_global_role(&kind, &self::user(&user)).await.unwrap();
+    svc.clear_global_role(&kind, &self::user(&user)).await.unwrap();
     assert_eq!(global_of(&pool, &kind, &user).await, None);
     cleanup(&pool, &[&kind], &[]).await;
 }
