@@ -151,7 +151,7 @@ impl TxHandler for PruneHandler {
                             &groupsevents::MEMBER_LEFT,
                             &groupsevents::MemberLeft {
                                 group_id,
-                                player_id,
+                                user_id: player_id,
                                 actor_id: String::new(),
                                 reason: groupsevents::REASON_EXPIRED.to_string(),
                             },

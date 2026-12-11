@@ -851,7 +851,7 @@ impl User for Service {
                     &groupsevents::MEMBER_JOINED,
                     &groupsevents::MemberJoined {
                         group_id,
-                        player_id,
+                        user_id: player_id,
                         role: ROLE_MEMBER.to_string(),
                     },
                 )
@@ -979,7 +979,7 @@ impl User for Service {
                     &groupsevents::MEMBER_JOINED,
                     &groupsevents::MemberJoined {
                         group_id,
-                        player_id,
+                        user_id: player_id,
                         role: ROLE_MEMBER.to_string(),
                     },
                 )
