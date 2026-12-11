@@ -36,6 +36,8 @@ and tracker ids are created with `user` names from the start. Roadmap row: `docs
    explicit go-ahead right before the host wipe.
 8. Owner, 2026-12-11, after the plan audit: `experiments/` is frozen and ignored, and admindiff is ignored for now
    because it will be deleted later ("do not implement yet"). Neither is renamed; see Exclusions.
+9. Owner, 2026-12-11: "do not run cargo before step is finished", clarified as **verify only at a batch boundary** —
+   steps land as individual unverified commits and one serialized build/test pass covers each batch (errata under I7).
 
 **Exclusions:** the C# client (`clients/csharp`, `tools/csharp-client-gen`) and weles (`deploy/gen-*`). These are not
 renamed. If a contract rename breaks one of their builds, only the compile fix (a symbol path) is applied.
@@ -113,6 +115,14 @@ Step 8 and that is accepted. It is not wired into verifyctl or CI, so nothing ga
   - the core admin goldens
 
   A step reports exactly which of these failed and why. Any other failing test is a step failure.
+
+  **Owner errata, 2026-12-11 (decision 9): verification moves to a batch boundary.** No `cargo` command runs
+  while a batch is being implemented. Each step still lands as its own commit, and its commit body records that it
+  is unverified. The batch boundary is where `cargo build --workspace --all-targets`, `cargo run -p topiccheck`
+  and the per-crate `cargo test -p` runs for every step in that batch execute — one serialized pass, before the
+  batch's review. Batches: Steps 1–8 (contract layers), Steps 9–22 (module internals, verified per group of
+  modules), Steps 23–28. A step that fails at the boundary is fixed in a diagnosed follow-up commit on that step,
+  never folded into the next one.
 - **I8. No file splits, no behaviour change.** Each diff is a rename only. The lock-key separators
   `b"accounts.player.v1\0"` (`modules/accounts/src/store.rs:188`) and `b"authz.player/"`
   (`modules/authz/src/store.rs:27`) change their key space when renamed. That is expected under the wipe and is not a
