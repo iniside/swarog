@@ -523,8 +523,9 @@ with the public client token (an anonymous visitor, or a signed-in player with n
 - (f) Errata (2026-12-11, review of (e), approved by the owner "przerob"): (e)'s review side cannot tell a new branch
   from one lore saw for the first time after a schema rebuild (both are `branch_created` with no pusher), and its
   "first push" spans two subscriptions with no order between them. Lore decides both instead:
-  - Lore: `lore.branch_created` gains `seeded: bool` (serde default false): true when `lore.branch_heads` held no row
-    for that repository before this reconcile (a first sighting or a rebuild). A branch created unseeded with no
+  - Lore: `lore.branch_created` gains `seeded: bool` (serde default false): true when the repository had never been reconciled
+    before (recorded in a new table `lore.reconciled_repositories`; a first sighting or a rebuild, not merely a repository
+    with no branches). A branch created unseeded with no
     pusher is recorded in a new table `lore.first_pushes` (repository, branch id; a new table, so no drop of the
     `lore` schema); the reconcile that first lists it at another head removes the record in the same transaction and
     emits that `lore.branch_pushed` with `first_push: true` (serde default false). A deleted branch drops its record.
@@ -534,7 +535,7 @@ with the public client token (an anonymous visitor, or a signed-in player with n
     minutes.
   - Review: the draft is queued from `lore.branch_created` naming a pusher with `seeded` false, or from
     `lore.branch_pushed` with `first_push` and a pusher; `review.awaiting_pushes` and its purge and 7-day drop go
-    (DROP TABLE in migrate). D2-D5 unchanged. (c)'s promise holds again: a rebuild or first sighting opens nothing.
+    (no DROP in migrate: migrate is create-only; (e) was never deployed, a leftover local table is dropped by hand). D2-D5 unchanged. (c)'s promise holds again: a rebuild or first sighting opens nothing.
 
 ### Step 19: Branch switcher on Files and History (added 2026-12-11, approved by the owner 2026-12-11)
 
