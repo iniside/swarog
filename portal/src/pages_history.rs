@@ -6,6 +6,7 @@
 use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, Revision};
 use lore_wire::urc::model::Revision as ListedRevision;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -16,6 +17,7 @@ use crate::lore::history::{Diff, Divergence, DIFF_CAP};
 use crate::lore::linked::Link;
 use crate::lore::{ListedRepository, LISTING_CAP};
 use crate::merge_request_pages::{query_value, Thread};
+use crate::review_pages::segment;
 use crate::pages::{ago, size, RepoView};
 use crate::views::{initials, Names, User};
 
@@ -651,6 +653,12 @@ pub(crate) struct BranchInput<'a> {
     pub(crate) divergence: Option<Divergence>,
 }
 
+/// The open merge request, draft or not, whose source is a branch.
+pub(crate) struct SourceOf {
+    pub(crate) id: String,
+    pub(crate) draft: bool,
+}
+
 /// What the branches page is built from.
 pub(crate) struct BranchesInput<'a> {
     pub(crate) user: Option<User>,
@@ -663,6 +671,8 @@ pub(crate) struct BranchesInput<'a> {
     pub(crate) late: bool,
     /// The account names of the heads' authors.
     pub(crate) names: &'a Names,
+    /// The open merge request of each source branch, by branch id hex.
+    pub(crate) merge_requests: &'a HashMap<String, SourceOf>,
     pub(crate) now_ms: u64,
 }
 
@@ -694,6 +704,14 @@ struct BranchRow {
     compare_href: String,
     /// The new merge request form from this branch into the default branch; empty on the default row.
     new_href: String,
+    /// The open merge request from this branch, shown instead of the new merge request form.
+    merge_request: Option<RowMergeRequest>,
+}
+
+#[derive(Serialize)]
+struct RowMergeRequest {
+    href: String,
+    draft: bool,
 }
 
 #[derive(Serialize)]
@@ -721,7 +739,7 @@ fn bar(count: usize) -> u32 {
 /// The branches page; ahead/behind are "since fork" (D11 Q15) and absent for a branch not forked
 /// from the default branch. `late` when the reads stopped at the page's deadline.
 pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
-    let BranchesInput { user, repo, default, inputs, cut, late, names, now_ms } = input;
+    let BranchesInput { user, repo, default, inputs, cut, late, names, merge_requests, now_ms } = input;
     let rows = inputs
         .iter()
         .map(|input| {
@@ -735,11 +753,16 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
                     format!("{}/mr/new?head={}", repo.href, query_value(name)),
                 )
             };
+            let merge_request = merge_requests
+                .get(&hex(&input.branch.id))
+                .filter(|_| !is_default)
+                .map(|mr| RowMergeRequest { href: format!("{}/mr/{}", repo.href, segment(&mr.id)), draft: mr.draft });
             BranchRow {
                 name: name.clone(),
                 default: is_default,
                 compare_href,
                 new_href,
+                merge_request,
                 head: input.head.map(|r| Head {
                     number: r.number,
                     href: format!("{}/rev/{}", repo.href, hex(&r.signature)),

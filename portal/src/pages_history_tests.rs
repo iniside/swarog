@@ -280,7 +280,7 @@ fn a_diff_past_a_row_cap_is_too_large_and_one_past_the_deadline_took_too_long() 
 /// The branches page of `inputs` against `main`, every author shown by id prefix, at `NOW`.
 fn branches_of(user: Option<User>, main: &Branch, inputs: &[BranchInput<'_>], cut: bool, late: bool) -> BranchesPage {
     let names = Names::default();
-    pages_history::branches(BranchesInput { user, repo: view(), default: main, inputs, cut, late, names: &names, now_ms: NOW })
+    pages_history::branches(BranchesInput { user, repo: view(), default: main, inputs, cut, late, names: &names, merge_requests: &HashMap::new(), now_ms: NOW })
 }
 
 #[test]

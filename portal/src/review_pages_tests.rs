@@ -2,8 +2,8 @@
 //! and filter of the cross-repository list with the `review.list` filters it sends, the tab and filter counts,
 //! repository names from the one `lore.list` page, a repository's own list and its tab count, the cursor and its Older
 //! and Newer links, the Recently merged panel, side reads that fail or outlast their budget, the sidebar's Merge
-//! requests section, the retry page when `review.list` is unavailable, a query that names nothing known and the
-//! sign-in redirect.
+//! requests section, the retry page when `review.list` is unavailable, a query that names nothing known, the
+//! sign-in redirect and the Branches page's merge request buttons.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -375,6 +375,44 @@ async fn the_drafts_tab_lists_open_drafts_apart_from_open_and_the_repository_tab
     assert!(page.contains(r#"Merge requests <span class="count">3</span>"#), "{page}");
     let (_, page) = f.page(&format!("/r/{REPO}")).await;
     assert!(page.contains(r#"Merge requests <span class="count">3</span></a>"#), "{page}");
+}
+
+/// The ids of the merge requests titled `titles` in `f`'s gateway.
+fn ids(f: &Fixture, titles: &[&str]) -> Vec<String> {
+    let state = f.gateway.state.lock().unwrap();
+    let id = |title: &&str| state.reviews.merge_requests.iter().find(|m| m["title"] == *title).unwrap()["id"].as_str().unwrap().to_string();
+    titles.iter().map(id).collect()
+}
+
+#[tokio::test]
+async fn a_branch_with_an_open_merge_request_or_draft_links_it_and_one_without_offers_a_new_one() {
+    let f = fixture().await;
+    let [mine, other] = <[String; 2]>::try_from(ids(&f, &["Mine open", "Other open"])).unwrap();
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.reviews.merge_requests.iter_mut().find(|m| m["id"] == other.as_str()).unwrap()["draft"] = json!(1);
+    }
+    let (status, page) = f.page(&format!("/r/{REPO}/branches")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let link = |id: &str, label: &str| format!(r#"<a class="btn sm" href="{}">{label}</a>"#, escaped(&format!("/r/{REPO}/mr/{id}")));
+    assert!(page.contains(&link(&mine, "View merge request")), "{page}");
+    assert!(page.contains(&link(&other, "Open draft")), "{page}");
+    // feature/done (merged) and feature/ask (closed) keep the form.
+    assert_eq!(page.matches(&escaped("/mr/new?head=")).count(), 2, "{page}");
+    let mut asked: Vec<(String, String, i64)> =
+        f.lists().iter().filter(|c| c.body["limit"] == 100).map(|c| (field(c, "repository"), field(c, "state"), c.body["limit"].as_i64().unwrap())).collect();
+    asked.sort();
+    assert_eq!(asked, [(REPO.to_string(), "draft".to_string(), 100), (REPO.to_string(), "open".to_string(), 100)]);
+}
+
+#[tokio::test]
+async fn the_branches_page_offers_a_new_merge_request_on_every_branch_while_review_is_unavailable() {
+    let f = fixture().await;
+    f.unavailable();
+    let (status, page) = f.page(&format!("/r/{REPO}/branches")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page.matches(&escaped("/mr/new?head=")).count(), 4, "{page}");
+    assert!(!page.contains("View merge request") && !page.contains("Open draft"), "{page}");
 }
 
 #[tokio::test]

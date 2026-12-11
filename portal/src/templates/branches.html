@@ -41,7 +41,7 @@
               <td><span class="dim">—</span></td><td><span class="dim">—</span></td><td><span class="dim">—</span></td>
               {%- endif %}
               <td>{% if row.default %}<span class="dim small">base</span>{% elif row.ab %}<div class="ab"><span class="n">{{ row.ab.behind }}</span><span class="bar l"><i style="width: {{ row.ab.behind_width }}px"></i></span><span class="bar r"><i style="width: {{ row.ab.ahead_width }}px"></i></span><span class="n">{{ row.ab.ahead }}</span></div>{% else %}<span class="dim">—</span>{% endif %}</td>
-              <td>{% if not row.default %}<span class="row" style="gap: 6px; justify-content: flex-end"><a class="btn sm" href="{{ row.compare_href }}">Compare</a>{% if user %}<a class="btn sm" href="{{ row.new_href }}">New merge request</a>{% endif %}</span>{% endif %}</td>
+              <td>{% if not row.default %}<span class="row" style="gap: 6px; justify-content: flex-end"><a class="btn sm" href="{{ row.compare_href }}">Compare</a>{% if user %}{% if row.merge_request %}<a class="btn sm" href="{{ row.merge_request.href }}">{% if row.merge_request.draft %}Open draft{% else %}View merge request{% endif %}</a>{% else %}<a class="btn sm" href="{{ row.new_href }}">New merge request</a>{% endif %}{% endif %}</span>{% endif %}</td>
             </tr>
             {%- else %}
             <tr><td colspan="6" class="dim">No branches.</td></tr>

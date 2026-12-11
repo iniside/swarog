@@ -554,6 +554,8 @@ zakladce merge requests, oprocz tego ze trzeba te przyciski naprawic". Chosen: a
   "Open draft" (a draft) or "View merge request" linking to it instead of "New merge request". A branch with none, or
   past the page limit, keeps "New merge request". A review outage leaves the page as today (no button change), never
   an error page.
+  Errata (2026-12-11, implementation): (b) reads two `list` pages, state `open` and state `draft`, up to
+  `MAX_PAGE_LIMIT` each, since (a) makes `open` exclude drafts; the two run together within a 1 s budget.
 - (c) Contract: one string value and one additive count field; the review contract/public-api baselines change at Step 15.
 - (d) 20 `[opus]` core-implementer, two commits (Drafts; Branches). Tests: `cargo test -p review`, `-p reviewapi` crate
   if separate, `-p portal`; list and counts by draft, the tab links, a branch row with a draft, with a ready MR, with

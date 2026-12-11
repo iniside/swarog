@@ -2,6 +2,7 @@
 //! branch list. Each reads through [`Repo`], builds a model in [`crate::pages_history`] and renders it; a
 //! Lore failure becomes the D6 page.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,10 +17,13 @@ use serde::Deserialize;
 use tonic::codegen::Bytes;
 
 use crate::browse_pages::{failed, now_ms, open, page, signed_in};
+use crate::gateway::review::ListFilter;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{HistoryQuery, RevisionRef};
+use crate::lore::RepositoryId;
 use crate::pages_history::{
-    self, BranchInput, BranchesInput, HistoryInput, Read, RevisionInput, DIFF_TIME, MAX_BRANCH_DETAIL, MAX_DIFFS,
+    self, BranchInput, BranchesInput, HistoryInput, Read, RevisionInput, SourceOf, DIFF_TIME, MAX_BRANCH_DETAIL,
+    MAX_DIFFS,
 };
 use crate::session::Session;
 use crate::Portal;
@@ -31,6 +35,10 @@ const READS_AT_ONCE: usize = 4;
 /// How long one page waits for its diff pairs or branch details together; past it the page shows
 /// what was read and says so.
 pub(crate) const READS_TIME: Duration = Duration::from_secs(15);
+/// Merge requests of one state the branches page reads (`reviewapi::MAX_PAGE_LIMIT`).
+const MERGE_REQUESTS_PAGE: u32 = 100;
+/// How long the branches page waits for its merge requests, a decoration it renders without.
+const MERGE_REQUESTS_TIME: Duration = Duration::from_secs(1);
 
 /// The outputs of `reads`, at most [`READS_AT_ONCE`] in flight, in order, until all are done or
 /// `deadline` passes; `true` with them when it passed first.
@@ -193,6 +201,36 @@ async fn revision(
     }
 }
 
+/// The open merge request of each source branch of repository `hex`, by branch id hex, the newest when several: one
+/// `review.list` page of the open ones and one of the drafts. Empty for a visitor not signed in and when a read fails
+/// or outlasts [`MERGE_REQUESTS_TIME`].
+async fn merge_requests(portal: &Portal, session: Option<&Session>, hex: &str) -> HashMap<String, SourceOf> {
+    let Some(session) = session else { return HashMap::new() };
+    let token = session.login.lock().await.access_token.clone();
+    let review = portal.gateway.review(&token);
+    let open = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
+    let draft = ListFilter { repository: hex, state: "draft", ..ListFilter::default() };
+    let both = async { tokio::try_join!(review.list(&open, "", MERGE_REQUESTS_PAGE), review.list(&draft, "", MERGE_REQUESTS_PAGE)) };
+    let (open, draft) = match tokio::time::timeout(MERGE_REQUESTS_TIME, both).await {
+        Ok(Ok(pages)) => pages,
+        Ok(Err(error)) => {
+            tracing::warn!("the open merge requests of the branches could not be read: {error}");
+            return HashMap::new();
+        }
+        Err(_) => {
+            tracing::warn!("the open merge requests of the branches were not read within {MERGE_REQUESTS_TIME:?}");
+            return HashMap::new();
+        }
+    };
+    let mut newest: HashMap<String, (String, SourceOf)> = HashMap::new();
+    for mr in open.items.into_iter().chain(draft.items) {
+        if newest.get(&mr.source_branch).is_none_or(|(at, _)| *at < mr.created_at) {
+            newest.insert(mr.source_branch.clone(), (mr.created_at, SourceOf { id: mr.id, draft: mr.draft }));
+        }
+    }
+    newest.into_iter().map(|(branch, (_, source))| (branch, source)).collect()
+}
+
 async fn branches(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
@@ -229,7 +267,11 @@ async fn branches(
             tokio::join!(head, divergence)
         });
         let details: Vec<_> = details.collect();
-        let (mut details, late) = gather(details, tokio::time::Instant::now() + READS_TIME).await;
+        let repository = RepositoryId::parse(&id).map(|id| id.hex()).unwrap_or_default();
+        let ((mut details, late), merge_requests) = tokio::join!(
+            gather(details, tokio::time::Instant::now() + READS_TIME),
+            merge_requests(&portal, session.as_deref(), &repository),
+        );
         details.resize_with(opened.branches.entries.len(), || (None, None));
         let inputs = opened
             .branches
@@ -248,6 +290,7 @@ async fn branches(
             cut: opened.branches.cut,
             late,
             names: &names,
+            merge_requests: &merge_requests,
             now_ms: now_ms(),
         }))
     }
