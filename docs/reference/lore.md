@@ -295,4 +295,4 @@ Split proof `[LU1]`-`[LU8]` (monolith twins `[LU1m]`-`[LU8m]`) call both service
 h2c through the front, with login, exchanged and service tokens (`tools/splitproof/src/lore_user_checks.rs`).
 
 The user ops: split proof `[LP*]` with monolith twins, through gateway-svc in the split
-(`tools/splitproof/src/lore_player_checks.rs`).
+(`tools/splitproof/src/lore_http_checks.rs`).

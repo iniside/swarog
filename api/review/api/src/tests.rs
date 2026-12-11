@@ -22,7 +22,7 @@ const MUTATIONS: [&str; 10] = [
 ];
 
 #[test]
-fn describe_covers_exactly_the_player_ops() {
+fn describe_covers_exactly_the_user_ops() {
     let described: BTreeSet<String> = user_rpc::describe().ops.into_iter().map(|o| o.method).collect();
     let expected: BTreeSet<String> = READS.iter().chain(MUTATIONS.iter()).map(|m| m.to_string()).collect();
     assert_eq!(described, expected);
@@ -47,7 +47,7 @@ fn only_reads_are_retry_safe() {
 }
 
 #[test]
-fn every_op_is_a_player_post_and_ids_ride_the_path() {
+fn every_op_is_a_user_post_and_ids_ride_the_path() {
     for op in user_rpc::describe().ops {
         assert_eq!(op.auth, AuthReq::User, "{}", op.method);
         assert_eq!(op.verb, "POST", "{}", op.method);

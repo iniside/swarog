@@ -104,7 +104,7 @@ members = [
     "tools/demoseed",
     "tools/loadgen",
     "tools/admindiff",
-    # External C# client generator (Step 2): scrapes the player-reachable API (runtime
+    # External C# client generator (Step 2): scrapes the user-reachable API (runtime
     # route_bindings() ∪ syn source parse) into a typed manifest; the C# emitter is Step 3.
     "tools/csharp-client-gen",
     # Ops-catalog generator (Faza C): links every api/*/api crate and projects their
@@ -279,7 +279,7 @@ linkme = "0.3"
 # the portable Rust implementation, no C or assembly built.
 blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 hdrhistogram = "7"
-# loadgen's WS player front. Default features only: the client handshake, no TLS stack, as axum's `ws`.
+# loadgen's WS user front. Default features only: the client handshake, no TLS stack, as axum's `ws`.
 # The 0.29 line axum 0.8.9's `ws` feature resolves, so the lock keeps one tokio-tungstenite.
 tokio-tungstenite = "0.29"
 
