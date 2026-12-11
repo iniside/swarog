@@ -8,6 +8,21 @@ _None._
 
 ## Open
 
+### Known limits (lore-portal-review step 17)
+
+- [ ] **Account names hidden from visitors**
+  Pages opened with the anonymous token (visitors, and signed-in players with no grant on a public repository) make no lore.users call and show 8-character id prefixes; names there need a public op.
+- [ ] **My locks shows the viewer's own id prefix**
+  A lock with no handle on My locks shows the viewer's id prefix (portal/src/locks_pages.rs:322) though the session knows their handle.
+- [ ] **Lock owner name lookup almost never finds a name**
+  lore.users reads the same accounts directory that already fills owner_handle (portal/src/locks_pages.rs:141), so the call only helps when lore's own handle lookup failed.
+- [ ] **No test for the anonymous names path**
+  No test checks that an anonymous page makes no lore.users call and shows the prefix (portal/src/views.rs:63).
+- [ ] **One malformed id blanks a page's names**
+  lore.users refuses the whole batch when one id is over 64 bytes; the portal drops only empty ids (portal/src/views.rs:62).
+- [ ] **Conformance input golden red since step 8c hides new drift**
+  The golden misses the review.openCounts row; until the end-of-plan bless any new input key fails with the same message. Before blessing, diff the regenerated golden and accept only planned rows.
+
 ### Known limits (lore-portal-review step 13c)
 
 - [ ] **Proper UI for opening a merge request**
