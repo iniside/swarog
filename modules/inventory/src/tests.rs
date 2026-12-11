@@ -2215,7 +2215,7 @@ async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
     ];
     assert_eq!(admin_rows(t), want);
     assert_eq!(t.page.total, Some(4));
-    assert_eq!(all.meta.as_deref(), Some(format!("4 items · owner player:{pid}").as_str()));
+    assert_eq!(all.meta.as_deref(), Some(format!("4 items · owner user:{pid}").as_str()));
     let label = t.rows[0].cells[3].label.as_ref().expect("a character owner is labelled");
     assert_eq!((label.kind.as_str(), label.id.as_str()), ("character", mine.as_str()));
     assert!(t.rows[2].cells[3].label.is_none());

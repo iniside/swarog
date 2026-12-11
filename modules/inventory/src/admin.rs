@@ -403,7 +403,7 @@ fn holding_row(h: &AdminHolding) -> Row {
 }
 
 /// The Inventory tab panel: the page's rows in key order, the Owner and Type selects, the
-/// search, a keyset pager over `total`, and the meta "N items · owner player:<id>".
+/// search, a keyset pager over `total`, and the meta "N items · owner user:<id>".
 pub(crate) fn inventory_body(
     player_id: &str,
     rows: &[AdminHolding],

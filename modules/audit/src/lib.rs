@@ -82,9 +82,9 @@ const DURABLE_TOPICS: &[&str] = &[
 const DURABLE_SPEC_IDS: &[&str] = &[
     "audit.character-created.v1",
     "audit.character-deleted.v1",
-    "audit.player-registered.v1",
-    "audit.player-promoted.v1",
-    "audit.player-deleted.v1",
+    "audit.user-registered.v1",
+    "audit.user-promoted.v1",
+    "audit.user-deleted.v1",
     "audit.config-changed.v1",
     "audit.match-finished.v1",
     "audit.admin-action.v1",
