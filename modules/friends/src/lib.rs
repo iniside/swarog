@@ -1,5 +1,5 @@
-//! `friends` — the social graph. One row per player PAIR, canonically ordered
-//! (`low_id < high_id`), so symmetry and pair-uniqueness are database facts: either player
+//! `friends` — the social graph. One row per user PAIR, canonically ordered
+//! (`low_id < high_id`), so symmetry and pair-uniqueness are database facts: either user
 //! addresses the SAME row, and the unique index — not a read-then-write — is what makes a
 //! crossing pair of requests one relation.
 //!
@@ -49,8 +49,8 @@ CREATE TABLE IF NOT EXISTS friends.edges (
     CONSTRAINT friends_pair_ordered CHECK (low_id < high_id),
     CONSTRAINT friends_state_check  CHECK (state IN ('pending','accepted'))
 );
-CREATE TABLE IF NOT EXISTS friends.purged_players (
-    player_id  uuid PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS friends.purged_users (
+    user_id    uuid PRIMARY KEY,
     handle     text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(),
     swept_at   timestamptz
@@ -139,9 +139,9 @@ impl Module for Friends {
                 "CREATE INDEX friends_requester_idx ON friends.edges (requester_id, state)",
             )
             .index(
-                "friends.purged_players_pending_idx",
-                "CREATE INDEX purged_players_pending_idx \
-                 ON friends.purged_players (player_id) WHERE swept_at IS NULL",
+                "friends.purged_users_pending_idx",
+                "CREATE INDEX purged_users_pending_idx \
+                 ON friends.purged_users (user_id) WHERE swept_at IS NULL",
             )
             .run()
             .await?;
@@ -180,12 +180,12 @@ impl Module for Friends {
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
 
         // The purge tombstone, planted on the HANDED delivery conn so it commits with the
-        // subscription checkpoint, and does no other work: nothing bounds a player's
+        // subscription checkpoint, and does no other work: nothing bounds a user's
         // accepted edges, while `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this handler at 10s,
         // so deleting them here could make no progress and burn failures toward the plane's
         // pause threshold. The deleting (and its `friend.removed` emits) belongs to the
-        // scheduled sweep, which resumes across fires at player granularity; this row is
-        // that sweep's work item and, once swept, the permanent record that this player is
+        // scheduled sweep, which resumes across fires at user granularity; this row is
+        // that sweep's work item and, once swept, the permanent record that this user is
         // gone — redelivery is `ON CONFLICT DO NOTHING`, never a reset of `swept_at`.
         //
         // `Genesis`, not `AfterRegistration`: a lost deletion is a permanent retention leak
@@ -194,7 +194,7 @@ impl Module for Friends {
         let purger = self.svc();
         ctx.bus().on_tx(
             bus::SubscriptionSpec {
-                id: "friends.player-deleted.v1",
+                id: "friends.user-deleted.v1",
                 start: bus::StartPosition::Genesis,
             },
             &accountsevents::USER_DELETED,
@@ -204,7 +204,7 @@ impl Module for Friends {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purger
                         .store
-                        .plant_purged_player_tx(conn, &e.user_id, &e.handle)
+                        .plant_purged_user_tx(conn, &e.user_id, &e.handle)
                         .await
                         .map_err(bus::Error::transport)
                 })
@@ -212,7 +212,7 @@ impl Module for Friends {
         );
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
-        // `scheduler.fired` guarding on the shared `player-purge` name.
+        // `scheduler.fired` guarding on the shared `user-purge` name.
         let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
             svc: self.svc(),
         });

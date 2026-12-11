@@ -20,14 +20,14 @@ use crate::store::{is_invalid_uuid, EdgeRow, Store};
 /// relation.
 pub(crate) const NOT_FOUND: &str = "friend relation not found";
 
-pub(crate) const NO_SUCH_PLAYER: &str = "no player with that handle";
+pub(crate) const NO_SUCH_USER: &str = "no user with that handle";
 
 pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 
 /// What `request` answers a caller whose account is already tombstoned. `Conflict`, not
-/// `NotFound`: the request is well-formed and names a real past player — what is stale is
-/// the identity it carries. A tombstoned TARGET gets [`NO_SUCH_PLAYER`], the directory miss.
-pub(crate) const PLAYER_DELETED: &str = "this account has been deleted";
+/// `NotFound`: the request is well-formed and names a real past user — what is stale is
+/// the identity it carries. A tombstoned TARGET gets [`NO_SUCH_USER`], the directory miss.
+pub(crate) const USER_DELETED: &str = "this account has been deleted";
 
 const B64: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -137,7 +137,7 @@ pub(crate) fn resolve_limit(limit: i64) -> Result<i64, Error> {
 /// capability rejects, so an `Err` is the directory being unreachable. A MISS never reaches
 /// here: it is an absent summary, which keeps its row with empty name and handle.
 fn directory_unavailable(e: Error) -> Error {
-    Error::unavailable(format!("player directory unavailable: {}", e.msg))
+    Error::unavailable(format!("user directory unavailable: {}", e.msg))
 }
 
 /// A `22P02` on the pair-addressed write path can only be the caller's own identity — the
@@ -146,7 +146,7 @@ fn directory_unavailable(e: Error) -> Error {
 /// refused against the accounts-minted `identity.user_id()` before any statement runs.
 fn pair_write_error(e: sqlx::Error) -> Error {
     if is_invalid_uuid(&e) {
-        Error::invalid("player identity is not a valid uuid")
+        Error::invalid("user identity is not a valid uuid")
     } else {
         internal(e)
     }
@@ -163,7 +163,7 @@ fn wire_state(db_state: &str) -> Result<&'static str, Error> {
 
 /// The ONE join between the directory's ids and the database's. Both spaces are canonical
 /// lowercase today, so the case-insensitive compare changes no outcome — it exists so the
-/// two call sites cannot drift into disagreeing about what "the same player" means.
+/// two call sites cannot drift into disagreeing about what "the same user" means.
 fn summary_of<'a>(summaries: &'a [UserSummary], id: &str) -> Option<&'a UserSummary> {
     summaries
         .iter()
@@ -171,7 +171,7 @@ fn summary_of<'a>(summaries: &'a [UserSummary], id: &str) -> Option<&'a UserSumm
 }
 
 /// One party of a relation as an event payload needs it: the id plus the handle SNAPSHOT
-/// taken at emit time. A player the directory does not return keeps an empty handle.
+/// taken at emit time. A user the directory does not return keeps an empty handle.
 pub(crate) struct Party {
     pub(crate) id: String,
     pub(crate) handle: String,
@@ -258,7 +258,7 @@ impl Service {
         identity
             .user_id()
             .map(str::to_string)
-            .ok_or_else(|| Error::invalid("missing player identity"))
+            .ok_or_else(|| Error::invalid("missing user identity"))
     }
 
     /// ONE batched call, made BEFORE any transaction opens: an RPC issued while holding one
@@ -362,16 +362,16 @@ impl Service {
             .lock_pair_tx(tx, me, &target.user_id)
             .await
             .map_err(internal)?;
-        if self.store.is_player_purged_tx(tx, me).await.map_err(internal)? {
-            return Err(Error::conflict(PLAYER_DELETED));
+        if self.store.is_user_purged_tx(tx, me).await.map_err(internal)? {
+            return Err(Error::conflict(USER_DELETED));
         }
         if self
             .store
-            .is_player_purged_tx(tx, &target.user_id)
+            .is_user_purged_tx(tx, &target.user_id)
             .await
             .map_err(internal)?
         {
-            return Err(Error::not_found(NO_SUCH_PLAYER));
+            return Err(Error::not_found(NO_SUCH_USER));
         }
 
         if let Some((edge_id, requester_id)) = self
@@ -512,7 +512,7 @@ impl Service {
 impl User for Service {
     /// Branched by statement, never by a duplicate-key exception: a conflict on the pair
     /// index has three distinct causes, and turning it blindly into an acceptance would let
-    /// a player accept their OWN request with a second POST. The repeat branch emits
+    /// a user accept their OWN request with a second POST. The repeat branch emits
     /// NOTHING.
     async fn request(&self, identity: Identity, target_handle: String) -> Result<Friend, Error> {
         let me = Service::caller(&identity)?;
@@ -528,7 +528,7 @@ impl User for Service {
             .find_by_handle(target_handle)
             .await
             .map_err(directory_unavailable)?
-            .ok_or_else(|| Error::not_found(NO_SUCH_PLAYER))?;
+            .ok_or_else(|| Error::not_found(NO_SUCH_USER))?;
         // Compared against the ACCOUNTS-MINTED identity, not the directory's answer for the
         // caller: a miss on the caller must not open a path to a self-pair, which the pair
         // CHECK would raise as an unmapped 23514.
@@ -688,7 +688,7 @@ impl User for Service {
         Ok(())
     }
 
-    /// The player id comes from `identity` (gateway-verified), NEVER from a body field.
+    /// The user id comes from `identity` (gateway-verified), NEVER from a body field.
     async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<FriendPage, Error> {
         self.page(identity, cursor, limit, STATE_ACCEPTED).await
     }

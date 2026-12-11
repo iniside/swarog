@@ -7,7 +7,7 @@ use sqlx::PgConnection;
 use crate::Service;
 
 /// The purge sweep's consumer-owned subscription id — a durable contract; renaming it
-/// abandons the checkpoint. Separate from `friends.player-deleted.v1` so a paused sweep never
+/// abandons the checkpoint. Separate from `friends.user-deleted.v1` so a paused sweep never
 /// stalls the tombstone, and vice versa. `Genesis` because the sweep must run on a boot that
 /// has never subscribed before.
 pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -15,18 +15,18 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
     start: bus::StartPosition::Genesis,
 };
 
-/// ONE schedule for every module holding a `purged_players` table: the purge-latency promise
+/// ONE schedule for every module holding a `purged_users` table: the purge-latency promise
 /// is a maximum across all of them, so a per-module name would let an operator accelerate
 /// some and leave the rest slower.
 pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
 
-/// Players one fire may sweep, and therefore the transaction-scoped advisory locks the
-/// delivery transaction accumulates: each player swept keeps requests naming that player
+/// Users one fire may sweep, and therefore the transaction-scoped advisory locks the
+/// delivery transaction accumulates: each user swept keeps requests naming that user
 /// blocked until the fire commits. It is equally the claim statement's `LIMIT`, so one
-/// constant decides both; a backlog above 64 players per fire drains over several fires.
-pub(crate) const FRIENDS_PLAYERS_PER_FIRE: i64 = 64;
+/// constant decides both; a backlog above 64 users per fire drains over several fires.
+pub(crate) const FRIENDS_USERS_PER_FIRE: i64 = 64;
 
-/// The sweep's whole wall-clock budget. Exhausting it ends the fire with the players swept so
+/// The sweep's whole wall-clock budget. Exhausting it ends the fire with the users swept so
 /// far KEPT — they commit with the subscription checkpoint and the next fire resumes from
 /// there. A module may not read the plane's env, so it is a bare constant; the operator
 /// constraint that comes with it is that `ASYNCEVENTS_HANDLER_TIMEOUT` must stay above 5s
@@ -42,7 +42,7 @@ struct FiredName {
 }
 
 impl Service {
-    /// Drains the tombstones planted on `user.deleted`: every purged player's edges are
+    /// Drains the tombstones planted on `user.deleted`: every purged user's edges are
     /// deleted and one `friend.removed` is emitted per row. Every delete, every emit, every
     /// `swept_at` stamp and the subscription checkpoint commit together on the handed
     /// delivery tx.
@@ -54,39 +54,39 @@ impl Service {
     ///
     /// The emitted rows are the `DELETE … RETURNING` values, never a prior read, so a
     /// redelivery — which deletes nothing — emits nothing.
-    pub(crate) async fn sweep_purged_players(
+    pub(crate) async fn sweep_purged_users(
         &self,
         conn: &mut PgConnection,
     ) -> Result<(), bus::Error> {
         let started = std::time::Instant::now();
-        // `ORDER BY` names the TABLE's `player_id`: unqualified it binds to the
-        // `player_id::text` output column, which `purged_players_pending_idx` can serve as
+        // `ORDER BY` names the TABLE's `user_id`: unqualified it binds to the
+        // `user_id::text` output column, which `purged_users_pending_idx` can serve as
         // neither the ordering nor an index condition, leaving a seq scan plus a sort inside
         // the delivery tx.
         let due: Vec<(String, String)> = sqlx::query_as(
-            "SELECT player_id::text, handle FROM friends.purged_players \
+            "SELECT user_id::text, handle FROM friends.purged_users \
               WHERE swept_at IS NULL \
-              ORDER BY friends.purged_players.player_id \
+              ORDER BY friends.purged_users.user_id \
               LIMIT $1 FOR UPDATE SKIP LOCKED",
         )
-        .bind(FRIENDS_PLAYERS_PER_FIRE)
+        .bind(FRIENDS_USERS_PER_FIRE)
         .fetch_all(&mut *conn)
         .await
         .map_err(bus::Error::transport)?;
-        for (swept, (player_id, handle)) in due.iter().enumerate() {
+        for (swept, (user_id, handle)) in due.iter().enumerate() {
             self.store
-                .lock_player_tx(&mut *conn, player_id)
+                .lock_user_tx(&mut *conn, user_id)
                 .await
                 .map_err(bus::Error::transport)?;
             let removed = self
                 .store
-                .purge_edges_tx(&mut *conn, player_id)
+                .purge_edges_tx(&mut *conn, user_id)
                 .await
                 .map_err(bus::Error::transport)?;
             for (edge_id, other_id) in removed {
                 let evt = friendsevents::Removed {
                     edge_id,
-                    actor_id: player_id.clone(),
+                    actor_id: user_id.clone(),
                     actor_handle: handle.clone(),
                     other_id,
                     other_handle: String::new(),
@@ -98,16 +98,16 @@ impl Service {
                     .map_err(bus::Error::transport)?;
             }
             sqlx::query(
-                "UPDATE friends.purged_players SET swept_at = now() \
-                  WHERE player_id = $1::uuid",
+                "UPDATE friends.purged_users SET swept_at = now() \
+                  WHERE user_id = $1::uuid",
             )
-            .bind(player_id)
+            .bind(user_id)
             .execute(&mut *conn)
             .await
             .map_err(bus::Error::transport)?;
-            // The budget is spent only at a player boundary — after the emits and the stamp,
+            // The budget is spent only at a user boundary — after the emits and the stamp,
             // never between a row's delete and the `friend.removed` that ends it. Resumption
-            // is therefore at PLAYER granularity: one player whose single `DELETE … RETURNING`
+            // is therefore at USER granularity: one user whose single `DELETE … RETURNING`
             // outruns `ASYNCEVENTS_HANDLER_TIMEOUT` fails identically every retry and pauses
             // this subscription.
             if started.elapsed() >= SWEEP_BUDGET {
@@ -139,7 +139,7 @@ impl TxHandler for PurgeSweepHandler {
             if fired.name != PURGE_SCHEDULE_NAME {
                 return Ok(());
             }
-            self.svc.sweep_purged_players(conn).await
+            self.svc.sweep_purged_users(conn).await
         })
     }
 }

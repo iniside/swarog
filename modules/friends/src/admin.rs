@@ -1,5 +1,5 @@
-//! The `friends` control-plane provider: the player entity's Friends tab (every relation the
-//! player is party to, both states), the tab's count, the dashboard's "Friends purges pending"
+//! The `friends` control-plane provider: the user entity's Friends tab (every relation the
+//! user is party to, both states), the tab's count, the dashboard's "Friends purges pending"
 //! attention item, the `friendship` row kind and its one write, the row-menu "Remove friend…"
 //! on an accepted friendship.
 
@@ -42,10 +42,10 @@ impl FriendsAdmin {
         FriendsAdmin { svc }
     }
 
-    /// The Friends tab: one keyset page of the player's relations, every relation's count and
+    /// The Friends tab: one keyset page of the user's relations, every relation's count and
     /// the pending ones'.
     async fn friends(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
         let (total, pending, _) =
             self.svc.store.admin_counts(id, STATE_PENDING, STATE_ACCEPTED).await.map_err(internal)?;
@@ -60,9 +60,9 @@ impl FriendsAdmin {
         Ok(friends_body(&rows, total, pending, next_cursor))
     }
 
-    /// The tab count: every relation of the player, both states.
+    /// The tab count: every relation of the user, both states.
     async fn count(&self, req: &PanelQuery) -> Result<i64, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let (total, _, _) =
             self.svc.store.admin_counts(id, STATE_PENDING, STATE_ACCEPTED).await.map_err(internal)?;
         Ok(total)
@@ -74,7 +74,7 @@ impl FriendsAdmin {
         Ok(purges_body(pending, &oldest))
     }
 
-    /// The remove modal's spec, naming both players of the bound friendship.
+    /// The remove modal's spec, naming both users of the bound friendship.
     async fn prepare_remove(&self, req: &PrepareCall) -> Result<Then, Error> {
         let edge_id = bound_edge(req.entity.as_ref())?;
         let edge = self.accepted(edge_id).await?;
@@ -156,12 +156,12 @@ fn remove_spec(body: String) -> ConfirmSpec {
     }
 }
 
-/// The entity id of a player panel's request.
-fn player_id(req: &PanelQuery) -> Result<&str, Error> {
+/// The entity id of a user panel's request.
+fn user_id(req: &PanelQuery) -> Result<&str, Error> {
     match &req.entity {
         Some(entity) if entity.kind == KIND && is_uuid_text(&entity.id) => Ok(&entity.id),
         Some(entity) if entity.kind == KIND => Err(Error::invalid(format!("{MODULE}: malformed id"))),
-        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a player"))),
+        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a user"))),
     }
 }
 
@@ -214,18 +214,18 @@ pub(crate) fn count_cell(n: i64) -> Cell {
     text(CellKind::Number, n.to_string())
 }
 
-/// The State badge: "accepted", or a pending relation's direction as the viewed player sees it.
-pub(crate) fn state_cell(state: &str, requester_is_player: bool) -> Cell {
+/// The State badge: "accepted", or a pending relation's direction as the viewed user sees it.
+pub(crate) fn state_cell(state: &str, requester_is_user: bool) -> Cell {
     let (value, tone) = if state == STATE_ACCEPTED {
         (STATE_ACCEPTED.to_string(), Tone::Ok)
     } else {
-        let direction = if requester_is_player { DIRECTION_OUTGOING } else { DIRECTION_INCOMING };
+        let direction = if requester_is_user { DIRECTION_OUTGOING } else { DIRECTION_INCOMING };
         (format!("{state} ({direction})"), Tone::Info)
     };
     Cell { tone: Some(tone), ..text(CellKind::Badge, value) }
 }
 
-/// The User cell: the other player's id, linked to its entity page, which the portal draws as
+/// The User cell: the other user's id, linked to its entity page, which the portal draws as
 /// its label.
 pub(crate) fn user_cell(other_id: &str) -> Cell {
     Cell {
@@ -240,7 +240,7 @@ fn friendship_row(e: &AdminEdge) -> Row {
             .then(|| EntityRef { kind: FRIENDSHIP_KIND.to_string(), id: e.key.edge_id.clone() }),
         cells: vec![
             user_cell(&e.other_id),
-            state_cell(&e.key.state, e.requester_is_player),
+            state_cell(&e.key.state, e.requester_is_user),
             text(CellKind::Text, e.since.clone()),
         ],
         highlight: false,

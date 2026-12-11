@@ -8,8 +8,8 @@ publish = false
 [package.metadata.swarog]
 category = "social"
 
-# The friends impl module: owns schema `friends` (one row per player PAIR, canonically
-# ordered) and provides the player-facing `Player` capability
+# The friends impl module: owns schema `friends` (one row per user PAIR, canonically
+# ordered) and provides the user-facing `User` capability
 # (request/accept/decline/remove/list/pending). It CONSUMES `accountsapi::Directory` to
 # resolve an invite target's handle and to hydrate a page's names — a contract crate, so
 # the accounts impl is never reached. An impl crate: no other module imports it.
@@ -43,7 +43,7 @@ tracing = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# The control-plane contract: `admin.rs` provides the player's Friends tab.
+# The control-plane contract: `admin.rs` provides the user's Friends tab.
 controlplane = { workspace = true }
 
 [dev-dependencies]

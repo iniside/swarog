@@ -39,12 +39,12 @@ pub(crate) struct AdminCursor {
     pub(crate) edge_id: String,
 }
 
-/// One relation as the admin's Friends tab lists it for the viewed player: `other_id` and
-/// `requester_is_player` are decided in SQL against that player.
+/// One relation as the admin's Friends tab lists it for the viewed user: `other_id` and
+/// `requester_is_user` are decided in SQL against that user.
 pub(crate) struct AdminEdge {
     pub(crate) key: AdminCursor,
     pub(crate) other_id: String,
-    pub(crate) requester_is_player: bool,
+    pub(crate) requester_is_user: bool,
     /// `YYYY-MM-DD`.
     pub(crate) since: String,
 }
@@ -56,23 +56,23 @@ pub(crate) struct PairRow {
 }
 
 /// The uuid as its 32 lowercase hex digits, the form every spelling `$1::uuid` treats as one
-/// player shares; a non-uuid keeps its raw bytes.
-fn normalized_player(player_id: &str) -> Vec<u8> {
-    let hex: Vec<u8> = player_id
+/// user shares; a non-uuid keeps its raw bytes.
+fn normalized_user(user_id: &str) -> Vec<u8> {
+    let hex: Vec<u8> = user_id
         .bytes()
         .filter(u8::is_ascii_hexdigit)
         .map(|b| b.to_ascii_lowercase())
         .collect();
-    if hex.len() == 32 { hex } else { player_id.as_bytes().to_vec() }
+    if hex.len() == 32 { hex } else { user_id.as_bytes().to_vec() }
 }
 
-/// Per-player advisory lock key: FNV-1a over a `friends.player/` namespace plus the
-/// normalized uuid, so every spelling of one player takes the SAME lock.
-fn player_lock_key(player_id: &str) -> i64 {
+/// Per-user advisory lock key: FNV-1a over a `friends.user/` namespace plus the
+/// normalized uuid, so every spelling of one user takes the SAME lock.
+fn user_lock_key(user_id: &str) -> i64 {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut h = OFFSET_BASIS;
-    for b in b"friends.player/".iter().copied().chain(normalized_player(player_id)) {
+    for b in b"friends.user/".iter().copied().chain(normalized_user(user_id)) {
         h ^= b as u64;
         h = h.wrapping_mul(PRIME);
     }
@@ -88,13 +88,13 @@ pub(crate) struct Store {
 impl Store {
     /// Taken ON THE TX CONNECTION — a separate pool connection would lose the
     /// serialization — and released at commit/rollback.
-    pub(crate) async fn lock_player_tx(
+    pub(crate) async fn lock_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(player_lock_key(player_id))
+            .bind(user_lock_key(user_id))
             .execute(&mut *conn)
             .await?;
         Ok(())
@@ -107,11 +107,11 @@ impl Store {
         a: &str,
         b: &str,
     ) -> Result<(), sqlx::Error> {
-        let (na, nb) = (normalized_player(a), normalized_player(b));
+        let (na, nb) = (normalized_user(a), normalized_user(b));
         let (first, second) = if na <= nb { (a, b) } else { (b, a) };
-        self.lock_player_tx(&mut *conn, first).await?;
+        self.lock_user_tx(&mut *conn, first).await?;
         if na != nb {
-            self.lock_player_tx(&mut *conn, second).await?;
+            self.lock_user_tx(&mut *conn, second).await?;
         }
         Ok(())
     }
@@ -159,7 +159,7 @@ impl Store {
         .await
     }
 
-    /// The OTHER player already asked, so this request answers it. `requester_id <>
+    /// The OTHER user already asked, so this request answers it. `requester_id <>
     /// $1::uuid` is what stops a caller's own duplicate request from accepting itself — the
     /// consent bypass a blind conflict-means-accept opens with a double POST.
     pub(crate) async fn accept_crossing_tx(
@@ -300,17 +300,17 @@ impl Store {
         }
     }
 
-    /// `true` once this player's deletion tombstone is committed. A plain read: its caller
-    /// holds [`Store::lock_player_tx`] first, so the sweep either committed before the read
+    /// `true` once this user's deletion tombstone is committed. A plain read: its caller
+    /// holds [`Store::lock_user_tx`] first, so the sweep either committed before the read
     /// or waits for the caller's transaction.
-    pub(crate) async fn is_player_purged_tx(
+    pub(crate) async fn is_user_purged_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM friends.purged_players WHERE player_id = $1::uuid")
-                .bind(player_id)
+            sqlx::query_scalar("SELECT 1 FROM friends.purged_users WHERE user_id = $1::uuid")
+                .bind(user_id)
                 .fetch_optional(&mut *conn)
                 .await?;
         Ok(found.is_some())
@@ -318,36 +318,36 @@ impl Store {
 
     /// The purge backlog: tombstones the sweep still owes work
     /// on, and the oldest one's UTC day `YYYY-MM-DD` (`""` when nothing is outstanding).
-    /// `purged_players_pending_idx` serves the predicate, so the cost tracks
-    /// outstanding work rather than the permanent row per deleted player.
+    /// `purged_users_pending_idx` serves the predicate, so the cost tracks
+    /// outstanding work rather than the permanent row per deleted user.
     pub(crate) async fn pending_purges(&self) -> Result<(i64, String), sqlx::Error> {
         let (count, oldest) = sqlx::query_as::<_, (i64, Option<String>)>(
             "SELECT count(*)::bigint, to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') \
-             FROM friends.purged_players WHERE swept_at IS NULL",
+             FROM friends.purged_users WHERE swept_at IS NULL",
         )
         .fetch_one(&self.pool)
         .await?;
         Ok((count, oldest.unwrap_or_default()))
     }
 
-    pub(crate) async fn plant_purged_player_tx(
+    pub(crate) async fn plant_purged_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         handle: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO friends.purged_players (player_id, handle) VALUES ($1::uuid, $2) \
+            "INSERT INTO friends.purged_users (user_id, handle) VALUES ($1::uuid, $2) \
              ON CONFLICT DO NOTHING",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(handle)
         .execute(&mut *conn)
         .await?;
         Ok(())
     }
 
-    /// Every relation the purged player is party to, on EITHER side of the canonical pair
+    /// Every relation the purged user is party to, on EITHER side of the canonical pair
     /// and in EITHER state. No `requester_id` clause: every consent predicate tests it
     /// because the transitions are asymmetric, and a purge is the one operation with no
     /// consent question.
@@ -357,14 +357,14 @@ impl Store {
     pub(crate) async fn purge_edges_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Vec<(String, String)>, sqlx::Error> {
         sqlx::query_as::<_, (String, String)>(
             "DELETE FROM friends.edges WHERE $1::uuid IN (low_id, high_id) \
              RETURNING id::text, \
                        CASE WHEN low_id = $1::uuid THEN high_id ELSE low_id END::text",
         )
-        .bind(player_id)
+        .bind(user_id)
         .fetch_all(&mut *conn)
         .await
     }
@@ -399,7 +399,7 @@ impl Store {
 
     /// A UNION ALL of the two SIDE branches, not one `low_id = $1 OR high_id = $1`: the
     /// `OR` is a BitmapOr plus a sort of every matching row, which the outer `LIMIT` does
-    /// not bound — the keyset would stop being a keyset as a player's graph grows. Each
+    /// not bound — the keyset would stop being a keyset as a user's graph grows. Each
     /// branch has its own index and its own `LIMIT`, so the merge sorts at most `2 * limit`.
     ///
     /// The outer ORDER BY reads the RAW `created_at`/`id` (carried out as
@@ -409,7 +409,7 @@ impl Store {
     /// The keyset tuple breaks the tie on rows sharing a timestamp that a bare `created_at
     /// <` would skip or repeat.
     ///
-    /// A `player_id` that is not a uuid is an EMPTY page, not a 500: a non-uuid identity is
+    /// A `user_id` that is not a uuid is an EMPTY page, not a 500: a non-uuid identity is
     /// party to no relation.
     pub(crate) async fn page(
         &self,
@@ -454,7 +454,7 @@ impl Store {
     /// no single instant of the table ever had.
     pub(crate) async fn admin_counts(
         &self,
-        player_id: &str,
+        user_id: &str,
         pending: &str,
         accepted: &str,
     ) -> Result<(i64, i64, i64), sqlx::Error> {
@@ -466,7 +466,7 @@ impl Store {
         )
         .bind(pending)
         .bind(accepted)
-        .bind(player_id)
+        .bind(user_id)
         .fetch_one(&self.pool)
         .await;
         match res {
@@ -476,13 +476,13 @@ impl Store {
         }
     }
 
-    /// One keyset page of every relation `player_id` is party to, both states: accepted
+    /// One keyset page of every relation `user_id` is party to, both states: accepted
     /// before pending, newest first within a state. Two side branches, each with its own
     /// `LIMIT`, for the reason [`Store::page`] gives; the side indexes lead with `state`,
     /// so each branch reads in index order.
     pub(crate) async fn admin_page(
         &self,
-        player_id: &str,
+        user_id: &str,
         after: Option<&AdminCursor>,
         limit: i64,
     ) -> Result<Vec<AdminEdge>, sqlx::Error> {
@@ -492,7 +492,7 @@ impl Store {
                 let cut = "AND state >= $2 \
                            AND (state > $2 OR (created_at, id) < ($3::timestamptz, $4::uuid))";
                 sqlx::query_as::<_, AdminEdgeTuple>(sqlx::AssertSqlSafe(admin_page_sql(cut, "$5")))
-                    .bind(player_id)
+                    .bind(user_id)
                     .bind(&c.state)
                     .bind(&c.created_at)
                     .bind(&c.edge_id)
@@ -502,7 +502,7 @@ impl Store {
             }
             None => {
                 sqlx::query_as::<_, AdminEdgeTuple>(sqlx::AssertSqlSafe(admin_page_sql("", "$2")))
-                    .bind(player_id)
+                    .bind(user_id)
                     .bind(limit)
                     .fetch_all(&self.pool)
                     .await
@@ -519,11 +519,11 @@ impl Store {
 type AdminEdgeTuple = (String, String, String, String, bool, Option<String>);
 
 fn row_to_admin_edge(row: AdminEdgeTuple) -> AdminEdge {
-    let (edge_id, other_id, state, created_at, requester_is_player, since) = row;
+    let (edge_id, other_id, state, created_at, requester_is_user, since) = row;
     AdminEdge {
         key: AdminCursor { state, created_at, edge_id },
         other_id,
-        requester_is_player,
+        requester_is_user,
         since: since.unwrap_or_default(),
     }
 }
