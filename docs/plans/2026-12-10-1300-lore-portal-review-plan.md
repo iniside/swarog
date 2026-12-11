@@ -537,6 +537,28 @@ with the public client token (an anonymous visitor, or a signed-in player with n
     `lore.branch_pushed` with `first_push` and a pusher; `review.awaiting_pushes` and its purge and 7-day drop go
     (no DROP in migrate: migrate is create-only; (e) was never deployed, a leftover local table is dropped by hand). D2-D5 unchanged. (c)'s promise holds again: a rebuild or first sighting opens nothing.
 
+### Step 20: Drafts tab and merge request buttons on Branches (added 2026-12-11, asked by the owner 2026-12-11)
+
+Owner, after the live test of Step 18: "przydalaby sie albo zakladka drafts w glownych tabach, albo kategoria drafts w
+zakladce merge requests, oprocz tego ze trzeba te przyciski naprawic". Chosen: a category inside Merge requests.
+
+- (a) Drafts: `reviewapi::Player::list` (`api/review/api/src/lib.rs:246-257`) takes `state` `"draft"` as well:
+  open merge requests with the draft flag; `"open"` becomes open and not a draft. `StateCounts` gains `draft`
+  (`#[serde(default)]`), `open` counts open non-drafts; `Store::list`/`Store::counts` (`modules/review/src/store.rs:597-657`)
+  follow. `open_counts` (the repository tab badge) still counts every open merge request, drafts included. The portal
+  `TABS` (`portal/src/review_pages.rs:31`) become Open, Drafts, Merged, Closed on both `/merge-requests` and
+  `/r/{id}/merge-requests`, with the draft count. An unknown state stays Invalid.
+- (b) Branches: `portal/src/history_pages.rs` reads the repository's open merge requests through the portal's review
+  client (one `list` call, state open and draft, up to the op's page limit) and `BranchRow`
+  (`portal/src/pages_history.rs:688`) gets the merge request whose source is that branch; `branches.html:44` shows
+  "Open draft" (a draft) or "View merge request" linking to it instead of "New merge request". A branch with none, or
+  past the page limit, keeps "New merge request". A review outage leaves the page as today (no button change), never
+  an error page.
+- (c) Contract: one string value and one additive count field; the review contract/public-api baselines change at Step 15.
+- (d) 20 `[opus]` core-implementer, two commits (Drafts; Branches). Tests: `cargo test -p review`, `-p reviewapi` crate
+  if separate, `-p portal`; list and counts by draft, the tab links, a branch row with a draft, with a ready MR, with
+  none, review unavailable.
+
 ### Step 19: Branch switcher on Files and History (added 2026-12-11, approved by the owner 2026-12-11)
 
 - (a) `/r/{id}`, `/r/{id}/tree/*`, `/r/{id}/blob/*` (`browse_pages.rs:36-38`) and `/r/{id}/history`
