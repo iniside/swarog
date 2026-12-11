@@ -47,8 +47,8 @@
 //! - [LP0] / [LP0m] report a fault no check records: a refused fixture write or a failed call.
 //!
 //! The pass deletes R's and Q's grants and rows (their locks cascade) and A's create intents and
-//! drops R and Q from the fake, whether or not it completed; a repository an earlier, crashed run left behind is deleted first, by its name
-//! prefix.
+//! drops R and Q from the fake, whether or not it completed; a repository an earlier, crashed
+//! run left behind is deleted first, by its name prefix.
 
 use std::time::Duration;
 
@@ -88,12 +88,13 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &F
     let private = id(&format!("lp-private-{nonce}"));
     let mut creator = None;
     let outcome = checks(ctx, pool, p, lore, front, &nonce, &repository, &private, &mut creator, tag).await;
-    lore.forget(&repository);
-    lore.forget(&private);
+    // Rows first, then the fake: a sweep between the two finds no granted R or Q to reconcile.
     let cleanup = match cleanup(pool, &repository, creator.as_deref()).await {
         Ok(()) => cleanup(pool, &private, None).await,
         Err(e) => Err(e),
     };
+    lore.forget(&repository);
+    lore.forget(&private);
     if let Err(e) = outcome.and(cleanup) {
         p.check(&format!("[LP0{tag}] the lore user-op pass ran to completion"), false, format!("{e:#}"));
     }
@@ -421,6 +422,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
             && named_r(&al)
             && cl_code == 200
             && lock_rows(&cl) == want_r
+            && named_r(&cl)
             && bl_code == 404
             && is_reason(&bl, UNKNOWN_REPOSITORY),
         format!("lock_rows_r={r_locks} a={al_code} {al} c={cl_code} {cl} b={bl_code} {bl} want={want_r:?}"),
