@@ -42,7 +42,7 @@ pub const MAX_FLAGS: usize = 16;
 /// Bytes of the question an item in [`STATE_NEEDS_DECISION`] waits on.
 pub const MAX_SUBJECT_BYTES: usize = 1024;
 /// The fields [`Items::set_fields`] may name in `clear`.
-pub const CLEARABLE: [&str; 4] = ["delegate", "area", "flags", "body"];
+pub const CLEARABLE: [&str; 5] = ["delegate", "area", "flags", "body", "priority"];
 
 /// An item the caller can read. Every user is shown by handle, an empty one being no user. A
 /// deleted `owner` or `delegate` is cleared to none; a deleted `created_by` or `on_behalf_of`,
@@ -90,7 +90,8 @@ pub struct Item {
 /// directory is unreachable. An empty argument is one not given. A write names the user it acts for
 /// in `on_behalf_of` and the model in `model` (at most [`MAX_MODEL_BYTES`]); every user it names
 /// by handle must hold a role on the project, and a handle no user has, or a user who does not or
-/// is deleted, is Invalid.
+/// is deleted, is Invalid. A deleted caller is Forbidden once the write passes its other checks
+/// and reaches the store.
 #[rpc(prefix = "tracker")]
 #[async_trait]
 pub trait Items: Send + Sync {
@@ -127,7 +128,8 @@ pub trait Items: Send + Sync {
 
     /// Changes the fields of the item `key` and bumps its version, writing one history entry. An
     /// empty field is unchanged; a field named in `clear` (one of [`CLEARABLE`], no repeats, not
-    /// also given) is cleared. Each value given is checked as at [`Self::create_item`]. The
+    /// also given) is cleared. Each value given is checked as at [`Self::create_item`], save that a
+    /// flag the item already has may stay after it is archived. The
     /// caller needs [`crate::WRITE`] on the item's project (else Forbidden) and an item it cannot
     /// read is NotFound. An `expected_version` other than the item's is Conflict, and a write
     /// that changes nothing is Invalid.

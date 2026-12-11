@@ -78,7 +78,7 @@ pub(crate) fn holds(held: &Actions, action: &str) -> bool {
 }
 
 /// The project actions held, in catalog order; [`CREATE_PROJECT`] is no action on a project.
-pub(crate) fn project_actions(held: &Actions) -> Vec<String> {
+fn project_actions(held: &Actions) -> Vec<String> {
     ACTIONS
         .iter()
         .filter(|action| **action != CREATE_PROJECT && holds(held, action))

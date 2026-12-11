@@ -73,6 +73,7 @@ fn check_set_fields(write: &SetFields) -> Result<(), Error> {
             "area" => !write.area.is_empty(),
             "flags" => !write.flags.is_empty(),
             "body" => !write.body.is_empty(),
+            "priority" => !write.priority.is_empty(),
             _ => return Err(Error::invalid(format!("clear: each one of {}", CLEARABLE.join(", ")))),
         };
         if write.clear[..i].contains(field) {
@@ -106,7 +107,7 @@ fn check_set_state(write: &SetState) -> Result<(), Error> {
 /// The answer of a write statement; `stored` names each user the write stores with its field.
 fn landed(written: Written, caller: &Principal, stored: &[(&str, &str)]) -> Result<ItemRow, Error> {
     match written {
-        Written::Item(row) => Ok(row),
+        Written::Item(row) => Ok(*row),
         Written::Purged(user) => Err(purged(&user, caller, stored)),
         Written::Gone => Err(Error::not_found(UNKNOWN_ITEM)),
         Written::Stale(version) => Err(Error::conflict(format!("expected_version: the item is at version {version}"))),

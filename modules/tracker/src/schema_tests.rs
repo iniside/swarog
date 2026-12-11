@@ -144,16 +144,30 @@ async fn project_checks_match_the_contract_limits() {
     migrate(&pool).await.unwrap();
 }
 
-/// An item insert into a fresh project with the varied columns; the rest is valid.
+/// An item insert into a fresh project with the varied columns; the rest is valid, a
+/// `needs-decision` item having a subject.
 async fn insert_item(pool: &PgPool, title: &str, body: &str, flags: usize, state: &str, model: &str) -> Result<(), String> {
+    let subject = (state == trackerapi::STATE_NEEDS_DECISION).then_some("q");
+    insert_decision_item(pool, title, body, flags, state, model, subject).await
+}
+
+async fn insert_decision_item(
+    pool: &PgPool,
+    title: &str,
+    body: &str,
+    flags: usize,
+    state: &str,
+    model: &str,
+    subject: Option<&str>,
+) -> Result<(), String> {
     let flags: Vec<String> = (0..flags).map(|i| format!("f{i}")).collect();
     sqlx::query(
         "WITH p AS (INSERT INTO tracker.projects (id, key, name, registered_by) \
                     VALUES (gen_random_uuid(), translate(substr(md5(random()::text), 1, 9), '0123456789abcdef', 'ABCDEFGHIJKLMNOP'), \
                             'n', gen_random_uuid()) RETURNING id) \
-         INSERT INTO tracker.items (id, project_id, n, title, body, type, flags, state, model) \
-         SELECT gen_random_uuid(), p.id, 1, $1, $2, 'bug', $3, $4, $5 FROM p",
-    ).bind(title).bind(body).bind(&flags).bind(state).bind(model).execute(pool).await
+         INSERT INTO tracker.items (id, project_id, n, title, body, type, flags, state, model, decision_subject) \
+         SELECT gen_random_uuid(), p.id, 1, $1, $2, 'bug', $3, $4, $5, $6 FROM p",
+    ).bind(title).bind(body).bind(&flags).bind(state).bind(model).bind(subject).execute(pool).await
         .map(|_| ())
         .map_err(|e| e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default().to_owned())
 }
@@ -171,6 +185,8 @@ async fn item_checks_match_the_contract_limits() {
     let title = "t".repeat(trackerapi::MAX_TITLE_BYTES + 1);
     assert_eq!(insert_item(&pool, &title, "", 0, "open", "").await.unwrap_err(), "items_title_check");
     assert_eq!(insert_item(&pool, "", "", 0, "open", "").await.unwrap_err(), "items_title_check");
+    let title = "é".repeat(trackerapi::MAX_TITLE_BYTES / 2 + 1);
+    assert_eq!(insert_item(&pool, &title, "", 0, "open", "").await.unwrap_err(), "items_title_check");
     let body = "b".repeat(trackerapi::MAX_BODY_BYTES + 1);
     assert_eq!(insert_item(&pool, "t", &body, 0, "open", "").await.unwrap_err(), "items_body_check");
     assert_eq!(insert_item(&pool, "t", "", trackerapi::MAX_FLAGS + 1, "open", "").await.unwrap_err(), "items_flags_check");
@@ -187,22 +203,40 @@ async fn item_checks_match_the_contract_limits() {
         insert_item(&pool, "t", "", 0, state, "").await.unwrap();
     }
     assert_eq!(insert_item(&pool, "t", "", 0, "closed", "").await.unwrap_err(), "items_state_check");
+
+    let needs = trackerapi::STATE_NEEDS_DECISION;
+    let subject = "s".repeat(trackerapi::MAX_SUBJECT_BYTES);
+    insert_decision_item(&pool, "t", "", 0, needs, "", Some(&subject)).await.unwrap();
+    for (state, subject) in [(needs, None), (needs, Some("")), (trackerapi::STATE_OPEN, Some("q"))] {
+        let err = insert_decision_item(&pool, "t", "", 0, state, "", subject).await.unwrap_err();
+        assert_eq!(err, "items_decision_subject_check", "{state} {subject:?}");
+    }
+    let subject = "s".repeat(trackerapi::MAX_SUBJECT_BYTES + 1);
+    let err = insert_decision_item(&pool, "t", "", 0, needs, "", Some(&subject)).await.unwrap_err();
+    assert_eq!(err, "items_decision_subject_check");
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
 }
 
 #[tokio::test]
-async fn migrate_refuses_a_projects_table_without_next_n() {
+async fn migrate_refuses_a_table_without_an_added_column() {
     let _lock = DB_LOCK.lock().await;
     let pool = pool().await;
-    drop_schema(&pool).await;
-    sqlx::query("CREATE SCHEMA tracker").execute(&pool).await.unwrap();
-    sqlx::query("CREATE TABLE tracker.projects (id uuid PRIMARY KEY, key text NOT NULL)").execute(&pool).await.unwrap();
-    let err = migrate(&pool).await.unwrap_err().to_string();
-    assert_eq!(
-        err,
-        "tracker: tracker.projects has no next_n column. Remedy: DROP SCHEMA tracker CASCADE; and reboot."
-    );
+    for (table, column) in crate::schema::ADDED_COLUMNS {
+        drop_schema(&pool).await;
+        sqlx::query("CREATE SCHEMA tracker").execute(&pool).await.unwrap();
+        let others: String = crate::schema::ADDED_COLUMNS
+            .iter()
+            .filter(|(t, c)| *t == table && *c != column)
+            .map(|(_, c)| format!(", {c} text"))
+            .collect();
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE tracker.{table} (id uuid PRIMARY KEY{others})"))).execute(&pool).await.unwrap();
+        let err = migrate(&pool).await.unwrap_err().to_string();
+        assert_eq!(
+            err,
+            format!("tracker: tracker.{table} has no {column} column. Remedy: DROP SCHEMA tracker CASCADE; and reboot.")
+        );
+    }
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
     assert_booted(&pool).await;

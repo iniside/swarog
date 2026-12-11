@@ -141,7 +141,7 @@ pub(crate) struct StateWrite {
 /// What an item write answers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Written {
-    Item(ItemRow),
+    Item(Box<ItemRow>),
     /// A user of the write is deleted.
     Purged(String),
     /// The item is gone.
@@ -174,7 +174,7 @@ fn written(row: &Row, key: &str, project: &str) -> Written {
     let detail: Option<String> = row.get(1);
     let detail = detail.unwrap_or_default();
     match status.as_str() {
-        "ok" => Written::Item(ItemRow::from_row(row, 2, key.to_string(), project.to_string())),
+        "ok" => Written::Item(Box::new(ItemRow::from_row(row, 2, key.to_string(), project.to_string()))),
         "purged" => Written::Purged(detail),
         "gone" => Written::Gone,
         "stale" => match detail.parse() {

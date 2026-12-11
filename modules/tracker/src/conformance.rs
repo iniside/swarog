@@ -3,7 +3,7 @@
 //! Policy and expected outcomes live in the tool. Each probe runs a `trackerapi::User` or `Items` op itself,
 //! never a re-stated length check: every cap below is checked BEFORE the op's first pool, authz or
 //! directory call, so an at-cap value gets past the guard and reaches the unreachable capabilities
-//! (answering Unavailable, or NotFound for a project id that is no uuid), and only an over-cap value
+//! (answering Unavailable, or NotFound for a project id that is no uuid or an item key that is none), and only an over-cap value
 //! answers Invalid. The probes discriminate on that status and need no database.
 
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use opsapi::{Error, Identity, Status};
 use pgpipe::{Config, Pipe};
 use trackerapi::{Items as _, User as _};
 
+use crate::item_writes::{SetFields, SetState};
 use crate::items::CreateItem;
 use crate::service::Projects;
 
@@ -316,4 +317,113 @@ pub fn conformance_create_item_delegate_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_create_item_on_behalf_of_rejected(len: usize) -> bool {
     create_item_rejected(|new| new.on_behalf_of = filler(len))
+}
+
+
+/// An item key no item has: an op past its guards answers NotFound without a statement.
+const NO_ITEM: &str = "not-an-item";
+
+/// `Items::set_fields` on `NO_ITEM` with one field set by `set`; every other field passes its cap.
+fn set_fields_rejected(set: impl FnOnce(&mut SetFields)) -> bool {
+    let mut write = SetFields {
+        key: NO_ITEM.into(),
+        expected_version: 1,
+        title: String::new(),
+        body: String::new(),
+        item_type: String::new(),
+        priority: String::new(),
+        flags: Vec::new(),
+        area: String::new(),
+        owner: String::new(),
+        delegate: String::new(),
+        clear: Vec::new(),
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut write);
+    invalid(|svc, id| async move {
+        let SetFields {
+            key, expected_version, title, body, item_type, priority, flags, area, owner, delegate, clear, on_behalf_of, model,
+        } = write;
+        svc.set_fields(id, key, expected_version, title, body, item_type, priority, flags, area, owner, delegate, clear, on_behalf_of, model)
+            .await
+    })
+}
+
+/// `trackerapi::MAX_TITLE_BYTES`, through `Items::set_fields`.
+#[doc(hidden)]
+pub fn conformance_set_fields_title_rejected(len: usize) -> bool {
+    set_fields_rejected(|write| write.title = filler(len))
+}
+
+/// `trackerapi::MAX_BODY_BYTES`, through `Items::set_fields`.
+#[doc(hidden)]
+pub fn conformance_set_fields_body_rejected(len: usize) -> bool {
+    set_fields_rejected(|write| write.body = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::set_fields`.
+#[doc(hidden)]
+pub fn conformance_set_fields_model_rejected(len: usize) -> bool {
+    set_fields_rejected(|write| write.model = filler(len))
+}
+
+/// `trackerapi::MAX_FLAGS`, through `Items::set_fields`: `len` distinct flags.
+#[doc(hidden)]
+pub fn conformance_set_fields_flags_rejected(len: usize) -> bool {
+    set_fields_rejected(|write| write.flags = (0..len).map(|i| format!("flag-{i}")).collect())
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `owner`, through `Items::set_fields`.
+#[doc(hidden)]
+pub fn conformance_set_fields_owner_rejected(len: usize) -> bool {
+    set_fields_rejected(|write| write.owner = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `delegate`, through `Items::set_fields`.
+#[doc(hidden)]
+pub fn conformance_set_fields_delegate_rejected(len: usize) -> bool {
+    set_fields_rejected(|write| write.delegate = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::set_fields`.
+#[doc(hidden)]
+pub fn conformance_set_fields_on_behalf_of_rejected(len: usize) -> bool {
+    set_fields_rejected(|write| write.on_behalf_of = filler(len))
+}
+
+/// `Items::set_state` to needs-decision on `NO_ITEM` with one field set by `set`; every other
+/// field passes its cap.
+fn set_state_rejected(set: impl FnOnce(&mut SetState)) -> bool {
+    let mut write = SetState {
+        key: NO_ITEM.into(),
+        expected_version: 1,
+        state: trackerapi::STATE_NEEDS_DECISION.into(),
+        subject: "subject".into(),
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut write);
+    invalid(|svc, id| async move {
+        let SetState { key, expected_version, state, subject, on_behalf_of, model } = write;
+        svc.set_state(id, key, expected_version, state, subject, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_SUBJECT_BYTES`, through `Items::set_state`.
+#[doc(hidden)]
+pub fn conformance_set_state_subject_rejected(len: usize) -> bool {
+    set_state_rejected(|write| write.subject = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::set_state`.
+#[doc(hidden)]
+pub fn conformance_set_state_model_rejected(len: usize) -> bool {
+    set_state_rejected(|write| write.model = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::set_state`.
+#[doc(hidden)]
+pub fn conformance_set_state_on_behalf_of_rejected(len: usize) -> bool {
+    set_state_rejected(|write| write.on_behalf_of = filler(len))
 }

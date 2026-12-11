@@ -55,6 +55,15 @@ async fn naming(pool: &PgPool, item_id: &str, user: &str) -> i64 {
     .unwrap()
 }
 
+/// `on_behalf_of_deleted` of every history row of the item, oldest first.
+async fn history_marks(pool: &PgPool, item_id: &str) -> Vec<bool> {
+    sqlx::query_scalar("SELECT on_behalf_of_deleted FROM tracker.item_history WHERE item_id = $1::uuid ORDER BY version")
+        .bind(item_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
 async fn get(f: &Fixture, user: &str, key: &str) -> trackerapi::Item {
     let items: &dyn Items = &f.projects;
     items.get_item(who(user), key.into()).await.unwrap()
@@ -98,6 +107,8 @@ async fn the_sweep_clears_the_owner_and_anonymises_the_creator_with_a_purge_row_
     );
     assert!(rows[0].2, "the creator's history row loses its actor");
     assert_eq!(naming(&pool, &item.id, BOB).await, 0);
+    assert_eq!(history_marks(&pool, &item.id).await, [true, false, false, false]);
+    assert_eq!(history_marks(&pool, &kept.id).await, [false]);
     assert!(rows[0].3.contains(CAROL), "another user's id stays: {}", rows[0].3);
     assert_eq!(get(&f, ALICE, &kept.key).await, kept);
 

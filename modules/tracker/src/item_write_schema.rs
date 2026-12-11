@@ -4,7 +4,8 @@
 //! `ok`, the item as `tracker.item_columns` reads it after the change.
 
 pub(crate) const ITEM_WRITE_DDL: &str = r#"
--- NULL is a field not given; p_clear names the fields to clear.
+-- NULL is a field not given; p_clear names the fields to clear. Only the flags a write adds
+-- are checked live, so a flag archived while on the item may stay.
 CREATE OR REPLACE FUNCTION tracker.set_item_fields(
     p_item uuid, p_expected bigint, p_title text, p_body text, p_type text, p_priority text, p_flags text[],
     p_area uuid, p_owner uuid, p_delegate uuid, p_clear text[], p_actor uuid, p_on_behalf_of uuid, p_model text)
@@ -38,7 +39,7 @@ BEGIN
     v_new.title := coalesce(p_title, v_old.title);
     v_new.body := CASE WHEN 'body' = ANY(p_clear) THEN '' ELSE coalesce(p_body, v_old.body) END;
     v_new.type := coalesce(p_type, v_old.type);
-    v_new.priority := coalesce(p_priority, v_old.priority);
+    v_new.priority := CASE WHEN 'priority' = ANY(p_clear) THEN NULL ELSE coalesce(p_priority, v_old.priority) END;
     v_new.flags := CASE WHEN 'flags' = ANY(p_clear) THEN '{}' ELSE coalesce(p_flags, v_old.flags) END;
     v_new.area_id := CASE WHEN 'area' = ANY(p_clear) THEN NULL ELSE coalesce(p_area, v_old.area_id) END;
     v_new.owner := coalesce(p_owner, v_old.owner);
@@ -50,7 +51,8 @@ BEGIN
     SELECT c.refusal, c.live INTO v_refusal, v_live FROM tracker.check_vocabulary(
         CASE WHEN v_changes -> 'type' IS NOT NULL THEN v_new.type END,
         CASE WHEN v_changes -> 'priority' IS NOT NULL THEN v_new.priority END,
-        CASE WHEN v_changes -> 'flags' IS NOT NULL THEN v_new.flags END,
+        CASE WHEN v_changes -> 'flags' IS NOT NULL
+             THEN ARRAY(SELECT unnest(v_new.flags) EXCEPT SELECT unnest(v_old.flags)) END,
         v_old.project_id,
         CASE WHEN v_changes -> 'area' IS NOT NULL THEN v_new.area_id END) c;
     IF v_refusal IS NOT NULL THEN

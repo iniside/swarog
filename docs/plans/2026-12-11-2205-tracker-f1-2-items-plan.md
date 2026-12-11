@@ -158,6 +158,9 @@ called.
 - Tests: Conflict on stale version; history row per change with actor, on_behalf_of and
   model; clearing the delegate through `clear`; a `write`-only caller cannot leave `needs-decision`; `decide` via
   `on_behalf_of` alone refused; `duplicate`/`blocked` refused without links.
+- Errata (2026-12-12, lead decision): `priority` is clearable too (optional at create, so
+  "no priority" must be reachable), and `set_fields` checks only the flags it adds against
+  the live vocabulary, so a flag archived while on the item may stay.
 
 ### Step 3: duplicate check at create [core-implementer, opus]
 - (a) `api/tracker/api`, `modules/tracker/src/{schema,items,store,conformance}.rs`, tests.
