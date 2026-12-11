@@ -395,6 +395,25 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 - Needs: CLI `mr` commands over the existing `review` player ops; the agents' apikeys
   role lists them; author and reviewer are separate accounts (the phase plan checks that
   review refuses self-approval); merge from a client.
+- Agent roles and keys (owner 2026-12-11): each agent role is its own account with its own
+  apikeys role, e.g. `agent-implementer` (create MR, push, merge after approval or an
+  exhausted round limit, tracker ops) and `agent-reviewer` (read MR, comment, approve,
+  request changes; no merge, no MR create). The server roles are the hard limit; an
+  agent's tool list is not (any agent with Bash can run the CLI). The agent definition
+  (`.claude/agents/*.md`) names a CLI profile (`--profile reviewer`); the keys live in
+  the CLI's user config outside the repo, one per profile; with no profile and no
+  default the CLI refuses rather than use another account. This separates roles inside
+  one harness session (claims stay per session), but only against mistakes: an agent
+  that names another profile on purpose is not stopped, only the server roles bound it.
+- Option for the F6 research (owner 2026-12-11): an asymmetric signing key per agent
+  account, SSH style: the public key registered at the account on the server, the
+  private key outside the repo with the CLI or a key agent, requests signed with a
+  timestamp/nonce, and the definition naming the key by its public key or fingerprint.
+  It keeps the secret off the server, the wire, the repo and transcripts; it does not
+  separate agents inside one session (the CLI cannot tell which subagent calls it).
+  Unchecked whether Swarog has signed-request auth; if not, it is a new accounts/apikeys
+  mechanism with its own plan. F6 starts on apikeys keys with CLI profiles and decides
+  on this once the research has priced it.
 - **Blocker:** Lore has no merge from a client yet: `docs/todo/lore.md` "Merge button in
   the portal on Lore v0.15.0" (research done 2026-12-06, plan not written). F6 starts only
   after that item lands.
