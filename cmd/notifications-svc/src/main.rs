@@ -1,18 +1,18 @@
 //! `notifications-svc` — the notifications fortress process. It hosts ONLY
 //! notifications and stands up one shared QUIC edge server; the durable-events plane
 //! is app-owned (DB ⇒ plane), not a listed module. `notifications` contributes its
-//! player-op faces to `edge::EDGE_SLOT` and its control-plane provider to
+//! user-op faces to `edge::EDGE_SLOT` and its control-plane provider to
 //! `controlplane::PROVIDER_SLOT` (topology-blind), and `app::run` installs them (the
 //! provider as the `cp.*` face) on this server, so gateway-svc can
-//! dispatch the player ops Remote and admin-svc can pull its control-plane page over
+//! dispatch the user ops Remote and admin-svc can pull its control-plane page over
 //! the mTLS edge. Its durable subscriptions (`notifications.wallet-changed.v1`,
-//! `notifications.player-promoted.v1`, …) pull from the shared XID-ordered log; each
+//! `notifications.user-promoted.v1`, …) pull from the shared XID-ordered log; each
 //! handler runs on the handed delivery tx, atomically with the checkpoint advance.
 //!
 //! It dials no peer for a CAPABILITY — `requires()` is empty, so it hosts no
 //! `remote::Stub`. It does hold one outbound sender: `remote::PushSender`, the backplane
 //! half of the push hub, forwarding `ctx.push()` messages to the front that owns the
-//! player's WebSocket (`GATEWAY_EDGE_ADDR`). Push is best-effort — the sender contributes
+//! user's WebSocket (`GATEWAY_EDGE_ADDR`). Push is best-effort — the sender contributes
 //! no readiness check and never fails a boot or a durable handler when the front is gone.
 //!
 //! It hosts NO gateway (FrontDoor) module: the single public front door lives only in
@@ -49,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
         .with_peer("gateway", env_addr("GATEWAY_EDGE_ADDR", "127.0.0.1:9013"));
     let mods = notifications_svc::modules(&wiring);
 
-    // No player front: notifications-svc is fronted by gateway-svc, never directly
-    // by players.
+    // No user front: notifications-svc is fronted by gateway-svc, never directly
+    // by users.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

@@ -7,7 +7,7 @@ use sqlx::PgPool;
 
 use crate::projection::{
     retention_days_from_env, PruneHandler, DEFAULT_RETENTION_DAYS, KIND_WALLET_CREDIT,
-    MAX_RETENTION_DAYS, PLAYER_PROMOTED_SUB, PRUNE_BATCH, PRUNE_SCHEDULE_NAME, PRUNE_SUB,
+    MAX_RETENTION_DAYS, USER_PROMOTED_SUB, PRUNE_BATCH, PRUNE_SCHEDULE_NAME, PRUNE_SUB,
     RETENTION_ENV, WALLET_CHANGED_SUB,
 };
 use crate::service::{
@@ -80,7 +80,7 @@ pub(crate) async fn wired_for_delivery(
 ) -> (Context, Arc<Service>, asyncevents::testing::TestTransport) {
     ensure_schema(pool).await;
     reset_subscription(pool, WALLET_CHANGED_SUB.id).await;
-    reset_subscription(pool, PLAYER_PROMOTED_SUB.id).await;
+    reset_subscription(pool, USER_PROMOTED_SUB.id).await;
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let m = NotificationsModule::new();
@@ -90,7 +90,7 @@ pub(crate) async fn wired_for_delivery(
     (ctx, m.svc(), transport)
 }
 
-pub(crate) async fn unique_player(pool: &PgPool) -> String {
+pub(crate) async fn unique_user(pool: &PgPool) -> String {
     let (id,): (String,) = sqlx::query_as("SELECT gen_random_uuid()::text")
         .fetch_one(pool)
         .await
@@ -111,14 +111,14 @@ pub(crate) async fn operator_key(pool: &PgPool) -> String {
 
 /// Writes one row through the module's OWN insert authority (`Service::deliver_on` on a pool
 /// connection) — never a hand-rolled INSERT, so the ops tests read what production writes.
-async fn seed_row(svc: &Service, pool: &PgPool, player_id: &str, title: &str) -> String {
+async fn seed_row(svc: &Service, pool: &PgPool, user_id: &str, title: &str) -> String {
     let key = operator_key(pool).await;
     let mut conn = pool.acquire().await.unwrap();
     let appended = svc
         .deliver_on(
             &mut conn,
             &NewNotification {
-                player_id,
+                user_id,
                 kind: "operator.mail",
                 title,
                 body: "seeded",
@@ -139,30 +139,30 @@ async fn seed_row(svc: &Service, pool: &PgPool, player_id: &str, title: &str) ->
     id
 }
 
-async fn rows_of(pool: &PgPool, player_id: &str) -> Vec<(String, String, String)> {
+async fn rows_of(pool: &PgPool, user_id: &str) -> Vec<(String, String, String)> {
     sqlx::query_as(
         "SELECT id::text, kind, COALESCE(read_at::text, '') FROM notifications.messages \
-          WHERE player_id = $1::uuid ORDER BY created_at DESC, id DESC",
+          WHERE user_id = $1::uuid ORDER BY created_at DESC, id DESC",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_all(pool)
     .await
     .unwrap()
 }
 
-pub(crate) async fn cleanup(pool: &PgPool, players: &[&str]) {
-    for pid in players {
-        let _ = sqlx::query("DELETE FROM notifications.messages WHERE player_id = $1::uuid")
+pub(crate) async fn cleanup(pool: &PgPool, users: &[&str]) {
+    for pid in users {
+        let _ = sqlx::query("DELETE FROM notifications.messages WHERE user_id = $1::uuid")
             .bind(pid)
             .execute(pool)
             .await;
-        let _ = asyncevents::testing::cleanup_events(pool, "player_id", pid).await;
+        let _ = asyncevents::testing::cleanup_events(pool, "user_id", pid).await;
     }
 }
 
 /// THE non-poisoning proof: a handler that returned `Err` leaves `consecutive_failures = 1`
 /// plus a backoff here (`worker::record_failure`), and at 20 it flips `state` to `paused` —
-/// taking EVERY player's inbox offline. "No row was written" alone is satisfied by a
+/// taking EVERY user's inbox offline. "No row was written" alone is satisfied by a
 /// poisoned handler; this is not.
 async fn subscription_health(pool: &PgPool, id: &str) -> (String, i32, Option<String>) {
     sqlx::query_as(
@@ -224,10 +224,10 @@ async fn set_insert_barrier(pool: &PgPool, on: bool) {
     tx.commit().await.unwrap();
 }
 
-async fn emit_changed(ctx: &Context, pool: &PgPool, player_id: &str, delta: i64) {
+async fn emit_changed(ctx: &Context, pool: &PgPool, user_id: &str, delta: i64) {
     let mut tx = pool.begin().await.unwrap();
     let changed = walletevents::Changed {
-        user_id: player_id.into(),
+        user_id: user_id.into(),
         currency: "gold".into(),
         delta,
         balance_after: 100,
@@ -406,7 +406,7 @@ fn only_the_exact_minted_shape_is_an_operator_dedup_key() {
 #[test]
 fn the_input_policy_requires_a_bounded_dedup_key() {
     let base = NewNotification {
-        player_id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+        user_id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
         kind: "operator.mail",
         title: "t",
         body: "b",
@@ -454,7 +454,7 @@ fn the_input_policy_requires_a_bounded_dedup_key() {
 fn the_input_policy_caps_every_column_the_ddl_checks() {
     let key = "admin-send-mail-0123456789abcdef0123456789abcdef";
     let base = NewNotification {
-        player_id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+        user_id: "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
         kind: "operator.mail",
         title: "t",
         body: "b",
@@ -483,10 +483,10 @@ fn the_input_policy_caps_every_column_the_ddl_checks() {
     for (n, why) in [
         (
             NewNotification {
-                player_id: "  ",
+                user_id: "  ",
                 ..base
             },
-            "player_id",
+            "user_id",
         ),
         (NewNotification { kind: "", ..base }, "empty kind"),
     ] {
@@ -738,12 +738,12 @@ async fn keyset_paging_walks_rows_sharing_one_created_at_exactly_once() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let key_prefix = operator_key(&pool).await;
     sqlx::query(
         "INSERT INTO notifications.messages \
-             (id, player_id, kind, title, body, created_at, source_event_id) \
+             (id, user_id, kind, title, body, created_at, source_event_id) \
          SELECT gen_random_uuid(), $1::uuid, 'operator.mail', 'tied ' || n, 'b', \
                 timestamptz '2026-01-02 03:04:05.678901+00', $2 || '-' || n \
            FROM generate_series(1, 5) AS n",
@@ -800,18 +800,18 @@ async fn keyset_paging_walks_rows_sharing_one_created_at_exactly_once() {
 /// the statement, so B's call must be indistinguishable from a call on a row that never
 /// existed — and it must leave A's `read_at` alone.
 #[tokio::test]
-async fn another_players_mark_read_is_not_found_and_changes_nothing() {
+async fn another_users_mark_read_is_not_found_and_changes_nothing() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let owner = unique_player(&pool).await;
-    let stranger = unique_player(&pool).await;
+    let owner = unique_user(&pool).await;
+    let stranger = unique_user(&pool).await;
     let id = seed_row(&svc, &pool, &owner, "owner's mail").await;
 
     let e = svc
         .mark_read(Identity::user(stranger.as_str()), id.clone())
         .await
-        .expect_err("a stranger must not mark another player's row read");
+        .expect_err("a stranger must not mark another user's row read");
     assert_eq!(
         e.status,
         Status::NotFound,
@@ -831,18 +831,18 @@ async fn another_players_mark_read_is_not_found_and_changes_nothing() {
 }
 
 #[tokio::test]
-async fn another_players_delete_is_not_found_and_changes_nothing() {
+async fn another_users_delete_is_not_found_and_changes_nothing() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let owner = unique_player(&pool).await;
-    let stranger = unique_player(&pool).await;
+    let owner = unique_user(&pool).await;
+    let stranger = unique_user(&pool).await;
     let id = seed_row(&svc, &pool, &owner, "owner's mail").await;
 
     let e = svc
         .delete(Identity::user(stranger.as_str()), id.clone())
         .await
-        .expect_err("a stranger must not delete another player's row");
+        .expect_err("a stranger must not delete another user's row");
     assert_eq!(e.status, Status::NotFound);
     assert_eq!(
         rows_of(&pool, &owner).await.len(),
@@ -874,7 +874,7 @@ async fn mark_read_twice_keeps_the_first_read_at() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let id = seed_row(&svc, &pool, &pid, "read me").await;
     let identity = Identity::user(pid.as_str());
 
@@ -911,10 +911,10 @@ async fn one_dedup_key_appends_dedups_and_refuses_an_edited_resubmit() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let key = operator_key(&pool).await;
     let first = NewNotification {
-        player_id: &pid,
+        user_id: &pid,
         kind: "operator.mail",
         title: "Hello",
         body: "first",
@@ -957,10 +957,10 @@ async fn operator_mail_refuses_a_key_that_is_not_an_operator_key() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let sent = svc
         .send_operator_mail(&NewNotification {
-            player_id: &pid,
+            user_id: &pid,
             kind: "operator.mail",
             title: "t",
             body: "b",
@@ -988,7 +988,7 @@ async fn a_wallet_credit_becomes_one_inbox_row() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     emit_changed(&ctx, &pool, &pid, 120).await;
     assert_eq!(transport.deliver_all().await.unwrap(), 1);
@@ -1003,13 +1003,13 @@ async fn a_wallet_credit_becomes_one_inbox_row() {
 
 /// The `delta <= 0` guard, reached through a REAL delivery. `delivered == 1` proves the
 /// handler RAN and answered `Ok(())`; the unpoisoned checkpoint proves the skip did not take
-/// the subscription — every player's inbox — offline.
+/// the subscription — every user's inbox — offline.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wallet_debit_is_skipped_without_pausing_the_subscription() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     emit_changed(&ctx, &pool, &pid, -50).await;
     assert_eq!(
@@ -1031,7 +1031,7 @@ async fn a_wallet_debit_is_skipped_without_pausing_the_subscription() {
 /// The `Status::Invalid` arm of `deliver_or_skip`, reached through a REAL delivery: a
 /// producer's over-long `reason` renders a body past `MAX_BODY_BYTES`, the shared input
 /// policy refuses it, and the handler must answer `Ok(())`. Propagating that `Err` would
-/// back the subscription off and, after 20 tries, PAUSE it — every player's inbox offline
+/// back the subscription off and, after 20 tries, PAUSE it — every user's inbox offline
 /// over one bad payload. The row-count assertion alone passes against that broken shape;
 /// the unpoisoned checkpoint is the half that does not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1039,7 +1039,7 @@ async fn an_over_long_payload_is_rejected_without_pausing_the_subscription() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let mut tx = pool.begin().await.unwrap();
     let changed = walletevents::Changed {
@@ -1070,12 +1070,12 @@ async fn an_over_long_payload_is_rejected_without_pausing_the_subscription() {
     cleanup(&pool, &[&pid]).await;
 }
 
-/// The pre-check that avoids the 25P02 hazard: a non-canonical `player_id` must cost NO
+/// The pre-check that avoids the 25P02 hazard: a non-canonical `user_id` must cost NO
 /// statement, because a 22P02 inside the plane's delivery transaction aborts it and the
 /// checkpoint `UPDATE` that follows an `Ok(())` then fails with 25P02 — which pauses the
 /// subscription instead of skipping one payload.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_non_canonical_player_id_is_skipped_without_pausing_the_subscription() {
+async fn a_non_canonical_user_id_is_skipped_without_pausing_the_subscription() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
@@ -1096,7 +1096,7 @@ async fn a_non_canonical_player_id_is_skipped_without_pausing_the_subscription()
 
     // The braced/uppercase spelling the tolerant operator cast folds is DELIVERED-strict:
     // it too must be skipped rather than cost a statement in the delivery transaction.
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     emit_changed(&ctx, &pool, &format!("{{{}}}", pid.to_uppercase()), 120).await;
     assert_eq!(transport.deliver_all().await.unwrap(), 1);
     assert!(rows_of(&pool, &pid).await.is_empty());
@@ -1108,7 +1108,7 @@ async fn a_non_canonical_player_id_is_skipped_without_pausing_the_subscription()
         .unwrap();
     assert_eq!(n, m, "neither malformed payload may have written a row");
 
-    let _ = asyncevents::testing::cleanup_events(&pool, "player_id", bogus).await;
+    let _ = asyncevents::testing::cleanup_events(&pool, "user_id", bogus).await;
     cleanup(&pool, &[&pid]).await;
 }
 
@@ -1127,7 +1127,7 @@ async fn an_infrastructure_failure_faults_the_delivery_and_keeps_the_event() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     emit_changed(&ctx, &pool, &pid, 120).await;
 
     set_insert_barrier(&pool, false).await;
@@ -1204,13 +1204,13 @@ async fn rewind_cursor(pool: &PgPool, id: &str, cursor: &(i64, String, i64)) {
 /// handler the SAME `event_id` again. Both halves matter — ONE row (the partial unique index
 /// inferred by the repeated `WHERE`), and the second delivery answering `Ok(())` with the
 /// subscription still active. The row count alone passes against the broken `Err`-on-23505
-/// shape that takes every player's inbox offline.
+/// shape that takes every user's inbox offline.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_same_event_id_delivered_twice_yields_one_row_and_no_backoff() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let before = cursor_of(&pool, WALLET_CHANGED_SUB.id).await;
     emit_changed(&ctx, &pool, &pid, 120).await;
@@ -1244,7 +1244,7 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
     const DECOY_SUB: &str = "notifications.tests.poison-decoy.v1";
     ensure_schema(&pool).await;
     reset_subscription(&pool, WALLET_CHANGED_SUB.id).await;
-    reset_subscription(&pool, PLAYER_PROMOTED_SUB.id).await;
+    reset_subscription(&pool, USER_PROMOTED_SUB.id).await;
     reset_subscription(&pool, DECOY_SUB).await;
 
     let transport = asyncevents::testing::transport(pool.clone());
@@ -1268,7 +1268,7 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
     );
     transport.deliver_all().await.unwrap();
 
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     emit_changed(&ctx, &pool, &pid, 120).await;
     let (before_delivery,): (String,) = sqlx::query_as("SELECT clock_timestamp()::text")
         .fetch_one(&pool)
@@ -1337,14 +1337,14 @@ async fn a_faulting_handler_is_uncounted_and_backed_off() {
 
 /// Inserts one row at an explicit age, through plain SQL because no production path can
 /// backdate `created_at`.
-async fn seed_aged_row(pool: &PgPool, player_id: &str, key: &str, age_days: i32) {
+async fn seed_aged_row(pool: &PgPool, user_id: &str, key: &str, age_days: i32) {
     sqlx::query(
         "INSERT INTO notifications.messages \
-             (id, player_id, kind, title, body, created_at, source_event_id) \
+             (id, user_id, kind, title, body, created_at, source_event_id) \
          VALUES (gen_random_uuid(), $1::uuid, 'operator.mail', 'aged', 'b', \
                  now() - make_interval(days => $2), $3)",
     )
-    .bind(player_id)
+    .bind(user_id)
     .bind(age_days)
     .bind(key)
     .execute(pool)
@@ -1359,7 +1359,7 @@ async fn a_scheduler_fire_prunes_only_rows_past_retention() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let old_key = operator_key(&pool).await;
     let fresh_key = operator_key(&pool).await;
     seed_aged_row(&pool, &pid, &old_key, DEFAULT_RETENTION_DAYS + 5).await;
@@ -1372,7 +1372,7 @@ async fn a_scheduler_fire_prunes_only_rows_past_retention() {
     assert_eq!(transport.deliver_all().await.unwrap(), 2);
 
     let keys: Vec<(String,)> = sqlx::query_as(
-        "SELECT source_event_id FROM notifications.messages WHERE player_id = $1::uuid",
+        "SELECT source_event_id FROM notifications.messages WHERE user_id = $1::uuid",
     )
     .bind(&pid)
     .fetch_all(&pool)
@@ -1396,7 +1396,7 @@ async fn a_foreign_schedule_name_prunes_nothing() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let old_key = operator_key(&pool).await;
     seed_aged_row(&pool, &pid, &old_key, DEFAULT_RETENTION_DAYS + 5).await;
 
@@ -1435,7 +1435,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let seeded = PRUNE_BATCH * 2 + 7;
 
     let mut tx = pool.begin().await.unwrap();
@@ -1457,7 +1457,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
     .unwrap();
     sqlx::query(
         "INSERT INTO notifications.messages \
-             (id, player_id, kind, title, body, created_at, source_event_id) \
+             (id, user_id, kind, title, body, created_at, source_event_id) \
          SELECT gen_random_uuid(), $1::uuid, 'operator.mail', 'aged', 'b', \
                 now() - make_interval(days => 99), 'prune-probe-' || n \
            FROM generate_series(1, $2) AS n",
@@ -1509,7 +1509,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
         "every stale row must be swept in the one fire; got {counts:?} for {seeded} rows"
     );
     let (left,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM notifications.messages WHERE player_id = $1::uuid",
+        "SELECT count(*) FROM notifications.messages WHERE user_id = $1::uuid",
     )
     .bind(&pid)
     .fetch_one(&mut *tx)
@@ -1534,7 +1534,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
 }
 
 // ---------------------------------------------------------------------------
-// The inbox nudge (Step 7): addressed by the ROW's player id, and only on an append
+// The inbox nudge (Step 7): addressed by the ROW's user id, and only on an append
 // ---------------------------------------------------------------------------
 
 /// Records every `push::Sink::send` this process makes, so a test can assert WHAT was
@@ -1553,7 +1553,7 @@ impl push::Sink for RecordingSink {
             .lock()
             .unwrap()
             .push((target.clone(), msg.topic.clone(), msg.payload.clone()));
-        // The count a front with none of this player's devices answers — the nudge must
+        // The count a front with none of this user's devices answers — the nudge must
         // treat it as normal, not as a failure worth propagating.
         Ok(push::Delivered::Local(0))
     }
@@ -1571,28 +1571,28 @@ async fn wired_with_sink(pool: &PgPool) -> (Arc<Service>, Arc<RecordingSink>) {
     (m.svc(), sink)
 }
 
-/// The nudge is addressed to the player id the STATEMENT returned, never the caller's
+/// The nudge is addressed to the user id the STATEMENT returned, never the caller's
 /// spelling of it.
 ///
 /// `$1::uuid` is a tolerant cast — an uppercase, braced or unhyphenated id addresses the
-/// same row — while the front keys its connections by the session's `player_id`, which
+/// same row — while the front keys its connections by the session's `user_id`, which
 /// accounts mints as `id::text` and is therefore always canonical lowercase. Nudging the
 /// caller's spelling (an operator pastes an unchecked id into the send-mail form) resolved
-/// to zero queues and answered `Local(0)`: indistinguishable from an offline player, and
+/// to zero queues and answered `Local(0)`: indistinguishable from an offline user, and
 /// invisible to any test that only asserts a nudge happened.
 #[tokio::test]
-async fn the_inbox_nudge_is_addressed_by_the_rows_canonical_player_id() {
+async fn the_inbox_nudge_is_addressed_by_the_rows_canonical_user_id() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (svc, sink) = wired_with_sink(&pool).await;
-    let canonical = unique_player(&pool).await;
+    let canonical = unique_user(&pool).await;
     let shouted = canonical.to_ascii_uppercase();
     assert_ne!(shouted, canonical, "the fixture must actually differ in spelling");
 
     let key = operator_key(&pool).await;
     let sent = svc
         .send_operator_mail(&NewNotification {
-            player_id: &shouted,
+            user_id: &shouted,
             kind: "operator.mail",
             title: "Hello",
             body: "first",
@@ -1621,7 +1621,7 @@ async fn the_inbox_nudge_is_addressed_by_the_rows_canonical_player_id() {
     // twice by an operator re-drive.
     let again = svc
         .send_operator_mail(&NewNotification {
-            player_id: &shouted,
+            user_id: &shouted,
             kind: "operator.mail",
             title: "Hello",
             body: "first",
@@ -1645,35 +1645,35 @@ async fn the_inbox_nudge_is_addressed_by_the_rows_canonical_player_id() {
 // `deliver_or_skip`'s Ok(()) durable-path guard.
 // ============================================================================
 
-async fn purge_swept_at(pool: &PgPool, player_id: &str) -> Option<Option<String>> {
+async fn purge_swept_at(pool: &PgPool, user_id: &str) -> Option<Option<String>> {
     sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT swept_at::text FROM notifications.purged_players WHERE player_id = $1::uuid",
+        "SELECT swept_at::text FROM notifications.purged_users WHERE user_id = $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_optional(pool)
     .await
     .unwrap()
     .map(|(s,)| s)
 }
 
-async fn stamp_purge_swept(pool: &PgPool, player_id: &str) {
-    sqlx::query("UPDATE notifications.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn stamp_purge_swept(pool: &PgPool, user_id: &str) {
+    sqlx::query("UPDATE notifications.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await
         .unwrap();
 }
 
-async fn cleanup_purge_row(pool: &PgPool, player_id: &str) {
-    let _ = sqlx::query("DELETE FROM notifications.purged_players WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn cleanup_purge_row(pool: &PgPool, user_id: &str) {
+    let _ = sqlx::query("DELETE FROM notifications.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await;
 }
 
-async fn message_count(pool: &PgPool, player_id: &str) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM notifications.messages WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn message_count(pool: &PgPool, user_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM notifications.messages WHERE user_id = $1::uuid")
+        .bind(user_id)
         .fetch_one(pool)
         .await
         .unwrap()
@@ -1686,7 +1686,7 @@ fn purge_payload(name: &str) -> Vec<u8> {
 async fn with_purge_cleanup<Fut>(
     pool: &PgPool,
     apps: Vec<String>,
-    players: Vec<String>,
+    users: Vec<String>,
     tombstones: Vec<String>,
     body: Fut,
 )
@@ -1710,7 +1710,7 @@ where
             .unwrap();
         }
     }
-    let refs: Vec<&str> = players.iter().map(String::as_str).collect();
+    let refs: Vec<&str> = users.iter().map(String::as_str).collect();
     cleanup(pool, &refs).await;
     for pid in &tombstones {
         cleanup_purge_row(pool, pid).await;
@@ -1723,35 +1723,35 @@ where
     }
 }
 
-fn fixed_player(n: u64) -> String {
+fn fixed_user(n: u64) -> String {
     format!("00000000-0000-0000-0000-{n:012x}")
 }
 
-async fn clear_fixed_player(pool: &PgPool, player_id: &str) {
-    cleanup(pool, &[player_id]).await;
-    cleanup_purge_row(pool, player_id).await;
+async fn clear_fixed_user(pool: &PgPool, user_id: &str) {
+    cleanup(pool, &[user_id]).await;
+    cleanup_purge_row(pool, user_id).await;
 }
 
-async fn assert_claimed_by_the_next_fire(pool: &PgPool, player_id: &str) {
+async fn assert_claimed_by_the_next_fire(pool: &PgPool, user_id: &str) {
     let below: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM notifications.purged_players \
-          WHERE swept_at IS NULL AND player_id < $1::uuid",
+        "SELECT count(*) FROM notifications.purged_users \
+          WHERE swept_at IS NULL AND user_id < $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap();
     assert!(
-        below < crate::projection::NOTIFICATIONS_PLAYERS_PER_FIRE,
-        "precondition: {below} unswept tombstones sort below {player_id}, so the next fire \
+        below < crate::projection::NOTIFICATIONS_USERS_PER_FIRE,
+        "precondition: {below} unswept tombstones sort below {user_id}, so the next fire \
          cannot claim it"
     );
 }
 
 async fn unstamped_tombstones(pool: &PgPool, ids: &[String]) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT player_id::text FROM notifications.purged_players \
-          WHERE player_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY player_id",
+        "SELECT user_id::text FROM notifications.purged_users \
+          WHERE user_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY user_id",
     )
     .bind(ids)
     .fetch_all(pool)
@@ -1772,7 +1772,7 @@ fn racer_pool(app: &str) -> PgPool {
 }
 
 async fn racer_app(pool: &PgPool, what: &str) -> String {
-    format!("notifications-{what}-{}", unique_player(pool).await)
+    format!("notifications-{what}-{}", unique_user(pool).await)
 }
 
 async fn finish<T>(what: &str, handle: tokio::task::JoinHandle<T>) -> T {
@@ -1847,12 +1847,12 @@ async fn wait_xact_parked<T>(
     }
 }
 
-async fn gate_dedup_key(gate: &mut sqlx::PgConnection, player_id: &str, key: &str) -> String {
+async fn gate_dedup_key(gate: &mut sqlx::PgConnection, user_id: &str, key: &str) -> String {
     sqlx::query(
-        "INSERT INTO notifications.messages (id, player_id, kind, title, body, source_event_id) \
+        "INSERT INTO notifications.messages (id, user_id, kind, title, body, source_event_id) \
          VALUES (gen_random_uuid(), $1::uuid, 'test.gate', 'gate', 'gate', $2)",
     )
-    .bind(player_id)
+    .bind(user_id)
     .bind(key)
     .execute(&mut *gate)
     .await
@@ -1863,9 +1863,9 @@ async fn gate_dedup_key(gate: &mut sqlx::PgConnection, player_id: &str, key: &st
         .unwrap()
 }
 
-async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
+async fn taken_user_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     let mut tx = pool.begin().await.unwrap();
-    svc.store.lock_player_tx(&mut tx, spelling).await.unwrap();
+    svc.store.lock_user_tx(&mut tx, spelling).await.unwrap();
     let keys: Vec<i64> = sqlx::query_scalar(
         "SELECT (classid::bigint << 32) | objid::bigint FROM pg_locks \
           WHERE locktype = 'advisory' AND objsubid = 1 AND pid = pg_backend_pid()",
@@ -1874,13 +1874,13 @@ async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     .await
     .unwrap();
     tx.rollback().await.unwrap();
-    assert_eq!(keys.len(), 1, "lock_player_tx must hold exactly one advisory lock, got {keys:?}");
+    assert_eq!(keys.len(), 1, "lock_user_tx must hold exactly one advisory lock, got {keys:?}");
     keys[0]
 }
 
-fn credit_of(player_id: &str) -> walletevents::Changed {
+fn credit_of(user_id: &str) -> walletevents::Changed {
     walletevents::Changed {
-        user_id: player_id.to_string(),
+        user_id: user_id.to_string(),
         currency: "gold".into(),
         delta: 10,
         balance_after: 10,
@@ -1892,18 +1892,18 @@ fn credit_of(player_id: &str) -> walletevents::Changed {
 /// The tombstone insert is idempotent, and a redelivery after the sweep stamped
 /// `swept_at` must NOT reset it.
 #[tokio::test]
-async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
+async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
 
     let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM notifications.purged_players WHERE player_id = $1::uuid")
+        sqlx::query_as("SELECT count(*) FROM notifications.purged_users WHERE user_id = $1::uuid")
             .bind(&pid)
             .fetch_one(&pool)
             .await
@@ -1911,7 +1911,7 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
     assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
     stamp_purge_swept(&pool, &pid).await;
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
     assert!(
         purge_swept_at(&pool, &pid).await.flatten().is_some(),
         "a redelivery after the sweep stamped swept_at must NOT reset it"
@@ -1928,9 +1928,9 @@ async fn sweep_deletes_target_survivor_untouched_and_ignores_foreign_schedule_na
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let target = fixed_player(0x100);
-    clear_fixed_player(&pool, &target).await;
-    let survivor = unique_player(&pool).await;
+    let target = fixed_user(0x100);
+    clear_fixed_user(&pool, &target).await;
+    let survivor = unique_user(&pool).await;
 
     let both = vec![target.clone(), survivor.clone()];
     with_purge_cleanup(&pool, vec![], both, vec![target.clone()], {
@@ -1941,7 +1941,7 @@ async fn sweep_deletes_target_survivor_untouched_and_ignores_foreign_schedule_na
             seed_row(&svc, &pool, &survivor, "Survivor row").await;
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &target, "Target#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &target, "Target#0001").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -1983,19 +1983,19 @@ async fn sweep_deletes_target_survivor_untouched_and_ignores_foreign_schedule_na
 
 /// THE PREVIOUSLY-RISKY SHAPE: `deliver_or_skip` must answer `Ok(())` for a
 /// tombstoned recipient — never `Err`, which would back off and eventually PAUSE
-/// the wallet-credit subscription for EVERY player's inbox over one deleted
-/// recipient. No inbox row is written for the purged player; a different,
-/// non-tombstoned player on the identical handler still gets delivered.
+/// the wallet-credit subscription for EVERY user's inbox over one deleted
+/// recipient. No inbox row is written for the purged user; a different,
+/// non-tombstoned user on the identical handler still gets delivered.
 #[tokio::test]
 async fn deliver_or_skip_answers_ok_for_a_purged_recipient_without_pausing_the_subscription() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let purged = unique_player(&pool).await;
-    let other = unique_player(&pool).await;
+    let purged = unique_user(&pool).await;
+    let other = unique_user(&pool).await;
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
     drop(conn);
 
     let mut tx = pool.begin().await.unwrap();
@@ -2012,7 +2012,7 @@ async fn deliver_or_skip_answers_ok_for_a_purged_recipient_without_pausing_the_s
     tx.commit().await.unwrap();
     assert!(
         outcome.is_ok(),
-        "a purged recipient must answer Ok(()) — an Err here pauses every player's inbox"
+        "a purged recipient must answer Ok(()) — an Err here pauses every user's inbox"
     );
     assert_eq!(message_count(&pool, &purged).await, 0, "no inbox row for a tombstoned recipient");
 
@@ -2043,14 +2043,14 @@ async fn race_write(
     push: Arc<push::Push>,
     operator: bool,
     app: String,
-    player_id: String,
+    user_id: String,
     key: String,
 ) -> Result<(), String> {
     if operator {
         let racer = Service::new(racer_pool(&app), push);
         let sent = racer
             .send_operator_mail(&NewNotification {
-                player_id: &player_id,
+                user_id: &user_id,
                 kind: "operator.mail",
                 title: "Race",
                 body: "race",
@@ -2067,7 +2067,7 @@ async fn race_write(
     let racer = racer_pool(&app);
     let mut tx = racer.begin().await.map_err(|e| e.to_string())?;
     let delivery = bus::Delivery { event_id: &key, tx: AnyTx::new(&mut *tx) };
-    let out = crate::projection::on_wallet_changed(svc, delivery, credit_of(&player_id)).await;
+    let out = crate::projection::on_wallet_changed(svc, delivery, credit_of(&user_id)).await;
     tx.commit().await.map_err(|e| e.to_string())?;
     out.map_err(|e| e.to_string())
 }
@@ -2076,43 +2076,43 @@ async fn race_key(pool: &PgPool, operator: bool) -> String {
     if operator {
         operator_key(pool).await
     } else {
-        format!("notifications:race-{}", unique_player(pool).await)
+        format!("notifications:race-{}", unique_user(pool).await)
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn player_lock_key_is_one_per_uuid_across_spellings() {
+async fn user_lock_key_is_one_per_uuid_across_spellings() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let canon = "a2b7e8c1-0000-4000-8000-0000000000f1";
     let hex = canon.replace('-', "");
 
-    let key = taken_player_key(&pool, &svc, canon).await;
-    assert_eq!(key, taken_player_key(&pool, &svc, &canon.to_uppercase()).await, "case must not change the key");
+    let key = taken_user_key(&pool, &svc, canon).await;
+    assert_eq!(key, taken_user_key(&pool, &svc, &canon.to_uppercase()).await, "case must not change the key");
     assert_eq!(
         key,
-        taken_player_key(&pool, &svc, &format!("{{{canon}}}")).await,
+        taken_user_key(&pool, &svc, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_player_key(&pool, &svc, &hex).await, "hyphens must not change the key");
+    assert_eq!(key, taken_user_key(&pool, &svc, &hex).await, "hyphens must not change the key");
     assert_ne!(
         key,
-        taken_player_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
+        taken_user_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
         "a genuinely different uuid must take a different key"
     );
-    taken_player_key(&pool, &svc, "not-a-uuid").await;
+    taken_user_key(&pool, &svc, "not-a-uuid").await;
 }
 
 #[tokio::test]
-async fn operator_mail_to_a_malformed_player_id_is_invalid() {
+async fn operator_mail_to_a_malformed_user_id_is_invalid() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let key = operator_key(&pool).await;
     let e = svc
         .send_operator_mail(&NewNotification {
-            player_id: "not-a-uuid",
+            user_id: "not-a-uuid",
             kind: "operator.mail",
             title: "t",
             body: "b",
@@ -2121,8 +2121,8 @@ async fn operator_mail_to_a_malformed_player_id_is_invalid() {
         })
         .await
         .err()
-        .expect("a malformed player id must be refused");
-    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, crate::service::MALFORMED_PLAYER_ID));
+        .expect("a malformed user id must be refused");
+    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, crate::service::MALFORMED_USER_ID));
     let (n,): (i64,) =
         sqlx::query_as("SELECT count(*) FROM notifications.messages WHERE source_event_id = $1")
             .bind(&key)
@@ -2136,9 +2136,9 @@ async fn sweep_waits_for_an_in_flight_write_case(operator: bool, base: u64) {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, svc) = wired(&pool).await;
-    let target = fixed_player(base);
-    clear_fixed_player(&pool, &target).await;
-    let lock_key = taken_player_key(&pool, &svc, &target).await;
+    let target = fixed_user(base);
+    clear_fixed_user(&pool, &target).await;
+    let lock_key = taken_user_key(&pool, &svc, &target).await;
     let key = race_key(&pool, operator).await;
     let gate_app = racer_app(&pool, "race1-gate").await;
     let writer_app = racer_app(&pool, "race1-writer").await;
@@ -2168,7 +2168,7 @@ async fn sweep_waits_for_an_in_flight_write_case(operator: bool, base: u64) {
             );
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &target, "Race#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &target, "Race#0001").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -2216,9 +2216,9 @@ async fn write_parks_behind_an_open_sweep_case(operator: bool, base: u64) {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, svc) = wired(&pool).await;
-    let target = fixed_player(base);
-    clear_fixed_player(&pool, &target).await;
-    let lock_key = taken_player_key(&pool, &svc, &target).await;
+    let target = fixed_user(base);
+    clear_fixed_user(&pool, &target).await;
+    let lock_key = taken_user_key(&pool, &svc, &target).await;
     let key = race_key(&pool, operator).await;
     let sweep_app = racer_app(&pool, "race2-sweep").await;
     let writer_app = racer_app(&pool, "race2-writer").await;
@@ -2230,7 +2230,7 @@ async fn write_parks_behind_an_open_sweep_case(operator: bool, base: u64) {
         let svc = svc.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &target, "Race#0002").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &target, "Race#0002").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -2244,14 +2244,14 @@ async fn write_parks_behind_an_open_sweep_case(operator: bool, base: u64) {
                 .await
                 .unwrap();
             let stamped: bool = sqlx::query_scalar(
-                "SELECT swept_at IS NOT NULL FROM notifications.purged_players \
-                  WHERE player_id = $1::uuid",
+                "SELECT swept_at IS NOT NULL FROM notifications.purged_users \
+                  WHERE user_id = $1::uuid",
             )
             .bind(&target)
             .fetch_one(&mut *sweep_tx)
             .await
             .unwrap();
-            assert!(stamped, "the open sweep must have locked and swept this player");
+            assert!(stamped, "the open sweep must have locked and swept this user");
 
             let writer = tokio::spawn(race_write(
                 svc.clone(),
@@ -2269,8 +2269,8 @@ async fn write_parks_behind_an_open_sweep_case(operator: bool, base: u64) {
             if operator {
                 assert_eq!(
                     out,
-                    Err(format!("{:?}: {}", Status::Invalid, crate::service::PLAYER_DELETED)),
-                    "operator mail to a purged recipient must answer PLAYER_DELETED"
+                    Err(format!("{:?}: {}", Status::Invalid, crate::service::USER_DELETED)),
+                    "operator mail to a purged recipient must answer USER_DELETED"
                 );
             } else {
                 assert_eq!(out, Ok(()), "a purged recipient must not pause the subscription");
@@ -2287,17 +2287,17 @@ async fn durable_delivery_parks_behind_an_open_sweep_then_writes_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn operator_mail_parks_behind_an_open_sweep_then_answers_player_deleted() {
+async fn operator_mail_parks_behind_an_open_sweep_then_answers_user_deleted() {
     write_parks_behind_an_open_sweep_case(true, 0x310).await;
 }
 
-async fn write_takes_the_player_lock_before_it_reads_the_tombstone_case(operator: bool, base: u64) {
+async fn write_takes_the_user_lock_before_it_reads_the_tombstone_case(operator: bool, base: u64) {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, svc) = wired(&pool).await;
-    let target = fixed_player(base);
-    clear_fixed_player(&pool, &target).await;
-    let lock_key = taken_player_key(&pool, &svc, &target).await;
+    let target = fixed_user(base);
+    clear_fixed_user(&pool, &target).await;
+    let lock_key = taken_user_key(&pool, &svc, &target).await;
     let key = race_key(&pool, operator).await;
     let gate_app = racer_app(&pool, "guard-gate").await;
     let writer_app = racer_app(&pool, "guard-writer").await;
@@ -2311,7 +2311,7 @@ async fn write_takes_the_player_lock_before_it_reads_the_tombstone_case(operator
             assert_eq!(purge_swept_at(&pool, &target).await, None, "precondition: no tombstone yet");
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
-            svc.store.lock_player_tx(&mut gate, &target).await.unwrap();
+            svc.store.lock_user_tx(&mut gate, &target).await.unwrap();
 
             let writer = tokio::spawn(race_write(
                 svc.clone(),
@@ -2325,7 +2325,7 @@ async fn write_takes_the_player_lock_before_it_reads_the_tombstone_case(operator
             assert!(parked, "the write must park on the recipient's lock before its tombstone read");
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &target, "Guard#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &target, "Guard#0001").await.unwrap();
             drop(conn);
             gate.rollback().await.unwrap();
 
@@ -2333,8 +2333,8 @@ async fn write_takes_the_player_lock_before_it_reads_the_tombstone_case(operator
             if operator {
                 assert_eq!(
                     out,
-                    Err(format!("{:?}: {}", Status::Invalid, crate::service::PLAYER_DELETED)),
-                    "operator mail to a purged recipient must answer PLAYER_DELETED"
+                    Err(format!("{:?}: {}", Status::Invalid, crate::service::USER_DELETED)),
+                    "operator mail to a purged recipient must answer USER_DELETED"
                 );
             } else {
                 assert_eq!(out, Ok(()), "a purged recipient must not pause the subscription");
@@ -2350,29 +2350,29 @@ async fn write_takes_the_player_lock_before_it_reads_the_tombstone_case(operator
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn durable_delivery_takes_the_player_lock_before_it_reads_the_tombstone() {
-    write_takes_the_player_lock_before_it_reads_the_tombstone_case(false, 0x500).await;
+async fn durable_delivery_takes_the_user_lock_before_it_reads_the_tombstone() {
+    write_takes_the_user_lock_before_it_reads_the_tombstone_case(false, 0x500).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn operator_mail_takes_the_player_lock_before_it_reads_the_tombstone() {
-    write_takes_the_player_lock_before_it_reads_the_tombstone_case(true, 0x510).await;
+async fn operator_mail_takes_the_user_lock_before_it_reads_the_tombstone() {
+    write_takes_the_user_lock_before_it_reads_the_tombstone_case(true, 0x510).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_sweep_fire_stamps_at_most_64_players() {
+async fn one_sweep_fire_stamps_at_most_64_users() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     // The LOWEST fixed range, below the race tests' ids: a sibling that failed mid-race and
     // left its tombstone unswept must not sort among these.
-    let ids: Vec<String> = (0x01..0x01 + 65).map(fixed_player).collect();
+    let ids: Vec<String> = (0x01..0x01 + 65).map(fixed_user).collect();
     for id in &ids {
         cleanup_purge_row(&pool, id).await;
     }
     let foreign_below: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM notifications.purged_players \
-          WHERE swept_at IS NULL AND player_id <= $1::uuid",
+        "SELECT count(*) FROM notifications.purged_users \
+          WHERE swept_at IS NULL AND user_id <= $1::uuid",
     )
     .bind(ids.last().unwrap())
     .fetch_one(&pool)
@@ -2387,7 +2387,7 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
             let mut conn = pool.acquire().await.unwrap();
             for (i, id) in ids.iter().enumerate() {
                 svc.store
-                    .plant_purged_player_tx(&mut conn, id, &format!("Cap#{i:04}"))
+                    .plant_purged_user_tx(&mut conn, id, &format!("Cap#{i:04}"))
                     .await
                     .unwrap();
             }
@@ -2460,27 +2460,27 @@ async fn operator_mail_releases_the_lock_before_it_answers_a_refusal() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (ctx, svc) = wired(&pool).await;
-    let target = fixed_player(0x400);
-    clear_fixed_player(&pool, &target).await;
-    let lock_key = taken_player_key(&pool, &svc, &target).await;
+    let target = fixed_user(0x400);
+    clear_fixed_user(&pool, &target).await;
+    let lock_key = taken_user_key(&pool, &svc, &target).await;
     let app = racer_app(&pool, "release").await;
     let key = operator_key(&pool).await;
     let push = ctx.push().clone();
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &target, "Release#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &target, "Release#0001").await.unwrap();
     drop(conn);
 
     let racer_db = racer_pool(&app);
     let racer = Service::new(racer_db.clone(), push);
     let mut control = racer_db.begin().await.unwrap();
-    racer.store.lock_player_tx(&mut control, &target).await.unwrap();
-    assert!(probe_holds_advisory(&app, lock_key), "the probe must see the racer's held player lock");
+    racer.store.lock_user_tx(&mut control, &target).await.unwrap();
+    assert!(probe_holds_advisory(&app, lock_key), "the probe must see the racer's held user lock");
     control.rollback().await.unwrap();
 
     let sent = racer
         .send_operator_mail(&NewNotification {
-            player_id: &target,
+            user_id: &target,
             kind: "operator.mail",
             title: "t",
             body: "b",
@@ -2494,7 +2494,7 @@ async fn operator_mail_releases_the_lock_before_it_answers_a_refusal() {
     cleanup_purge_row(&pool, &target).await;
 
     let e = sent.err().expect("operator mail to a purged recipient must be refused");
-    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, crate::service::PLAYER_DELETED));
+    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, crate::service::USER_DELETED));
     assert!(!held, "a refused operator mail must not leave its transaction's lock held");
 }
 
@@ -2506,17 +2506,17 @@ async fn operator_mail_releases_the_lock_before_it_answers_a_refusal() {
 async fn seed_review_row(
     svc: &Service,
     pool: &PgPool,
-    player_id: &str,
+    user_id: &str,
     kind: &str,
     repository: &str,
 ) -> String {
-    let key = unique_player(pool).await;
+    let key = unique_user(pool).await;
     let mut conn = pool.acquire().await.unwrap();
     assert!(svc
         .deliver_on(
             &mut conn,
             &NewNotification {
-                player_id,
+                user_id,
                 kind,
                 title: "Fix the loader",
                 body: "quoted",
@@ -2566,8 +2566,8 @@ async fn list_filters_rows_and_counts_unread_over_the_whole_inbox() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
-    let stranger = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
+    let stranger = unique_user(&pool).await;
 
     let r1 = seed_review_row(&svc, &pool, &pid, "review.requested", "repo-a").await;
     let r2 = seed_review_row(&svc, &pool, &pid, "review.mentioned", "repo-a").await;
@@ -2667,8 +2667,8 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
-    let stranger = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
+    let stranger = unique_user(&pool).await;
 
     let first = seed_row(&svc, &pool, &pid, "first").await;
     seed_row(&svc, &pool, &pid, "second").await;
@@ -2701,7 +2701,7 @@ async fn mark_all_read_stamps_only_the_callers_unread_rows_and_keeps_first_times
 
     assert!(
         rows_of(&pool, &stranger).await.iter().all(|(_, _, read_at)| read_at.is_empty()),
-        "another player's rows are never touched"
+        "another user's rows are never touched"
     );
     assert_eq!(list_ids(&svc, &pid, 0, "", "").await.1, 0);
 
@@ -2728,7 +2728,7 @@ async fn mark_all_read_leaves_a_row_newer_than_the_listed_page_unread() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let identity = Identity::user(pid.as_str());
 
     let page = svc
@@ -2783,7 +2783,7 @@ async fn a_mark_all_read_body_without_up_to_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     seed_row(&svc, &pool, &pid, "unread").await;
 
     let op = notificationsapi::user_rpc::operations(svc.clone())
@@ -2811,7 +2811,7 @@ async fn a_delivery_committed_after_the_list_sorts_above_it_whatever_its_start()
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let identity = Identity::user(pid.as_str());
 
     let mut a = pool.begin().await.unwrap();
@@ -2835,7 +2835,7 @@ async fn a_delivery_committed_after_the_list_sorts_above_it_whatever_its_start()
         .deliver_on(
             &mut a,
             &NewNotification {
-                player_id: &pid,
+                user_id: &pid,
                 kind: "operator.mail",
                 title: "began first, committed last",
                 body: "seeded",
@@ -2865,7 +2865,7 @@ async fn a_delivery_committed_after_the_list_sorts_above_it_whatever_its_start()
     cleanup(&pool, &[&pid]).await;
 }
 
-/// The clock-regression arm of the stamp: with the player's newest row an hour AHEAD of the
+/// The clock-regression arm of the stamp: with the user's newest row an hour AHEAD of the
 /// database clock (a clock stepped back, or a row stamped by a faster host), the next delivery
 /// is stamped exactly one microsecond past it, never at `clock_timestamp()`, so it still sorts
 /// first and above every `newest` a screen was handed.
@@ -2874,7 +2874,7 @@ async fn a_delivery_after_a_future_stamped_row_sorts_one_microsecond_above_it() 
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let ahead = seed_row(&svc, &pool, &pid, "stamped an hour ahead").await;
     sqlx::query(
@@ -2897,7 +2897,7 @@ async fn a_delivery_after_a_future_stamped_row_sorts_one_microsecond_above_it() 
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(one_past, "the next row is stamped one microsecond past the player's newest");
+    assert!(one_past, "the next row is stamped one microsecond past the user's newest");
     assert_eq!(list_ids(&svc, &pid, 0, "", "").await.0, [next, ahead], "commit order, newest first");
 
     cleanup(&pool, &[&pid]).await;
@@ -2910,7 +2910,7 @@ async fn mark_all_read_stamps_only_the_rows_its_filters_list() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     // Seeded oldest first, so both strangers to the filter sort below the listed newest.
     let other_repo = seed_review_row(&svc, &pool, &pid, "review.mentioned", "repo-y").await;
@@ -2956,7 +2956,7 @@ async fn mark_all_read_stamps_only_the_rows_its_filters_list() {
 async fn message_columns_match_a_table_created_from_the_column_list() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
-    let suffix = unique_player(&pool).await.replace('-', "");
+    let suffix = unique_user(&pool).await.replace('-', "");
     let schema = format!("notifications_cols_{suffix}");
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SCHEMA {schema}; CREATE TABLE {schema}.messages ({});",
@@ -3007,7 +3007,7 @@ async fn migrate_refuses_a_messages_table_without_a_declared_column() {
     ensure_schema(&pool).await;
     crate::migrate_in(&pool, "notifications").await.unwrap();
 
-    let suffix = unique_player(&pool).await.replace('-', "");
+    let suffix = unique_user(&pool).await.replace('-', "");
     let schema = format!("notifications_stale_{suffix}");
     crate::migrate_in(&pool, &schema)
         .await
@@ -3021,7 +3021,7 @@ async fn migrate_refuses_a_messages_table_without_a_declared_column() {
 
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SCHEMA {schema}; \
-         CREATE TABLE {schema}.messages (id uuid PRIMARY KEY, player_id uuid NOT NULL, \
+         CREATE TABLE {schema}.messages (id uuid PRIMARY KEY, user_id uuid NOT NULL, \
            kind text NOT NULL, title text NOT NULL, body text NOT NULL, \
            created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, \
            source_event_id text, actor_handle text NOT NULL DEFAULT '', \
@@ -3044,7 +3044,7 @@ async fn migrate_refuses_a_messages_table_without_a_declared_column() {
     // Every declared column present, but `line` as an `integer`: the names alone match.
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "CREATE SCHEMA {schema}; \
-         CREATE TABLE {schema}.messages (id uuid PRIMARY KEY, player_id uuid NOT NULL, \
+         CREATE TABLE {schema}.messages (id uuid PRIMARY KEY, user_id uuid NOT NULL, \
            kind text NOT NULL, title text NOT NULL, body text NOT NULL, \
            created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, \
            source_event_id text, actor_handle text NOT NULL DEFAULT '', \
@@ -3073,7 +3073,7 @@ async fn a_list_body_without_the_filter_fields_lists_everything() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let read = seed_row(&svc, &pool, &pid, "read").await;
     seed_row(&svc, &pool, &pid, "unread").await;
     svc.mark_read(Identity::user(pid.as_str()), read).await.unwrap();

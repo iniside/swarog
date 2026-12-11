@@ -1,5 +1,5 @@
-//! `notifications` — the player-facing in-app inbox: one append-mostly table of messages
-//! addressed to exactly one player each, read and mutated only by that player.
+//! `notifications` — the user-facing in-app inbox: one append-mostly table of messages
+//! addressed to exactly one user each, read and mutated only by that user.
 //!
 //! [`Service::deliver_on`] is the single insert authority. It runs a whole delivery on a
 //! CALLER-OWNED connection and never touches transaction control, so operator mail (a
@@ -42,7 +42,7 @@ use notificationsapi::User;
 /// [`DATA_TYPES`].
 pub(crate) const MESSAGE_COLUMNS: &str = "
 	id              uuid        PRIMARY KEY,
-	player_id       uuid        NOT NULL,
+	user_id         uuid        NOT NULL,
 	kind            text        NOT NULL,
 	title           text        NOT NULL,
 	body            text        NOT NULL,
@@ -73,7 +73,7 @@ pub(crate) const MESSAGE_COLUMNS: &str = "
 /// The unique index on `source_event_id` is the ONE dedup authority both write paths share:
 /// durable delivery is already exactly-once for a `TransactionalPg` consumer, so its job
 /// there is to make an operator re-drive (`eventctl`) idempotent rather than duplicate a
-/// player's inbox, and operator mail rides the same column under the render-time
+/// user's inbox, and operator mail rides the same column under the render-time
 /// `admin-send-mail-` key prefix that keeps the two key spaces disjoint — a prefix a
 /// `gen_random_uuid()::text` `event_id` cannot contain. It is PARTIAL as the class fail-safe
 /// under `service::validate_new`, which REFUSES a keyless write: a NULL here would opt its
@@ -83,13 +83,13 @@ pub(crate) const MESSAGE_COLUMNS: &str = "
 /// the leading column of the inbox index, so without it the daily prune seq-scans the whole
 /// table inside a delivery transaction bounded by `ASYNCEVENTS_HANDLER_TIMEOUT`.
 ///
-/// `player_id` is a plain id column (no cross-module FK) but a `uuid`, matching every other
+/// `user_id` is a plain id column (no cross-module FK) but a `uuid`, matching every other
 /// module that carries one, and every statement binds `$n::uuid`. That cast is TOLERANT — an
-/// uppercase, braced or unhyphenated spelling folds onto one player — which serves the
+/// uppercase, braced or unhyphenated spelling folds onto one user — which serves the
 /// operator send-mail form: a pasted Windows-style `{ABC…}` id addresses the inbox its owner
 /// reads instead of writing a row nobody can ever see, and a genuine typo is a loud 22P02.
 /// The DURABLE path is deliberately stricter and never reaches the cast: see
-/// `projection::deliverable_player_id` for why a delivery transaction cannot afford one.
+/// `projection::deliverable_user_id` for why a delivery transaction cannot afford one.
 ///
 /// The `notifications.messages` column list is [`MESSAGE_COLUMNS`], which [`message_columns`]
 /// reads by hand: no comment, string literal or quoted identifier goes inside it (see there).
@@ -100,8 +100,8 @@ CREATE SCHEMA IF NOT EXISTS notifications;
 
 CREATE TABLE IF NOT EXISTS notifications.messages ({MESSAGE_COLUMNS});
 
-CREATE TABLE IF NOT EXISTS notifications.purged_players (
-	player_id  uuid        PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS notifications.purged_users (
+	user_id    uuid        PRIMARY KEY,
 	handle     text        NOT NULL DEFAULT '',
 	created_at timestamptz NOT NULL DEFAULT now(),
 	swept_at   timestamptz
@@ -190,10 +190,10 @@ impl Module for NotificationsModule {
 
         let promoted_svc = svc.clone();
         ctx.bus().on_tx(
-            projection::PLAYER_PROMOTED_SUB,
+            projection::USER_PROMOTED_SUB,
             &accountsevents::USER_PROMOTED,
             move |delivery, e: accountsevents::UserPromoted| {
-                projection::on_player_promoted(promoted_svc.clone(), delivery, e)
+                projection::on_user_promoted(promoted_svc.clone(), delivery, e)
             },
         );
 
@@ -217,10 +217,10 @@ impl Module for NotificationsModule {
 
         let purge_svc = svc.clone();
         ctx.bus().on_tx(
-            projection::PLAYER_DELETED_SUB,
+            projection::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
             move |delivery, e: accountsevents::UserDeleted| {
-                projection::on_player_deleted(purge_svc.clone(), delivery, e)
+                projection::on_user_deleted(purge_svc.clone(), delivery, e)
             },
         );
 
@@ -341,7 +341,7 @@ pub(crate) async fn migrate_in(pool: &sqlx::PgPool, schema: &str) -> anyhow::Res
         .index(
             "notifications.notifications_inbox_idx",
             "CREATE INDEX notifications_inbox_idx \
-             ON notifications.messages (player_id, created_at DESC, id DESC)",
+             ON notifications.messages (user_id, created_at DESC, id DESC)",
         )
         .index(
             "notifications.notifications_created_at_idx",
@@ -349,9 +349,9 @@ pub(crate) async fn migrate_in(pool: &sqlx::PgPool, schema: &str) -> anyhow::Res
              ON notifications.messages (created_at)",
         )
         .index(
-            "notifications.purged_players_pending_idx",
-            "CREATE INDEX purged_players_pending_idx \
-             ON notifications.purged_players (player_id) WHERE swept_at IS NULL",
+            "notifications.purged_users_pending_idx",
+            "CREATE INDEX purged_users_pending_idx \
+             ON notifications.purged_users (user_id) WHERE swept_at IS NULL",
         )
         .run()
         .await?;

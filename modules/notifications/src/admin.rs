@@ -1,7 +1,7 @@
-//! The `notifications` control-plane provider: the player entity's Inbox tab (one keyset page
-//! of the player's messages as a timeline, newest first), its tab count and the dashboard's
+//! The `notifications` control-plane provider: the user entity's Inbox tab (one keyset page
+//! of the user's messages as a timeline, newest first), its tab count and the dashboard's
 //! "Notifications purges pending" attention item; and the operator's Send notification form,
-//! opened from the player head, the player row menu and the Inbox tab.
+//! opened from the user head, the user row menu and the Inbox tab.
 
 use async_trait::async_trait;
 use controlplane::order;
@@ -43,7 +43,7 @@ pub(crate) const ATTENTION_PURGES: &str = "attention.purges";
 /// The kind of an operator-sent message.
 pub(crate) const KIND_OPERATOR_MAIL: &str = "operator.mail";
 
-/// The player head's Notify, the row menu's Send notification… and the Inbox tab's tool: three
+/// The user head's Notify, the row menu's Send notification… and the Inbox tab's tool: three
 /// openers of one form and one invoke arm.
 pub(crate) const NOTIFY: &str = "notify";
 pub(crate) const SEND: &str = "send";
@@ -65,10 +65,10 @@ impl NotificationsAdmin {
         NotificationsAdmin { svc }
     }
 
-    /// One operator send to the bound player. A retry of one form instance derives the same
+    /// One operator send to the bound user. A retry of one form instance derives the same
     /// key and is a `Duplicate`; the same instance with edited text is refused.
     async fn send(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let player = entity_player(req.entity.as_ref())?;
+        let user = entity_user(req.entity.as_ref())?;
         let request_id = req
             .request_id
             .as_deref()
@@ -80,7 +80,7 @@ impl NotificationsAdmin {
         };
         let key = operator_dedup_key(request_id);
         let n = NewNotification {
-            player_id: player,
+            user_id: user,
             kind: KIND_OPERATOR_MAIL,
             title,
             body,
@@ -98,25 +98,25 @@ impl NotificationsAdmin {
     }
 
     /// The Inbox tab: one page older than `before`, newest first, and the meta over every
-    /// message the player holds.
+    /// message the user holds.
     async fn inbox(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let before = decode_cursor(req.before.as_deref().unwrap_or(""))?;
         let before = before.as_ref().map(|(at, id)| (at.as_str(), id.as_str()));
-        let (total, unread) = self.svc.store.player_stats(id).await.map_err(internal)?;
+        let (total, unread) = self.svc.store.user_stats(id).await.map_err(internal)?;
         let (rows, _) = self
             .svc
             .store
-            .page_by_player(id, &ListFilter::default(), before, PAGE_SIZE as i64 + 1)
+            .page_by_user(id, &ListFilter::default(), before, PAGE_SIZE as i64 + 1)
             .await
             .map_err(internal)?;
         Ok(inbox_body(&rows, total, unread))
     }
 
-    /// The tab count: every message the player holds, read or not.
+    /// The tab count: every message the user holds, read or not.
     async fn count(&self, req: &PanelQuery) -> Result<i64, Error> {
-        let id = player_id(req)?;
-        let (total, _) = self.svc.store.player_stats(id).await.map_err(internal)?;
+        let id = user_id(req)?;
+        let (total, _) = self.svc.store.user_stats(id).await.map_err(internal)?;
         Ok(total)
     }
 
@@ -127,17 +127,17 @@ impl NotificationsAdmin {
     }
 }
 
-/// The entity id of a player panel's request.
-fn player_id(req: &PanelQuery) -> Result<&str, Error> {
-    entity_player(req.entity.as_ref())
+/// The entity id of a user panel's request.
+fn user_id(req: &PanelQuery) -> Result<&str, Error> {
+    entity_user(req.entity.as_ref())
 }
 
-/// The player id an entity names; any other entity, or none, is refused.
-fn entity_player(entity: Option<&EntityRef>) -> Result<&str, Error> {
+/// The user id an entity names; any other entity, or none, is refused.
+fn entity_user(entity: Option<&EntityRef>) -> Result<&str, Error> {
     match entity {
         Some(entity) if entity.kind == KIND && is_uuid_text(&entity.id) => Ok(&entity.id),
         Some(entity) if entity.kind == KIND => Err(Error::invalid(format!("{MODULE}: malformed id"))),
-        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a player"))),
+        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a user"))),
     }
 }
 
@@ -189,7 +189,7 @@ fn field(key: &str, label: &str, kind: FieldKind, required: bool, help: Option<S
     }
 }
 
-/// The Send notification modal every opener draws; the player is the bound entity.
+/// The Send notification modal every opener draws; the user is the bound entity.
 pub(crate) fn send_form() -> FormSpec {
     FormSpec {
         fields: vec![
@@ -229,7 +229,7 @@ fn send_action(id: &str, point: ActionPoint, label: &str, order: i32) -> ActionD
     }
 }
 
-/// The tab's meta: "{n} · {u} unread" over every message the player holds.
+/// The tab's meta: "{n} · {u} unread" over every message the user holds.
 pub(crate) fn meta_text(total: i64, unread: i64) -> String {
     format!("{total} · {unread} unread")
 }

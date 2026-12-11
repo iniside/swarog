@@ -19,8 +19,8 @@ use crate::review::{
     KIND_REVIEW_APPROVED, KIND_REVIEW_CHANGES_REQUESTED, KIND_REVIEW_CLOSED, KIND_REVIEW_COMMENTED, KIND_REVIEW_MENTIONED,
     KIND_REVIEW_MERGED, KIND_REVIEW_REOPENED, KIND_REVIEW_REQUESTED,
 };
-use crate::service::{decode_cursor, encode_cursor, is_operator_dedup_key, Service, PLAYER_DELETED};
-use crate::tests::{cleanup, operator_key, unique_player, wired, DB_LOCK};
+use crate::service::{decode_cursor, encode_cursor, is_operator_dedup_key, Service, USER_DELETED};
+use crate::tests::{cleanup, operator_key, unique_user, wired, DB_LOCK};
 
 fn message(i: usize, kind: &str, read: bool) -> Notification {
     Notification {
@@ -154,7 +154,7 @@ fn purges_body_is_empty_at_zero_and_one_warn_item_linking_the_sweep_otherwise() 
     };
     assert_eq!(*severity, Severity::Warn);
     assert_eq!(title, "Notifications purges pending");
-    assert_eq!(text, "2 players awaiting sweep · oldest 2026-11-20");
+    assert_eq!(text, "2 users awaiting sweep · oldest 2026-11-20");
     match link {
         Link::Page { params, .. } => assert_eq!(params.values().next().map(String::as_str), Some(PURGE_SWEEP_SUB.id)),
         other => panic!("a page link, got {other:?}"),
@@ -195,16 +195,16 @@ fn manifest_declares_the_tab_its_count_and_the_purges_item_at_the_shared_orders(
 /// 26 messages: the first page draws 25 with an older cursor, the older page the one left
 /// and no cursor; the meta and the tab count read every message and the unread ones.
 #[tokio::test]
-async fn inbox_tab_pages_one_player_by_25_with_the_player_counts() {
+async fn inbox_tab_pages_one_user_by_25_with_the_user_counts() {
     let Some(pool) = testdb::test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
-    let other = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
+    let other = unique_user(&pool).await;
     let key = operator_key(&pool).await;
     sqlx::query(
         "INSERT INTO notifications.messages \
-             (id, player_id, kind, title, body, created_at, read_at, source_event_id) \
+             (id, user_id, kind, title, body, created_at, read_at, source_event_id) \
          SELECT gen_random_uuid(), $1::uuid, 'operator.mail', 'm' || n, 'b', \
                 timestamptz '2026-01-02 03:04:05+00' + n * interval '1 minute', \
                 CASE WHEN n % 2 = 0 THEN now() END, $2 || '-' || n \
@@ -240,7 +240,7 @@ async fn inbox_tab_pages_one_player_by_25_with_the_player_counts() {
         Primitive::Cell(c) => assert_eq!((c.kind, c.value.as_str()), (CellKind::Number, "26")),
         other => panic!("the tab count is a cell, got {other:?}"),
     }
-    let fresh = unique_player(&pool).await;
+    let fresh = unique_user(&pool).await;
     match provider.panel(query(admin::TAB_COUNT, &fresh, None)).await.unwrap().primitive {
         Primitive::Cell(c) => assert_eq!(c.value, "0", "a count is a cell at 0 too"),
         other => panic!("the tab count is a cell, got {other:?}"),
@@ -281,7 +281,7 @@ fn send_call(action: &str, entity: Option<EntityRef>, title: &str, body: &str, r
     }
 }
 
-fn player(id: &str) -> Option<EntityRef> {
+fn user(id: &str) -> Option<EntityRef> {
     Some(EntityRef { kind: "user".into(), id: id.into() })
 }
 
@@ -375,36 +375,36 @@ fn title_and_message_are_required_and_capped_at_their_columns() {
     );
 }
 
-/// Every refusal decided before the store: field errors, a missing request id, a non-player
+/// Every refusal decided before the store: field errors, a missing request id, a non-user
 /// or absent entity, an unknown action and an over-cap input value.
 #[tokio::test]
 async fn a_send_is_refused_before_the_store_when_its_input_cannot_be_written() {
     let provider = dead_provider();
     let id = "00000000-0000-4000-8000-000000000001";
     let long = "t".repeat(MAX_TITLE_BYTES + 1);
-    match provider.invoke(send_call(admin::NOTIFY, player(id), &long, "b", Some("notify:1"))).await.unwrap() {
+    match provider.invoke(send_call(admin::NOTIFY, user(id), &long, "b", Some("notify:1"))).await.unwrap() {
         InvokeOutcome::FieldErrors(errors) => assert_eq!(errors.keys().collect::<Vec<_>>(), vec!["title"]),
         other => panic!("an over-cap title is a field error, got {other:?}"),
     }
-    let e = provider.invoke(send_call(admin::SEND, player(id), "t", "b", None)).await.unwrap_err();
+    let e = provider.invoke(send_call(admin::SEND, user(id), "t", "b", None)).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid);
-    let e = provider.invoke(send_call(admin::SEND, player(id), "t", "b", Some(""))).await.unwrap_err();
+    let e = provider.invoke(send_call(admin::SEND, user(id), "t", "b", Some(""))).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid);
     let group = Some(EntityRef { kind: "group".into(), id: id.into() });
-    for entity in [group, None, player("not-a-uuid")] {
+    for entity in [group, None, user("not-a-uuid")] {
         let e = provider.invoke(send_call(admin::INBOX_SEND, entity, "t", "b", Some("x:1"))).await.unwrap_err();
         assert_eq!(e.status, Status::Invalid);
     }
-    let e = provider.invoke(send_call("broadcast", player(id), "t", "b", Some("x:1"))).await.unwrap_err();
+    let e = provider.invoke(send_call("broadcast", user(id), "t", "b", Some("x:1"))).await.unwrap_err();
     assert_eq!(e.status, Status::NotFound);
-    let mut call = send_call(admin::SEND, player(id), "t", "b", Some("x:1"));
+    let mut call = send_call(admin::SEND, user(id), "t", "b", Some("x:1"));
     call.input.insert("value".into(), "a".repeat(controlplane::MAX_INPUT_VALUE_BYTES + 1));
     assert_eq!(provider.invoke(call).await.unwrap_err().status, Status::Invalid);
 }
 
-/// The Inbox panels are a player's: another entity kind, or none, is refused.
+/// The Inbox panels are a user's: another entity kind, or none, is refused.
 #[tokio::test]
-async fn the_inbox_panels_refuse_a_non_player_entity_and_a_missing_one() {
+async fn the_inbox_panels_refuse_a_non_user_entity_and_a_missing_one() {
     let provider = dead_provider();
     for contribution in [admin::INBOX, admin::TAB_COUNT] {
         let mut q = query(contribution, "00000000-0000-4000-8000-000000000001", None);
@@ -417,7 +417,7 @@ async fn the_inbox_panels_refuse_a_non_player_entity_and_a_missing_one() {
 }
 
 async fn inbox_rows(pool: &sqlx::PgPool, pid: &str) -> Vec<(String, String, String)> {
-    sqlx::query_as("SELECT kind, title, body FROM notifications.messages WHERE player_id = $1::uuid")
+    sqlx::query_as("SELECT kind, title, body FROM notifications.messages WHERE user_id = $1::uuid")
         .bind(pid)
         .fetch_all(pool)
         .await
@@ -425,20 +425,20 @@ async fn inbox_rows(pool: &sqlx::PgPool, pid: &str) -> Vec<(String, String, Stri
 }
 
 /// A send appends one operator.mail row; a double submit of the same form instance is sent
-/// and still one row; the same instance with edited text is refused; a deleted player is
+/// and still one row; the same instance with edited text is refused; a deleted user is
 /// refused and gets no row.
 #[tokio::test]
-async fn a_send_appends_once_per_form_instance_and_refuses_a_reused_key_and_a_deleted_player() {
+async fn a_send_appends_once_per_form_instance_and_refuses_a_reused_key_and_a_deleted_user() {
     let Some(pool) = testdb::test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
-    let gone = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
+    let gone = unique_user(&pool).await;
     let provider = NotificationsAdmin::new(svc);
     let request_id = format!("notify:{}", operator_key(&pool).await);
 
     for _ in 0..2 {
-        let call = send_call(admin::NOTIFY, player(&pid), "Hello", "Welcome back", Some(&request_id));
+        let call = send_call(admin::NOTIFY, user(&pid), "Hello", "Welcome back", Some(&request_id));
         match provider.invoke(call).await.unwrap() {
             InvokeOutcome::Ok { message, .. } => assert_eq!(message, "Notification sent"),
             other => panic!("a send is Ok, got {other:?}"),
@@ -448,32 +448,32 @@ async fn a_send_appends_once_per_form_instance_and_refuses_a_reused_key_and_a_de
     assert_eq!(inbox_rows(&pool, &pid).await, want, "a double submit writes one row");
 
     let e = provider
-        .invoke(send_call(admin::NOTIFY, player(&pid), "Hello", "Edited", Some(&request_id)))
+        .invoke(send_call(admin::NOTIFY, user(&pid), "Hello", "Edited", Some(&request_id)))
         .await
         .unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, admin::KEY_REUSED));
     assert_eq!(inbox_rows(&pool, &pid).await, want, "an edited resubmit writes nothing");
 
     let other = format!("send:{}", operator_key(&pool).await);
-    match provider.invoke(send_call(admin::SEND, player(&pid), "Second", "b", Some(&other))).await.unwrap() {
+    match provider.invoke(send_call(admin::SEND, user(&pid), "Second", "b", Some(&other))).await.unwrap() {
         InvokeOutcome::Ok { .. } => {}
         other => panic!("another form instance is another row, got {other:?}"),
     }
     assert_eq!(inbox_rows(&pool, &pid).await.len(), 2);
 
-    sqlx::query("INSERT INTO notifications.purged_players (player_id) VALUES ($1::uuid)")
+    sqlx::query("INSERT INTO notifications.purged_users (user_id) VALUES ($1::uuid)")
         .bind(&gone)
         .execute(&pool)
         .await
         .unwrap();
     let e = provider
-        .invoke(send_call(admin::INBOX_SEND, player(&gone), "t", "b", Some("inbox.send:1")))
+        .invoke(send_call(admin::INBOX_SEND, user(&gone), "t", "b", Some("inbox.send:1")))
         .await
         .unwrap_err();
-    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, PLAYER_DELETED));
+    assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, USER_DELETED));
     assert!(inbox_rows(&pool, &gone).await.is_empty());
 
-    let _ = sqlx::query("DELETE FROM notifications.purged_players WHERE player_id = $1::uuid")
+    let _ = sqlx::query("DELETE FROM notifications.purged_users WHERE user_id = $1::uuid")
         .bind(&gone)
         .execute(&pool)
         .await;

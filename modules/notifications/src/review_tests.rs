@@ -10,7 +10,7 @@ use reviewevents::Change;
 use sqlx::PgPool;
 
 use crate::review::*;
-use crate::tests::{cleanup, reset_subscription, unique_player, wired, wired_for_delivery, DB_LOCK};
+use crate::tests::{cleanup, reset_subscription, unique_user, wired, wired_for_delivery, DB_LOCK};
 use testdb::test_pool;
 
 const AUTHOR: &str = "aaaaaaaa-0000-0000-0000-000000000001";
@@ -240,7 +240,7 @@ fn merged_closed_and_reopened_tell_the_author() {
 // ============================================================================
 
 #[test]
-fn a_player_in_two_roles_gets_one_row_of_the_first_kind() {
+fn a_user_in_two_roles_gets_one_row_of_the_first_kind() {
     // The author and a reviewer are both mentioned too: the mention wins for each.
     let fan = commented_fan(commented(OTHER_REVIEWER, 0, &[REVIEWER, REVIEWER], &[AUTHOR, REVIEWER]));
     assert_eq!(
@@ -293,12 +293,12 @@ fn cut_stops_on_a_character_boundary() {
 
 type ReviewRow = (String, String, String, String, String, String, i64, String, i64);
 
-async fn review_rows(pool: &PgPool, player_id: &str) -> Vec<ReviewRow> {
+async fn review_rows(pool: &PgPool, user_id: &str) -> Vec<ReviewRow> {
     sqlx::query_as(
         "SELECT kind, title, body, actor_handle, repository, subject, number, file, line \
-           FROM notifications.messages WHERE player_id = $1::uuid ORDER BY created_at",
+           FROM notifications.messages WHERE user_id = $1::uuid ORDER BY created_at",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_all(pool)
     .await
     .unwrap()
@@ -319,10 +319,10 @@ async fn a_comment_fans_out_one_row_each_and_a_redelivery_inserts_nothing() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let author = unique_player(&pool).await;
-    let reviewer = unique_player(&pool).await;
-    let actor = unique_player(&pool).await;
-    let event_id = unique_player(&pool).await;
+    let author = unique_user(&pool).await;
+    let reviewer = unique_user(&pool).await;
+    let actor = unique_user(&pool).await;
+    let event_id = unique_user(&pool).await;
 
     let mut e = commented(&actor, 0, &[reviewer.as_str(), actor.as_str()], &[reviewer.as_str()]);
     e.author_id = author.clone();
@@ -354,17 +354,17 @@ async fn a_comment_fans_out_one_row_each_and_a_redelivery_inserts_nothing() {
 }
 
 #[tokio::test]
-async fn a_purged_player_still_listed_as_a_reviewer_is_skipped_and_the_rest_delivered() {
+async fn a_purged_user_still_listed_as_a_reviewer_is_skipped_and_the_rest_delivered() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let author = unique_player(&pool).await;
-    let purged = unique_player(&pool).await;
-    let live = unique_player(&pool).await;
-    let event_id = unique_player(&pool).await;
+    let author = unique_user(&pool).await;
+    let purged = unique_user(&pool).await;
+    let live = unique_user(&pool).await;
+    let event_id = unique_user(&pool).await;
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
     drop(conn);
 
     // review keeps a deleted reviewer's id in `reviewer_ids`.
@@ -378,7 +378,7 @@ async fn a_purged_player_still_listed_as_a_reviewer_is_skipped_and_the_rest_deli
     assert_eq!(rows[0].0, KIND_REVIEW_REQUESTED);
 
     cleanup(&pool, &[&author, &purged, &live]).await;
-    let _ = sqlx::query("DELETE FROM notifications.purged_players WHERE player_id = $1::uuid")
+    let _ = sqlx::query("DELETE FROM notifications.purged_users WHERE user_id = $1::uuid")
         .bind(&purged)
         .execute(&pool)
         .await;
@@ -389,9 +389,9 @@ async fn over_cap_fields_are_cut_on_a_character_boundary_and_delivered() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let author = unique_player(&pool).await;
-    let actor = unique_player(&pool).await;
-    let event_id = unique_player(&pool).await;
+    let author = unique_user(&pool).await;
+    let actor = unique_user(&pool).await;
+    let event_id = unique_user(&pool).await;
 
     // Each value ends in a two-byte character straddling its cap, so a byte cut would split
     // it and a refusal would drop the row.
@@ -419,11 +419,11 @@ async fn over_cap_fields_are_cut_on_a_character_boundary_and_delivered() {
     assert_eq!(*subject, cut_to(MAX_SUBJECT_BYTES));
 
     // A title past the cap (review's cap could grow) is cut the same way.
-    let author2 = unique_player(&pool).await;
+    let author2 = unique_user(&pool).await;
     let mut e2 = commented(&actor, 0, &[], &[]);
     e2.author_id = author2.clone();
     e2.title = straddle(MAX_TITLE_BYTES);
-    deliver(&svc, &pool, &unique_player(&pool).await, commented_fan(e2)).await;
+    deliver(&svc, &pool, &unique_user(&pool).await, commented_fan(e2)).await;
     let rows2 = review_rows(&pool, &author2).await;
     assert_eq!(rows2.len(), 1);
     assert_eq!(rows2[0].1, cut_to(MAX_TITLE_BYTES));
@@ -460,12 +460,12 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
     // One author per topic, so each row is traceable to the one event that made it.
     let mut authors = Vec::new();
     for _ in 0..7 {
-        authors.push(unique_player(&pool).await);
+        authors.push(unique_user(&pool).await);
     }
-    let opened_reviewer = unique_player(&pool).await;
-    let ready_reviewer = unique_player(&pool).await;
-    let commenter = unique_player(&pool).await;
-    let edited_reviewer = unique_player(&pool).await;
+    let opened_reviewer = unique_user(&pool).await;
+    let ready_reviewer = unique_user(&pool).await;
+    let commenter = unique_user(&pool).await;
+    let edited_reviewer = unique_user(&pool).await;
 
     let mut e = opened(0, &[opened_reviewer.as_str()]);
     e.author_id = authors[0].clone();
@@ -544,9 +544,9 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
     assert!(review_rows(&pool, &commenter).await.is_empty(), "the commenter gets nothing");
     assert!(review_rows(&pool, &edited_reviewer).await.is_empty(), "an edit writes no row");
 
-    let mut players: Vec<&str> = authors.iter().map(String::as_str).collect();
-    players.extend([opened_reviewer.as_str(), ready_reviewer.as_str(), commenter.as_str(), edited_reviewer.as_str()]);
-    cleanup(&pool, &players).await;
+    let mut users: Vec<&str> = authors.iter().map(String::as_str).collect();
+    users.extend([opened_reviewer.as_str(), ready_reviewer.as_str(), commenter.as_str(), edited_reviewer.as_str()]);
+    cleanup(&pool, &users).await;
     for author in &authors {
         let _ = asyncevents::testing::cleanup_events(&pool, "author_id", author).await;
     }

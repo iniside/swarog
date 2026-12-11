@@ -22,7 +22,7 @@ pub const MAX_DEDUP_KEY_BYTES: usize = crate::service::MAX_DEDUP_KEY_BYTES;
 /// second literal.
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
-const PROBE_PLAYER_ID: &str = "00000000-0000-4000-8000-000000000000";
+const PROBE_USER_ID: &str = "00000000-0000-4000-8000-000000000000";
 const PROBE_KIND: &str = "conformance.probe";
 const PROBE_TITLE: &str = "conformance probe";
 const PROBE_BODY: &str = "conformance probe";
@@ -32,7 +32,7 @@ const PROBE_DEDUP_KEY: &str = "conformance-probe-key";
 /// decided by that field's cap and nothing else.
 fn base() -> NewNotification<'static> {
     NewNotification {
-        player_id: PROBE_PLAYER_ID,
+        user_id: PROBE_USER_ID,
         kind: PROBE_KIND,
         title: PROBE_TITLE,
         body: PROBE_BODY,
@@ -146,7 +146,7 @@ pub fn conformance_up_to_rejected(len: usize) -> bool {
 
 /// The provider's own first check on every `cp.invoke`, executed through
 /// `NotificationsAdmin::invoke` against a store that cannot connect. The send carries a valid
-/// title, body, request id and player, so an at-cap extra value reaches the store and answers
+/// title, body, request id and user, so an at-cap extra value reaches the store and answers
 /// `Internal`; one byte over, the cap's `Invalid` is the only refusal it can meet.
 #[doc(hidden)]
 pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
@@ -163,7 +163,7 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
     let call = InvokeCall {
         module: "notifications".to_string(),
         action: SEND.to_string(),
-        entity: Some(EntityRef { kind: "user".to_string(), id: PROBE_PLAYER_ID.to_string() }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: PROBE_USER_ID.to_string() }),
         input,
         expected_revision: None,
         reason: None,

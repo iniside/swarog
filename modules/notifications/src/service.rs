@@ -15,7 +15,7 @@ use crate::store::ListFilter;
 use crate::{internal, Store};
 
 /// The ONE answer for a row that is absent AND for a row owned by somebody else. A 403
-/// would confirm the id exists, which is an enumeration oracle over another player's inbox,
+/// would confirm the id exists, which is an enumeration oracle over another user's inbox,
 /// so ownership is a predicate in the statement and never a comparison afterwards.
 pub(crate) const NOT_FOUND: &str = "notification not found";
 
@@ -25,12 +25,12 @@ pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 /// key to empty and an old `{}` body must not stamp rows the screen never showed.
 pub(crate) const EMPTY_UP_TO: &str = "up_to is empty: pass the newest of the page shown";
 
-pub(crate) const MALFORMED_PLAYER_ID: &str = "player_id is not a valid uuid";
+pub(crate) const MALFORMED_USER_ID: &str = "user_id is not a valid uuid";
 
-/// A deleted player's inbox takes no row. `Status::Invalid`, the status the durable fan-in
+/// A deleted user's inbox takes no row. `Status::Invalid`, the status the durable fan-in
 /// already answers `Ok(())` to: the verdict is a property of this ONE message that no retry
 /// can change, and any other status would back the subscription off toward a pause.
-pub(crate) const PLAYER_DELETED: &str = "player has been deleted";
+pub(crate) const USER_DELETED: &str = "user has been deleted";
 
 const B64: base64::engine::general_purpose::GeneralPurpose =
     base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -206,7 +206,7 @@ pub(crate) fn resolve_limit(limit: i64) -> Result<i64, Error> {
 /// operator entry can pre-empt a real event's row.
 #[derive(Default)]
 pub(crate) struct NewNotification<'a> {
-    pub(crate) player_id: &'a str,
+    pub(crate) user_id: &'a str,
     pub(crate) kind: &'a str,
     pub(crate) title: &'a str,
     pub(crate) body: &'a str,
@@ -234,8 +234,8 @@ pub(crate) enum Sent {
 /// durable handler — can route around it. The byte caps mirror the table's column CHECKs:
 /// without them a 23514 that nothing maps reaches the operator as a 500.
 pub(crate) fn validate_new(n: &NewNotification<'_>) -> Result<(), Error> {
-    if n.player_id.trim().is_empty() {
-        return Err(Error::invalid("player_id is required"));
+    if n.user_id.trim().is_empty() {
+        return Err(Error::invalid("user_id is required"));
     }
     if n.kind.is_empty() {
         return Err(Error::invalid("kind is required"));
@@ -266,7 +266,7 @@ pub(crate) fn validate_new(n: &NewNotification<'_>) -> Result<(), Error> {
         }
     }
     // A keyless row is stored as NULL, which the PARTIAL unique index skips — so it would
-    // dedup nothing and an operator re-drive would append a second copy into a player's
+    // dedup nothing and an operator re-drive would append a second copy into a user's
     // inbox. Refused here rather than left to each caller to remember.
     if n.source_event_id.trim().is_empty() {
         return Err(Error::invalid("dedup key is required"));
@@ -311,15 +311,15 @@ impl Service {
         }
     }
 
-    /// Tells a player's live connections that their inbox changed.
+    /// Tells a user's live connections that their inbox changed.
     ///
-    /// `player_id` must be the DB-canonical spelling: the front indexes its connections by
-    /// the session's `player_id` in a `HashMap`, so an uppercase or braced id addresses
-    /// nobody and answers the same `Local(0)` an offline player does.
+    /// `user_id` must be the DB-canonical spelling: the front indexes its connections by
+    /// the session's `user_id` in a `HashMap`, so an uppercase or braced id addresses
+    /// nobody and answers the same `Local(0)` an offline user does.
     ///
     /// Best-effort by construction and DROPPED whatever it answers: a durable handler that
     /// returned `Err` here would back off and pause the whole subscription — for every
-    /// player — until an operator runs `eventctl`, so a gateway outage must never reach the
+    /// user — until an operator runs `eventctl`, so a gateway outage must never reach the
     /// inbox writes.
     ///
     /// `push::Sink::send` is synchronous and non-blocking, which is what makes it callable
@@ -327,8 +327,8 @@ impl Service {
     ///
     /// `NoSink` is silent: it is the normal answer in a process with no front and no
     /// backplane, and `Push` itself logs the first occurrence.
-    fn nudge(&self, player_id: &str) {
-        let target = Target::User(player_id.to_string());
+    fn nudge(&self, user_id: &str) {
+        let target = Target::User(user_id.to_string());
         let msg = Message::new(PUSH_NEW_TOPIC, PUSH_NEW_PAYLOAD);
         if let Err(e) = self.push.send(&target, &msg) {
             if !matches!(e, push::Error::NoSink) {
@@ -342,12 +342,12 @@ impl Service {
     /// the row and its checkpoint together while operator mail runs the identical policy in
     /// its own transaction.
     ///
-    /// A row that is APPENDED also nudges the player's live sockets ([`Service::nudge`]),
+    /// A row that is APPENDED also nudges the user's live sockets ([`Service::nudge`]),
     /// placed inside the authority so no writer can add a row without one and no dedup
     /// no-op can announce mail that already arrived. The nudge is addressed to the
-    /// `player_id` the STATEMENT returned, never the caller's spelling of it: `$1::uuid`
+    /// `user_id` the STATEMENT returned, never the caller's spelling of it: `$1::uuid`
     /// accepts an uppercase, braced or unhyphenated id (the operator form deliberately
-    /// shape-checks nothing), while a session's `player_id` — what the front keys a
+    /// shape-checks nothing), while a session's `user_id` — what the front keys a
     /// connection by — is always the canonical lowercase text.
     ///
     /// `false` is the dedup index answering "this event already produced a row" — a normal
@@ -356,8 +356,8 @@ impl Service {
     ///
     /// The two error classes are DISTINGUISHED by status and a durable caller must treat them
     /// differently: `Status::Invalid` is a data-quality rejection of ONE message (a cap, an
-    /// empty field, a `player_id` the DB cannot parse) and a handler must answer `Ok(())` to
-    /// it, since pausing every player's inbox over one bad payload is worse than skipping it;
+    /// empty field, a `user_id` the DB cannot parse) and a handler must answer `Ok(())` to
+    /// it, since pausing every user's inbox over one bad payload is worse than skipping it;
     /// anything else is infrastructure and must propagate so the plane retries.
     pub(crate) async fn deliver_on(
         &self,
@@ -366,22 +366,22 @@ impl Service {
     ) -> Result<bool, Error> {
         validate_new(n)?;
         self.store
-            .lock_player_tx(conn, n.player_id)
+            .lock_user_tx(conn, n.user_id)
             .await
             .map_err(internal)?;
         if self
             .store
-            .is_player_purged_tx(conn, n.player_id)
+            .is_user_purged_tx(conn, n.user_id)
             .await
             .map_err(|e| {
                 if crate::is_invalid_uuid(&e) {
-                    Error::invalid(MALFORMED_PLAYER_ID)
+                    Error::invalid(MALFORMED_USER_ID)
                 } else {
                     internal(e)
                 }
             })?
         {
-            return Err(Error::invalid(PLAYER_DELETED));
+            return Err(Error::invalid(USER_DELETED));
         }
         let appended = self
             .store
@@ -389,13 +389,13 @@ impl Service {
             .await
             .map_err(|e| {
                 if crate::is_invalid_uuid(&e) {
-                    Error::invalid(MALFORMED_PLAYER_ID)
+                    Error::invalid(MALFORMED_USER_ID)
                 } else {
                     internal(e)
                 }
             })?;
-        if let Some((_id, player_id)) = &appended {
-            self.nudge(player_id);
+        if let Some((_id, user_id)) = &appended {
+            self.nudge(user_id);
         }
         Ok(appended.is_some())
     }
@@ -431,7 +431,7 @@ impl Service {
                 .store
                 .matches_tx(
                     &mut tx,
-                    n.player_id,
+                    n.user_id,
                     n.kind,
                     n.title,
                     n.body,
@@ -457,8 +457,8 @@ impl Service {
 
 #[async_trait]
 impl User for Service {
-    /// The player id comes from `identity` (gateway-verified), NEVER from a body field — so
-    /// a client cannot page another player's inbox.
+    /// The user id comes from `identity` (gateway-verified), NEVER from a body field — so
+    /// a client cannot page another user's inbox.
     async fn list(
         &self,
         identity: Identity,
@@ -468,9 +468,9 @@ impl User for Service {
         repository: String,
         kind: String,
     ) -> Result<Page, Error> {
-        let player_id = identity
+        let user_id = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
         let limit = resolve_limit(limit)?;
         let filter = ListFilter {
             unread_only: resolve_unread_only(unread_only)?,
@@ -484,7 +484,7 @@ impl User for Service {
         // hands out a cursor that would answer empty.
         let (mut items, unread): (Vec<Notification>, i64) = self
             .store
-            .page_by_player(player_id, &filter, after, limit + 1)
+            .page_by_user(user_id, &filter, after, limit + 1)
             .await
             .map_err(internal)?;
         let has_more = items.len() as i64 > limit;
@@ -511,9 +511,9 @@ impl User for Service {
         repository: String,
         kind: String,
     ) -> Result<(), Error> {
-        let player_id = identity
+        let user_id = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
         let filter = ListFilter {
             unread_only: false,
             repository: &repository,
@@ -521,20 +521,20 @@ impl User for Service {
         };
         let (created_at, id) = decode_cursor(&up_to)?.ok_or_else(|| Error::invalid(EMPTY_UP_TO))?;
         self.store
-            .mark_all_read(player_id, &filter, (&created_at, &id))
+            .mark_all_read(user_id, &filter, (&created_at, &id))
             .await
             .map_err(internal)
     }
 
     async fn mark_read(&self, identity: Identity, notification_id: String) -> Result<(), Error> {
-        let player_id = identity
+        let user_id = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?
+            .ok_or_else(|| Error::invalid("missing user identity"))?
             .to_string();
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;
         let stamped = self
             .store
-            .mark_read_owned_tx(&mut conn, &notification_id, &player_id)
+            .mark_read_owned_tx(&mut conn, &notification_id, &user_id)
             .await
             .map_err(internal)?;
         if !stamped {
@@ -544,14 +544,14 @@ impl User for Service {
     }
 
     async fn delete(&self, identity: Identity, notification_id: String) -> Result<(), Error> {
-        let player_id = identity
+        let user_id = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?
+            .ok_or_else(|| Error::invalid("missing user identity"))?
             .to_string();
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;
         let removed = self
             .store
-            .delete_owned_tx(&mut conn, &notification_id, &player_id)
+            .delete_owned_tx(&mut conn, &notification_id, &user_id)
             .await
             .map_err(internal)?;
         if !removed {

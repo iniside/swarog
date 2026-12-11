@@ -1,4 +1,4 @@
-//! The `review.*` fan-in: one inbox row per player a merge request event names, in the
+//! The `review.*` fan-in: one inbox row per user a merge request event names, in the
 //! plane's handed delivery transaction (review-notifications plan, invariants 4-6).
 //!
 //! review names every recipient in its payload (reviewers, mentions, the author), so this
@@ -23,7 +23,7 @@ use crate::service::{NewNotification, Service};
 
 /// A reviewer was asked to review: opened (not draft), marked ready, or added later.
 pub(crate) const KIND_REVIEW_REQUESTED: &str = "review.requested";
-/// A comment or review body named the player.
+/// A comment or review body named the user.
 pub(crate) const KIND_REVIEW_MENTIONED: &str = "review.mentioned";
 pub(crate) const KIND_REVIEW_COMMENTED: &str = "review.commented";
 pub(crate) const KIND_REVIEW_APPROVED: &str = "review.approved";
@@ -79,10 +79,10 @@ pub(crate) const REVIEW_MERGED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpe
 /// of the event shares.
 #[derive(Debug, Default)]
 pub(crate) struct Fan {
-    /// The player whose action this is; never a recipient. Empty when the event has none
+    /// The user whose action this is; never a recipient. Empty when the event has none
     /// (`review.merged`).
     pub(crate) actor_id: String,
-    /// `(kind, player ids)` per role, in the order of the invariant 4 table: a player in
+    /// `(kind, user ids)` per role, in the order of the invariant 4 table: a user in
     /// several roles gets the kind of the first one.
     pub(crate) roles: Vec<(&'static str, Vec<String>)>,
     pub(crate) actor_handle: String,
@@ -100,10 +100,10 @@ pub(crate) struct Fan {
 }
 
 impl Fan {
-    /// One `(lowercased player id, kind)` per recipient, ascending by id. Ids are lowercased
+    /// One `(lowercased user id, kind)` per recipient, ascending by id. Ids are lowercased
     /// first because review compares them case-insensitively and the inbox lock key folds
     /// case; the ascending order is the purge sweep's lock order, so a delivery taking
-    /// several player locks cannot deadlock with the sweep or another delivery.
+    /// several user locks cannot deadlock with the sweep or another delivery.
     pub(crate) fn recipients(&self) -> Vec<(String, &'static str)> {
         let actor = self.actor_id.to_ascii_lowercase();
         let mut out: BTreeMap<String, &'static str> = BTreeMap::new();
@@ -173,7 +173,7 @@ pub(crate) fn updated_fan(e: reviewevents::Updated) -> Fan {
     }
 }
 
-/// The mentioned players first, then the author and, unless the merge request is a draft,
+/// The mentioned users first, then the author and, unless the merge request is a draft,
 /// the reviewers.
 pub(crate) fn commented_fan(e: reviewevents::Commented) -> Fan {
     let mut participants = vec![e.author_id];
@@ -197,7 +197,7 @@ pub(crate) fn commented_fan(e: reviewevents::Commented) -> Fan {
     }
 }
 
-/// The mentioned players first, then the author with the verdict's kind. A verdict outside
+/// The mentioned users first, then the author with the verdict's kind. A verdict outside
 /// review's vocabulary gives the author no row: the kind would be a guess.
 pub(crate) fn reviewed_fan(e: reviewevents::Reviewed) -> Fan {
     let mut roles = vec![(KIND_REVIEW_MENTIONED, e.mentioned_ids)];
@@ -263,7 +263,7 @@ pub(crate) fn merged_fan(e: reviewevents::Merged) -> Fan {
 }
 
 /// One `deliver_or_skip` per recipient, in [`Fan::recipients`] order, all in the handed
-/// transaction. The dedup key `"{event_id}:{player_id}"` makes a redelivery insert nothing,
+/// transaction. The dedup key `"{event_id}:{user_id}"` makes a redelivery insert nothing,
 /// and stays disjoint from the operator keys (`admin-send-mail-` prefix).
 pub(crate) fn deliver_fan<'a>(
     svc: Arc<Service>,
@@ -273,13 +273,13 @@ pub(crate) fn deliver_fan<'a>(
     Box::pin(async move {
         let event_id = delivery.event_id;
         let conn = delivery.tx.downcast::<PgConnection>()?;
-        for (player_id, kind) in fan.recipients() {
-            let key = format!("{event_id}:{player_id}");
+        for (user_id, kind) in fan.recipients() {
+            let key = format!("{event_id}:{user_id}");
             deliver_or_skip(
                 &svc,
                 conn,
                 &NewNotification {
-                    player_id: &player_id,
+                    user_id: &user_id,
                     kind,
                     title: cut(&fan.title, MAX_TITLE_BYTES),
                     body: cut(&fan.body, MAX_BODY_BYTES),

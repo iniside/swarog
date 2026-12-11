@@ -13,13 +13,13 @@ pub(crate) const KIND_FRIEND_ACCEPTED: &str = "friend.accepted";
 
 pub(crate) const WALLET_CHANGED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "notifications.wallet-changed.v1",
-    // `Genesis` would replay every retained `wallet.changed` into every existing player's
+    // `Genesis` would replay every retained `wallet.changed` into every existing user's
     // inbox on the first boot of this module.
     start: bus::StartPosition::AfterRegistration,
 };
 
-pub(crate) const PLAYER_PROMOTED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "notifications.player-promoted.v1",
+pub(crate) const USER_PROMOTED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "notifications.user-promoted.v1",
     start: bus::StartPosition::AfterRegistration,
 };
 
@@ -40,8 +40,8 @@ pub(crate) const FRIEND_ACCEPTED_SUB: bus::SubscriptionSpec = bus::SubscriptionS
 /// is a permanent retention leak with no repair path, and a redelivery into an
 /// already-tombstoned module is a no-op — there is no inbox row to duplicate. The id and
 /// the start position are an IMMUTABLE contract (`spec_hash`).
-pub(crate) const PLAYER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "notifications.player-deleted.v1",
+pub(crate) const USER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "notifications.user-deleted.v1",
     start: bus::StartPosition::Genesis,
 };
 
@@ -119,14 +119,14 @@ pub(crate) fn retention_days_from_env() -> anyhow::Result<i32> {
 /// subscription checkpoint commit together.
 ///
 /// A `Status::Invalid` verdict is ONE message's data quality and answers `Ok(())`: an `Err`
-/// backs the subscription off and eventually PAUSES it, taking every player's inbox offline
+/// backs the subscription off and eventually PAUSES it, taking every user's inbox offline
 /// over one bad payload. Anything else is infrastructure and propagates so the plane retries.
 pub(crate) async fn deliver_or_skip(
     svc: &Service,
     conn: &mut PgConnection,
     n: &NewNotification<'_>,
 ) -> Result<(), BusError> {
-    if !deliverable_player_id(n.player_id) {
+    if !deliverable_user_id(n.user_id) {
         return Ok(());
     }
     match svc.deliver_on(conn, n).await {
@@ -151,13 +151,13 @@ pub(crate) async fn deliver_or_skip(
 /// a payload that fails this is a producer bug, logged and dropped rather than replayed
 /// forever. The operator path keeps the tolerant cast (see `SCHEMA_DDL`'s prose) and answers
 /// a bad id 400 through `Service::deliver_on`'s own 22P02 arm, which is unreachable from here.
-fn deliverable_player_id(player_id: &str) -> bool {
-    if is_uuid_text(player_id) {
+fn deliverable_user_id(user_id: &str) -> bool {
+    if is_uuid_text(user_id) {
         return true;
     }
     tracing::warn!(
-        player_id,
-        "notifications: durable event carried a player_id that is not a uuid — no inbox row"
+        user_id,
+        "notifications: durable event carried a user_id that is not a uuid — no inbox row"
     );
     false
 }
@@ -184,7 +184,7 @@ pub(crate) fn friend_accepted_body(e: &friendsevents::Accepted) -> String {
     format!("{} accepted your friend request.", e.addressee_handle)
 }
 
-/// One inbox row per CREDIT. A debit moves the player's money away from them, which the
+/// One inbox row per CREDIT. A debit moves the user's money away from them, which the
 /// wallet page already shows; only an incoming amount is news.
 pub(crate) fn on_wallet_changed<'a>(
     svc: Arc<Service>,
@@ -201,7 +201,7 @@ pub(crate) fn on_wallet_changed<'a>(
             &svc,
             conn,
             &NewNotification {
-                player_id: &e.user_id,
+                user_id: &e.user_id,
                 kind: KIND_WALLET_CREDIT,
                 title: "Currency received",
                 body: &wallet_credit_body(&e),
@@ -213,7 +213,7 @@ pub(crate) fn on_wallet_changed<'a>(
     })
 }
 
-pub(crate) fn on_player_promoted<'a>(
+pub(crate) fn on_user_promoted<'a>(
     svc: Arc<Service>,
     mut delivery: Delivery<'a>,
     e: accountsevents::UserPromoted,
@@ -225,7 +225,7 @@ pub(crate) fn on_player_promoted<'a>(
             &svc,
             conn,
             &NewNotification {
-                player_id: &e.user_id,
+                user_id: &e.user_id,
                 kind: KIND_ACCOUNT_PROMOTED,
                 title: "Welcome — your account is permanent",
                 body: &promoted_body(&e),
@@ -250,7 +250,7 @@ pub(crate) fn on_friend_requested<'a>(
             &svc,
             conn,
             &NewNotification {
-                player_id: &e.addressee_id,
+                user_id: &e.addressee_id,
                 kind: KIND_FRIEND_REQUESTED,
                 title: "New friend request",
                 body: &friend_requested_body(&e),
@@ -277,7 +277,7 @@ pub(crate) fn on_friend_accepted<'a>(
             &svc,
             conn,
             &NewNotification {
-                player_id: &e.requester_id,
+                user_id: &e.requester_id,
                 kind: KIND_FRIEND_ACCEPTED,
                 title: "Friend request accepted",
                 body: &friend_accepted_body(&e),
@@ -297,13 +297,13 @@ struct FiredName {
 }
 
 /// Plants the purge tombstone on the HANDED delivery connection, so it commits with the
-/// subscription checkpoint, and does no other work: nothing bounds a player's inbox, while
+/// subscription checkpoint, and does no other work: nothing bounds a user's inbox, while
 /// `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this handler at 10s, so deleting it here could make
 /// no progress and burn failures toward the plane's pause threshold. The deleting belongs to
 /// the scheduled sweep, which resumes across fires; this row is that sweep's work item and,
-/// once swept, the permanent record that this player is gone — redelivery is
+/// once swept, the permanent record that this user is gone — redelivery is
 /// `ON CONFLICT DO NOTHING`, never a reset of `swept_at`.
-pub(crate) fn on_player_deleted<'a>(
+pub(crate) fn on_user_deleted<'a>(
     svc: Arc<Service>,
     mut delivery: Delivery<'a>,
     e: accountsevents::UserDeleted,
@@ -311,7 +311,7 @@ pub(crate) fn on_player_deleted<'a>(
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
         svc.store
-            .plant_purged_player_tx(conn, &e.user_id, &e.handle)
+            .plant_purged_user_tx(conn, &e.user_id, &e.handle)
             .await
             .map_err(BusError::transport)
     })
@@ -392,9 +392,9 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
 
 pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
 
-pub(crate) const NOTIFICATIONS_PLAYERS_PER_FIRE: i64 = 64;
+pub(crate) const NOTIFICATIONS_USERS_PER_FIRE: i64 = 64;
 
-/// Drains the tombstones planted by [`on_player_deleted`]: the inbox rows of players whose
+/// Drains the tombstones planted by [`on_user_deleted`]: the inbox rows of users whose
 /// account is gone. Runs on the handed delivery tx, so every delete, every `swept_at` stamp
 /// and the subscription checkpoint commit together.
 pub(crate) struct PurgeSweepHandler {
@@ -414,41 +414,41 @@ impl TxHandler for PurgeSweepHandler {
                 return Ok(());
             }
             let started = std::time::Instant::now();
-            // `ORDER BY` names the TABLE's `player_id`: unqualified it binds to the
-            // `player_id::text` output column, which the primary key can serve as neither the
+            // `ORDER BY` names the TABLE's `user_id`: unqualified it binds to the
+            // `user_id::text` output column, which the primary key can serve as neither the
             // ordering nor an index condition, leaving a seq scan plus a sort inside the
             // delivery tx.
             let due: Vec<(String,)> = sqlx::query_as(
-                "SELECT player_id::text FROM notifications.purged_players \
+                "SELECT user_id::text FROM notifications.purged_users \
                   WHERE swept_at IS NULL \
-                  ORDER BY notifications.purged_players.player_id \
+                  ORDER BY notifications.purged_users.user_id \
                   LIMIT $1 FOR UPDATE SKIP LOCKED",
             )
-            .bind(NOTIFICATIONS_PLAYERS_PER_FIRE)
+            .bind(NOTIFICATIONS_USERS_PER_FIRE)
             .fetch_all(&mut *conn)
             .await
             .map_err(BusError::transport)?;
-            for (player_id,) in &due {
+            for (user_id,) in &due {
                 self.svc
                     .store
-                    .lock_player_tx(&mut *conn, player_id)
+                    .lock_user_tx(&mut *conn, user_id)
                     .await
                     .map_err(BusError::transport)?;
-                sqlx::query("DELETE FROM notifications.messages WHERE player_id = $1::uuid")
-                    .bind(player_id)
+                sqlx::query("DELETE FROM notifications.messages WHERE user_id = $1::uuid")
+                    .bind(user_id)
                     .execute(&mut *conn)
                     .await
                     .map_err(BusError::transport)?;
                 sqlx::query(
-                    "UPDATE notifications.purged_players SET swept_at = now() \
-                      WHERE player_id = $1::uuid",
+                    "UPDATE notifications.purged_users SET swept_at = now() \
+                      WHERE user_id = $1::uuid",
                 )
-                .bind(player_id)
+                .bind(user_id)
                 .execute(&mut *conn)
                 .await
                 .map_err(BusError::transport)?;
-                // The budget is spent only at a player boundary — after the stamp, never
-                // between a player's delete and its stamp. The sweeps that emit a terminal
+                // The budget is spent only at a user boundary — after the stamp, never
+                // between a user's delete and its stamp. The sweeps that emit a terminal
                 // event per deleted row depend on that placement; this one keeps it for the
                 // same shape.
                 if started.elapsed() >= SWEEP_BUDGET {

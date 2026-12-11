@@ -8,11 +8,11 @@ publish = false
 [package.metadata.swarog]
 category = "services"
 
-# The notifications impl module: owns schema `notifications` (the per-player in-app
-# inbox) and provides the player-facing `User` capability (list/mark_read/delete).
+# The notifications impl module: owns schema `notifications` (the per-user in-app
+# inbox) and provides the user-facing `User` capability (list/mark_read/delete).
 # [`Service::deliver_on`] is the single insert authority — it runs on a CALLER-OWNED
 # connection and never touches transaction control, so operator mail and the durable
-# fan-in share one implementation instead of growing two ways to address a player.
+# fan-in share one implementation instead of growing two ways to address a user.
 # An impl crate — no OTHER module imports it; consumers would use `notificationsapi`.
 # `notificationsrpc` is its OWN glue (sanctioned): the edge register_server faces.
 [dependencies]
@@ -23,7 +23,7 @@ edge = { workspace = true }
 notificationsapi = { workspace = true }
 notificationsrpc = { workspace = true }
 bus = { workspace = true }
-# The server->client push MODEL: the inbox nudges a player's live sockets after a row lands.
+# The server->client push MODEL: the inbox nudges a user's live sockets after a row lands.
 # A foundation leaf owning no socket — whether this process holds the sockets, hands the
 # message to the backplane or has no sink at all is `app::run`'s wiring, never this module's.
 push = { workspace = true }
@@ -41,7 +41,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 futures = { workspace = true }
 tracing = { workspace = true }
-# The control-plane contract: `admin.rs` provides the player's Inbox tab and the purge backlog item.
+# The control-plane contract: `admin.rs` provides the user's Inbox tab and the purge backlog item.
 controlplane = { workspace = true }
 # The opaque paging cursor is base64url-no-pad over `"{created_at}|{id}"`.
 base64 = { workspace = true }
