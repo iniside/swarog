@@ -31,7 +31,7 @@ use crate::{router, Portal};
 
 pub(crate) const REPO: &str = "0123456789abcdef0123456789abcdef";
 pub(crate) const OTHER: &str = "fedcba9876543210fedcba9876543210";
-pub(crate) const BOB: &str = "user-bob";
+pub(crate) const BOB: &str = "user-bob-1";
 pub(crate) const BOB_HANDLE: &str = "Bob#5678";
 
 pub(crate) struct Fixture {
