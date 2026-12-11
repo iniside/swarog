@@ -61,21 +61,21 @@ pub const NOT_A_ROLE: &str = "lore: not a role a member can be given";
 pub const MALFORMED_HANDLE: &str = "lore: malformed handle";
 /// Invalid: the role is over [`crate::MAX_ROLE_BYTES`].
 pub const MALFORMED_ROLE: &str = "lore: malformed role";
-/// Invalid: no player has the handle.
-pub const UNKNOWN_HANDLE: &str = "lore: no player has that handle";
-/// Conflict: the player already holds a role on the repository.
+/// Invalid: no user has the handle.
+pub const UNKNOWN_HANDLE: &str = "lore: no user has that handle";
+/// Conflict: the user already holds a role on the repository.
 pub const ALREADY_MEMBER: &str =
-    "lore: that player already holds a role on this repository; reload the members to change it";
+    "lore: that user already holds a role on this repository; reload the members to change it";
 /// Invalid: the user id is empty or over [`crate::MAX_USER_ID_BYTES`].
 pub const MALFORMED_USER: &str = "lore: malformed user id";
-/// Invalid: more than [`crate::MAX_USER_IDS`] player ids.
-pub const TOO_MANY_IDS: &str = "lore: too many player ids";
+/// Invalid: more than [`crate::MAX_USER_IDS`] user ids.
+pub const TOO_MANY_IDS: &str = "lore: too many user ids";
 /// Forbidden: the member's current role holds an action the caller does not hold on the repository.
 pub const MEMBER_ROLE_NOT_HELD: &str = "lore: that member's role has actions you do not hold on the repository";
-/// Conflict: the member's role is not the one the caller was shown, or the player holds none.
+/// Conflict: the member's role is not the one the caller was shown, or the user holds none.
 pub const MEMBER_CHANGED: &str =
     "lore: that member's role changed since the members were shown; reload the members and try again";
-/// Conflict: the change or remove would leave the repository with no player holding owner.
+/// Conflict: the change or remove would leave the repository with no user holding owner.
 pub const LAST_OWNER: &str = "lore: that member is the repository's last owner; give another member a role \
      holding owner first, or delete the repository";
 

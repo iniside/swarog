@@ -573,7 +573,7 @@ async fn a_member_write_refused_for_another_reason_is_the_failure_page() {
     let cases = [
         ("members", StatusCode::BAD_REQUEST, "lore: not a role a member can be given"),
         ("members", StatusCode::FORBIDDEN, "lore: managing members needs admin or owner on the repository"),
-        ("members", StatusCode::BAD_REQUEST, "lore: no player has that handle!"),
+        ("members", StatusCode::BAD_REQUEST, "lore: no user has that handle!"),
         ("members", StatusCode::CONFLICT, UNKNOWN_HANDLE),
         ("members/change", StatusCode::FORBIDDEN, "lore: that member's role has actions you do not hold on the repository"),
         ("members/change", StatusCode::BAD_REQUEST, LAST_OWNER),
