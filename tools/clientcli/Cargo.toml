@@ -1,15 +1,15 @@
 [package]
-name = "playercli"
+name = "clientcli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
-# A CLI driver for the QUIC player front. It dials `edge::PlayerClient` with a key-less
-# `TrustAnchor` (a CA certificate or the OS trust store, never the CA signing key) and
-# fires one call, printing the raw response payload.
+# A CLI driver for the QUIC client plane. It dials `edge::ClientPlaneClient` with a
+# key-less `TrustAnchor` (a CA certificate or the OS trust store, never the CA signing
+# key) and fires one call, printing the raw response payload.
 [[bin]]
-name = "playercli"
+name = "clientcli"
 path = "src/main.rs"
 
 [dependencies]

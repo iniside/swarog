@@ -210,5 +210,5 @@ if [ -n "$admin" ]; then
   unset admin_password database_url
 fi
 
-echo "native-install: open TCP 443 (HTTPS, admin portal) and UDP 9100 (player edge) in the host firewall,"
+echo "native-install: open TCP 443 (HTTPS, admin portal) and UDP 9100 (client edge) in the host firewall,"
 echo "native-install: e.g. 'ufw allow 443/tcp && ufw allow 9100/udp' or 'firewall-cmd --permanent --add-port=443/tcp --add-port=9100/udp && firewall-cmd --reload'"

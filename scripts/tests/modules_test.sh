@@ -150,7 +150,7 @@ fi
 
 f="$tmp/etc/swarog/swarog.env"
 swarog_env_write --target native --file "$f" --host 203.0.113.7 --features profile-lore >/dev/null 2>&1
-native_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT PLAYER_EDGE_ADDR DATABASE_POOL_MAX_CONNECTIONS ACME_CACHE_DIR TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE SWAROG_FEATURES "
+native_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT CLIENT_EDGE_ADDR DATABASE_POOL_MAX_CONNECTIONS ACME_CACHE_DIR TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE SWAROG_FEATURES "
 swarog_env_db_password dbpw "$f" native
 swarog_env_get tlscert "$f" TLS_CERT_PATH
 if [ "$(keys_of "$f")" = "$native_keys" ] && [[ "$dbpw" =~ ^[0-9a-f]{48}$ ]] && [ "$tlscert" = /etc/swarog/tls/cert.pem ]; then

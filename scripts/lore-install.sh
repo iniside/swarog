@@ -18,7 +18,7 @@
 #   --admin <name>      create one admin login; the password is prompted (needs a
 #                       terminal) before the build, never echoed
 #   --default-global-role r
-#                       the global lore role every new non-guest player gets
+#                       the global lore role every new non-guest user gets
 #                       (LORE_DEFAULT_GLOBAL_ROLE); '' gives none. Asked on a
 #                       terminal when swarog.env holds none yet, else repo-creator;
 #                       swarog.env keeps it
@@ -159,7 +159,7 @@ case "$database_url" in
   *[[:space:]\"\'\\]*) die "the database URL holds whitespace, a quote or a backslash, which a systemd env file does not keep" ;;
 esac
 
-# LORE_DEFAULT_GLOBAL_ROLE, the global lore role every new non-guest player gets:
+# LORE_DEFAULT_GLOBAL_ROLE, the global lore role every new non-guest user gets:
 # asked once, before the build. swarog.env keeps the answer (blank = none).
 default_role_written=0
 written_role=""
@@ -171,7 +171,7 @@ if swarog_env_get written_role "$env_file" LORE_DEFAULT_GLOBAL_ROLE; then
   default_role="$written_role"
 elif [ "$default_role_given" = 0 ]; then
   if [ -t 0 ]; then
-    printf 'Global lore role every new player gets (LORE_DEFAULT_GLOBAL_ROLE) [repo-creator; none for none]: ' >&2
+    printf 'Global lore role every new user gets (LORE_DEFAULT_GLOBAL_ROLE) [repo-creator; none for none]: ' >&2
     read -r default_role || die "no default global role read"
     case "$default_role" in
       "") default_role=repo-creator ;;
@@ -315,7 +315,7 @@ for d in "${root_list[@]}"; do
   root_args+=(--root-domain "$d")
 done
 # The CLI's login tokens carry LORE_LOGIN_AUDIENCE (lore-cli), which loreserver
-# accepts. The portal's carry swarog: it calls the gateway's lore player ops with them.
+# accepts. The portal's carry swarog: it calls the gateway's lore user ops with them.
 ensure_client LORE_CLI 0 lore-cli --name "Lore CLI" --public --grant "$device_code" --grant refresh_token \
   --grant "$token_exchange" --scope offline_access "${root_args[@]}"
 ensure_client PORTAL 1 swarog --name "Lore portal" --confidential --grant authorization_code --grant refresh_token \
@@ -358,7 +358,7 @@ systemctl restart swarog.service
 swarog_wait_http "swarog after the restart" "http://127.0.0.1:8080/readyz" "journalctl -u swarog" || exit 1
 
 # The portal's API key for the gateway: the role lore-portal with every lore and
-# review player op plus the inbox's list, markRead and markAllRead, and one key under it, created only when portal.env holds none
+# review user op plus the inbox's list, markRead and markAllRead, and one key under it, created only when portal.env holds none
 # (its secret is shown once, so portal.env carries it over). A role that exists
 # with another policy (an older install's, before an op was added) is set to the
 # portal's policy (swarog_portal_role_policy).

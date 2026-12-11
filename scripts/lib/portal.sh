@@ -123,7 +123,7 @@ swarog_role_name_ok() {
   [[ "$1" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
 }
 
-# The apikeys policy of the portal's role: every lore and review player op and the
+# The apikeys policy of the portal's role: every lore and review user op and the
 # notifications list, markRead and markAllRead (not delete) the portal calls through
 # the gateway. tools/apikeysctl's tests check it against the contract crates.
 SWAROG_PORTAL_API_POLICY="lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,lore.users,review.list,review.openCounts,review.get,review.create,review.edit,review.ready,review.setReviewers,review.comment,review.resolve,review.review,review.viewed,review.viewedFiles,review.close,review.reopen,notifications.list,notifications.markRead,notifications.markAllRead"
@@ -160,7 +160,7 @@ swarog_portal_role_policy() {
 # swarog_portal_env swarog_domain lore_domain grpc_url lore_host ca_file client_id
 #   client_secret public_id public_secret api_key: portal.env, the portal behind
 #   the proxy at https://<lore_domain>; public_* is the anonymous browsing client,
-#   api_key the portal's key for the gateway's lore player ops on 127.0.0.1:8080.
+#   api_key the portal's key for the gateway's lore user ops on 127.0.0.1:8080.
 swarog_portal_env() {
   echo "PORTAL_OIDC_ISSUER=https://$1/accounts/oidc"
   echo "PORTAL_OIDC_CLIENT_ID=$6"

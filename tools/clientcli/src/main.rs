@@ -1,19 +1,19 @@
-//! `playercli` drives the QUIC player front (`edge::PlayerServer`, fronted by
-//! `gateway-svc`'s or the monolith's `PLAYER_EDGE_ADDR`).
+//! `clientcli` drives the QUIC client plane (`edge::ClientPlaneServer`, fronted by
+//! `gateway-svc`'s or the monolith's `CLIENT_EDGE_ADDR`).
 //! It trusts exactly one of: `--ca <file>`, loaded via `edge::DevCA::load_cert_only`
 //! — the CA CERTIFICATE only, never the signing key (`DevCA::load` demands both
-//! because an internal peer must mint leaves; a player must not be able to) — or
+//! because an internal peer must mint leaves; a client must not be able to) — or
 //! `--system-roots`, the operating system's trust store. It resolves `--addr`
-//! (`host:port`), dials `edge::PlayerClient` with `--server-name` (default: the host
+//! (`host:port`), dials `edge::ClientPlaneClient` with `--server-name` (default: the host
 //! when it is a DNS name, else `localhost`), fires ONE call, and prints the raw
 //! response payload bytes to stdout.
 //!
-//!   playercli --addr 127.0.0.1:9100 --ca run/edge-ca.crt [--token dev-alice] \
+//!   clientcli --addr 127.0.0.1:9100 --ca run/edge-ca.crt [--token dev-alice] \
 //!       [--api-key dev-key-client] characters.create '{"name":"hero","class":""}'
-//!   playercli --addr play.example.com:9100 --system-roots characters.list
+//!   clientcli --addr play.example.com:9100 --system-roots characters.list
 //!
 //! Exit code is the PINNED grammar from the QUIC player-front plan: 0 iff the
-//! transport call succeeded (`PlayerClient::call` returned `Ok` — transport `ok:true`)
+//! transport call succeeded (`ClientPlaneClient::call` returned `Ok` — transport `ok:true`)
 //! AND the payload JSON's `status` field is exactly `"Ok"`; 1 otherwise — including a
 //! transport `Err` (framing/handshake/ALPN fault) AND a transport-`Ok` domain failure
 //! (e.g. `{"status":"Unauthorized",...}`, which the pinned error grammar delivers as
@@ -21,19 +21,19 @@
 //!
 //! `--addr` may resolve to several addresses; they are dialed in resolver order until
 //! one connects. Every failed address gets its own stderr line,
-//! `playercli: dial <addr>: <socket-addr>: <error>`. If none connects, those lines are
+//! `clientcli: dial <addr>: <socket-addr>: <error>`. If none connects, those lines are
 //! the output and the exit code is 1; if a later address connects, the earlier failures
-//! are printed as `playercli: warning: dial ...` lines and do not change the exit code.
+//! are printed as `clientcli: warning: dial ...` lines and do not change the exit code.
 
 use std::fmt::Display;
 use std::future::Future;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::process::ExitCode;
 
-use edge::{DevCA, PlayerClient, TrustAnchor};
+use edge::{ClientPlaneClient, DevCA, TrustAnchor};
 
 fn usage() -> &'static str {
-    "playercli --addr <host:port> (--ca <path> | --system-roots) [--server-name <name>] [--token <t>] [--api-key <k>] [--repeat <n>] [--interval-ms <ms>] [--pause-before-last-ms <ms>] <method> [json-payload]"
+    "clientcli --addr <host:port> (--ca <path> | --system-roots) [--server-name <name>] [--token <t>] [--api-key <k>] [--repeat <n>] [--interval-ms <ms>] [--pause-before-last-ms <ms>] <method> [json-payload]"
 }
 
 struct Args {
@@ -68,39 +68,39 @@ fn parse_args() -> Result<Args, String> {
         match arg.as_str() {
             "--help" | "-h" => return Err(String::new()), // empty message ⇒ plain usage, not an error
             "--addr" | "-addr" => {
-                addr = args.next().ok_or("playercli: --addr requires a value")?
+                addr = args.next().ok_or("clientcli: --addr requires a value")?
             }
             "--server-name" => {
-                server_name = Some(args.next().ok_or("playercli: --server-name requires a value")?)
+                server_name = Some(args.next().ok_or("clientcli: --server-name requires a value")?)
             }
-            "--ca" | "-ca" => ca = Some(args.next().ok_or("playercli: --ca requires a value")?),
+            "--ca" | "-ca" => ca = Some(args.next().ok_or("clientcli: --ca requires a value")?),
             "--system-roots" => system_roots = true,
             "--token" | "-token" => {
-                token = Some(args.next().ok_or("playercli: --token requires a value")?)
+                token = Some(args.next().ok_or("clientcli: --token requires a value")?)
             }
             "--api-key" | "-api-key" => {
-                api_key = Some(args.next().ok_or("playercli: --api-key requires a value")?)
+                api_key = Some(args.next().ok_or("clientcli: --api-key requires a value")?)
             }
-            "--repeat" => repeat = args.next().ok_or("playercli: --repeat requires a value")?
-                .parse().map_err(|_| "playercli: --repeat must be a positive integer")?,
-            "--interval-ms" => interval_ms = args.next().ok_or("playercli: --interval-ms requires a value")?
-                .parse().map_err(|_| "playercli: --interval-ms must be an integer")?,
-            "--pause-before-last-ms" => pause_before_last_ms = args.next().ok_or("playercli: --pause-before-last-ms requires a value")?
-                .parse().map_err(|_| "playercli: --pause-before-last-ms must be an integer")?,
+            "--repeat" => repeat = args.next().ok_or("clientcli: --repeat requires a value")?
+                .parse().map_err(|_| "clientcli: --repeat must be a positive integer")?,
+            "--interval-ms" => interval_ms = args.next().ok_or("clientcli: --interval-ms requires a value")?
+                .parse().map_err(|_| "clientcli: --interval-ms must be an integer")?,
+            "--pause-before-last-ms" => pause_before_last_ms = args.next().ok_or("clientcli: --pause-before-last-ms requires a value")?
+                .parse().map_err(|_| "clientcli: --pause-before-last-ms must be an integer")?,
             other => positional.push(other.to_string()),
         }
     }
 
     if ca.is_some() == system_roots {
-        return Err("playercli: exactly one of --ca or --system-roots is required".to_string());
+        return Err("clientcli: exactly one of --ca or --system-roots is required".to_string());
     }
     let Some(method) = positional.first().cloned() else {
-        return Err("playercli: a <method> argument is required".to_string());
+        return Err("clientcli: a <method> argument is required".to_string());
     };
     // No-arg methods decode into an empty request struct, which rejects `null`.
     let payload = positional.get(1).cloned().unwrap_or_else(|| "{}".to_string());
 
-    if repeat == 0 { return Err("playercli: --repeat must be positive".to_string()); }
+    if repeat == 0 { return Err("clientcli: --repeat must be positive".to_string()); }
     Ok(Args { addr, server_name, ca, token, api_key, method, payload, repeat, interval_ms, pause_before_last_ms })
 }
 
@@ -120,7 +120,7 @@ async fn main() -> ExitCode {
     let (socket_addrs, server_name) = match dial_target(&args.addr, args.server_name) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("playercli: bad --addr {:?}: {e}", args.addr);
+            eprintln!("clientcli: bad --addr {:?}: {e}", args.addr);
             return ExitCode::from(2);
         }
     };
@@ -129,7 +129,7 @@ async fn main() -> ExitCode {
         Some(ca) => match DevCA::load_cert_only(ca) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!("playercli: load CA cert {ca:?}: {e}");
+                eprintln!("clientcli: load CA cert {ca:?}: {e}");
                 return ExitCode::FAILURE;
             }
         },
@@ -137,7 +137,7 @@ async fn main() -> ExitCode {
     };
 
     let dialed = dial_each(socket_addrs, |socket_addr| {
-        PlayerClient::dial(socket_addr, &server_name, &trust)
+        ClientPlaneClient::dial(socket_addr, &server_name, &trust)
     })
     .await;
     let (client, lines) = dial_report(&args.addr, dialed);
@@ -148,7 +148,7 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    // `PlayerClient::call` already unwraps the transport envelope: `Err` here is a
+    // `ClientPlaneClient::call` already unwraps the transport envelope: `Err` here is a
     // TRANSPORT fault (the peer's `ok:false`); a domain outcome — auth failure
     // included — arrives as `Ok(bytes)` per the pinned error grammar.
     let mut all_ok = true;
@@ -164,7 +164,7 @@ async fn main() -> ExitCode {
                     .unwrap_or(false);
             }
             Err(e) => {
-                eprintln!("playercli: call {}: {e}", args.method);
+                eprintln!("clientcli: call {}: {e}", args.method);
                 all_ok = false;
             }
         }
@@ -212,11 +212,11 @@ fn dial_target(addr: &str, server_name: Option<String>) -> Result<(Vec<SocketAdd
 fn dial_report<T>(addr: &str, dialed: Result<(T, Vec<String>), Vec<String>>) -> (Option<T>, Vec<String>) {
     match dialed {
         Ok((client, failures)) => {
-            let lines = failures.iter().map(|failure| format!("playercli: warning: dial {addr}: {failure}")).collect();
+            let lines = failures.iter().map(|failure| format!("clientcli: warning: dial {addr}: {failure}")).collect();
             (Some(client), lines)
         }
         Err(failures) => {
-            let lines = failures.iter().map(|failure| format!("playercli: dial {addr}: {failure}")).collect();
+            let lines = failures.iter().map(|failure| format!("clientcli: dial {addr}: {failure}")).collect();
             (None, lines)
         }
     }

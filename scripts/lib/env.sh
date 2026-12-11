@@ -120,7 +120,7 @@ swarog_env_write() {
         echo "DATABASE_URL=postgres://swarog:$db_password@127.0.0.1:5432/swarog?sslmode=disable"
         echo "ACCOUNTS_SIGNING_KEK=$kek"
         echo "PORT=:443"
-        echo "PLAYER_EDGE_ADDR=:9100"
+        echo "CLIENT_EDGE_ADDR=:9100"
         echo "DATABASE_POOL_MAX_CONNECTIONS=20"
         echo "ACME_CACHE_DIR=/var/lib/swarog/acme"
         echo "TLS_MODE=files"
@@ -220,7 +220,7 @@ swarog_proxied_lore_env() {
 # swarog_env_write_proxied --file <path> --swarog-domain <d> --lore-host <h>
 #   --database-url <url>
 # Writes the env file of a profile-lore monolith behind a reverse proxy on this
-# host (plain HTTP on 127.0.0.1:8080, the player edge on 127.0.0.1:9100, no TLS
+# host (plain HTTP on 127.0.0.1:8080, the client edge on 127.0.0.1:9100, no TLS
 # keys) unless it exists. The signing KEK is generated here; the database URL is
 # taken as given (the database and role exist already).
 swarog_env_write_proxied() {
@@ -259,7 +259,7 @@ swarog_env_write_proxied() {
       echo "DATABASE_URL=$database_url"
       echo "ACCOUNTS_SIGNING_KEK=$kek"
       echo "PORT=127.0.0.1:8080"
-      echo "PLAYER_EDGE_ADDR=127.0.0.1:9100"
+      echo "CLIENT_EDGE_ADDR=127.0.0.1:9100"
       echo "TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128"
       swarog_proxied_lore_env "$swarog" "$lore_host"
       echo "SWAROG_FEATURES=profile-lore"

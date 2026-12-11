@@ -41,7 +41,7 @@ members = [
     "tools/define-sites",
     "tools/rpc-macro-tests",
     "tools/edgeca",
-    "tools/playercli",
+    "tools/clientcli",
     # Exact, handle-owned child-process lifecycle used by dev/test tooling.
     "tools/processctl",
     # Live-Postgres test support (dev-dependency only): owns the connect bound and the
