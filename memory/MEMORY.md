@@ -10,6 +10,7 @@
 - [Portal: non-portal findings → todo](portal-scope-non-portal-findings-to-todo.md) — during portal work, non-portal findings: report + write todo; max 2 review rounds per sub-step
 - [Reference checkouts location](reference-checkouts-location.md) — external sources (Lore etc.) in G:\References\<project>, not G:\tmp/scratchpads
 - [Team = solo + agents](team-is-solo-plus-agents-forever.md) — scaling means more agents; speak as we/our
+- [Plans update mockups](plans-update-mockups.md) — user-visible backend plans add/update UILayout/portal mockups; ugly is fine, owner restyles later
 - [Out of scope by owner](owner-out-of-scope.md) — C# client, all of Weles, admindiff, admincheck: never plan, run or raise
 
 ## Project / architecture / decisions
