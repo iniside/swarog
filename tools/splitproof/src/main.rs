@@ -3757,7 +3757,7 @@ async fn push_assertions(
         let ph15_producer: u64 = rand::random();
         let ph15_to = |topic: &str| {
             vec![push::Envelope::new(
-                push::Target::Player(ph15_guest.player_id.clone()),
+                push::Target::User(ph15_guest.player_id.clone()),
                 push::Message::new(topic, b"{}".to_vec()),
             )]
         };

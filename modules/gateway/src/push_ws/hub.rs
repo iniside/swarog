@@ -91,7 +91,7 @@ impl HubState {
     /// ([`handshake`](crate::push_ws::handshake)'s queue branch).
     fn resolve(&self, target: &Target) -> Vec<Arc<ConnQueue>> {
         match target {
-            Target::Player(player) => self
+            Target::User(player) => self
                 .by_player
                 .get(player)
                 .map(|ids| ids.iter().filter_map(|id| self.addressable(id)).collect())

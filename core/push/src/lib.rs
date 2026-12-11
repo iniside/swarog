@@ -3,7 +3,7 @@
 //! `thiserror` and `tracing`); it owns no socket, no transport and no schedule.
 //!
 //! **The shape, taken from SignalR's hub/lifetime-manager split.** A producer never
-//! learns where a player's connections live: it addresses a [`Target`] and hands a
+//! learns where a user's connections live: it addresses a [`Target`] and hands a
 //! [`Message`] to the process's [`Push`] handle. The installed [`Sink`] either answers
 //! locally (this process owns the sockets — [`Delivered::Local`] with the number of
 //! connections enqueued to) or hands the message to a backplane queue for fan-out to the
@@ -72,9 +72,9 @@ impl std::fmt::Display for ConnId {
 /// the connections that process owns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
-    /// Every connection authenticated as this player — a fan-out over their devices,
+    /// Every connection authenticated as this user — a fan-out over their devices,
     /// not a single socket.
-    Player(String),
+    User(String),
     /// Every connection that joined this group. Groups are ephemeral, host-owned and
     /// die with the connection; membership is not authorization.
     Group(String),
@@ -212,7 +212,7 @@ impl Push {
     }
 
     /// Installs this process's sink. PANICS on a second call: two sinks mean two
-    /// answers to "where do this player's connections live", and `OnceLock::set`
+    /// answers to "where do this user's connections live", and `OnceLock::set`
     /// silently keeping the first would make the losing wiring invisible — the same
     /// loud-boot-failure convention as a duplicate `registry::provide`.
     pub fn install(&self, sink: Arc<dyn Sink>) {

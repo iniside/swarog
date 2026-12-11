@@ -694,7 +694,7 @@ async fn the_queue_drops_the_oldest_and_keeps_the_newest_window_in_order() {
 
     for n in 0..5 {
         assert_eq!(
-            hub.deliver(&Target::Player("alice".into()), &msg(&format!("m{n}"))),
+            hub.deliver(&Target::User("alice".into()), &msg(&format!("m{n}"))),
             1,
             "every offered frame is accepted — an eviction is not a refusal"
         );
@@ -735,7 +735,7 @@ fn topic_msg(topic: &str, payload: &str) -> Message {
 }
 
 fn to_alice(hub: &Arc<PushHub>, topic: &str, payload: &str) {
-    assert_eq!(hub.deliver(&Target::Player("alice".into()), &topic_msg(topic, payload)), 1);
+    assert_eq!(hub.deliver(&Target::User("alice".into()), &topic_msg(topic, payload)), 1);
 }
 
 /// One chatty hub must not starve another: with a single shared drop-oldest ring, the `b`
@@ -1007,7 +1007,7 @@ async fn the_ack_is_the_first_frame_even_behind_queued_events_and_a_flood() {
     // The event lanes flooded far past depth before the ack.
     let (flooded, mut wake) = bound(&hub, local(), "bob");
     for n in 0..20 {
-        assert_eq!(hub.deliver(&Target::Player("bob".into()), &msg(&format!("f{n}"))), 1);
+        assert_eq!(hub.deliver(&Target::User("bob".into()), &msg(&format!("f{n}"))), 1);
     }
     assert_eq!(event_total(&flooded.queue), 4, "the flood is at depth");
     assert!(enqueue_ack(&flooded.queue, flooded.id));
@@ -1042,7 +1042,7 @@ async fn no_target_variant_reaches_an_accepted_but_unbound_connection() {
     assert!(hub.join(member.id, "raid"));
 
     for target in [
-        Target::Player("alice".into()),
+        Target::User("alice".into()),
         Target::Group("raid".into()),
         Target::All,
     ] {
@@ -1087,7 +1087,7 @@ async fn local_sink_counts_only_the_connections_a_frame_reached() {
     use push::Sink as _;
 
     assert_eq!(
-        sink.send(&Target::Player("nobody".into()), &msg("m")).unwrap(),
+        sink.send(&Target::User("nobody".into()), &msg("m")).unwrap(),
         push::Delivered::Local(0),
         "nobody addressed here is a normal 0"
     );
@@ -1097,7 +1097,7 @@ async fn local_sink_counts_only_the_connections_a_frame_reached() {
     leaving.queue.close(CloseCode::Replaced);
 
     assert_eq!(
-        sink.send(&Target::Player("alice".into()), &msg("m")).unwrap(),
+        sink.send(&Target::User("alice".into()), &msg("m")).unwrap(),
         push::Delivered::Local(1),
         "the closing device is not a delivery"
     );
@@ -1171,7 +1171,7 @@ async fn group_membership_dies_with_the_connection_and_is_not_restored() {
     let (again, _wake2) = bound(&hub, local(), "alice");
     assert_eq!(hub.deliver(&Target::Group("raid".into()), &msg("m")), 0);
     assert_eq!(
-        hub.deliver(&Target::Player("alice".into()), &msg("m")),
+        hub.deliver(&Target::User("alice".into()), &msg("m")),
         1,
         "the player is addressable again — only the membership was lost"
     );
@@ -1271,7 +1271,7 @@ async fn the_per_player_cap_evicts_the_longest_bound_device_and_releases_it() {
     );
     assert_eq!(queued_close(&b.queue), None);
 
-    assert_eq!(hub.deliver(&Target::Player("alice".into()), &msg("m")), 2, "the two live ones");
+    assert_eq!(hub.deliver(&Target::User("alice".into()), &msg("m")), 2, "the two live ones");
 
     // The counterfactual first: still at the cap, so a fourth device evicts the
     // now-longest-bound one. Without it the release assertion below would be vacuous.
@@ -1370,7 +1370,7 @@ async fn a_disconnect_racing_the_same_players_reconnect_does_not_latch_offline()
          announce nothing"
     );
     assert_eq!(
-        hub.deliver(&Target::Player("alice".into()), &msg("m")),
+        hub.deliver(&Target::User("alice".into()), &msg("m")),
         1,
         "and the reconnected device is still addressable"
     );
@@ -1537,8 +1537,8 @@ async fn deliver_batch_replays_every_target_variant_in_order() {
     assert!(hub.join(slot.id, "raid"));
 
     let batch = push::encode_batch(1, 1, &[
-        push::Envelope::new(Target::Player("alice".into()), msg("one")),
-        push::Envelope::new(Target::Player("nobody".into()), msg("skipped")),
+        push::Envelope::new(Target::User("alice".into()), msg("one")),
+        push::Envelope::new(Target::User("nobody".into()), msg("skipped")),
         push::Envelope::new(Target::Group("raid".into()), msg("two")),
         push::Envelope::new(Target::Group("empty".into()), msg("skipped")),
         push::Envelope::new(Target::All, msg("three")),
@@ -1562,7 +1562,7 @@ async fn deliver_batch_keeps_each_hubs_order_across_a_mixed_hub_batch() {
     let hub = hub_with(PushLimits { queue_depth: 32, ..test_limits() });
     let (slot, _wake) = bound(&hub, local(), "alice");
     let to = |topic: &str, payload: &str| {
-        push::Envelope::new(Target::Player("alice".into()), topic_msg(topic, payload))
+        push::Envelope::new(Target::User("alice".into()), topic_msg(topic, payload))
     };
 
     let batch = push::encode_batch(1, 1, &[
@@ -1586,7 +1586,7 @@ fn stamped(producer: u64, seq: u64, payload: &str) -> Vec<u8> {
     push::encode_batch(
         producer,
         seq,
-        &[push::Envelope::new(Target::Player("alice".into()), msg(payload))],
+        &[push::Envelope::new(Target::User("alice".into()), msg(payload))],
     )
     .expect("encode")
 }
@@ -1715,7 +1715,7 @@ async fn deliver_batch_rejects_a_bare_envelope_array() {
     let hub = hub_with(test_limits());
     let (slot, _wake) = bound(&hub, local(), "alice");
     let bare = serde_json::to_vec(&vec![push::Envelope::new(
-        Target::Player("alice".into()),
+        Target::User("alice".into()),
         msg("x"),
     )])
     .expect("encode");
@@ -1799,7 +1799,7 @@ async fn a_header_credentialed_dial_binds_and_receives_its_ack() {
 
     // The connection is BOUND: it is addressable by the player the bearer verified as.
     let hub = front.push_hub();
-    assert_eq!(hub.deliver(&Target::Player("alice".into()), &msg("hello")), 1);
+    assert_eq!(hub.deliver(&Target::User("alice".into()), &msg("hello")), 1);
     let frame = next_json(&mut ws).await;
     assert_eq!(frame["type"], "message");
     assert_eq!(frame["topic"], "test.topic");
@@ -1831,7 +1831,7 @@ async fn a_hello_frame_dial_binds_when_no_headers_were_set() {
     .await
     .expect("send hello");
     expect_ack(&mut ws).await;
-    assert_eq!(front.push_hub().deliver(&Target::Player("alice".into()), &msg("m")), 1);
+    assert_eq!(front.push_hub().deliver(&Target::User("alice".into()), &msg("m")), 1);
 
     server.abort();
 }

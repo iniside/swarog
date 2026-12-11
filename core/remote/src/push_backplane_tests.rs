@@ -124,7 +124,7 @@ fn never_resolves() -> PeerListResolver {
 
 fn envelope(tag: &str, pad: &str) -> Envelope {
     Envelope::new(
-        Target::Player("p".to_string()),
+        Target::User("p".to_string()),
         Message::new(format!("{tag}{pad}"), Vec::new()),
     )
 }
@@ -393,12 +393,12 @@ fn the_sink_drops_and_counts_instead_of_blocking_when_the_queue_is_full() {
     let msg = Message::new("inbox.changed", Vec::new());
 
     assert_eq!(
-        sink.send(&Target::Player("p".into()), &msg).unwrap(),
+        sink.send(&Target::User("p".into()), &msg).unwrap(),
         Delivered::Queued,
         "an accepted message is a promise to try, never a count"
     );
     let err = sink
-        .send(&Target::Player("p".into()), &msg)
+        .send(&Target::User("p".into()), &msg)
         .expect_err("the second message finds the depth-1 queue full");
     assert!(matches!(err, push::Error::Backlogged), "{err}");
     assert_eq!(sender.drops.total.load(Ordering::SeqCst), 1);

@@ -96,7 +96,7 @@ fn send_without_a_sink_errs_every_time_and_latches_the_log_after_the_first() {
         tracing::callsite::rebuild_interest_cache();
         for _ in 0..3 {
             let err = push
-                .send(&Target::Player("p1".into()), &msg)
+                .send(&Target::User("p1".into()), &msg)
                 .expect_err("a sinkless handle never delivers");
             assert!(matches!(err, Error::NoSink), "{err}");
         }
@@ -128,7 +128,7 @@ fn the_no_sink_latch_belongs_to_the_handle() {
 
 // ---- Installation -----------------------------------------------------------
 
-/// Two sinks are two answers to "where do this player's connections live"; the second
+/// Two sinks are two answers to "where do this user's connections live"; the second
 /// install is a loud boot failure, never a silently-ignored `OnceLock::set`.
 #[test]
 #[should_panic(expected = "push sink already installed")]
@@ -181,10 +181,10 @@ fn send_delegates_to_the_sink_and_never_conflates_local_with_queued() {
 #[test]
 fn encode_batch_round_trips_every_target_variant_in_order() {
     let batch = vec![
-        Envelope::new(Target::Player("p1".into()), Message::new("a", vec![0, 255])),
+        Envelope::new(Target::User("p1".into()), Message::new("a", vec![0, 255])),
         Envelope::new(Target::Group("g1".into()), Message::new("b", Vec::new())),
         Envelope::new(Target::All, Message::new("c", b"payload".to_vec())),
-        Envelope::new(Target::Player("p2".into()), Message::new("d", vec![7])),
+        Envelope::new(Target::User("p2".into()), Message::new("d", vec![7])),
     ];
 
     let decoded = decode_batch(&encode_batch(1, 1, &batch).unwrap()).unwrap().envelopes;

@@ -83,5 +83,5 @@ pub mod schedule_names {
     /// deletion-latency promise is the MAXIMUM over those modules, so changing the drain
     /// rate is one operator edit of one row. The scheduler seeds it at 300s; each module
     /// sweeps on its OWN subscription, with its own checkpoint and pause behaviour.
-    pub const PLAYER_PURGE: &str = "player-purge";
+    pub const USER_PURGE: &str = "user-purge";
 }
