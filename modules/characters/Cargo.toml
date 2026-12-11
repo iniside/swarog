@@ -9,7 +9,7 @@ publish = false
 category = "game"
 
 # The characters impl module (port of Go's modules/characters): owns schema
-# `characters`, provides the Ownership + Player capabilities, and emits
+# `characters`, provides the Ownership + User capabilities, and emits
 # Created/Deleted on the DURABLE plane atomic with the domain write. An impl crate —
 # no OTHER module imports it; consumers use `charactersapi` (traits) +
 # `charactersevents` (events). `charactersrpc` is its OWN glue (sanctioned): the
@@ -23,10 +23,10 @@ edge = { workspace = true }
 charactersapi = { workspace = true }
 charactersrpc = { workspace = true }
 charactersevents = { workspace = true }
-# The control-plane contract: `admin.rs` provides the player's Characters tab.
+# The control-plane contract: `admin.rs` provides the user's Characters tab.
 controlplane = { workspace = true }
 # The config CONTRACT trait only (never `configrpc` glue — archcheck forbids a module
-# importing a foreign rpc crate). Backs `create`'s per-player cap; in the split a
+# importing a foreign rpc crate). Backs `create`'s per-user cap; in the split a
 # `remote::Stub` swaps a CachedConfig under the same registry key.
 configapi = { workspace = true }
 # The accounts EVENT contract only (an events crate is importable by any module): the

@@ -1,14 +1,14 @@
 //! Steps 5-7 of the account-deletion plan for `characters`: the purge tombstone
 //! (Step 5), its scheduled sweep (Step 6), and the sweep's write guard (Step 7). A
 //! child of `tests` so it reuses that module's live-DB harness
-//! (`test_pool`/`wired`/`unique_player`/`cleanup`).
+//! (`test_pool`/`wired`/`unique_user`/`cleanup`).
 
 use super::*;
 use std::time::Duration;
 
 use bus::{AnyTx, Delivery, TxHandler};
 
-/// Serializes the tests that plant or sweep `characters.purged_players`: the whole-table `FOR UPDATE SKIP LOCKED` sweep skips rows a sibling's open sweep has locked.
+/// Serializes the tests that plant or sweep `characters.purged_users`: the whole-table `FOR UPDATE SKIP LOCKED` sweep skips rows a sibling's open sweep has locked.
 static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A red run must not leave unswept tombstones, and a `Drop` guard cannot `await`. On a failure
@@ -17,7 +17,7 @@ static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 async fn with_purge_cleanup<Fut>(
     pool: &PgPool,
     apps: Vec<String>,
-    players: Vec<String>,
+    users: Vec<String>,
     tombstones: Vec<String>,
     body: Fut,
 )
@@ -41,7 +41,7 @@ where
             .unwrap();
         }
     }
-    let refs: Vec<&str> = players.iter().map(String::as_str).collect();
+    let refs: Vec<&str> = users.iter().map(String::as_str).collect();
     cleanup(pool, &refs).await;
     for pid in &tombstones {
         cleanup_purge_row(pool, pid).await;
@@ -54,28 +54,28 @@ where
     }
 }
 
-async fn purge_row(pool: &PgPool, player_id: &str) -> Option<(String, bool)> {
+async fn purge_row(pool: &PgPool, user_id: &str) -> Option<(String, bool)> {
     let row: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT handle, swept_at::text FROM characters.purged_players WHERE player_id = $1::uuid",
+        "SELECT handle, swept_at::text FROM characters.purged_users WHERE user_id = $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_optional(pool)
     .await
     .unwrap();
     row.map(|(handle, swept_at)| (handle, swept_at.is_some()))
 }
 
-async fn stamp_swept(pool: &PgPool, player_id: &str) {
-    sqlx::query("UPDATE characters.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn stamp_swept(pool: &PgPool, user_id: &str) {
+    sqlx::query("UPDATE characters.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await
         .unwrap();
 }
 
-async fn cleanup_purge_row(pool: &PgPool, player_id: &str) {
-    let _ = sqlx::query("DELETE FROM characters.purged_players WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn cleanup_purge_row(pool: &PgPool, user_id: &str) {
+    let _ = sqlx::query("DELETE FROM characters.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await;
 }
@@ -84,35 +84,35 @@ fn deliver_payload(name: &str) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({ "name": name })).unwrap()
 }
 
-/// A fixed player id that sorts below every random tombstone: one fire claims only the
-/// `CHARACTERS_PLAYERS_PER_FIRE` lowest unswept ids, so a sweep test's own player must be
+/// A fixed user id that sorts below every random tombstone: one fire claims only the
+/// `CHARACTERS_USERS_PER_FIRE` lowest unswept ids, so a sweep test's own user must be
 /// among them. Each sweep test owns a distinct `n` range.
-fn fixed_player(n: u64) -> String {
+fn fixed_user(n: u64) -> String {
     format!("00000000-0000-0000-0000-{n:012x}")
 }
 
 /// Drops whatever a crashed earlier run left under a fixed id, so the test starts with no
 /// characters and an absent tombstone.
-async fn clear_fixed_player(pool: &PgPool, player_id: &str) {
-    cleanup(pool, &[player_id]).await;
-    cleanup_purge_row(pool, player_id).await;
+async fn clear_fixed_user(pool: &PgPool, user_id: &str) {
+    cleanup(pool, &[user_id]).await;
+    cleanup_purge_row(pool, user_id).await;
 }
 
-/// Precondition of a sweep test: one fire claims only the `CHARACTERS_PLAYERS_PER_FIRE`
-/// lowest unswept tombstones, so leftovers sorting below `player_id` would starve it and the
+/// Precondition of a sweep test: one fire claims only the `CHARACTERS_USERS_PER_FIRE`
+/// lowest unswept tombstones, so leftovers sorting below `user_id` would starve it and the
 /// test would fail as a purge that never happened.
-async fn assert_claimed_by_the_next_fire(pool: &PgPool, player_id: &str) {
+async fn assert_claimed_by_the_next_fire(pool: &PgPool, user_id: &str) {
     let below: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM characters.purged_players \
-          WHERE swept_at IS NULL AND player_id < $1::uuid",
+        "SELECT count(*) FROM characters.purged_users \
+          WHERE swept_at IS NULL AND user_id < $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap();
     assert!(
-        below < projection::CHARACTERS_PLAYERS_PER_FIRE,
-        "precondition: {below} unswept tombstones sort below {player_id}, so the next fire \
+        below < projection::CHARACTERS_USERS_PER_FIRE,
+        "precondition: {below} unswept tombstones sort below {user_id}, so the next fire \
          cannot claim it"
     );
 }
@@ -146,7 +146,7 @@ fn racer_service(svc: &Service, app: &str) -> Arc<Service> {
 
 /// A unique `application_name` for one racer of one test run.
 async fn racer_app(pool: &PgPool, what: &str) -> String {
-    format!("characters-{what}-{}", unique_player(pool).await)
+    format!("characters-{what}-{}", unique_user(pool).await)
 }
 
 /// Awaits a spawned racer with a hang guard, so a deadlocked race fails with a name instead
@@ -195,12 +195,12 @@ async fn wait_advisory_parked<T>(
     }
 }
 
-/// The advisory key `Store::lock_player_tx` actually takes for `spelling`, read back from
+/// The advisory key `Store::lock_user_tx` actually takes for `spelling`, read back from
 /// `pg_locks` on the locking connection (a bigint key is split into `classid` high and `objid`
 /// low halves, `objsubid = 1`).
-async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
+async fn taken_user_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     let mut tx = pool.begin().await.unwrap();
-    svc.store.lock_player_tx(&mut tx, spelling).await.unwrap();
+    svc.store.lock_user_tx(&mut tx, spelling).await.unwrap();
     let keys: Vec<i64> = sqlx::query_scalar(
         "SELECT (classid::bigint << 32) | objid::bigint FROM pg_locks \
           WHERE locktype = 'advisory' AND objsubid = 1 AND pid = pg_backend_pid()",
@@ -209,7 +209,7 @@ async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     .await
     .unwrap();
     tx.rollback().await.unwrap();
-    assert_eq!(keys.len(), 1, "lock_player_tx must hold exactly one advisory lock, got {keys:?}");
+    assert_eq!(keys.len(), 1, "lock_user_tx must hold exactly one advisory lock, got {keys:?}");
     keys[0]
 }
 
@@ -219,21 +219,21 @@ async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
 // ============================================================================
 
 #[tokio::test(flavor = "multi_thread")]
-async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
+async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     with_purge_cleanup(&pool, vec![], vec![pid.clone()], vec![pid.clone()], {
         let pool = pool.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
 
             let (n,): (i64,) = sqlx::query_as(
-                "SELECT count(*) FROM characters.purged_players WHERE player_id = $1::uuid",
+                "SELECT count(*) FROM characters.purged_users WHERE user_id = $1::uuid",
             )
             .bind(&pid)
             .fetch_one(&pool)
@@ -242,7 +242,7 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
             assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
             stamp_swept(&pool, &pid).await;
-            svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
             let (_, swept) = purge_row(&pool, &pid).await.unwrap();
             assert!(swept, "a redelivery after the sweep stamped swept_at must NOT reset it");
         }
@@ -256,18 +256,18 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
 /// is a plane invariant proven once at the plane level, not re-provable from a module's own
 /// unit test.
 #[tokio::test(flavor = "multi_thread")]
-async fn plant_purged_player_rollback_leaves_no_row() {
+async fn plant_purged_user_rollback_leaves_no_row() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let store = Store { pool: pool.clone() };
 
     with_purge_cleanup(&pool, vec![], vec![pid.clone()], vec![pid.clone()], {
         let pool = pool.clone();
         async move {
             let mut tx = pool.begin().await.unwrap();
-            store.plant_purged_player_tx(&mut tx, &pid, "Rollback#0001").await.unwrap();
+            store.plant_purged_user_tx(&mut tx, &pid, "Rollback#0001").await.unwrap();
             tx.rollback().await.unwrap();
 
             assert!(
@@ -292,9 +292,9 @@ async fn sweep_deletes_target_emits_once_per_row_survivor_untouched_redelivery_n
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
 
-    let target = fixed_player(0x100);
-    clear_fixed_player(&pool, &target).await;
-    let survivor = unique_player(&pool).await;
+    let target = fixed_user(0x100);
+    clear_fixed_user(&pool, &target).await;
+    let survivor = unique_user(&pool).await;
 
     let both = vec![target.clone(), survivor.clone()];
     with_purge_cleanup(&pool, vec![], both.clone(), both, {
@@ -308,28 +308,28 @@ async fn sweep_deletes_target_emits_once_per_row_survivor_untouched_redelivery_n
             svc.create(Identity::user(&survivor), "S1".into(), String::new()).await.unwrap();
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &target, "Target#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &target, "Target#0001").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
             // First fire: drains the target, leaves the survivor alone.
             let mut tx = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx).await.unwrap();
+            svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
-            assert_eq!(char_count_by_player(&pool, &target).await, 0, "the target's characters must be gone");
+            assert_eq!(char_count_by_user(&pool, &target).await, 0, "the target's characters must be gone");
             assert_eq!(
-                char_count_by_player(&pool, &survivor).await,
+                char_count_by_user(&pool, &survivor).await,
                 1,
                 "the survivor's character must be untouched"
             );
             assert_eq!(
-                events_count_by_player(&pool, "character.deleted", &target).await,
+                events_count_by_user(&pool, "character.deleted", &target).await,
                 2,
                 "one character.deleted per deleted row"
             );
             assert_eq!(
-                events_count_by_player(&pool, "character.deleted", &survivor).await,
+                events_count_by_user(&pool, "character.deleted", &survivor).await,
                 0,
                 "the survivor must emit NOTHING"
             );
@@ -339,10 +339,10 @@ async fn sweep_deletes_target_emits_once_per_row_survivor_untouched_redelivery_n
             // Redelivery: `swept_at IS NULL` excludes the target now, so a second fire emits
             // nothing more — the emits come ONLY from `DELETE ... RETURNING`.
             let mut tx2 = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx2).await.unwrap();
+            svc.sweep_purged_users(&mut tx2).await.unwrap();
             tx2.commit().await.unwrap();
             assert_eq!(
-                events_count_by_player(&pool, "character.deleted", &target).await,
+                events_count_by_user(&pool, "character.deleted", &target).await,
                 2,
                 "a redelivery must emit NOTHING more"
             );
@@ -356,8 +356,8 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let target = fixed_player(0x110);
-    clear_fixed_player(&pool, &target).await;
+    let target = fixed_user(0x110);
+    clear_fixed_user(&pool, &target).await;
     with_purge_cleanup(&pool, vec![], vec![target.clone()], vec![target.clone()], {
         let pool = pool.clone();
         let svc = svc.clone();
@@ -366,7 +366,7 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
             svc.create(Identity::user(&target), "Foreign".into(), String::new()).await.unwrap();
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &target, "Foreign#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &target, "Foreign#0001").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -378,7 +378,7 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
             handler.call(delivery, deliver_payload("some-other-job")).await.unwrap();
             tx.commit().await.unwrap();
             assert_eq!(
-                char_count_by_player(&pool, &target).await,
+                char_count_by_user(&pool, &target).await,
                 1,
                 "a foreign schedule name must not sweep"
             );
@@ -392,7 +392,7 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
                 .unwrap();
             tx2.commit().await.unwrap();
             assert_eq!(
-                char_count_by_player(&pool, &target).await,
+                char_count_by_user(&pool, &target).await,
                 0,
                 "the real schedule name must sweep the same row"
             );
@@ -402,8 +402,8 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
 }
 
 // ============================================================================
-// Step 7 — the write guard: a tombstoned player's `create` is Conflict with no row; a
-// DIFFERENT, non-tombstoned player still succeeds despite a tombstone existing (the
+// Step 7 — the write guard: a tombstoned user's `create` is Conflict with no row; a
+// DIFFERENT, non-tombstoned user still succeeds despite a tombstone existing (the
 // predicate is keyed on identity, not "a tombstone exists somewhere").
 // ============================================================================
 
@@ -413,8 +413,8 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
 
-    let purged = unique_player(&pool).await;
-    let other = unique_player(&pool).await;
+    let purged = unique_user(&pool).await;
+    let other = unique_user(&pool).await;
 
     let both = vec![purged.clone(), other.clone()];
     with_purge_cleanup(&pool, vec![], both.clone(), both, {
@@ -424,7 +424,7 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
         let other = other.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
             drop(conn);
 
             let e = svc
@@ -433,48 +433,48 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
                 .unwrap_err();
             assert_eq!(e.status, Status::Conflict);
             assert_eq!(
-                char_count_by_player(&pool, &purged).await,
+                char_count_by_user(&pool, &purged).await,
                 0,
-                "no character row for a tombstoned player"
+                "no character row for a tombstoned user"
             );
 
             svc.create(Identity::user(&other), "Alive".into(), String::new())
                 .await
-                .expect("a different, non-tombstoned player must still succeed");
-            assert_eq!(char_count_by_player(&pool, &other).await, 1);
+                .expect("a different, non-tombstoned user must still succeed");
+            assert_eq!(char_count_by_user(&pool, &other).await, 1);
         }
     })
     .await;
 }
 
 // ============================================================================
-// Character creation and the purge sweep serialize on one per-player advisory lock.
+// Character creation and the purge sweep serialize on one per-user advisory lock.
 // ============================================================================
 
-/// The key is read back from the lock `lock_player_tx` really takes: the same for every
-/// spelling `$1::uuid` treats as one player, and different for a different uuid.
+/// The key is read back from the lock `lock_user_tx` really takes: the same for every
+/// spelling `$1::uuid` treats as one user, and different for a different uuid.
 #[tokio::test(flavor = "multi_thread")]
-async fn player_lock_key_is_one_per_uuid_across_spellings() {
+async fn user_lock_key_is_one_per_uuid_across_spellings() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let canon = "a2b7e8c1-0000-4000-8000-0000000000f1";
     let hex = canon.replace('-', "");
 
-    let key = taken_player_key(&pool, &svc, canon).await;
+    let key = taken_user_key(&pool, &svc, canon).await;
     assert_eq!(
         key,
-        taken_player_key(&pool, &svc, &canon.to_uppercase()).await,
+        taken_user_key(&pool, &svc, &canon.to_uppercase()).await,
         "case must not change the key"
     );
     assert_eq!(
         key,
-        taken_player_key(&pool, &svc, &format!("{{{canon}}}")).await,
+        taken_user_key(&pool, &svc, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_player_key(&pool, &svc, &hex).await, "hyphenation must not change the key");
+    assert_eq!(key, taken_user_key(&pool, &svc, &hex).await, "hyphenation must not change the key");
     assert_ne!(
         key,
-        taken_player_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
+        taken_user_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
         "a genuinely different uuid must take a different key"
     );
 }
@@ -482,17 +482,17 @@ async fn player_lock_key_is_one_per_uuid_across_spellings() {
 /// Race 1, create first — the once-wrong branch. A real `create` has passed its tombstone
 /// guard and written its INSERT, uncommitted, and is held at its event append by the test's
 /// EXCLUSIVE hold on the plane's writer key, when the tombstone commits and a sweep fires.
-/// The sweep's DELETE cannot see the uncommitted row, so without the per-player lock it
+/// The sweep's DELETE cannot see the uncommitted row, so without the per-user lock it
 /// stamped `swept_at` around it and the character outlived the erasure. Now the sweep parks
-/// on the player's key until `create` commits, then deletes the character and cascades it.
+/// on the user's key until `create` commits, then deletes the character and cascades it.
 #[tokio::test(flavor = "multi_thread")]
 async fn sweep_waits_for_an_in_flight_create_and_purges_it() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = fixed_player(0x200);
-    clear_fixed_player(&pool, &pid).await;
-    let lock_key = taken_player_key(&pool, &svc, &pid).await;
+    let pid = fixed_user(0x200);
+    clear_fixed_user(&pool, &pid).await;
+    let lock_key = taken_user_key(&pool, &svc, &pid).await;
     let gate_app = racer_app(&pool, "race1-gate").await;
     let create_app = racer_app(&pool, "race1-create").await;
     let sweep_app = racer_app(&pool, "race1-sweep").await;
@@ -524,7 +524,7 @@ async fn sweep_waits_for_an_in_flight_create_and_purges_it() {
             );
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &pid, "Race#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &pid, "Race#0001").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &pid).await;
 
@@ -550,7 +550,7 @@ async fn sweep_waits_for_an_in_flight_create_and_purges_it() {
             finish("race-1 sweep", sweep).await;
 
             assert_eq!(
-                char_count_by_player(&pool, &pid).await,
+                char_count_by_user(&pool, &pid).await,
                 0,
                 "the in-flight create's character survived the erasure"
             );
@@ -561,25 +561,25 @@ async fn sweep_waits_for_an_in_flight_create_and_purges_it() {
             );
             let (_, swept) = purge_row(&pool, &pid).await.unwrap();
             assert!(swept, "the fire must stamp swept_at");
-            assert!(parked, "the sweep must have parked on the player's advisory lock");
+            assert!(parked, "the sweep must have parked on the user's advisory lock");
         }
     })
     .await;
 }
 
 /// Race 2, sweep first — a lock-order check: the tombstone is already committed, so even an
-/// unlocked `create` would answer `PLAYER_DELETED`; without the per-player lock only the
-/// "create parks" assertion fails. An open sweep transaction has locked and swept the player;
+/// unlocked `create` would answer `USER_DELETED`; without the per-user lock only the
+/// "create parks" assertion fails. An open sweep transaction has locked and swept the user;
 /// a racer `create` parks on that lock, then, once the sweep commits, answers 409
-/// `PLAYER_DELETED` and writes no row.
+/// `USER_DELETED` and writes no row.
 #[tokio::test(flavor = "multi_thread")]
-async fn create_parks_behind_an_open_sweep_then_answers_player_deleted() {
+async fn create_parks_behind_an_open_sweep_then_answers_user_deleted() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = fixed_player(0x300);
-    clear_fixed_player(&pool, &pid).await;
-    let lock_key = taken_player_key(&pool, &svc, &pid).await;
+    let pid = fixed_user(0x300);
+    clear_fixed_user(&pool, &pid).await;
+    let lock_key = taken_user_key(&pool, &svc, &pid).await;
     let sweep_app = racer_app(&pool, "race2-sweep").await;
     let create_app = racer_app(&pool, "race2-create").await;
 
@@ -590,22 +590,22 @@ async fn create_parks_behind_an_open_sweep_then_answers_player_deleted() {
         let pid = pid.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &pid, "Race#0002").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &pid, "Race#0002").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &pid).await;
 
             let sweep_pool = racer_pool(&sweep_app);
             let mut sweep_tx = sweep_pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut sweep_tx).await.unwrap();
+            svc.sweep_purged_users(&mut sweep_tx).await.unwrap();
             let stamped: bool = sqlx::query_scalar(
-                "SELECT swept_at IS NOT NULL FROM characters.purged_players \
-                  WHERE player_id = $1::uuid",
+                "SELECT swept_at IS NOT NULL FROM characters.purged_users \
+                  WHERE user_id = $1::uuid",
             )
             .bind(&pid)
             .fetch_one(&mut *sweep_tx)
             .await
             .unwrap();
-            assert!(stamped, "the open sweep must have locked and swept this player");
+            assert!(stamped, "the open sweep must have locked and swept this user");
 
             let create = tokio::spawn({
                 let racer = racer_service(&svc, &create_app);
@@ -613,14 +613,14 @@ async fn create_parks_behind_an_open_sweep_then_answers_player_deleted() {
                 async move { racer.create(Identity::user(&pid), "Late".into(), String::new()).await }
             });
             let parked = wait_advisory_parked(&pool, &create_app, lock_key, &create).await;
-            assert!(parked, "the create must park on the player's lock while the sweep is open");
+            assert!(parked, "the create must park on the user's lock while the sweep is open");
 
             sweep_tx.commit().await.unwrap();
             let e = finish("race-2 create", create).await.unwrap_err();
             assert_eq!(e.status, Status::Conflict);
-            assert_eq!(e.msg, crate::service::PLAYER_DELETED);
+            assert_eq!(e.msg, crate::service::USER_DELETED);
             assert_eq!(
-                char_count_by_player(&pool, &pid).await,
+                char_count_by_user(&pool, &pid).await,
                 0,
                 "the refused create must write no character"
             );
@@ -630,13 +630,13 @@ async fn create_parks_behind_an_open_sweep_then_answers_player_deleted() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
+async fn create_takes_the_user_lock_before_it_reads_the_tombstone() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = fixed_player(0x400);
-    clear_fixed_player(&pool, &pid).await;
-    let lock_key = taken_player_key(&pool, &svc, &pid).await;
+    let pid = fixed_user(0x400);
+    clear_fixed_user(&pool, &pid).await;
+    let lock_key = taken_user_key(&pool, &svc, &pid).await;
     let gate_app = racer_app(&pool, "guard-gate").await;
     let create_app = racer_app(&pool, "guard-create").await;
 
@@ -649,7 +649,7 @@ async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
             assert!(purge_row(&pool, &pid).await.is_none(), "precondition: no tombstone yet");
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
-            svc.store.lock_player_tx(&mut gate, &pid).await.unwrap();
+            svc.store.lock_user_tx(&mut gate, &pid).await.unwrap();
 
             let create = tokio::spawn({
                 let racer = racer_service(&svc, &create_app);
@@ -657,18 +657,18 @@ async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
                 async move { racer.create(Identity::user(&pid), "Guard".into(), String::new()).await }
             });
             let parked = wait_advisory_parked(&pool, &create_app, lock_key, &create).await;
-            assert!(parked, "the create must park on the player's lock before its tombstone read");
+            assert!(parked, "the create must park on the user's lock before its tombstone read");
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_player_tx(&mut conn, &pid, "Guard#0001").await.unwrap();
+            svc.store.plant_purged_user_tx(&mut conn, &pid, "Guard#0001").await.unwrap();
             drop(conn);
             gate.rollback().await.unwrap();
 
             let e = finish("guard-order create", create).await.unwrap_err();
             assert_eq!(e.status, Status::Conflict);
-            assert_eq!(e.msg, crate::service::PLAYER_DELETED);
+            assert_eq!(e.msg, crate::service::USER_DELETED);
             assert_eq!(
-                char_count_by_player(&pool, &pid).await,
+                char_count_by_user(&pool, &pid).await,
                 0,
                 "a create that read the tombstone before the lock would insert after the release"
             );
@@ -677,25 +677,25 @@ async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
     .await;
 }
 
-/// One fire claims and locks at most 64 players. With 65 of this test's own lowest-sorting
+/// One fire claims and locks at most 64 users. With 65 of this test's own lowest-sorting
 /// tombstones, one fire stamps exactly the 64 lowest and leaves the 65th for the next fire.
-/// The counts are literal, not derived from `CHARACTERS_PLAYERS_PER_FIRE`, so raising the
+/// The counts are literal, not derived from `CHARACTERS_USERS_PER_FIRE`, so raising the
 /// claim limit or restoring a batch loop turns this red. The sweep's 5s budget is far above
-/// 64 players' few statements each, so it does not stop this fire early.
+/// 64 users' few statements each, so it does not stop this fire early.
 #[tokio::test(flavor = "multi_thread")]
-async fn one_sweep_fire_stamps_at_most_64_players() {
+async fn one_sweep_fire_stamps_at_most_64_users() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     // The LOWEST fixed range, below the race tests' ids: a sibling that failed mid-race and
     // left its tombstone unswept must not sort among these.
-    let ids: Vec<String> = (0x01..0x01 + 65).map(fixed_player).collect();
+    let ids: Vec<String> = (0x01..0x01 + 65).map(fixed_user).collect();
     for id in &ids {
         cleanup_purge_row(&pool, id).await;
     }
     let foreign_below: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM characters.purged_players \
-          WHERE swept_at IS NULL AND player_id <= $1::uuid",
+        "SELECT count(*) FROM characters.purged_users \
+          WHERE swept_at IS NULL AND user_id <= $1::uuid",
     )
     .bind(ids.last().unwrap())
     .fetch_one(&pool)
@@ -713,14 +713,14 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
             let mut conn = pool.acquire().await.unwrap();
             for (i, id) in ids.iter().enumerate() {
                 svc.store
-                    .plant_purged_player_tx(&mut conn, id, &format!("Cap#{i:04}"))
+                    .plant_purged_user_tx(&mut conn, id, &format!("Cap#{i:04}"))
                     .await
                     .unwrap();
             }
             drop(conn);
 
             let mut tx = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx).await.unwrap();
+            svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
             assert_eq!(
                 unstamped_tombstones(&pool, &ids).await,
@@ -729,7 +729,7 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
             );
 
             let mut tx2 = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx2).await.unwrap();
+            svc.sweep_purged_users(&mut tx2).await.unwrap();
             tx2.commit().await.unwrap();
             assert!(
                 unstamped_tombstones(&pool, &ids).await.is_empty(),
@@ -742,8 +742,8 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
 
 async fn unstamped_tombstones(pool: &PgPool, ids: &[String]) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT player_id::text FROM characters.purged_players \
-          WHERE player_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY player_id",
+        "SELECT user_id::text FROM characters.purged_users \
+          WHERE user_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY user_id",
     )
     .bind(ids)
     .fetch_all(pool)

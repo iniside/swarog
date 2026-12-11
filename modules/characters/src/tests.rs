@@ -7,7 +7,7 @@ mod purge;
 const DEFAULT_DSN: &str =
     "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
-/// A minimal `configapi::Config` returning a fixed `characters/max_per_player` and
+/// A minimal `configapi::Config` returning a fixed `characters/max_per_user` and
 /// default-passthrough for every other key — enough to drive `create`'s cap gate.
 struct FakeConfig {
     cap: i64,
@@ -20,7 +20,7 @@ impl Config for FakeConfig {
         def
     }
     fn get_int(&self, ns: &str, key: &str, def: i64) -> i64 {
-        if ns == "characters" && key == "max_per_player" {
+        if ns == "characters" && key == "max_per_user" {
             self.cap
         } else {
             def
@@ -145,7 +145,7 @@ pub(crate) async fn wired(pool: &PgPool) -> (Context, Arc<Service>) {
 }
 
 /// Like [`wired`] but provides a `FakeConfig` returning `cap` for
-/// `characters/max_per_player` under `config.reader` BEFORE `init` — so `init`'s real
+/// `characters/max_per_user` under `config.reader` BEFORE `init` — so `init`'s real
 /// `require::<dyn Config>` resolves it and `create`'s cap gate reads exactly `cap`.
 /// Exercises the true init wiring (no direct private-field poke).
 async fn wired_with_cap(pool: &PgPool, cap: i64) -> (Context, Arc<Service>) {
@@ -163,8 +163,8 @@ async fn wired_with_cap(pool: &PgPool, cap: i64) -> (Context, Arc<Service>) {
     (ctx, svc)
 }
 
-/// A fresh random player_id (a valid uuid) so parallel test runs never collide.
-pub(crate) async fn unique_player(pool: &PgPool) -> String {
+/// A fresh random user_id (a valid uuid) so parallel test runs never collide.
+pub(crate) async fn unique_user(pool: &PgPool) -> String {
     let (id,): (String,) = sqlx::query_as("SELECT gen_random_uuid()::text")
         .fetch_one(pool)
         .await
@@ -172,9 +172,9 @@ pub(crate) async fn unique_player(pool: &PgPool) -> String {
     id
 }
 
-pub(crate) async fn cleanup(pool: &PgPool, players: &[&str]) {
-    for pid in players {
-        let _ = sqlx::query("DELETE FROM characters.characters WHERE player_id = $1::uuid")
+pub(crate) async fn cleanup(pool: &PgPool, users: &[&str]) {
+    for pid in users {
+        let _ = sqlx::query("DELETE FROM characters.characters WHERE user_id = $1::uuid")
             .bind(pid)
             .execute(pool)
             .await;
@@ -188,8 +188,8 @@ async fn event_count(pool: &PgPool, topic: &str, character_id: &str) -> i64 {
         .unwrap()
 }
 
-async fn events_count_by_player(pool: &PgPool, topic: &str, player_id: &str) -> i64 {
-    asyncevents::testing::events_count(pool, topic, "user_id", player_id)
+async fn events_count_by_user(pool: &PgPool, topic: &str, user_id: &str) -> i64 {
+    asyncevents::testing::events_count(pool, topic, "user_id", user_id)
         .await
         .unwrap()
 }
@@ -203,10 +203,10 @@ async fn char_count(pool: &PgPool, id: &str) -> i64 {
     n
 }
 
-async fn char_count_by_player(pool: &PgPool, player_id: &str) -> i64 {
+async fn char_count_by_user(pool: &PgPool, user_id: &str) -> i64 {
     let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM characters.characters WHERE player_id = $1::uuid")
-            .bind(player_id)
+        sqlx::query_as("SELECT count(*) FROM characters.characters WHERE user_id = $1::uuid")
+            .bind(user_id)
             .fetch_one(pool)
             .await
             .unwrap();
@@ -220,7 +220,7 @@ async fn char_count_by_player(pool: &PgPool, player_id: &str) -> i64 {
 async fn create_persists_character_and_durable_event_atomically() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     // Empty class -> "novice" default.
     let c = svc
@@ -251,7 +251,7 @@ async fn create_persists_character_and_durable_event_atomically() {
 /// INSERT were ever committed before (or independently of) the emit — e.g. moving
 /// `tx.commit()` above the `emit_tx` call, or writing the row on a separate pool
 /// connection outside the tx: then the row would persist despite the append failing
-/// and `char_count_by_player` would be 1, not 0.
+/// and `char_count_by_user` would be 1, not 0.
 ///
 /// Each test builds its OWN ctx over its OWN transport handle (this one gets the
 /// failing handle, the positive test gets the real appending one), so the injected
@@ -275,7 +275,7 @@ async fn create_rolls_back_domain_row_when_durable_append_fails() {
     chars.init(&ctx).unwrap();
     let svc = chars.svc();
 
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let e = svc
         .create(Identity::user(&pid), "Somebody".into(), String::new())
@@ -284,7 +284,7 @@ async fn create_rolls_back_domain_row_when_durable_append_fails() {
     assert_eq!(e.status, Status::Internal, "a durable-append failure surfaces as Internal");
 
     assert_eq!(
-        char_count_by_player(&pool, &pid).await,
+        char_count_by_user(&pool, &pid).await,
         0,
         "the failed durable append must roll back the domain INSERT — no character row survives"
     );
@@ -292,23 +292,23 @@ async fn create_rolls_back_domain_row_when_durable_append_fails() {
     cleanup(&pool, &[&pid]).await;
 }
 
-/// THE CAP PROOF (sequential failing branch): with `characters/max_per_player` = 3,
-/// a player's first 3 creates succeed and the 4th is rejected `Conflict` (409). A
-/// DIFFERENT player is unaffected — the cap is PER-PLAYER. Pre-fix the 4th succeeded
+/// THE CAP PROOF (sequential failing branch): with `characters/max_per_user` = 3,
+/// a user's first 3 creates succeed and the 4th is rejected `Conflict` (409). A
+/// DIFFERENT user is unaffected — the cap is PER-USER. Pre-fix the 4th succeeded
 /// (no cap existed at all).
 #[tokio::test]
-async fn create_enforces_per_player_cap() {
+async fn create_enforces_per_user_cap() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired_with_cap(&pool, 3).await;
-    let pid = unique_player(&pool).await;
-    let other = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
+    let other = unique_user(&pool).await;
 
     for i in 0..3 {
         svc.create(Identity::user(&pid), format!("Hero{i}"), String::new())
             .await
             .unwrap_or_else(|e| panic!("create {i} under the cap must succeed, got {e:?}"));
     }
-    assert_eq!(char_count_by_player(&pool, &pid).await, 3);
+    assert_eq!(char_count_by_user(&pool, &pid).await, 3);
 
     // The 4th crosses the cap → Conflict (409), NOT a 500 or a silent extra row.
     let e = svc
@@ -317,21 +317,21 @@ async fn create_enforces_per_player_cap() {
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict, "creating past the cap must be a 409 Conflict");
     assert_eq!(
-        char_count_by_player(&pool, &pid).await,
+        char_count_by_user(&pool, &pid).await,
         3,
         "the rejected create must have rolled back — no row past the cap"
     );
 
-    // The cap is per-player: a different player can still create.
+    // The cap is per-user: a different user can still create.
     svc.create(Identity::user(&other), "Fresh".into(), String::new())
         .await
-        .expect("a different player is unaffected by the first player's cap");
-    assert_eq!(char_count_by_player(&pool, &other).await, 1);
+        .expect("a different user is unaffected by the first user's cap");
+    assert_eq!(char_count_by_user(&pool, &other).await, 1);
 
     cleanup(&pool, &[&pid, &other]).await;
 }
 
-/// THE FLOOR PROOF: `characters/max_per_player = 0` means "freeze creation", NOT the
+/// THE FLOOR PROOF: `characters/max_per_user = 0` means "freeze creation", NOT the
 /// clamped-to-1 surprise. With cap = 0 the gate `n >= cap` rejects even the FIRST
 /// create (0 >= 0), so no character is ever admitted. Pins the clamp's lower bound at
 /// 0 (fail-closed) and executes the n==0 branch.
@@ -339,7 +339,7 @@ async fn create_enforces_per_player_cap() {
 async fn create_with_zero_cap_rejects_first() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired_with_cap(&pool, 0).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let e = svc
         .create(Identity::user(&pid), "Nobody".into(), String::new())
@@ -347,7 +347,7 @@ async fn create_with_zero_cap_rejects_first() {
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict, "cap=0 must freeze creation — the first create is a 409");
     assert_eq!(
-        char_count_by_player(&pool, &pid).await,
+        char_count_by_user(&pool, &pid).await,
         0,
         "cap=0 must admit zero rows (no clamp-to-1 floor)"
     );
@@ -356,7 +356,7 @@ async fn create_with_zero_cap_rejects_first() {
 }
 
 /// THE ADVISORY-LOCK PROOF (race failing branch): with cap = 1, two creates for the
-/// SAME player race concurrently. The per-player transaction-scoped advisory lock in
+/// SAME user race concurrently. The per-user transaction-scoped advisory lock in
 /// `create` serializes their count-then-insert, so EXACTLY ONE succeeds and the other
 /// is rejected `Conflict`, leaving exactly one row. WITHOUT the lock both would SELECT
 /// `count` == 0 under READ COMMITTED (neither tx committed yet) and both insert — two
@@ -367,7 +367,7 @@ async fn create_with_zero_cap_rejects_first() {
 async fn concurrent_creates_respect_cap_under_advisory_lock() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired_with_cap(&pool, 1).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let a = tokio::spawn({
         let (svc, pid) = (svc.clone(), pid.clone());
@@ -391,9 +391,9 @@ async fn concurrent_creates_respect_cap_under_advisory_lock() {
         "the other concurrent create must be rejected Conflict under the advisory lock"
     );
     assert_eq!(
-        char_count_by_player(&pool, &pid).await,
+        char_count_by_user(&pool, &pid).await,
         1,
-        "exactly one row — the per-player advisory lock prevented a double-admit"
+        "exactly one row — the per-user advisory lock prevented a double-admit"
     );
 
     cleanup(&pool, &[&pid]).await;
@@ -406,8 +406,8 @@ async fn concurrent_creates_respect_cap_under_advisory_lock() {
 async fn delete_emits_event_owned_and_is_notfound_unowned() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let owner = unique_player(&pool).await;
-    let other = unique_player(&pool).await;
+    let owner = unique_user(&pool).await;
+    let other = unique_user(&pool).await;
 
     let c = svc
         .create(Identity::user(&owner), "Legolas".into(), "archer".into())
@@ -436,7 +436,7 @@ async fn delete_emits_event_owned_and_is_notfound_unowned() {
 /// A delete issued with NON-canonical spellings of BOTH the character id and the
 /// identity's user_id (braces — `{uuid}`, which Postgres accepts and normalises via
 /// `::uuid`) still deletes, but the emitted `character.deleted` must carry the
-/// DB-canonical (lowercase, unbraced) values from `RETURNING id::text, player_id::text`
+/// DB-canonical (lowercase, unbraced) values from `RETURNING id::text, user_id::text`
 /// — NOT the client echo. Pre-fix the event carried the raw argument, diverging from
 /// the canonical `character.created` and breaking inventory's lock_key + audit
 /// consistency. Braces are a GUARANTEED non-canonical form (unlike `to_uppercase`,
@@ -445,18 +445,18 @@ async fn delete_emits_event_owned_and_is_notfound_unowned() {
 async fn delete_emits_canonical_ids_for_noncanonical_input() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let owner = unique_player(&pool).await;
+    let owner = unique_user(&pool).await;
 
     let c = svc
         .create(Identity::user(&owner), "Gimli".into(), "warrior".into())
         .await
         .unwrap();
 
-    // Delete with the braced id AND a braced player_id in the Identity — Postgres
+    // Delete with the braced id AND a braced user_id in the Identity — Postgres
     // normalises both via `::uuid`, so the row still matches and the delete succeeds.
     let braced_id = format!("{{{}}}", c.id);
-    let braced_player = format!("{{{}}}", owner);
-    svc.delete(Identity::user(&braced_player), braced_id.clone())
+    let braced_user = format!("{{{}}}", owner);
+    svc.delete(Identity::user(&braced_user), braced_id.clone())
         .await
         .unwrap();
 
@@ -474,14 +474,14 @@ async fn delete_emits_canonical_ids_for_noncanonical_input() {
 
     // The event carries the canonical (unbraced) user_id too — the sibling branch.
     assert_eq!(
-        events_count_by_player(&pool, "character.deleted", &c.user_id).await,
+        events_count_by_user(&pool, "character.deleted", &c.user_id).await,
         1,
         "character.deleted must carry the canonical (RETURNING) user_id"
     );
     assert_eq!(
-        events_count_by_player(&pool, "character.deleted", &braced_player).await,
+        events_count_by_user(&pool, "character.deleted", &braced_user).await,
         0,
-        "character.deleted must NOT carry the raw braced player_id echo (fails pre-fix)"
+        "character.deleted must NOT carry the raw braced user_id echo (fails pre-fix)"
     );
 
     assert_eq!(char_count(&pool, &c.id).await, 0, "row must be gone");
@@ -495,7 +495,7 @@ async fn delete_emits_canonical_ids_for_noncanonical_input() {
 async fn owner_of_hit_miss_and_invalid_uuid() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let c = svc
         .create(Identity::user(&pid), "Gimli".into(), String::new())
@@ -504,7 +504,7 @@ async fn owner_of_hit_miss_and_invalid_uuid() {
 
     assert_eq!(svc.owner_of(c.id.clone()).await.unwrap(), Some(pid.clone()));
 
-    let absent = unique_player(&pool).await; // a valid uuid, not present
+    let absent = unique_user(&pool).await; // a valid uuid, not present
     assert_eq!(svc.owner_of(absent).await.unwrap(), None);
 
     // Malformed id → Ok(None), NOT an error.
@@ -518,8 +518,8 @@ async fn owner_of_hit_miss_and_invalid_uuid() {
 async fn list_returns_only_callers_characters() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let me = unique_player(&pool).await;
-    let them = unique_player(&pool).await;
+    let me = unique_user(&pool).await;
+    let them = unique_user(&pool).await;
 
     svc.create(Identity::user(&me), "A".into(), String::new())
         .await
@@ -538,19 +538,19 @@ async fn list_returns_only_callers_characters() {
     cleanup(&pool, &[&me, &them]).await;
 }
 
-/// list is capped by `LIST_HARD_LIMIT` — the safety belt, not the per-player create
-/// cap: a player with more rows than the ceiling (bulk-inserted directly, bypassing
+/// list is capped by `LIST_HARD_LIMIT` — the safety belt, not the per-user create
+/// cap: a user with more rows than the ceiling (bulk-inserted directly, bypassing
 /// `create`, to prove the belt fires regardless of how the rows got there) still
 /// gets a bounded response instead of an unbounded `fetch_all`.
 #[tokio::test]
 async fn list_is_capped_at_hard_limit() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let over = LIST_HARD_LIMIT + 5;
     sqlx::query(
-        "INSERT INTO characters.characters (player_id, name, class) \
+        "INSERT INTO characters.characters (user_id, name, class) \
          SELECT $1::uuid, 'n' || g, 'novice' FROM generate_series(1, $2) g",
     )
     .bind(&pid)
@@ -559,7 +559,7 @@ async fn list_is_capped_at_hard_limit() {
     .await
     .unwrap();
 
-    assert_eq!(char_count_by_player(&pool, &pid).await, over);
+    assert_eq!(char_count_by_user(&pool, &pid).await, over);
 
     let mine = svc.list(Identity::user(&pid)).await.unwrap();
     assert_eq!(mine.len(), LIST_HARD_LIMIT as usize);

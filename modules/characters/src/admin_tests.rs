@@ -19,7 +19,7 @@ use super::{
     characters_body, column_cells, count_cell, fact_text, label_cells, manifest, purges_body, CharactersAdmin,
 };
 use crate::store::{PanelCharacter, Store};
-use crate::tests::{cleanup, unique_player, wired};
+use crate::tests::{cleanup, unique_user, wired};
 use crate::Service;
 
 const FIRST: &str = "00000000-0000-4000-8000-000000000001";
@@ -41,13 +41,13 @@ fn table(body: &PanelBody) -> &controlplane::DataTable {
     }
 }
 
-fn query(contribution: &str, player: &str) -> PanelQuery {
+fn query(contribution: &str, user: &str) -> PanelQuery {
     PanelQuery {
         module: "characters".to_string(),
         contribution: contribution.to_string(),
         entity: Some(EntityRef {
             kind: "user".to_string(),
-            id: player.to_string(),
+            id: user.to_string(),
         }),
         search: None,
         cursor: None,
@@ -243,12 +243,12 @@ async fn counts_refuse_refs_over_the_cap_before_sql() {
     assert_eq!(at.status, Status::Internal, "at the cap the label read reaches the (closed) pool");
 }
 
-async fn plant(pool: &PgPool, player: &str, name: &str, created_at: &str) -> String {
+async fn plant(pool: &PgPool, user: &str, name: &str, created_at: &str) -> String {
     let (id,): (String,) = sqlx::query_as(
-        "INSERT INTO characters.characters (player_id, name, class, created_at) \
+        "INSERT INTO characters.characters (user_id, name, class, created_at) \
          VALUES ($1::uuid, $2, 'mage', $3::timestamptz) RETURNING id::text",
     )
-    .bind(player)
+    .bind(user)
     .bind(name)
     .bind(created_at)
     .fetch_one(pool)
@@ -258,10 +258,10 @@ async fn plant(pool: &PgPool, player: &str, name: &str, created_at: &str) -> Str
 }
 
 #[tokio::test]
-async fn panels_answer_a_players_characters_fact_and_count() {
+async fn panels_answer_a_users_characters_fact_and_count() {
     let Some(pool) = test_pool().await else { return };
     let (ctx, svc) = wired(&pool).await;
-    let (three, one, none) = (unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await);
+    let (three, one, none) = (unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await);
     // Planted out of name order: the tab follows created_at, not the name.
     let late = plant(&pool, &three, "Alpha", "2026-11-21 12:00:00+00").await;
     let early = plant(&pool, &three, "Charlie", "2026-11-21 10:00:00+00").await;
@@ -343,7 +343,7 @@ async fn panels_answer_a_players_characters_fact_and_count() {
         ]),
         "the column answers every ref by its own spelling, 0 for none"
     );
-    assert_eq!(malformed.unwrap_err().status, Status::Invalid, "a malformed player id is the caller's error");
+    assert_eq!(malformed.unwrap_err().status, Status::Invalid, "a malformed user id is the caller's error");
     let label = match label.unwrap().primitive {
         Primitive::ColumnCells(cells) => cells,
         _ => panic!("the label answers ColumnCells"),

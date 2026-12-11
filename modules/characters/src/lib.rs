@@ -1,7 +1,7 @@
-//! `characters` — owns player characters (a player has N characters). It emits
+//! `characters` — owns user characters (a user has N characters). It emits
 //! lifecycle events (`character.created` / `character.deleted`) other modules react
-//! to, and never knows who. Its player-facing operations (create/list/delete a
-//! player's own characters) are exposed as `opsapi` Operations: the gateway fronts
+//! to, and never knows who. Its user-facing operations (create/list/delete a
+//! user's own characters) are exposed as `opsapi` Operations: the gateway fronts
 //! the HTTP routes, authenticates ONCE, and dispatches to the service with the
 //! verified caller identity threaded in. The service never reads a client-supplied
 //! identity — the trust boundary lives at the gateway/edge seam. Port of Go's
@@ -41,20 +41,20 @@ pub(crate) use bus::Bus;
 pub(crate) use sqlx::{PgConnection, PgPool};
 
 /// Creates this module's OWN schema and nothing else — full logical isolation (#10).
-/// Idempotent. The characters table is verbatim from Go's `schemaDDL`: `player_id` is a
-/// plain ref to accounts.players with NO cross-module FK; the index keeps a player's list
+/// Idempotent. The characters table is verbatim from Go's `schemaDDL`: `user_id` is a
+/// plain ref to accounts.users with NO cross-module FK; the index keeps a user's list
 /// cheap.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS characters;
 CREATE TABLE IF NOT EXISTS characters.characters (
 	id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-	player_id  uuid        NOT NULL,
+	user_id    uuid        NOT NULL,
 	name       text        NOT NULL,
 	class      text        NOT NULL DEFAULT 'novice',
 	created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS characters.purged_players (
-	player_id  uuid PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS characters.purged_users (
+	user_id    uuid PRIMARY KEY,
 	handle     text        NOT NULL DEFAULT '',
 	created_at timestamptz NOT NULL DEFAULT now(),
 	swept_at   timestamptz
@@ -105,8 +105,8 @@ impl Module for Characters {
         "characters"
     }
 
-    /// `config` is a hard sync dependency: `create`'s per-player cap reads
-    /// `characters/max_per_player` on every call. A process hosting characters without
+    /// `config` is a hard sync dependency: `create`'s per-user cap reads
+    /// `characters/max_per_user` on every call. A process hosting characters without
     /// the config capability FAILS STARTUP (`app::validate_requires`).
     fn requires(&self) -> Vec<String> {
         vec!["config".into()]
@@ -114,7 +114,7 @@ impl Module for Characters {
 
     /// Phase 1, BEFORE any `init`: builds the store-backed service (from `ctx.db()` +
     /// `ctx.bus()`) and offers it under BOTH capability keys — `characters.ownership`
-    /// (inventory resolves it) and `characters.player` (the gateway routes it) — so a
+    /// (inventory resolves it) and `characters.user` (the gateway routes it) — so a
     /// dependent's `require` resolves regardless of registration order.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         let pool = ctx
@@ -145,20 +145,20 @@ impl Module for Characters {
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
-                "characters.characters_player_idx",
-                "CREATE INDEX characters_player_idx ON characters.characters(player_id)",
+                "characters.characters_user_idx",
+                "CREATE INDEX characters_user_idx ON characters.characters(user_id)",
             )
             .index(
-                "characters.purged_players_pending_idx",
-                "CREATE INDEX purged_players_pending_idx \
-                 ON characters.purged_players (player_id) WHERE swept_at IS NULL",
+                "characters.purged_users_pending_idx",
+                "CREATE INDEX purged_users_pending_idx \
+                 ON characters.purged_users (user_id) WHERE swept_at IS NULL",
             )
             .run()
             .await?;
         Ok(())
     }
 
-    /// Only wires up — no I/O (#8). Contributes (a) the three player operations into
+    /// Only wires up — no I/O (#8). Contributes (a) the three user operations into
     /// the opsapi slots so the gateway fronts POST/GET/DELETE /characters, (b) the
     /// generated Ownership + User RPC faces to the edge slot so a peer can reach
     /// `characters.*` over QUIC when this process serves an internal edge, and
@@ -185,7 +185,7 @@ impl Module for Characters {
 
         // (b) Edge exposure, contributed UNCONDITIONALLY — topology-blind: `app::run`
         // applies this iff the entrypoint stood up an internal edge server (then a
-        // peer resolves ownership / fronts the player ops over QUIC); in the monolith
+        // peer resolves ownership / fronts the user ops over QUIC); in the monolith
         // it is never applied. Own glue (sanctioned): the generated register_server
         // faces live in `charactersrpc`.
         ctx.contribute(
@@ -213,11 +213,11 @@ impl Module for Characters {
 
         // (c) The purge tombstone, planted on the HANDED delivery conn so it commits with
         // the subscription checkpoint, and does no other work: nothing bounds how many
-        // characters a player owns, while `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this handler
+        // characters a user owns, while `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this handler
         // at 10s, so deleting them here could make no progress and burn failures toward the
         // plane's pause threshold. The deleting belongs to the scheduled sweep, which
-        // resumes across fires at player granularity; this row is that sweep's work item
-        // and, once swept, the permanent record that this player is gone — redelivery is
+        // resumes across fires at user granularity; this row is that sweep's work item
+        // and, once swept, the permanent record that this user is gone — redelivery is
         // `ON CONFLICT DO NOTHING`, never a reset of `swept_at`.
         //
         // `Genesis`, not `AfterRegistration`: a lost deletion is a permanent retention leak
@@ -226,7 +226,7 @@ impl Module for Characters {
         let purger = self.svc();
         ctx.bus().on_tx(
             bus::SubscriptionSpec {
-                id: "characters.player-deleted.v1",
+                id: "characters.user-deleted.v1",
                 start: bus::StartPosition::Genesis,
             },
             &accountsevents::USER_DELETED,
@@ -236,7 +236,7 @@ impl Module for Characters {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purger
                         .store
-                        .plant_purged_player_tx(conn, &e.user_id, &e.handle)
+                        .plant_purged_user_tx(conn, &e.user_id, &e.handle)
                         .await
                         .map_err(bus::Error::transport)
                 })
@@ -244,7 +244,7 @@ impl Module for Characters {
         );
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
-        // `scheduler.fired` guarding on the shared `player-purge` name.
+        // `scheduler.fired` guarding on the shared `user-purge` name.
         let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
             svc: self.svc(),
         });
@@ -254,7 +254,7 @@ impl Module for Characters {
             sweeper,
         );
 
-        // (d) The control-plane provider (the player's Characters tab, fact and tab count),
+        // (d) The control-plane provider (the user's Characters tab, fact and tab count),
         // contributed unconditionally: whichever process hosts characters serves it.
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::CharactersAdmin::new(self.svc()));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);

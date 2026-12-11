@@ -1,5 +1,5 @@
-//! The `characters` control-plane provider: the player entity's Characters tab, its
-//! "N characters" summary fact, the tab's count, the players list's Characters column, and
+//! The `characters` control-plane provider: the user entity's Characters tab, its
+//! "N characters" summary fact, the tab's count, the users list's Characters column, and
 //! the `character` entity kind with its label, and the dashboard's "Character purges pending"
 //! attention item. Characters is not a writer: it declares no action and `writes: false`.
 
@@ -41,11 +41,11 @@ impl CharactersAdmin {
         CharactersAdmin { svc }
     }
 
-    /// Each ref's character count, keyed by the ref as given, 0 for a player with none.
+    /// Each ref's character count, keyed by the ref as given, 0 for a user with none.
     /// More than [`MAX_PANEL_REFS`] refs is refused before any SQL.
     pub(crate) async fn counts(&self, refs: &[String]) -> Result<BTreeMap<String, i64>, Error> {
         within_cap(refs)?;
-        self.svc.store.counts_by_player(refs).await.map_err(read_error)
+        self.svc.store.counts_by_user(refs).await.map_err(read_error)
     }
 
     /// The character label for one slot's body: each ref's character name, keyed by the
@@ -57,14 +57,14 @@ impl CharactersAdmin {
         Ok(label_cells(refs, &names))
     }
 
-    /// The requested player's character count.
+    /// The requested user's character count.
     async fn count(&self, req: &PanelQuery) -> Result<i64, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let counts = self.counts(&[id.to_string()]).await?;
         Ok(counts.get(id).copied().unwrap_or(0))
     }
 
-    /// The players list's Characters column for one table page: every ref in `req.refs`.
+    /// The users list's Characters column for one table page: every ref in `req.refs`.
     async fn column(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let counts = self.counts(&req.refs).await?;
         Ok(column_cells(&req.refs, &counts))
@@ -77,7 +77,7 @@ impl CharactersAdmin {
     }
 
     async fn characters(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let characters = self.svc.store.list_for_panel(id).await.map_err(read_error)?;
         Ok(characters_body(&characters))
     }
@@ -94,21 +94,21 @@ fn within_cap(refs: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-/// A malformed player id (Postgres 22P02) is the caller's error; anything else is internal.
+/// A malformed user id (Postgres 22P02) is the caller's error; anything else is internal.
 fn read_error(e: sqlx::Error) -> Error {
     match &e {
         sqlx::Error::Database(db) if db.code().as_deref() == Some("22P02") => {
-            Error::invalid(format!("{MODULE}: malformed player id"))
+            Error::invalid(format!("{MODULE}: malformed user id"))
         }
         _ => crate::internal(e),
     }
 }
 
-/// The entity id of a player panel's request.
-fn player_id(req: &PanelQuery) -> Result<&str, Error> {
+/// The entity id of a user panel's request.
+fn user_id(req: &PanelQuery) -> Result<&str, Error> {
     match &req.entity {
         Some(entity) if entity.kind == KIND => Ok(&entity.id),
-        _ => Err(Error::invalid("characters: this panel needs a player")),
+        _ => Err(Error::invalid("characters: this panel needs a user")),
     }
 }
 
