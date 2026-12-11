@@ -8,6 +8,11 @@ _None._
 
 ## Open
 
+### Known limits (lore-portal-review step 20)
+
+- [ ] **Branches row links only the newest merge request**
+  A branch that is the source of several open merge requests (different targets) shows a button for the newest one only (portal/src/pages_history.rs).
+
 ### Known limits (lore-portal-review step 18)
 
 - [ ] **Auto-open runs inside the merge-checks loop**
