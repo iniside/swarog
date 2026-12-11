@@ -458,6 +458,10 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         .bind(repositories)
         .execute(pool)
         .await;
+    let _ = sqlx::query("DELETE FROM review.awaiting_pushes WHERE repository = ANY($1)")
+        .bind(repositories)
+        .execute(pool)
+        .await;
     let _ = sqlx::query("DELETE FROM review.purged_repositories WHERE repository = ANY($1)")
         .bind(repositories)
         .execute(pool)

@@ -1,6 +1,7 @@
 //! Merged detection. A `lore.branch_pushed` delivery moves the source head of the open and closed
 //! merge requests from the pushed branch and queues `merge_checks` rows, all in the delivery
-//! transaction with no remote call. A worker started in `start` claims due rows, asks
+//! transaction with no remote call; the same delivery queues a draft for a new branch's first push
+//! (`auto_open`). A worker started in `start` claims due rows, asks
 //! `loreapi::merged_heads` which open merge requests' source heads the target's history holds, and
 //! marks those merged with `review.merged` in one transaction under the repository's lock. A claim
 //! leases its row under a claim token; the lease is renewed after every lore call, and a worker whose
@@ -52,8 +53,10 @@ pub(crate) fn on_branch_pushed<'a>(
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
+        let pusher = e.pushed_by.as_deref();
+        svc.store.first_push_tx(conn, &e.repository, &e.branch, pusher).await.map_err(BusError::transport)?;
         svc.store
-            .track_push_tx(conn, &e.repository, &e.branch, &e.previous_head, &e.head, e.pushed_by.as_deref())
+            .track_push_tx(conn, &e.repository, &e.branch, &e.previous_head, &e.head, pusher)
             .await
             .map_err(BusError::transport)
     })

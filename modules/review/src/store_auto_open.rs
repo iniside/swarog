@@ -18,6 +18,17 @@ pub(crate) struct AutoOpen {
     pub(crate) attempts: i32,
 }
 
+/// Inserts an auto-open of `$2` in `$1` pushed by `$3`, none in a purged repository or for a
+/// branch a merge request was ever from; ends in its WHERE clause.
+macro_rules! insert_auto_open {
+    () => {
+        "INSERT INTO review.auto_opens (id, repository, source_branch, pushed_by) \
+         SELECT gen_random_uuid(), $1, $2, $3 \
+         WHERE NOT EXISTS (SELECT 1 FROM review.purged_repositories WHERE repository = $1) \
+           AND NOT EXISTS (SELECT 1 FROM review.merge_requests WHERE repository = $1 AND source_branch = $2)"
+    };
+}
+
 impl Store {
     /// Queues a draft for the new branch `source_branch` pushed by `pushed_by`, under the pusher's
     /// and the repository's locks, unless the pusher or the repository is purged or a merge request
@@ -33,19 +44,82 @@ impl Store {
             return Ok(false);
         }
         self.lock_repository_tx(conn, repository).await?;
-        let queued = sqlx::query(
-            "INSERT INTO review.auto_opens (id, repository, source_branch, pushed_by) \
-             SELECT gen_random_uuid(), $1, $2, $3 \
+        let queued = sqlx::query(concat!(insert_auto_open!(), " ON CONFLICT (repository, source_branch) DO NOTHING"))
+            .bind(repository)
+            .bind(source_branch)
+            .bind(pushed_by)
+            .execute(conn)
+            .await?;
+        Ok(queued.rows_affected() == 1)
+    }
+
+    /// Records the new branch `branch`, created with no known pusher, as awaiting its first push,
+    /// under the repository's lock, unless the repository is purged; a recorded one stays as it is.
+    pub(crate) async fn await_first_push_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+        branch: &str,
+    ) -> Result<bool, sqlx::Error> {
+        self.lock_repository_tx(conn, repository).await?;
+        let recorded = sqlx::query(
+            "INSERT INTO review.awaiting_pushes (repository, branch) SELECT $1, $2 \
              WHERE NOT EXISTS (SELECT 1 FROM review.purged_repositories WHERE repository = $1) \
-               AND NOT EXISTS (SELECT 1 FROM review.merge_requests WHERE repository = $1 AND source_branch = $2) \
-             ON CONFLICT (repository, source_branch) DO NOTHING",
+             ON CONFLICT (repository, branch) DO NOTHING",
         )
         .bind(repository)
-        .bind(source_branch)
-        .bind(pushed_by)
+        .bind(branch)
+        .execute(conn)
+        .await?;
+        Ok(recorded.rows_affected() == 1)
+    }
+
+    /// A push of `branch`: when the branch awaits its first push, removes that record and, when the
+    /// push names a pusher, queues a draft as [`Store::queue_auto_open_tx`] does, under the same
+    /// locks. Answers whether a row was queued.
+    pub(crate) async fn first_push_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+        branch: &str,
+        pushed_by: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        let awaited: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM review.awaiting_pushes WHERE repository = $1 AND branch = $2)",
+        )
+        .bind(repository)
+        .bind(branch)
+        .fetch_one(&mut *conn)
+        .await?;
+        if !awaited {
+            return Ok(false);
+        }
+        let pusher = match pushed_by {
+            Some(pusher) if self.lock_players_tx(conn, &[pusher]).await?.is_empty() => Some(pusher),
+            _ => None,
+        };
+        self.lock_repository_tx(conn, repository).await?;
+        // A data-modifying WITH runs to completion whether or not the INSERT adds a row.
+        let queued = sqlx::query(concat!(
+            "WITH awaited AS (DELETE FROM review.awaiting_pushes WHERE repository = $1 AND branch = $2 RETURNING 1) ",
+            insert_auto_open!(),
+            " AND $3::text IS NOT NULL AND EXISTS (SELECT 1 FROM awaited) ON CONFLICT (repository, source_branch) DO NOTHING"
+        ))
+        .bind(repository)
+        .bind(branch)
+        .bind(pusher)
         .execute(conn)
         .await?;
         Ok(queued.rows_affected() == 1)
+    }
+
+    /// Deletes the branches awaiting their first push since longer than `max_age` ago.
+    pub(crate) async fn drop_stale_awaiting_pushes(&self, max_age: Duration) -> Result<u64, sqlx::Error> {
+        let dropped = sqlx::query("DELETE FROM review.awaiting_pushes WHERE created_at < now() - make_interval(secs => $1)")
+            .bind(max_age.as_secs_f64())
+            .execute(&self.pool)
+            .await?;
+        Ok(dropped.rows_affected())
     }
 
     /// Whether any merge request, in any state, is from `source_branch`.
