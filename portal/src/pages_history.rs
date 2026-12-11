@@ -169,13 +169,13 @@ pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
     let older = more
         .then(|| revisions.last().and_then(|r| r.parent_self.as_ref()))
         .flatten()
-        .map(|parent| format!("{}/history?older={}", repo.href, hex(parent)));
+        .map(|parent| repo.link_with_query(&format!("/history?older={}", hex(parent))));
     HistoryPage {
         title: "History",
         tab: "history",
         path: path.map(str::to_string),
         count: revisions.len(),
-        newest: (!first).then(|| format!("{}/history", repo.href)),
+        newest: (!first).then(|| repo.link("/history")),
         days,
         older,
         user,

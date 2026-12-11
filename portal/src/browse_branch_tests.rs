@@ -3,16 +3,18 @@
 //! unknown name, an unpushed branch, and the default branch's name meaning no parameter.
 
 use axum::http::StatusCode;
-use lore_wire::lore::model::v1::{Branch, Fragment};
+use lore_wire::lore::model::v1::{Branch, Fragment, RevisionIdentifier};
 use lore_wire::lore::thin_client::v1::revision_tree_request::Query as TreeAt;
-use lore_wire::lore::thin_client::v1::NodeType;
+use lore_wire::lore::thin_client::v1::{NodeType, Revision};
+use lore_wire::urc::model::Revision as ListedRevision;
 use tonic::codegen::Bytes;
 
-use super::tests::{lore, node, page, portal, redirect, rooted, signed_in_over, sig, typed, REPO};
+use super::tests::{forked, lore, node, page, portal, redirect, rooted, signed_in_over, sig, typed, REPO};
 use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::FakeIssuer;
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::SCAN_BOUND;
+use crate::pages_history::hex;
 
 /// A branch name with a `/` and an `&`, and the query that names it.
 const FEATURE: &str = "feat/a&b";
@@ -155,4 +157,87 @@ async fn the_file_page_reads_the_lock_on_the_branch_it_shows() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let asked: Vec<_> = gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).collect();
     assert!(!asked.is_empty() && asked.iter().all(|call| call.body["branch"] == FEATURE), "{asked:?}");
+}
+
+/// [`forked`] with its feature branch named FEATURE and holding f1..f31 on top of the fork at m1, one more than a
+/// history page lists.
+fn feature_history() -> FakeLore {
+    let fake = forked();
+    let mut state = fake.state.lock().unwrap();
+    let feature_id = Bytes::from_static(b"feature-id");
+    let feature = state.branches.iter_mut().find(|b| b.id == feature_id).unwrap();
+    feature.name = FEATURE.to_string();
+    feature.latest = sig("f31");
+    for number in 1..=31u64 {
+        let name = format!("f{number}");
+        let parent = if number == 1 { "m1".to_string() } else { format!("f{}", number - 1) };
+        let listed = ListedRevision {
+            id: sig(&name),
+            commit_message: format!("commit {name}"),
+            parent_self: Some(sig(&parent)),
+            number,
+            ..Default::default()
+        };
+        state.graph.insert(sig(&name).to_vec(), listed);
+        let revision = Revision {
+            signature: sig(&name),
+            identifier: Some(RevisionIdentifier { branch_id: feature_id.clone(), number }),
+            commit_message: format!("commit {name}"),
+            created_by: "marta.k".to_string(),
+            number,
+            ..Default::default()
+        };
+        state.revisions.insert(sig(&name).to_vec(), revision);
+    }
+    drop(state);
+    fake
+}
+
+#[tokio::test]
+async fn the_history_of_a_named_branch_lists_that_branch_and_its_pager_keeps_it() {
+    let issuer = FakeIssuer::start().await;
+    let fake = feature_history();
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    let (status, body) = page(&app, &format!("{r}/history{ON}"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = unescaped(&body);
+    assert!(body.contains("commit f31") && !body.contains("commit m1"), "{body}");
+    let older = format!("{r}/history?older={}&branch=feat%2Fa%26b", hex(&sig("f1")));
+    assert!(body.contains(&format!("href=\"{older}\"")), "{body}");
+    let menu = menu(&body);
+    assert!(menu.contains(&format!("href=\"{r}/history\">main<span class=\"hint\">default</span>")), "{menu}");
+    assert!(menu.contains(&format!("href=\"{r}/history{ON}\" aria-current=\"page\">{FEATURE}<")), "{menu}");
+
+    let (status, body) = page(&app, &older, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = unescaped(&body);
+    assert!(body.contains("commit f1") && !body.contains("commit f2<"), "{body}");
+    assert!(body.contains(&format!("href=\"{r}/history{ON}\">Newer")), "{body}");
+
+    let (status, body) = page(&app, &format!("{r}/history?path=docs&branch=feat%2Fa%26b"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = unescaped(&body);
+    assert!(body.contains(&format!("href=\"{r}/history?path=docs\">main<")), "{body}");
+
+    let histories = fake.state.lock().unwrap().histories.clone();
+    assert_eq!(histories.len(), 3, "{histories:?}");
+    assert!(histories.iter().all(|h| h.branch.as_deref() == Some(&b"feature-id"[..])), "{histories:?}");
+}
+
+#[tokio::test]
+async fn a_history_of_an_unknown_branch_or_from_another_branchs_revision_is_not_found() {
+    let issuer = FakeIssuer::start().await;
+    let fake = feature_history();
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    let (status, body) = page(&app, &format!("{r}/history?branch=gone%2Fx"), &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let body = unescaped(&body);
+    assert!(body.contains(&format!("href=\"{r}/history\">Open <span class=\"mono\">main</span>")), "{body}");
+
+    let (status, body) = page(&app, &format!("{r}/history?older={}&branch=feat%2Fa%26b", hex(&sig("m0"))), &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("Not found"), "{body}");
+    assert!(fake.state.lock().unwrap().histories.is_empty(), "no revision list is read");
 }

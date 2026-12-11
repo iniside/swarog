@@ -488,7 +488,7 @@ async fn a_push_between_two_tree_requests_of_a_page_leaves_the_page_on_the_revis
 
 /// `lore` with a `main` of two revisions, m0 and m1, and `feature` forked from main at m1 with no
 /// revision of its own; RevisionInfo knows m0, m1 and f9, a revision of another branch.
-fn forked() -> FakeLore {
+pub(super) fn forked() -> FakeLore {
     let fake = lore(Vec::new());
     let mut state = fake.state.lock().unwrap();
     let (main_id, feature_id) = (Bytes::from_static(b"main-id"), Bytes::from_static(b"feature-id"));

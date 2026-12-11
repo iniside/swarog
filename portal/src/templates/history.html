@@ -13,7 +13,7 @@
       {%- endif %}
       <div class="panel">
         <div class="tbl-toolbar">
-          <span class="refpicker" aria-label="Branch"><span class="k">Branch</span>{{ repo.branch }}</span>
+          {% include "branch-picker.html" %}
           <span class="grow"></span>
           <span class="dim small">Times are UTC</span>
         </div>

@@ -16,11 +16,13 @@ use lore_wire::lore::model::v1::Address;
 use serde::Deserialize;
 use tonic::codegen::Bytes;
 
+use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::browse_pages::{failed, now_ms, open, page, signed_in};
 use crate::gateway::review::ListFilter;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{HistoryQuery, RevisionRef};
 use crate::lore::RepositoryId;
+use crate::pages;
 use crate::pages_history::{
     self, BranchInput, BranchesInput, HistoryInput, Read, RevisionInput, SourceOf, DIFF_TIME, MAX_BRANCH_DETAIL,
     MAX_DIFFS,
@@ -71,6 +73,8 @@ struct HistoryParams {
     path: Option<String>,
     /// The signature (hex) the page continues from.
     older: Option<String>,
+    /// The branch the page lists, the default branch without it.
+    branch: Option<String>,
 }
 
 async fn history(
@@ -86,20 +90,20 @@ async fn history(
             )),
             None => None,
         };
-        let opened = open(&portal, session.as_deref(), &id).await?;
-        // A page continues from a revision of the default branch only: loreserver would walk any
+        let opened = open_on(&portal, session.as_deref(), &id, params.branch.as_deref(), "/history").await?;
+        // A page continues from a revision of the page's branch only: loreserver would walk any
         // other branch's revision under this branch's name, and answer an unknown one with an error.
         if let Some(signature) = &older {
             let at = opened.repo.revision(RevisionRef::Signature(signature.clone())).await?;
-            if at.identifier.as_ref().is_none_or(|i| i.branch_id != opened.default_branch.id) {
-                return Err(not_found("the older revision is not on the default branch"));
+            if at.identifier.as_ref().is_none_or(|i| i.branch_id != opened.branch.id) {
+                return Err(not_found("the older revision is not on the page's branch").into());
             }
         }
         let first = older.is_none();
         let listed = opened
             .repo
             .history(HistoryQuery {
-                branch: Some(opened.default_branch.id.clone()),
+                branch: Some(opened.branch.id.clone()),
                 source: older,
                 target: None,
                 limit: PAGE,
@@ -107,13 +111,15 @@ async fn history(
             .await?;
         let authors = listed.revisions.iter().map(|r| r.created_by.as_str());
         let names = opened.accounts(&portal, session.as_deref()).await.names(authors).await;
-        Ok::<_, BrowseError>(pages_history::history(HistoryInput {
+        let path = params.path.as_deref().filter(|p| !p.is_empty());
+        let route = path.map_or_else(|| "/history".to_string(), |p| format!("/history?path={}", pages::encode_path(p)));
+        Ok::<_, Opening>(pages_history::history(HistoryInput {
             user: signed_in(&portal, session.as_deref()).await,
-            repo: opened.view(&portal),
+            repo: view_at(&opened, &portal, &route),
             revisions: &listed.revisions,
             more: listed.more,
             first,
-            path: params.path.as_deref().filter(|p| !p.is_empty()),
+            path,
             names: &names,
             now_ms: now_ms(),
         }))
@@ -121,7 +127,7 @@ async fn history(
     .await;
     match built {
         Ok(model) => page(&portal, "history.html", &model),
-        Err(error) => failed(&portal, session.as_deref(), &error).await,
+        Err(opening) => refused(&portal, session.as_deref(), opening).await,
     }
 }
 
