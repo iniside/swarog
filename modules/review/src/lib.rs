@@ -63,6 +63,7 @@ CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
     id            uuid PRIMARY KEY,
     repository    text NOT NULL,
+    number        bigint NOT NULL,
     source_branch text NOT NULL,
     target_branch text NOT NULL,
     source_head   text NOT NULL,
@@ -84,7 +85,8 @@ CREATE TABLE IF NOT EXISTS review.merge_requests (
     merged_by_id  text,
     merged_by_handle text NOT NULL DEFAULT '',
     CONSTRAINT merge_requests_state_check CHECK (state IN ('open','closed','merged')),
-    CONSTRAINT merge_requests_branches_differ CHECK (source_branch <> target_branch)
+    CONSTRAINT merge_requests_branches_differ CHECK (source_branch <> target_branch),
+    CONSTRAINT merge_requests_number_key UNIQUE (repository, number)
 );
 CREATE TABLE IF NOT EXISTS review.reviewers (
     merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
@@ -164,7 +166,8 @@ pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
 
 /// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
 /// never adds to an older table.
-const ADDED_COLUMNS: [(&str, &str); 7] = [
+const ADDED_COLUMNS: [(&str, &str); 8] = [
+    ("merge_requests", "number"),
     ("merge_requests", "closed_by_id"),
     ("merge_requests", "closed_by_handle"),
     ("merge_requests", "closed_at"),

@@ -177,7 +177,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   10 handles, readers only, never the actor) before the transaction, and the events carry the recipients
   (`reviewer_ids`, `mentioned_ids`) for `notifications`. Each write and its durable `review.*` event
   (`opened/updated/commented/reviewed/closed/reopened/merged`, `MinRetention{30}`) commit in one transaction under the
-  repository's advisory lock. `lore.branch_pushed` keeps the source head of open and closed merge requests and queues
+  repository's advisory lock. A merge request's `number` (`!1`, `!2`…) is its repository's highest plus one, taken by
+  `create` and auto-open under that lock, and rides every `review.*` event; ops still address it by id. `lore.branch_pushed` keeps the source head of open and closed merge requests and queues
   `review.merge_checks` rows; a worker started in `start` (5 s poll, `/readyz` check `review-merge-checks`, red only
   when the loop died) drains them through `loreapi::Revisions::merged_heads` and marks matches merged.
   A draft opens on the first push of a new branch, as lore marks it: `lore.branch_created` naming a pusher with

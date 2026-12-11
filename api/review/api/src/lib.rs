@@ -116,6 +116,8 @@ pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
 
 /// A merge request of `source_branch` into `target_branch`.
 ///
+/// `number` is its short number in the repository (`!1`, `!2`…), one more than the repository's highest
+/// at create; `id` stays the address of every op.
 /// `base_head` is the target head when the merge request was created; `source_head`
 /// follows pushes to the source branch until the merge request is merged. `draft` is `1`
 /// for a draft, else `0`. `author_handle` is a snapshot taken at create and is empty once
@@ -129,6 +131,7 @@ pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
 pub struct MergeRequest {
     pub id: String,
     pub repository: String,
+    pub number: i64,
     pub source_branch: String,
     pub target_branch: String,
     pub source_head: String,

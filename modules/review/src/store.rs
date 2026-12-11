@@ -84,7 +84,7 @@ fn where_clause(terms: &[String]) -> String {
 
 static MR_COLUMNS: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "id::text AS id, repository, source_branch, target_branch, source_head, base_head, title, \
+        "id::text AS id, repository, number, source_branch, target_branch, source_head, base_head, title, \
          description, author_id, author_handle, state, draft::int4::int8 AS draft, labels, \
          {} AS created_at, {} AS updated_at, coalesce({}, '') AS merged_at, closed_by_handle, \
          coalesce({}, '') AS closed_at, merged_by_handle, \
@@ -110,6 +110,7 @@ fn merge_request(row: &PgRow) -> Result<MergeRequest, sqlx::Error> {
     Ok(MergeRequest {
         id: row.try_get("id")?,
         repository: row.try_get("repository")?,
+        number: row.try_get("number")?,
         source_branch: row.try_get("source_branch")?,
         target_branch: row.try_get("target_branch")?,
         source_head: row.try_get("source_head")?,
@@ -434,15 +435,18 @@ impl Store {
         Ok(rows.into_iter().map(|(file, revision)| ViewedFile { file, revision }).collect())
     }
 
+    /// Numbers the row `max(number) + 1` of its repository; the caller holds the repository's lock.
     pub(crate) async fn insert_merge_request_tx(
         &self,
         conn: &mut PgConnection,
         new: &NewMergeRequest<'_>,
     ) -> Result<MergeRequest, sqlx::Error> {
         let sql = format!(
-            "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, \
+            "INSERT INTO review.merge_requests (id, repository, number, source_branch, target_branch, source_head, \
              base_head, title, description, author_id, author_handle, state, draft, labels) \
-             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {}",
+             VALUES (gen_random_uuid(), $1, \
+                     (SELECT coalesce(max(number), 0) + 1 FROM review.merge_requests WHERE repository = $1), \
+                     $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {}",
             *MR_COLUMNS
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))

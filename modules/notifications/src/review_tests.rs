@@ -26,6 +26,7 @@ fn opened(draft: i64, reviewers: &[&str]) -> reviewevents::Opened {
     reviewevents::Opened {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         source_branch: "feature".into(),
         target_branch: "main".into(),
         title: "Add the thing".into(),
@@ -41,6 +42,7 @@ fn updated(change: Change, draft: i64, actor: &str, reviewers: &[&str], added: &
         merge_request_id: "mr-1".into(),
         change,
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
         actor_id: actor.into(),
@@ -55,6 +57,7 @@ fn commented(actor: &str, draft: i64, reviewers: &[&str], mentioned: &[&str]) ->
     reviewevents::Commented {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
         comment_id: "c-1".into(),
@@ -76,6 +79,7 @@ fn reviewed(verdict: &str, mentioned: &[&str]) -> reviewevents::Reviewed {
     reviewevents::Reviewed {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
         actor_id: REVIEWER.into(),
@@ -183,6 +187,7 @@ fn merged_closed_and_reopened_tell_the_author() {
     let merged = merged_fan(reviewevents::Merged {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
         target_branch: "main".into(),
@@ -197,6 +202,7 @@ fn merged_closed_and_reopened_tell_the_author() {
     let closed = closed_fan(reviewevents::Closed {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
         actor_id: REVIEWER.into(),
@@ -207,6 +213,7 @@ fn merged_closed_and_reopened_tell_the_author() {
     let reopened = reopened_fan(reviewevents::Reopened {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
         actor_id: REVIEWER.into(),
@@ -218,6 +225,7 @@ fn merged_closed_and_reopened_tell_the_author() {
     let own = closed_fan(reviewevents::Closed {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
         actor_id: AUTHOR.into(),
@@ -480,6 +488,7 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
     let closed = reviewevents::Closed {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: authors[4].clone(),
         actor_id: REVIEWER.into(),
@@ -490,6 +499,7 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
     let reopened = reviewevents::Reopened {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: authors[5].clone(),
         actor_id: REVIEWER.into(),
@@ -500,6 +510,7 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
     let merged = reviewevents::Merged {
         merge_request_id: "mr-1".into(),
         repository: "repo-1".into(),
+        number: 3,
         title: "Add the thing".into(),
         author_id: authors[6].clone(),
         target_branch: "main".into(),

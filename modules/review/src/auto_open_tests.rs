@@ -134,6 +134,32 @@ async fn a_new_branch_with_a_pusher_opens_one_draft_into_the_default_branch() {
 }
 
 #[tokio::test]
+async fn a_create_racing_an_auto_open_gets_another_number() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, other, default) = (lore_id(), lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = AUTO_PASSES.lock().await;
+        let pusher = setup(&f, &repository, Some(&default));
+        created(&f, &p, &repository, &source, Some(&pusher)).await;
+        let (outcomes, created) = tokio::join!(
+            auto_pass(&f, &repository),
+            create_plain(&f, &pusher, &repository, &other, &default),
+        );
+        assert_eq!(outcomes, vec![Outcome::Opened]);
+        let created = created.unwrap();
+        let mut numbers: Vec<i64> = requests(&f, &repository).await.iter().map(|mr| mr.number).collect();
+        numbers.sort();
+        assert_eq!(numbers, vec![1, 2], "the create numbered {}", created.number);
+        let mut opened: Vec<i64> = opened_events(&p, &repository).await.iter().map(|e| e["number"].as_i64().unwrap()).collect();
+        opened.sort();
+        assert_eq!(opened, vec![1, 2]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn no_pusher_or_a_purged_repository_queues_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;

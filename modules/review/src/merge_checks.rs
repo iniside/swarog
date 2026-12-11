@@ -314,6 +314,7 @@ async fn mark_merged(
         let event = reviewevents::Merged {
             merge_request_id: merge_request.id.clone(),
             repository: merge_request.repository.clone(),
+            number: merge_request.number,
             title: merge_request.title.clone(),
             author_id: merge_request.author_id.clone(),
             target_branch: merge_request.target_branch.clone(),

@@ -329,6 +329,7 @@ async fn derives_every_logged_topic() {
             payload(reviewevents::Opened {
                 merge_request_id: format!("mr-{m}"),
                 repository: format!("r-{m}"),
+                number: 3,
                 source_branch: "b1".into(),
                 target_branch: "b2".into(),
                 title: "Forest".into(),
@@ -345,6 +346,7 @@ async fn derives_every_logged_topic() {
                 merge_request_id: format!("mr-{m}"),
                 change: reviewevents::Change::Ready,
                 repository: format!("r-{m}"),
+                number: 3,
                 title: "Forest".into(),
                 author_id: p.clone(),
                 actor_id: p.clone(),
@@ -360,6 +362,7 @@ async fn derives_every_logged_topic() {
             payload(reviewevents::Commented {
                 merge_request_id: format!("mr-{m}"),
                 repository: format!("r-{m}"),
+                number: 3,
                 title: "Forest".into(),
                 author_id: p.clone(),
                 comment_id: "c1".into(),
@@ -382,6 +385,7 @@ async fn derives_every_logged_topic() {
             payload(reviewevents::Reviewed {
                 merge_request_id: format!("mr-{m}"),
                 repository: format!("r-{m}"),
+                number: 3,
                 title: "Forest".into(),
                 author_id: p.clone(),
                 actor_id: p.clone(),
@@ -398,6 +402,7 @@ async fn derives_every_logged_topic() {
             payload(reviewevents::Closed {
                 merge_request_id: format!("mr-{m}"),
                 repository: format!("r-{m}"),
+                number: 3,
                 title: "Forest".into(),
                 author_id: p.clone(),
                 actor_id: p.clone(),
@@ -410,6 +415,7 @@ async fn derives_every_logged_topic() {
             payload(reviewevents::Reopened {
                 merge_request_id: format!("mr-{m}"),
                 repository: format!("r-{m}"),
+                number: 3,
                 title: "Forest".into(),
                 author_id: p.clone(),
                 actor_id: p.clone(),
@@ -422,6 +428,7 @@ async fn derives_every_logged_topic() {
             payload(reviewevents::Merged {
                 merge_request_id: format!("mr-{m}"),
                 repository: format!("r-{m}"),
+                number: 3,
                 title: "Forest".into(),
                 author_id: p.clone(),
                 target_branch: "b2".into(),

@@ -211,6 +211,7 @@ async fn a_target_push_marks_the_matching_request_merged_and_emits_once() {
         assert_eq!(events[0]["target_head"].as_str(), Some(rev('b').as_str()));
         assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
         assert_eq!(events[0]["merged_by_handle"].as_str(), Some("Pia#0007"));
+        assert_eq!(events[0]["number"].as_i64(), Some(mr.number));
         assert!(checks(&p, &repository, &target).await.is_empty(), "a finished check is gone");
 
         push(&f, &p, &repository, &target, &rev('b'), &rev('c')).await;
@@ -812,9 +813,9 @@ async fn candidates_go_to_lore_in_chunks() {
         let _serial = PASSES.lock().await;
         let count = loreapi::MAX_CANDIDATES as i32 + 1;
         sqlx::query(
-            "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, base_head, \
+            "INSERT INTO review.merge_requests (id, repository, number, source_branch, target_branch, source_head, base_head, \
              title, description, author_id, author_handle, state, draft, labels) \
-             SELECT gen_random_uuid(), $1, lpad(to_hex(g), 32, '0'), $2, lpad(to_hex(g), 64, '0'), $3, 't', '', 'a', \
+             SELECT gen_random_uuid(), $1, g, lpad(to_hex(g), 32, '0'), $2, lpad(to_hex(g), 64, '0'), $3, 't', '', 'a', \
              'Ann#0001', 'open', false, '{}' FROM generate_series(1, $4) g",
         )
         .bind(&repository)

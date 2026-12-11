@@ -293,6 +293,7 @@ impl Service {
         let event = reviewevents::Opened {
             merge_request_id: merge_request.id.clone(),
             repository: merge_request.repository.clone(),
+            number: merge_request.number,
             source_branch: merge_request.source_branch.clone(),
             target_branch: merge_request.target_branch.clone(),
             title: merge_request.title.clone(),
@@ -486,6 +487,7 @@ impl Player for Service {
             merge_request_id: id,
             change: reviewevents::Change::Ready,
             repository: ready.repository.clone(),
+            number: ready.number,
             title: ready.title.clone(),
             author_id: ready.author_id.clone(),
             actor_id: caller,
@@ -523,6 +525,7 @@ impl Player for Service {
             merge_request_id: id,
             change: reviewevents::Change::Edited,
             repository: edited.repository.clone(),
+            number: edited.number,
             title: edited.title.clone(),
             author_id: edited.author_id.clone(),
             actor_id: caller,
@@ -571,6 +574,7 @@ impl Player for Service {
             merge_request_id: id,
             change: reviewevents::Change::Reviewers,
             repository: updated.repository,
+            number: updated.number,
             title: updated.title,
             author_id: updated.author_id,
             actor_id: caller,
@@ -642,6 +646,7 @@ impl Player for Service {
         let event = reviewevents::Commented {
             merge_request_id: id,
             repository: merge_request.repository,
+            number: merge_request.number,
             title: merge_request.title,
             author_id: merge_request.author_id,
             comment_id: comment.id.clone(),
@@ -719,6 +724,7 @@ impl Player for Service {
         let event = reviewevents::Reviewed {
             merge_request_id: id,
             repository: merge_request.repository,
+            number: merge_request.number,
             title: merge_request.title,
             author_id: merge_request.author_id,
             actor_id: caller,
@@ -798,6 +804,7 @@ impl Player for Service {
         let event = reviewevents::Closed {
             merge_request_id: id,
             repository: closed.repository.clone(),
+            number: closed.number,
             title: closed.title.clone(),
             author_id: closed.author_id.clone(),
             actor_id: caller,
@@ -831,6 +838,7 @@ impl Player for Service {
         let event = reviewevents::Reopened {
             merge_request_id: id,
             repository: reopened.repository.clone(),
+            number: reopened.number,
             title: reopened.title.clone(),
             author_id: reopened.author_id.clone(),
             actor_id: caller,

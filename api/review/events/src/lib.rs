@@ -3,7 +3,9 @@
 //!
 //! Each topic is emitted INSIDE the transaction that writes the change, so the event is
 //! durable iff the change is. `merge_request_id` is in every payload and is a consumer's key;
-//! ordering is per subscription, so never infer order across topics.
+//! ordering is per subscription, so never infer order across topics. `number` is the merge
+//! request's short number in its repository (`reviewapi::MergeRequest::number`), `0` on an event
+//! written before it existed.
 //!
 //! **Payloads carry the actor's HANDLE and the merge request's title and author**, as
 //! `friendsevents` does: a consumer runs inside its delivery transaction and must not call
@@ -27,6 +29,8 @@ use serde::{Deserialize, Serialize};
 pub struct Opened {
     pub merge_request_id: String,
     pub repository: String,
+    #[serde(default)]
+    pub number: i64,
     pub source_branch: String,
     pub target_branch: String,
     pub title: String,
@@ -60,6 +64,8 @@ pub struct Updated {
     pub merge_request_id: String,
     pub change: Change,
     pub repository: String,
+    #[serde(default)]
+    pub number: i64,
     pub title: String,
     pub author_id: String,
     pub actor_id: String,
@@ -80,6 +86,8 @@ pub struct Updated {
 pub struct Commented {
     pub merge_request_id: String,
     pub repository: String,
+    #[serde(default)]
+    pub number: i64,
     pub title: String,
     pub author_id: String,
     pub comment_id: String,
@@ -109,6 +117,8 @@ pub struct Commented {
 pub struct Reviewed {
     pub merge_request_id: String,
     pub repository: String,
+    #[serde(default)]
+    pub number: i64,
     pub title: String,
     pub author_id: String,
     pub actor_id: String,
@@ -125,6 +135,8 @@ pub struct Reviewed {
 pub struct Closed {
     pub merge_request_id: String,
     pub repository: String,
+    #[serde(default)]
+    pub number: i64,
     pub title: String,
     pub author_id: String,
     pub actor_id: String,
@@ -136,6 +148,8 @@ pub struct Closed {
 pub struct Reopened {
     pub merge_request_id: String,
     pub repository: String,
+    #[serde(default)]
+    pub number: i64,
     pub title: String,
     pub author_id: String,
     pub actor_id: String,
@@ -151,6 +165,8 @@ pub struct Reopened {
 pub struct Merged {
     pub merge_request_id: String,
     pub repository: String,
+    #[serde(default)]
+    pub number: i64,
     pub title: String,
     pub author_id: String,
     pub target_branch: String,
@@ -211,6 +227,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             serde_json::to_value(Opened {
                 merge_request_id: MR.to_string(),
                 repository: REPO.to_string(),
+                number: 7,
                 source_branch: "11111111111111111111111111111111".to_string(),
                 target_branch: "22222222222222222222222222222222".to_string(),
                 title: TITLE.to_string(),
@@ -228,6 +245,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 merge_request_id: MR.to_string(),
                 change: Change::Reviewers,
                 repository: REPO.to_string(),
+                number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
                 actor_id: AUTHOR.to_string(),
@@ -244,6 +262,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             serde_json::to_value(Commented {
                 merge_request_id: MR.to_string(),
                 repository: REPO.to_string(),
+                number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
                 comment_id: "comment-2".to_string(),
@@ -267,6 +286,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             serde_json::to_value(Reviewed {
                 merge_request_id: MR.to_string(),
                 repository: REPO.to_string(),
+                number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
                 actor_id: "player-2".to_string(),
@@ -284,6 +304,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             serde_json::to_value(Closed {
                 merge_request_id: MR.to_string(),
                 repository: REPO.to_string(),
+                number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
                 actor_id: "player-2".to_string(),
@@ -297,6 +318,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             serde_json::to_value(Reopened {
                 merge_request_id: MR.to_string(),
                 repository: REPO.to_string(),
+                number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
                 actor_id: AUTHOR.to_string(),
@@ -310,6 +332,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             serde_json::to_value(Merged {
                 merge_request_id: MR.to_string(),
                 repository: REPO.to_string(),
+                number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
                 target_branch: "22222222222222222222222222222222".to_string(),
@@ -326,6 +349,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             serde_json::to_value(Merged {
                 merge_request_id: MR.to_string(),
                 repository: REPO.to_string(),
+                number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
                 target_branch: "22222222222222222222222222222222".to_string(),

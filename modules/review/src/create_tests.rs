@@ -1,4 +1,4 @@
-//! `create` and `get`: the stored request, its event, the refusals and the comment paging.
+//! `create` and `get`: the stored request, its number, its event, the refusals and the comment paging.
 
 use super::*;
 
@@ -51,6 +51,55 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
         assert_eq!(events[0]["merge_request_id"], mr.id.as_str());
         assert_eq!(events[0]["author_handle"], "Ann#0001");
         assert_eq!(events[0]["reviewer_ids"], serde_json::json!([bob]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn numbers_count_up_per_repository_and_ride_every_event() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (first, second, target) = (lore_id(), lore_id(), lore_id());
+    let (author, bob) = (player(), player());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![first.clone(), second.clone()], async move {
+        for repository in [&first, &second] {
+            f.authz.grant_read(&author, repository);
+            f.authz.grant_read(&bob, repository);
+        }
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&bob, "Bob#0002");
+        let a1 = create_plain(&f, &author, &first, &lore_id(), &target).await.unwrap();
+        let b1 = create_plain(&f, &author, &second, &lore_id(), &target).await.unwrap();
+        let a2 = create_plain(&f, &author, &first, &lore_id(), &target).await.unwrap();
+        assert_eq!((a1.number, a2.number, b1.number), (1, 2, 1), "one sequence per repository");
+        let view = f.svc.get(Identity::player(&author), a2.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.merge_request.number, 2);
+
+        let mut opened: Vec<(String, i64)> = opened_events(&p, &first)
+            .await
+            .iter()
+            .map(|e| (e["merge_request_id"].as_str().unwrap().to_string(), e["number"].as_i64().unwrap()))
+            .collect();
+        opened.sort_by_key(|(_, n)| *n);
+        assert_eq!(opened, vec![(a1.id.clone(), 1), (a2.id.clone(), 2)]);
+
+        f.svc
+            .edit(Identity::player(&author), a2.id.clone(), "Renamed".to_string(), String::new())
+            .await
+            .unwrap();
+        comment_on(&f, &bob, &a2.id, "Looks right", "").await.unwrap();
+        f.svc
+            .review(Identity::player(&bob), a2.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new())
+            .await
+            .unwrap();
+        f.svc.close(Identity::player(&author), a2.id.clone()).await.unwrap();
+        f.svc.reopen(Identity::player(&author), a2.id.clone()).await.unwrap();
+        for topic in ["review.updated", "review.commented", "review.reviewed", "review.closed", "review.reopened"] {
+            let events = events_of(&p, topic, &a2.id).await;
+            assert_eq!(events.len(), 1, "{topic}");
+            assert_eq!(events[0]["number"].as_i64(), Some(2), "{topic} carries the number");
+        }
     })
     .await;
 }
