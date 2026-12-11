@@ -474,3 +474,9 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 - **B. Who edits per-project areas:** the project admin (authz `admin`) via
   user ops and the portal; the operator edits only global vocabulary.
 - **C. Deployment:** `tracker` in `profile-lore` (and default features).
+- **D. Weles is out of scope (owner 2026-12-11):** no tracker work plans, fixes or verifies
+  anything under `weles/` (the fleet toml, the manifest, weles gates). Its gaps, such as
+  review-svc missing from `weles/fleet.split.toml`, are not leftovers.
+- **E. Red self-checks between steps (owner 2026-12-11):** a list or test that is red
+  between steps of a plan (an svc without its checkmodules entry, say) is fine until the
+  plan ends. It is neither a finding nor a reason to reorder steps.
