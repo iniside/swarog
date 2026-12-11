@@ -1,5 +1,5 @@
 //! The grant writes on a resource. Each takes the resource's advisory lock first, so a write
-//! given `keep` counts the players holding that action before and after its own write with no
+//! given `keep` counts the users holding that action before and after its own write with no
 //! other grant write on the resource in between.
 
 use authzapi::LAST_HOLDER;
@@ -9,7 +9,7 @@ use super::*;
 impl Service {
     /// `grant` with `role`, or `grant_creator` with `None`: the kind's creator role. `held`
     /// is what the write checks the principal's current role on the resource against; `keep`
-    /// the action it must leave a player holding there.
+    /// the action it must leave a user holding there.
     pub(super) async fn grant_role(
         &self,
         kind: String,
@@ -144,7 +144,7 @@ impl Service {
         Ok(went)
     }
 
-    /// The players holding `keep` on the resource, or 0 without `keep`.
+    /// The users holding `keep` on the resource, or 0 without `keep`.
     async fn keepers(&self, conn: &mut PgConnection, kind: &str, resource: &str, keep: Option<&str>) -> Result<i64, Error> {
         match keep {
             Some(action) => self.store.keepers_tx(conn, kind, resource, action).await.map_err(internal),
@@ -152,7 +152,7 @@ impl Service {
         }
     }
 
-    /// Conflict [`LAST_HOLDER`] when the write just made left no player holding `keep` on the
+    /// Conflict [`LAST_HOLDER`] when the write just made left no user holding `keep` on the
     /// resource while `before` did; the caller then drops its transaction, writing nothing.
     async fn refuse_last_holder(
         &self,

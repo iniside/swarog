@@ -6,15 +6,15 @@
 //! through [`Service`]'s methods, which are not on the wire. A kind's owner may declare the
 //! resource server that serves the kind's resources; a token issuer asks which server takes a
 //! resource and what a token for it carries (`resource_servers`), or for every resource of one
-//! server by its audience (`audience_access`). A principal is a player or a service client.
+//! server by its audience (`audience_access`). A principal is a user or a service client.
 //! `migrate` refuses an `authz.resource_servers` without `root_domains`: `DROP SCHEMA authz
 //! CASCADE` and reboot.
 //!
-//! Every op is wire-only: authz answers trusted peers over the internal edge, never a player.
-//! A deleted player's or client's grants and global roles are purged on the `player-purge` schedule
+//! Every op is wire-only: authz answers trusted peers over the internal edge, never a user.
+//! A deleted user's or client's grants and global roles are purged on the `user-purge` schedule
 //! (`projection`). The operator page is a `controlplane::Provider` (`admin`) calling
 //! [`Service`] in-process, served over the `cp.*` face in both topologies. Operators see every
-//! declared kind with its roles, global roles, grants and a player's effective access, and
+//! declared kind with its roles, global roles, grants and a user's effective access, and
 //! create, edit and delete roles, set the creator role, and set, change or clear global roles
 //! and grants; role and creator-role edits are compare-and-set on the shown revision.
 //! `tools/authzctl grant-global` gives a client a global role from the command line through
@@ -105,8 +105,8 @@ CREATE TABLE IF NOT EXISTS authz.resource_servers (
 	updated_at           timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS authz.purged_players (
-	player_id  uuid        CONSTRAINT purged_players_pkey PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS authz.purged_users (
+	user_id    uuid        CONSTRAINT purged_users_pkey PRIMARY KEY,
 	deleted_at timestamptz NOT NULL DEFAULT now(),
 	swept_at   timestamptz
 );
@@ -149,7 +149,7 @@ impl Module for Authz {
         "authz"
     }
 
-    /// `accounts`: a grant asks its `Directory` whether a player exists and its
+    /// `accounts`: a grant asks its `Directory` whether a user exists and its
     /// `ClientDirectory` whether a client does.
     fn requires(&self) -> Vec<String> {
         vec!["accounts".into()]
@@ -197,9 +197,9 @@ impl Module for Authz {
                  ON authz.global_roles (principal_kind, principal_id)",
             )
             .index(
-                "authz.purged_players_pending_idx",
-                "CREATE INDEX purged_players_pending_idx \
-                 ON authz.purged_players (player_id) WHERE swept_at IS NULL",
+                "authz.purged_users_pending_idx",
+                "CREATE INDEX purged_users_pending_idx \
+                 ON authz.purged_users (user_id) WHERE swept_at IS NULL",
             )
             .index(
                 "authz.purged_clients_pending_idx",
@@ -256,7 +256,7 @@ impl Module for Authz {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     planter
                         .store
-                        .plant_purged_player_tx(conn, &e.user_id)
+                        .plant_purged_user_tx(conn, &e.user_id)
                         .await
                         .map_err(bus::Error::transport)
                 })

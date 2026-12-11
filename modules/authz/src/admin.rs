@@ -24,7 +24,7 @@ use controlplane::{
 };
 use opsapi::{Error, Status};
 
-use crate::service::{canonical_player_id, Explanation, GrantsPage, ROLE_EXISTS, STALE_REVISION};
+use crate::service::{canonical_user_id, Explanation, GrantsPage, ROLE_EXISTS, STALE_REVISION};
 use crate::store::{HeldRole, KindEntry, KindRow, RoleEntry};
 use crate::Service;
 
@@ -39,7 +39,7 @@ pub(crate) const GLOBAL: &str = "authzkind.global";
 pub(crate) const GRANTS: &str = "authzkind.grants";
 pub(crate) const EFFECTIVE: &str = "authzkind.effective";
 
-/// The Grants and Effective tabs' filters: an exact resource, and a player's handle or id.
+/// The Grants and Effective tabs' filters: an exact resource, and a user's handle or id.
 pub(crate) const PARAM_RESOURCE: &str = "resource";
 pub(crate) const PARAM_USER: &str = "user";
 
@@ -60,12 +60,12 @@ pub(crate) const FIELD_USER: &str = "user";
 pub(crate) const FIELD_CLIENT: &str = "client";
 pub(crate) const FIELD_RESOURCE: &str = "resource";
 
-pub(crate) const PLAYER_HELP: &str = "A handle (Name#1234) or a player id.";
+pub(crate) const USER_HELP: &str = "A handle (Name#1234) or a user id.";
 pub(crate) const CLIENT_HELP: &str = "A client id (dev-game, c_...).";
-/// The player and client fields' error when a set form names neither or both.
-pub(crate) const ONE_PRINCIPAL: &str = "Set a player or a client, not both.";
+/// The user and client fields' error when a set form names neither or both.
+pub(crate) const ONE_PRINCIPAL: &str = "Set a user or a client, not both.";
 
-/// A client row's item marks its id with this prefix, which no player id has.
+/// A client row's item marks its id with this prefix, which no user id has.
 const CLIENT_ITEM: &str = "client:";
 
 /// Which form field a write's refusal belongs to: its message, or a `<field>:` prefix of the
@@ -98,12 +98,12 @@ pub(crate) const NO_KINDS_DETAIL: &str = "A module declares its kinds and their 
 pub(crate) const NO_ROLES: &str = "No roles";
 pub(crate) const NO_ROLES_DETAIL: &str = "The kind has no roles.";
 pub(crate) const NO_GLOBAL: &str = "No global roles";
-pub(crate) const NO_GLOBAL_DETAIL: &str = "No player or client holds a role on every resource of this kind.";
+pub(crate) const NO_GLOBAL_DETAIL: &str = "No user or client holds a role on every resource of this kind.";
 pub(crate) const NO_GRANTS: &str = "No grants";
-pub(crate) const NO_GRANTS_DETAIL: &str = "No player or client holds a role on a resource of this kind.";
-pub(crate) const NO_MATCHING_GRANTS: &str = "No grant matches the resource and player filters.";
-pub(crate) const NO_PLAYER: &str =
-    "Set the player filter to a handle or a player id; the resource filter adds that resource's role.";
+pub(crate) const NO_GRANTS_DETAIL: &str = "No user or client holds a role on a resource of this kind.";
+pub(crate) const NO_MATCHING_GRANTS: &str = "No grant matches the resource and user filters.";
+pub(crate) const NO_USER: &str =
+    "Set the user filter to a handle or a user id; the resource filter adds that resource's role.";
 pub(crate) const PURGE_PENDING: &str =
     "Deleted, purge pending: these roles answer until the purge sweep removes them.";
 
@@ -142,13 +142,13 @@ impl AuthzAdmin {
         Ok(global_body(&self.svc.global_holders_page(kind, req.cursor.as_deref(), PAGE_SIZE).await?))
     }
 
-    /// The player a filter value names: a player id as given, a handle through the directory;
-    /// `None` for a handle no player has. An id is not looked up, so a deleted player's rows,
+    /// The user a filter value names: a user id as given, a handle through the directory;
+    /// `None` for a handle no user has. An id is not looked up, so a deleted user's rows,
     /// which answer until the sweep, stay reachable after accounts forgets the handle.
-    async fn player(&self, value: &str) -> Result<Option<Principal>, Error> {
-        let id = match canonical_player_id(value) {
+    async fn user(&self, value: &str) -> Result<Option<Principal>, Error> {
+        let id = match canonical_user_id(value) {
             Some(id) => Some(id),
-            None => self.svc.find_player_by_handle(value).await?,
+            None => self.svc.find_user_by_handle(value).await?,
         };
         Ok(id.map(|id| Principal { kind: PrincipalKind::User, id }))
     }
@@ -158,9 +158,9 @@ impl AuthzAdmin {
         let resource = param(req, PARAM_RESOURCE);
         let principal = match param(req, PARAM_USER) {
             None => None,
-            Some(value) => match self.player(value).await? {
+            Some(value) => match self.user(value).await? {
                 Some(p) => Some(p),
-                None => return Ok(narrowed(grants_table(Vec::new(), None), unknown_player(value))),
+                None => return Ok(narrowed(grants_table(Vec::new(), None), unknown_user(value))),
             },
         };
         let page =
@@ -171,10 +171,10 @@ impl AuthzAdmin {
     async fn effective(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let (kind, row) = self.kind_row(req.entity.as_ref()).await?;
         let Some(value) = param(req, PARAM_USER) else {
-            return Ok(narrowed(effective_table(Vec::new()), NO_PLAYER.to_string()));
+            return Ok(narrowed(effective_table(Vec::new()), NO_USER.to_string()));
         };
-        let Some(principal) = self.player(value).await? else {
-            return Ok(narrowed(effective_table(Vec::new()), unknown_player(value)));
+        let Some(principal) = self.user(value).await? else {
+            return Ok(narrowed(effective_table(Vec::new()), unknown_user(value)));
         };
         let resource = param(req, PARAM_RESOURCE);
         let explanation = self.svc.explain(&principal, kind, resource).await?;
@@ -197,11 +197,11 @@ impl AuthzAdmin {
         self.svc.find_client(id).await
     }
 
-    /// Whom a set form names: its player or its client, exactly one of the two, or the form's
+    /// Whom a set form names: its user or its client, exactly one of the two, or the form's
     /// error.
     async fn form_principal(&self, req: &InvokeCall) -> Result<Result<Chosen, InvokeOutcome>, Error> {
         match (input(req, FIELD_USER), input(req, FIELD_CLIENT)) {
-            (player, "") if !player.is_empty() => Ok(self.form_player(player).await?.map(|principal| Chosen {
+            (user, "") if !user.is_empty() => Ok(self.form_user(user).await?.map(|principal| Chosen {
                 principal,
                 field: FIELD_USER,
                 name: None,
@@ -231,12 +231,12 @@ impl AuthzAdmin {
         })
     }
 
-    /// The player `value` names, or the player field's error: a handle no player has, or one
+    /// The user `value` names, or the user field's error: a handle no user has, or one
     /// the directory refuses as Invalid.
-    async fn form_player(&self, value: &str) -> Result<Result<Principal, InvokeOutcome>, Error> {
-        match self.player(value).await {
+    async fn form_user(&self, value: &str) -> Result<Result<Principal, InvokeOutcome>, Error> {
+        match self.user(value).await {
             Ok(Some(p)) => Ok(Ok(p)),
-            Ok(None) => Ok(Err(field_error(FIELD_USER, unknown_player(value)))),
+            Ok(None) => Ok(Err(field_error(FIELD_USER, unknown_user(value)))),
             Err(e) if e.status == Status::Invalid => Ok(Err(field_error(FIELD_USER, e.msg))),
             Err(e) => Err(e),
         }
@@ -370,7 +370,7 @@ struct Shown<'a> {
 }
 
 /// A Global row's item is `<role> <principal>`, a grant's `<role> <principal> <resource>`, where
-/// `<principal>` is a player id or [`CLIENT_ITEM`] and a client id: a role, a player id and an
+/// `<principal>` is a user id or [`CLIENT_ITEM`] and a client id: a role, a user id and an
 /// accounts-assigned client id hold no space, so the resource is the rest. The longest one is
 /// within `controlplane::MAX_ITEM_BYTES`, so the portal forwards every row's action.
 pub(crate) fn row_item(role: &str, principal: &Principal, resource: Option<&str>) -> String {
@@ -391,7 +391,7 @@ fn shown(item: Option<&str>, on_resource: bool) -> Result<Shown<'_>, Error> {
     let (role, who, resource) = (parts.next(), parts.next(), parts.next());
     let principal = who.and_then(|who| match who.strip_prefix(CLIENT_ITEM) {
         Some(id) => (!id.is_empty()).then(|| Principal { kind: PrincipalKind::Client, id: id.to_string() }),
-        None => canonical_player_id(who).map(|id| Principal { kind: PrincipalKind::User, id }),
+        None => canonical_user_id(who).map(|id| Principal { kind: PrincipalKind::User, id }),
     });
     match (role, principal) {
         (Some(role), Some(principal)) if !role.is_empty() && resource.is_some() == on_resource => Ok(Shown {
@@ -480,8 +480,8 @@ fn empty(title: &str, detail: &str) -> PanelBody {
     PanelBody::new(Primitive::Empty { title: title.to_string(), detail: detail.to_string() })
 }
 
-fn unknown_player(handle: &str) -> String {
-    format!("No player has the handle {handle}.")
+fn unknown_user(handle: &str) -> String {
+    format!("No user has the handle {handle}.")
 }
 
 fn unknown_client(id: &str) -> String {
@@ -638,7 +638,7 @@ fn text_filter(key: &str, label: &str) -> FilterDef {
     }
 }
 
-/// A player links to its `player` entity; a client shows its raw id.
+/// A user links to its `user` entity; a client shows its raw id.
 pub(crate) fn principal_cell(p: &Principal) -> Cell {
     match p.kind {
         PrincipalKind::User => Cell {
@@ -747,7 +747,7 @@ fn grants_table(rows: Vec<Row>, next_cursor: Option<String>) -> DataTable {
         column("role", "Role", CellKind::Mono, Align::Left),
     ];
     DataTable {
-        filters: vec![text_filter(PARAM_RESOURCE, "Resource"), text_filter(PARAM_USER, "Player")],
+        filters: vec![text_filter(PARAM_RESOURCE, "Resource"), text_filter(PARAM_USER, "User")],
         ..table(columns, rows, next_cursor, Noun::new("grant", "grants"))
     }
 }
@@ -765,7 +765,7 @@ fn effective_table(rows: Vec<Row>) -> DataTable {
             size: 0,
             total: None,
         },
-        filters: vec![text_filter(PARAM_USER, "Player"), text_filter(PARAM_RESOURCE, "Resource")],
+        filters: vec![text_filter(PARAM_USER, "User"), text_filter(PARAM_RESOURCE, "Resource")],
         ..table(columns, rows, None, Noun::new("action", "actions"))
     }
 }
@@ -778,11 +778,11 @@ fn via(held: Option<&HeldRole>, action: &str) -> Cell {
     }
 }
 
-/// What `player` is answered on the kind, and on `resource` when given: one row per catalog
+/// What `user` is answered on the kind, and on `resource` when given: one row per catalog
 /// action with the global and the resource role that answer it, the roles held in the note, and
-/// a warning while the player is deleted but not yet swept.
+/// a warning while the user is deleted but not yet swept.
 pub(crate) fn effective_body(
-    player: &str,
+    user: &str,
     resource: Option<&str>,
     catalog: &[String],
     e: &Explanation,
@@ -802,7 +802,7 @@ pub(crate) fn effective_body(
     };
     PanelBody {
         meta: Some(format!("{allowed} of {}", catalog.len())),
-        heading: Some(player.to_string()),
+        heading: Some(user.to_string()),
         note: Some(format!("Global role: {global_note} · Resource role: {resource_note}")),
         banner: e.purged.then(|| Banner {
             tone: Tone::Warn,
@@ -848,12 +848,12 @@ fn role_field(roles: &[String], default: Option<&str>) -> Field {
     }
 }
 
-/// The set forms' player and client fields; exactly one of them is filled.
+/// The set forms' user and client fields; exactly one of them is filled.
 fn principal_fields() -> [Field; 2] {
-    let player = Field {
+    let user = Field {
         required: false,
-        help: Some(PLAYER_HELP.to_string()),
-        ..field(FIELD_USER, "Player", FieldKind::String)
+        help: Some(USER_HELP.to_string()),
+        ..field(FIELD_USER, "User", FieldKind::String)
     };
     let client = Field {
         required: false,
@@ -861,13 +861,13 @@ fn principal_fields() -> [Field; 2] {
         help: Some(CLIENT_HELP.to_string()),
         ..field(FIELD_CLIENT, "Client", FieldKind::String)
     };
-    [player, client]
+    [user, client]
 }
 
 /// A row's principal as a confirm names it.
 fn holder(p: &Principal) -> String {
     match p.kind {
-        PrincipalKind::User => format!("Player {}", p.id),
+        PrincipalKind::User => format!("User {}", p.id),
         PrincipalKind::Client => format!("Client {}", p.id),
     }
 }
@@ -944,12 +944,12 @@ pub(crate) fn creator_form(roles: &[String], kind: Option<&KindRow>) -> FormSpec
 }
 
 pub(crate) fn global_form(roles: &[String]) -> FormSpec {
-    let [player, client] = principal_fields();
+    let [user, client] = principal_fields();
     form(
-        vec![player, client, role_field(roles, None)],
+        vec![user, client, role_field(roles, None)],
         "Set a global role".to_string(),
         "Set role",
-        Some("Replaces the player's or client's global role on this kind.".to_string()),
+        Some("Replaces the user's or client's global role on this kind.".to_string()),
         None,
     )
 }
@@ -979,12 +979,12 @@ pub(crate) fn grant_form(roles: &[String]) -> FormSpec {
         mono: true,
         ..field(FIELD_RESOURCE, "Resource", FieldKind::String)
     };
-    let [player, client] = principal_fields();
+    let [user, client] = principal_fields();
     form(
-        vec![resource, player, client, role_field(roles, None)],
+        vec![resource, user, client, role_field(roles, None)],
         "Grant a role".to_string(),
         "Grant",
-        Some("Replaces the player's or client's role on this resource.".to_string()),
+        Some("Replaces the user's or client's role on this resource.".to_string()),
         None,
     )
 }

@@ -9,7 +9,7 @@ use crate::service::{
     decode_resources_cursor, encode_cursor, grants_cursor, page_limit, Explanation, GrantEntry, GrantsPage,
     GLOBAL_CURSOR, GRANTS_CURSOR, HOLDERS_CURSOR, HOLDERS_OF_KIND_CURSOR, MALFORMED_CURSOR, RESOURCES_CURSOR,
 };
-use crate::store::{client_lock_key, player_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
+use crate::store::{client_lock_key, user_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
 use bus::{AnyTx, Delivery, TxHandler};
 use authzapi::{
     Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_USER_ID, MAX_ACTIONS,
@@ -42,7 +42,7 @@ impl accountsapi::Directory for FakeDirectory {
         Ok(ids
             .into_iter()
             .filter(|id| known.contains(id))
-            .map(|player_id| accountsapi::UserSummary { user_id: player_id, ..Default::default() })
+            .map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() })
             .collect())
     }
 
@@ -66,13 +66,13 @@ impl accountsapi::ClientDirectory for FakeClients {
 }
 
 /// [`wired_with_clients`] with a client directory that knows no client, or with `None` one
-/// that is down alongside the player directory.
+/// that is down alongside the user directory.
 async fn wired(pool: &PgPool, known: Option<&[&str]>) -> (Context, Arc<Service>) {
     wired_with_clients(pool, known, known.map(|_| &[][..])).await
 }
 
 /// Registers and migrates `Authz` on `pool` and sets its directories to a [`FakeDirectory`]
-/// knowing the players `known` and a [`FakeClients`] knowing `clients` (`None`: an outage),
+/// knowing the users `known` and a [`FakeClients`] knowing `clients` (`None`: an outage),
 /// as `init` would from the registry.
 async fn wired_with_clients(
     pool: &PgPool,
@@ -103,8 +103,8 @@ async fn unique_kind(pool: &PgPool, tag: &str) -> String {
     format!("t-{tag}-{}", random_suffix(pool).await)
 }
 
-/// A fresh canonical player id.
-async fn unique_player(pool: &PgPool) -> String {
+/// A fresh canonical user id.
+async fn unique_user(pool: &PgPool) -> String {
     sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(pool).await.unwrap()
 }
 
@@ -136,8 +136,8 @@ async fn declare(svc: &Service, kind: &str, actions: &[&str]) {
     svc.declare_kind(kind.into(), OWNER.into(), strings(actions)).await.unwrap();
 }
 
-async fn grant(svc: &Service, kind: &str, resource: &str, player: &str, role: &str) -> Result<(), Error> {
-    svc.grant(kind.into(), resource.into(), user(player), role.into()).await
+async fn grant(svc: &Service, kind: &str, resource: &str, user_id: &str, role: &str) -> Result<(), Error> {
+    svc.grant(kind.into(), resource.into(), user(user_id), role.into()).await
 }
 
 /// The kind's (owner, actions, creator_role, revision).
@@ -159,14 +159,14 @@ async fn role_state(pool: &PgPool, kind: &str, name: &str) -> Option<(Vec<String
         .unwrap()
 }
 
-async fn grant_of(pool: &PgPool, kind: &str, resource: &str, player: &str) -> Option<String> {
+async fn grant_of(pool: &PgPool, kind: &str, resource: &str, user: &str) -> Option<String> {
     sqlx::query_scalar(
         "SELECT role FROM authz.grants \
          WHERE kind = $1 AND resource = $2 AND principal_kind = 'user' AND principal_id = $3",
     )
     .bind(kind)
     .bind(resource)
-    .bind(player)
+    .bind(user)
     .fetch_optional(pool)
     .await
     .unwrap()
@@ -181,13 +181,13 @@ async fn grants_on(pool: &PgPool, kind: &str, resource: &str) -> i64 {
         .unwrap()
 }
 
-async fn global_of(pool: &PgPool, kind: &str, player: &str) -> Option<String> {
+async fn global_of(pool: &PgPool, kind: &str, user: &str) -> Option<String> {
     sqlx::query_scalar(
         "SELECT role FROM authz.global_roles \
          WHERE kind = $1 AND principal_kind = 'user' AND principal_id = $2",
     )
     .bind(kind)
-    .bind(player)
+    .bind(user)
     .fetch_optional(pool)
     .await
     .unwrap()
@@ -229,10 +229,10 @@ async fn is_dropped(pool: &PgPool, kind: &str, resource: &str) -> bool {
     .unwrap()
 }
 
-/// Records the player as deleted, as the tombstone subscription does.
-async fn plant_purged(pool: &PgPool, player: &str) {
-    sqlx::query("INSERT INTO authz.purged_players (player_id) VALUES ($1::uuid)")
-        .bind(player)
+/// Records the user as deleted, as the tombstone subscription does.
+async fn plant_purged(pool: &PgPool, user: &str) {
+    sqlx::query("INSERT INTO authz.purged_users (user_id) VALUES ($1::uuid)")
+        .bind(user)
         .execute(pool)
         .await
         .unwrap();
@@ -250,9 +250,9 @@ async fn row_versions(pool: &PgPool, kind: &str) -> (String, String) {
     .unwrap()
 }
 
-/// Deletes every row of `kinds` and the players' deletion records; kinds are never deleted
+/// Deletes every row of `kinds` and the users' deletion records; kinds are never deleted
 /// through the service.
-async fn cleanup(pool: &PgPool, kinds: &[&str], players: &[&str]) {
+async fn cleanup(pool: &PgPool, kinds: &[&str], users: &[&str]) {
     for kind in kinds {
         for table in ["resource_servers", "grants", "global_roles", "dropped_resources", "kinds", "roles"] {
             let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE kind = $1")))
@@ -261,9 +261,9 @@ async fn cleanup(pool: &PgPool, kinds: &[&str], players: &[&str]) {
                 .await;
         }
     }
-    for player in players {
-        let _ = sqlx::query("DELETE FROM authz.purged_players WHERE player_id = $1::uuid")
-            .bind(player)
+    for user in users {
+        let _ = sqlx::query("DELETE FROM authz.purged_users WHERE user_id = $1::uuid")
+            .bind(user)
             .execute(pool)
             .await;
     }
@@ -493,14 +493,14 @@ async fn racing_first_declarations_leave_one_kind() {
 
 /// Every write op and every role edit on an undeclared kind is NotFound [`UNKNOWN_KIND`] and
 /// writes nothing. `grant`, `grant_creator` and `set_global_role` ask the Directory before the
-/// kind, so the player is one it knows.
+/// kind, so the user is one it knows.
 #[tokio::test]
 async fn every_op_on_an_undeclared_kind_is_unknown_kind() {
     let Some(pool) = test_pool().await else { return };
-    let player = unique_player(&pool).await;
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let user_id = unique_user(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&user_id])).await;
     let kind = unique_kind(&pool, "nokind").await;
-    let (k, r, p) = (|| kind.clone(), || "res".to_string(), || user(&player));
+    let (k, r, p) = (|| kind.clone(), || "res".to_string(), || user(&user_id));
     let nf = |e: Result<(), Error>| expect_err(e, Status::NotFound, UNKNOWN_KIND);
 
     nf(svc.grant(k(), r(), p(), "viewer".into()).await);
@@ -519,22 +519,22 @@ async fn every_op_on_an_undeclared_kind_is_unknown_kind() {
     assert!(!is_dropped(&pool, &kind, "res").await, "drop_resource marked a resource of an undeclared kind");
 }
 
-/// A grant's principal: an unknown player, a malformed id, an unknown `Client` and an id over
+/// A grant's principal: an unknown user, a malformed id, an unknown `Client` and an id over
 /// the cap are refused; any spelling of a known uuid is one principal, stored canonical; a
 /// Directory or ClientDirectory outage is Unavailable.
 #[tokio::test]
 async fn grant_checks_its_principal() {
     let Some(pool) = test_pool().await else { return };
-    let (player, stranger) = (unique_player(&pool).await, unique_player(&pool).await);
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let (user, stranger) = (unique_user(&pool).await, unique_user(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&user])).await;
     let (_down_ctx, down) = wired(&pool, None).await;
     let kind = unique_kind(&pool, "principal").await;
     declare(&svc, &kind, &["read"]).await;
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
 
     expect_err(grant(&svc, &kind, "r", &stranger, CREATOR_ROLE).await, Status::NotFound, UNKNOWN_USER);
-    let moved_hyphen = format!("{}-{}{}", &player[..7], &player[7..8], &player[9..]);
-    let too_long = format!("{player}0");
+    let moved_hyphen = format!("{}-{}{}", &user[..7], &user[7..8], &user[9..]);
+    let too_long = format!("{user}0");
     for bad in ["not-a-uuid", "", moved_hyphen.as_str(), too_long.as_str()] {
         expect_err(grant(&svc, &kind, "r", bad, CREATOR_ROLE).await, Status::Invalid, MALFORMED_USER_ID);
         expect_err(svc.revoke(kind.clone(), "r".into(), user(bad)).await, Status::Invalid, MALFORMED_USER_ID);
@@ -553,15 +553,15 @@ async fn grant_checks_its_principal() {
     assert_eq!(grants_on(&pool, &kind, "r").await, 0);
     assert_eq!(principal_rows(&pool, &kind, "client", "svc-a").await, 0);
 
-    grant(&svc, &kind, "r", &player.to_uppercase(), CREATOR_ROLE).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some(CREATOR_ROLE));
-    grant(&svc, &kind, "r", &player.replace('-', ""), "viewer").await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some("viewer"));
+    grant(&svc, &kind, "r", &user.to_uppercase(), CREATOR_ROLE).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &user).await.as_deref(), Some(CREATOR_ROLE));
+    grant(&svc, &kind, "r", &user.replace('-', ""), "viewer").await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &user).await.as_deref(), Some("viewer"));
     assert_eq!(grants_on(&pool, &kind, "r").await, 1, "two spellings of one uuid made two principals");
 
-    let r = down.grant(kind.clone(), "r2".into(), user(&player), CREATOR_ROLE.into()).await;
+    let r = down.grant(kind.clone(), "r2".into(), user(&user), CREATOR_ROLE.into()).await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
-    let r = down.grant_creator(kind.clone(), "r2".into(), user(&player)).await;
+    let r = down.grant_creator(kind.clone(), "r2".into(), user(&user)).await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
     let e = down.grant(kind.clone(), "r2".into(), bot(), CREATOR_ROLE.into()).await.unwrap_err();
     assert_eq!(e.status, Status::Unavailable);
@@ -645,20 +645,20 @@ async fn a_client_write_waits_on_the_client_lock() {
 #[tokio::test]
 async fn grant_refuses_bad_resources_and_role_names() {
     let Some(pool) = test_pool().await else { return };
-    let player = unique_player(&pool).await;
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let user = unique_user(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&user])).await;
     let kind = unique_kind(&pool, "resource").await;
     declare(&svc, &kind, &["read"]).await;
 
     let over = "r".repeat(MAX_RESOURCE_BYTES + 1);
     for bad in ["", "a\nb", "a\u{7f}b", over.as_str()] {
-        expect_invalid(grant(&svc, &kind, bad, &player, CREATOR_ROLE).await);
+        expect_invalid(grant(&svc, &kind, bad, &user, CREATOR_ROLE).await);
         expect_invalid(svc.drop_resource(kind.clone(), bad.into()).await);
     }
-    expect_invalid(grant(&svc, &kind, "r", &player, "Viewer").await);
+    expect_invalid(grant(&svc, &kind, "r", &user, "Viewer").await);
     let at_cap = "r".repeat(MAX_RESOURCE_BYTES);
-    grant(&svc, &kind, &at_cap, &player, CREATOR_ROLE).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, &at_cap, &player).await.as_deref(), Some(CREATOR_ROLE));
+    grant(&svc, &kind, &at_cap, &user, CREATOR_ROLE).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, &at_cap, &user).await.as_deref(), Some(CREATOR_ROLE));
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -667,20 +667,20 @@ async fn grant_refuses_bad_resources_and_role_names() {
 #[tokio::test]
 async fn grant_replaces_the_role() {
     let Some(pool) = test_pool().await else { return };
-    let player = unique_player(&pool).await;
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let user_id = unique_user(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&user_id])).await;
     let kind = unique_kind(&pool, "replace").await;
     declare(&svc, &kind, &["read", "write"]).await;
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
 
-    svc.grant_creator(kind.clone(), "r".into(), user(&player)).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some(CREATOR_ROLE));
-    grant(&svc, &kind, "r", &player, "viewer").await.unwrap();
-    grant(&svc, &kind, "r", &player, "viewer").await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some("viewer"));
+    svc.grant_creator(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &user_id).await.as_deref(), Some(CREATOR_ROLE));
+    grant(&svc, &kind, "r", &user_id, "viewer").await.unwrap();
+    grant(&svc, &kind, "r", &user_id, "viewer").await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &user_id).await.as_deref(), Some("viewer"));
     assert_eq!(grants_on(&pool, &kind, "r").await, 1);
-    expect_err(grant(&svc, &kind, "r", &player, "editor").await, Status::NotFound, UNKNOWN_ROLE);
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some("viewer"));
+    expect_err(grant(&svc, &kind, "r", &user_id, "editor").await, Status::NotFound, UNKNOWN_ROLE);
+    assert_eq!(grant_of(&pool, &kind, "r", &user_id).await.as_deref(), Some("viewer"));
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -689,19 +689,19 @@ async fn grant_replaces_the_role() {
 #[tokio::test]
 async fn revoke_is_idempotent() {
     let Some(pool) = test_pool().await else { return };
-    let player = unique_player(&pool).await;
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let user_id = unique_user(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&user_id])).await;
     let (_down_ctx, down) = wired(&pool, None).await;
     let kind = unique_kind(&pool, "revoke").await;
     declare(&svc, &kind, &["read"]).await;
 
-    svc.revoke(kind.clone(), "r".into(), user(&player)).await.unwrap();
-    grant(&svc, &kind, "r", &player, CREATOR_ROLE).await.unwrap();
-    grant(&svc, &kind, "r2", &player, CREATOR_ROLE).await.unwrap();
-    down.revoke(kind.clone(), "r".into(), user(&player.to_uppercase())).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await, None);
-    svc.revoke(kind.clone(), "r".into(), user(&player)).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r2", &player).await.as_deref(), Some(CREATOR_ROLE));
+    svc.revoke(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
+    grant(&svc, &kind, "r", &user_id, CREATOR_ROLE).await.unwrap();
+    grant(&svc, &kind, "r2", &user_id, CREATOR_ROLE).await.unwrap();
+    down.revoke(kind.clone(), "r".into(), user(&user_id.to_uppercase())).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &user_id).await, None);
+    svc.revoke(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r2", &user_id).await.as_deref(), Some(CREATOR_ROLE));
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -710,13 +710,13 @@ async fn revoke_is_idempotent() {
 #[tokio::test]
 async fn drop_resource_deletes_its_grants_and_refuses_later_ones() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let kind = unique_kind(&pool, "drop").await;
     declare(&svc, &kind, &["read"]).await;
 
-    for player in [&a, &b] {
-        grant(&svc, &kind, "r", player, CREATOR_ROLE).await.unwrap();
+    for user in [&a, &b] {
+        grant(&svc, &kind, "r", user, CREATOR_ROLE).await.unwrap();
     }
     grant(&svc, &kind, "kept", &a, CREATOR_ROLE).await.unwrap();
     svc.drop_resource(kind.clone(), "r".into()).await.unwrap();
@@ -732,13 +732,13 @@ async fn drop_resource_deletes_its_grants_and_refuses_later_ones() {
     cleanup(&pool, &[&kind], &[]).await;
 }
 
-/// A player authz has recorded as deleted is Conflict on every write that names it, in any
-/// spelling, and gets nothing; another player is unaffected.
+/// A user authz has recorded as deleted is Conflict on every write that names it, in any
+/// spelling, and gets nothing; another user is unaffected.
 #[tokio::test]
-async fn a_deleted_player_is_refused() {
+async fn a_deleted_user_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let (gone, alive) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (gone, alive) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&gone, &alive])).await;
     let kind = unique_kind(&pool, "purged").await;
     declare(&svc, &kind, &["read"]).await;
@@ -757,27 +757,27 @@ async fn a_deleted_player_is_refused() {
 }
 
 /// With every refusal true at once, a grant answers them in order: the kind, the role, the
-/// dropped resource, the deleted player.
+/// dropped resource, the deleted user.
 #[tokio::test]
 async fn grant_answers_its_refusals_in_order() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let player = unique_player(&pool).await;
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let user = unique_user(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&user])).await;
     let kind = unique_kind(&pool, "order").await;
     sqlx::query("INSERT INTO authz.dropped_resources (kind, resource) VALUES ($1, 'r')")
         .bind(&kind)
         .execute(&pool)
         .await
         .unwrap();
-    plant_purged(&pool, &player).await;
+    plant_purged(&pool, &user).await;
 
-    expect_err(grant(&svc, &kind, "r", &player, "ghost").await, Status::NotFound, UNKNOWN_KIND);
+    expect_err(grant(&svc, &kind, "r", &user, "ghost").await, Status::NotFound, UNKNOWN_KIND);
     declare(&svc, &kind, &["read"]).await;
-    expect_err(grant(&svc, &kind, "r", &player, "ghost").await, Status::NotFound, UNKNOWN_ROLE);
-    expect_err(grant(&svc, &kind, "r", &player, CREATOR_ROLE).await, Status::Conflict, RESOURCE_DROPPED);
-    expect_err(grant(&svc, &kind, "r2", &player, CREATOR_ROLE).await, Status::Conflict, USER_DELETED);
-    cleanup(&pool, &[&kind], &[&player]).await;
+    expect_err(grant(&svc, &kind, "r", &user, "ghost").await, Status::NotFound, UNKNOWN_ROLE);
+    expect_err(grant(&svc, &kind, "r", &user, CREATOR_ROLE).await, Status::Conflict, RESOURCE_DROPPED);
+    expect_err(grant(&svc, &kind, "r2", &user, CREATOR_ROLE).await, Status::Conflict, USER_DELETED);
+    cleanup(&pool, &[&kind], &[&user]).await;
 }
 
 fn spawn_drop(svc: &Arc<Service>, kind: &str, resource: &str) -> JoinHandle<Result<(), Error>> {
@@ -785,9 +785,9 @@ fn spawn_drop(svc: &Arc<Service>, kind: &str, resource: &str) -> JoinHandle<Resu
     tokio::spawn(async move { svc.drop_resource(kind, resource).await })
 }
 
-fn spawn_grant(svc: &Arc<Service>, kind: &str, resource: &str, player: &str) -> JoinHandle<Result<(), Error>> {
-    let (svc, kind, resource, player) = (svc.clone(), kind.to_string(), resource.to_string(), user(player));
-    tokio::spawn(async move { svc.grant(kind, resource, player, CREATOR_ROLE.into()).await })
+fn spawn_grant(svc: &Arc<Service>, kind: &str, resource: &str, user_id: &str) -> JoinHandle<Result<(), Error>> {
+    let (svc, kind, resource, user_id) = (svc.clone(), kind.to_string(), resource.to_string(), user(user_id));
+    tokio::spawn(async move { svc.grant(kind, resource, user_id, CREATOR_ROLE.into()).await })
 }
 
 /// Both orders of a grant and a drop of its resource, queued in that order behind a test
@@ -797,8 +797,8 @@ fn spawn_grant(svc: &Arc<Service>, kind: &str, resource: &str, player: &str) -> 
 async fn a_grant_racing_drop_resource_leaves_no_grant() {
     let Some(pool) = test_pool().await else { return };
     let _serial = HOLDER_LOCK.lock().await;
-    let player = unique_player(&pool).await;
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let user = unique_user(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&user])).await;
     let kind = unique_kind(&pool, "race-drop").await;
     declare(&svc, &kind, &["read"]).await;
     let store = Store { pool: pool.clone() };
@@ -808,7 +808,7 @@ async fn a_grant_racing_drop_resource_leaves_no_grant() {
         let holder_pid = backend_pid(&mut holder).await;
         store.lock_tx(&mut holder, resource_lock_key(&kind, resource)).await.unwrap();
         let spawn = |drop: bool| {
-            if drop { spawn_drop(&svc, &kind, resource) } else { spawn_grant(&svc, &kind, resource, &player) }
+            if drop { spawn_drop(&svc, &kind, resource) } else { spawn_grant(&svc, &kind, resource, &user) }
         };
         let first = spawn(drop_first);
         assert!(waiters(&pool, holder_pid, 1).await, "{resource}: the first op never waited on the lock");
@@ -874,8 +874,8 @@ async fn role_edits_check_the_catalog_and_compare_the_revision() {
 #[tokio::test]
 async fn set_creator_role_compares_the_kind_revision() {
     let Some(pool) = test_pool().await else { return };
-    let player = unique_player(&pool).await;
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let user_id = unique_user(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&user_id])).await;
     let kind = unique_kind(&pool, "creator").await;
     declare(&svc, &kind, &["read"]).await;
     svc.create_role(&kind, "editor", strings(&["read"])).await.unwrap();
@@ -887,8 +887,8 @@ async fn set_creator_role_compares_the_kind_revision() {
         kind_state(&pool, &kind).await,
         Some((OWNER.to_string(), strings(&["read"]), "editor".to_string(), 2))
     );
-    svc.grant_creator(kind.clone(), "r".into(), user(&player)).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await.as_deref(), Some("editor"));
+    svc.grant_creator(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
+    assert_eq!(grant_of(&pool, &kind, "r", &user_id).await.as_deref(), Some("editor"));
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -898,23 +898,23 @@ async fn set_creator_role_compares_the_kind_revision() {
 #[tokio::test]
 async fn delete_role_refuses_a_held_or_creator_role() {
     let Some(pool) = test_pool().await else { return };
-    let player = unique_player(&pool).await;
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let user_id = unique_user(&pool).await;
+    let (_ctx, svc) = wired(&pool, Some(&[&user_id])).await;
     let kind = unique_kind(&pool, "delete").await;
     declare(&svc, &kind, &["read"]).await;
     for role in ["viewer", "keeper", "editor"] {
         svc.create_role(&kind, role, strings(&["read"])).await.unwrap();
     }
 
-    grant(&svc, &kind, "r", &player, "viewer").await.unwrap();
+    grant(&svc, &kind, "r", &user_id, "viewer").await.unwrap();
     expect_err(svc.delete_role(&kind, "viewer").await, Status::Conflict, ROLE_IN_USE);
-    svc.revoke(kind.clone(), "r".into(), user(&player)).await.unwrap();
+    svc.revoke(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
     svc.delete_role(&kind, "viewer").await.unwrap();
     assert_eq!(role_state(&pool, &kind, "viewer").await, None);
 
-    svc.set_global_role(&kind, &user(&player), "keeper").await.unwrap();
+    svc.set_global_role(&kind, &user(&user_id), "keeper").await.unwrap();
     expect_err(svc.delete_role(&kind, "keeper").await, Status::Conflict, ROLE_IN_USE);
-    svc.clear_global_role(&kind, &user(&player)).await.unwrap();
+    svc.clear_global_role(&kind, &user(&user_id)).await.unwrap();
     svc.delete_role(&kind, "keeper").await.unwrap();
 
     expect_err(svc.delete_role(&kind, CREATOR_ROLE).await, Status::Invalid, FULL_CATALOG_ROLE);
@@ -931,27 +931,27 @@ async fn delete_role_refuses_a_held_or_creator_role() {
 #[tokio::test]
 async fn set_global_role_replaces_and_clear_is_idempotent() {
     let Some(pool) = test_pool().await else { return };
-    let (player, stranger) = (unique_player(&pool).await, unique_player(&pool).await);
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    let (user, stranger) = (unique_user(&pool).await, unique_user(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&user])).await;
     let (_down_ctx, down) = wired(&pool, None).await;
     let kind = unique_kind(&pool, "global").await;
     declare(&svc, &kind, &["read"]).await;
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
 
-    svc.set_global_role(&kind, &user(&player), "viewer").await.unwrap();
-    svc.set_global_role(&kind, &user(&player.to_uppercase()), CREATOR_ROLE).await.unwrap();
-    assert_eq!(global_of(&pool, &kind, &player).await.as_deref(), Some(CREATOR_ROLE));
-    let r = svc.set_global_role(&kind, &user(&player), "ghost").await;
+    svc.set_global_role(&kind, &user(&user), "viewer").await.unwrap();
+    svc.set_global_role(&kind, &user(&user.to_uppercase()), CREATOR_ROLE).await.unwrap();
+    assert_eq!(global_of(&pool, &kind, &user).await.as_deref(), Some(CREATOR_ROLE));
+    let r = svc.set_global_role(&kind, &user(&user), "ghost").await;
     expect_err(r, Status::NotFound, UNKNOWN_ROLE);
     let r = svc.set_global_role(&kind, &user(&stranger), "viewer").await;
     expect_err(r, Status::NotFound, UNKNOWN_USER);
-    let r = down.set_global_role(&kind, &user(&player), "viewer").await;
+    let r = down.set_global_role(&kind, &user(&user), "viewer").await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
-    assert_eq!(global_of(&pool, &kind, &player).await.as_deref(), Some(CREATOR_ROLE));
+    assert_eq!(global_of(&pool, &kind, &user).await.as_deref(), Some(CREATOR_ROLE));
 
-    svc.clear_global_role(&kind, &user(&player)).await.unwrap();
-    svc.clear_global_role(&kind, &user(&player)).await.unwrap();
-    assert_eq!(global_of(&pool, &kind, &player).await, None);
+    svc.clear_global_role(&kind, &user(&user)).await.unwrap();
+    svc.clear_global_role(&kind, &user(&user)).await.unwrap();
+    assert_eq!(global_of(&pool, &kind, &user).await, None);
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -1095,7 +1095,7 @@ fn holder(p: Principal, role: &str, global: bool) -> Holder {
 #[tokio::test]
 async fn actions_answer_the_global_and_the_resource_role() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[&p])).await;
     let kind = unique_kind(&pool, "qa").await;
     declare(&svc, &kind, &["delete", "read", "write"]).await;
@@ -1130,7 +1130,7 @@ async fn actions_answer_the_global_and_the_resource_role() {
 #[tokio::test]
 async fn a_redeclare_reshapes_every_answer_through_the_catalog() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[&p])).await;
     let kind = unique_kind(&pool, "qr").await;
     declare(&svc, &kind, &["read", "write"]).await;
@@ -1157,7 +1157,7 @@ async fn a_redeclare_reshapes_every_answer_through_the_catalog() {
 #[tokio::test]
 async fn resources_for_is_all_for_a_global_holder_and_pages_otherwise() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[&p])).await;
     let kind = unique_kind(&pool, "qp").await;
     declare(&svc, &kind, &["read", "write"]).await;
@@ -1196,7 +1196,7 @@ async fn resources_for_is_all_for_a_global_holder_and_pages_otherwise() {
 #[tokio::test]
 async fn resources_for_is_all_for_a_global_full_catalog_role_after_a_redeclare() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[&p])).await;
     let kind = unique_kind(&pool, "qc").await;
     declare(&svc, &kind, &["read"]).await;
@@ -1211,11 +1211,11 @@ async fn resources_for_is_all_for_a_global_full_catalog_role_after_a_redeclare()
 }
 
 #[tokio::test]
-async fn holders_page_by_principal_and_leave_out_a_deleted_player() {
+async fn holders_page_by_principal_and_leave_out_a_deleted_user() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let players = [unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await];
-    let ids: Vec<&str> = players.iter().map(String::as_str).collect();
+    let users = [unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await];
+    let ids: Vec<&str> = users.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
     let kind = unique_kind(&pool, "qh").await;
     declare(&svc, &kind, &["read"]).await;
@@ -1229,7 +1229,7 @@ async fn holders_page_by_principal_and_leave_out_a_deleted_player() {
     plant_purged(&pool, ids[2]).await;
 
     let page = |cursor: Option<String>| svc.holders(kind.clone(), "r1".into(), cursor, 2);
-    let live = sorted(vec![players[0].clone(), players[1].clone()]);
+    let live = sorted(vec![users[0].clone(), users[1].clone()]);
     let first = page(None).await.unwrap();
     // "client" sorts before "user".
     assert_eq!(
@@ -1250,8 +1250,8 @@ const B64_GARBAGE: &str = "bm90LWEtY3Vyc29y";
 async fn holders_of_kind_has_a_row_per_principal_role_and_scope() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let players = [unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await];
-    let ids: Vec<&str> = players.iter().map(String::as_str).collect();
+    let users = [unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await];
+    let ids: Vec<&str> = users.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
     let kind = unique_kind(&pool, "qk").await;
     declare(&svc, &kind, &["read", "write"]).await;
@@ -1306,8 +1306,8 @@ async fn holders_of_kind_has_a_row_per_principal_role_and_scope() {
 #[tokio::test]
 async fn an_exactly_full_last_page_has_no_next_cursor() {
     let Some(pool) = test_pool().await else { return };
-    let players = [unique_player(&pool).await, unique_player(&pool).await];
-    let ids: Vec<&str> = players.iter().map(String::as_str).collect();
+    let users = [unique_user(&pool).await, unique_user(&pool).await];
+    let ids: Vec<&str> = users.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
     let kind = unique_kind(&pool, "qf").await;
     declare(&svc, &kind, &["read"]).await;
@@ -1322,7 +1322,7 @@ async fn an_exactly_full_last_page_has_no_next_cursor() {
         Resources::Only { resources: strings(&["r1", "r2"]), next: None }
     );
     // Two grants on r1, and two (principal, role) rows on the kind.
-    let both: Vec<Holder> = sorted(players.to_vec()).iter().map(|p| holder(user(p), "reader", false)).collect();
+    let both: Vec<Holder> = sorted(users.to_vec()).iter().map(|p| holder(user(p), "reader", false)).collect();
     assert_eq!(
         svc.holders(kind.clone(), "r1".into(), None, 2).await.unwrap(),
         HoldersPage { holders: both.clone(), next: None }
@@ -1335,7 +1335,7 @@ async fn an_exactly_full_last_page_has_no_next_cursor() {
 #[tokio::test]
 async fn every_query_on_an_undeclared_kind_is_unknown_kind() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[])).await;
     let kind = unique_kind(&pool, "qu").await;
     let unknown = |r: Result<(), Error>| expect_err(r, Status::NotFound, UNKNOWN_KIND);
@@ -1377,18 +1377,18 @@ fn cursors_round_trip_and_refuse_what_this_module_did_not_mint() {
 
 // ---- the purge ----------------------------------------------------------------------------
 
-/// Serializes the tests that plant or sweep `authz.purged_players` or `authz.purged_clients`: a
+/// Serializes the tests that plant or sweep `authz.purged_users` or `authz.purged_clients`: a
 /// sweep claims every unswept tombstone in both, not only its own test's. Taken after [`HOLDER_LOCK`].
 pub(super) static PURGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// A fixed player id sorting below every random one, so the next fire claims it first.
-fn fixed_player(n: u64) -> String {
+/// A fixed user id sorting below every random one, so the next fire claims it first.
+fn fixed_user(n: u64) -> String {
     format!("00000000-0000-0000-0000-{n:012x}")
 }
 
 /// Deletes every tombstone and principal row in the fixed-id range, which only the purge tests
 /// use, so a red earlier run cannot starve this one's fire.
-async fn clear_fixed_players(pool: &PgPool) {
+async fn clear_fixed_users(pool: &PgPool) {
     for table in ["grants", "global_roles"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM authz.{table} WHERE principal_id LIKE '00000000-0000-0000-0000-%'"
@@ -1397,24 +1397,24 @@ async fn clear_fixed_players(pool: &PgPool) {
         .await
         .unwrap();
     }
-    sqlx::query("DELETE FROM authz.purged_players WHERE player_id < '00000000-0000-0000-0001-000000000000'")
+    sqlx::query("DELETE FROM authz.purged_users WHERE user_id < '00000000-0000-0000-0001-000000000000'")
         .execute(pool)
         .await
         .unwrap();
 }
 
-/// `Some(swept)` for a planted player, `None` for one never planted.
-async fn tombstone(pool: &PgPool, player: &str) -> Option<bool> {
-    sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM authz.purged_players WHERE player_id = $1::uuid")
-        .bind(player)
+/// `Some(swept)` for a planted user, `None` for one never planted.
+async fn tombstone(pool: &PgPool, user: &str) -> Option<bool> {
+    sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM authz.purged_users WHERE user_id = $1::uuid")
+        .bind(user)
         .fetch_optional(pool)
         .await
         .unwrap()
 }
 
-async fn plant_tombstone(svc: &Service, pool: &PgPool, player: &str) {
+async fn plant_tombstone(svc: &Service, pool: &PgPool, user: &str) {
     let mut tx = pool.begin().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut tx, player).await.unwrap();
+    svc.store.plant_purged_user_tx(&mut tx, user).await.unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -1450,23 +1450,23 @@ fn fired(name: &str) -> Vec<u8> {
 async fn the_tombstone_only_plants_and_never_resets_swept_at() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let player = fixed_player(0x10);
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    clear_fixed_users(&pool).await;
+    let user_id = fixed_user(0x10);
+    let (_ctx, svc) = wired(&pool, Some(&[&user_id])).await;
     let kind = unique_kind(&pool, "plant").await;
     declare(&svc, &kind, &["read"]).await;
-    grant(&svc, &kind, "r", &player, CREATOR_ROLE).await.unwrap();
-    svc.set_global_role(&kind, &user(&player), CREATOR_ROLE).await.unwrap();
+    grant(&svc, &kind, "r", &user_id, CREATOR_ROLE).await.unwrap();
+    svc.set_global_role(&kind, &user(&user_id), CREATOR_ROLE).await.unwrap();
 
-    plant_tombstone(&svc, &pool, &player).await;
-    assert_eq!(tombstone(&pool, &player).await, Some(false));
-    assert_eq!(principal_rows(&pool, &kind, "user", &player).await, 2, "planting deletes nothing");
+    plant_tombstone(&svc, &pool, &user_id).await;
+    assert_eq!(tombstone(&pool, &user_id).await, Some(false));
+    assert_eq!(principal_rows(&pool, &kind, "user", &user_id).await, 2, "planting deletes nothing");
 
     sweep(&svc, &pool).await;
-    assert_eq!(tombstone(&pool, &player).await, Some(true));
-    plant_tombstone(&svc, &pool, &player.to_uppercase()).await;
-    assert_eq!(tombstone(&pool, &player).await, Some(true), "a redelivery must not reset swept_at");
-    cleanup(&pool, &[&kind], &[&player]).await;
+    assert_eq!(tombstone(&pool, &user_id).await, Some(true));
+    plant_tombstone(&svc, &pool, &user_id.to_uppercase()).await;
+    assert_eq!(tombstone(&pool, &user_id).await, Some(true), "a redelivery must not reset swept_at");
+    cleanup(&pool, &[&kind], &[&user_id]).await;
 }
 
 /// The sweep deletes the deleted user's grants and global role, and leaves another user's and a
@@ -1475,15 +1475,15 @@ async fn the_tombstone_only_plants_and_never_resets_swept_at() {
 async fn the_sweep_deletes_the_users_rows_and_leaves_the_rest() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let (gone, kept) = (fixed_player(0x20), fixed_player(0x21));
+    clear_fixed_users(&pool).await;
+    let (gone, kept) = (fixed_user(0x20), fixed_user(0x21));
     let (_ctx, svc) = wired(&pool, Some(&[&gone, &kept])).await;
     let kind = unique_kind(&pool, "sweep").await;
     declare(&svc, &kind, &["read"]).await;
-    for player in [&gone, &kept] {
-        grant(&svc, &kind, "r1", player, CREATOR_ROLE).await.unwrap();
-        grant(&svc, &kind, "r2", player, CREATOR_ROLE).await.unwrap();
-        svc.set_global_role(&kind, &user(player), CREATOR_ROLE).await.unwrap();
+    for user_id in [&gone, &kept] {
+        grant(&svc, &kind, "r1", user_id, CREATOR_ROLE).await.unwrap();
+        grant(&svc, &kind, "r2", user_id, CREATOR_ROLE).await.unwrap();
+        svc.set_global_role(&kind, &user(user_id), CREATOR_ROLE).await.unwrap();
     }
     plant_client_grant(&pool, &kind, "r1", &gone, CREATOR_ROLE).await;
     plant_client_global_role(&pool, &kind, &gone, CREATOR_ROLE).await;
@@ -1494,7 +1494,7 @@ async fn the_sweep_deletes_the_users_rows_and_leaves_the_rest() {
     assert_eq!(tombstone(&pool, &gone).await, Some(true));
     assert_eq!(principal_rows(&pool, &kind, "user", &kept).await, 3);
     assert_eq!(tombstone(&pool, &kept).await, None);
-    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 2, "client rows are not a player's");
+    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 2, "client rows are not a user's");
 
     sweep(&svc, &pool).await;
     assert_eq!(principal_rows(&pool, &kind, "user", &kept).await, 3);
@@ -1508,10 +1508,10 @@ async fn the_sweep_deletes_the_users_rows_and_leaves_the_rest() {
 async fn a_variant_spelling_is_stored_canonical_and_swept() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let player = fixed_player(0x5abc);
-    let (upper, bare) = (player.to_uppercase(), player.replace('-', "").to_uppercase());
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    clear_fixed_users(&pool).await;
+    let user_id = fixed_user(0x5abc);
+    let (upper, bare) = (user_id.to_uppercase(), user_id.replace('-', "").to_uppercase());
+    let (_ctx, svc) = wired(&pool, Some(&[&user_id])).await;
     let kind = unique_kind(&pool, "spelling").await;
     declare(&svc, &kind, &["read"]).await;
     grant(&svc, &kind, "r1", &upper, CREATOR_ROLE).await.unwrap();
@@ -1525,12 +1525,12 @@ async fn a_variant_spelling_is_stored_canonical_and_swept() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(stored, vec![player.clone()]);
+    assert_eq!(stored, vec![user_id.clone()]);
 
     plant_tombstone(&svc, &pool, &upper).await;
     sweep(&svc, &pool).await;
-    assert_eq!(principal_rows(&pool, &kind, "user", &player).await, 0);
-    cleanup(&pool, &[&kind], &[&player]).await;
+    assert_eq!(principal_rows(&pool, &kind, "user", &user_id).await, 0);
+    cleanup(&pool, &[&kind], &[&user_id]).await;
 }
 
 /// A fire for another schedule sweeps nothing; the purge schedule's sweeps the same tombstone.
@@ -1538,13 +1538,13 @@ async fn a_variant_spelling_is_stored_canonical_and_swept() {
 async fn the_sweep_handler_ignores_a_foreign_schedule_name() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let player = fixed_player(0x30);
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    clear_fixed_users(&pool).await;
+    let user = fixed_user(0x30);
+    let (_ctx, svc) = wired(&pool, Some(&[&user])).await;
     let kind = unique_kind(&pool, "fired").await;
     declare(&svc, &kind, &["read"]).await;
-    grant(&svc, &kind, "r", &player, CREATOR_ROLE).await.unwrap();
-    plant_tombstone(&svc, &pool, &player).await;
+    grant(&svc, &kind, "r", &user, CREATOR_ROLE).await.unwrap();
+    plant_tombstone(&svc, &pool, &user).await;
     let handler = projection::PurgeSweepHandler { svc: svc.clone() };
 
     for (name, rows, swept) in [("some-other-job", 1, false), (projection::PURGE_SCHEDULE_NAME, 0, true)] {
@@ -1552,28 +1552,28 @@ async fn the_sweep_handler_ignores_a_foreign_schedule_name() {
         let delivery = Delivery { event_id: "authz:test", tx: AnyTx::new(&mut *tx) };
         handler.call(delivery, fired(name)).await.unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(principal_rows(&pool, &kind, "user", &player).await, rows, "after a {name} fire");
-        assert_eq!(tombstone(&pool, &player).await, Some(swept), "after a {name} fire");
+        assert_eq!(principal_rows(&pool, &kind, "user", &user).await, rows, "after a {name} fire");
+        assert_eq!(tombstone(&pool, &user).await, Some(swept), "after a {name} fire");
     }
-    cleanup(&pool, &[&kind], &[&player]).await;
+    cleanup(&pool, &[&kind], &[&user]).await;
 }
 
-/// One fire sweeps the lowest [`projection::PLAYERS_PER_FIRE`] of 65 tombstones; the next
+/// One fire sweeps the lowest [`projection::USERS_PER_FIRE`] of 65 tombstones; the next
 /// fire sweeps the last.
 #[tokio::test]
-async fn one_fire_sweeps_at_most_64_players() {
+async fn one_fire_sweeps_at_most_64_users() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let ids: Vec<String> = (0x100..0x100 + 65).map(fixed_player).collect();
+    clear_fixed_users(&pool).await;
+    let ids: Vec<String> = (0x100..0x100 + 65).map(fixed_user).collect();
     let (_ctx, svc) = wired(&pool, None).await;
     for id in &ids {
         plant_tombstone(&svc, &pool, id).await;
     }
     let unswept = || async {
         let rows: Vec<String> = sqlx::query_scalar(
-            "SELECT player_id::text FROM authz.purged_players \
-              WHERE player_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY player_id",
+            "SELECT user_id::text FROM authz.purged_users \
+              WHERE user_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY user_id",
         )
         .bind(&ids)
         .fetch_all(&pool)
@@ -1586,49 +1586,49 @@ async fn one_fire_sweeps_at_most_64_players() {
     assert_eq!(unswept().await, vec![ids[64].clone()]);
     sweep(&svc, &pool).await;
     assert!(unswept().await.is_empty());
-    clear_fixed_players(&pool).await;
+    clear_fixed_users(&pool).await;
 }
 
-/// A grant arriving while a sweep that swept its player is open waits on the player lock, then
+/// A grant arriving while a sweep that swept its user is open waits on the user lock, then
 /// finds the tombstone: Conflict and no row.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_grant_behind_an_open_sweep_is_player_deleted() {
+async fn a_grant_behind_an_open_sweep_is_user_deleted() {
     let Some(pool) = test_pool().await else { return };
     let _serial = HOLDER_LOCK.lock().await;
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let player = fixed_player(0x40);
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    clear_fixed_users(&pool).await;
+    let user = fixed_user(0x40);
+    let (_ctx, svc) = wired(&pool, Some(&[&user])).await;
     let kind = unique_kind(&pool, "behind").await;
     declare(&svc, &kind, &["read"]).await;
-    plant_tombstone(&svc, &pool, &player).await;
+    plant_tombstone(&svc, &pool, &user).await;
 
     let mut sweep_tx = pool.begin().await.unwrap();
     let holder = backend_pid(&mut sweep_tx).await;
     svc.sweep_purged(&mut sweep_tx, Duration::MAX).await.unwrap();
-    let racer = spawn_grant(&svc, &kind, "r", &player);
+    let racer = spawn_grant(&svc, &kind, "r", &user);
     let waiting = blocked_query(&pool, holder).await;
     assert!(
         waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
-        "the grant must wait on the player lock the open sweep holds, saw {waiting:?}"
+        "the grant must wait on the user lock the open sweep holds, saw {waiting:?}"
     );
     sweep_tx.commit().await.unwrap();
 
     expect_err(racer.await.unwrap(), Status::Conflict, USER_DELETED);
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await, None);
-    cleanup(&pool, &[&kind], &[&player]).await;
+    assert_eq!(grant_of(&pool, &kind, "r", &user).await, None);
+    cleanup(&pool, &[&kind], &[&user]).await;
 }
 
-/// A grant past its tombstone check when the player is deleted holds the player lock, so the
+/// A grant past its tombstone check when the user is deleted holds the user lock, so the
 /// sweep waits for it to commit and then deletes its row.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_grant_in_flight_when_the_sweep_starts_is_swept() {
     let Some(pool) = test_pool().await else { return };
     let _serial = HOLDER_LOCK.lock().await;
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let player = fixed_player(0x50);
-    let (_ctx, svc) = wired(&pool, Some(&[&player])).await;
+    clear_fixed_users(&pool).await;
+    let user = fixed_user(0x50);
+    let (_ctx, svc) = wired(&pool, Some(&[&user])).await;
     let kind = unique_kind(&pool, "inflight").await;
     declare(&svc, &kind, &["read"]).await;
 
@@ -1640,15 +1640,15 @@ async fn a_grant_in_flight_when_the_sweep_starts_is_swept() {
          VALUES ($1, 'r', 'user', $2, $3)",
     )
     .bind(&kind)
-    .bind(&player)
+    .bind(&user)
     .bind(CREATOR_ROLE)
     .execute(&mut *row_tx)
     .await
     .unwrap();
-    let racer = spawn_grant(&svc, &kind, "r", &player);
+    let racer = spawn_grant(&svc, &kind, "r", &user);
     let granter = blocked_pid(&pool, holder).await.expect("the grant must park on the uncommitted row");
 
-    plant_tombstone(&svc, &pool, &player).await;
+    plant_tombstone(&svc, &pool, &user).await;
     let sweeper = tokio::spawn({
         let (svc, pool) = (svc.clone(), pool.clone());
         async move { sweep(&svc, &pool).await }
@@ -1656,29 +1656,29 @@ async fn a_grant_in_flight_when_the_sweep_starts_is_swept() {
     let waiting = blocked_query(&pool, granter).await;
     assert!(
         waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
-        "the sweep must wait on the player lock the in-flight grant holds, saw {waiting:?}"
+        "the sweep must wait on the user lock the in-flight grant holds, saw {waiting:?}"
     );
     row_tx.rollback().await.unwrap();
 
     racer.await.unwrap().unwrap();
     sweeper.await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r", &player).await, None);
-    assert_eq!(tombstone(&pool, &player).await, Some(true));
-    expect_err(grant(&svc, &kind, "r", &player, CREATOR_ROLE).await, Status::Conflict, USER_DELETED);
-    cleanup(&pool, &[&kind], &[&player]).await;
+    assert_eq!(grant_of(&pool, &kind, "r", &user).await, None);
+    assert_eq!(tombstone(&pool, &user).await, Some(true));
+    expect_err(grant(&svc, &kind, "r", &user, CREATOR_ROLE).await, Status::Conflict, USER_DELETED);
+    cleanup(&pool, &[&kind], &[&user]).await;
 }
 
-/// A drop of a resource on which a sweep holds one deleted player's rows and has yet to sweep
+/// A drop of a resource on which a sweep holds one deleted user's rows and has yet to sweep
 /// another's: the drop waits on the first row the sweep holds without holding the second, so
-/// the sweep finishes and then the drop does. Player `b` sorts after `a` but its row is
+/// the sweep finishes and then the drop does. User `b` sorts after `a` but its row is
 /// written first, so a drop locking in write order would hold it and deadlock the sweep.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_drop_racing_a_sweep_waits_and_never_deadlocks() {
     let Some(pool) = test_pool().await else { return };
     let _serial = HOLDER_LOCK.lock().await;
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let (a, b) = (fixed_player(0x60), fixed_player(0x61));
+    clear_fixed_users(&pool).await;
+    let (a, b) = (fixed_user(0x60), fixed_user(0x61));
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let kind = unique_kind(&pool, "dropsweep").await;
     declare(&svc, &kind, &["read"]).await;
@@ -1687,10 +1687,10 @@ async fn a_drop_racing_a_sweep_waits_and_never_deadlocks() {
     plant_tombstone(&svc, &pool, &a).await;
     plant_tombstone(&svc, &pool, &b).await;
 
-    // Holding b's player lock parks the sweep after it deleted a's rows.
+    // Holding b's user lock parks the sweep after it deleted a's rows.
     let mut gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut gate).await;
-    svc.store.lock_tx(&mut gate, player_lock_key(&b)).await.unwrap();
+    svc.store.lock_tx(&mut gate, user_lock_key(&b)).await.unwrap();
     let mut sweep_tx = pool.begin().await.unwrap();
     let sweep_pid = backend_pid(&mut sweep_tx).await;
     let sweeper = tokio::spawn({
@@ -1703,7 +1703,7 @@ async fn a_drop_racing_a_sweep_waits_and_never_deadlocks() {
     let waiting = blocked_query(&pool, gate_pid).await;
     assert!(
         waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
-        "the sweep must park on b's player lock, saw {waiting:?}"
+        "the sweep must park on b's user lock, saw {waiting:?}"
     );
 
     let dropper = spawn_drop(&svc, &kind, "r");
@@ -1943,16 +1943,16 @@ async fn holder_listings_leave_out_a_deleted_client() {
 }
 
 /// The sweep deletes the deleted client's grants and global role, and leaves another client's, a
-/// player's and a user row under the deleted client's id; a second fire changes nothing.
+/// user's and a user row under the deleted client's id; a second fire changes nothing.
 #[tokio::test]
 async fn the_sweep_deletes_the_clients_rows_and_leaves_the_rest() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
+    clear_fixed_users(&pool).await;
     clear_fixed_clients(&pool).await;
     let (gone, kept) = (fixed_client("sweep-gone"), fixed_client("sweep-kept"));
-    let player = fixed_player(0x70);
-    let (_ctx, svc) = wired_with_clients(&pool, Some(&[&player]), Some(&[&gone, &kept])).await;
+    let user_id = fixed_user(0x70);
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[&user_id]), Some(&[&gone, &kept])).await;
     let kind = unique_kind(&pool, "csweep").await;
     declare(&svc, &kind, &["read"]).await;
     for id in [&gone, &kept] {
@@ -1960,8 +1960,8 @@ async fn the_sweep_deletes_the_clients_rows_and_leaves_the_rest() {
         client_grant(&svc, &kind, "r2", id).await.unwrap();
         svc.set_global_role(&kind, &client(id), CREATOR_ROLE).await.unwrap();
     }
-    grant(&svc, &kind, "r1", &player, CREATOR_ROLE).await.unwrap();
-    svc.set_global_role(&kind, &user(&player), CREATOR_ROLE).await.unwrap();
+    grant(&svc, &kind, "r1", &user_id, CREATOR_ROLE).await.unwrap();
+    svc.set_global_role(&kind, &user(&user_id), CREATOR_ROLE).await.unwrap();
     sqlx::query(
         "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
          VALUES ($1, 'r1', 'user', $2, $3)",
@@ -1979,14 +1979,14 @@ async fn the_sweep_deletes_the_clients_rows_and_leaves_the_rest() {
     assert_eq!(client_tombstone(&pool, &gone).await, Some(true));
     assert_eq!(principal_rows(&pool, &kind, "client", &kept).await, 3);
     assert_eq!(client_tombstone(&pool, &kept).await, None);
-    assert_eq!(principal_rows(&pool, &kind, "user", &player).await, 2);
+    assert_eq!(principal_rows(&pool, &kind, "user", &user_id).await, 2);
     assert_eq!(principal_rows(&pool, &kind, "user", &gone).await, 1, "a user row is not a client's");
 
     sweep(&svc, &pool).await;
     assert_eq!(principal_rows(&pool, &kind, "client", &kept).await, 3);
-    assert_eq!(principal_rows(&pool, &kind, "user", &player).await, 2);
+    assert_eq!(principal_rows(&pool, &kind, "user", &user_id).await, 2);
     assert_eq!(principal_rows(&pool, &kind, "user", &gone).await, 1);
-    cleanup(&pool, &[&kind], &[&player]).await;
+    cleanup(&pool, &[&kind], &[&user_id]).await;
     clear_fixed_clients(&pool).await;
 }
 
@@ -2025,28 +2025,28 @@ async fn one_fire_sweeps_at_most_64_clients_in_bytewise_order() {
 }
 
 /// A drop of a resource on which a sweep holds a deleted client's row and has yet to sweep a
-/// deleted player's: the sweep takes clients before players, the order the drop locks rows in,
-/// so the drop waits on the client's row without holding the player's, and both commit.
+/// deleted user's: the sweep takes clients before users, the order the drop locks rows in,
+/// so the drop waits on the client's row without holding the user's, and both commit.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_drop_racing_a_client_and_player_sweep_never_deadlocks() {
+async fn a_drop_racing_a_client_and_user_sweep_never_deadlocks() {
     let Some(pool) = test_pool().await else { return };
     let _serial = HOLDER_LOCK.lock().await;
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
+    clear_fixed_users(&pool).await;
     clear_fixed_clients(&pool).await;
-    let (bot, player) = (fixed_client("dropsweep"), fixed_player(0x80));
-    let (_ctx, svc) = wired_with_clients(&pool, Some(&[&player]), Some(&[&bot])).await;
+    let (bot, user) = (fixed_client("dropsweep"), fixed_user(0x80));
+    let (_ctx, svc) = wired_with_clients(&pool, Some(&[&user]), Some(&[&bot])).await;
     let kind = unique_kind(&pool, "cdropsweep").await;
     declare(&svc, &kind, &["read"]).await;
-    grant(&svc, &kind, "r", &player, CREATOR_ROLE).await.unwrap();
+    grant(&svc, &kind, "r", &user, CREATOR_ROLE).await.unwrap();
     client_grant(&svc, &kind, "r", &bot).await.unwrap();
     plant_client_tombstone(&svc, &pool, &bot).await;
-    plant_tombstone(&svc, &pool, &player).await;
+    plant_tombstone(&svc, &pool, &user).await;
 
-    // Holding the player's lock parks the sweep after it deleted the client's rows.
+    // Holding the user's lock parks the sweep after it deleted the client's rows.
     let mut gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut gate).await;
-    svc.store.lock_tx(&mut gate, player_lock_key(&player)).await.unwrap();
+    svc.store.lock_tx(&mut gate, user_lock_key(&user)).await.unwrap();
     let mut sweep_tx = pool.begin().await.unwrap();
     let sweep_pid = backend_pid(&mut sweep_tx).await;
     let sweeper = tokio::spawn({
@@ -2059,7 +2059,7 @@ async fn a_drop_racing_a_client_and_player_sweep_never_deadlocks() {
     let waiting = blocked_query(&pool, gate_pid).await;
     assert!(
         waiting.as_deref().is_some_and(|q| q.contains("pg_advisory_xact_lock")),
-        "the sweep must park on the player's lock, saw {waiting:?}"
+        "the sweep must park on the user's lock, saw {waiting:?}"
     );
 
     let dropper = spawn_drop(&svc, &kind, "r");
@@ -2077,8 +2077,8 @@ async fn a_drop_racing_a_client_and_player_sweep_never_deadlocks() {
     assert_eq!(grants_on(&pool, &kind, "r").await, 0);
     assert!(is_dropped(&pool, &kind, "r").await);
     assert_eq!(client_tombstone(&pool, &bot).await, Some(true));
-    assert_eq!(tombstone(&pool, &player).await, Some(true));
-    cleanup(&pool, &[&kind], &[&player]).await;
+    assert_eq!(tombstone(&pool, &user).await, Some(true));
+    cleanup(&pool, &[&kind], &[&user]).await;
     clear_fixed_clients(&pool).await;
 }
 
@@ -2113,7 +2113,7 @@ fn role_entry(name: &str, actions: &[&str], full_catalog: bool, revision: i64, h
 #[tokio::test]
 async fn roles_show_what_holders_get_and_count_every_holder_row() {
     let Some(pool) = test_pool().await else { return };
-    let (p, q) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (p, q) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&p, &q])).await;
     let kind = unique_kind(&pool, "roles").await;
     declare(&svc, &kind, &["delete", "read", "write"]).await;
@@ -2145,8 +2145,8 @@ async fn roles_show_what_holders_get_and_count_every_holder_row() {
 #[tokio::test]
 async fn global_and_grants_pages_page_filter_and_refuse_a_foreign_cursor() {
     let Some(pool) = test_pool().await else { return };
-    let players = sorted(vec![unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await]);
-    let ids: Vec<&str> = players.iter().map(String::as_str).collect();
+    let users = sorted(vec![unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await]);
+    let ids: Vec<&str> = users.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
     let kind = unique_kind(&pool, "pages").await;
     declare(&svc, &kind, &["read"]).await;
@@ -2214,7 +2214,7 @@ async fn global_and_grants_pages_page_filter_and_refuse_a_foreign_cursor() {
 #[tokio::test]
 async fn every_operator_read_of_an_undeclared_kind_is_unknown_kind() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[])).await;
     let kind = unique_kind(&pool, "ou").await;
     let unknown = |r: Result<(), Error>| expect_err(r, Status::NotFound, UNKNOWN_KIND);
@@ -2288,7 +2288,7 @@ async fn explained(svc: &Service, kind: &str, principal: Principal, resource: Op
 #[tokio::test]
 async fn explain_names_the_role_behind_each_half_of_the_answer() {
     let Some(pool) = test_pool().await else { return };
-    let (p, q) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (p, q) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&p, &q])).await;
     let kind = unique_kind(&pool, "explain").await;
     declare(&svc, &kind, &["delete", "read", "write"]).await;
@@ -2330,21 +2330,21 @@ async fn explain_names_the_role_behind_each_half_of_the_answer() {
     cleanup(&pool, &[&kind], &[]).await;
 }
 
-/// A deleted player not yet swept still holds rows: `actions` answers them and the role count
-/// and `delete_role` see them, while the pages leave the player out; the sweep removes them.
+/// A deleted user not yet swept still holds rows: `actions` answers them and the role count
+/// and `delete_role` see them, while the pages leave the user out; the sweep removes them.
 #[tokio::test]
-async fn a_purge_pending_player_is_answered_flagged_and_counted_until_the_sweep() {
+async fn a_purge_pending_user_is_answered_flagged_and_counted_until_the_sweep() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    clear_fixed_players(&pool).await;
-    let (gone, kept) = (fixed_player(0x70), fixed_player(0x71));
+    clear_fixed_users(&pool).await;
+    let (gone, kept) = (fixed_user(0x70), fixed_user(0x71));
     let (_ctx, svc) = wired(&pool, Some(&[&gone, &kept])).await;
     let kind = unique_kind(&pool, "pending").await;
     declare(&svc, &kind, &["read"]).await;
     svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
-    for player in [&gone, &kept] {
-        svc.set_global_role(&kind, &user(player), "reader").await.unwrap();
-        grant(&svc, &kind, "r1", player, "reader").await.unwrap();
+    for user_id in [&gone, &kept] {
+        svc.set_global_role(&kind, &user(user_id), "reader").await.unwrap();
+        grant(&svc, &kind, "r1", user_id, "reader").await.unwrap();
     }
     plant_tombstone(&svc, &pool, &gone).await;
 

@@ -17,25 +17,25 @@ use crate::Authz;
 
 const OWNER: &str = "owner-admin";
 
-/// The accounts `Directory` stand-in: every id names a player, and the handle
-/// `player#<id>` names the player `<id>`; any other handle names none.
+/// The accounts `Directory` stand-in: every id names a user, and the handle
+/// `user#<id>` names the user `<id>`; any other handle names none.
 struct Handles;
 
 #[async_trait]
 impl accountsapi::Directory for Handles {
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
-        Ok(ids.into_iter().map(|player_id| accountsapi::UserSummary { user_id: player_id, ..Default::default() }).collect())
+        Ok(ids.into_iter().map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() }).collect())
     }
 
     async fn find_by_handle(&self, handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
         Ok(handle
-            .strip_prefix("player#")
+            .strip_prefix("user#")
             .map(|id| accountsapi::UserSummary { user_id: id.to_string(), ..Default::default() }))
     }
 }
 
-fn handle(player: &str) -> String {
-    format!("player#{player}")
+fn handle(user: &str) -> String {
+    format!("user#{user}")
 }
 
 /// The accounts `ClientDirectory` stand-in: every id names a client shown as `Game <id>`,
@@ -85,8 +85,8 @@ async fn wired(pool: &PgPool) -> (Context, Arc<Service>) {
     (ctx, svc)
 }
 
-/// `n` player ids, by id.
-async fn players(pool: &PgPool, n: i32) -> Vec<String> {
+/// `n` user ids, by id.
+async fn users(pool: &PgPool, n: i32) -> Vec<String> {
     sqlx::query_scalar(
         "SELECT id FROM (SELECT gen_random_uuid()::text AS id FROM generate_series(1, $1)) p ORDER BY id COLLATE \"C\"",
     )
@@ -317,7 +317,7 @@ fn text_filters(keys: &[&str]) -> Vec<(String, FilterKind)> {
     keys.iter().map(|k| (k.to_string(), FilterKind::Text)).collect()
 }
 
-fn player_link(id: &str) -> Option<Link> {
+fn user_link(id: &str) -> Option<Link> {
     Some(Link::Entity(EntityRef { kind: "user".to_string(), id: id.to_string() }))
 }
 
@@ -338,7 +338,7 @@ async fn the_roles_tab_is_the_role_matrix() {
         .await
         .unwrap();
     svc.create_role(&kind, "editor", vec!["read".into(), "write".into()]).await.unwrap();
-    let p = players(&pool, 2).await;
+    let p = users(&pool, 2).await;
     svc.set_global_role(&kind, &user(&p[0]), "editor").await.unwrap();
     svc.grant(kind.clone(), "doc-1".into(), user(&p[1]), "editor".into()).await.unwrap();
     let admin = AuthzAdmin::new(svc);
@@ -383,7 +383,7 @@ async fn the_roles_tab_is_the_role_matrix() {
     cleanup(&pool, &kind).await;
 }
 
-/// The Global tab pages by principal, each a player link; a kind with no global role is the
+/// The Global tab pages by principal, each a user link; a kind with no global role is the
 /// empty state.
 #[tokio::test]
 async fn the_global_tab_pages_the_global_roles() {
@@ -395,7 +395,7 @@ async fn the_global_tab_pages_the_global_roles() {
     let (title, _) = empty_state(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
     assert_eq!(title, NO_GLOBAL);
 
-    let p = players(&pool, PAGE_SIZE as i32 + 1).await;
+    let p = users(&pool, PAGE_SIZE as i32 + 1).await;
     for id in &p {
         svc.set_global_role(&kind, &user(id), CREATOR_ROLE).await.unwrap();
     }
@@ -408,13 +408,13 @@ async fn the_global_tab_pages_the_global_roles() {
     assert_eq!(rows.len(), p.len());
     for (row, id) in rows.iter().zip(&p) {
         assert_eq!(cells(row), vec![(&CellKind::User, id.as_str()), (&CellKind::Mono, CREATOR_ROLE)]);
-        assert_eq!(row.cells[0].link, player_link(id));
+        assert_eq!(row.cells[0].link, user_link(id));
     }
     cleanup(&pool, &kind).await;
 }
 
-/// The Grants tab pages by resource then principal and narrows to a resource, a player by
-/// handle and a player by id; an unknown handle and a filter matching nothing are their own
+/// The Grants tab pages by resource then principal and narrows to a resource, a user by
+/// handle and a user by id; an unknown handle and a filter matching nothing are their own
 /// empty states.
 #[tokio::test]
 async fn the_grants_tab_pages_and_filters_the_grants() {
@@ -426,7 +426,7 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
     let (title, _) = empty_state(admin.panel(tab_query(GRANTS, &kind, &[], None)).await.unwrap());
     assert_eq!(title, NO_GRANTS);
 
-    let p = players(&pool, 2).await;
+    let p = users(&pool, 2).await;
     let (a, b) = (p[0].as_str(), p[1].as_str());
     let resources: Vec<String> = (0..=PAGE_SIZE).map(|n| format!("res-{n:02}")).collect();
     for r in &resources {
@@ -448,7 +448,7 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
         .iter()
         .chain(&second.rows)
         .map(|r| {
-            assert_eq!(r.cells[1].link, player_link(&r.cells[1].value));
+            assert_eq!(r.cells[1].link, user_link(&r.cells[1].value));
             (r.cells[0].value.clone(), r.cells[1].value.clone())
         })
         .collect();
@@ -472,7 +472,7 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
     let grant_filters = text_filters(&[PARAM_RESOURCE, PARAM_USER]);
     let unknown = tab_query(GRANTS, &kind, &[(PARAM_USER, "nobody#0001")], None);
     let (filters, note) = narrowed_state(admin.panel(unknown).await.unwrap());
-    assert_eq!((filters, note.as_str()), (grant_filters.clone(), "No player has the handle nobody#0001."));
+    assert_eq!((filters, note.as_str()), (grant_filters.clone(), "No user has the handle nobody#0001."));
     let filtered = tab_query(GRANTS, &kind, &[(PARAM_RESOURCE, "res-99"), (PARAM_USER, &handle(a))], None);
     let (filters, note) = narrowed_state(admin.panel(filtered).await.unwrap());
     assert_eq!((filters, note.as_str()), (grant_filters, NO_MATCHING_GRANTS));
@@ -483,8 +483,8 @@ fn effective_rows(table: &DataTable) -> Vec<Vec<&str>> {
     table.rows.iter().map(|r| r.cells.iter().map(|c| c.value.as_str()).collect()).collect()
 }
 
-/// The Effective tab answers what the player is answered, each action with the global and the
-/// resource role behind it; no player and an unknown handle are empty tables that keep the
+/// The Effective tab answers what the user is answered, each action with the global and the
+/// resource role behind it; no user and an unknown handle are empty tables that keep the
 /// filters.
 #[tokio::test]
 async fn the_effective_tab_names_the_roles_behind_each_action() {
@@ -496,7 +496,7 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
         .unwrap();
     svc.create_role(&kind, "editor", vec!["read".into(), "write".into()]).await.unwrap();
     svc.create_role(&kind, "viewer", vec!["read".into()]).await.unwrap();
-    let p = players(&pool, 1).await;
+    let p = users(&pool, 1).await;
     svc.set_global_role(&kind, &user(&p[0]), "viewer").await.unwrap();
     svc.grant(kind.clone(), "doc-1".into(), user(&p[0]), "editor".into()).await.unwrap();
     let admin = AuthzAdmin::new(svc);
@@ -504,10 +504,10 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
 
     let effective_filters = text_filters(&[PARAM_USER, PARAM_RESOURCE]);
     let (filters, note) = narrowed_state(admin.panel(tab_query(EFFECTIVE, &kind, &[], None)).await.unwrap());
-    assert_eq!((filters, note.as_str()), (effective_filters.clone(), NO_PLAYER));
+    assert_eq!((filters, note.as_str()), (effective_filters.clone(), NO_USER));
     let unknown = tab_query(EFFECTIVE, &kind, &[(PARAM_USER, "nobody#0001")], None);
     let (filters, note) = narrowed_state(admin.panel(unknown).await.unwrap());
-    assert_eq!((filters, note.as_str()), (effective_filters, "No player has the handle nobody#0001."));
+    assert_eq!((filters, note.as_str()), (effective_filters, "No user has the handle nobody#0001."));
 
     let on_doc = tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &h), (PARAM_RESOURCE, "doc-1")], None);
     let body = admin.panel(on_doc).await.unwrap();
@@ -534,18 +534,18 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
     cleanup(&pool, &kind).await;
 }
 
-/// A deleted player not yet swept still answers its roles; the tab reaches it by id, since
+/// A deleted user not yet swept still answers its roles; the tab reaches it by id, since
 /// accounts no longer resolves its handle, and flags it purge pending.
 #[tokio::test]
-async fn the_effective_tab_flags_a_player_whose_purge_is_pending() {
+async fn the_effective_tab_flags_a_user_whose_purge_is_pending() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
     svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
-    let p = players(&pool, 1).await;
+    let p = users(&pool, 1).await;
     svc.set_global_role(&kind, &user(&p[0]), CREATOR_ROLE).await.unwrap();
-    sqlx::query("INSERT INTO authz.purged_players (player_id) VALUES ($1::uuid)")
+    sqlx::query("INSERT INTO authz.purged_users (user_id) VALUES ($1::uuid)")
         .bind(&p[0])
         .execute(&pool)
         .await
@@ -556,9 +556,9 @@ async fn the_effective_tab_flags_a_player_whose_purge_is_pending() {
     assert_eq!(body.banner, Some(Banner { tone: Tone::Warn, text: PURGE_PENDING.to_string() }));
     assert_eq!(effective_rows(&table(body)), vec![vec!["read", "true", CREATOR_ROLE, "—"]]);
     let (title, _) = empty_state(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
-    assert_eq!(title, NO_GLOBAL, "the Global tab leaves out a deleted player");
+    assert_eq!(title, NO_GLOBAL, "the Global tab leaves out a deleted user");
 
-    let _ = sqlx::query("DELETE FROM authz.purged_players WHERE player_id = $1::uuid").bind(&p[0]).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM authz.purged_users WHERE user_id = $1::uuid").bind(&p[0]).execute(&pool).await;
     cleanup(&pool, &kind).await;
 }
 
@@ -582,7 +582,7 @@ impl accountsapi::Directory for Failing {
 /// A handle the directory refuses as Invalid stays Invalid; any other directory failure is
 /// Unavailable, never an empty page.
 #[tokio::test]
-async fn a_directory_failure_on_the_player_filter_is_its_own_error() {
+async fn a_directory_failure_on_the_user_filter_is_its_own_error() {
     let Some(pool) = test_pool().await else { return };
     for (status, expected) in [(Status::Invalid, Status::Invalid), (Status::Internal, Status::Unavailable)] {
         let ctx = Context::with_db(pool.clone());
@@ -747,7 +747,7 @@ async fn the_role_actions_reach_the_service() {
     let e = admin.invoke(call(ROLE_DELETE, &kind, Some(CREATOR_ROLE), &[], None)).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, FULL_CATALOG_ROLE));
 
-    let p = players(&pool, 1).await;
+    let p = users(&pool, 1).await;
     svc.set_global_role(&kind, &user(&p[0]), "editor").await.unwrap();
     let e = admin.invoke(call(ROLE_DELETE, &kind, Some("editor"), &[], None)).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROLE_IN_USE));
@@ -794,14 +794,14 @@ async fn the_global_actions_act_on_the_row_they_showed() {
     let kind = unique_kind(&pool).await;
     svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
     svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
-    let p = players(&pool, 1).await;
+    let p = users(&pool, 1).await;
     let admin = AuthzAdmin::new(svc.clone());
 
     let f = form_of(admin.prepare(prep(GLOBAL_SET, &kind, None)).await.unwrap());
     assert_eq!(defaults(&f), vec![(FIELD_USER, None), (FIELD_CLIENT, None), (FIELD_ROLE, None)]);
-    let set = |player: &str, role: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_USER, player), (FIELD_ROLE, role)], None);
-    assert_eq!(field_err(admin.invoke(set("nobody#1", "editor")).await.unwrap(), FIELD_USER), unknown_player("nobody#1"));
-    assert_eq!(field_err(admin.invoke(set("player#bad", "editor")).await.unwrap(), FIELD_USER), MALFORMED_USER_ID);
+    let set = |user: &str, role: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_USER, user), (FIELD_ROLE, role)], None);
+    assert_eq!(field_err(admin.invoke(set("nobody#1", "editor")).await.unwrap(), FIELD_USER), unknown_user("nobody#1"));
+    assert_eq!(field_err(admin.invoke(set("user#bad", "editor")).await.unwrap(), FIELD_USER), MALFORMED_USER_ID);
     assert_eq!(field_err(admin.invoke(set(&handle(&p[0]), "ghost")).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
     assert_ok(admin.invoke(set(&handle(&p[0]), "editor")).await.unwrap());
 
@@ -835,7 +835,7 @@ async fn the_global_actions_act_on_the_row_they_showed() {
     assert_eq!(c.title, format!("Clear global role {CREATOR_ROLE}?"));
     assert_ok(admin.invoke(clear(&stale_item)).await.unwrap());
     assert_eq!(svc.explain(&user(&p[0]), &kind, None).await.unwrap().global, None);
-    assert_eq!(admin.invoke(clear("editor not-a-player")).await.unwrap_err().status, Status::Invalid);
+    assert_eq!(admin.invoke(clear("editor not-a-user")).await.unwrap_err().status, Status::Invalid);
     cleanup(&pool, &kind).await;
 }
 
@@ -849,7 +849,7 @@ async fn the_grant_actions_act_on_the_row_they_showed() {
     svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
     svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
     svc.drop_resource(kind.clone(), "gone".into()).await.unwrap();
-    let p = players(&pool, 1).await;
+    let p = users(&pool, 1).await;
     let admin = AuthzAdmin::new(svc.clone());
 
     let f = form_of(admin.prepare(prep(GRANT_SET, &kind, None)).await.unwrap());
@@ -880,9 +880,9 @@ async fn the_grant_actions_act_on_the_row_they_showed() {
     cleanup(&pool, &kind).await;
 }
 
-/// The role `player` holds on the kind, or with `resource` on that resource.
-async fn held_role(svc: &Service, kind: &str, player: &str, resource: Option<&str>) -> Option<String> {
-    role_held(svc, kind, &user(player), resource).await
+/// The role `user` holds on the kind, or with `resource` on that resource.
+async fn held_role(svc: &Service, kind: &str, user_id: &str, resource: Option<&str>) -> Option<String> {
+    role_held(svc, kind, &user(user_id), resource).await
 }
 
 /// The role `principal` holds on the kind, or with `resource` on that resource.
@@ -913,7 +913,7 @@ async fn a_row_changed_after_prepare_keeps_the_other_operators_role() {
     svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
     svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
     svc.create_role(&kind, "viewer", vec!["read".into()]).await.unwrap();
-    let p = players(&pool, 1).await;
+    let p = users(&pool, 1).await;
     let admin = AuthzAdmin::new(svc.clone());
 
     svc.set_global_role(&kind, &user(&p[0]), "editor").await.unwrap();
@@ -953,25 +953,25 @@ async fn a_row_changed_after_prepare_keeps_the_other_operators_role() {
     cleanup(&pool, &kind).await;
 }
 
-/// A deleted player and one the directory does not know are the player field's error; a
+/// A deleted user and one the directory does not know are the user field's error; a
 /// directory outage is Unavailable.
 #[tokio::test]
-async fn a_deleted_unknown_or_unreachable_player_is_answered_on_the_set_forms() {
+async fn a_deleted_unknown_or_unreachable_user_is_answered_on_the_set_forms() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
     svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
-    let p = players(&pool, 2).await;
-    sqlx::query("INSERT INTO authz.purged_players (player_id) VALUES ($1::uuid)")
+    let p = users(&pool, 2).await;
+    sqlx::query("INSERT INTO authz.purged_users (user_id) VALUES ($1::uuid)")
         .bind(&p[0])
         .execute(&pool)
         .await
         .unwrap();
     let admin = AuthzAdmin::new(svc);
-    let set = |player: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_USER, player), (FIELD_ROLE, CREATOR_ROLE)], None);
+    let set = |user: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_USER, user), (FIELD_ROLE, CREATOR_ROLE)], None);
     assert_eq!(field_err(admin.invoke(set(&p[0])).await.unwrap(), FIELD_USER), USER_DELETED);
-    let _ = sqlx::query("DELETE FROM authz.purged_players WHERE player_id = $1::uuid").bind(&p[0]).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM authz.purged_users WHERE user_id = $1::uuid").bind(&p[0]).execute(&pool).await;
 
     let ctx = Context::with_db(pool.clone());
     let module = Authz::new();
@@ -1002,7 +1002,7 @@ fn field_errs(o: InvokeOutcome) -> BTreeMap<String, String> {
 }
 
 /// A client gets a global role and a grant by its id, the toast naming it by its display name,
-/// and its Global and Grants rows carry the player rows' actions, which act on the client.
+/// and its Global and Grants rows carry the user rows' actions, which act on the client.
 #[tokio::test]
 async fn a_client_is_set_granted_and_acted_on_by_its_id() {
     let Some(pool) = test_pool().await else { return };
@@ -1058,15 +1058,15 @@ async fn a_client_is_set_granted_and_acted_on_by_its_id() {
     cleanup(&pool, &kind).await;
 }
 
-/// A set form naming neither a player nor a client, or both, is refused on both fields and
+/// A set form naming neither a user nor a client, or both, is refused on both fields and
 /// writes nothing.
 #[tokio::test]
-async fn a_set_form_names_exactly_one_of_player_and_client() {
+async fn a_set_form_names_exactly_one_of_user_and_client() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
     svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
-    let p = players(&pool, 1).await;
+    let p = users(&pool, 1).await;
     let h = handle(&p[0]);
     let admin = AuthzAdmin::new(svc.clone());
     let both_fields = BTreeMap::from([

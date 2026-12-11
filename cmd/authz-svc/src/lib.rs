@@ -10,7 +10,7 @@ use lifecycle::{Module, ProcessWiring};
 /// dials accounts-svc over the QUIC edge: `Authz::requires` declares `accounts` and its
 /// `init` resolves `require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY)` and
 /// `require::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY)` (a grant
-/// checks its player or client exists), so the stub `provide`s an edge-backed client of each
+/// checks its user or client exists), so the stub `provide`s an edge-backed client of each
 /// under the same key.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![

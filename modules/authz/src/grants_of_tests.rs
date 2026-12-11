@@ -12,8 +12,8 @@ fn row(resource: &str, role: &str) -> Grant {
 #[tokio::test]
 async fn grants_of_pages_one_principals_grants_on_one_kind_by_resource() {
     let Some(pool) = test_pool().await else { return };
-    let players = [unique_player(&pool).await, unique_player(&pool).await];
-    let ids: Vec<&str> = players.iter().map(String::as_str).collect();
+    let users = [unique_user(&pool).await, unique_user(&pool).await];
+    let ids: Vec<&str> = users.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
     let kind = unique_kind(&pool, "go").await;
     let other = unique_kind(&pool, "go").await;
@@ -56,10 +56,10 @@ async fn grants_of_pages_one_principals_grants_on_one_kind_by_resource() {
 }
 
 #[tokio::test]
-async fn grants_of_a_deleted_player_is_an_empty_page() {
+async fn grants_of_a_deleted_user_is_an_empty_page() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
     let kind = unique_kind(&pool, "gd").await;
     declare(&svc, &kind, &["read"]).await;
@@ -79,7 +79,7 @@ async fn grants_of_a_deleted_player_is_an_empty_page() {
 #[tokio::test]
 async fn grants_of_orders_resources_bytewise_across_the_cursor() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
     let kind = unique_kind(&pool, "gb").await;
     declare(&svc, &kind, &["read"]).await;
@@ -96,9 +96,9 @@ async fn grants_of_orders_resources_bytewise_across_the_cursor() {
 }
 
 #[tokio::test]
-async fn grants_of_keeps_a_client_and_a_player_with_the_same_id_apart() {
+async fn grants_of_keeps_a_client_and_a_user_with_the_same_id_apart() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
     let kind = unique_kind(&pool, "gk").await;
     declare(&svc, &kind, &["read", "write"]).await;

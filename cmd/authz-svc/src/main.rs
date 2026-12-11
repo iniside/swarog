@@ -5,7 +5,7 @@
 //!
 //! authz owns schema `authz`, so this process needs a DB pool and thus hosts the
 //! durable-events plane (app-owned, DB ⇒ plane). It dials accounts-svc for authz's
-//! `dyn Directory` capability: a grant refuses a player id that names no player.
+//! `dyn Directory` capability: a grant refuses a user id that names no user.
 //!
 //! It hosts NO gateway (FrontDoor): every authz op is wire-only. HTTP here is just the infra
 //! surface (`/healthz`, `/readyz`, `/metrics`).
@@ -35,6 +35,6 @@ async fn main() -> anyhow::Result<()> {
     let wiring = ProcessWiring::new().with_peer("accounts", env_addr("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"));
     let mods = authz_svc::modules(&wiring);
 
-    // No player front: authz answers trusted peers over the internal edge only.
+    // No user front: authz answers trusted peers over the internal edge only.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

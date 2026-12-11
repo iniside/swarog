@@ -3,7 +3,7 @@
 //! role on the resource (or its global role on the kind) is the one the caller expected, and
 //! otherwise answers its named Conflict and keeps the role, even when the role held is already
 //! the one the call asked for. `AuthzQuery::global_role` reads the global role. Given `keep`, a
-//! checked grant or revoke on a resource also refuses to leave no player holding that action.
+//! checked grant or revoke on a resource also refuses to leave no user holding that action.
 
 use super::*;
 use authzapi::{AuthzQuery, AuthzWrite, ALREADY_GRANTED, GRANT_CHANGED, LAST_HOLDER, RESOURCE_DROPPED, UNKNOWN_ROLE};
@@ -11,7 +11,7 @@ use authzapi::{AuthzQuery, AuthzWrite, ALREADY_GRANTED, GRANT_CHANGED, LAST_HOLD
 #[tokio::test]
 async fn grant_checked_writes_only_over_the_expected_role() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let kind = unique_kind(&pool, "gc").await;
     declare(&svc, &kind, &["read", "write"]).await;
@@ -54,7 +54,7 @@ async fn grant_checked_writes_only_over_the_expected_role() {
 #[tokio::test]
 async fn revoke_checked_removes_only_the_shown_role() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let kind = unique_kind(&pool, "rc").await;
     declare(&svc, &kind, &["read", "write"]).await;
@@ -91,7 +91,7 @@ async fn revoke_checked_removes_only_the_shown_role() {
 #[tokio::test]
 async fn grant_global_checked_writes_only_over_the_expected_role() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b, stranger) = (unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b, stranger) = (unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let kind = unique_kind(&pool, "ggc").await;
     declare(&svc, &kind, &["read", "write"]).await;
@@ -141,7 +141,7 @@ async fn grant_global_checked_writes_only_over_the_expected_role() {
 #[tokio::test]
 async fn revoke_global_checked_removes_only_the_shown_role() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let kind = unique_kind(&pool, "rgc").await;
     declare(&svc, &kind, &["read", "write"]).await;
@@ -173,7 +173,7 @@ async fn revoke_global_checked_removes_only_the_shown_role() {
 }
 
 /// A client principal: the checked global pair writes and refuses for a client the
-/// ClientDirectory knows as for a player. The grant asks the directory before the kind, so an
+/// ClientDirectory knows as for a user. The grant asks the directory before the kind, so an
 /// unknown client is NotFound even on an undeclared kind; the revoke asks it nothing.
 #[tokio::test]
 async fn checked_global_pair_takes_a_client_principal() {
@@ -218,7 +218,7 @@ async fn checked_global_pair_takes_a_client_principal() {
 #[tokio::test]
 async fn global_role_reads_the_principals_global_role() {
     let Some(pool) = test_pool().await else { return };
-    let a = unique_player(&pool).await;
+    let a = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[&a])).await;
     let kind = unique_kind(&pool, "gr").await;
     declare(&svc, &kind, &["read"]).await;
@@ -230,7 +230,7 @@ async fn global_role_reads_the_principals_global_role() {
     assert_eq!(svc.global_role(user(&a), kind.clone()).await.unwrap(), None);
     svc.set_global_role(&kind, &user(&a), "reader").await.unwrap();
     assert_eq!(svc.global_role(user(&a), kind.clone()).await.unwrap().as_deref(), Some("reader"));
-    // The uppercase spelling of the uuid names the same player.
+    // The uppercase spelling of the uuid names the same user.
     let upper = svc.global_role(user(&a.to_uppercase()), kind.clone()).await.unwrap();
     assert_eq!(upper.as_deref(), Some("reader"));
 
@@ -242,13 +242,13 @@ async fn global_role_reads_the_principals_global_role() {
     cleanup(&pool, &[&kind], &[&a]).await;
 }
 
-/// A deleted player: the checked global grant is refused, and its global role, until the sweep
+/// A deleted user: the checked global grant is refused, and its global role, until the sweep
 /// takes it, reads as none.
 #[tokio::test]
-async fn a_deleted_player_has_no_global_role() {
+async fn a_deleted_user_has_no_global_role() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let (gone, fresh) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (gone, fresh) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&gone, &fresh])).await;
     let kind = unique_kind(&pool, "grdel").await;
     declare(&svc, &kind, &["read"]).await;
@@ -279,9 +279,9 @@ fn own() -> Option<String> {
 }
 
 #[tokio::test]
-async fn keep_refuses_to_take_the_last_player_holding_the_action() {
+async fn keep_refuses_to_take_the_last_user_holding_the_action() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let (kind, _) = keep_kind(&pool, &svc, "keep").await;
     let demote = |who: &str| {
@@ -316,9 +316,9 @@ async fn keep_refuses_to_take_the_last_player_holding_the_action() {
 }
 
 #[tokio::test]
-async fn keep_counts_players_holding_a_role_with_the_action_on_the_resource() {
+async fn keep_counts_users_holding_a_role_with_the_action_on_the_resource() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired_with_clients(&pool, Some(&[&a, &b]), Some(&["svc-keep"])).await;
     let (kind, lead) = keep_kind(&pool, &svc, "keepc").await;
     let revoke = |res: &str| svc.revoke_checked(kind.clone(), res.into(), user(&a), "owner".into(), own());
@@ -328,11 +328,11 @@ async fn keep_counts_players_holding_a_role_with_the_action_on_the_resource() {
     svc.grant(kind.clone(), "r1".into(), client("svc-keep"), "owner".into()).await.unwrap();
     expect_err(revoke("r1").await, Status::Conflict, LAST_HOLDER);
 
-    // A player holding it as a global role on the kind does not count.
+    // A user holding it as a global role on the kind does not count.
     svc.set_global_role(&kind, &user(&b), "owner").await.unwrap();
     expect_err(revoke("r1").await, Status::Conflict, LAST_HOLDER);
 
-    // A player's role counts by the actions it holds now: `lead` counts once an edit adds `own`.
+    // A user's role counts by the actions it holds now: `lead` counts once an edit adds `own`.
     grant(&svc, &kind, "r1", &b, "lead").await.unwrap();
     expect_err(revoke("r1").await, Status::Conflict, LAST_HOLDER);
     let lead = svc.update_role(&kind, "lead", strings(&["read", "own"]), lead).await.unwrap();
@@ -360,7 +360,7 @@ async fn keep_counts_players_holding_a_role_with_the_action_on_the_resource() {
 #[tokio::test]
 async fn keep_counts_a_role_by_its_answer() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let (kind, _) = keep_kind(&pool, &svc, "keepa").await;
     let revoke = |who: &str, res: &str, shown: &str| {
@@ -385,12 +385,12 @@ async fn keep_counts_a_role_by_its_answer() {
     cleanup(&pool, &[&kind], &[&a, &b]).await;
 }
 
-/// A player authz recorded as deleted holds nothing `keep` counts.
+/// A user authz recorded as deleted holds nothing `keep` counts.
 #[tokio::test]
-async fn keep_does_not_count_a_deleted_player() {
+async fn keep_does_not_count_a_deleted_user() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let (a, gone) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, gone) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &gone])).await;
     let (kind, _) = keep_kind(&pool, &svc, "keepd").await;
     grant(&svc, &kind, "r1", &a, "owner").await.unwrap();
@@ -408,7 +408,7 @@ async fn keep_does_not_count_a_deleted_player() {
 #[tokio::test]
 async fn keep_serializes_concurrent_revokes_of_the_last_two_holders() {
     let Some(pool) = test_pool().await else { return };
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[&a, &b])).await;
     let (kind, _) = keep_kind(&pool, &svc, "keeps").await;
     grant(&svc, &kind, "r1", &a, "owner").await.unwrap();

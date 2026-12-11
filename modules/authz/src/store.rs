@@ -22,12 +22,12 @@ fn lock_key(namespace: &[u8], parts: &[&[u8]]) -> i64 {
     h as i64
 }
 
-/// The per-player lock key over the canonical player id.
-pub(crate) fn player_lock_key(player_id: &str) -> i64 {
-    lock_key(b"authz.player/", &[player_id.as_bytes()])
+/// The per-user lock key over the canonical user id.
+pub(crate) fn user_lock_key(user_id: &str) -> i64 {
+    lock_key(b"authz.user/", &[user_id.as_bytes()])
 }
 
-/// The per-client lock key over the client id, in a key space apart from the players'.
+/// The per-client lock key over the client id, in a key space apart from the users'.
 pub(crate) fn client_lock_key(client_id: &str) -> i64 {
     lock_key(b"authz.client/", &[client_id.as_bytes()])
 }
@@ -88,7 +88,7 @@ pub(crate) struct KindEntry {
 }
 
 /// A role as the operator page shows it. `holders` counts every grant and global role row
-/// naming it, a deleted player's not yet swept included, as `role_held_tx` does.
+/// naming it, a deleted user's not yet swept included, as `role_held_tx` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoleEntry {
     pub(crate) name: String,
@@ -134,8 +134,8 @@ const ROLE_ANSWER: &str = "CASE WHEN r.full_catalog THEN k.actions ELSE ARRAY(\
 
 /// Leaves out a holder row `h` of a user or a client authz has recorded as deleted. A user's
 /// `principal_id` is the canonical uuid spelling, which is `uuid::text`'s.
-const NOT_PURGED: &str = "(NOT EXISTS (SELECT 1 FROM authz.purged_players p \
-    WHERE h.principal_kind = 'user' AND p.player_id::text = h.principal_id) \
+const NOT_PURGED: &str = "(NOT EXISTS (SELECT 1 FROM authz.purged_users p \
+    WHERE h.principal_kind = 'user' AND p.user_id::text = h.principal_id) \
     AND NOT EXISTS (SELECT 1 FROM authz.purged_clients c \
     WHERE h.principal_kind = 'client' AND c.client_id = h.principal_id))";
 
@@ -436,44 +436,44 @@ impl Store {
         .await
     }
 
-    /// A plain read; a writer calls it under the player lock, which the purge sweep takes too.
-    pub(crate) async fn is_player_purged_tx(
+    /// A plain read; a writer calls it under the user lock, which the purge sweep takes too.
+    pub(crate) async fn is_user_purged_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM authz.purged_players WHERE player_id = $1::uuid)")
-            .bind(player_id)
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM authz.purged_users WHERE user_id = $1::uuid)")
+            .bind(user_id)
             .fetch_one(&mut *conn)
             .await
     }
 
-    /// Records the player as deleted. A redelivery changes nothing, `swept_at` included.
-    pub(crate) async fn plant_purged_player_tx(
+    /// Records the user as deleted. A redelivery changes nothing, `swept_at` included.
+    pub(crate) async fn plant_purged_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO authz.purged_players (player_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING")
-            .bind(player_id)
+        sqlx::query("INSERT INTO authz.purged_users (user_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING")
+            .bind(user_id)
             .execute(&mut *conn)
             .await?;
         Ok(())
     }
 
-    /// Up to `limit` unswept deleted players, lowest id first, row-locked so a concurrent sweep
+    /// Up to `limit` unswept deleted users, lowest id first, row-locked so a concurrent sweep
     /// skips them.
-    pub(crate) async fn claim_purged_players_tx(
+    pub(crate) async fn claim_purged_users_tx(
         &self,
         conn: &mut PgConnection,
         limit: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
-        // Qualified: a bare `player_id` names the text output column, which the pending index
+        // Qualified: a bare `user_id` names the text output column, which the pending index
         // cannot order.
         sqlx::query_scalar(
-            "SELECT player_id::text FROM authz.purged_players \
+            "SELECT user_id::text FROM authz.purged_users \
               WHERE swept_at IS NULL \
-              ORDER BY authz.purged_players.player_id \
+              ORDER BY authz.purged_users.user_id \
               LIMIT $1 FOR UPDATE SKIP LOCKED",
         )
         .bind(limit)
@@ -481,16 +481,16 @@ impl Store {
         .await
     }
 
-    /// Deletes the principal's grants and global roles and stamps the player swept.
-    pub(crate) async fn sweep_player_tx(
+    /// Deletes the principal's grants and global roles and stamps the user swept.
+    pub(crate) async fn sweep_user_tx(
         &self,
         conn: &mut PgConnection,
         principal_kind: &str,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
-        self.delete_principal_rows_tx(&mut *conn, principal_kind, player_id).await?;
-        sqlx::query("UPDATE authz.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
-            .bind(player_id)
+        self.delete_principal_rows_tx(&mut *conn, principal_kind, user_id).await?;
+        sqlx::query("UPDATE authz.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
+            .bind(user_id)
             .execute(&mut *conn)
             .await?;
         Ok(())
@@ -574,7 +574,7 @@ impl Store {
     }
 
     /// Deletes every grant on the resource and marks it dropped; dropping it again keeps the
-    /// first mark. The rows are locked bytewise by principal first, the purge sweep's player
+    /// first mark. The rows are locked bytewise by principal first, the purge sweep's user
     /// order, so a drop never holds a row the sweep will want while it waits on one it holds.
     pub(crate) async fn drop_resource_tx(
         &self,
@@ -641,7 +641,7 @@ impl Store {
     }
 
     /// Whether the principal's role on at least one resource of the kind answers `action` by
-    /// [`ROLE_ANSWER`]; false for a player or client recorded as deleted. The principal's columns
+    /// [`ROLE_ANSWER`]; false for a user or client recorded as deleted. The principal's columns
     /// lead `grants_principal_idx`.
     pub(crate) async fn holds_on_any_resource(
         &self,
@@ -722,7 +722,7 @@ impl Store {
     }
 
     /// Up to `limit` of the principal's grants on the kind as (resource, role), after `after` in
-    /// resource order, bytewise; none for a player or client recorded as deleted. The
+    /// resource order, bytewise; none for a user or client recorded as deleted. The
     /// principal's columns lead `grants_principal_idx`.
     pub(crate) async fn grants_of_page(
         &self,
@@ -749,7 +749,7 @@ impl Store {
     }
 
     /// Up to `limit` grants on the resource as (principal_kind, principal_id, role), after
-    /// `after` in (principal_kind, principal_id) order, bytewise, without deleted players.
+    /// `after` in (principal_kind, principal_id) order, bytewise, without deleted users.
     pub(crate) async fn holders_page(
         &self,
         kind: &str,
@@ -777,7 +777,7 @@ impl Store {
     /// Up to `limit` rows of every role held on the kind as (principal_kind, principal_id,
     /// global, role): the global roles and the distinct (principal, role) pairs of its grants,
     /// after `after` in (principal_kind, principal_id, global rows first, role) order, bytewise,
-    /// without deleted players.
+    /// without deleted users.
     pub(crate) async fn holders_of_kind_page(
         &self,
         kind: &str,
@@ -851,7 +851,7 @@ impl Store {
     }
 
     /// Up to `limit` global roles of the kind as (principal_kind, principal_id, role), after
-    /// `after` in (principal_kind, principal_id) order, bytewise, without deleted players.
+    /// `after` in (principal_kind, principal_id) order, bytewise, without deleted users.
     pub(crate) async fn global_holders_page(
         &self,
         kind: &str,
@@ -876,7 +876,7 @@ impl Store {
 
     /// Up to `limit` grants of the kind as (resource, principal_kind, principal_id, role), on
     /// `resource` and of `principal` when given, after `after` in (resource, principal_kind,
-    /// principal_id) order, bytewise, without deleted players.
+    /// principal_id) order, bytewise, without deleted users.
     pub(crate) async fn grants_page(
         &self,
         kind: &str,

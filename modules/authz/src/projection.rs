@@ -1,5 +1,5 @@
-//! The purge of a deleted player or client: `authz.player-deleted.v1` and
-//! `authz.client-deleted.v1` plant a tombstone, and the shared `player-purge` schedule drains
+//! The purge of a deleted user or client: `authz.user-deleted.v1` and
+//! `authz.client-deleted.v1` plant a tombstone, and the shared `user-purge` schedule drains
 //! them, deleting that principal's grants and global roles.
 
 use std::sync::Arc;
@@ -10,16 +10,16 @@ use futures::future::BoxFuture;
 use sqlx::PgConnection;
 
 use crate::service::{Service, CLIENT, USER};
-use crate::store::{client_lock_key, player_lock_key};
+use crate::store::{client_lock_key, user_lock_key};
 
-/// Plants the tombstone only. `Genesis`: a lost deletion leaks the player's rows for good,
+/// Plants the tombstone only. `Genesis`: a lost deletion leaks the user's rows for good,
 /// while a redelivery is a no-op. The id and start position are a durable contract.
 pub(crate) const TOMBSTONE_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "authz.player-deleted.v1",
+    id: "authz.user-deleted.v1",
     start: bus::StartPosition::Genesis,
 };
 
-/// Plants a deleted client's tombstone only, as [`TOMBSTONE_SUB`] does a player's. The id and
+/// Plants a deleted client's tombstone only, as [`TOMBSTONE_SUB`] does a user's. The id and
 /// start position are a durable contract.
 pub(crate) const CLIENT_TOMBSTONE_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
     id: "authz.client-deleted.v1",
@@ -35,8 +35,8 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
 
 pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
 
-/// Players one fire claims, and so the player locks its delivery transaction holds.
-pub(crate) const PLAYERS_PER_FIRE: i64 = 64;
+/// Users one fire claims, and so the user locks its delivery transaction holds.
+pub(crate) const USERS_PER_FIRE: i64 = 64;
 
 /// Clients one fire claims, and so the client locks its delivery transaction holds.
 pub(crate) const CLIENTS_PER_FIRE: i64 = 64;
@@ -52,14 +52,14 @@ struct FiredName {
 }
 
 impl Service {
-    /// Sweeps up to [`CLIENTS_PER_FIRE`] deleted clients, then up to [`PLAYERS_PER_FIRE`] deleted
-    /// players, on the handed delivery connection, so every delete and `swept_at` stamp commits
+    /// Sweeps up to [`CLIENTS_PER_FIRE`] deleted clients, then up to [`USERS_PER_FIRE`] deleted
+    /// users, on the handed delivery connection, so every delete and `swept_at` stamp commits
     /// with the subscription checkpoint; past `budget` ([`SWEEP_BUDGET`] in production) it stops
     /// at a principal boundary.
     pub(crate) async fn sweep_purged(&self, conn: &mut PgConnection, budget: Duration) -> Result<(), bus::Error> {
         // Advisory locks: each write takes at most one principal lock, after its resource lock,
         // and the sweep takes no resource lock and its principal locks clients first, then
-        // players, each in id order. Row locks: the sweep holds its principals' rows in that
+        // users, each in id order. Row locks: the sweep holds its principals' rows in that
         // order, every other grant or global role writer locks at most one row, and a resource
         // drop locks its rows in that same order ("client" sorts before "user", a client id
         // sorts bytewise in its `COLLATE "C"` column, a canonical uuid's text sorts bytewise as
@@ -85,18 +85,18 @@ impl Service {
                 return Ok(());
             }
         }
-        let players = self
+        let users = self
             .store
-            .claim_purged_players_tx(&mut *conn, PLAYERS_PER_FIRE)
+            .claim_purged_users_tx(&mut *conn, USERS_PER_FIRE)
             .await
             .map_err(bus::Error::transport)?;
-        for player_id in &players {
+        for user_id in &users {
             self.store
-                .lock_tx(&mut *conn, player_lock_key(player_id))
+                .lock_tx(&mut *conn, user_lock_key(user_id))
                 .await
                 .map_err(bus::Error::transport)?;
             self.store
-                .sweep_player_tx(&mut *conn, USER, player_id)
+                .sweep_user_tx(&mut *conn, USER, user_id)
                 .await
                 .map_err(bus::Error::transport)?;
             swept += 1;

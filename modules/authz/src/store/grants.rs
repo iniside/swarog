@@ -1,4 +1,4 @@
-//! The grant rows' writes, and the count of players a `keep`-guarded write checks.
+//! The grant rows' writes, and the count of users a `keep`-guarded write checks.
 
 use sqlx::PgConnection;
 
@@ -109,8 +109,8 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// The players holding on the resource a role whose answer has `action`; clients, global
-    /// roles and players authz recorded as deleted never count.
+    /// The users holding on the resource a role whose answer has `action`; clients, global
+    /// roles and users authz recorded as deleted never count.
     pub(crate) async fn keepers_tx(
         &self,
         conn: &mut PgConnection,

@@ -1,8 +1,8 @@
 //! The authz rules over [`crate::store`]: input validation at the contract caps, the principal
-//! existence check through accounts' `Directory` (a player) or `ClientDirectory` (a client),
+//! existence check through accounts' `Directory` (a user) or `ClientDirectory` (a client),
 //! and the lock order every write takes.
 //!
-//! Lock order: the resource advisory lock, then the principal's advisory lock (a player's or a
+//! Lock order: the resource advisory lock, then the principal's advisory lock (a user's or a
 //! client's, two distinct key spaces), then row locks on
 //! `kinds` before `roles`. A grant reads its role `FOR KEY SHARE`, which a role edit or delete
 //! (`FOR UPDATE`) waits for, so a role cannot vanish under a grant that names it.
@@ -29,7 +29,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use crate::resource_servers::{canonical_audience, matching, render, resource_templates_overlap};
 use crate::store::{
-    client_lock_key, player_lock_key, resource_lock_key, resource_servers_lock_key, HeldRole, KindEntry, KindRow, Lock,
+    client_lock_key, resource_lock_key, resource_servers_lock_key, user_lock_key, HeldRole, KindEntry, KindRow, Lock,
     ResourceServerRow, RoleEntry, Store,
 };
 
@@ -111,7 +111,7 @@ pub(crate) fn write_principal(p: &Principal) -> Result<(PrincipalKind, String), 
     check_principal_id_len(p)?;
     match p.kind {
         PrincipalKind::Client => Ok((PrincipalKind::Client, p.id.clone())),
-        PrincipalKind::User => Ok((PrincipalKind::User, player_id(p)?)),
+        PrincipalKind::User => Ok((PrincipalKind::User, user_id(p)?)),
     }
 }
 
@@ -139,10 +139,10 @@ fn stored_kind(kind: PrincipalKind) -> &'static str {
     }
 }
 
-/// The advisory lock key of a principal: players and clients lock in distinct key spaces.
+/// The advisory lock key of a principal: users and clients lock in distinct key spaces.
 fn principal_lock_key(kind: PrincipalKind, id: &str) -> i64 {
     match kind {
-        PrincipalKind::User => player_lock_key(id),
+        PrincipalKind::User => user_lock_key(id),
         PrincipalKind::Client => client_lock_key(id),
     }
 }
@@ -158,8 +158,8 @@ fn check_principal_id_len(p: &Principal) -> Result<(), Error> {
     Ok(())
 }
 
-fn player_id(p: &Principal) -> Result<String, Error> {
-    canonical_player_id(&p.id).ok_or_else(|| Error::invalid(MALFORMED_USER_ID))
+fn user_id(p: &Principal) -> Result<String, Error> {
+    canonical_user_id(&p.id).ok_or_else(|| Error::invalid(MALFORMED_USER_ID))
 }
 
 /// A page size: 0 is Invalid, over [`MAX_PAGE_LIMIT`] is clamped to it.
@@ -309,7 +309,7 @@ fn cut_page<T>(rows: &mut Vec<T>, limit: usize) -> Option<&T> {
 /// The lowercase hyphenated spelling of a uuid written hyphenated (36 chars) or as 32 hex
 /// digits, in any case. The braced and `urn:uuid:` spellings are `None`, which the callers
 /// answer as `MALFORMED_USER_ID`.
-pub(crate) fn canonical_player_id(id: &str) -> Option<String> {
+pub(crate) fn canonical_user_id(id: &str) -> Option<String> {
     let b = id.as_bytes();
     let hex: String = match b.len() {
         36 => {
@@ -411,15 +411,15 @@ impl Service {
 
     /// Unknown is NotFound [`UNKNOWN_USER`]; every directory failure is Unavailable, since
     /// the id was already canonicalised.
-    async fn require_player(&self, player_id: &str) -> Result<(), Error> {
+    async fn require_user(&self, user_id: &str) -> Result<(), Error> {
         let directory = self
             .directory
             .get()
             .expect("authz.init must resolve the accounts directory before any op");
         let found = directory
-            .users_by_id(vec![player_id.to_string()])
+            .users_by_id(vec![user_id.to_string()])
             .await
-            .map_err(|e| Error::unavailable(format!("player directory unavailable: {}", e.msg)))?;
+            .map_err(|e| Error::unavailable(format!("user directory unavailable: {}", e.msg)))?;
         if found.is_empty() {
             return Err(Error::not_found(UNKNOWN_USER));
         }
@@ -447,25 +447,25 @@ impl Service {
             .map_err(|e| Error::unavailable(format!("client directory unavailable: {}", e.msg)))
     }
 
-    /// The principal's existence check: a player through the `Directory`, a client through
+    /// The principal's existence check: a user through the `Directory`, a client through
     /// the `ClientDirectory`.
     async fn require_principal(&self, kind: PrincipalKind, id: &str) -> Result<(), Error> {
         match kind {
-            PrincipalKind::User => self.require_player(id).await,
+            PrincipalKind::User => self.require_user(id).await,
             PrincipalKind::Client => self.require_client(id).await,
         }
     }
 
-    /// The id of the player whose handle is `handle`, or `None`. The directory's Invalid (a
+    /// The id of the user whose handle is `handle`, or `None`. The directory's Invalid (a
     /// handle over its cap) passes through; any other failure is Unavailable.
-    pub(crate) async fn find_player_by_handle(&self, handle: &str) -> Result<Option<String>, Error> {
+    pub(crate) async fn find_user_by_handle(&self, handle: &str) -> Result<Option<String>, Error> {
         let directory = self
             .directory
             .get()
             .expect("authz.init must resolve the accounts directory before any op");
         let found = directory.find_by_handle(handle.to_string()).await.map_err(|e| match e.status {
             Status::Invalid => e,
-            _ => Error::unavailable(format!("player directory unavailable: {}", e.msg)),
+            _ => Error::unavailable(format!("user directory unavailable: {}", e.msg)),
         })?;
         Ok(found.map(|p| p.user_id))
     }
@@ -492,7 +492,7 @@ impl Service {
     /// authz recorded as deleted; the caller holds the principal lock.
     async fn refuse_purged(&self, conn: &mut PgConnection, kind: PrincipalKind, id: &str) -> Result<(), Error> {
         let (purged, deleted) = match kind {
-            PrincipalKind::User => (self.store.is_player_purged_tx(conn, id).await, USER_DELETED),
+            PrincipalKind::User => (self.store.is_user_purged_tx(conn, id).await, USER_DELETED),
             PrincipalKind::Client => (self.store.is_client_purged_tx(conn, id).await, CLIENT_DELETED),
         };
         if purged.map_err(internal)? {
@@ -885,7 +885,7 @@ impl Service {
         let ((principal_kind, principal_id), global, resource) = self.answer(principal, kind, resource).await?;
         let purged = if principal_kind == USER {
             let mut conn = self.store.pool.acquire().await.map_err(internal)?;
-            self.store.is_player_purged_tx(&mut conn, &principal_id).await.map_err(internal)?
+            self.store.is_user_purged_tx(&mut conn, &principal_id).await.map_err(internal)?
         } else {
             false
         };

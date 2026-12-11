@@ -26,7 +26,7 @@ struct Wire {
 /// Registers, migrates and inits `Authz` with a [`FakeDirectory`] knowing `known` and a
 /// [`FakeClients`] knowing no client in the registry, where `init` resolves them, then serves
 /// `init`'s edge contributions. `init`'s two durable subscriptions register on a transport
-/// that never delivers; a deleted player is planted by SQL, as the tombstone subscription
+/// that never delivers; a deleted user is planted by SQL, as the tombstone subscription
 /// would plant it.
 async fn served(pool: &PgPool, known: &[&str]) -> (Arc<Service>, Wire) {
     let ctx = Context::with_db_and_transport(pool.clone(), asyncevents::testing::failing_transport());
@@ -66,7 +66,7 @@ async fn served(pool: &PgPool, known: &[&str]) -> (Arc<Service>, Wire) {
 async fn every_op_crosses_the_edge_with_its_answer() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let (a, gone) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, gone) = (unique_user(&pool).await, unique_user(&pool).await);
     let (svc, wire) = served(&pool, &[&a, &gone]).await;
     let kind = unique_kind(&pool, "wire").await;
 
@@ -130,7 +130,7 @@ async fn every_op_crosses_the_edge_with_its_answer() {
     let absent =
         wire.write.revoke_checked(kind.clone(), "r3".into(), user(&a), "reader".into(), None).await.unwrap_err();
     assert_eq!((absent.status, absent.msg.as_str()), (Status::Conflict, authzapi::GRANT_CHANGED));
-    // `keep` crosses too: the last player answering `write` on r3 stays, its refusal coded.
+    // `keep` crosses too: the last user answering `write` on r3 stays, its refusal coded.
     let keep = || Some("write".to_string());
     wire.write.grant_checked(kind.clone(), "r3".into(), user(&a), None, "reader".into(), keep()).await.unwrap();
     let last =

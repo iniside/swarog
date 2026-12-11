@@ -51,7 +51,7 @@ impl Store {
         Ok(done.rows_affected() > 0)
     }
 
-    /// The principal's global role on the kind; none for a player or client recorded as deleted.
+    /// The principal's global role on the kind; none for a user or client recorded as deleted.
     pub(crate) async fn global_role_of(
         &self,
         kind: &str,

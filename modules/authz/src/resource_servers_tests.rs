@@ -305,7 +305,7 @@ async fn a_resource_no_template_admits_is_not_a_resource() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Some(&[])).await;
     let (kind, url) = served_kind(&svc, &pool, "rs-none").await;
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
 
     let too_long = "f".repeat(MAX_RESOURCE_ID_BYTES + 1);
     let misses = [
@@ -333,7 +333,7 @@ async fn a_resource_over_the_url_bound_is_not_a_resource() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Some(&[])).await;
     let (kind, url) = served_kind(&svc, &pool, "rs-long").await;
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
 
     let resource = url(&"f".repeat(MAX_RESOURCE_URL_BYTES + 1 - url("").len()));
     assert_eq!(resource.len(), MAX_RESOURCE_URL_BYTES + 1);
@@ -346,7 +346,7 @@ async fn a_resource_over_the_url_bound_is_not_a_resource() {
 #[tokio::test]
 async fn resource_access_grants_the_held_actions_the_server_carries() {
     let Some(pool) = test_pool().await else { return };
-    let (p, q) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (p, q) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[p.as_str(), q.as_str()])).await;
     let (kind, url) = served_kind(&svc, &pool, "rs-grant").await;
     svc.create_role(&kind, "global-r", strings(&["create-repo", "write"])).await.unwrap();
@@ -370,7 +370,7 @@ async fn resource_access_grants_the_held_actions_the_server_carries() {
 #[tokio::test]
 async fn a_global_role_alone_grants_every_resource() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
     let (kind, url) = served_kind(&svc, &pool, "rs-global").await;
     svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
@@ -382,7 +382,7 @@ async fn a_global_role_alone_grants_every_resource() {
     cleanup(&pool, &[&kind], &[]).await;
 }
 
-/// The planted grant is the creator role, every action, so a client is answered as a player is.
+/// The planted grant is the creator role, every action, so a client is answered as a user is.
 #[tokio::test]
 async fn a_client_resource_grant_is_granted() {
     let Some(pool) = test_pool().await else { return };
@@ -409,7 +409,7 @@ fn wildcard(kind: &str, permission: &[&str]) -> ResourceAccess {
 #[tokio::test]
 async fn audience_access_grants_the_global_role_on_the_wildcard() {
     let Some(pool) = test_pool().await else { return };
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
     let (kind, _) = served_kind(&svc, &pool, "aud-grant").await;
     svc.create_role(&kind, "service", strings(&["create-repo", "read", "write"])).await.unwrap();
@@ -457,7 +457,7 @@ async fn audience_access_lists_for_a_role_on_one_resource() {
     tx.commit().await.unwrap();
 
     assert_eq!(audience_access(&svc, client("svc-v"), &audience).await, listing(&kind));
-    let p = unique_player(&pool).await;
+    let p = unique_user(&pool).await;
     sqlx::query(
         "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) VALUES ($1, 'def', 'user', $2, 'viewer')",
     )
@@ -466,7 +466,7 @@ async fn audience_access_lists_for_a_role_on_one_resource() {
     .execute(&pool)
     .await
     .unwrap();
-    assert_eq!(audience_access(&svc, user(&p), &audience).await, listing(&kind), "a player");
+    assert_eq!(audience_access(&svc, user(&p), &audience).await, listing(&kind), "a user");
     assert_eq!(audience_access(&svc, client("svc-w"), &audience).await, ResourceAccess::Denied, "no read anywhere");
     assert_eq!(audience_access(&svc, client("svc-n"), &audience).await, ResourceAccess::Denied, "no grant");
     assert_eq!(audience_access(&svc, client(&gone), &audience).await, ResourceAccess::Denied, "a deleted client");

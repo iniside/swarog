@@ -9,7 +9,7 @@ publish = false
 category = "platform"
 
 # The authz impl module: owns schema `authz` (resource kinds, roles, grants, global roles,
-# dropped resources and deleted players) and provides the wire-only `AuthzCatalog`,
+# dropped resources and deleted users) and provides the wire-only `AuthzCatalog`,
 # `AuthzWrite` and `AuthzQuery` capabilities. An impl crate: no OTHER module imports it; consumers use
 # `authzapi` (the traits); `authzrpc` is its OWN glue (the edge register_server faces).
 [dependencies]
@@ -23,7 +23,7 @@ authzrpc = { workspace = true }
 # The admin page: a `controlplane::Provider` contributed to `controlplane::PROVIDER_SLOT`.
 controlplane = { workspace = true }
 # The accounts CONTRACT trait only (never `accountsrpc` glue): a grant on a user asks
-# `Directory` whether its player exists. In the split a `remote::Stub` provides an
+# `Directory` whether its user exists. In the split a `remote::Stub` provides an
 # edge-backed client under the same registry key.
 accountsapi = { workspace = true }
 # The accounts and scheduler EVENT contracts: the purge tombstone reacts to `user.deleted`,
