@@ -491,7 +491,7 @@ impl Service {
         }
 
         Ok(MemberSummary {
-            user_id: user_id,
+            user_id,
             handle,
             state: state.to_string(),
             role: role.to_string(),
@@ -851,7 +851,7 @@ impl User for Service {
                     &groupsevents::MEMBER_JOINED,
                     &groupsevents::MemberJoined {
                         group_id,
-                        user_id: user_id,
+                        user_id,
                         role: ROLE_MEMBER.to_string(),
                     },
                 )
@@ -979,7 +979,7 @@ impl User for Service {
                     &groupsevents::MEMBER_JOINED,
                     &groupsevents::MemberJoined {
                         group_id,
-                        user_id: user_id,
+                        user_id,
                         role: ROLE_MEMBER.to_string(),
                     },
                 )
@@ -1011,7 +1011,7 @@ impl User for Service {
                     &groupsevents::MEMBER_LEFT,
                     &groupsevents::MemberLeft {
                         group_id,
-                        user_id: user_id,
+                        user_id,
                         actor_id,
                         reason: reason.to_string(),
                     },

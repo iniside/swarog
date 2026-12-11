@@ -153,7 +153,7 @@ fn summary_of(row: (String, String, String, String)) -> accountsapi::UserSummary
     let (user_id, display_name, discriminator, online_until) = row;
     accountsapi::UserSummary {
         handle: render_handle(&display_name, &discriminator),
-        user_id: user_id,
+        user_id,
         display_name,
         online_until,
     }
@@ -686,7 +686,7 @@ impl Store {
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.map(|(user_id, handle, deleted_at)| accountsapi::DeleteReceipt {
-            user_id: user_id,
+            user_id,
             handle,
             deleted_at,
         }))
@@ -1526,7 +1526,7 @@ impl Store {
         Ok(row.map(|(user_id, display_name, discriminator, providers, subjects)| {
             accountsapi::MeView {
                 handle: render_handle(&display_name, &discriminator),
-                user_id: user_id,
+                user_id,
                 display_name,
                 identities: providers
                     .into_iter()
