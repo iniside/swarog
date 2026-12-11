@@ -90,7 +90,7 @@ Step 8 and that is accepted. It is not wired into verifyctl or CI, so nothing ga
   not see:
   - `tools/loadgen/src/fronts.rs:310,346` (Step 1)
   - `modules/apikeys`'s `op.auth` filter (Step 1)
-  - `demos/webui/src/index.html:176` `me.player_id` (Step 4)
+  - `demos/webui/src/index.html:175` `me.player_id` (Step 4)
   - the portal JSON and template fields (Step 7)
   - the scheduler seed row (Step 7)
   - the admin entity kind (Step 8)
@@ -251,7 +251,7 @@ Two overrides and one convention:
   - `SubjectKind::User` (`:360`)
 
   Also `api/accounts/rpc` and every compile reference, including gateway `verifier.rs:152,212,246` and lore
-  `grpc.rs:81,220`. `demos/webui/src/index.html:176` `me.player_id` → `me.user_id`, because it reads `MeView`
+  `grpc.rs:81,220`. `demos/webui/src/index.html:175` `me.player_id` → `me.user_id`, because it reads `MeView`
   (`:254`), I5. Steps 3 and 4 together cover about 166 hits in 69 files.
 - (b) After Step 3.
 - (c) As Step 3.
@@ -291,7 +291,10 @@ Two overrides and one convention:
     `MISSING_USER` and `MALFORMED_PLAYER` → `MALFORMED_USER` (`reasons.rs:6,70`).
   - notifications, party and review traits and DTOs, the same way as Step 6. This covers
     `tools/splitproof/src/party_checks.rs:12` and `tools/apikeysctl/src/tests.rs:191-200`.
-  - `core/push/src/lib.rs:77`: `Target::Player` → `Target::User`, with `tools/splitproof/src/main.rs:3760`.
+  - `core/push/src/lib.rs:77`: `Target::Player` → `Target::User`, with `tools/splitproof/src/main.rs:3760`, **and every
+    consumer of the variant in the same step** (a compile reference, I2): `modules/gateway/src/push_ws/hub.rs:94`,
+    `modules/notifications/src/service.rs:331`, `modules/gateway/src/push_ws_tests.rs` (about 20 sites). Grep
+    `Target::Player` rather than trusting the list.
   - Scheduler: `api/scheduler/events/src/lib.rs:86` `PLAYER_PURGE = "player-purge"` → `USER_PURGE = "user-purge"`
     together with the seed row `modules/scheduler/src/lib.rs:196`. Drop the `scheduler` schema locally (I3, I7).
   - Portal wire and templates:
@@ -379,6 +382,9 @@ showing no `player` hit left in the module outside the keep-list.
   - `core/admin` fixtures and testdata (649 hits in 76 files).
   - `core/controlplane` remainder, `core/httpmw`, `core/metrics`, `core/contrib`, `core/lifecycle`,
     `core/controlplane-rpc`.
+  - `core/edge` and `core/app` residue that Step 2 left on purpose: game-domain prose and `player_id` prose in
+    `client_plane.rs`, `tls.rs`, `boot.rs`, `client.rs`, `server.rs`, `lib.rs`, and the identity fixture literals
+    (`"player-42"`, `"player-1"`). No later step listed these crates, so they land here.
   - `demos/webui` remainder.
   - The `UILayout` mockup labels (128 hits in 14 files).
 - (b) After all modules, so the fixtures match the providers.
