@@ -1,6 +1,9 @@
 use lifecycle::Ddl;
 use sqlx::PgPool;
 
+use crate::item_schema::ITEM_DDL;
+use crate::purge_schema::PURGE_DDL;
+
 /// `pg_trgm` lives in schema `tracker`, so `DROP SCHEMA tracker CASCADE` drops it with the
 /// tables. An extension exists once per database: a `pg_trgm` another schema created first
 /// would satisfy `IF NOT EXISTS` from there.
@@ -10,11 +13,14 @@ use sqlx::PgPool;
 /// Plain `uuid` user columns, no cross-module FK.
 ///
 /// A deleted user's tombstone stays for good. A user's lock is `pg_advisory_xact_lock(1953655669,
-/// hashtext(user_id::text))` (`0x74726b75`, "trku"). `insert_project` takes the user's lock and checks
-/// the tombstone in one transaction, as the sweep deletes under the same lock, so a row inserted
+/// hashtext(user_id::text))` (`0x74726b75`, "trku"). `insert_project` and `create_item` take the users' locks and
+/// check the tombstones in one transaction, as the sweep deletes under the same lock, so a row inserted
 /// without seeing the tombstone commits before the sweep reads the user's rows. Each statement of
 /// a VOLATILE function reads a fresh snapshot, so the sweep's delete sees what committed while it
 /// waited for a lock.
+///
+/// A project's delete is `tracker.delete_project`, so whatever refers to its items goes in that one
+/// transaction.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS tracker;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA tracker;
@@ -29,6 +35,7 @@ CREATE TABLE IF NOT EXISTS tracker.projects (
     public        boolean     NOT NULL DEFAULT false,
     registered_by uuid        NOT NULL,
     granted       boolean     NOT NULL DEFAULT false,
+    next_n        bigint      NOT NULL DEFAULT 0,
     created_at    timestamptz NOT NULL DEFAULT now()
 );
 
@@ -88,30 +95,13 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION tracker.sweep_purged_users(p_per_fire bigint)
-RETURNS bigint
+CREATE OR REPLACE FUNCTION tracker.delete_project(p_id uuid)
+RETURNS boolean
 LANGUAGE plpgsql VOLATILE AS $$
-DECLARE
-    v_users uuid[];
-    v_key integer;
-    v_deleted bigint;
 BEGIN
-    SELECT coalesce(array_agg(user_id ORDER BY user_id), '{}') INTO v_users
-    FROM (SELECT user_id FROM tracker.purged_users WHERE swept_at IS NULL ORDER BY user_id LIMIT p_per_fire) pending;
-    FOR v_key IN SELECT DISTINCT hashtext(u::text) FROM unnest(v_users) AS u ORDER BY 1 LOOP
-        PERFORM pg_advisory_xact_lock(1953655669, v_key);
-    END LOOP;
-    WITH gone AS (
-        DELETE FROM tracker.projects WHERE id IN (
-            SELECT id FROM tracker.projects WHERE NOT granted AND registered_by = ANY(v_users)
-            ORDER BY id LIMIT p_per_fire)
-        RETURNING 1
-    )
-    SELECT count(*) INTO v_deleted FROM gone;
-    UPDATE tracker.purged_users u SET swept_at = now()
-    WHERE u.user_id = ANY(v_users)
-      AND NOT EXISTS (SELECT 1 FROM tracker.projects p WHERE NOT p.granted AND p.registered_by = u.user_id);
-    RETURN v_deleted;
+    DELETE FROM tracker.items WHERE project_id = p_id;
+    DELETE FROM tracker.projects WHERE id = p_id;
+    RETURN FOUND;
 END;
 $$;"#;
 
@@ -143,6 +133,8 @@ ON CONFLICT (name) DO NOTHING;"#;
 pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     Ddl::new(pool)
         .sql(SCHEMA_DDL)
+        .sql(ITEM_DDL)
+        .sql(PURGE_DDL)
         .index(
             "tracker.projects_key_idx",
             "CREATE UNIQUE INDEX projects_key_idx ON tracker.projects (key)",
@@ -150,6 +142,28 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index(
             "tracker.areas_project_name_idx",
             "CREATE UNIQUE INDEX areas_project_name_idx ON tracker.areas (project_id, name)",
+        )
+        .index(
+            "tracker.items_project_n_idx",
+            "CREATE UNIQUE INDEX items_project_n_idx ON tracker.items (project_id, n)",
+        )
+        .index("tracker.items_area_idx", "CREATE INDEX items_area_idx ON tracker.items (area_id)")
+        .index("tracker.items_owner_idx", "CREATE INDEX items_owner_idx ON tracker.items (owner)")
+        .index("tracker.items_delegate_idx", "CREATE INDEX items_delegate_idx ON tracker.items (delegate)")
+        .index("tracker.items_created_by_idx", "CREATE INDEX items_created_by_idx ON tracker.items (created_by)")
+        .index("tracker.items_on_behalf_of_idx", "CREATE INDEX items_on_behalf_of_idx ON tracker.items (on_behalf_of)")
+        .index("tracker.item_history_actor_idx", "CREATE INDEX item_history_actor_idx ON tracker.item_history (actor)")
+        .index(
+            "tracker.item_history_on_behalf_of_idx",
+            "CREATE INDEX item_history_on_behalf_of_idx ON tracker.item_history (on_behalf_of)",
+        )
+        .index(
+            "tracker.item_history_owner_idx",
+            "CREATE INDEX item_history_owner_idx ON tracker.item_history USING gin ((changes -> 'owner'))",
+        )
+        .index(
+            "tracker.item_history_delegate_idx",
+            "CREATE INDEX item_history_delegate_idx ON tracker.item_history USING gin ((changes -> 'delegate'))",
         )
         .sql(VOCABULARY_SEED_DDL)
         .run()

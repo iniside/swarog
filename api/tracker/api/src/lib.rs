@@ -1,7 +1,8 @@
 //! `trackerapi` — the tracker module's PURE, transport-free contract under the `tracker`
 //! prefix: the authz kind with its actions and default roles, the project key rule and the
-//! client-facing [`User`] capability. `#[rpc]` generates its transport-free surface into the
-//! child `user_rpc` module; the edge-dependent glue lives in the sibling `trackerrpc`.
+//! client-facing [`User`] capability, and the item contract with its [`Items`] capability
+//! (`items.rs`). `#[rpc]` generates their transport-free surfaces into the child `user_rpc` and
+//! `items_rpc` modules; the edge-dependent glue lives in the sibling `trackerrpc`.
 //!
 //! A project is a resource of [`AUTHZ_KIND`] named by its id. Its row is the only record of
 //! its visibility; authz holds permissions only. A project the caller cannot read is
@@ -12,6 +13,9 @@ use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
+
+mod items;
+pub use items::*;
 
 /// The authz kind the tracker declares: a project is a resource of it, named by its id.
 pub const AUTHZ_KIND: &str = "tracker";

@@ -1,16 +1,21 @@
 //! `tracker` — the agent tracker: projects (each an authz resource of kind `tracker`), their
-//! areas, and the global item vocabulary (types, flags, priorities) that `migrate` seeds and
-//! the operator edits. Schema, extension and seed: `schema.rs`. `start` declares the kind and
+//! areas, the global item vocabulary (types, flags, priorities) that `migrate` seeds and the
+//! operator edits, and the items of a project. Schema, extension and seed: `schema.rs`, the item
+//! tables `item_schema.rs`, the purge sweep `purge_schema.rs`. `start` declares the kind and
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
-//! `members.rs` (handles through `accountsapi::Directory`) and the area ops `areas.rs`. A
-//! deleted user's pending registrations go on the `user-purge` fire (`purge.rs`).
+//! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
+//! ops `items.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
 
 mod area_store;
 mod areas;
 pub mod conformance;
 mod catalog;
+mod item_schema;
+mod item_store;
+mod items;
 mod members;
 mod purge;
+mod purge_schema;
 mod schema;
 mod service;
 mod store;
@@ -122,7 +127,10 @@ impl Module for Tracker {
             write,
             users,
         });
-        for op in trackerapi::user_rpc::operations(projects.clone()) {
+        let ops = trackerapi::user_rpc::operations(projects.clone())
+            .into_iter()
+            .chain(trackerapi::items_rpc::operations(projects.clone()));
+        for op in ops {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
@@ -130,9 +138,15 @@ impl Module for Tracker {
         // Contributed unconditionally: `app::run` applies it iff this process serves an internal edge.
         ctx.contribute(
             edge::EDGE_SLOT,
-            edge::EdgeReg::new(move |server| trackerrpc::user_rpc::register_server(server, projects.clone())),
+            edge::EdgeReg::new(move |server| {
+                trackerrpc::user_rpc::register_server(server, projects.clone());
+                trackerrpc::items_rpc::register_server(server, projects);
+            }),
         );
-        ctx.contribute(opsapi::DESCRIBE_SLOT, trackerrpc::user_rpc::describe());
+        ctx.contribute(
+            opsapi::DESCRIBE_SLOT,
+            opsapi::DescribeManifest::concat([trackerrpc::user_rpc::describe(), trackerrpc::items_rpc::describe()]),
+        );
         ctx.bus().on_tx(purge::USER_DELETED_SUB, &accountsevents::USER_DELETED, purge::on_user_deleted);
         ctx.bus().on_tx(purge::PURGE_SWEEP_SUB, &schedulerevents::FIRED, purge::on_fired);
         Ok(())

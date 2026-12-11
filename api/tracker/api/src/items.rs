@@ -1,0 +1,119 @@
+//! The item half of `trackerapi`: the state codes, the caps an item write checks, [`Item`] and
+//! the [`Items`] capability. An item lives in one project and is readable exactly when its project
+//! is ([`crate::User::get`]); one in a project the caller cannot read is
+//! [`opsapi::Status::NotFound`].
+
+// A create names every field of an item, each one a body argument of the op.
+#![allow(clippy::too_many_arguments)]
+
+use async_trait::async_trait;
+use opsapi::{Error, Identity};
+use rpc_macro::rpc;
+use serde::{Deserialize, Serialize};
+
+pub const STATE_OPEN: &str = "open";
+pub const STATE_IN_PROGRESS: &str = "in-progress";
+pub const STATE_NEEDS_DECISION: &str = "needs-decision";
+pub const STATE_NEEDS_CHECK: &str = "needs-check";
+pub const STATE_BLOCKED: &str = "blocked";
+pub const STATE_DONE: &str = "done";
+pub const STATE_OBSOLETE: &str = "obsolete";
+pub const STATE_DUPLICATE: &str = "duplicate";
+/// Every item state; a new item is [`STATE_OPEN`].
+pub const STATES: [&str; 8] = [
+    STATE_OPEN,
+    STATE_IN_PROGRESS,
+    STATE_NEEDS_DECISION,
+    STATE_NEEDS_CHECK,
+    STATE_BLOCKED,
+    STATE_DONE,
+    STATE_OBSOLETE,
+    STATE_DUPLICATE,
+];
+
+/// Bytes of an item title; an empty or longer one is Invalid.
+pub const MAX_TITLE_BYTES: usize = 255;
+/// Bytes of an item body.
+pub const MAX_BODY_BYTES: usize = 65536;
+/// Bytes of the free-text `model` a write names.
+pub const MAX_MODEL_BYTES: usize = 64;
+/// Flags on one item.
+pub const MAX_FLAGS: usize = 16;
+
+/// An item the caller can read. Every user is shown by handle: an empty one is no user, and a
+/// user deleted since is shown as a deleted user.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    /// A uuid.
+    pub id: String,
+    /// `<project key>-<n>`, `n` counting the project's items from 1 without gaps.
+    pub key: String,
+    /// The project's id.
+    pub project: String,
+    pub title: String,
+    pub body: String,
+    /// A type of the global vocabulary.
+    pub item_type: String,
+    /// A priority of the global vocabulary; empty for none.
+    pub priority: String,
+    /// Flags of the global vocabulary, in the order they were given.
+    pub flags: Vec<String>,
+    /// The id of an area of the project; empty for none.
+    pub area: String,
+    /// One of [`STATES`].
+    pub state: String,
+    pub owner: String,
+    pub delegate: String,
+    /// Counts the item's changes, 1 for a new item.
+    pub version: i64,
+    pub created_by: String,
+    /// The user the creator acted for; empty when none was named.
+    pub on_behalf_of: String,
+    /// The model the creator named; empty when none was.
+    pub model: String,
+    /// RFC 3339, UTC.
+    pub created_at: String,
+    /// RFC 3339, UTC.
+    pub updated_at: String,
+}
+
+/// The client-facing item capability, under the rules of [`crate::User`]: every op is `POST` with
+/// its arguments in the body, needs a user identity, and is Unavailable while authz or the accounts
+/// directory is unreachable. An empty argument is one not given. A write names the user it acts for
+/// in `on_behalf_of` and the model in `model` (at most [`MAX_MODEL_BYTES`]); every user it names
+/// by handle must hold a role on the project, and a handle no user has, or a user who does not or
+/// is deleted, is Invalid.
+#[rpc(prefix = "tracker")]
+#[async_trait]
+pub trait Items: Send + Sync {
+    /// Creates an item in `project`, [`STATE_OPEN`] at version 1; the caller needs
+    /// [`crate::WRITE`] there (else Forbidden), and a project the caller cannot read is NotFound.
+    /// `item_type` must name a live type, `priority` (or none) a live priority, `flags` (at most
+    /// [`MAX_FLAGS`], no repeats) live flags and `area` (or none) a live area of the project; an
+    /// unknown or archived one is Invalid, the message naming the live ones. A `title` empty or
+    /// over [`MAX_TITLE_BYTES`] or a `body` over [`MAX_BODY_BYTES`] is Invalid. An empty `owner`
+    /// is the `on_behalf_of` user, else the caller.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/items", auth = "user", success = 201,
+           path_args(project = "id"))]
+    async fn create_item(
+        &self,
+        identity: Identity,
+        project: String,
+        title: String,
+        body: String,
+        item_type: String,
+        priority: String,
+        flags: Vec<String>,
+        area: String,
+        owner: String,
+        delegate: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Item, Error>;
+
+    /// The item `key` (`SWG-12`); one the caller cannot read, or no item, is NotFound.
+    #[http(verb = "POST", path = "/tracker/items/{key}/get", auth = "user", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn get_item(&self, identity: Identity, key: String) -> Result<Item, Error>;
+}

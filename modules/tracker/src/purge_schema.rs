@@ -1,0 +1,123 @@
+//! The purge sweep. `tracker.purge_entries` lists every (table, column, action) that holds a user,
+//! one entry each; a fire takes at most `p_per_fire` tombstones and changes at most `p_per_fire`
+//! rows over the entries in order, and stamps a tombstone `swept_at` only once no entry has a row
+//! of that user left, so a user with more rows is finished by later fires. An item change bumps the
+//! item's `version` and writes a `purge` history row with a NULL actor that names the field
+//! cleared, never the id.
+//!
+//! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
+//! without seeing the tombstone commits before the sweep reads that user's rows.
+
+pub(crate) const PURGE_DDL: &str = r#"
+CREATE OR REPLACE FUNCTION tracker.purge_entries()
+RETURNS TABLE(pos integer, tbl text, col text, action text)
+LANGUAGE sql IMMUTABLE AS $$
+    VALUES (1, 'projects', 'registered_by', 'delete-pending'),
+           (2, 'items', 'owner', 'clear-item'),
+           (3, 'items', 'delegate', 'clear-item'),
+           (4, 'items', 'created_by', 'clear-item'),
+           (5, 'items', 'on_behalf_of', 'clear-item'),
+           (6, 'item_history', 'actor', 'clear-history'),
+           (7, 'item_history', 'on_behalf_of', 'clear-history'),
+           (8, 'item_history', 'owner', 'null-history-key'),
+           (9, 'item_history', 'delegate', 'null-history-key')
+$$;
+
+-- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].
+CREATE OR REPLACE FUNCTION tracker.purge_predicate(p_col text, p_action text) RETURNS text
+LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    RETURN CASE p_action
+        WHEN 'delete-pending' THEN format('NOT granted AND %I = ANY($1)', p_col)
+        WHEN 'null-history-key' THEN format('(changes -> %L) ?| $2', p_col)
+        ELSE format('%I = ANY($1)', p_col)
+    END;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION tracker.purge_entry(p_tbl text, p_col text, p_action text, p_users uuid[], p_limit bigint)
+RETURNS bigint
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_where text := tracker.purge_predicate(p_col, p_action);
+    v_done bigint;
+BEGIN
+    IF p_action = 'delete-pending' THEN
+        EXECUTE format('DELETE FROM tracker.%I WHERE id IN (SELECT id FROM tracker.%I WHERE %s ORDER BY id LIMIT $3)',
+                       p_tbl, p_tbl, v_where)
+            USING p_users, p_users::text[], p_limit;
+    ELSIF p_action = 'clear-item' THEN
+        EXECUTE format(
+            'WITH picked AS (SELECT id FROM tracker.items WHERE %s ORDER BY id LIMIT $3 FOR UPDATE), '
+            || 'changed AS (UPDATE tracker.items i SET %I = NULL, version = i.version + 1, updated_at = now() '
+            || 'FROM picked WHERE i.id = picked.id RETURNING i.id, i.version, i.updated_at) '
+            || 'INSERT INTO tracker.item_history (item_id, version, at, reason, changes) '
+            || 'SELECT id, version, updated_at, ''purge'', jsonb_build_object(%L, jsonb_build_array(NULL::text, NULL::text)) '
+            || 'FROM changed',
+            v_where, p_col, p_col)
+            USING p_users, p_users::text[], p_limit;
+    ELSIF p_action = 'clear-history' THEN
+        EXECUTE format(
+            'UPDATE tracker.item_history SET %I = NULL WHERE (item_id, version) IN '
+            || '(SELECT item_id, version FROM tracker.item_history WHERE %s ORDER BY item_id, version LIMIT $3)',
+            p_col, v_where)
+            USING p_users, p_users::text[], p_limit;
+    ELSIF p_action = 'null-history-key' THEN
+        EXECUTE format(
+            'UPDATE tracker.item_history SET changes = jsonb_set(changes, ARRAY[%L], '
+            || '(SELECT jsonb_agg(CASE WHEN e #>> ''{}'' = ANY($2) THEN ''null''::jsonb ELSE e END ORDER BY o) '
+            || 'FROM jsonb_array_elements(changes -> %L) WITH ORDINALITY AS a(e, o))) '
+            || 'WHERE (item_id, version) IN '
+            || '(SELECT item_id, version FROM tracker.item_history WHERE %s ORDER BY item_id, version LIMIT $3)',
+            p_col, p_col, v_where)
+            USING p_users, p_users::text[], p_limit;
+    ELSE
+        RAISE EXCEPTION 'tracker: unknown purge action %', p_action;
+    END IF;
+    GET DIAGNOSTICS v_done = ROW_COUNT;
+    RETURN v_done;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION tracker.purge_rows_left(p_tbl text, p_col text, p_action text, p_user uuid)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_left boolean;
+BEGIN
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM tracker.%I WHERE %s)', p_tbl, tracker.purge_predicate(p_col, p_action))
+        INTO v_left
+        USING ARRAY[p_user], ARRAY[p_user::text];
+    RETURN v_left;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION tracker.sweep_purged_users(p_per_fire bigint)
+RETURNS bigint
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_users uuid[];
+    v_key integer;
+    v_entry record;
+    v_left bigint := p_per_fire;
+    v_done bigint;
+    v_total bigint := 0;
+BEGIN
+    SELECT coalesce(array_agg(user_id ORDER BY user_id), '{}') INTO v_users
+    FROM (SELECT user_id FROM tracker.purged_users WHERE swept_at IS NULL ORDER BY user_id LIMIT p_per_fire) pending;
+    FOR v_key IN SELECT DISTINCT hashtext(u::text) FROM unnest(v_users) AS u ORDER BY 1 LOOP
+        PERFORM pg_advisory_xact_lock(1953655669, v_key);
+    END LOOP;
+    FOR v_entry IN SELECT * FROM tracker.purge_entries() ORDER BY pos LOOP
+        EXIT WHEN v_left <= 0;
+        v_done := tracker.purge_entry(v_entry.tbl, v_entry.col, v_entry.action, v_users, v_left);
+        v_left := v_left - v_done;
+        v_total := v_total + v_done;
+    END LOOP;
+    UPDATE tracker.purged_users u SET swept_at = now()
+    WHERE u.user_id = ANY(v_users)
+      AND NOT EXISTS (SELECT 1 FROM tracker.purge_entries() e
+                      WHERE tracker.purge_rows_left(e.tbl, e.col, e.action, u.user_id));
+    RETURN v_total;
+END;
+$$;"#;

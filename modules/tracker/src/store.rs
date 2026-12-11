@@ -20,7 +20,7 @@ pub(crate) struct ProjectRow {
 }
 
 impl ProjectRow {
-    fn from_row(row: &Row) -> ProjectRow {
+    pub(crate) fn from_row(row: &Row) -> ProjectRow {
         ProjectRow {
             id: row.get(0),
             key: row.get(1),
@@ -133,8 +133,8 @@ pub(crate) async fn delete_pending(pipe: &Pipe, id: &str, by: &str) -> Result<bo
 }
 
 pub(crate) async fn delete(pipe: &Pipe, id: &str) -> Result<bool, Error> {
-    let deleted = pipe.execute("DELETE FROM tracker.projects WHERE id = $1::uuid", &[(&id, Type::TEXT)]).await?;
-    Ok(deleted == 1)
+    let row = pipe.query_one("SELECT tracker.delete_project($1::uuid)", &[(&id, Type::TEXT)]).await?;
+    Ok(row.get(0))
 }
 
 /// Sets the visibility of a granted row while it is still `shown`; false when it is not.

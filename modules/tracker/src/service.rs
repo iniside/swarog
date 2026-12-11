@@ -78,7 +78,7 @@ pub(crate) fn holds(held: &Actions, action: &str) -> bool {
 }
 
 /// The project actions held, in catalog order; [`CREATE_PROJECT`] is no action on a project.
-fn project_actions(held: &Actions) -> Vec<String> {
+pub(crate) fn project_actions(held: &Actions) -> Vec<String> {
     ACTIONS
         .iter()
         .filter(|action| **action != CREATE_PROJECT && holds(held, action))
@@ -123,6 +123,11 @@ impl Projects {
         let Some(row) = store::by_id(&self.pipe, project).await.map_err(internal)? else {
             return Err(Error::not_found(UNKNOWN_PROJECT));
         };
+        self.readable(caller, row).await
+    }
+
+    /// `row` and what `caller` holds on it, when the caller can read it; NotFound otherwise.
+    pub(crate) async fn readable(&self, caller: &Principal, row: ProjectRow) -> Result<(ProjectRow, Actions), Error> {
         let held = self
             .query
             .actions(caller.clone(), AUTHZ_KIND.into(), Some(row.id.clone()))

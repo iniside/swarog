@@ -1,6 +1,7 @@
 //! User purge. `user.deleted` plants a tombstone in the delivery transaction; the `user-purge`
-//! fire drains it, deleting the user's pending project registrations, at most [`PER_FIRE`]
-//! tombstones and rows a fire (`tracker.sweep_purged_users`, `schema.rs`).
+//! fire drains it over the entries of `tracker.purge_entries` (`purge_schema.rs`): the user's
+//! pending project registrations are deleted and the user is cleared from items and their history,
+//! at most [`PER_FIRE`] tombstones and rows a fire.
 
 use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
@@ -51,7 +52,7 @@ pub(crate) async fn plant_tx(conn: &mut PgConnection, user_id: &str) -> Result<(
     Ok(())
 }
 
-/// Answers the pending registrations deleted.
+/// Answers the rows the fire deleted or changed.
 pub(crate) async fn sweep_tx(conn: &mut PgConnection, per_fire: i64) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT tracker.sweep_purged_users($1)").bind(per_fire).fetch_one(conn).await
 }
