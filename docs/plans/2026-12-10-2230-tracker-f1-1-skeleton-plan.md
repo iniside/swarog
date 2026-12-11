@@ -1,6 +1,6 @@
 # Tracker F1.1: module skeleton, schema, project registry
 
-Status: approved 2026-12-11 (owner: "ok, moze tak byc"); not dispatched until the owner says so
+Status: done (2026-12-11; step 9 dropped by the owner: no goldens bless or verifyctl in F1.1)
 
 Erratum (2026-12-11, before dispatch): the player → user rename landed first; the body below was updated to the new vocabulary and anchors (all cited line ranges re-checked at dc90354b, unchanged), and step 9 now waits for the rename's step 28. Vocabulary — the account is a `user` (`user_id`, `auth = "user"`), the durable topic is `tracker.user-deleted.v1` and its sweep is `user-purge`; see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
