@@ -7,7 +7,7 @@ publish = false
 
 # The MONOLITH entrypoint: one binary hosting every module. No INTERNAL edge server —
 # every cross-module dependency resolves locally through the registry, so nothing
-# crosses the mTLS QUIC boundary. It DOES front players over the QUIC player plane
+# crosses the mTLS QUIC boundary. It DOES front clients over the QUIC client plane
 # (`edge::ClientPlaneServer`), all ops resolving Local. Cargo/the linker links only what
 # this binary imports.
 #

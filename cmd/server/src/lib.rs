@@ -17,11 +17,11 @@
 //!     `demos/*` crate, breaking archcheck's "demos importable ONLY by cmd/server"
 //!     rule (the rule can't tell "cmd/server's OWN main" from "a tool that merely
 //!     depends on cmd/server's lib" — so the lib itself must never link `webui`).
-//!   - **`player` (the QUIC player-edge socket handle) is accepted, not
+//!   - **`client_plane` (the QUIC client-plane socket handle) is accepted, not
 //!     constructed.** `main.rs` owns the `Arc<Mutex<edge::ClientPlaneServer>>` and
-//!     decides whether to install it via `with_player_edge`; a checker passes
+//!     decides whether to install it via `with_client_plane`; a checker passes
 //!     `None` so it never touches a real QUIC listener. Gateway hosts no durable
-//!     subscription either way, so the player-edge presence is invisible to
+//!     subscription either way, so the client-plane presence is invisible to
 //!     `topiccheck`/`requirecheck`'s recorded event/require graph.
 
 use std::sync::{Arc, Mutex};
@@ -35,14 +35,14 @@ use lifecycle::{Module, ProcessWiring};
 /// admission deadline is configured the same way (unset → the module's 5s default).
 pub fn modules(
     wiring: &ProcessWiring,
-    player: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
+    client_plane: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
     // The `/push` WebSocket bounds `main.rs` parsed from env. `None` in the
     // `checkmodules` harness — the module then applies its own defaults, and no checker
     // ever models the developer's ambient shell.
     push_limits: Option<gateway::PushLimits>,
 ) -> Vec<Box<dyn Module>> {
     let mut gw = gateway::Gateway::new();
-    if let Some(p) = player {
+    if let Some(p) = client_plane {
         gw = gw.with_client_plane(p);
     }
     if let Some(budget) = wiring.admission_budget() {
@@ -57,10 +57,10 @@ pub fn modules(
         #[cfg(feature = "config")]
         Box::new(config::Config::new()),         // DB-backed config: schema "config", provides "config.reader"
         #[cfg(feature = "characters")]
-        Box::new(characters::Characters::new()), // player characters; owns schema "characters"
+        Box::new(characters::Characters::new()), // user characters; owns schema "characters"
         #[cfg(feature = "inventory")]
         Box::new(inventory::Inventory::new()),   // owner-scoped inventories; depends on characters + config
-        Box::new(accounts::Accounts::new()),     // player identity: sessions + dev/epic auth; owns schema "accounts"
+        Box::new(accounts::Accounts::new()),     // user identity: sessions + dev/epic auth; owns schema "accounts"
         Box::new(admin::Admin::new()),
         #[cfg(feature = "audit")]
         Box::new(audit::Audit::new()),           // append-only event ledger; owns schema "audit", records durable events in-process
@@ -73,25 +73,25 @@ pub fn modules(
         Box::new(leaderboard::LeaderboardModule::new()), // win tally; owns schema "leaderboard", reacts to match.finished, serves GET /leaderboard
         Box::new(apikeys::ApiKeys::new()),       // API-key policy store: schema "apikeys", provides apikeysapi::Keys for the gateway's key check
         #[cfg(feature = "wallet")]
-        Box::new(wallet::WalletModule::new()),   // player currency balances + ledger: schema "wallet", reads config for the starter grant, emits wallet.changed
+        Box::new(wallet::WalletModule::new()),   // user currency balances + ledger: schema "wallet", reads config for the starter grant, emits wallet.changed
         #[cfg(feature = "notifications")]
-        Box::new(notifications::NotificationsModule::new()), // per-player in-app inbox: schema "notifications", fans in wallet.changed + player.promoted, prunes on scheduler.fired
+        Box::new(notifications::NotificationsModule::new()), // per-user in-app inbox: schema "notifications", fans in wallet.changed + user.promoted, prunes on scheduler.fired
         #[cfg(feature = "mail")]
         Box::new(mail::MailModule::new()), // outbound email: schema "mail", consumes mail.send_requested durably
         #[cfg(feature = "friends")]
         Box::new(friends::Friends::new()), // social graph: schema "friends", consumes accounts' Directory capability
         #[cfg(feature = "groups")]
-        Box::new(groups::Groups::new()), // player groups: schema "groups", consumes accounts' Directory capability
+        Box::new(groups::Groups::new()), // user groups: schema "groups", consumes accounts' Directory capability
         #[cfg(feature = "storage")]
-        Box::new(storage::Storage::new()), // player cloud-save: schema "storage", caller-authored documents under OCC
+        Box::new(storage::Storage::new()), // user cloud-save: schema "storage", caller-authored documents under OCC
         #[cfg(feature = "party")]
-        Box::new(party::Party::new()), // player parties: schema "party", lease-bound memberships, consumes accounts' Directory capability
+        Box::new(party::Party::new()), // user parties: schema "party", lease-bound memberships, consumes accounts' Directory capability
         Box::new(authz::Authz::new()), // resource authorization: schema "authz", wire-only catalog + grant writes, consumes accounts' Directory and ClientDirectory capabilities
         #[cfg(feature = "lore")]
         Box::new(lore::Lore::new()), // Lore repositories: schema "lore", declares the lore resource kind with authz
         #[cfg(feature = "review")]
         Box::new(review::Review::new()), // merge requests on Lore branches: schema "review", consumes authz, lore and accounts capabilities
-        Box::new(gw),                            // HTTP + player QUIC front, auth-once (real accounts sessions)
+        Box::new(gw),                            // HTTP + client QUIC front, auth-once (real accounts sessions)
     ]
 }
 

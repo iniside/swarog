@@ -3,8 +3,8 @@
 //! ignored `TLS_MODE` and served plain HTTP — with `.with_tls(tls)` removed, the HTTPS
 //! poll below never succeeds and the test fails there (no HTTPS answer).
 //!
-//! The player QUIC front shares the process, so the same binary is also dialed on
-//! `CLIENT_EDGE_ADDR`. Previously-wrong branch: before the player front chose its
+//! The client QUIC front shares the process, so the same binary is also dialed on
+//! `CLIENT_EDGE_ADDR`. Previously-wrong branch: before the client front chose its
 //! certificate from `TLS_MODE` / `CLIENT_TLS_*` it always served the dev CA leaf
 //! (SAN `localhost`), so the minted-CA handshakes below never complete and the dev-CA
 //! `localhost` handshakes against a minted certificate succeed.
@@ -67,7 +67,7 @@ fn mint_localhost_cert(dir: &Path) -> (PathBuf, PathBuf, String) {
     (cert_path, key_path, cert_pem)
 }
 
-struct PlayerCerts {
+struct ClientCerts {
     ca: PathBuf,
     cert: PathBuf,
     key: PathBuf,
@@ -75,7 +75,7 @@ struct PlayerCerts {
 
 /// A CA-signed leaf whose only SAN is `CLIENT_NAME` — not `localhost`, which is all a
 /// dev CA leaf names.
-fn mint_player_certs(dir: &Path) -> PlayerCerts {
+fn mint_client_certs(dir: &Path) -> ClientCerts {
     use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose};
     let ca_key = KeyPair::generate().expect("ca key");
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).expect("ca params");
@@ -87,10 +87,10 @@ fn mint_player_certs(dir: &Path) -> PlayerCerts {
     let mut leaf_params = CertificateParams::new(vec![CLIENT_NAME.to_string()]).expect("leaf params");
     leaf_params.distinguished_name.push(DnType::CommonName, CLIENT_NAME);
     let leaf = leaf_params.signed_by(&leaf_key, &ca, &ca_key).expect("leaf cert");
-    let certs = PlayerCerts {
-        ca: dir.join("player-ca.pem"),
-        cert: dir.join("player-cert.pem"),
-        key: dir.join("player-key.pem"),
+    let certs = ClientCerts {
+        ca: dir.join("client-ca.pem"),
+        cert: dir.join("client-cert.pem"),
+        key: dir.join("client-key.pem"),
     };
     std::fs::write(&certs.ca, ca.pem()).expect("write ca");
     std::fs::write(&certs.cert, leaf.pem()).expect("write cert");
@@ -106,7 +106,7 @@ fn write_dev_ca(dir: &Path) -> (PathBuf, PathBuf, edge::TrustAnchor) {
     (cert, key, ca.trust_anchor())
 }
 
-fn minted_anchor(certs: &PlayerCerts) -> edge::TrustAnchor {
+fn minted_anchor(certs: &ClientCerts) -> edge::TrustAnchor {
     edge::DevCA::load_cert_only(certs.ca.to_str().unwrap()).expect("load minted ca")
 }
 
@@ -169,7 +169,7 @@ async fn wait_for_handshake(
 fn assert_no_dev_certificate_warning(log: &str) {
     assert!(
         !log.contains(DEV_CERT_WARNING),
-        "a configured player certificate must not log the dev-certificate warning; log:
+        "a configured client certificate must not log the dev-certificate warning; log:
 {log}"
     );
 }
@@ -332,14 +332,14 @@ fn tls_mode_files_without_key_path_fails_startup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn player_front_serves_the_tls_mode_files_certificate_not_the_dev_ca_leaf() {
+async fn client_front_serves_the_tls_mode_files_certificate_not_the_dev_ca_leaf() {
     let Some(pool) = testdb::test_pool().await else {
         return;
     };
     drop(pool);
 
     let dir = fresh_dir("quic-files");
-    let certs = mint_player_certs(&dir);
+    let certs = mint_client_certs(&dir);
     let (ca_cert, ca_key, dev_anchor) = write_dev_ca(&dir);
     let quic_port = free_udp_port();
     let mut server = spawn_server(
@@ -364,14 +364,14 @@ async fn player_front_serves_the_tls_mode_files_certificate_not_the_dev_ca_leaf(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn player_tls_files_serve_on_quic_even_with_tls_mode_off() {
+async fn client_tls_files_serve_on_quic_even_with_tls_mode_off() {
     let Some(pool) = testdb::test_pool().await else {
         return;
     };
     drop(pool);
 
-    let dir = fresh_dir("quic-player-files");
-    let certs = mint_player_certs(&dir);
+    let dir = fresh_dir("quic-client-files");
+    let certs = mint_client_certs(&dir);
     let (ca_cert, ca_key, dev_anchor) = write_dev_ca(&dir);
     let quic_port = free_udp_port();
     let mut server = spawn_server(
@@ -396,7 +396,7 @@ async fn player_tls_files_serve_on_quic_even_with_tls_mode_off() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tls_mode_off_without_player_files_keeps_the_dev_ca_leaf() {
+async fn tls_mode_off_without_client_files_keeps_the_dev_ca_leaf() {
     let Some(pool) = testdb::test_pool().await else {
         return;
     };
@@ -426,13 +426,13 @@ async fn tls_mode_off_without_player_files_keeps_the_dev_ca_leaf() {
 }
 
 #[test]
-fn only_one_player_tls_path_fails_startup() {
+fn only_one_client_tls_path_fails_startup() {
     for (set, missing) in [
         ("CLIENT_TLS_CERT_PATH", "CLIENT_TLS_KEY_PATH"),
         ("CLIENT_TLS_KEY_PATH", "CLIENT_TLS_CERT_PATH"),
     ] {
-        let dir = fresh_dir(&format!("player-half-{set}"));
-        let certs = mint_player_certs(&dir);
+        let dir = fresh_dir(&format!("client-half-{set}"));
+        let certs = mint_client_certs(&dir);
         let path = if set == "CLIENT_TLS_CERT_PATH" { &certs.cert } else { &certs.key };
         let mut server =
             spawn_server(&dir, "off", &[(set, path.as_path())], free_tcp_port(), free_udp_port());

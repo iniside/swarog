@@ -6,8 +6,8 @@
 //! internal mTLS QUIC boundary. The split entrypoints (`characters-svc`,
 //! `inventory-svc`) each import only their own modules; this binary hosts a whole
 //! profile. Per the
-//! `never-monolith-only-features` memory, the monolith ALSO fronts players over the
-//! QUIC player plane (all ops dispatch Local) — the same feature both topologies serve.
+//! `never-monolith-only-features` memory, the monolith ALSO fronts clients over the
+//! QUIC client plane (all ops dispatch Local) — the same feature both topologies serve.
 
 use std::sync::{Arc, Mutex};
 
@@ -69,10 +69,10 @@ async fn main() -> anyhow::Result<()> {
     // Every public front main parses TLS via `TlsFronts::from_values` and pins ring above.
     let tls = app::TlsFronts::from_values(|k| std::env::var(k).ok())?;
 
-    // One shared player-facing QUIC server for this process; `Gateway::with_player_edge`
+    // One shared client-facing QUIC server for this process; `Gateway::with_client_plane`
     // installs the front's dispatch handler onto it during `init`, and `app::run`
-    // `listen`s the same handle after Build — the monolith serves players over QUIC too.
-    let player = Arc::new(Mutex::new(edge::ClientPlaneServer::new()));
+    // `listen`s the same handle after Build — the monolith serves clients over QUIC too.
+    let client_plane = Arc::new(Mutex::new(edge::ClientPlaneServer::new()));
 
     // All modules but `webui`, hosted locally via `server::modules` (Step 10) — see
     // that lib's doc comment for why the demo SPA is pushed here instead of inside the
@@ -90,12 +90,12 @@ async fn main() -> anyhow::Result<()> {
         wiring = wiring.with_admission_budget(budget);
     }
     #[cfg_attr(not(feature = "webui"), allow(unused_mut))]
-    let mut mods = server::modules(&wiring, Some(player.clone()), Some(push_limits_from_env()?));
+    let mut mods = server::modules(&wiring, Some(client_plane.clone()), Some(push_limits_from_env()?));
     #[cfg(feature = "webui")]
     mods.push(Box::new(webui::WebUi::new())); // dev demo SPA at GET /; monolith-only (the one sanctioned fortress-svc exception)
 
     // No internal edge server: every provider is in-process in the monolith, so no
-    // cross-module call ever crosses the mTLS edge. The player QUIC front IS wired
+    // cross-module call ever crosses the mTLS edge. The client QUIC front IS wired
     // (all ops resolve Local — see `select_kind` in `modules/gateway`).
-    app::run(app::Config::from_env().with_tls(tls), mods, None, Some(player)).await
+    app::run(app::Config::from_env().with_tls(tls), mods, None, Some(client_plane)).await
 }
