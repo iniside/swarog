@@ -64,6 +64,10 @@ phase gets its own plan with research, one review and approval before any dispat
      only — authz always checks the JWT `actor`, never `on_behalf_of`. Owner 2026-12-11:
      `on_behalf_of` is a client assertion, so it must name a member of the project
      (refused otherwise), and the portal shows it as "on behalf of", next to the actor.
+     Transitional model (owner 2026-12-11): once the feature-tracker row "Agent accounts
+     (parent → agent)" lands, `on_behalf_of` comes from the server-known relation instead
+     of the client; the fields (`claimed_for`, "on behalf of" in the portal) stay, only
+     their source changes. Work is not assumed to be solo.
   3. **Claims as TTL leases (parallel-agent safe):** a claim stores `claimed_by`,
      `claimed_for` (`on_behalf_of`, default `actor`), `claim_model`, `claim_token` and
      `claim_expires_at` (renewed on activity/heartbeat). Expired claims re-enter `ready`
@@ -417,6 +421,10 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 - **Blocker:** Lore has no merge from a client yet: `docs/todo/lore.md` "Merge button in
   the portal on Lore v0.15.0" (research done 2026-12-06, plan not written). F6 starts only
   after that item lands.
+- **Prerequisite (owner 2026-12-11):** the feature-tracker row "Agent accounts
+  (parent → agent)", lifecycle variant (relation, parent-managed agents, cascade on parent
+  delete/disable, server-known `on_behalf_of`); hierarchical permissions are not required.
+  Plain separate accounts are not enough once several humans run agents.
 - Automatic: the merge request links to items it names (F1.5); findings still open when
   the round limit runs out become tracker items linked to the merge request.
 - Invariants and tests: the CLI never merges without approval or an exhausted round

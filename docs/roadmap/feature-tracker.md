@@ -1,6 +1,6 @@
 # Feature tracker — closing the gaps from the BaaS analysis
 
-**Last update: 2026-12-08-2130**
+**Last update: 2026-12-11-0735**
 
 **Living document, updated in place** (no date prefix in the filename — it is the
 current state, not a dated snapshot; the date above moves instead). Source of the
@@ -151,6 +151,7 @@ now resolved — see the Identity & accounts table below for the landed shape.
 | MFA for player accounts | ❌ | accounts | — | (added 2026-10-23) Absent per [baas-feature-gap-matrix.md](../reference/baas-feature-gap-matrix.md). |
 | Resource authorization (kinds, roles, grants) | ⚠️ | authz, authzapi, authzrpc, authz-svc | 2026-11-28 | Module served over the internal edge only: `AuthzCatalog`, `AuthzWrite`, `AuthzQuery`; deleted players' and clients' grants purged on the `player-purge` schedule; a principal is a player or a service client (`audience_access` answers for a server's wildcard). Operator page (roadmap 5a admin bullet, done): `Access control` in the Platform nav, a kinds table plus per-kind Roles, Global, Grants and Effective tabs with role, creator-role, global-role and grant writes (`modules/authz/src/admin.rs`, `admin_tests.rs`). Proven in split-proof (`[AZ1e]`-`[AZ4e]`, purge `[DL15]`, the admin page in `tools/splitproof/src/authz_admin_checks.rs`) and by the in-process wire tests in `modules/authz/src/wire_tests.rs`. Open gaps: [docs/todo/authz.md](../todo/authz.md). |
 | Ban / moderation / trust | ❌ | accounts + admin | — | P1#12. Ban state gates session verify; admin page via extension points. |
+| Agent accounts (parent → agent) | ❌ | accounts, authz, review | — | (added 2026-12-11) Agent accounts owned by a human account: the relation parent → agent, the parent creates, disables and deletes its agents, deleting or disabling the parent covers its agents (one `player.deleted` per agent, the existing player token cut-off), and the server knows whose agent an account is, so the tracker's `on_behalf_of` stops being a client assertion. Owner 2026-12-11: required, because work is not assumed to be solo; a human may approve their own agent's merge request, an account never its own (review already checks only `author_id == caller`). Nice to have, deferred: hierarchical permissions (an agent never exceeds its parent), the costly part: about five separate authz queries plus resource claims frozen in tokens at mint. Sizing (research 2026-12-11, unverified): lifecycle variant 4-5 steps, full feature about 10. Unchecked: whether a new `accounts` table is additive (no DROP). Prerequisite of the agent tracker's F6 ([roadmap](../plans/2026-12-10-1436-agent-tracker-roadmap-plan.md)). |
 
 **Known gaps carried out of seq #2a** (deliberate, not oversights): `accounts` still parses
 its provider environment inside the module rather than in `cmd/*`, so it is the one module
