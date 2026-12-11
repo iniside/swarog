@@ -759,7 +759,7 @@ async fn an_unregister_during_a_read_does_not_wait_and_the_reconcile_writes_noth
         async move { reconcile(&BOUND, &pool, &bus, &*reads, &id, &[]).await.unwrap() }
     });
     entered.notified().await;
-    let unregistered = tokio::time::timeout(Duration::from_secs(30), svc.unregister(player("p3"), id.to_vec()));
+    let unregistered = tokio::time::timeout(Duration::from_secs(30), svc.unregister(user("p3"), id.to_vec()));
     unregistered.await.expect("the unregister waits on no read of Lore").unwrap();
     release.notify_one();
 
@@ -861,7 +861,7 @@ async fn each_event_row_names_its_branch_and_actor() {
     reads.set_locks(vec![lock("p2")]);
     reconcile(&BOUND, &pool, &bus, &reads, &id, std::slice::from_ref(&hint)).await.unwrap();
     fake.holds_globally("p3", &["owner"]);
-    svc.unregister(player("p3"), id.to_vec()).await.unwrap();
+    svc.unregister(user("p3"), id.to_vec()).await.unwrap();
 
     let some = |s: &str| Some(s.to_string());
     let want = vec![

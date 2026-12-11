@@ -11,15 +11,15 @@ use lore_wire::lore::user::v1::{
 };
 use tonic::Code;
 
-/// A Lore CLI login token for player `p1`, which carries the login audience.
+/// A Lore CLI login token for user `p1`, which carries the login audience.
 const LOGIN_P1: &str = "login-p1";
-/// An exchanged token for player `p1`, which carries the resource server's audience.
+/// An exchanged token for user `p1`, which carries the resource server's audience.
 const EXCHANGED_P1: &str = "exchanged-p1";
-/// A login token for player `p2`.
+/// A login token for user `p2`.
 const LOGIN_P2: &str = "login-p2";
 /// A service token for client `ci`, which carries the resource server's audience.
 const SERVICE_CI: &str = "service-ci";
-/// A game API token for player `p1`, whose audience lore never accepts.
+/// A game API token for user `p1`, whose audience lore never accepts.
 const SWAROG_P1: &str = "swarog-p1";
 
 /// A `TokenVerifier` answering each known token with its subject when the asked audiences hold
@@ -63,7 +63,7 @@ impl TokenVerifier for FakeVerifier {
     }
 }
 
-/// A `Directory` over two players, refusing more than `MAX_LOOKUP_IDS` ids as accounts does;
+/// A `Directory` over two users, refusing more than `MAX_LOOKUP_IDS` ids as accounts does;
 /// `fails` set, it answers that instead. It counts its calls.
 struct FakeDirectory {
     fails: Mutex<Option<Error>>,
@@ -100,15 +100,15 @@ impl FakeDirectory {
 #[async_trait]
 impl Directory for FakeDirectory {
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
-        let players = self.answer()?;
+        let users = self.answer()?;
         if ids.len() > accountsapi::MAX_LOOKUP_IDS {
             return Err(Error::invalid("too many ids"));
         }
-        Ok(players.into_iter().filter(|player| ids.contains(&player.user_id)).collect())
+        Ok(users.into_iter().filter(|user| ids.contains(&user.user_id)).collect())
     }
 
     async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
-        Ok(self.answer()?.into_iter().find(|player| player.handle == handle))
+        Ok(self.answer()?.into_iter().find(|user| user.handle == handle))
     }
 }
 

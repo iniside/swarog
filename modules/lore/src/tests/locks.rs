@@ -1,10 +1,10 @@
-//! The player lock reads over the local Postgres, the player ops' authz double and the fake
+//! The user lock reads over the local Postgres, the user ops' authz double and the fake
 //! loreserver: locks of one repository and the caller's own locks across the repositories it reads.
 
-use super::player::{as_player, assert_refused, insert_named, ops, Handles, Loreserver, NoAccounts, Ops, ANONYMOUS};
+use super::user::{as_user, assert_refused, insert_named, ops, Handles, Loreserver, NoAccounts, Ops, ANONYMOUS};
 use super::*;
 use crate::catalog::PUBLIC_ACTIONS;
-use crate::player::MALFORMED_BRANCH;
+use crate::user::MALFORMED_BRANCH;
 use crate::service::READ;
 use std::sync::Arc;
 use loreapi::{Lock, LockPage, User, MAX_BRANCH_NAME_BYTES, STALE_LOCK_DAYS};
@@ -38,10 +38,10 @@ async fn lock(pool: &PgPool, repo: &RepositoryId, branch: u8, hash: u8, owner: &
         .unwrap();
 }
 
-/// The player ops with the fake loreserver and an accounts that knows no player.
+/// The user ops with the fake loreserver and an accounts that knows no user.
 async fn lock_ops() -> Option<Ops> {
     let mut t = ops(Loreserver::Silent, None).await?;
-    t.player.players = Arc::new(Handles(Vec::new()));
+    t.user.users = Arc::new(Handles(Vec::new()));
     Some(t)
 }
 
@@ -62,14 +62,14 @@ fn paths(page: &LockPage) -> Vec<&str> {
 #[tokio::test]
 async fn locks_pages_a_repositorys_locks_oldest_first_with_names_handles_and_stale() {
     let Some(mut t) = ops(Loreserver::Silent, None).await else { return };
-    t.player.players = Arc::new(Handles(vec![("p1".into(), "Alice#0001".into())]));
+    t.user.users = Arc::new(Handles(vec![("p1".into(), "Alice#0001".into())]));
     let id = readable(&t, "games/locked").await;
     branches(&t.pool, &id, &[(1, "main")]).await;
     lock(&t.pool, &id, 1, 1, "p1", "'2020-01-02 03:04:05.000006+00'").await;
     lock(&t.pool, &id, 1, 2, "operator", "now() - interval '1 hour'").await;
     lock(&t.pool, &id, 1, 3, "p1", "NULL").await;
 
-    let first = t.player.locks(as_player("p1"), to_hex(&id), String::new(), String::new(), 2).await.unwrap();
+    let first = t.user.locks(as_user("p1"), to_hex(&id), String::new(), String::new(), 2).await.unwrap();
     assert_eq!(paths(&first), ["Content/1.umap", "Content/2.umap"]);
     assert_eq!(first.locks[0], Lock {
         repository: to_hex(&id),
@@ -86,7 +86,7 @@ async fn locks_pages_a_repositorys_locks_oldest_first_with_names_handles_and_sta
     assert!(recent.locked_at.is_some());
     assert!(!first.next.is_empty());
 
-    let rest = t.player.locks(as_player("p1"), to_hex(&id), String::new(), first.next.clone(), 2).await.unwrap();
+    let rest = t.user.locks(as_user("p1"), to_hex(&id), String::new(), first.next.clone(), 2).await.unwrap();
     assert_eq!(paths(&rest), ["Content/3.umap"]);
     assert_eq!((rest.locks[0].locked_at.as_deref(), rest.locks[0].stale), (None, false));
     assert_eq!(rest.next, "", "the last page has no next");
@@ -102,7 +102,7 @@ async fn locks_filters_by_branch_name() {
     lock(&t.pool, &id, 1, 1, "p1", "now()").await;
     lock(&t.pool, &id, 2, 2, "p1", "now()").await;
     lock(&t.pool, &id, 3, 3, "p1", "now()").await;
-    let on = |branch: &str| t.player.locks(as_player("p1"), to_hex(&id), branch.to_string(), String::new(), 10);
+    let on = |branch: &str| t.user.locks(as_user("p1"), to_hex(&id), branch.to_string(), String::new(), 10);
 
     assert_eq!(paths(&on("main").await.unwrap()), ["Content/1.umap"]);
     assert_eq!(paths(&on("dev").await.unwrap()), ["Content/2.umap"]);
@@ -126,7 +126,7 @@ async fn locks_of_a_repository_the_caller_cannot_read_is_not_found_and_bad_field
     t.authz.holds_on("p1", &pending, &[READ]);
     let unknown = fresh_id(&t.pool).await;
     let locks = |id: &RepositoryId, branch: &str, cursor: &str, limit: u32| {
-        t.player.locks(as_player("p1"), to_hex(id), branch.to_string(), cursor.to_string(), limit)
+        t.user.locks(as_user("p1"), to_hex(id), branch.to_string(), cursor.to_string(), limit)
     };
     for id in [&hidden, &pending, &unknown] {
         assert_refused(locks(id, "", "", 10).await, Status::NotFound, UNKNOWN_REPOSITORY);
@@ -138,12 +138,12 @@ async fn locks_of_a_repository_the_caller_cannot_read_is_not_found_and_bad_field
     assert!(locks(&id, &"b".repeat(MAX_BRANCH_NAME_BYTES), "", 10).await.is_ok(), "a name at the cap is read");
     assert_refused(locks(&id, "", "not-a-cursor", 10).await, Status::Invalid, MALFORMED_CURSOR);
     assert_refused(locks(&id, "", "", 0).await, Status::Invalid, ZERO_LIMIT);
-    let bad_id = t.player.locks(as_player("p1"), "xyz".into(), String::new(), String::new(), 10).await;
+    let bad_id = t.user.locks(as_user("p1"), "xyz".into(), String::new(), String::new(), 10).await;
     assert_refused(bad_id, Status::Invalid, MALFORMED_ID);
 }
 
 /// `my_locks` keeps the caller's own locks in the repositories it reads, across every page of
-/// authz's answer, and never another player's or one in a repository it cannot read.
+/// authz's answer, and never another user's or one in a repository it cannot read.
 #[tokio::test]
 async fn my_locks_are_the_callers_locks_in_every_readable_repository() {
     let Some(t) = lock_ops().await else { return };
@@ -157,12 +157,12 @@ async fn my_locks_are_the_callers_locks_in_every_readable_repository() {
     lock(&t.pool, &c, 1, 3, "p1", "now() - interval '1 hour'").await;
     lock(&t.pool, &hidden, 1, 4, "p1", "now()").await;
 
-    let page = t.player.my_locks(as_player("p1"), String::new(), 10).await.unwrap();
+    let page = t.user.my_locks(as_user("p1"), String::new(), 10).await.unwrap();
     assert_eq!(paths(&page), ["Content/1.umap", "Content/3.umap"]);
     assert_eq!(page.locks[1].repository_name, "games/c", "the third authz page is read");
 
-    let first = t.player.my_locks(as_player("p1"), String::new(), 1).await.unwrap();
-    let rest = t.player.my_locks(as_player("p1"), first.next.clone(), 1).await.unwrap();
+    let first = t.user.my_locks(as_user("p1"), String::new(), 1).await.unwrap();
+    let rest = t.user.my_locks(as_user("p1"), first.next.clone(), 1).await.unwrap();
     assert_eq!((paths(&first), paths(&rest), rest.next.as_str()), (vec!["Content/1.umap"], vec!["Content/3.umap"], ""));
 }
 
@@ -174,10 +174,10 @@ async fn my_locks_with_a_global_read_spans_every_repository_and_with_none_is_emp
     let unheld = fresh_id(&t.pool).await;
     insert_named(&t.rows, &unheld, "games/unheld").await;
     lock(&t.pool, &unheld, 1, 1, "p1", "now()").await;
-    assert!(t.player.my_locks(as_player("p1"), String::new(), 10).await.unwrap().locks.is_empty());
+    assert!(t.user.my_locks(as_user("p1"), String::new(), 10).await.unwrap().locks.is_empty());
 
     t.authz.holds_globally("p1", &[READ]);
-    let page = t.player.my_locks(as_player("p1"), String::new(), 10).await.unwrap();
+    let page = t.user.my_locks(as_user("p1"), String::new(), 10).await.unwrap();
     assert!(paths(&page).contains(&"Content/1.umap"), "{page:?}");
 }
 
@@ -188,21 +188,21 @@ async fn without_a_bridge_every_lock_read_is_unavailable() {
     let Some(t) = ops(Loreserver::Absent, Some(ANONYMOUS)).await else { return };
     let id = readable(&t, "games/unbridged").await;
     t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
-    let locks = t.player.locks(as_player("p1"), to_hex(&id), String::new(), String::new(), 10).await;
+    let locks = t.user.locks(as_user("p1"), to_hex(&id), String::new(), String::new(), 10).await;
     assert_refused(locks, Status::Unavailable, crate::client::NO_LORESERVER);
-    let mine = t.player.my_locks(as_player("p1"), String::new(), 10).await;
+    let mine = t.user.my_locks(as_user("p1"), String::new(), 10).await;
     assert_refused(mine, Status::Unavailable, crate::client::NO_LORESERVER);
-    let public = t.player.public_locks(to_hex(&id), String::new(), String::new(), 10).await;
+    let public = t.user.public_locks(to_hex(&id), String::new(), String::new(), 10).await;
     assert_refused(public, Status::Unavailable, crate::client::NO_LORESERVER);
 }
 
 /// `public_locks` reads as the anonymous client: a repository it reads answers its locks with
-/// `locks`' fields and branch filter, the owner's handle kept and its id cleared; one only a player
+/// `locks`' fields and branch filter, the owner's handle kept and its id cleared; one only a user
 /// reads is NotFound.
 #[tokio::test]
 async fn public_locks_answers_the_locks_of_a_repository_the_anonymous_client_reads() {
     let Some(mut t) = ops(Loreserver::Silent, Some(ANONYMOUS)).await else { return };
-    t.player.players = Arc::new(Handles(vec![("p1".into(), "Alice#0001".into())]));
+    t.user.users = Arc::new(Handles(vec![("p1".into(), "Alice#0001".into())]));
     let public = readable(&t, "games/public").await;
     t.authz.holds_on(&format!("client {ANONYMOUS}"), &public, &PUBLIC_ACTIONS);
     let private = readable(&t, "games/private").await;
@@ -212,7 +212,7 @@ async fn public_locks_answers_the_locks_of_a_repository_the_anonymous_client_rea
         lock(&t.pool, id, 2, 2, "p1", "now()").await;
     }
     let on = |id: &RepositoryId, branch: &str| {
-        t.player.public_locks(to_hex(id), branch.to_string(), String::new(), 10)
+        t.user.public_locks(to_hex(id), branch.to_string(), String::new(), 10)
     };
 
     let page = on(&public, "main").await.unwrap();
@@ -222,7 +222,7 @@ async fn public_locks_answers_the_locks_of_a_repository_the_anonymous_client_rea
     assert_eq!(fields, ("games/public", "", "Alice#0001"));
     assert_eq!(paths(&on(&public, "").await.unwrap()).len(), 2);
     assert_refused(on(&private, "").await, Status::NotFound, UNKNOWN_REPOSITORY);
-    let bad_id = t.player.public_locks("xyz".into(), String::new(), String::new(), 10).await;
+    let bad_id = t.user.public_locks("xyz".into(), String::new(), String::new(), 10).await;
     assert_refused(bad_id, Status::Invalid, MALFORMED_ID);
 }
 
@@ -236,7 +236,7 @@ async fn public_locks_without_an_anonymous_client_is_not_found() {
     t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
     lock(&t.pool, &id, 1, 1, "p1", "now()").await;
     let asked = t.authz.actions_asked();
-    let page = t.player.public_locks(to_hex(&id), String::new(), String::new(), 10).await;
+    let page = t.user.public_locks(to_hex(&id), String::new(), String::new(), 10).await;
     assert_refused(page, Status::NotFound, UNKNOWN_REPOSITORY);
     assert_eq!(t.authz.actions_asked(), asked, "no caller: authz is never asked");
 }
@@ -245,10 +245,10 @@ async fn public_locks_without_an_anonymous_client_is_not_found() {
 #[tokio::test]
 async fn locks_without_accounts_answer_with_empty_handles() {
     let Some(mut t) = ops(Loreserver::Silent, None).await else { return };
-    t.player.players = Arc::new(NoAccounts);
+    t.user.users = Arc::new(NoAccounts);
     let id = readable(&t, "games/a").await;
     lock(&t.pool, &id, 1, 1, "p1", "now()").await;
-    let page = t.player.my_locks(as_player("p1"), String::new(), 10).await.expect("answers without accounts");
+    let page = t.user.my_locks(as_user("p1"), String::new(), 10).await.expect("answers without accounts");
     let owners: Vec<_> = page.locks.iter().map(|l| (l.owner_id.as_str(), l.owner_handle.as_str())).collect();
     assert_eq!(owners, [("p1", "")]);
 }

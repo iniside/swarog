@@ -11,7 +11,7 @@ const ROLE: &str = "developer";
 /// One `grant_global_checked` call: kind, principal, expected, role.
 type GlobalCall = (String, Principal, Option<String>, String);
 
-/// An `AuthzWrite` keeping global roles on kind `lore` by player id, as authz's checked global
+/// An `AuthzWrite` keeping global roles on kind `lore` by user id, as authz's checked global
 /// grant does, over the declared role names `declared`. `fails`, when set, answers every call.
 struct FakeGlobal {
     declared: Vec<String>,
@@ -34,8 +34,8 @@ impl FakeGlobal {
         self.calls.lock().unwrap().clone()
     }
 
-    fn global_of(&self, player: &str) -> Option<String> {
-        self.global.lock().unwrap().get(player).cloned()
+    fn global_of(&self, user: &str) -> Option<String> {
+        self.global.lock().unwrap().get(user).cloned()
     }
 }
 
@@ -114,16 +114,16 @@ fn granter(role: Option<&str>, fake: &Arc<FakeGlobal>) -> DefaultRole {
     DefaultRole::new(role.map(String::from), fake.clone(), declared_catalog())
 }
 
-fn registered(player: &str, provider: &str) -> UserRegistered {
-    UserRegistered { user_id: player.into(), display_name: "Ann".into(), provider: provider.into() }
+fn registered(user: &str, provider: &str) -> UserRegistered {
+    UserRegistered { user_id: user.into(), display_name: "Ann".into(), provider: provider.into() }
 }
 
-fn promoted(player: &str) -> UserPromoted {
-    UserPromoted { user_id: player.into(), from_provider: "guest".into(), to_provider: "password".into() }
+fn promoted(user: &str) -> UserPromoted {
+    UserPromoted { user_id: user.into(), from_provider: "guest".into(), to_provider: "password".into() }
 }
 
-fn user(player: &str) -> Principal {
-    Principal { kind: PrincipalKind::User, id: player.into() }
+fn user(id: &str) -> Principal {
+    Principal { kind: PrincipalKind::User, id: id.into() }
 }
 
 #[tokio::test]
@@ -161,7 +161,7 @@ async fn a_redelivery_acknowledges_without_a_second_write() {
 }
 
 #[tokio::test]
-async fn a_player_holding_another_global_role_keeps_it() {
+async fn a_user_holding_another_global_role_keeps_it() {
     let fake = FakeGlobal::new(&[ROLE, "admin"]);
     fake.global.lock().unwrap().insert("p1".into(), "admin".into());
     granter(Some(ROLE), &fake).registered(&registered("p1", "password")).await.unwrap();
@@ -211,12 +211,12 @@ async fn another_conflict_fails_the_delivery() {
 }
 
 #[tokio::test]
-async fn a_deleted_player_is_acknowledged() {
+async fn a_deleted_user_is_acknowledged() {
     for gone in [Error::conflict(USER_DELETED), Error::not_found(UNKNOWN_USER)] {
         let fake = FakeGlobal::new(&[ROLE]);
         *fake.fails.lock().unwrap() = Some(gone.clone());
         granter(Some(ROLE), &fake).registered(&registered("p1", "password")).await.unwrap_or_else(|e| {
-            panic!("{gone:?} answered {e:?}: a deleted player would stall the subscription forever")
+            panic!("{gone:?} answered {e:?}: a deleted user would stall the subscription forever")
         });
     }
 }

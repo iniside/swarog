@@ -190,7 +190,7 @@ async fn a_prune_fire_keeps_live_intents_and_those_of_pending_rows() {
         }
         let minutes = if id == &live { 10 } else { -60 };
         sqlx::query(
-            "INSERT INTO lore.repository_intents (repository_id, action, player_id, name, expires_at) \
+            "INSERT INTO lore.repository_intents (repository_id, action, user_id, name, expires_at) \
              VALUES ($1, $2, 'p1', 'alpha', now() + make_interval(mins => $3))",
         )
         .bind(&id[..])
