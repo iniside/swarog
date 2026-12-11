@@ -281,7 +281,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   payload (actor never; sorted ids; dedup key `{event_id}:{player_id}`; kinds `review.requested/mentioned/commented/
   approved/changes_requested/merged/closed/reopened`; a player in several roles gets the first kind of the table in
   `modules/notifications/src/review.rs`), carrying `actor_handle`, `repository`, `subject` (the merge request id),
-  `file` and `line`; `profile-lore` hosts the module. `list` filters by `unread_only`, `repository` and `kind` and
+  `number` (its `!number`, `0` on a row of another kind), `file` and `line`; `profile-lore` hosts the module. `list` filters by `unread_only`, `repository` and `kind` and
   returns the unread count; `mark_all_read` stamps only unread rows at or older than the page's `newest` that
   match the list's `repository` and `kind` filters. List cursor is opaque keyset in the request BODY (the `#[http]` grammar has no query-parameter source); `DELETE` is not
   `#[retry_safe]` (a replay is 404). Another player's row is `NotFound`, never

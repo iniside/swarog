@@ -112,6 +112,7 @@ fn opened_asks_the_reviewers_unless_it_is_a_draft() {
     );
     assert_eq!(fan.actor_handle, "Author#0001");
     assert_eq!(fan.subject, "mr-1");
+    assert_eq!(fan.number, 3);
     assert!(rows(&opened_fan(opened(1, &[REVIEWER]))).is_empty(), "a draft asks nobody");
 }
 
@@ -290,11 +291,11 @@ fn cut_stops_on_a_character_boundary() {
 // 3. Delivery through the handler on the live inbox.
 // ============================================================================
 
-type ReviewRow = (String, String, String, String, String, String, String, i64);
+type ReviewRow = (String, String, String, String, String, String, i64, String, i64);
 
 async fn review_rows(pool: &PgPool, player_id: &str) -> Vec<ReviewRow> {
     sqlx::query_as(
-        "SELECT kind, title, body, actor_handle, repository, subject, file, line \
+        "SELECT kind, title, body, actor_handle, repository, subject, number, file, line \
            FROM notifications.messages WHERE player_id = $1::uuid ORDER BY created_at",
     )
     .bind(player_id)
@@ -339,6 +340,7 @@ async fn a_comment_fans_out_one_row_each_and_a_redelivery_inserts_nothing() {
             "Actor#0001".to_string(),
             "repo-1".to_string(),
             "mr-1".to_string(),
+            3,
             "src/lib.rs".to_string(),
             7,
         )
@@ -407,7 +409,7 @@ async fn over_cap_fields_are_cut_on_a_character_boundary_and_delivered() {
 
     let rows = review_rows(&pool, &author).await;
     assert_eq!(rows.len(), 1, "an over-cap payload is cut, never dropped");
-    let (_, title, body, handle, repository, subject, file, _) = &rows[0];
+    let (_, title, body, handle, repository, subject, _, file, _) = &rows[0];
     assert_eq!(*title, full_title, "a {MAX_TITLE_BYTES}-byte title fits whole");
     let cut_to = |cap: usize| "a".repeat(cap - 1);
     assert_eq!(*body, cut_to(MAX_BODY_BYTES));
@@ -533,8 +535,8 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
         ("review.merged", authors[6].as_str(), KIND_REVIEW_MERGED),
     ];
     for (topic, recipient, kind) in expected {
-        let kinds: Vec<String> = review_rows(&pool, recipient).await.into_iter().map(|r| r.0).collect();
-        assert_eq!(kinds, vec![kind.to_string()], "{topic} is wired to the inbox");
+        let rows: Vec<(String, i64)> = review_rows(&pool, recipient).await.into_iter().map(|r| (r.0, r.6)).collect();
+        assert_eq!(rows, vec![(kind.to_string(), 3)], "{topic} is wired to the inbox and stores the number");
     }
     for (i, author) in authors[..2].iter().enumerate() {
         assert!(review_rows(&pool, author).await.is_empty(), "author {i} acted and gets nothing");

@@ -89,6 +89,8 @@ pub(crate) struct Fan {
     pub(crate) repository: String,
     /// The merge request id.
     pub(crate) subject: String,
+    /// The merge request's number in its repository.
+    pub(crate) number: i64,
     /// The merge request title.
     pub(crate) title: String,
     /// The comment or review text; empty for kinds without one.
@@ -145,6 +147,7 @@ pub(crate) fn opened_fan(e: reviewevents::Opened) -> Fan {
         actor_handle: e.author_handle,
         repository: e.repository,
         subject: e.merge_request_id,
+        number: e.number,
         title: e.title,
         ..Fan::default()
     }
@@ -164,6 +167,7 @@ pub(crate) fn updated_fan(e: reviewevents::Updated) -> Fan {
         actor_handle: e.actor_handle,
         repository: e.repository,
         subject: e.merge_request_id,
+        number: e.number,
         title: e.title,
         ..Fan::default()
     }
@@ -185,6 +189,7 @@ pub(crate) fn commented_fan(e: reviewevents::Commented) -> Fan {
         actor_handle: e.actor_handle,
         repository: e.repository,
         subject: e.merge_request_id,
+        number: e.number,
         title: e.title,
         body: e.body,
         file: e.file,
@@ -212,6 +217,7 @@ pub(crate) fn reviewed_fan(e: reviewevents::Reviewed) -> Fan {
         actor_handle: e.actor_handle,
         repository: e.repository,
         subject: e.merge_request_id,
+        number: e.number,
         title: e.title,
         body: e.body,
         ..Fan::default()
@@ -225,6 +231,7 @@ pub(crate) fn closed_fan(e: reviewevents::Closed) -> Fan {
         actor_handle: e.actor_handle,
         repository: e.repository,
         subject: e.merge_request_id,
+        number: e.number,
         title: e.title,
         ..Fan::default()
     }
@@ -237,6 +244,7 @@ pub(crate) fn reopened_fan(e: reviewevents::Reopened) -> Fan {
         actor_handle: e.actor_handle,
         repository: e.repository,
         subject: e.merge_request_id,
+        number: e.number,
         title: e.title,
         ..Fan::default()
     }
@@ -248,6 +256,7 @@ pub(crate) fn merged_fan(e: reviewevents::Merged) -> Fan {
         roles: vec![(KIND_REVIEW_MERGED, vec![e.author_id])],
         repository: e.repository,
         subject: e.merge_request_id,
+        number: e.number,
         title: e.title,
         ..Fan::default()
     }
@@ -278,6 +287,7 @@ pub(crate) fn deliver_fan<'a>(
                     actor_handle: cut(&fan.actor_handle, MAX_ACTOR_HANDLE_BYTES),
                     repository: cut(&fan.repository, MAX_REPOSITORY_BYTES),
                     subject: cut(&fan.subject, MAX_SUBJECT_BYTES),
+                    number: fan.number,
                     file: cut(&fan.file, MAX_FILE_BYTES),
                     line: fan.line,
                 },

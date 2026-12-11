@@ -36,12 +36,12 @@ fn player_lock_key(player_id: &str) -> i64 {
 const COLS: &str = r#"id::text AS id_text, kind, title, body,
 	     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_text,
 	     COALESCE(to_char(read_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '') AS read_text,
-	     actor_handle, repository, subject, file, line"#;
+	     actor_handle, repository, subject, number, file, line"#;
 
 /// [`COLS`] read back through the page's `LEFT JOIN LATERAL`, NULL on the one row an empty
 /// page returns.
 const PAGE_COLS: &str = "p.id_text, p.kind, p.title, p.body, p.created_text, p.read_text, \
-                         p.actor_handle, p.repository, p.subject, p.file, p.line";
+                         p.actor_handle, p.repository, p.subject, p.number, p.file, p.line";
 
 type PageRow = (
     i64,
@@ -54,6 +54,7 @@ type PageRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<i64>,
     Option<String>,
     Option<i64>,
 );
@@ -70,6 +71,7 @@ fn page_row_to_notification(row: PageRow) -> Option<Notification> {
         actor_handle,
         repository,
         subject,
+        number,
         file,
         line,
     ) = row;
@@ -83,6 +85,7 @@ fn page_row_to_notification(row: PageRow) -> Option<Notification> {
         actor_handle: actor_handle?,
         repository: repository?,
         subject: subject?,
+        number: number?,
         file: file?,
         line: line?,
     })
@@ -290,9 +293,9 @@ impl Store {
         sqlx::query_as(
             "INSERT INTO notifications.messages \
                  (id, player_id, kind, title, body, source_event_id, \
-                  actor_handle, repository, subject, file, line, created_at) \
+                  actor_handle, repository, subject, number, file, line, created_at) \
              VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, NULLIF($5, ''), \
-                     $6, $7, $8, $9, $10, \
+                     $6, $7, $8, $9, $10, $11, \
                      greatest(clock_timestamp(), \
                               (SELECT max(created_at) + interval '1 microsecond' \
                                  FROM notifications.messages WHERE player_id = $1::uuid))) \
@@ -307,6 +310,7 @@ impl Store {
         .bind(n.actor_handle)
         .bind(n.repository)
         .bind(n.subject)
+        .bind(n.number)
         .bind(n.file)
         .bind(n.line)
         .fetch_optional(&mut *conn)

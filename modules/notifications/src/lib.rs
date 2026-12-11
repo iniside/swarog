@@ -52,6 +52,7 @@ pub(crate) const MESSAGE_COLUMNS: &str = "
 	actor_handle    text        NOT NULL DEFAULT '',
 	repository      text        NOT NULL DEFAULT '',
 	subject         text        NOT NULL DEFAULT '',
+	number          bigint      NOT NULL DEFAULT 0,
 	file            text        NOT NULL DEFAULT '',
 	line            bigint      NOT NULL DEFAULT 0,
 	CONSTRAINT notifications_title_len_check CHECK (octet_length(title) <= 200),

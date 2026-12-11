@@ -2524,6 +2524,7 @@ async fn seed_review_row(
                 actor_handle: "Alice#1234",
                 repository,
                 subject: "mr-1",
+                number: 4,
                 file: "src/a.rs",
                 line: 7,
             },
@@ -2646,10 +2647,11 @@ async fn list_filters_rows_and_counts_unread_over_the_whole_inbox() {
             row.actor_handle.as_str(),
             row.repository.as_str(),
             row.subject.as_str(),
+            row.number,
             row.file.as_str(),
             row.line
         ),
-        ("Alice#1234", "repo-a", "mr-1", "src/a.rs", 7),
+        ("Alice#1234", "repo-a", "mr-1", 4, "src/a.rs", 7),
         "the structured fields round-trip through insert_tx and the page"
     );
 
@@ -3023,7 +3025,7 @@ async fn migrate_refuses_a_messages_table_without_a_declared_column() {
            kind text NOT NULL, title text NOT NULL, body text NOT NULL, \
            created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, \
            source_event_id text, actor_handle text NOT NULL DEFAULT '', \
-           repository text NOT NULL DEFAULT '', subject text NOT NULL DEFAULT '', \
+           repository text NOT NULL DEFAULT '', subject text NOT NULL DEFAULT '', number bigint NOT NULL DEFAULT 0, \
            file text NOT NULL DEFAULT '');"
     )))
     .execute(&pool)
@@ -3046,7 +3048,7 @@ async fn migrate_refuses_a_messages_table_without_a_declared_column() {
            kind text NOT NULL, title text NOT NULL, body text NOT NULL, \
            created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, \
            source_event_id text, actor_handle text NOT NULL DEFAULT '', \
-           repository text NOT NULL DEFAULT '', subject text NOT NULL DEFAULT '', \
+           repository text NOT NULL DEFAULT '', subject text NOT NULL DEFAULT '', number bigint NOT NULL DEFAULT 0, \
            file text NOT NULL DEFAULT '', line integer NOT NULL DEFAULT 0);"
     )))
     .execute(&pool)

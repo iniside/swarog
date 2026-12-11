@@ -67,7 +67,8 @@ pub const PUSH_NEW_TOPIC: &str = "notifications.new";
 /// The structured fields are EMPTY (or `line` 0) when the kind has no such value:
 /// `actor_handle` is the acting player's handle as it was when the event happened,
 /// `repository` an opaque repository id, `subject` the id of the thing acted on (a merge
-/// request id for `review.*`), `file` and `line` the commented location.
+/// request id for `review.*`), `number` its short number in the repository (a merge request's
+/// `!number` for `review.*`), `file` and `line` the commented location.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notification {
     pub id: String,
@@ -82,6 +83,7 @@ pub struct Notification {
     pub actor_handle: String,
     pub repository: String,
     pub subject: String,
+    pub number: i64,
     pub file: String,
     pub line: i64,
 }

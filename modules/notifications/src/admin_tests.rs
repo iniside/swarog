@@ -33,6 +33,7 @@ fn message(i: usize, kind: &str, read: bool) -> Notification {
         actor_handle: String::new(),
         repository: String::new(),
         subject: String::new(),
+        number: 0,
         file: String::new(),
         line: 0,
     }

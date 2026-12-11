@@ -214,6 +214,7 @@ pub(crate) struct NewNotification<'a> {
     pub(crate) actor_handle: &'a str,
     pub(crate) repository: &'a str,
     pub(crate) subject: &'a str,
+    pub(crate) number: i64,
     pub(crate) file: &'a str,
     pub(crate) line: i64,
 }
