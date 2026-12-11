@@ -2,7 +2,7 @@
 
 Status: approved 2026-12-11 (owner: "ok, moze tak byc"); not dispatched until the owner says so
 
-Erratum (2026-12-11, before dispatch): the player → user rename landed first, so write this plan with the new vocabulary — the account is a `user` (`user_id`, `auth = "user"`), the durable topic is `tracker.user-deleted.v1` and its sweep is `user-purge`; see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
+Erratum (2026-12-11, before dispatch): the player → user rename landed first; the body below was updated to the new vocabulary and anchors (all cited line ranges re-checked at dc90354b, unchanged), and step 9 now waits for the rename's step 28. Vocabulary — the account is a `user` (`user_id`, `auth = "user"`), the durable topic is `tracker.user-deleted.v1` and its sweep is `user-purge`; see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
 ## Context
 
@@ -13,7 +13,7 @@ is not dispatched until the owner says so.
 
 Outcome: a `tracker` module that boots in the monolith (`profile-lore` and default
 features) and as `cmd/tracker-svc`, owns schema `tracker`, declares authz kind
-`tracker`, and serves player ops for projects, project members and per-project areas.
+`tracker`, and serves user ops for projects, project members and per-project areas.
 No items yet (F1.2), no events, no portal, no CLI.
 
 Inputs: the roadmap's decisions (module name, kind, visibility on the project row,
@@ -29,14 +29,16 @@ of `loreapi` or `reviewapi`; splitproof assertions (F1.6, after F1.5).
 - Register/delete with a pending row and creator grant: `modules/lore/src/service.rs:153-384`
   (`register`, `REGISTRATION_PENDING`, `drop_resource`).
 - Members with `keep`/`LAST_HOLDER`: `modules/lore/src/members.rs:6-8, 130-211` and the
-  player ops `modules/lore/src/player.rs:304-327`.
+  user ops `modules/lore/src/user.rs:304-327`.
 - Kind declaration at `start`: `modules/lore/src/catalog.rs:165`, `modules/lore/src/lib.rs:442-460`.
-- Purge tombstone + `player-purge` drain on `scheduler.fired`: `modules/review/src/purge.rs`,
+- Purge tombstone + `user-purge` drain on `scheduler.fired`: `modules/review/src/purge.rs`,
   `modules/friends/src/lib.rs:212-214`; schedule `modules/scheduler/src/lib.rs:196`.
 - pgpipe, one function per op: `modules/storage`.
 - Schema DDL item: `modules/friends/src/lib.rs:39, 121`; `core/lifecycle/src/ddl.rs:35`.
-- Player op glue: `api/friends/rpc/src/lib.rs` (`generate_glue`) and the `EDGE_SLOT` /
-  `DESCRIBE_SLOT` contributions in `modules/friends/src/lib.rs:170-176`.
+- User op glue: `api/friends/rpc/src/lib.rs:22` (`friendsapi::friends_user_meta!(rpc_macro::generate_glue)`,
+  module `friendsrpc::user_rpc`) and the `EDGE_SLOT` / `DESCRIBE_SLOT` contributions in
+  `modules/friends/src/lib.rs:170-176`. Naming trap: `loreapi::User` is now lore's user-ops
+  trait; the profile struct is `loreapi::UserProfile`.
 - Split stubs for required capabilities: `cmd/lore-svc/src/lib.rs:9-25`.
 - Pure-HTTP module routing: friends (`cmd/gateway-svc/src/lib.rs:137-144`,
   `cmd/gateway-svc/src/addrs.rs:199-204`, `cmd/server/src/lib.rs:81-82`).
@@ -45,16 +47,16 @@ of `loreapi` or `reviewapi`; splitproof assertions (F1.6, after F1.5).
 
 Each step: one mechanism, tests in the same step to the bar "revert the change and the
 test fails", `cargo test` only for the crates the step touches (safe-verification, one
-rollout at a time). Goldens and `verifyctl` once, in step 8.
+rollout at a time). Goldens and `verifyctl` once, in step 9.
 
 ### Step 1: contracts `api/tracker/{api,events,rpc}` [core-implementer, opus]
 - `api`: project type, key rule (2-10 ASCII uppercase letters, unique), visibility; the
   authz kind name, actions (`read`, `write`, `decide`, `admin`, global `create-project`)
   and default roles (`viewer`, `contributor`, `maintainer`, `admin`; authz adds
   `creator` itself, `api/authz/api/src/lib.rs:91-93, 326-332`) as constants; `#[http]`
-  player op signatures for the step 3 ops only (`POST …/list` for lists). The state list
+  user op signatures for the step 3 ops only (`POST …/list` for lists). The state list
   and link code lists come with their first use in F1.2.
-- `rpc`: the player glue (`generate_glue`, friends model). `events`: exists and is empty
+- `rpc`: the user glue (`generate_glue`, friends model). `events`: exists and is empty
   on purpose until F4, with a header saying why.
 - Tests: the key rule accepts/refuses the boundary cases; role declarations name only
   declared actions.
@@ -73,7 +75,7 @@ rollout at a time). Goldens and `verifyctl` once, in step 8.
 - Kind `tracker` and its roles declared in the background with capped backoff and a
   `/readyz` check, as lore does (`modules/lore/src/catalog.rs:62-63`,
   `modules/lore/src/lib.rs:442-460`); `start` never waits. `init` contributes the
-  player glue to `EDGE_SLOT` and `describe()` to `DESCRIBE_SLOT`.
+  user glue to `EDGE_SLOT` and `describe()` to `DESCRIBE_SLOT`.
 - Ops: project create (needs global `create-project`, as lore gates register on
   `create-repo`, `modules/lore/src/service.rs:161-164`; creator gets authz `creator`
   through `grant_creator`), delete (confirm key; row removed, then `drop_resource`),
@@ -101,16 +103,17 @@ rollout at a time). Goldens and `verifyctl` once, in step 8.
   `admin` holder; non-admin refused; unknown handle; rename to an existing name; archive
   then use.
 
-### Step 5: player deletion purge [core-implementer, opus]
-- `player.deleted` plants a tombstone in the delivery transaction (subscription
-  `tracker.player-deleted.v1`, `Genesis`); the drain runs on `scheduler.fired` under the
-  shared `player-purge` name (subscription `tracker.purge-on-scheduler.v1`), review's
-  pattern. These ids are a durable contract. In F1.1 the drain clears the player's
-  pending project registrations; each F1.2 step that adds a table with player references
+### Step 5: user deletion purge [core-implementer, opus]
+- `user.deleted` plants a tombstone in the delivery transaction (subscription
+  `tracker.user-deleted.v1`, `Genesis`); the drain runs on `scheduler.fired` under the
+  shared `user-purge` name (`schedulerevents::schedule_names::USER_PURGE`; subscription `tracker.purge-on-scheduler.v1`), review's
+  pattern. These ids are a durable contract. In F1.1 the drain clears the user's
+  pending project registrations; each F1.2 step that adds a table with user references
   extends the drain in that step (decision A: comments and history stay, shown as
-  "deleted player").
+  "deleted user").
 - Invariants: a lost deletion is never silent; a register racing the deletion is refused
-  after the tombstone, both taking the player's advisory lock as review does; the drain
+  after the tombstone, both taking the user's advisory lock as review does
+  (`lock_users_tx` / `USER_LOCK_NS`, `modules/review/src/store.rs:17, 233`); the drain
   is bounded per fire.
 - Tests: tombstone then register refused; drain clears pending rows; redelivery
   idempotent.
@@ -131,12 +134,17 @@ rollout at a time). Goldens and `verifyctl` once, in step 8.
 - processctl `fleet.rs` and the `fleet_tests.rs` snapshot; checkmodules;
   `weles/fleet.split.toml` and `manifest_tests`; conformance `policy.rs` and
   `tools/conformance/input-fields.golden.tsv`; topiccheck `golden.rs` (tracker
-  subscribes `player.deleted`, `scheduler.fired`); `tools/opscatalog-gen/src/main.rs`
+  subscribes `user.deleted`, `scheduler.fired`); `tools/opscatalog-gen/src/main.rs`
   rpc list (lore at :84-85, friends at :91); `docs/reference/contract-golden/contracts.txt`.
   No routecheck entry: the tracker has no route-gating env var.
 - Tests: each tool's own tests pass with tracker present.
 
 ### Step 9: goldens and full verification [main session]
+- Prerequisite: the player-to-user rename's deferred step 28 (local wipe, rename-only
+  golden bless, `verifyctl --fast`, split proof) has landed. Its bless is checked as
+  rename-only, so the tracker's additions must not be blessed in the same diff. Until
+  then steps 1-8 expect the goldens step 28 lists as red (public-api, `contracts.txt`,
+  `input-fields.golden.tsv`, core admin goldens) and judge only their own tests.
 - Bless goldens once (public-api snapshot for `api/tracker`, topiccheck, contracts), then
   `verifyctl` once with the split manifest `weles/fleet.split.toml`, under
   safe-verification. Its split-proof stage runs the existing assertions with tracker-svc

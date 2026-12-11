@@ -2,7 +2,7 @@
 
 Status: waiting for approval (revision 4; revision 1 approved 2026-12-10, owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"; revision 4 additions agreed 2026-12-11); no implementation scheduled
 
-Erratum (2026-12-11, before implementation): the player → user rename landed first, so every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
+Erratum (2026-12-11, before implementation): the player → user rename landed first; the body was updated to the new vocabulary (cited line ranges re-checked at dc90354b, unchanged). Every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
 ## Context
 
@@ -27,7 +27,7 @@ phase gets its own plan with research, one review and approval before any dispat
   prevention at create plus a periodic pair list, nothing merged automatically; link kinds
   include `discovered-from` and `originates-from`; owner vs delegate in phase 1.
 - 2026-12-10 ("ok z rekomendacjami"):
-  1. An agent is a player account. The CLI logs in with the device grant through a public
+  1. An agent is a user account. The CLI logs in with the device grant through a public
      OIDC client and sends an apikeys key whose role (`tracker`) lists only tracker ops.
      No client principal on gateway ops.
   2. Owner and delegate are item fields with history. Permissions are authz roles on a new
@@ -63,7 +63,7 @@ phase gets its own plan with research, one review and approval before any dispat
      by = the human); closing `needs-decision` still needs `decide` on the JWT `actor`.
      Requiring `decide` for both would make recorded by != decided by almost never occur.
   2. **Write provenance (`on_behalf_of`, `model`):** items, comments, history entries,
-     decisions and claims record optional `on_behalf_of` (resolved player handle of the
+     decisions and claims record optional `on_behalf_of` (resolved user handle of the
      human the agent acts for) and optional `model` (short free-text string, never a
      closed vocabulary). `on_behalf_of` is attribution, filtering and default `owner`
      only — authz always checks the JWT `actor`, never `on_behalf_of`. Owner 2026-12-11:
@@ -110,11 +110,11 @@ placement; portal UI), the two 2026-12-06 research docs.
 ## What exists today (verified by the 2026-12-10 research)
 
 - Gateway ops: every `#[http]` op needs `x-api-key` (`modules/gateway/src/admit.rs:106`);
-  `auth="player"` ops need a player access token with audience `swarog`, verified into
-  `Identity::player` (`admit.rs:32-55`, `core/opsapi/src/lib.rs:64-87`). An apikeys key
+  `auth = "user"` ops need a user access token with audience `swarog`, verified into
+  `Identity::user` (`admit.rs:32-55`, `core/opsapi/src/lib.rs:64-87`). An apikeys key
   references a role whose policy is `full` or a list of wire methods
   (`modules/apikeys/src/store.rs:326-334`).
-- Device grant exists for public clients and redeems into a player session
+- Device grant exists for public clients and redeems into a user session
   (`modules/accounts/src/web/token.rs:630-655`); a blank client audience defaults to
   `swarog` (`modules/accounts/src/clients.rs:292-296`).
 - authz: `AuthzCatalog::declare_kind/declare_roles`, `AuthzWrite::grant_creator`,
@@ -131,7 +131,7 @@ placement; portal UI), the two 2026-12-06 research docs.
   client posting JSON with key + bearer (`portal/src/gateway.rs:146-190`); no 422 mapping
   (`:140-142`); hand-listed routes in `portal/src/fake_gateway.rs:75-83`; op policy in
   `scripts/lib/portal.sh:128` (`SWAROG_PORTAL_API_POLICY`), tested by `tools/apikeysctl`
-  against `loreapi::Player`; hard-coded nav in `portal/src/templates/shell.html:26-32` and
+  against `loreapi::User`; hard-coded nav in `portal/src/templates/shell.html:26-32` and
   repo tabs in `repo.html:24-29`.
 - Reference patterns: `characters`/`inventory` (`#[http]` ops + Provider), `review`
   (comments + events in one transaction, `POST …/list`), `wallet` (operator catalog that
@@ -186,10 +186,12 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
      step 6 works through it).
 
 ### F1.1 Module skeleton, schema, project registry
-- Plan: `docs/plans/2026-12-10-2230-tracker-f1-1-skeleton-plan.md` (waiting for approval).
+- Plan: `docs/plans/2026-12-10-2230-tracker-f1-1-skeleton-plan.md` (approved 2026-12-11).
+- Depends on the player-to-user rename's deferred step 28 (rename-only golden bless) before
+  F1.1's own goldens step, so the two blesses never share a diff.
 - Expected steps:
   1. Contracts `api/tracker/{api,events,rpc}`: project, member and area types and op
-     signatures; `rpc` holds the player op glue; `events` empty on purpose until F4
+     signatures; `rpc` holds the user op glue; `events` empty on purpose until F4
      (decision 5 names the crates). State and link code lists come with F1.2.
   2. Module `modules/tracker` on pgpipe (function per op): schema `tracker`, `migrate`
      seeding the default vocabulary, `pg_trgm` in a `*_DDL` item; `requires()` = authz,
@@ -201,7 +203,7 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   4. Project members: grant/revoke/list roles with lore's keep/`LAST_HOLDER` rule (the
      last admin cannot be removed); per-project areas add/rename/archive by the project
      admin (decision B).
-  5. `player.deleted` subscription and `player-purge` drain (decision A).
+  5. `user.deleted` subscription and `user-purge` drain (decision A).
   6. `cmd/tracker-svc` (stubs for authz, accounts) and `cmd/server` registration with
      `profile-lore` (decision C).
   7. Gateway routing.
@@ -293,7 +295,7 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   `--json`; (3) installer/dev seed: apikeys role `tracker` and the public OIDC client,
   created like the `portal` role (`scripts/lore-install.sh:365-373`).
 - Invariants and tests: the CLI crate depends on no workspace crate (archcheck); the
-  role lists exactly the `trackerapi` player ops (test); a refused op prints the
+  role lists exactly the `trackerapi` user ops (test); a refused op prints the
   server's message and exits non-zero; `--json` output parses for every command
   including `DuplicatesFound` (integration test against a local server, under
   safe-verification).
@@ -338,7 +340,7 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   override, OCC stale-version conflict, state preconditions (incl. `on_behalf_of` never
   granting `decide`), decision record write, claim lease + `claimed_for` release, member
   grant and last-admin refusal, private-project refusal, anonymous public read,
-  player-deletion purge, and a push on lore-svc that becomes a link in tracker-svc (the
+  user-deletion purge, and a push on lore-svc that becomes a link in tracker-svc (the
   at-risk cross-process path). The `FakeLoreServer` harness
   (`tools/splitproof/src/lore_bridge_checks.rs:105-143`) learns to serve revision
   metadata with a message. After F1.5, once F1 code is final; does not wait for F1.7.
@@ -405,7 +407,7 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   detal workflow dla kazdego uzytkownika").
 - The backend imposes no workflow: review on/off, round limit and merge rule are per-user
   settings of the CLI/agent setup.
-- Needs: CLI `mr` commands over the existing `review` player ops; the agents' apikeys
+- Needs: CLI `mr` commands over the existing `review` user ops; the agents' apikeys
   role lists them; author and reviewer are separate accounts (the phase plan checks that
   review refuses self-approval); merge from a client.
 - Agent roles and keys (owner 2026-12-11): each agent role is its own account with its own
@@ -423,7 +425,7 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   private key outside the repo with the CLI or a key agent, and the definition naming
   the key by its public key or fingerprint. The private key signs only a login
   assertion at accounts (a one-time challenge or `private_key_jwt`) and gets the
-  standard 15-minute player JWT, so gateway, authz and the tracker keep today's single
+  standard 15-minute user JWT, so gateway, authz and the tracker keep today's single
   rail. Signing every request (timestamp/nonce) is rejected: a second auth rail in the
   gateway plus replay-nonce storage. It keeps the secret off the server, the repo and
   transcripts; it does not separate agents inside one session (the CLI cannot tell
@@ -463,8 +465,8 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   plan.
 
 ## Owner decisions from the plan review (approved 2026-12-10)
-- **A. Deleted player's comments/history:** keep the rows, author shown as "deleted player"
+- **A. Deleted user's comments/history:** keep the rows, author shown as "deleted user"
   (items stay readable).
 - **B. Who edits per-project areas:** the project admin (authz `admin`) via
-  player ops and the portal; the operator edits only global vocabulary.
+  user ops and the portal; the operator edits only global vocabulary.
 - **C. Deployment:** `tracker` in `profile-lore` (and default features).

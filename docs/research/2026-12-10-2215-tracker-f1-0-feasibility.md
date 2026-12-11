@@ -49,7 +49,7 @@ source in `G:\References\lore`. "Confirmed" means read in code or command output
   revision"). The 320-byte state holds parents, not a message (`ancestry.rs:50-56`).
 - Confirmed in the Lore source: the commit message is revision metadata key `message`
   (`G:/References/lore/lore-revision/src/metadata.rs:101`), readable per revision
-  (`scripts/test/test_revision_metadata.py:54-110`). The storage service serves metadata
+  (`G:/References/lore/scripts/test/test_revision_metadata.py:54-110`). The storage service serves metadata
   blobs by address (`vendor/lore-wire/src/lore.storage.v1.rs:556-583`, `GetMetadata`).
 - Hypothesis: lore can fetch the blob at the `metadata` hash through `GetMetadata` and
   decode the `message` key without a loreserver change. Not checked: the blob's encoding
