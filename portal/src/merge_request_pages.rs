@@ -116,7 +116,8 @@ struct Kept {
 /// What every page of a merge request shows over its tabs.
 #[derive(Serialize)]
 pub(crate) struct Head {
-    id: String,
+    /// The merge request's number in its repository, shown as `!number`.
+    number: i64,
     title: String,
     badge: &'static str,
     state: String,
@@ -221,7 +222,7 @@ fn when(text: &str, now: u64) -> String {
 pub(crate) fn head(mr: &MergeRequest, ends: &Ends, repo_href: &str, now: u64) -> Head {
     let (badge, state) = badge(mr);
     Head {
-        id: mr.id.clone(),
+        number: mr.number,
         title: mr.title.clone(),
         badge,
         state,

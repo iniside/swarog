@@ -27,11 +27,11 @@
     .thread form { margin: 0; }
   </style>
 {% endblock %}
-{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur mono">{{ head.id }}</span>{% endblock %}
+{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur mono">!{{ head.number }}</span>{% endblock %}
 {% block content %}
       <div class="page-head mr-head">
         <div class="grow">
-          <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">{{ head.id }}</span></h1>
+          <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">!{{ head.number }}</span></h1>
           <div class="row" style="margin-top: 6px; gap: 10px; font-size: 12.5px; color: var(--text-2)">
             <span class="badge {{ head.badge }}">{{ head.state }}</span>
             <span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ head.initials }}</span>{{ head.author }}</span> wants to merge <span class="ref">{{ head.source }}</span> into <span class="ref">{{ head.target }}</span>
@@ -176,7 +176,7 @@
           <div class="side-sec"><div class="k">Labels</div><div class="row">{% for label in head.labels %}<span class="lbl-chip">{{ label }}</span> {% endfor %}</div></div>
           <div class="side-sec"><div class="k">Details</div>
             <dl class="props">
-              <dt>Id</dt><dd class="mono">{{ head.id }}</dd>
+              <dt>Id</dt><dd class="mono">!{{ head.number }}</dd>
               <dt>Participants</dt><dd><span class="avs">{% for person in participants %}<span class="avatar" style="width: 20px; height: 20px; font-size: 9px" title="{{ person.handle }}">{{ person.initials }}</span>{% endfor %}</span></dd>
             </dl>
           </div>

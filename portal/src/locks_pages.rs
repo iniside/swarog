@@ -192,7 +192,8 @@ struct MineParams {
 
 #[derive(Serialize)]
 struct MergeRequestLink {
-    id: String,
+    /// The merge request's number in its repository, shown as `!number`.
+    number: i64,
     title: String,
     href: String,
 }
@@ -264,7 +265,7 @@ impl OpenMergeRequests {
     fn of(&self, lock: &Lock) -> Result<Option<MergeRequestLink>, ()> {
         if let Some(mr) = self.by_branch.get(&(lock.repository.clone(), lock.branch.clone())) {
             let href = format!("/r/{}/mr/{}", segment(&mr.repository), segment(&mr.id));
-            return Ok(Some(MergeRequestLink { id: mr.id.clone(), title: mr.title.clone(), href }));
+            return Ok(Some(MergeRequestLink { number: mr.number, title: mr.title.clone(), href }));
         }
         if self.cut || self.unnamed.contains(&lock.repository) {
             return Err(());

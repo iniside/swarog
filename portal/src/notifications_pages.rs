@@ -81,8 +81,8 @@ struct Row {
     actor: String,
     /// What happened, after the actor; for a kind that is no review, the notification's title.
     verb: String,
-    /// The merge request's id, for a review notification.
-    merge_request: String,
+    /// The merge request's number in its repository, for a review notification.
+    number: i64,
     title: String,
     /// The merge request's page, plus the file's anchor when the notification names a file; empty for other kinds.
     href: String,
@@ -145,7 +145,7 @@ fn row(n: Notification, names: &HashMap<String, String>, now: u64) -> Row {
             tone: "",
             actor: n.actor_handle,
             verb: n.title,
-            merge_request: String::new(),
+            number: 0,
             title: String::new(),
             href: String::new(),
             body: n.body,
@@ -166,7 +166,7 @@ fn row(n: Notification, names: &HashMap<String, String>, now: u64) -> Row {
         tone,
         actor: n.actor_handle,
         verb: verb.to_string(),
-        merge_request: n.subject,
+        number: n.number,
         title: n.title,
         href,
         body: n.body,

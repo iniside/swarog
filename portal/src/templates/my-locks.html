@@ -33,7 +33,7 @@
             <thead><tr><th>File</th><th>Branch</th><th>Merge request</th><th class="sorted">Locked</th></tr></thead>
             <tbody>
               {%- for row in rows %}
-              <tr{% if row.stale %} class="stale-row"{% endif %}><td><span class="mono">{{ row.path }}</span>{% if row.stale %} <span class="badge warn">stale</span>{% endif %}<div class="dim small mono"><a href="{{ row.repository_href }}">{{ row.repository }}</a></div></td><td>{% if row.branch %}<span class="ref">{{ row.branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.merge_request %}<span class="mr-id">!{{ row.merge_request.id }}</span> <a href="{{ row.merge_request.href }}">{{ row.merge_request.title }}</a>{% elif row.merge_request_known %}<span class="dim">None</span>{% else %}<span class="dim">Unknown</span>{% endif %}</td><td>{% if row.since %}{{ row.since }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+              <tr{% if row.stale %} class="stale-row"{% endif %}><td><span class="mono">{{ row.path }}</span>{% if row.stale %} <span class="badge warn">stale</span>{% endif %}<div class="dim small mono"><a href="{{ row.repository_href }}">{{ row.repository }}</a></div></td><td>{% if row.branch %}<span class="ref">{{ row.branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.merge_request %}<span class="mr-id">!{{ row.merge_request.number }}</span> <a href="{{ row.merge_request.href }}">{{ row.merge_request.title }}</a>{% elif row.merge_request_known %}<span class="dim">None</span>{% else %}<span class="dim">Unknown</span>{% endif %}</td><td>{% if row.since %}{{ row.since }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
               {%- endfor %}
             </tbody>
           </table>

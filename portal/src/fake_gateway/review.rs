@@ -123,9 +123,11 @@ impl Reviews {
     pub(crate) fn add(&mut self, repository: &str, source: &str, target: &str, title: &str, author_id: &str, state: &str) -> Value {
         assert!(is_lore_id(source) && is_lore_id(target), "branch ids, not names: {source:?} {target:?}");
         let id = self.next_uuid();
+        let number = 1 + self.merge_requests.iter().filter(|m| m["repository"] == repository).count();
         let handle = self.handle_of(author_id);
         let merge_request = json!({
             "id": id,
+            "number": number,
             "repository": repository,
             "source_branch": source,
             "target_branch": target,

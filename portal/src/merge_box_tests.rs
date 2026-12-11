@@ -127,6 +127,7 @@ fn open() -> MergeRequest {
     let text = |s: &str| s.to_string();
     MergeRequest {
         id: text("mr1"),
+        number: 1,
         repository: String::new(),
         source_branch: text(SOURCE_ID),
         target_branch: text(TARGET_ID),

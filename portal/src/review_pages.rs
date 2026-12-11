@@ -103,7 +103,8 @@ struct Link {
 struct Row {
     title: String,
     href: String,
-    id: String,
+    /// The merge request's number in its repository, shown as `!number`.
+    number: i64,
     draft: bool,
     labels: Vec<String>,
     /// The repository's name, or its id when the one `lore.list` page did not hold it; none on a repository's
@@ -196,7 +197,7 @@ fn row(mr: &MergeRequest, repository: Option<String>, branch: &dyn Fn(&str, &str
     Row {
         title: mr.title.clone(),
         href: format!("{at}/mr/{}", segment(&mr.id)),
-        id: mr.id.clone(),
+        number: mr.number,
         draft: mr.draft,
         labels: mr.labels.clone(),
         repository,

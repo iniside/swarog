@@ -57,6 +57,7 @@ impl Inbox {
             "actor_handle": "",
             "repository": repository,
             "subject": "",
+            "number": 0,
             "file": "",
             "line": 0,
         });

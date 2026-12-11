@@ -1,7 +1,8 @@
 //! The notifications page end to end over the fake gateway: the Unread and All tabs (one `notifications.list` call each,
 //! the unread count on the Unread tab only), the review links (plus the file's anchor), the cursor, the inbox-unknown
 //! state of a failed read, and the Mark as read and Mark all as read forms: CSRF first, one op call, 303 back to the
-//! tab, a refusal's banner. The shell's bell: its unread count from one list read on an ordinary signed-in page (none
+//! tab, a refusal's banner. Merge requests show as `!number` (per repository) on a list, a page header and a row,
+//! never as their id. The shell's bell: its unread count from one list read on an ordinary signed-in page (none
 //! for a count of 0 or a failed read, which never fails the page), the notifications page's own read reused, and no
 //! call for a signed-out page.
 
@@ -101,6 +102,40 @@ async fn review_rows_link_their_merge_request_plus_the_file_and_other_kinds_link
     assert!(page.contains(r#"<div class="n-quote">Why here?</div>"#), "{page}");
     assert!(page.contains("Maintenance tonight"), "{page}");
     assert!(!page.contains(r#">Maintenance tonight</a>"#), "a kind that is no review links nothing: {page}");
+}
+
+#[tokio::test]
+async fn merge_requests_show_their_number_in_the_repository_and_never_the_id() {
+    let f = fixture().await;
+    // The fixture adds `mine` then `theirs` to REPO and `elsewhere` to OTHER: !1, !2 and a fresh !1.
+    let numbers: Vec<(String, String, i64)> = f.gateway.state.lock().unwrap().reviews.merge_requests.iter()
+        .map(|m| (m["title"].as_str().unwrap().to_string(), m["id"].as_str().unwrap().to_string(), m["number"].as_i64().unwrap()))
+        .collect();
+    let by_title = |title: &str| numbers.iter().find(|(t, _, _)| t == title).map(|(_, id, n)| (id.clone(), *n)).unwrap();
+    let ((mine, one), (theirs, two), (_, other)) = (by_title("Mine open"), by_title("Theirs open"), by_title("Elsewhere open"));
+    assert_eq!((mine.as_str(), one, two, other), (f.mine.as_str(), 1, 2, 1), "numbers count per repository");
+    let shown_as_id = |page: &str, id: &str| page.contains(&format!(">{id}<")) || page.contains(&format!("!{id}"));
+
+    let (status, list) = f.page(&format!("/r/{REPO}/merge-requests")).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    for (id, n) in [(&mine, 1), (&theirs, 2)] {
+        assert!(list.contains(&format!(r#"<span class="mono">!{n}</span>"#)), "!{n} missing: {list}");
+        assert!(!shown_as_id(&list, id), "the list shows {id}: {list}");
+    }
+
+    let (status, page) = f.page(&f.path(&theirs)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<span class="cur mono">!2</span>"#), "the crumb: {page}");
+    assert!(page.contains(r#"Theirs open <span class="mr-id" style="font-size: 16px">!2</span></h1>"#), "the header: {page}");
+    assert!(page.contains(r#"<dt>Id</dt><dd class="mono">!2</dd>"#), "the sidebar: {page}");
+    assert!(!shown_as_id(&page, &theirs), "the page shows the id: {page}");
+
+    let commented = f.inbox_notify("review.commented", "Theirs open", false);
+    f.inbox_amend(&commented, json!({ "subject": theirs, "number": 2, "actor_handle": "Bob#5678" }));
+    let (status, page) = f.page("/notifications?tab=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"commented on <span class="mr-id">!2</span>"#), "the row: {page}");
+    assert!(!shown_as_id(&page, &theirs), "the row shows the id: {page}");
 }
 
 #[tokio::test]

@@ -7,7 +7,8 @@ use serde::Deserialize;
 use super::{encode_segment, Gateway, OpError};
 
 /// One inbox row (`notificationsapi::Notification`). `read_at` is empty while unread; `actor_handle`, `repository`,
-/// `subject` and `file` are empty and `line` is 0 when the kind has no such value.
+/// `subject` and `file` are empty and `line` and `number` are 0 when the kind has no such value; `number` is the
+/// merge request's number in its repository when `subject` names one.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct Notification {
     pub(crate) id: String,
@@ -19,6 +20,7 @@ pub(crate) struct Notification {
     pub(crate) actor_handle: String,
     pub(crate) repository: String,
     pub(crate) subject: String,
+    pub(crate) number: i64,
     pub(crate) file: String,
     pub(crate) line: i64,
 }
