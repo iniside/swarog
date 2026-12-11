@@ -42,15 +42,23 @@ pub(crate) struct NewProject {
     pub(crate) public: bool,
 }
 
-/// Inserts a pending row of `by`; `None` when another row holds the key.
-pub(crate) async fn insert(pipe: &Pipe, new: &NewProject, by: &str) -> Result<Option<ProjectRow>, Error> {
-    let sql = format!(
-        "INSERT INTO tracker.projects (id, key, name, description, public, registered_by) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::uuid) ON CONFLICT (key) DO NOTHING RETURNING {COLUMNS}"
-    );
+/// What [`insert`] answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Inserted {
+    Row(ProjectRow),
+    /// Another row holds the key.
+    Taken,
+    /// `by` is a deleted user.
+    Purged,
+}
+
+/// Inserts a pending row of `by` unless `by` is a deleted user.
+pub(crate) async fn insert(pipe: &Pipe, new: &NewProject, by: &str) -> Result<Inserted, Error> {
+    let sql = "SELECT out_id, out_key, out_name, out_description, out_public, out_registered_by, out_granted, out_purged \
+               FROM tracker.insert_project($1, $2, $3, $4, $5::uuid)";
     let row = pipe
         .query_opt(
-            &sql,
+            sql,
             &[
                 (&new.key, Type::TEXT),
                 (&new.name, Type::TEXT),
@@ -60,7 +68,11 @@ pub(crate) async fn insert(pipe: &Pipe, new: &NewProject, by: &str) -> Result<Op
             ],
         )
         .await?;
-    Ok(row.as_ref().map(ProjectRow::from_row))
+    Ok(match row {
+        None => Inserted::Taken,
+        Some(row) if row.get::<_, bool>(7) => Inserted::Purged,
+        Some(row) => Inserted::Row(ProjectRow::from_row(&row)),
+    })
 }
 
 pub(crate) async fn by_key(pipe: &Pipe, key: &str) -> Result<Option<ProjectRow>, Error> {
@@ -76,9 +88,13 @@ pub(crate) async fn by_id(pipe: &Pipe, id: &str) -> Result<Option<ProjectRow>, E
     Ok(row.as_ref().map(ProjectRow::from_row))
 }
 
-/// Marks the row granted; `None` when it is gone.
+/// Marks the row granted; `None` when it is gone or its registering user is deleted, which
+/// leaves a pending row for the purge sweep.
 pub(crate) async fn mark_granted(pipe: &Pipe, id: &str) -> Result<Option<ProjectRow>, Error> {
-    let sql = format!("UPDATE tracker.projects SET granted = true WHERE id = $1::uuid RETURNING {COLUMNS}");
+    let sql = format!(
+        "UPDATE tracker.projects SET granted = true WHERE id = $1::uuid \
+         AND NOT EXISTS (SELECT 1 FROM tracker.purged_users WHERE user_id = registered_by) RETURNING {COLUMNS}"
+    );
     let row = pipe.query_opt(&sql, &[(&id, Type::TEXT)]).await?;
     Ok(row.as_ref().map(ProjectRow::from_row))
 }

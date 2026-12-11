@@ -330,6 +330,7 @@ pub(crate) async fn fixture() -> Fixture {
     let pool = testdb::test_pool().await.expect("live Postgres required");
     migrate(&pool).await.unwrap();
     sqlx::query("DELETE FROM tracker.projects").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM tracker.purged_users").execute(&pool).await.unwrap();
     let pipe = testdb::test_pipe().await.expect("live Postgres required");
     let authz = Arc::new(FakeAuthz::default());
     authz.holds_globally(ALICE, &[CREATE_PROJECT]);

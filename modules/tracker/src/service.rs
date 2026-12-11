@@ -14,13 +14,14 @@ use trackerapi::{
     MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, READ,
 };
 
-use crate::store::{self, NewProject, ProjectRow};
+use crate::store::{self, Inserted, NewProject, ProjectRow};
 
 pub(crate) const MISSING_USER: &str = "tracker: a user identity is required";
 pub(crate) const UNKNOWN_PROJECT: &str = "tracker: unknown project";
 pub(crate) const MAY_NOT_CREATE: &str = "tracker: creating a project needs create-project";
 pub(crate) const MAY_NOT_ADMINISTER: &str = "tracker: this needs admin on the project";
 pub(crate) const REGISTRATION_PENDING: &str = "tracker: the project's registration is not settled yet";
+pub(crate) const USER_PURGED: &str = "tracker: the user is deleted";
 pub(crate) const CREATE_RACED: &str = "tracker: the project changed during the create; try again";
 pub(crate) const KIND_NOT_DECLARED: &str = "tracker: the tracker kind is not declared with authz yet";
 pub(crate) const CONFIRM_MISMATCH: &str = "confirm_key: not the project's key";
@@ -172,11 +173,14 @@ impl Projects {
 
 /// Inserts the row and settles its creator grant. A row of the key that is granted is the key
 /// taken; one pending for `caller` takes this call's fields under its id and is finished by it;
-/// one pending for another caller is Unavailable [`REGISTRATION_PENDING`].
+/// one pending for another caller is Unavailable [`REGISTRATION_PENDING`]. A deleted caller is
+/// Forbidden [`USER_PURGED`].
 async fn insert_and_grant(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal, new: NewProject) -> Result<Project, Error> {
     for _ in 0..INSERT_ATTEMPTS {
-        if let Some(row) = store::insert(pipe, &new, &caller.id).await.map_err(internal)? {
-            return grant_and_mark(pipe, write, caller, row).await;
+        match store::insert(pipe, &new, &caller.id).await.map_err(internal)? {
+            Inserted::Row(row) => return grant_and_mark(pipe, write, caller, row).await,
+            Inserted::Purged => return Err(Error::forbidden(USER_PURGED)),
+            Inserted::Taken => {}
         }
         match store::by_key(pipe, &new.key).await.map_err(internal)? {
             None => continue,

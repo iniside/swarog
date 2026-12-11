@@ -5925,14 +5925,18 @@ name = "tracker"
 version = "0.1.0"
 dependencies = [
  "accountsapi",
+ "accountsevents",
  "anyhow",
  "async-trait",
  "authzapi",
+ "bus",
  "edge",
+ "futures",
  "httpmw",
  "lifecycle",
  "opsapi",
  "pgpipe",
+ "schedulerevents",
  "sqlx",
  "testdb",
  "tokio",

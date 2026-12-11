@@ -22,6 +22,11 @@ trackerrpc = { workspace = true }
 authzapi = { workspace = true }
 # accounts' Directory: a member's handle, resolved by id or to an id.
 accountsapi = { workspace = true }
+# user.deleted plants the purge tombstone; the user-purge fire drains it.
+bus = { workspace = true }
+accountsevents = { workspace = true }
+schedulerevents = { workspace = true }
+futures = { workspace = true }
 sqlx = { workspace = true }
 pgpipe = { workspace = true }
 anyhow = { workspace = true }

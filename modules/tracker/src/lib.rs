@@ -2,12 +2,14 @@
 //! areas, and the global item vocabulary (types, flags, priorities) that `migrate` seeds and
 //! the operator edits. Schema, extension and seed: `schema.rs`. `start` declares the kind and
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
-//! `members.rs` (handles through `accountsapi::Directory`) and the area ops `areas.rs`.
+//! `members.rs` (handles through `accountsapi::Directory`) and the area ops `areas.rs`. A deleted user's pending registrations go on the `user-purge`
+//! fire (`purge.rs`).
 
 mod area_store;
 mod areas;
 mod catalog;
 mod members;
+mod purge;
 mod schema;
 mod service;
 mod store;
@@ -19,6 +21,8 @@ mod schema_tests;
 mod areas_tests;
 #[cfg(test)]
 mod members_tests;
+#[cfg(test)]
+mod purge_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]
@@ -128,6 +132,8 @@ impl Module for Tracker {
             edge::EdgeReg::new(move |server| trackerrpc::user_rpc::register_server(server, projects.clone())),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, trackerrpc::user_rpc::describe());
+        ctx.bus().on_tx(purge::USER_DELETED_SUB, &accountsevents::USER_DELETED, purge::on_user_deleted);
+        ctx.bus().on_tx(purge::PURGE_SWEEP_SUB, &schedulerevents::FIRED, purge::on_fired);
         Ok(())
     }
 
