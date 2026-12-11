@@ -7,7 +7,7 @@ async fn ready_clears_a_draft_and_refuses_a_stranger_a_non_draft_and_a_closed_or
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, reader, outsider, named) = (player(), player(), player(), player());
+    let (author, reader, outsider, named) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -60,7 +60,7 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, rex, max, zed) = (player(), player(), player(), player());
+    let (author, rex, max, zed) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex, &max, &zed] {
@@ -70,7 +70,7 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
         f.directory.insert(&rex, "Rex#0002");
         f.directory.insert(&max, "Max#0003");
         f.directory.insert(&zed, "Zed#0004");
-        f.directory.insert(&player(), "a\0b#0005");
+        f.directory.insert(&user(), "a\0b#0005");
         let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
 
         let stranger = set_list(&f, &rex, &mr.id, &["Max#0003"]).await;
@@ -125,7 +125,7 @@ async fn close_and_reopen_move_the_state_and_refuse_a_merged_or_duplicate_reques
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let (author, reader, outsider) = (player(), player(), player());
+    let (author, reader, outsider) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -183,7 +183,7 @@ async fn a_merge_committed_while_a_reopen_waits_on_the_row_lock_refuses_it() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -219,7 +219,7 @@ async fn a_failing_append_leaves_the_state_the_draft_and_the_reviewers() {
     let (_ctx, good) = wired(&pool).await;
     let (_bad_ctx, bad) = wired_with_failing_bus(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, rex) = (player(), player());
+    let (author, rex) = (user(), user());
     with_cleanup(&pool, vec![repository.clone()], async move {
         for f in [&good, &bad] {
             f.authz.grant_read(&author, &repository);

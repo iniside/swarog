@@ -55,7 +55,7 @@ mod state;
 #[path = "schema_tests.rs"]
 mod schema;
 
-/// Held by every test that plants a repository or player tombstone, since a sweep drains every
+/// Held by every test that plants a repository or user tombstone, since a sweep drains every
 /// pending one. A test that also holds `PASSES` takes it first.
 static PURGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -108,7 +108,7 @@ enum AuthzMode {
     RepeatsCursor,
 }
 
-/// Holds `read` per (player, repository) or globally per player.
+/// Holds `read` per (user, repository) or globally per user.
 struct FakeAuthz {
     mode: Mutex<AuthzMode>,
     readers: Mutex<Vec<(String, String)>>,
@@ -128,17 +128,17 @@ impl FakeAuthz {
         }
     }
 
-    fn grant_read(&self, player: &str, repository: &str) {
-        self.readers.lock().unwrap().push((player.to_string(), repository.to_string()));
+    fn grant_read(&self, user: &str, repository: &str) {
+        self.readers.lock().unwrap().push((user.to_string(), repository.to_string()));
     }
 
-    fn grant_global_read(&self, player: &str) {
-        self.global_readers.lock().unwrap().push(player.to_string());
+    fn grant_global_read(&self, user: &str) {
+        self.global_readers.lock().unwrap().push(user.to_string());
     }
 
-    /// Every question about `player` fails Unavailable while others are answered.
-    fn unreachable_for(&self, player: &str) {
-        self.unreachable_for.lock().unwrap().push(player.to_string());
+    /// Every question about `user` fails Unavailable while others are answered.
+    fn unreachable_for(&self, user: &str) {
+        self.unreachable_for.lock().unwrap().push(user.to_string());
     }
 
     fn set_mode(&self, mode: AuthzMode) {
@@ -153,7 +153,7 @@ impl FakeAuthz {
             AuthzMode::Undeclared => return Err(Error::not_found("fake authz: unknown kind lore")),
         }
         if self.unreachable_for.lock().unwrap().contains(&principal.id) {
-            return Err(Error::unavailable("fake authz unreachable for this player"));
+            return Err(Error::unavailable("fake authz unreachable for this user"));
         }
         Ok(())
     }
@@ -325,14 +325,14 @@ impl Revisions for FakeLore {
 }
 
 struct FakeDirectory {
-    players: Mutex<HashMap<String, String>>,
+    users: Mutex<HashMap<String, String>>,
     down: Mutex<bool>,
     handle_lookups_down: Mutex<bool>,
 }
 
 impl FakeDirectory {
     fn insert(&self, id: &str, handle: &str) {
-        self.players.lock().unwrap().insert(id.to_string(), handle.to_string());
+        self.users.lock().unwrap().insert(id.to_string(), handle.to_string());
     }
 
     fn summary(id: &str, handle: &str) -> UserSummary {
@@ -352,8 +352,8 @@ impl Directory for FakeDirectory {
         if *self.down.lock().unwrap() {
             return Err(Error::internal("fake directory down"));
         }
-        let players = self.players.lock().unwrap();
-        Ok(ids.iter().filter_map(|id| players.get(id).map(|h| Self::summary(id, h))).collect())
+        let users = self.users.lock().unwrap();
+        Ok(ids.iter().filter_map(|id| users.get(id).map(|h| Self::summary(id, h))).collect())
     }
 
     async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
@@ -362,10 +362,10 @@ impl Directory for FakeDirectory {
         }
         // Folds case one character at a time, as Postgres `lower` does under a libc collation, so a
         // final sigma folds to σ where `str::to_lowercase` gives ς: two handles review keeps apart
-        // can name one player.
+        // can name one user.
         let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
-        let players = self.players.lock().unwrap();
-        Ok(players.iter().find(|(_, h)| fold(h) == fold(&handle)).map(|(id, h)| Self::summary(id, h)))
+        let users = self.users.lock().unwrap();
+        Ok(users.iter().find(|(_, h)| fold(h) == fold(&handle)).map(|(id, h)| Self::summary(id, h)))
     }
 }
 
@@ -391,7 +391,7 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     let authz = Arc::new(FakeAuthz::new());
     let lore = Arc::new(FakeLore::default());
     let directory = Arc::new(FakeDirectory {
-        players: Mutex::new(HashMap::new()),
+        users: Mutex::new(HashMap::new()),
         down: Mutex::new(false),
         handle_lookups_down: Mutex::new(false),
     });
@@ -426,8 +426,8 @@ fn unique() -> u64 {
     nanos.wrapping_add(SUFFIX.fetch_add(1, Ordering::SeqCst))
 }
 
-/// A canonical uuid player id.
-fn player() -> String {
+/// A canonical uuid user id.
+fn user() -> String {
     format!("7e000000-0000-4000-8000-{:012x}", unique() & 0xFFFF_FFFF_FFFF)
 }
 

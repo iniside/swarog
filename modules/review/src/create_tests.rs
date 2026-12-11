@@ -7,7 +7,7 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let (author, bob) = (player(), player());
+    let (author, bob) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -60,7 +60,7 @@ async fn numbers_increase_across_repositories_and_ride_every_event() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (first, second, target) = (lore_id(), lore_id(), lore_id());
-    let (author, bob) = (player(), player());
+    let (author, bob) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![first.clone(), second.clone()], async move {
         for repository in [&first, &second] {
@@ -109,7 +109,7 @@ async fn a_failing_append_leaves_no_merge_request() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired_with_failing_bus(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -127,7 +127,7 @@ async fn a_repository_the_caller_cannot_read_is_not_found() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let (author, stranger, admin) = (player(), player(), player());
+    let (author, stranger, admin) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -160,7 +160,7 @@ async fn authz_down_or_undeclared_is_unavailable() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -189,7 +189,7 @@ async fn a_second_open_request_for_the_same_branches_is_conflict() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let (author, other) = (player(), player());
+    let (author, other) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &other] {
@@ -217,7 +217,7 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -238,7 +238,7 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
         let long_handle = "h".repeat(MAX_HANDLE_BYTES + 1);
         let nul_handle = "a\0b#0001".to_string();
         for handle in handles.iter().chain([&long_handle, &nul_handle]) {
-            let reviewer = player();
+            let reviewer = user();
             f.directory.insert(&reviewer, handle);
             f.authz.grant_global_read(&reviewer);
         }
@@ -363,7 +363,7 @@ async fn unknown_own_or_repeated_reviewer_is_invalid_and_a_down_directory_unavai
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let (author, bob) = (player(), player());
+    let (author, bob) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -408,7 +408,7 @@ async fn a_tombstoned_repository_or_unknown_branch_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target, gone) = (lore_id(), lore_id(), lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _purges = PURGES.lock().await;
@@ -436,7 +436,7 @@ async fn get_pages_comments_oldest_first() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
-    let author = player();
+    let author = user();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
@@ -468,7 +468,7 @@ async fn a_nul_in_a_stored_create_string_is_invalid() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);

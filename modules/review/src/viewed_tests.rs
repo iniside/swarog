@@ -24,7 +24,7 @@ async fn viewed_marks_replaces_and_unmarks_a_file() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, stranger) = (player(), player());
+    let (author, stranger) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -72,7 +72,7 @@ async fn a_new_mark_past_max_viewed_files_is_conflict() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, reader) = (player(), player());
+    let (author, reader) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -80,7 +80,7 @@ async fn a_new_mark_past_max_viewed_files_is_conflict() {
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         sqlx::query(
-            "INSERT INTO review.viewed_files (merge_request_id, player_id, file, revision) \
+            "INSERT INTO review.viewed_files (merge_request_id, user_id, file, revision) \
              SELECT $1::uuid, $2, 'f' || lpad(g::text, 5, '0'), $3 FROM generate_series(1, $4) AS g",
         )
         .bind(&mr.id)
@@ -92,7 +92,7 @@ async fn a_new_mark_past_max_viewed_files_is_conflict() {
         .unwrap();
         assert_err(mark(&f, &author, &mr.id, "zz", &rev('a'), 1).await, Status::Conflict, VIEWED_FULL, "a new mark at the cap");
         mark(&f, &author, &mr.id, "f00001", &rev('b'), 1).await.expect("a re-mark at the cap is not Conflict");
-        mark(&f, &reader, &mr.id, "zz", &rev('a'), 1).await.expect("the cap is per player");
+        mark(&f, &reader, &mr.id, "zz", &rev('a'), 1).await.expect("the cap is per user");
         mark(&f, &author, &mr.id, "f00002", &rev('a'), 0).await.unwrap();
         mark(&f, &author, &mr.id, "zz", &rev('a'), 1).await.expect("an unmark frees a place");
     })
@@ -104,7 +104,7 @@ async fn viewed_files_pages_only_the_callers_marks_in_byte_order() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, reader, stranger) = (player(), player(), player());
+    let (author, reader, stranger) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -144,14 +144,14 @@ async fn viewed_files_limit_defaults_and_clamps() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         sqlx::query(
-            "INSERT INTO review.viewed_files (merge_request_id, player_id, file, revision) \
+            "INSERT INTO review.viewed_files (merge_request_id, user_id, file, revision) \
              SELECT $1::uuid, $2, 'f' || lpad(g::text, 5, '0'), $3 FROM generate_series(1, $4) AS g",
         )
         .bind(&mr.id)

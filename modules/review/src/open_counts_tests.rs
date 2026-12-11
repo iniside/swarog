@@ -18,7 +18,7 @@ async fn open_counts_answer_each_readable_repository_once_and_leave_out_the_rest
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (a, b, c, target) = (lore_id(), lore_id(), lore_id(), lore_id());
-    let (author, reader, global) = (player(), player(), player());
+    let (author, reader, global) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![a.clone(), b.clone(), c.clone()], async move {
         for repository in [&a, &b, &c] {
@@ -51,7 +51,7 @@ async fn open_counts_answer_each_readable_repository_once_and_leave_out_the_rest
 async fn open_counts_check_the_count_then_each_id_before_authz() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
-    let caller = player();
+    let caller = user();
     f.authz.set_mode(AuthzMode::Down);
 
     // An empty list asks authz nothing.

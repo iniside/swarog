@@ -161,7 +161,7 @@ async fn db_now(pool: &PgPool) -> f64 {
 /// A merge request from `source` into `target` by a new author, the fake lore answering for
 /// `repository`; its source re-check is still queued.
 async fn create_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
-    let author = player();
+    let author = user();
     f.authz.grant_read(&author, repository);
     f.directory.insert(&author, "Ann#0001");
     f.lore.repositories.lock().unwrap().push(repository.to_string());
@@ -189,7 +189,7 @@ async fn a_target_push_marks_the_matching_request_merged_and_emits_once() {
         let mr = open_request(&f, &repository, &source, &target).await;
         let unmerged = open_request(&f, &repository, &other, &target).await;
         f.lore.merged.lock().unwrap().push(head_of(&source));
-        let pusher = player();
+        let pusher = user();
         f.directory.insert(&pusher, "Pia#0007");
 
         push_by(&f, &p, &repository, &target, &rev('a'), &rev('b'), Some(&pusher)).await;
@@ -361,7 +361,7 @@ async fn a_source_push_after_the_target_push_still_ends_merged() {
         let _serial = PASSES.lock().await;
         let mr = open_request(&f, &repository, &source, &target).await;
         f.lore.merged.lock().unwrap().push(rev('e'));
-        let (target_pusher, source_pusher) = (player(), player());
+        let (target_pusher, source_pusher) = (user(), user());
         f.directory.insert(&target_pusher, "Tia#0008");
         f.directory.insert(&source_pusher, "Sol#0009");
 
@@ -407,7 +407,7 @@ async fn an_unnamed_push_merges_with_no_merger_and_a_failed_lookup_keeps_only_th
         let events = events_of(&p, "review.merged", &unnamed.id).await;
         assert_eq!((events[0]["merged_by_id"].clone(), events[0]["merged_by_handle"].clone()), (serde_json::Value::Null, "".into()));
 
-        let pusher = player();
+        let pusher = user();
         f.directory.insert(&pusher, "Pia#0007");
         *f.directory.down.lock().unwrap() = true;
         f.lore.merged.lock().unwrap().push(head_of(&second));

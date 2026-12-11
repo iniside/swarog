@@ -9,7 +9,7 @@ publish = false
 # installing whatever review contributes to `edge::EDGE_SLOT`. It fills review's three sync
 # dependencies with `remote::Stub`s: `authz` (the `read` check on every op) dialing
 # authz-svc, `lore` (the branch heads at create) dialing lore-svc and `accounts` (reviewer
-# handles) dialing accounts-svc, each with its `*rpc` glue. It hosts NO gateway: players
+# handles) dialing accounts-svc, each with its `*rpc` glue. It hosts NO gateway: users
 # reach review's ops through gateway-svc.
 [[bin]]
 name = "review-svc"

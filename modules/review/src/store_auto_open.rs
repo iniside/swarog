@@ -29,7 +29,7 @@ impl Store {
         source_branch: &str,
         pushed_by: &str,
     ) -> Result<bool, sqlx::Error> {
-        if !self.lock_players_tx(conn, &[pushed_by]).await?.is_empty() {
+        if !self.lock_users_tx(conn, &[pushed_by]).await?.is_empty() {
             return Ok(false);
         }
         self.lock_repository_tx(conn, repository).await?;

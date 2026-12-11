@@ -7,7 +7,7 @@ async fn comment_stores_a_thread_and_emits_commented() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, reader) = (player(), player());
+    let (author, reader) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -78,7 +78,7 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, stranger) = (player(), player());
+    let (author, stranger) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -167,7 +167,7 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, reviewer) = (player(), player());
+    let (author, reviewer) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _purges = PURGES.lock().await;
@@ -220,7 +220,7 @@ async fn a_close_committed_while_a_comment_waits_on_the_row_lock_refuses_it() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -258,7 +258,7 @@ async fn a_failing_append_leaves_no_comment_or_review() {
     let (_ctx, good) = wired(&pool).await;
     let (_bad_ctx, bad) = wired_with_failing_bus(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, reviewer) = (player(), player());
+    let (author, reviewer) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for f in [&good, &bad] {
@@ -284,7 +284,7 @@ async fn resolve_marks_a_thread_and_refuses_a_reply_or_a_foreign_comment() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, stranger) = (player(), player());
+    let (author, stranger) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -325,7 +325,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, named, walk_in, stranger) = (player(), player(), player(), player());
+    let (author, named, walk_in, stranger) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &named, &walk_in] {

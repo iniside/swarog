@@ -100,7 +100,7 @@ fn other_id() -> String {
     "b".repeat(ID_HEX_BYTES)
 }
 
-fn player() -> Identity {
+fn user() -> Identity {
     Identity::user("00000000-0000-4000-8000-0000000000aa")
 }
 
@@ -132,7 +132,7 @@ impl Default for Create {
 fn create_rejected(input: Create) -> bool {
     outcome(|svc| async move {
         svc.create(
-            player(),
+            user(),
             input.repository,
             input.source_branch,
             input.target_branch,
@@ -197,7 +197,7 @@ pub fn conformance_create_reviewer_count_rejected(count: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_list_repository_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(player(), hex(len), String::new(), String::new(), String::new(), String::new(), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(user(), hex(len), String::new(), String::new(), String::new(), String::new(), 0).await }, |e| {
         e.status == Status::Invalid
     })
 }
@@ -205,26 +205,26 @@ pub fn conformance_list_repository_rejected(len: usize) -> bool {
 /// One repository id of `len` bytes.
 #[doc(hidden)]
 pub fn conformance_open_counts_repository_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.open_counts(player(), vec![hex(len)]).await }, invalid)
+    outcome(|svc| async move { svc.open_counts(user(), vec![hex(len)]).await }, invalid)
 }
 
 /// `count` distinct well-formed repository ids.
 #[doc(hidden)]
 pub fn conformance_open_counts_repository_count_rejected(count: usize) -> bool {
     let repositories: Vec<String> = (0..count).map(|i| format!("{i:0width$x}", width = ID_HEX_BYTES)).collect();
-    outcome(|svc| async move { svc.open_counts(player(), repositories).await }, invalid)
+    outcome(|svc| async move { svc.open_counts(user(), repositories).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_list_author_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(player(), id(), String::new(), "a".repeat(len), String::new(), String::new(), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(user(), id(), String::new(), "a".repeat(len), String::new(), String::new(), 0).await }, |e| {
         e.status == Status::Invalid
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_list_reviewer_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(player(), id(), String::new(), String::new(), "a".repeat(len), String::new(), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(user(), id(), String::new(), String::new(), "a".repeat(len), String::new(), 0).await }, |e| {
         e.status == Status::Invalid
     })
 }
@@ -232,7 +232,7 @@ pub fn conformance_list_reviewer_id_rejected(len: usize) -> bool {
 /// The cap's own Invalid only: an at-cap filler is the malformed-cursor Invalid.
 #[doc(hidden)]
 pub fn conformance_list_cursor_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(player(), id(), String::new(), String::new(), String::new(), hex(len), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(user(), id(), String::new(), String::new(), String::new(), hex(len), 0).await }, |e| {
         cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
     })
 }
@@ -240,7 +240,7 @@ pub fn conformance_list_cursor_rejected(len: usize) -> bool {
 /// Within the cap an id that is not one of ours answers NotFound before any store read.
 #[doc(hidden)]
 pub fn conformance_get_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.get(player(), hex(len), String::new(), 0).await }, |e| {
+    outcome(|svc| async move { svc.get(user(), hex(len), String::new(), 0).await }, |e| {
         e.status == Status::Invalid
     })
 }
@@ -248,7 +248,7 @@ pub fn conformance_get_merge_request_id_rejected(len: usize) -> bool {
 /// The cap's own Invalid only, as for `list`; the cursor is decoded before any store read.
 #[doc(hidden)]
 pub fn conformance_get_cursor_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.get(player(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
+    outcome(|svc| async move { svc.get(user(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
         cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
     })
 }
@@ -276,7 +276,7 @@ impl Default for Comment {
 
 fn comment_refused(input: Comment, refused: impl Fn(&Error) -> bool) -> bool {
     outcome(|svc| async move {
-        svc.comment(player(), input.merge_request_id, input.body, input.file, 0, String::new(), input.revision, input.thread_root)
+        svc.comment(user(), input.merge_request_id, input.body, input.file, 0, String::new(), input.revision, input.thread_root)
             .await
     }, refused)
 }
@@ -315,70 +315,70 @@ pub fn conformance_comment_thread_root_rejected(len: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_resolve_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.resolve(player(), hex(len), MERGE_REQUEST_ID.into()).await }, invalid)
+    outcome(|svc| async move { svc.resolve(user(), hex(len), MERGE_REQUEST_ID.into()).await }, invalid)
 }
 
 /// The cap's own Invalid only, as for `comment`'s thread root.
 #[doc(hidden)]
 pub fn conformance_resolve_comment_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.resolve(player(), MERGE_REQUEST_ID.into(), hex(len)).await }, |e| {
+    outcome(|svc| async move { svc.resolve(user(), MERGE_REQUEST_ID.into(), hex(len)).await }, |e| {
         cap_verdict(e, id_over_cap("comment_id"))
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_review_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.review(player(), hex(len), "approve".into(), String::new()).await }, invalid)
+    outcome(|svc| async move { svc.review(user(), hex(len), "approve".into(), String::new()).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_review_body_rejected(len: usize) -> bool {
     outcome(
-        |svc| async move { svc.review(player(), MERGE_REQUEST_ID.into(), "approve".into(), "b".repeat(len)).await },
+        |svc| async move { svc.review(user(), MERGE_REQUEST_ID.into(), "approve".into(), "b".repeat(len)).await },
         invalid,
     )
 }
 
 #[doc(hidden)]
 pub fn conformance_viewed_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.viewed(player(), hex(len), "f".into(), revision(), 1).await }, invalid)
+    outcome(|svc| async move { svc.viewed(user(), hex(len), "f".into(), revision(), 1).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_viewed_file_rejected(len: usize) -> bool {
     outcome(
-        |svc| async move { svc.viewed(player(), MERGE_REQUEST_ID.into(), "f".repeat(len), revision(), 1).await },
+        |svc| async move { svc.viewed(user(), MERGE_REQUEST_ID.into(), "f".repeat(len), revision(), 1).await },
         invalid,
     )
 }
 
 #[doc(hidden)]
 pub fn conformance_viewed_revision_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.viewed(player(), MERGE_REQUEST_ID.into(), "f".into(), hex(len), 1).await }, invalid)
+    outcome(|svc| async move { svc.viewed(user(), MERGE_REQUEST_ID.into(), "f".into(), hex(len), 1).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_viewed_files_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.viewed_files(player(), hex(len), String::new(), 0).await }, invalid)
+    outcome(|svc| async move { svc.viewed_files(user(), hex(len), String::new(), 0).await }, invalid)
 }
 
 /// The cap's own Invalid only: an at-cap filler decodes to bytes that are not UTF-8, the
 /// malformed-cursor Invalid.
 #[doc(hidden)]
 pub fn conformance_viewed_files_cursor_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.viewed_files(player(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
+    outcome(|svc| async move { svc.viewed_files(user(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
         cap_verdict(e, cursor_over_cap(MAX_VIEWED_CURSOR_BYTES))
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_ready_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.ready(player(), hex(len)).await }, invalid)
+    outcome(|svc| async move { svc.ready(user(), hex(len)).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_set_reviewers_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.set_reviewers(player(), hex(len), Vec::new()).await }, invalid)
+    outcome(|svc| async move { svc.set_reviewers(user(), hex(len), Vec::new()).await }, invalid)
 }
 
 /// One reviewer handle of `len` bytes; within the cap the op fails on its first store read,
@@ -386,7 +386,7 @@ pub fn conformance_set_reviewers_merge_request_id_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_set_reviewers_reviewer_rejected(len: usize) -> bool {
     outcome(
-        |svc| async move { svc.set_reviewers(player(), MERGE_REQUEST_ID.into(), vec!["r".repeat(len)]).await },
+        |svc| async move { svc.set_reviewers(user(), MERGE_REQUEST_ID.into(), vec!["r".repeat(len)]).await },
         invalid,
     )
 }
@@ -395,40 +395,40 @@ pub fn conformance_set_reviewers_reviewer_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_set_reviewers_reviewer_count_rejected(count: usize) -> bool {
     let reviewers: Vec<String> = (0..count).map(|i| format!("Reviewer#{i:04}")).collect();
-    outcome(|svc| async move { svc.set_reviewers(player(), MERGE_REQUEST_ID.into(), reviewers).await }, invalid)
+    outcome(|svc| async move { svc.set_reviewers(user(), MERGE_REQUEST_ID.into(), reviewers).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_close_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.close(player(), hex(len)).await }, invalid)
+    outcome(|svc| async move { svc.close(user(), hex(len)).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_reopen_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.reopen(player(), hex(len)).await }, invalid)
+    outcome(|svc| async move { svc.reopen(user(), hex(len)).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_edit_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.edit(player(), hex(len), "conformance".into(), String::new()).await }, invalid)
+    outcome(|svc| async move { svc.edit(user(), hex(len), "conformance".into(), String::new()).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_edit_title_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.edit(player(), MERGE_REQUEST_ID.into(), "t".repeat(len), String::new()).await }, invalid)
+    outcome(|svc| async move { svc.edit(user(), MERGE_REQUEST_ID.into(), "t".repeat(len), String::new()).await }, invalid)
 }
 
 /// A title of valid length holding a NUL: a clean one of that length fails on the store read,
 /// so Invalid comes only from the title check.
 #[doc(hidden)]
 pub fn conformance_edit_title_nul_rejected() -> bool {
-    outcome(|svc| async move { svc.edit(player(), MERGE_REQUEST_ID.into(), "con\0formance".into(), String::new()).await }, invalid)
+    outcome(|svc| async move { svc.edit(user(), MERGE_REQUEST_ID.into(), "con\0formance".into(), String::new()).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_edit_description_rejected(len: usize) -> bool {
     outcome(
-        |svc| async move { svc.edit(player(), MERGE_REQUEST_ID.into(), "conformance".into(), "d".repeat(len)).await },
+        |svc| async move { svc.edit(user(), MERGE_REQUEST_ID.into(), "conformance".into(), "d".repeat(len)).await },
         invalid,
     )
 }
@@ -442,7 +442,7 @@ fn revision() -> String {
 #[doc(hidden)]
 pub async fn conformance_authz_outage() -> Result<(), Error> {
     let svc = service();
-    svc.list(player(), id(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
+    svc.list(user(), id(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
 }
 
 /// `list` across every readable repository with authz unreachable, so `resources_for` is asked;
@@ -450,7 +450,7 @@ pub async fn conformance_authz_outage() -> Result<(), Error> {
 #[doc(hidden)]
 pub async fn conformance_authz_outage_cross_list() -> Result<(), Error> {
     let svc = service();
-    svc.list(player(), String::new(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
+    svc.list(user(), String::new(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
 }
 
 fn cap_verdict(e: &Error, cap_message: String) -> bool {

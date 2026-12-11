@@ -289,7 +289,7 @@ async fn mark_merged(
     }
     let mut tx = svc.store.pool.begin().await.map_err(internal)?;
     let (merged_by_id, merged_by_handle) = match check.pushed_by.as_deref() {
-        Some(pusher) if svc.store.lock_players_tx(&mut tx, &[pusher]).await.map_err(internal)?.is_empty() => {
+        Some(pusher) if svc.store.lock_users_tx(&mut tx, &[pusher]).await.map_err(internal)?.is_empty() => {
             (Some(pusher.to_string()), merged_by_handle.to_string())
         }
         _ => (None, String::new()),

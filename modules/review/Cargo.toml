@@ -9,7 +9,7 @@ publish = false
 category = "services"
 
 # The review impl module: owns schema `review` (merge requests between two branches of a Lore
-# repository, their reviewers, comments and viewed files) and provides the player-facing
+# repository, their reviewers, comments and viewed files) and provides the user-facing
 # `reviewapi::User` capability. An impl crate: no other module imports it.
 [dependencies]
 lifecycle = { workspace = true }
@@ -20,7 +20,7 @@ reviewapi = { workspace = true }
 reviewrpc = { workspace = true }
 reviewevents = { workspace = true }
 # `lore.branch_pushed` moves source heads and queues merge checks; `lore.repository_changed`,
-# `user.deleted` and the `player-purge` fire drive the purge.
+# `user.deleted` and the `user-purge` fire drive the purge.
 loreevents = { workspace = true }
 accountsevents = { workspace = true }
 schedulerevents = { workspace = true }

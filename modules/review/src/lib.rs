@@ -12,10 +12,10 @@
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
-//! tombstone under it; a write storing a row for a player first takes that player's lock
-//! (`store::lock_players_tx`) and refuses a purged one. `create` meeting a swept tombstone is
+//! tombstone under it; a write storing a row for a user first takes that user's lock
+//! (`store::lock_users_tx`) and refuses a purged one. `create` meeting a swept tombstone is
 //! NotFound, a pending one or one marked to clear Unavailable. `purge` plants the tombstones and
-//! drains them on the `player-purge` fire.
+//! drains them on the `user-purge` fire.
 
 mod auto_open;
 mod checks;
@@ -92,11 +92,11 @@ CREATE TABLE IF NOT EXISTS review.merge_requests (
 );
 CREATE TABLE IF NOT EXISTS review.reviewers (
     merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
-    player_id        text NOT NULL,
+    user_id          text NOT NULL,
     handle           text NOT NULL,
     state            text NOT NULL,
     ord              int  NOT NULL,
-    PRIMARY KEY (merge_request_id, player_id),
+    PRIMARY KEY (merge_request_id, user_id),
     CONSTRAINT reviewers_state_check CHECK (state IN ('requested','approved','changes_requested'))
 );
 CREATE TABLE IF NOT EXISTS review.comments (
@@ -115,10 +115,10 @@ CREATE TABLE IF NOT EXISTS review.comments (
 );
 CREATE TABLE IF NOT EXISTS review.viewed_files (
     merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
-    player_id        text NOT NULL,
+    user_id          text NOT NULL,
     file             text COLLATE "C" NOT NULL,
     revision         text NOT NULL,
-    PRIMARY KEY (merge_request_id, player_id, file)
+    PRIMARY KEY (merge_request_id, user_id, file)
 );
 CREATE TABLE IF NOT EXISTS review.merge_checks (
     id            uuid PRIMARY KEY,
@@ -135,8 +135,8 @@ CREATE TABLE IF NOT EXISTS review.merge_checks (
     created_at    timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT merge_checks_recheck CHECK ((merge_request_id IS NULL) = (expected_pushes IS NULL))
 );
-CREATE TABLE IF NOT EXISTS review.purged_players (
-    player_id  text PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS review.purged_users (
+    user_id    text PRIMARY KEY,
     created_at timestamptz NOT NULL DEFAULT now(),
     swept_at   timestamptz
 );
@@ -294,8 +294,8 @@ impl Module for Review {
                  ON review.merge_requests (author_id, state, created_at DESC, id DESC)",
             )
             .index(
-                "review.reviewers_player_idx",
-                "CREATE INDEX reviewers_player_idx ON review.reviewers (player_id, merge_request_id)",
+                "review.reviewers_user_idx",
+                "CREATE INDEX reviewers_user_idx ON review.reviewers (user_id, merge_request_id)",
             )
             .index(
                 "review.merge_requests_closed_by_idx",
@@ -360,9 +360,9 @@ impl Module for Review {
         );
         let planter = self.svc();
         ctx.bus().on_tx(
-            purge::PLAYER_DELETED_SUB,
+            purge::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
-            move |delivery, e: accountsevents::UserDeleted| purge::on_player_deleted(planter.clone(), delivery, e),
+            move |delivery, e: accountsevents::UserDeleted| purge::on_user_deleted(planter.clone(), delivery, e),
         );
         let planter = self.svc();
         ctx.bus().on_tx(

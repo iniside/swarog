@@ -1,4 +1,4 @@
-//! Purge (R4, R5): tombstone deliveries and `player-purge` sweeps. A sweep drains every pending
+//! Purge (R4, R5): tombstone deliveries and `user-purge` sweeps. A sweep drains every pending
 //! tombstone, so each test that plants one holds `PURGES`.
 
 use bus::{AnyTx, Delivery};
@@ -6,7 +6,7 @@ use bus::{AnyTx, Delivery};
 use super::*;
 use super::merge_checks::{merged_by, open_request, pass, push_by, PASSES};
 use crate::merge_checks::Outcome;
-use crate::purge::{on_fired, on_player_deleted, on_repository_changed, MRS_PER_FIRE};
+use crate::purge::{on_fired, on_user_deleted, on_repository_changed, MRS_PER_FIRE};
 use crate::checks::REPOSITORY_PURGING;
 use crate::store::{NewComment, NewMergeRequest};
 
@@ -16,18 +16,18 @@ pub(super) async fn repository_changed(f: &Fixture, pool: &PgPool, repository: &
         repository: repository.to_string(),
         name: "repo".to_string(),
         change: change.to_string(),
-        by: player(),
+        by: user(),
     };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
     on_repository_changed(f.svc.clone(), delivery, event).await.unwrap();
     tx.commit().await.unwrap();
 }
 
-async fn player_deleted(f: &Fixture, pool: &PgPool, player_id: &str) {
+async fn user_deleted(f: &Fixture, pool: &PgPool, user_id: &str) {
     let mut tx = pool.begin().await.unwrap();
-    let event = accountsevents::UserDeleted { user_id: player_id.to_string(), handle: "Gone#0000".to_string() };
+    let event = accountsevents::UserDeleted { user_id: user_id.to_string(), handle: "Gone#0000".to_string() };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
-    on_player_deleted(f.svc.clone(), delivery, event).await.unwrap();
+    on_user_deleted(f.svc.clone(), delivery, event).await.unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -55,9 +55,9 @@ async fn tombstone(pool: &PgPool, repository: &str) -> Option<(bool, bool)> {
         .unwrap()
 }
 
-async fn player_swept(pool: &PgPool, player_id: &str) -> bool {
-    sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM review.purged_players WHERE player_id = $1")
-        .bind(player_id)
+async fn user_swept(pool: &PgPool, user_id: &str) -> bool {
+    sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM review.purged_users WHERE user_id = $1")
+        .bind(user_id)
         .fetch_one(pool)
         .await
         .unwrap()
@@ -67,16 +67,16 @@ async fn count(pool: &PgPool, sql: &'static str, key: &str) -> i64 {
     sqlx::query_scalar(sql).bind(key).fetch_one(pool).await.unwrap()
 }
 
-/// How many repositories hold a comment or reviewer row of `player_id` that still carries a handle,
-/// or a merge request `player_id` closed or merged.
-async fn handle_repositories(pool: &PgPool, player_id: &str) -> i64 {
+/// How many repositories hold a comment or reviewer row of `user_id` that still carries a handle,
+/// or a merge request `user_id` closed or merged.
+async fn handle_repositories(pool: &PgPool, user_id: &str) -> i64 {
     count(
         pool,
         "SELECT count(DISTINCT repository) FROM review.merge_requests WHERE id IN \
            (SELECT merge_request_id FROM review.comments WHERE author_id = $1 AND author_handle <> '' \
-            UNION SELECT merge_request_id FROM review.reviewers WHERE player_id = $1 AND handle <> '') \
+            UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
             OR closed_by_id = $1 OR merged_by_id = $1",
-        player_id,
+        user_id,
     )
     .await
 }
@@ -85,18 +85,18 @@ async fn checks_in(pool: &PgPool, repository: &str) -> i64 {
     count(pool, "SELECT count(*) FROM review.merge_checks WHERE repository = $1", repository).await
 }
 
-async fn authored(pool: &PgPool, player_id: &str) -> i64 {
-    count(pool, "SELECT count(*) FROM review.merge_requests WHERE author_id = $1", player_id).await
+async fn authored(pool: &PgPool, user_id: &str) -> i64 {
+    count(pool, "SELECT count(*) FROM review.merge_requests WHERE author_id = $1", user_id).await
 }
 
-/// `with_cleanup` that also deletes the tests' player tombstones.
-async fn with_purge_cleanup<Fut>(pool: &PgPool, repositories: Vec<String>, players: Vec<String>, body: Fut)
+/// `with_cleanup` that also deletes the tests' user tombstones.
+async fn with_purge_cleanup<Fut>(pool: &PgPool, repositories: Vec<String>, users: Vec<String>, body: Fut)
 where
     Fut: Future<Output = ()> + Send + 'static,
 {
     let outcome = tokio::spawn(body).await;
-    let _ = sqlx::query("DELETE FROM review.purged_players WHERE player_id = ANY($1)")
-        .bind(&players)
+    let _ = sqlx::query("DELETE FROM review.purged_users WHERE user_id = ANY($1)")
+        .bind(&users)
         .execute(pool)
         .await;
     cleanup(pool, &repositories).await;
@@ -110,7 +110,7 @@ where
 
 /// A reader of `repository` with a handle.
 fn reader(f: &Fixture, repository: &str, handle: &str) -> String {
-    let id = player();
+    let id = user();
     f.authz.grant_read(&id, repository);
     f.directory.insert(&id, handle);
     id
@@ -192,12 +192,12 @@ async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
 }
 
 #[tokio::test]
-async fn a_player_purge_deletes_their_requests_and_marks_and_clears_their_handles() {
+async fn a_user_purge_deletes_their_requests_and_marks_and_clears_their_handles() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
     let p = pool.clone();
-    let gone = player();
+    let gone = user();
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
         f.authz.grant_read(&gone, &repository);
@@ -205,13 +205,13 @@ async fn a_player_purge_deletes_their_requests_and_marks_and_clears_their_handle
         let author = reader(&f, &repository, "Ann#0001");
         let theirs = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
         let other = create_with(&f, &author, &repository, &target, 0, &["Gus#0003"]).await;
-        let said = comment_on(&f, &gone, &other.id, "from a deleted player", "").await.unwrap();
+        let said = comment_on(&f, &gone, &other.id, "from a deleted user", "").await.unwrap();
         f.svc.review(Identity::user(&gone), other.id.clone(), "approve".into(), String::new()).await.unwrap();
         mark(&f, &gone, &other.id, "src/a.rs", &rev('a'), 1).await.unwrap();
         mark(&f, &author, &other.id, "src/a.rs", &rev('a'), 1).await.unwrap();
 
-        player_deleted(&f, &p, &gone).await;
-        player_deleted(&f, &p, &gone).await;
+        user_deleted(&f, &p, &gone).await;
+        user_deleted(&f, &p, &gone).await;
         assert_eq!(authored(&p, &gone).await, 1, "the delivery only plants the tombstone");
         assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
 
@@ -224,8 +224,8 @@ async fn a_player_purge_deletes_their_requests_and_marks_and_clears_their_handle
         assert_eq!(view.approvals, 1);
         assert!(viewed_page(&f, &gone, &other.id, "", 0).await.unwrap().items.is_empty(), "their marks are gone");
         assert_eq!(files(&viewed_page(&f, &author, &other.id, "", 0).await.unwrap()), vec!["src/a.rs"]);
-        assert!(player_swept(&p, &gone).await);
-        assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 0, "a swept player is not swept again");
+        assert!(user_swept(&p, &gone).await);
+        assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 0, "a swept user is not swept again");
     })
     .await;
 }
@@ -238,7 +238,7 @@ async fn a_purged_highest_number_is_never_reused() {
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
     let p = pool.clone();
-    let gone = player();
+    let gone = user();
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
         f.authz.grant_read(&gone, &repository);
@@ -248,7 +248,7 @@ async fn a_purged_highest_number_is_never_reused() {
         let newest = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
         assert!(kept.number < newest.number);
 
-        player_deleted(&f, &p, &gone).await;
+        user_deleted(&f, &p, &gone).await;
         assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
         assert!(f.svc.store.merge_request(&newest.id).await.unwrap().is_none(), "the newest is purged");
         assert!(f.svc.store.merge_request(&kept.id).await.unwrap().is_some(), "the repository stays live");
@@ -259,15 +259,15 @@ async fn a_purged_highest_number_is_never_reused() {
     .await;
 }
 
-/// The closer and merger columns name a player who wrote no comment or reviewer row: the sweep
-/// still reaches their repository and clears both ids and handles, and leaves another player's.
+/// The closer and merger columns name a user who wrote no comment or reviewer row: the sweep
+/// still reaches their repository and clears both ids and handles, and leaves another user's.
 #[tokio::test]
-async fn a_player_purge_clears_them_as_closer_and_merger() {
+async fn a_user_purge_clears_them_as_closer_and_merger() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
     let p = pool.clone();
-    let (gone, kept) = (player(), player());
+    let (gone, kept) = (user(), user());
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
         f.authz.grant_read(&gone, &repository);
@@ -291,9 +291,9 @@ async fn a_player_purge_clears_them_as_closer_and_merger() {
         .unwrap();
         assert_eq!(handle_repositories(&p, &gone).await, 1);
 
-        player_deleted(&f, &p, &gone).await;
+        user_deleted(&f, &p, &gone).await;
         assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
-        assert!(player_swept(&p, &gone).await);
+        assert!(user_swept(&p, &gone).await);
         // id, closed_by_id, closed_by_handle, merged_by_id, merged_by_handle.
         type Credits = (String, Option<String>, String, Option<String>, String);
         let who: Vec<Credits> = sqlx::query_as(
@@ -328,7 +328,7 @@ async fn a_check_run_after_its_pushers_sweep_credits_nobody() {
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
     let p = pool.clone();
-    let gone = player();
+    let gone = user();
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _serial = PASSES.lock().await;
         let _purges = PURGES.lock().await;
@@ -337,9 +337,9 @@ async fn a_check_run_after_its_pushers_sweep_credits_nobody() {
         f.lore.merged.lock().unwrap().push(head_of(&source));
         push_by(&f, &p, &repository, &target, &head_of(&target), &rev('b'), Some(&gone)).await;
 
-        player_deleted(&f, &p, &gone).await;
+        user_deleted(&f, &p, &gone).await;
         sweep(&f, &p, MRS_PER_FIRE).await;
-        assert!(player_swept(&p, &gone).await);
+        assert!(user_swept(&p, &gone).await);
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
         assert_eq!(merged_by(&p, &mr.id).await, (None, String::new()), "a swept pusher is never written");
         let events = events_of(&p, "review.merged", &mr.id).await;
@@ -355,7 +355,7 @@ async fn a_fire_deletes_at_most_its_bound() {
     let (_ctx, f) = wired(&pool).await;
     let (repository, theirs, target) = (lore_id(), lore_id(), lore_id());
     let p = pool.clone();
-    let gone = player();
+    let gone = user();
     with_purge_cleanup(&pool, vec![repository.clone(), theirs.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
@@ -366,7 +366,7 @@ async fn a_fire_deletes_at_most_its_bound() {
             create_plain(&f, &gone, &theirs, &lore_id(), &target).await.unwrap();
         }
         repository_changed(&f, &p, &repository, loreevents::CHANGE_UNREGISTERED).await;
-        player_deleted(&f, &p, &gone).await;
+        user_deleted(&f, &p, &gone).await;
 
         assert_eq!(sweep(&f, &p, 2).await, 2);
         assert_eq!((rows_in(&p, &repository).await, authored(&p, &gone).await), (1, 3));
@@ -374,18 +374,18 @@ async fn a_fire_deletes_at_most_its_bound() {
         assert_eq!(sweep(&f, &p, 2).await, 2);
         assert_eq!((rows_in(&p, &repository).await, authored(&p, &gone).await), (0, 2));
         assert_eq!(tombstone(&p, &repository).await, Some((false, true)));
-        assert!(!player_swept(&p, &gone).await, "a partly swept player stays pending");
+        assert!(!user_swept(&p, &gone).await, "a partly swept user stays pending");
         assert_eq!(sweep(&f, &p, 2).await, 2);
         assert_eq!(authored(&p, &gone).await, 0);
-        assert!(player_swept(&p, &gone).await);
+        assert!(user_swept(&p, &gone).await);
         assert_eq!(sweep(&f, &p, 2).await, 0);
     })
     .await;
 }
 
-/// A player's handles count against the fire's bound one repository each: a fire clears at most its
-/// bound's repositories, leaves the player pending while any remain, and a player finished with
-/// handles cleared spends that many, so the next player waits for the next fire.
+/// A user's handles count against the fire's bound one repository each: a fire clears at most its
+/// bound's repositories, leaves the user pending while any remain, and a user finished with
+/// handles cleared spends that many, so the next user waits for the next fire.
 #[tokio::test]
 async fn a_fire_clears_handles_in_at_most_its_bound_of_repositories() {
     let Some(pool) = test_pool().await else { return };
@@ -393,7 +393,7 @@ async fn a_fire_clears_handles_in_at_most_its_bound_of_repositories() {
     let repositories: Vec<String> = (0..5).map(|_| lore_id()).collect();
     let target = lore_id();
     let p = pool.clone();
-    let mut gone = [player(), player()];
+    let mut gone = [user(), user()];
     gone.sort();
     let [first, second] = gone.clone();
     with_purge_cleanup(&pool, repositories.clone(), gone.to_vec(), async move {
@@ -408,19 +408,19 @@ async fn a_fire_clears_handles_in_at_most_its_bound_of_repositories() {
             let mr = create_plain(&f, &author, repository, &lore_id(), &target).await.unwrap();
             comment_on(&f, commenter, &mr.id, "before deletion", "").await.unwrap();
         }
-        player_deleted(&f, &p, &first).await;
-        player_deleted(&f, &p, &second).await;
+        user_deleted(&f, &p, &first).await;
+        user_deleted(&f, &p, &second).await;
 
         assert_eq!(sweep(&f, &p, 2).await, 2);
         assert_eq!((handle_repositories(&p, &first).await, handle_repositories(&p, &second).await), (2, 1));
-        assert!(!player_swept(&p, &first).await, "a player with handles left stays pending");
+        assert!(!user_swept(&p, &first).await, "a user with handles left stays pending");
         assert_eq!(sweep(&f, &p, 2).await, 2);
         assert_eq!((handle_repositories(&p, &first).await, handle_repositories(&p, &second).await), (0, 1));
-        assert!(player_swept(&p, &first).await);
-        assert!(!player_swept(&p, &second).await, "the cleared handles spent the fire");
+        assert!(user_swept(&p, &first).await);
+        assert!(!user_swept(&p, &second).await, "the cleared handles spent the fire");
         assert_eq!(sweep(&f, &p, 2).await, 1);
         assert_eq!(handle_repositories(&p, &second).await, 0);
-        assert!(player_swept(&p, &second).await);
+        assert!(user_swept(&p, &second).await);
         assert_eq!(sweep(&f, &p, 2).await, 0);
     })
     .await;
@@ -538,22 +538,22 @@ async fn a_create_that_checked_access_before_an_unregister_and_re_register_inser
     .await;
 }
 
-/// What the test transaction does under the repository's lock while a player sweep waits.
+/// What the test transaction does under the repository's lock while a user sweep waits.
 enum Holder {
     SetReviewers,
     Resolve,
 }
 
-/// Two purged players: the first commented on and reviews a merge request in the repository, the
+/// Two purged users: the first commented on and reviews a merge request in the repository, the
 /// second authored one there. The test transaction takes the repository's lock as
 /// `set_reviewers` or `resolve` does, the sweep waits on it, then the transaction writes the
-/// first player's row; the sweep must not hold that row while it waits.
+/// first user's row; the sweep must not hold that row while it waits.
 async fn sweep_waits_without_a_cycle(holder: Holder) {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
     let p = pool.clone();
-    let mut gone = vec![player(), player()];
+    let mut gone = vec![user(), user()];
     gone.sort();
     with_purge_cleanup(&pool, vec![repository.clone()], gone.clone(), async move {
         let _purges = PURGES.lock().await;
@@ -565,8 +565,8 @@ async fn sweep_waits_without_a_cycle(holder: Holder) {
         let reviewed = create_with(&f, &author, &repository, &target, 0, &["Gus#0003"]).await;
         let said = comment_on(&f, &gone[0], &reviewed.id, "from the first", "").await.unwrap();
         create_plain(&f, &gone[1], &repository, &lore_id(), &target).await.unwrap();
-        player_deleted(&f, &p, &gone[0]).await;
-        player_deleted(&f, &p, &gone[1]).await;
+        user_deleted(&f, &p, &gone[0]).await;
+        user_deleted(&f, &p, &gone[1]).await;
 
         let mut holding = p.begin().await.unwrap();
         let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *holding).await.unwrap();
@@ -582,7 +582,7 @@ async fn sweep_waits_without_a_cycle(holder: Holder) {
         holding.commit().await.unwrap();
 
         assert!(sweeping.await.unwrap() >= 2);
-        assert!(player_swept(&p, &gone[0]).await && player_swept(&p, &gone[1]).await);
+        assert!(user_swept(&p, &gone[0]).await && user_swept(&p, &gone[1]).await);
         assert_eq!(authored(&p, &gone[1]).await, 0);
         let handle: String = sqlx::query_scalar("SELECT author_handle FROM review.comments WHERE id = $1::uuid")
             .bind(&said.id)
@@ -595,24 +595,24 @@ async fn sweep_waits_without_a_cycle(holder: Holder) {
 }
 
 #[tokio::test]
-async fn a_player_sweep_and_set_reviewers_form_no_wait_cycle() {
+async fn a_user_sweep_and_set_reviewers_form_no_wait_cycle() {
     sweep_waits_without_a_cycle(Holder::SetReviewers).await;
 }
 
 #[tokio::test]
-async fn a_player_sweep_and_resolve_form_no_wait_cycle() {
+async fn a_user_sweep_and_resolve_form_no_wait_cycle() {
     sweep_waits_without_a_cycle(Holder::Resolve).await;
 }
 
-/// The test transaction is a comment that took the player's lock before the tombstone committed;
+/// The test transaction is a comment that took the user's lock before the tombstone committed;
 /// the sweep waits on that lock, so the comment's handle is cleared. Every write after that is refused.
 #[tokio::test]
-async fn a_write_by_a_purged_player_is_refused() {
+async fn a_write_by_a_purged_user_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
     let p = pool.clone();
-    let gone = player();
+    let gone = user();
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
@@ -622,7 +622,7 @@ async fn a_write_by_a_purged_player_is_refused() {
 
         let mut writing = p.begin().await.unwrap();
         let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *writing).await.unwrap();
-        assert!(f.svc.store.lock_players_tx(&mut writing, &[&gone]).await.unwrap().is_empty());
+        assert!(f.svc.store.lock_users_tx(&mut writing, &[&gone]).await.unwrap().is_empty());
         let new = NewComment {
             merge_request_id: &open.id,
             author_id: &gone,
@@ -635,14 +635,14 @@ async fn a_write_by_a_purged_player_is_refused() {
             thread_root: None,
         };
         let late = f.svc.store.insert_comment_tx(&mut writing, &new).await.unwrap();
-        player_deleted(&f, &p, &gone).await;
+        user_deleted(&f, &p, &gone).await;
         let sweeper = f.clone();
         let sp = p.clone();
         let sweeping = tokio::spawn(async move { sweep(&sweeper, &sp, MRS_PER_FIRE).await });
         wait_blocked_by(&p, blocker, &sweeping, "the sweep").await;
         writing.commit().await.unwrap();
         sweeping.await.unwrap();
-        assert!(player_swept(&p, &gone).await);
+        assert!(user_swept(&p, &gone).await);
         let handle: String = sqlx::query_scalar("SELECT author_handle FROM review.comments WHERE id = $1::uuid")
             .bind(&late.id)
             .fetch_one(&p)
@@ -664,8 +664,8 @@ async fn a_write_by_a_purged_player_is_refused() {
         let named = f.svc.set_reviewers(Identity::user(&author), open.id.clone(), vec!["Gus#0003".into()]).await;
         assert_err(named, Status::Invalid, UNKNOWN_REVIEWER, "a purged reviewer");
         let comments = count(&p, "SELECT count(*) FROM review.comments WHERE author_id = $1", &gone).await;
-        let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE player_id = $1", &gone).await;
-        let viewed = count(&p, "SELECT count(*) FROM review.viewed_files WHERE player_id = $1", &gone).await;
+        let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE user_id = $1", &gone).await;
+        let viewed = count(&p, "SELECT count(*) FROM review.viewed_files WHERE user_id = $1", &gone).await;
         assert_eq!((comments, reviewers, viewed), (1, 0, 0), "nothing after the sweep is stored");
         assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 0);
     })
@@ -675,12 +675,12 @@ async fn a_write_by_a_purged_player_is_refused() {
 /// A purged caller's ready, set_reviewers and edit before the sweep, and reopen and resolve before
 /// and after it, are NotFound and write and emit nothing.
 #[tokio::test]
-async fn writes_by_a_purged_player_are_refused() {
+async fn writes_by_a_purged_user_are_refused() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
     let p = pool.clone();
-    let gone = player();
+    let gone = user();
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
@@ -703,7 +703,7 @@ async fn writes_by_a_purged_player_are_refused() {
             }
         };
 
-        player_deleted(&f, &p, &gone).await;
+        user_deleted(&f, &p, &gone).await;
         let before = (f.svc.store.merge_request(&draft.id).await.unwrap(), f.svc.store.merge_request(&closed.id).await.unwrap());
         let ready = f.svc.ready(Identity::user(&gone), draft.id.clone()).await;
         assert_err(ready, Status::NotFound, NO_MERGE_REQUEST, "ready");
@@ -718,7 +718,7 @@ async fn writes_by_a_purged_player_are_refused() {
         for swept in [false, true] {
             if swept {
                 sweep(&f, &p, MRS_PER_FIRE).await;
-                assert!(player_swept(&p, &gone).await);
+                assert!(user_swept(&p, &gone).await);
             }
             let reopened = f.svc.reopen(Identity::user(&gone), closed.id.clone()).await;
             assert_err(reopened, Status::NotFound, NO_MERGE_REQUEST, "reopen");

@@ -22,9 +22,9 @@ pub(crate) const NO_REPOSITORY: &str = "repository not found";
 /// tombstone is marked to clear, or once the repository was unregistered after its read check.
 pub(crate) const REPOSITORY_PURGING: &str = "the repository is being removed; retry later";
 
-/// What `create` and `set_reviewers` answer for a reviewer handle that names no player or one
+/// What `create` and `set_reviewers` answer for a reviewer handle that names no user or one
 /// who may not read the repository (Invalid).
-pub(crate) const UNKNOWN_REVIEWER: &str = "no player with that reviewer handle";
+pub(crate) const UNKNOWN_REVIEWER: &str = "no user with that reviewer handle";
 
 /// At most this many distinct handles of one body are resolved as mentions; the rest are ignored.
 pub(crate) const MAX_MENTIONS: usize = 10;
@@ -290,5 +290,5 @@ pub(crate) fn authz_error(e: Error) -> Error {
 }
 
 pub(crate) fn directory_unavailable(e: Error) -> Error {
-    Error::unavailable(format!("player directory unavailable: {}", e.msg))
+    Error::unavailable(format!("user directory unavailable: {}", e.msg))
 }

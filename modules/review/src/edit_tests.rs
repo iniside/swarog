@@ -11,7 +11,7 @@ async fn the_author_edits_title_and_description_and_one_updated_names_the_change
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, named) = (player(), player());
+    let (author, named) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -45,7 +45,7 @@ async fn an_edit_with_the_stored_text_writes_and_emits_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -67,7 +67,7 @@ async fn edit_refuses_a_stranger_bad_text_and_a_closed_or_merged_request() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, reader, outsider) = (player(), player(), player());
+    let (author, reader, outsider) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -110,7 +110,7 @@ async fn a_draft_is_edited_and_its_updated_says_draft() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -132,7 +132,7 @@ async fn the_stored_text_is_refused_to_a_non_author_and_on_a_closed_request() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, reader) = (player(), player());
+    let (author, reader) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);

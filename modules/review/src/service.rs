@@ -61,7 +61,7 @@ impl Service {
         identity
             .user_id()
             .map(str::to_string)
-            .ok_or_else(|| Error::invalid("missing player identity"))
+            .ok_or_else(|| Error::invalid("missing user identity"))
     }
 
     /// Whether `caller` holds `read` on `repository`, globally or on the repository.
@@ -109,8 +109,8 @@ impl Service {
         }
     }
 
-    /// The reviewers' `(player_id, handle)` in the order named. An unknown handle, a player who
-    /// may not read `repository`, the author's own, or one player named twice is Invalid.
+    /// The reviewers' `(user_id, handle)` in the order named. An unknown handle, a user who
+    /// may not read `repository`, the author's own, or one user named twice is Invalid.
     async fn resolve_reviewers(&self, author: &str, repository: &str, handles: &[String])
         -> Result<Vec<(String, String)>, Error> {
         let lookups = handles.iter().map(|h| self.directory().find_by_handle(h.clone()));
@@ -134,10 +134,10 @@ impl Service {
         Ok(reviewers)
     }
 
-    /// The players `body` mentions who may read `repository`, in mention order; an unknown handle,
-    /// the actor's own and a repeated player are left out. A body without a mention calls nobody.
-    /// The player-id dedup is the authority for "once": the directory folds handle case its own way
-    /// (Postgres `lower`), not like `str::to_lowercase`, so two distinct handles can name one player.
+    /// The users `body` mentions who may read `repository`, in mention order; an unknown handle,
+    /// the actor's own and a repeated user are left out. A body without a mention calls nobody.
+    /// The user-id dedup is the authority for "once": the directory folds handle case its own way
+    /// (Postgres `lower`), not like `str::to_lowercase`, so two distinct handles can name one user.
     async fn resolve_mentions(&self, actor: &str, repository: &str, body: &str) -> Result<Vec<String>, Error> {
         let handles = mentioned_handles(body);
         if handles.is_empty() {
@@ -146,14 +146,14 @@ impl Service {
         let lookups = handles.into_iter().map(|h| self.directory().find_by_handle(h.to_string()));
         let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
         let mut seen = HashSet::new();
-        let players: Vec<String> = found
+        let users: Vec<String> = found
             .into_iter()
             .flatten()
             .map(|summary| summary.user_id)
             .filter(|id| !id.eq_ignore_ascii_case(actor) && seen.insert(id.to_ascii_lowercase()))
             .collect();
-        let reads = futures::future::try_join_all(players.iter().map(|id| self.may_read(id, repository))).await?;
-        Ok(players.into_iter().zip(reads).filter_map(|(id, read)| read.then_some(id)).collect())
+        let reads = futures::future::try_join_all(users.iter().map(|id| self.may_read(id, repository))).await?;
+        Ok(users.into_iter().zip(reads).filter_map(|(id, read)| read.then_some(id)).collect())
     }
 
     /// The merge request when it exists and `caller` may read its repository; the same NotFound
@@ -168,21 +168,21 @@ impl Service {
         Ok(merge_request)
     }
 
-    /// Takes the locks of `writer`, the player a row is stored for, and of the `named` reviewers,
-    /// before any repository lock. A purged writer is NotFound `gone`; a purged named player is
+    /// Takes the locks of `writer`, the user a row is stored for, and of the `named` reviewers,
+    /// before any repository lock. A purged writer is NotFound `gone`; a purged named user is
     /// Invalid like an unknown handle.
-    async fn lock_players(
+    async fn lock_users(
         &self,
         tx: &mut Transaction<'static, Postgres>,
         writer: Option<&str>,
         named: &[&str],
         gone: &'static str,
     ) -> Result<(), Error> {
-        let players: Vec<&str> = writer.into_iter().chain(named.iter().copied()).collect();
-        if players.is_empty() {
+        let users: Vec<&str> = writer.into_iter().chain(named.iter().copied()).collect();
+        if users.is_empty() {
             return Ok(());
         }
-        let purged = self.store.lock_players_tx(tx, &players).await.map_err(internal)?;
+        let purged = self.store.lock_users_tx(tx, &users).await.map_err(internal)?;
         if writer.is_some_and(|writer| purged.iter().any(|p| p == writer)) {
             return Err(Error::not_found(gone));
         }
@@ -202,8 +202,8 @@ impl Service {
         self.begin_in(merge_request, STATE_OPEN, writer, named).await
     }
 
-    /// A write on a merge request in state `required`: the players' locks (see
-    /// [`Service::lock_players`]), the repository's lock and tombstone, then the merge request's row
+    /// A write on a merge request in state `required`: the users' locks (see
+    /// [`Service::lock_users`]), the repository's lock and tombstone, then the merge request's row
     /// lock, so its state cannot change before the commit. Every write, `close` and `reopen`
     /// included, locks the same row. Any other state is Conflict.
     async fn begin_in(
@@ -214,7 +214,7 @@ impl Service {
         named: &[&str],
     ) -> Result<Transaction<'static, Postgres>, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.lock_players(&mut tx, writer, named, NO_MERGE_REQUEST).await?;
+        self.lock_users(&mut tx, writer, named, NO_MERGE_REQUEST).await?;
         self.store.lock_repository_tx(&mut tx, &merge_request.repository).await.map_err(internal)?;
         if self.store.repository_purged_tx(&mut tx, &merge_request.repository).await.map_err(internal)? {
             return Err(Error::not_found(NO_MERGE_REQUEST));
@@ -243,7 +243,7 @@ impl Service {
     }
 
     /// Opens the transaction of a new merge request by `author` naming the `named` reviewers: the
-    /// players' locks, the repository's lock and tombstone, and the registration `generation` read
+    /// users' locks, the repository's lock and tombstone, and the registration `generation` read
     /// before access was checked. A swept tombstone or a purged author is NotFound; a pending
     /// tombstone, one marked to clear, or a moved generation is Unavailable.
     pub(crate) async fn begin_open(
@@ -254,7 +254,7 @@ impl Service {
         generation: i64,
     ) -> Result<Transaction<'static, Postgres>, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.lock_players(&mut tx, Some(author), named, NO_REPOSITORY).await?;
+        self.lock_users(&mut tx, Some(author), named, NO_REPOSITORY).await?;
         self.store.lock_repository_tx(&mut tx, repository).await.map_err(internal)?;
         match self.store.repository_tombstone_tx(&mut tx, repository).await.map_err(internal)? {
             Some((true, false)) => return Err(Error::not_found(NO_REPOSITORY)),
@@ -309,15 +309,15 @@ impl Service {
         Ok(merge_request)
     }
 
-    pub(crate) async fn handle_of(&self, player_id: &str) -> Result<String, Error> {
+    pub(crate) async fn handle_of(&self, user_id: &str) -> Result<String, Error> {
         let summaries = self
             .directory()
-            .users_by_id(vec![player_id.to_string()])
+            .users_by_id(vec![user_id.to_string()])
             .await
             .map_err(directory_unavailable)?;
         Ok(summaries
             .into_iter()
-            .find(|s| s.user_id.eq_ignore_ascii_case(player_id))
+            .find(|s| s.user_id.eq_ignore_ascii_case(user_id))
             .map(|s| s.handle)
             .unwrap_or_default())
     }
@@ -449,7 +449,7 @@ impl User for Service {
         let source = self.revisions().branch_head(repository.clone(), source_branch.clone()).await?;
         let target = self.revisions().branch_head(repository.clone(), target_branch.clone()).await?;
 
-        let named: Vec<&str> = reviewers.iter().map(|(player_id, _)| player_id.as_str()).collect();
+        let named: Vec<&str> = reviewers.iter().map(|(user_id, _)| user_id.as_str()).collect();
         let mut tx = self.begin_open(&repository, &caller, &named, generation).await?;
         let new = NewMergeRequest {
             repository: &repository,
@@ -554,18 +554,18 @@ impl User for Service {
         let named = self.resolve_reviewers(&caller, &merge_request.repository, &reviewers).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
-        let reviewer_ids: Vec<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
+        let reviewer_ids: Vec<&str> = named.iter().map(|(user_id, _)| user_id.as_str()).collect();
         let mut tx = self.begin_write(&merge_request, Some(&caller), &reviewer_ids).await?;
         let before = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         let before_ids: HashSet<&str> = before.iter().map(|r| r.user_id.as_str()).collect();
-        let named_ids: HashSet<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
+        let named_ids: HashSet<&str> = named.iter().map(|(user_id, _)| user_id.as_str()).collect();
         if before_ids == named_ids {
             return Ok(before);
         }
         let added_reviewer_ids = named
             .iter()
-            .filter(|(player_id, _)| !before_ids.contains(player_id.as_str()))
-            .map(|(player_id, _)| player_id.clone())
+            .filter(|(user_id, _)| !before_ids.contains(user_id.as_str()))
+            .map(|(user_id, _)| user_id.clone())
             .collect();
         self.store.replace_reviewers_tx(&mut tx, &id, &named).await.map_err(internal)?;
         let updated = self.store.touch_tx(&mut tx, &id).await.map_err(internal)?;

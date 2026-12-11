@@ -40,7 +40,7 @@ async fn a_reviewer_who_cannot_read_the_repository_is_refused_like_an_unknown_ha
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, rex, nox, zed) = (player(), player(), player(), player());
+    let (author, rex, nox, zed) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -71,7 +71,7 @@ async fn a_reviewer_who_cannot_read_the_repository_is_refused_like_an_unknown_ha
         let mr = create(vec!["Rex#0002", "Nox#0003"]).await.expect("a global reader may review");
         let unreadable = set_list(&f, &author, &mr.id, &["Rex#0002", "Zed#0004"]).await;
         assert_err(unreadable, Status::Unavailable, "unreachable", "authz down for an added reviewer");
-        let gus = player();
+        let gus = user();
         f.directory.insert(&gus, "Gus#0005");
         assert_err(set_list(&f, &author, &mr.id, &["Gus#0005"]).await, Status::Invalid, UNKNOWN_REVIEWER, "a non-reader added");
         assert_eq!(events_of(&p, "review.updated", &mr.id).await.len(), 0, "a refused set emits nothing");
@@ -87,7 +87,7 @@ async fn commented_names_the_readable_mentions_the_reviewers_and_the_draft_flag(
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, rex, max, nox) = (player(), player(), player(), player());
+    let (author, rex, max, nox) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex, &max] {
@@ -125,11 +125,11 @@ async fn commented_names_the_readable_mentions_the_reviewers_and_the_draft_flag(
 }
 
 #[tokio::test]
-async fn two_handles_the_directory_folds_to_one_player_name_that_player_once() {
+async fn two_handles_the_directory_folds_to_one_user_name_that_user_once() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, odos) = (player(), player());
+    let (author, odos) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &odos] {
@@ -153,7 +153,7 @@ async fn a_comment_on_a_draft_says_draft_and_names_the_reviewers() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, rex) = (player(), player());
+    let (author, rex) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex] {
@@ -179,7 +179,7 @@ async fn commented_reads_the_reviewers_and_draft_under_the_row_lock() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, rex, max) = (player(), player(), player());
+    let (author, rex, max) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex, &max] {
@@ -198,7 +198,7 @@ async fn commented_reads_the_reviewers_and_draft_under_the_row_lock() {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
+            "INSERT INTO review.reviewers (merge_request_id, user_id, handle, state, ord) \
              VALUES ($1::uuid, $2, 'Max#0003', 'requested', 1)",
         )
         .bind(&mr.id)
@@ -231,7 +231,7 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, rex, max, nox) = (player(), player(), player(), player());
+    let (author, rex, max, nox) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex, &max] {

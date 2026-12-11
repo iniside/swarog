@@ -8,7 +8,7 @@ async fn list_pages_newest_first_and_filters_by_state() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -83,7 +83,7 @@ async fn the_draft_state_lists_and_counts_open_drafts_apart_from_open() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         f.authz.grant_read(&author, &repository);
@@ -121,7 +121,7 @@ async fn the_cross_list_shows_and_counts_only_readable_repositories() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (a, b, c, target) = (lore_id(), lore_id(), lore_id(), lore_id());
-    let (author, reader, outsider) = (player(), player(), player());
+    let (author, reader, outsider) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![a.clone(), b.clone(), c.clone()], async move {
         for repository in [&a, &b, &c] {
@@ -165,7 +165,7 @@ async fn list_filters_by_author_and_reviewer_and_counts_ignore_only_the_state() 
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (ann, zed, rex, max) = (player(), player(), player(), player());
+    let (ann, zed, rex, max) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for (who, handle) in [(&ann, "Ann#0001"), (&rex, "Rex#0002"), (&max, "Max#0003"), (&zed, "Zed#0004")] {
@@ -179,7 +179,7 @@ async fn list_filters_by_author_and_reviewer_and_counts_ignore_only_the_state() 
         set_state(&p, &mr2.id, "closed").await;
         set_state(&p, &mr4.id, "merged").await;
         // A reviewer who already answered still counts as a reviewer.
-        sqlx::query("UPDATE review.reviewers SET state = 'approved' WHERE merge_request_id = $1::uuid AND player_id = $2")
+        sqlx::query("UPDATE review.reviewers SET state = 'approved' WHERE merge_request_id = $1::uuid AND user_id = $2")
             .bind(&mr1.id)
             .bind(&rex)
             .execute(&p)
@@ -207,7 +207,7 @@ async fn list_filters_by_author_and_reviewer_and_counts_ignore_only_the_state() 
         let mine = list_as(&f, &rex, Ask { reviewer: &rex, ..Ask::default() }).await.unwrap();
         assert_eq!(ids_of(&mine), vec![mr3.id.clone(), mr1.id.clone()]);
         assert_eq!(mine.counts, counts(2, 0, 0));
-        let nobody = list_as(&f, &ann, Ask { repository: r, author: &player(), ..Ask::default() }).await.unwrap();
+        let nobody = list_as(&f, &ann, Ask { repository: r, author: &user(), ..Ask::default() }).await.unwrap();
         assert_eq!(nobody, MergeRequestPage::default());
 
         let long = "a".repeat(MAX_ID_BYTES + 1);
@@ -229,7 +229,7 @@ async fn the_cross_list_pages_by_keyset_across_repositories() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (a, b, target) = (lore_id(), lore_id(), lore_id());
-    let author = player();
+    let author = user();
     with_cleanup(&pool, vec![a.clone(), b.clone()], async move {
         f.authz.grant_read(&author, &a);
         f.authz.grant_read(&author, &b);
@@ -279,7 +279,7 @@ async fn a_state_filter_pages_by_cursor_without_skipping_or_repeating() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (a, b, target) = (lore_id(), lore_id(), lore_id());
-    let author = player();
+    let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![a.clone(), b.clone()], async move {
         f.authz.grant_read(&author, &a);
@@ -313,6 +313,6 @@ async fn an_authz_page_repeating_its_cursor_is_unavailable() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     f.authz.set_mode(AuthzMode::RepeatsCursor);
-    let listed = list_as(&f, &player(), Ask::default()).await;
+    let listed = list_as(&f, &user(), Ask::default()).await;
     assert_err(listed, Status::Unavailable, "authz: a resources page repeated its cursor", "a repeated cursor");
 }

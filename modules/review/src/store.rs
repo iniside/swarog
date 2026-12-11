@@ -13,8 +13,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Row};
 /// key is `hashtext(repository)`.
 const REPOSITORY_LOCK_NS: i32 = 0x7265_7669;
 
-/// The advisory-lock namespace of a player's lock; the key is `hashtext(player_id)`.
-const PLAYER_LOCK_NS: i32 = 0x7265_7670;
+/// The advisory-lock namespace of a user's lock; the key is `hashtext(user_id)`.
+const USER_LOCK_NS: i32 = 0x7265_7670;
 
 /// RFC3339 in UTC with microseconds; the workspace's `sqlx` carries no date/time feature.
 fn rfc3339(column: &str) -> String {
@@ -53,7 +53,7 @@ impl ListFilter<'_> {
         if self.reviewer_id.is_some() {
             terms.push(format!(
                 "EXISTS (SELECT 1 FROM review.reviewers r \
-                 WHERE r.merge_request_id = merge_requests.id AND r.player_id = ${})",
+                 WHERE r.merge_request_id = merge_requests.id AND r.user_id = ${})",
                 terms.len() + 1,
             ));
         }
@@ -224,26 +224,26 @@ impl Store {
         Ok(())
     }
 
-    /// The players' locks, each lock key once and in ascending key order (two players whose ids hash
+    /// The users' locks, each lock key once and in ascending key order (two users whose ids hash
     /// alike share a key, so ordering by id could take shared keys in opposite orders), held to the end
-    /// of the transaction and taken before any repository lock; answers which of `players` are
-    /// purged. Every write storing a row attributed to a player and the player sweep take them, and
-    /// the sweep reads a player's rows only under the lock, so a write that saw no tombstone commits
+    /// of the transaction and taken before any repository lock; answers which of `users` are
+    /// purged. Every write storing a row attributed to a user and the user sweep take them, and
+    /// the sweep reads a user's rows only under the lock, so a write that saw no tombstone commits
     /// before the sweep reads its rows.
-    pub(crate) async fn lock_players_tx(&self, conn: &mut PgConnection, players: &[&str]) -> Result<Vec<String>, sqlx::Error> {
+    pub(crate) async fn lock_users_tx(&self, conn: &mut PgConnection, users: &[&str]) -> Result<Vec<String>, sqlx::Error> {
         let keys: Vec<i32> = sqlx::query_scalar("SELECT DISTINCT hashtext(p) FROM unnest($1::text[]) AS p ORDER BY 1")
-            .bind(players)
+            .bind(users)
             .fetch_all(&mut *conn)
             .await?;
         for key in keys {
             sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
-                .bind(PLAYER_LOCK_NS)
+                .bind(USER_LOCK_NS)
                 .bind(key)
                 .execute(&mut *conn)
                 .await?;
         }
-        sqlx::query_scalar("SELECT player_id FROM review.purged_players WHERE player_id = ANY($1)")
-            .bind(players)
+        sqlx::query_scalar("SELECT user_id FROM review.purged_users WHERE user_id = ANY($1)")
+            .bind(users)
             .fetch_all(conn)
             .await
     }
@@ -334,46 +334,46 @@ impl Store {
         Ok(())
     }
 
-    /// Sets a reviewer's state, adding the player after the other reviewers when not one yet; a
+    /// Sets a reviewer's state, adding the user after the other reviewers when not one yet; a
     /// reviewer already named keeps their handle snapshot and place.
     pub(crate) async fn set_reviewer_state_tx(
         &self,
         conn: &mut PgConnection,
         merge_request_id: &str,
-        player_id: &str,
+        user_id: &str,
         handle: &str,
         state: &str,
     ) -> Result<Reviewer, sqlx::Error> {
-        let (player_id, handle, state): (String, String, String) = sqlx::query_as(
-            "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
+        let (user_id, handle, state): (String, String, String) = sqlx::query_as(
+            "INSERT INTO review.reviewers (merge_request_id, user_id, handle, state, ord) \
              SELECT $1::uuid, $2, $3, $4, coalesce(max(ord), 0) + 1 FROM review.reviewers \
              WHERE merge_request_id = $1::uuid \
-             ON CONFLICT (merge_request_id, player_id) DO UPDATE SET state = EXCLUDED.state \
-             RETURNING player_id, handle, state",
+             ON CONFLICT (merge_request_id, user_id) DO UPDATE SET state = EXCLUDED.state \
+             RETURNING user_id, handle, state",
         )
         .bind(merge_request_id)
-        .bind(player_id)
+        .bind(user_id)
         .bind(handle)
         .bind(state)
         .fetch_one(conn)
         .await?;
-        Ok(Reviewer { user_id: player_id, handle, state })
+        Ok(Reviewer { user_id, handle, state })
     }
 
-    /// How many files `player_id` marked viewed on the merge request, and whether `file` is one.
+    /// How many files `user_id` marked viewed on the merge request, and whether `file` is one.
     pub(crate) async fn viewed_count_tx(
         &self,
         conn: &mut PgConnection,
         merge_request_id: &str,
-        player_id: &str,
+        user_id: &str,
         file: &str,
     ) -> Result<(i64, bool), sqlx::Error> {
         sqlx::query_as(
             "SELECT count(*), coalesce(bool_or(file = $3), false) FROM review.viewed_files \
-             WHERE merge_request_id = $1::uuid AND player_id = $2",
+             WHERE merge_request_id = $1::uuid AND user_id = $2",
         )
         .bind(merge_request_id)
-        .bind(player_id)
+        .bind(user_id)
         .bind(file)
         .fetch_one(conn)
         .await
@@ -383,17 +383,17 @@ impl Store {
         &self,
         conn: &mut PgConnection,
         merge_request_id: &str,
-        player_id: &str,
+        user_id: &str,
         file: &str,
         revision: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO review.viewed_files (merge_request_id, player_id, file, revision) \
+            "INSERT INTO review.viewed_files (merge_request_id, user_id, file, revision) \
              VALUES ($1::uuid, $2, $3, $4) \
-             ON CONFLICT (merge_request_id, player_id, file) DO UPDATE SET revision = EXCLUDED.revision",
+             ON CONFLICT (merge_request_id, user_id, file) DO UPDATE SET revision = EXCLUDED.revision",
         )
         .bind(merge_request_id)
-        .bind(player_id)
+        .bind(user_id)
         .bind(file)
         .bind(revision)
         .execute(conn)
@@ -405,34 +405,34 @@ impl Store {
         &self,
         conn: &mut PgConnection,
         merge_request_id: &str,
-        player_id: &str,
+        user_id: &str,
         file: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM review.viewed_files WHERE merge_request_id = $1::uuid AND player_id = $2 AND file = $3")
+        sqlx::query("DELETE FROM review.viewed_files WHERE merge_request_id = $1::uuid AND user_id = $2 AND file = $3")
             .bind(merge_request_id)
-            .bind(player_id)
+            .bind(user_id)
             .bind(file)
             .execute(conn)
             .await?;
         Ok(())
     }
 
-    /// `player_id`'s marks in byte order of `file`, after `after`.
+    /// `user_id`'s marks in byte order of `file`, after `after`.
     pub(crate) async fn viewed_files(
         &self,
         merge_request_id: &str,
-        player_id: &str,
+        user_id: &str,
         after: Option<&str>,
         limit: i64,
     ) -> Result<Vec<ViewedFile>, sqlx::Error> {
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT file, revision FROM review.viewed_files \
-             WHERE merge_request_id = $1::uuid AND player_id = $2 \
+             WHERE merge_request_id = $1::uuid AND user_id = $2 \
                AND ($3::text IS NULL OR file > $3::text COLLATE \"C\") \
              ORDER BY file LIMIT $4",
         )
         .bind(merge_request_id)
-        .bind(player_id)
+        .bind(user_id)
         .bind(after)
         .bind(limit)
         .fetch_all(&self.pool)
@@ -542,8 +542,8 @@ impl Store {
         merge_request(&row)
     }
 
-    /// Makes `reviewers` (`(player_id, handle)` in the order named) the whole reviewer list: a
-    /// player left out loses their row, a new one is requested, and one who stays keeps their
+    /// Makes `reviewers` (`(user_id, handle)` in the order named) the whole reviewer list: a
+    /// user left out loses their row, a new one is requested, and one who stays keeps their
     /// state and takes the named position and handle.
     pub(crate) async fn replace_reviewers_tx(
         &self,
@@ -552,16 +552,16 @@ impl Store {
         reviewers: &[(String, String)],
     ) -> Result<(), sqlx::Error> {
         let (ids, handles): (Vec<String>, Vec<String>) = reviewers.iter().cloned().unzip();
-        sqlx::query("DELETE FROM review.reviewers WHERE merge_request_id = $1::uuid AND NOT (player_id = ANY($2))")
+        sqlx::query("DELETE FROM review.reviewers WHERE merge_request_id = $1::uuid AND NOT (user_id = ANY($2))")
             .bind(merge_request_id)
             .bind(&ids)
             .execute(&mut *conn)
             .await?;
         sqlx::query(
-            "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
-             SELECT $1::uuid, r.player_id, r.handle, $4, r.ord::int4 \
-             FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS r(player_id, handle, ord) \
-             ON CONFLICT (merge_request_id, player_id) DO UPDATE SET handle = EXCLUDED.handle, ord = EXCLUDED.ord",
+            "INSERT INTO review.reviewers (merge_request_id, user_id, handle, state, ord) \
+             SELECT $1::uuid, r.user_id, r.handle, $4, r.ord::int4 \
+             FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS r(user_id, handle, ord) \
+             ON CONFLICT (merge_request_id, user_id) DO UPDATE SET handle = EXCLUDED.handle, ord = EXCLUDED.ord",
         )
         .bind(merge_request_id)
         .bind(&ids)
@@ -572,7 +572,7 @@ impl Store {
         Ok(())
     }
 
-    /// `reviewers` are `(player_id, handle)` in the order the author named them.
+    /// `reviewers` are `(user_id, handle)` in the order the author named them.
     pub(crate) async fn insert_reviewers_tx(
         &self,
         conn: &mut PgConnection,
@@ -581,9 +581,9 @@ impl Store {
     ) -> Result<(), sqlx::Error> {
         let (ids, handles): (Vec<String>, Vec<String>) = reviewers.iter().cloned().unzip();
         sqlx::query(
-            "INSERT INTO review.reviewers (merge_request_id, player_id, handle, state, ord) \
-             SELECT $1::uuid, r.player_id, r.handle, $4, r.ord::int4 \
-             FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS r(player_id, handle, ord)",
+            "INSERT INTO review.reviewers (merge_request_id, user_id, handle, state, ord) \
+             SELECT $1::uuid, r.user_id, r.handle, $4, r.ord::int4 \
+             FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS r(user_id, handle, ord)",
         )
         .bind(merge_request_id)
         .bind(&ids)
@@ -693,7 +693,7 @@ impl Store {
         -> Result<(i64, Vec<String>), sqlx::Error> {
         sqlx::query_as(
             "SELECT m.draft::int4::int8, \
-                    COALESCE((SELECT array_agg(r.player_id ORDER BY r.ord, r.player_id) \
+                    COALESCE((SELECT array_agg(r.user_id ORDER BY r.ord, r.user_id) \
                               FROM review.reviewers r WHERE r.merge_request_id = m.id), '{}') \
              FROM review.merge_requests m WHERE m.id = $1::uuid",
         )
@@ -705,15 +705,15 @@ impl Store {
     /// [`Store::reviewers`] inside a write's transaction.
     pub(crate) async fn reviewers_tx(&self, conn: &mut PgConnection, merge_request_id: &str) -> Result<Vec<Reviewer>, sqlx::Error> {
         let rows: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT player_id, handle, state FROM review.reviewers \
-             WHERE merge_request_id = $1::uuid ORDER BY ord, player_id",
+            "SELECT user_id, handle, state FROM review.reviewers \
+             WHERE merge_request_id = $1::uuid ORDER BY ord, user_id",
         )
         .bind(merge_request_id)
         .fetch_all(conn)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(player_id, handle, state)| Reviewer { user_id: player_id, handle, state })
+            .map(|(user_id, handle, state)| Reviewer { user_id, handle, state })
             .collect())
     }
 
