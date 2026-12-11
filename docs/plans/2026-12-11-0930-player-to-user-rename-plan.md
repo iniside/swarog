@@ -1,6 +1,8 @@
 # Rename player → user (and the QUIC player plane → client)
 
-Status: approved by the owner 2026-12-11 ("ok wprowadz poprawki do planu, ale nie zaczynaj implementacji"); implementation not started
+Status: approved by the owner 2026-12-11 ("ok wprowadz poprawki do planu, ale nie zaczynaj implementacji"); corrected
+2026-12-11 from a code audit of `HEAD` `e35b862c` (Steps 2, 4, 7, 8, 21, 22, 27 and the exclusions); implementation not
+started
 
 ## Context
 
@@ -32,10 +34,21 @@ and tracker ids are created with `user` names from the start. Roadmap row: `docs
 7. Accepted with the plan (2026-12-11): `tools/clientcli`, `loadgen --users`, lore DTOs `UserProfile`/`UserProfiles`
    (wire field `users` unchanged), and the Hetzner wipe in Step 28 includes loreserver's data. The owner still gives an
    explicit go-ahead right before the host wipe.
+8. Owner, 2026-12-11, after the plan audit: `experiments/` is frozen and ignored, and admindiff is ignored for now
+   because it will be deleted later ("do not implement yet"). Neither is renamed; see Exclusions.
 
-**Exclusions:** the C# client (`clients/csharp`, `tools/csharp-client-gen`), weles (`deploy/gen-*`), admindiff,
-admincheck. These are not renamed. If a contract rename breaks one of their builds, only the compile fix (a symbol
-path) is applied. `deploy/gen-*` and the verifyctl weles stages and fixtures get compile fixes only. Also excluded: the keep-list in decision 4, and loreserver.
+**Exclusions:** the C# client (`clients/csharp`, `tools/csharp-client-gen`) and weles (`deploy/gen-*`). These are not
+renamed. If a contract rename breaks one of their builds, only the compile fix (a symbol path) is applied.
+`deploy/gen-*` and the verifyctl weles stages and fixtures get compile fixes only. Also excluded: the keep-list in
+decision 4, and loreserver. admindiff and admincheck are excluded too, more strictly: see below.
+
+**Frozen, out of scope:** `experiments/` (the Go/Quarkus/Kotlin sketches, not workspace members) and `vendor/`. They
+are never edited and their hits are expected in the I4 grep.
+
+**Ignored until deleted:** admindiff and admincheck. Owner, 2026-12-11: "admindiff also should be ignored for now. It
+will be deleted later." Its accept baselines (`tools/admindiff/accept/player*.txt`, which encode `/admin/e/player/…`
+URLs and the `players` page id) are therefore not renamed and not re-blessed by Step 28; its tests go stale with
+Step 8 and that is accepted. It is not wired into verifyctl or CI, so nothing gates on it.
 
 ### Overlap (why rename in place)
 
@@ -68,16 +81,20 @@ path) is applied. `deploy/gen-*` and the verifyctl weles stages and fixtures get
   hand-written JSON client and its templates (minijinja reads fields at runtime), `opscatalog/src/generated.rs`
   (regenerated in the step that changes `auth`), and test strings that query topics or payload fields.
 - **I4. Keep-list.** `player` stays only in the decision 4 areas. Where a hit could be either, it becomes `user`.
-  The Step 28 grep proves that every remaining hit is on the keep-list, in an archive, or in an excluded path.
+  The Step 28 grep proves that every remaining hit is on the keep-list, in an archive (`docs/plans/*`,
+  `docs/research/*`, `memory/`), or in the excluded set: `clients/`, `tools/csharp-client-gen`, `weles/`,
+  `deploy/gen-*`, `admindiff`, `admincheck`, `experiments/`, `vendor/`.
 - **I5. Silent hazards are named in their step.** These are string compares, templates and data the compiler does
   not see:
   - `tools/loadgen/src/fronts.rs:310,346` (Step 1)
   - `modules/apikeys`'s `op.auth` filter (Step 1)
-  - `demos/webui/src/index.html:175` `me.player_id` (Step 4)
+  - `demos/webui/src/index.html:176` `me.player_id` (Step 4)
   - the portal JSON and template fields (Step 7)
   - the scheduler seed row (Step 7)
   - the admin entity kind (Step 8)
   - `tools/splitproof/src/accounts_admin_checks.rs:76-77` (Step 26)
+  - `api/groups/events/src/lib.rs:45` `ACTOR_PLAYER = "player"`, an `actor_kind` payload value matched as raw text
+    (Step 6), and the same class of payload value anywhere a consumer compares it as a string
   - the gateway dev bearer `dev-<player_id>` (`modules/gateway/src/verifier.rs:52-86`, Step 21)
   - the host env file `/etc/swarog/swarog.env` (Step 28)
 - **I6. Both topologies.** Registry keys and the ALPN come from shared crates, so the gateway and every `*-svc` move
@@ -117,13 +134,24 @@ Naming rule for all steps:
 - `<mod>.player-<event>.v1` → `<mod>.user-<event>.v1`
 - prose "player" → "user"
 
+Two overrides and one convention:
+
+- **Plane override (Step 2 only).** Names scoped to the QUIC player plane become `client`, not `user`: `PLAYER_ALPN`
+  → `CLIENT_PLANE_ALPN`, `DEFAULT_PLAYER_*` → `DEFAULT_CLIENT_*`, `MAX_PLAYER_FRAME` → `MAX_CLIENT_FRAME`,
+  `PLAYER_CONN_BYTE_BUDGET` → `CLIENT_CONN_BYTE_BUDGET`, and `core/app`'s `player_*` `Config` fields → `client_*`. The
+  rules above do not apply inside that plane.
+- A step that names a symbol writes it `current → target` (`NAV_PLAYERS` → `NAV_USERS`), because the tree still holds
+  the left side.
+- The hit counts here are occurrence counts measured 2026-12-11 and drift as code lands: they size a step, they are not
+  a pass/fail gate.
+
 ### Step 1: op auth seam and every call site
 
 - (a)
   - `core/opsapi/src/lib.rs`: `Identity::player` → `Identity::user` (`:74`), `player_id()` → `user_id()` (`:87`),
     `AuthReq::Player` → `AuthReq::User` with manifest string `"user"` (`:275-281`).
-  - `tools/rpc-macro/src/lib.rs`: parses `auth = "user"` (`:85`) and emits `user_id()` / `Identity::user`
-    (`:569`, `:684`).
+  - `tools/rpc-macro/src/lib.rs`: parses `auth = "player"` → `auth = "user"` (`:85`) and emits `player_id()` /
+    `Identity::player` → `user_id()` / `Identity::user` (`:569`, `:684`).
   - `tools/rpc-macro/tests/compile_fail/*`:
     - `auth_player_without_identity.*` → `auth_user_without_identity.*`
     - `placeholder_mismatch.rs:16`, `bad_path_args_key.rs:15`
@@ -153,9 +181,16 @@ Naming rule for all steps:
   - `player.rs` / `player_tests.rs` → `client_plane.rs` / `client_plane_tests.rs`.
   - `Player{Server,Client,Request,Handler,TlsConfig,RequestLimits}` → `ClientPlane{Server,Client,Request,Handler,TlsConfig,RequestLimits}`.
     `client.rs` and `edge::Client` (internal plane) stay as they are.
+  - The plane's exported constants, which the type rename does not reach (all re-exported at
+    `core/edge/src/lib.rs:41-45`): `MAX_PLAYER_FRAME` → `MAX_CLIENT_FRAME`, `PLAYER_CONN_BYTE_BUDGET` →
+    `CLIENT_CONN_BYTE_BUDGET`, and `DEFAULT_PLAYER_{MAX_CONNS,MAX_CONNS_PER_IP,RATE_LIMIT_RPS,RATE_LIMIT_BURST,CONN_RATE_LIMIT_RPS,CONN_RATE_LIMIT_BURST}`
+    → `DEFAULT_CLIENT_*`.
   - `quic_metrics.rs:44-48` `Role::Player` → `Role::Client`, label `role="client"`.
   - `core/app` env: `PLAYER_EDGE_ADDR`, `PLAYER_MAX_CONNS`, `PLAYER_MAX_CONNS_PER_IP`, `PLAYER_RATE_LIMIT_RPS/BURST`,
     `PLAYER_CONN_RATE_LIMIT_RPS/BURST` and `PLAYER_TLS_CERT_PATH/KEY_PATH` all become `CLIENT_*`.
+  - `core/app/src/config.rs` fields `player_edge_addr`, `player_max_conns`, `player_max_conns_per_ip`,
+    `player_rate_limit_rps/burst`, `player_conn_rate_limit_rps/burst` (`:99,141-150`) and the `from_env` locals
+    (`:262-340`) → `client_*`.
   - `tools/processctl/src/fleet.rs:399,898,1016,1190-1254`: `ServiceDef.player_port` → `client_port`, env name
     `:1198`. `core/remote/src/resolve.rs:160-161` is a doc comment only.
   - Users of these:
@@ -167,13 +202,16 @@ Naming rule for all steps:
   - `tools/playercli` → `tools/clientcli` (directory, crate name, workspace member `Cargo.toml:44`).
   - Scripts and install files:
     - `scripts/lib/env.sh:123,262`
+    - `scripts/lore-install.sh`, `scripts/lib/portal.sh` (the provisioning a redeploy re-runs in Step 28)
     - `scripts/tests/lore_install_test.sh:155,159`, `scripts/tests/modules_test.sh:153`
     - `scripts/native-install.sh:213`
     - `install.sh:50`, `install.ps1:64`
     - `.env.example`, `compose.yaml`
 - (b) After Step 1. It is independent of the domain renames and keeps later diffs smaller.
 - (c) `loadgen --players` (`drive.rs:21`) counts simulated users and becomes `--users`. `deploy/gen-*` is not edited
-  (exclusion). Verify with `cargo build --workspace --all-targets`,
+  (exclusion). `clients/csharp/Transport/QuicPlayerClient.cs:27,277,294` mirror `edge::MAX_PLAYER_FRAME` in a doc
+  comment and two error strings; the C# client is excluded, so that mirror goes stale and stays stale.
+  Verify with `cargo build --workspace --all-targets`,
   `cargo test -p edge -p remote -p app -p loadgen -p clientcli -p processctl -p devctl -p gateway-svc -p server` and the
   touched `scripts/tests`.
 - (d) `[sonnet]` core-implementer.
@@ -181,8 +219,9 @@ Naming rule for all steps:
 ### Step 3: accounts events
 
 - (a)
-  - `api/accounts/events/src/lib.rs:41,65,85`: topics `user.registered|promoted|deleted`, types
-    `User{Registered,Promoted,Deleted}`, field `user_id`.
+  - `api/accounts/events/src/lib.rs:41,65,85`: topics `player.registered|promoted|deleted` →
+    `user.registered|promoted|deleted`, types `Player{Registered,Promoted,Deleted}` →
+    `User{Registered,Promoted,Deleted}`, field `player_id` → `user_id`.
   - Every compile reference.
   - Every raw topic or payload string in tests, e.g. `modules/accounts/src/tests.rs:890,896,1039,1366,1507` and
     `admin_tests.rs:1016` (`'player_id'`).
@@ -202,17 +241,17 @@ Naming rule for all steps:
   - `SubjectKind::User` (`:360`)
 
   Also `api/accounts/rpc` and every compile reference, including gateway `verifier.rs:152,212,246` and lore
-  `grpc.rs:81,220`. `demos/webui/src/index.html:175` `me.user_id`, because it reads `MeView` (`:254`), I5. Steps 3 and 4
-  together cover 166 hits in 69 files.
+  `grpc.rs:81,220`. `demos/webui/src/index.html:176` `me.player_id` → `me.user_id`, because it reads `MeView`
+  (`:254`), I5. Steps 3 and 4 together cover about 166 hits in 69 files.
 - (b) After Step 3.
 - (c) As Step 3.
 - (d) `[sonnet]` core-implementer.
 
 ### Step 5: authz contract
 
-- (a) `api/authz/api`: reasons `MALFORMED_USER_ID`, `UNKNOWN_USER`, `USER_DELETED` (`:102,119,123`), `player_id`
-  fields and the doc text. Also `api/authz/rpc` and every compile reference, e.g. `tools/splitproof/src/authz_checks.rs:11`
-  and lore's default-role handler matches.
+- (a) `api/authz/api`: reasons `MALFORMED_PLAYER_ID`, `UNKNOWN_PLAYER`, `PLAYER_DELETED` (`:102,119,123`) →
+  `MALFORMED_USER_ID`, `UNKNOWN_USER`, `USER_DELETED`, plus `player_id` fields and the doc text. Also `api/authz/rpc`
+  and every compile reference, e.g. `tools/splitproof/src/authz_checks.rs:11` and lore's default-role handler matches.
 - (b) After Step 4.
 - (c) As Step 3.
 - (d) `[sonnet]` core-implementer.
@@ -237,13 +276,14 @@ Naming rule for all steps:
 
 - (a)
   - lore: `api/lore/api` trait `Player` → `User`; existing `User`/`Users` → `UserProfile`/`UserProfiles`
-    (wire field `users` unchanged); `Member.user` (`:123`), `:322,:332`; `MAX_USER_ID_BYTES` (`:50`) with its
-    conformance uses (`policy.rs:283,300,310,2377,2413,2530`); `MISSING_USER`/`MALFORMED_USER`.
+    (wire field `users` unchanged); `Member.user` (`:123`), `:322,:332`; `MAX_PLAYER_ID_BYTES` (`:50`) →
+    `MAX_USER_ID_BYTES` with its conformance uses (`policy.rs:283,300,310,2377,2413,2530`); `MISSING_PLAYER` →
+    `MISSING_USER` and `MALFORMED_PLAYER` → `MALFORMED_USER` (`reasons.rs:6,70`).
   - notifications, party and review traits and DTOs, the same way as Step 6. This covers
     `tools/splitproof/src/party_checks.rs:12` and `tools/apikeysctl/src/tests.rs:191-200`.
-  - `core/push/src/lib.rs:77`: `Target::User`, with `tools/splitproof/src/main.rs:3760`.
-  - Scheduler: `api/scheduler/events/src/lib.rs:86` `USER_PURGE = "user-purge"` together with the seed row
-    `modules/scheduler/src/lib.rs:196`. Drop the `scheduler` schema locally (I3, I7).
+  - `core/push/src/lib.rs:77`: `Target::Player` → `Target::User`, with `tools/splitproof/src/main.rs:3760`.
+  - Scheduler: `api/scheduler/events/src/lib.rs:86` `PLAYER_PURGE = "player-purge"` → `USER_PURGE = "user-purge"`
+    together with the seed row `modules/scheduler/src/lib.rs:196`. Drop the `scheduler` schema locally (I3, I7).
   - Portal wire and templates:
     - `portal/src/gateway.rs:105,405,419`
     - `portal/templates/**/repo-settings.html:16` `member.user`
@@ -259,14 +299,22 @@ Naming rule for all steps:
 ### Step 8: admin entity kind
 
 - (a) The shared kind `"player"` → `"user"` in one step:
-  - the owner, accounts (`modules/accounts/src/admin.rs:40-46,98`, `NAV_USERS`, page "Users" at `:792,811,844,993`)
+  - the owner, accounts (`modules/accounts/src/admin.rs:40-46,98`): `PAGE = "players"` → `"users"`, `KIND`/`ACCOUNT_KIND`
+    → `"user"`, `NAV_PLAYERS` → `NAV_USERS`, `PLAYERS` → `USERS`; the page title "Users & players" → "Users" and the
+    rest of the page prose at `:792,811,844,993`
   - every attaching `KIND`: storage `:23`, notifications `:34`, wallet `:39`, inventory `:30`, groups `:25`,
     friends `:24`, characters `:23`
+  - **authz's attaching link kind `PLAYER_KIND` (`modules/authz/src/admin.rs:94`, "The entity kind a user principal
+    links to")** — an attacher, not just prose: leave it and the Grants/Global pages link `/admin/e/player/<id>` to a
+    kind no provider serves. In the same step decide its admin filter's query key and field id (`PARAM_PLAYER` `:44`,
+    `FIELD_PLAYER` `:59`, the reason→field map at `:81-83`): rename with the kind, or keep the filter key `player` on
+    a page titled Users. State the choice in the commit. authz's display label (`:308`) is part of this step too.
   - lore `PLAYER_KIND` (`:1346`) and the `player.repos.*` admin ids (`modules/lore/src/admin.rs:168-176`)
-  - authz's display label (`admin.rs:308`)
-  - `core/controlplane/src/contract.rs:47` `("users","Users",10)` and `order.rs:48-89`
+  - `core/controlplane/src/contract.rs:47` `("players","Players",10)` → `("users","Users",10)` and `order.rs:48-89`
   - `core/admin/src/render/cell.rs:103` and `form.rs:139`, collapsed to `"user"`
   - the module admin tests that assert these strings
+  - not in this step: `tools/admindiff/accept/*` (ignored, see Exclusions). Its `player.<page>.txt` baselines and the
+    `players.txt` page id go stale here, which is accepted.
 - (b) After Step 7. Module steps then never touch the kind.
 - (c) Core admin goldens are expected to fail (I7). Verify with `cargo test -p` for every touched crate.
 - (d) `[sonnet]` core-implementer.
@@ -297,10 +345,15 @@ showing no `player` hit left in the module outside the keep-list.
 - **Step 19: friends.**
 - **Step 20: lore**, src and `src/tests` (about 990 hits, 2 parts). Covers the `lore.player-registered/promoted` ids,
   `default_role.rs` and `members.rs`.
-- **Step 21: gateway** (`modules/gateway`, `push_ws`): `PUSH_MAX_CONNECTIONS_PER_USER`, `MAX_PER_USER`
-  (`push_ws.rs:122`), and the dev bearer `dev-<user_id>` (I5).
-- **Step 22: the small modules**: storage, audit (`audit.player-*` ids), mail, apikeys, config and scheduler, plus the
-  non-domain hits in match, rating and leaderboard (the keep-list stays).
+- **Step 21: gateway** (`modules/gateway`, `push_ws`): `MAX_PER_PLAYER` (`push_ws/limits.rs:251`) →
+  `MAX_PER_USER` and its value `PUSH_MAX_CONNECTIONS_PER_PLAYER` → `PUSH_MAX_CONNECTIONS_PER_USER`, with the
+  `max_per_player` field (`limits.rs:219`) renamed alongside (the `:122` anchor is only the import line), and the dev
+  bearer `dev-<user_id>` (I5).
+- **Step 22: the small modules**: storage, audit (`audit.player-*` ids), mail (`api/mail/events/src/lib.rs:77-78`
+  fixtures `"verify-player-1"`/`"player@example.com"`), apikeys (`api/apikeys/api/src/lib.rs:40` doc prose, on top of
+  the `op.auth` filter from Step 1), config and scheduler, plus the non-domain hits in match, rating and leaderboard
+  (the keep-list stays: `ratings.player`, `scores.player`, `max_players` as a *setting name*, and the
+  `unique_player`-style test locals).
 
 ### Step 23: portal internals
 
@@ -350,9 +403,11 @@ showing no `player` hit left in the module outside the keep-list.
 ### Step 27: docs
 
 - (a)
-  - `docs/reference` (41 files), `docs/todo` (30 files), `docs/roadmap/feature-tracker.md` (the `:246` row is closed
-    by this plan), `docs/design`, the dated `docs/*-status.md`.
-  - `README.md`, `.claude/rules/domain-modules.md`, `.agents/shared/gamebackend.md:189`, `.agents/skills` hits (the
+  - `docs/reference` (68 files, 41 with a hit), `docs/todo` (30 files), `docs/roadmap/feature-tracker.md` (the `:246`
+    row is closed by this plan), `docs/design`, the dated `docs/*-status.md`, `docs/reviews`, `docs/summaries`,
+    `docs/rust-sketch`.
+  - `README.md`, `.claude/rules/domain-modules.md`, `.claude/skills/add-game-module`,
+    `.claude/hooks/tests/test_hooks.py`, `.agents/shared/gamebackend.md:189`, `.agents/skills` hits (the
     `add-game-module` "player operation" wording included).
   - `docs/reference/lore-deploy.md:43` and `hetzner-deploy-checklist.md:18,38-39,74`.
   - An erratum line noting the new names in each plan not yet run: tracker F1.1 (`tracker.user-deleted.v1`,
