@@ -8,6 +8,17 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-2-items step 1)
+
+- [ ] **Derive `ADDED_COLUMNS` from the DDL**
+  `modules/tracker/src/schema.rs` lists the columns `migrate` must find on an old
+  table by hand, copied from lore. A column added to the DDL but not to the list lets
+  `migrate` accept a stale table. Fix: derive the list from the DDL, or test that every
+  non-initial column is listed.
+- [ ] **Split the conformance policy file**
+  `tools/conformance/src/policy.rs` is about 4000 lines and every tracker step grows
+  it; split it per domain.
+
 ### Known limits (tracker-f1-1-skeleton step 8)
 
 - [ ] **Directory outage proof for the member ops**

@@ -87,6 +87,11 @@ called.
 - Every step that adds a column holding a user id indexes it and extends the purge sweep
   in that step (F1.1 decision A). A sweep change to an item bumps its `version` and writes
   a history row with a NULL actor and `purge` as the reason, like any other change.
+- A deleted user is never shown as "none": every nullable provenance column (`on_behalf_of`,
+  creator or author columns that may be NULL, in items, history, comments, links,
+  decisions) has a `<col>_deleted` boolean that its purge entry sets with the NULL
+  (a `clear-*-deleted` action, as `items.on_behalf_of_deleted` in step 1), and reads show
+  "deleted user" from that mark. Step 2 extends it to `item_history.on_behalf_of`.
 - History `jsonb` stores users only as ids under the fixed keys `owner`, `delegate`,
   `claimed_by`, `claimed_for` (never handles); the sweep has an entry that nulls those keys.
 - Every step that adds an op adds its conformance entries (`tools/conformance/src/policy.rs`
@@ -120,7 +125,8 @@ called.
   `UPDATE projects SET next_n = next_n + 1 … RETURNING` under the project row lock.
   Purge: rewrite `sweep_purged_users` as a row-batched sweep over a list of
   (table, column, action) entries, so later steps add one entry each; items: owner and
-  delegate cleared, created by / on behalf of set to NULL (shown "deleted user"); history
+  delegate cleared, created by / on behalf of set to NULL (shown "deleted user" by the
+  `_deleted` mark rule in Shared rules); history
   `jsonb` user keys nulled. A tombstone gets `swept_at` only when no entry has a row left
   for that user, so a user with more rows than `PER_FIRE` is finished over later fires.
   Project delete also deletes the `links` rows (step 4) whose from or to is one of its
@@ -210,7 +216,9 @@ called.
 - Tests: a private project's item linked from a public one is invisible to a non-member
   (no key, no count), and a private item that `mentions` or `blocks` a public item does
   not appear as that public item's incoming link; history rows for link, unlink and an
-  automatic mention; project delete leaves no link rows; unlisted pair refused; mention idempotent across two saves; mention
+  automatic mention; project delete leaves no link rows; a create or link racing
+  `delete_project` waits on its project row lock and leaves no orphan (proves step 1's
+  `FOR UPDATE`); unlisted pair refused; mention idempotent across two saves; mention
   of an unreadable item not stored; `duplicate` and `blocked` now accepted with links;
   purge sweep anonymises comment authors and link creators.
 
