@@ -3,9 +3,9 @@
       <div class="grid g-21">
         <div class="stack">
           <div class="row" style="gap: 10px">
-            <span class="refpicker" aria-label="Branch"><span class="k">Branch</span>{{ repo.branch }}</span>
+            {% include "branch-picker.html" %}
             {%- block pathbar %}
-            <span class="ref" style="font-size: 13px"><a href="{{ repo.href }}" style="color: var(--accent)">{{ repo.name }}</a></span>
+            <span class="ref" style="font-size: 13px"><a href="{{ repo.href }}{{ repo.on }}" style="color: var(--accent)">{{ repo.name }}</a></span>
             {%- endblock %}
             <span class="grow"></span>
             {%- block pathtools %}{% endblock %}
@@ -61,7 +61,7 @@
             <div class="panel-head"><div class="panel-title">About</div></div>
             <div class="panel-body">
               <dl class="props">
-                <dt>Default branch</dt><dd class="mono">{{ repo.branch }}</dd>
+                <dt>Default branch</dt><dd class="mono">{{ repo.default_branch }}</dd>
                 {%- if not user %}
                 <dt>Your access</dt><dd>none — sign in</dd>
                 {%- endif %}

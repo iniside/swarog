@@ -14,12 +14,13 @@ use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 29] = [
+pub(crate) const TEMPLATES: [(&str, &str); 30] = [
     ("repositories.html", include_str!("templates/repositories.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
     ("repo-empty.html", include_str!("templates/repo-empty.html")),
     ("repo-folder.html", include_str!("templates/repo-folder.html")),
+    ("branch-picker.html", include_str!("templates/branch-picker.html")),
     ("file-text.html", include_str!("templates/file-text.html")),
     ("file-asset.html", include_str!("templates/file-asset.html")),
     ("history.html", include_str!("templates/history.html")),
@@ -240,6 +241,21 @@ pub(crate) struct RepoView {
     settings: bool,
     /// The open merge requests the Merge requests tab counts; none when unknown (no session, or the read failed).
     pub(crate) merge_requests: Option<i64>,
+    default_branch: String,
+    /// The query that keeps the page's branch on a link (`?branch=<name>`), empty on the default branch.
+    pub(crate) on: String,
+    /// The branch switcher's entries: the same page on each branch.
+    pub(crate) switch: Vec<BranchLink>,
+}
+
+/// A link to a page on one branch.
+#[derive(Clone, Serialize)]
+pub(crate) struct BranchLink {
+    pub(crate) name: String,
+    pub(crate) href: String,
+    /// The branch the page shows.
+    pub(crate) current: bool,
+    pub(crate) default: bool,
 }
 
 impl RepoView {
@@ -255,7 +271,20 @@ impl RepoView {
             clone: format!("lore clone lore://{clone_host}/{}", repo.name),
             settings: repo.manages(),
             merge_requests: None,
+            default_branch: repo.default_branch.clone(),
+            on: String::new(),
+            switch: Vec::new(),
         }
+    }
+
+    /// `route` (`/tree/<path>`, `/history`, empty for the root) of the repository on the page's branch.
+    pub(crate) fn link(&self, route: &str) -> String {
+        format!("{}{route}{}", self.href, self.on)
+    }
+
+    /// [`RepoView::link`] of a `route` that carries a query of its own.
+    pub(crate) fn link_with_query(&self, route: &str) -> String {
+        format!("{}{route}{}", self.href, self.on.replacen('?', "&", 1))
     }
 }
 
@@ -378,7 +407,7 @@ fn crumbs(repo: &RepoView, folder: &str) -> Vec<Crumb> {
             so_far.push('/');
         }
         so_far.push_str(segment);
-        out.push(Crumb { name: segment.to_string(), href: format!("{}/tree/{}", repo.href, encode_path(&so_far)) });
+        out.push(Crumb { name: segment.to_string(), href: repo.link(&format!("/tree/{}", encode_path(&so_far))) });
     }
     out
 }
@@ -450,7 +479,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
                 Row {
                     kind,
                     name: base_name(&node.path).to_string(),
-                    href: Some(format!("{}/{route}/{}", repo.href, encode_path(&node.path))),
+                    href: Some(repo.link(&format!("/{route}/{}", encode_path(&node.path)))),
                     unnamed_link: false,
                     target: None,
                     revision: revision_of(tree, node).map(|r| last_change(r, now_ms, &repo.href, names)),
@@ -485,13 +514,13 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         .max_by_key(|r| (r.timestamp, r.number))
         .map(|r| last_change(r, now_ms, &repo.href, names));
     let up = (!folder.is_empty()).then(|| match folder.rsplit_once('/') {
-        Some((parent, _)) => format!("{}/tree/{}", repo.href, encode_path(parent)),
-        None => repo.href.clone(),
+        Some((parent, _)) => repo.link(&format!("/tree/{}", encode_path(parent))),
+        None => repo.link(""),
     });
     let history = if folder.is_empty() {
-        format!("{}/history", repo.href)
+        repo.link("/history")
     } else {
-        format!("{}/history?path={}", repo.href, encode_path(folder))
+        repo.link_with_query(&format!("/history?path={}", encode_path(folder)))
     };
     FilesPage {
         title: repo.name.clone(),
@@ -506,8 +535,8 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         // A cut level may hold a README past its cut, so only a level read whole says it has none.
         no_readme: readme.is_none() && !tree.listing.cut,
         readme_unchecked: readme_node.is_none() && tree.listing.cut,
-        readme: readme.map(|source| crate::markdown::render(source, &repo.href, folder)),
-        readme_href: readme_node.map(|n| format!("{}/blob/{}", repo.href, encode_path(&n.path))),
+        readme: readme.map(|source| crate::markdown::render(source, &repo.href, &repo.on, folder)),
+        readme_href: readme_node.map(|n| repo.link(&format!("/blob/{}", encode_path(&n.path)))),
         readme_name: readme_node.map(|n| base_name(&n.path).to_string()),
         user,
         repo,
@@ -597,7 +626,7 @@ pub(crate) struct FileInput<'a> {
 impl FileInput<'_> {
     fn parts(&self) -> (Vec<Crumb>, String, String, Option<LastChange>) {
         let folder = self.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let history = format!("{}/history?path={}", self.repo.href, encode_path(self.path));
+        let history = self.repo.link_with_query(&format!("/history?path={}", encode_path(self.path)));
         let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms, &self.repo.href, self.names));
         (crumbs(&self.repo, folder), base_name(self.path).to_string(), history, last)
     }
@@ -659,6 +688,8 @@ pub(crate) struct StatePage {
     sign_in: bool,
     /// The lock icon and the "Repository" panel head of that state.
     lock: bool,
+    /// A branch the repository does not have: the link to its default branch's page.
+    default_branch: Option<BranchLink>,
 }
 
 /// The D6 pages: not found, retry, error.
@@ -691,7 +722,23 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
             false,
         ),
     };
-    StatePage { title: heading, user, kind, heading, detail, retry, sign_in, lock }
+    StatePage { title: heading, user, kind, heading, detail, retry, sign_in, lock, default_branch: None }
+}
+
+/// The page of a `?branch=` the repository does not have, linking `default`, its default branch's page.
+pub(crate) fn unknown_branch(user: Option<User>, default: BranchLink) -> StatePage {
+    let heading = "Branch not found";
+    StatePage {
+        title: heading,
+        user,
+        kind: "denied",
+        heading,
+        detail: "This repository has no branch with this name.",
+        retry: false,
+        sign_in: false,
+        lock: false,
+        default_branch: Some(default),
+    }
 }
 
 #[derive(Clone, Copy)]

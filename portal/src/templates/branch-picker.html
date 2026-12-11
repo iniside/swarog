@@ -1,0 +1,15 @@
+{%- if repo.switch %}
+<details class="pop-anchor branch-pick">
+  <summary class="refpicker" aria-label="Branch"><span class="k">Branch</span>{{ repo.branch }}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px"><path d="M6 9l6 6 6-6"></path></svg></summary>
+  <div class="menu branch-menu" role="menu" aria-label="Switch branch">
+    <div class="menu-group"><span>Switch branch</span></div>
+    {%- for b in repo.switch %}
+    <a class="menu-item mono" role="menuitem" href="{{ b.href }}"{% if b.current %} aria-current="page"{% endif %}>{{ b.name }}{% if b.default %}<span class="hint">default</span>{% endif %}</a>
+    {%- endfor %}
+    <div class="menu-sep"></div>
+    <a class="menu-item" role="menuitem" href="{{ repo.href }}/branches">All branches</a>
+  </div>
+</details>
+{%- else %}
+<span class="refpicker" aria-label="Branch"><span class="k">Branch</span>{{ repo.branch }}</span>
+{%- endif %}

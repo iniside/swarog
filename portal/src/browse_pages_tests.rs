@@ -33,10 +33,10 @@ use crate::lore::{LISTING_CAP, SCAN_BOUND};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
-const REPO: &str = "0123456789abcdef0123456789abcdef";
+pub(super) const REPO: &str = "0123456789abcdef0123456789abcdef";
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
 
-fn node(path: &str, link_repository_index: u32) -> RevisionTreeResponse {
+pub(super) fn node(path: &str, link_repository_index: u32) -> RevisionTreeResponse {
     let node = TreeNode {
         path: path.to_string(),
         node_type: NodeType::File as i32,
@@ -48,20 +48,20 @@ fn node(path: &str, link_repository_index: u32) -> RevisionTreeResponse {
 }
 
 /// A tree node of `node_type` at `path`, with no address.
-fn typed(path: &str, node_type: NodeType, link_repository_index: u32) -> RevisionTreeResponse {
+pub(super) fn typed(path: &str, node_type: NodeType, link_repository_index: u32) -> RevisionTreeResponse {
     let node =
         TreeNode { path: path.to_string(), node_type: node_type as i32, link_repository_index, ..Default::default() };
     RevisionTreeResponse { payload: Some(Payload::Node(node)) }
 }
 
 /// `fake` whose root level is `root`; every other level stays its `tree`.
-fn rooted(fake: FakeLore, root: Vec<RevisionTreeResponse>) -> FakeLore {
+pub(super) fn rooted(fake: FakeLore, root: Vec<RevisionTreeResponse>) -> FakeLore {
     fake.state.lock().unwrap().levels.insert(String::new(), root);
     fake
 }
 
 /// A fake loreserver holding repository `REPO` with branch `main`, whose tree stream is `tree`.
-fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
+pub(super) fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
     let fake = FakeLore::default();
     let mut state = fake.state.lock().unwrap();
     let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO[i * 2..i * 2 + 2], 16).unwrap()).collect();
@@ -84,7 +84,7 @@ fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
 }
 
 /// The portal over `issuer` and `fake`, and the cookie of a session signed in there.
-async fn portal(issuer: &FakeIssuer, fake: &FakeLore) -> (Router, String) {
+pub(super) async fn portal(issuer: &FakeIssuer, fake: &FakeLore) -> (Router, String) {
     portal_scanning(issuer, fake, SCAN_BOUND).await
 }
 
@@ -100,7 +100,7 @@ async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize) -> (
 }
 
 /// [`signed_in`] through `gateway`.
-async fn signed_in_over(
+pub(super) async fn signed_in_over(
     issuer: &FakeIssuer,
     fake: &FakeLore,
     gateway: &FakeGateway,
@@ -131,7 +131,7 @@ async fn get(app: &Router, path: &str, session: &str) -> Response {
 }
 
 /// The status and body of `path`.
-async fn page(app: &Router, path: &str, session: &str) -> (StatusCode, String) {
+pub(super) async fn page(app: &Router, path: &str, session: &str) -> (StatusCode, String) {
     let response = get(app, path, session).await;
     let status = response.status();
     let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
@@ -336,7 +336,7 @@ async fn a_missing_file_of_a_whole_folder_is_not_found() {
 }
 
 /// Where `path` redirects to; panics unless it answers 303 See Other.
-async fn redirect(app: &Router, path: &str, session: &str) -> String {
+pub(super) async fn redirect(app: &Router, path: &str, session: &str) -> String {
     let response = get(app, path, session).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
     response.headers()[header::LOCATION].to_str().unwrap().to_string()
@@ -527,7 +527,7 @@ fn forked() -> FakeLore {
     fake
 }
 
-fn sig(name: &str) -> Bytes {
+pub(super) fn sig(name: &str) -> Bytes {
     Bytes::from(name.as_bytes().to_vec())
 }
 

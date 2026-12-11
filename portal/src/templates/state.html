@@ -9,7 +9,7 @@
             <div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{% if lock %}<rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>{% else %}<circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16h.01"></path>{% endif %}</svg></div>
             <div class="state-title">{{ heading }}</div>
             <div class="state-detail">{{ detail }}</div>
-            <div style="margin-top: 10px">{% if sign_in %}<a class="btn sm primary" href="/login">Sign in</a>{% else %}{% if retry %}<a class="btn sm" href="">Retry</a> {% endif %}<a class="btn sm" href="/">Repositories</a>{% endif %}</div>
+            <div style="margin-top: 10px">{% if sign_in %}<a class="btn sm primary" href="/login">Sign in</a>{% else %}{% if retry %}<a class="btn sm" href="">Retry</a> {% endif %}{% if default_branch %}<a class="btn sm primary" href="{{ default_branch.href }}">Open <span class="mono">{{ default_branch.name }}</span></a> {% endif %}<a class="btn sm" href="/">Repositories</a>{% endif %}</div>
           </div>
         </div>
       </div>

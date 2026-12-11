@@ -1,0 +1,158 @@
+//! The Files pages on a branch named by `?branch=`: the tree read at that branch's head, every link keeping it, the
+//! switcher (the default branch first, linking the same page without the parameter), the lock read on that branch, an
+//! unknown name, an unpushed branch, and the default branch's name meaning no parameter.
+
+use axum::http::StatusCode;
+use lore_wire::lore::model::v1::{Branch, Fragment};
+use lore_wire::lore::thin_client::v1::revision_tree_request::Query as TreeAt;
+use lore_wire::lore::thin_client::v1::NodeType;
+use tonic::codegen::Bytes;
+
+use super::tests::{lore, node, page, portal, redirect, rooted, signed_in_over, sig, typed, REPO};
+use crate::fake_gateway::FakeGateway;
+use crate::fake_issuer::FakeIssuer;
+use crate::lore::fake_lore::FakeLore;
+use crate::lore::SCAN_BOUND;
+
+/// A branch name with a `/` and an `&`, and the query that names it.
+const FEATURE: &str = "feat/a&b";
+const ON: &str = "?branch=feat%2Fa%26b";
+
+/// `lore` with `main` and FEATURE (listed first) at `feature-tip`: a root of `docs` and `a.txt`, and `docs` holding
+/// `b.txt` and a README linking it.
+fn branched() -> FakeLore {
+    let docs = vec![node("docs/b.txt", 0), node("docs/README.md", 0)];
+    let fake = rooted(lore(docs), vec![typed("docs", NodeType::Directory, 0), node("a.txt", 0)]);
+    let mut state = fake.state.lock().unwrap();
+    let feature = Branch {
+        id: Bytes::from_static(b"feature-id"),
+        name: FEATURE.to_string(),
+        latest: sig("feature-tip"),
+        ..Default::default()
+    };
+    state.branches.insert(0, feature);
+    let readme = b"[setup](b.txt)".to_vec();
+    let size = u32::try_from(readme.len()).unwrap();
+    state.blobs.insert(vec![7; 32], (Fragment { flags: 0, size_payload: size, size_content: u64::from(size) }, readme));
+    drop(state);
+    fake
+}
+
+/// `body` with the escapes the templates write in an attribute undone.
+fn unescaped(body: &str) -> String {
+    body.replace("&#x2f;", "/").replace("&quot;", "\"").replace("&#x27;", "'").replace("&amp;", "&")
+}
+
+/// The branch switcher's menu of `body`.
+fn menu(body: &str) -> &str {
+    let start = body.find("branch-menu").expect("a branch switcher");
+    &body[start..start + body[start..].find("</details>").unwrap()]
+}
+
+fn trees(fake: &FakeLore) -> Vec<Option<TreeAt>> {
+    fake.state.lock().unwrap().trees.iter().map(|tree| tree.query.clone()).collect()
+}
+
+#[tokio::test]
+async fn the_files_pages_of_a_named_branch_read_its_head_and_every_link_keeps_it() {
+    let issuer = FakeIssuer::start().await;
+    let fake = branched();
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    let history = |path: &str| format!("{r}/history?path={path}&branch=feat%2Fa%26b");
+    let pages = [
+        (String::new(), vec![format!("{r}/tree/docs{ON}"), format!("{r}/blob/a.txt{ON}"), format!("{r}/history{ON}")]),
+        (
+            "/tree/docs".to_string(),
+            vec![
+                format!("{r}/tree/docs{ON}"),
+                format!("{r}{ON}"),
+                format!("{r}/blob/docs/b.txt{ON}"),
+                format!("{r}/blob/docs/README.md{ON}"),
+                history("docs"),
+            ],
+        ),
+        ("/blob/docs/b.txt".to_string(), vec![format!("{r}/tree/docs{ON}"), format!("{r}{ON}"), history("docs/b.txt")]),
+    ];
+    for (route, links) in pages {
+        let (status, body) = page(&app, &format!("{r}{route}{ON}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {body}");
+        let body = unescaped(&body);
+        for href in links {
+            assert!(body.contains(&format!("href=\"{href}\"")), "{route} {href}: {body}");
+        }
+        assert!(body.contains(&format!("<span class=\"k\">Branch</span>{FEATURE}")), "{route}: {body}");
+        let menu = menu(&body);
+        let main = menu.find(&format!("href=\"{r}{route}\">main<span class=\"hint\">default</span>"));
+        let feature = menu.find(&format!("href=\"{r}{route}{ON}\" aria-current=\"page\">{FEATURE}<"));
+        assert!(main.zip(feature).is_some_and(|(main, feature)| main < feature), "{route}: {menu}");
+    }
+    let asked = trees(&fake);
+    assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("feature-tip")))), "{asked:?}");
+
+    assert_eq!(redirect(&app, &format!("{r}/blob/docs{ON}"), &session).await, format!("{r}/tree/docs{ON}"));
+}
+
+#[tokio::test]
+async fn the_default_branchs_name_or_an_empty_one_is_the_page_without_the_parameter() {
+    let issuer = FakeIssuer::start().await;
+    let fake = branched();
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    for query in ["?branch=main", "?branch=", ""] {
+        let (status, body) = page(&app, &format!("{r}/tree/docs{query}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        let body = unescaped(&body);
+        assert!(body.contains(&format!("href=\"{r}/blob/docs/b.txt\"")), "{query}: {body}");
+        assert!(body.contains(&format!("href=\"{r}/tree/docs{ON}\">{FEATURE}<")), "{query}: {body}");
+        assert!(body.contains(&format!("href=\"{r}/tree/docs\" aria-current=\"page\">main<")), "{query}: {body}");
+        assert_eq!(body.matches("branch=").count(), 1, "only the switcher's other branch names one: {query}: {body}");
+    }
+    let asked = trees(&fake);
+    assert!(asked.iter().all(|q| *q == Some(TreeAt::Signature(Bytes::from_static(&[1; 32])))), "{asked:?}");
+}
+
+#[tokio::test]
+async fn an_unknown_branch_is_not_found_with_a_link_to_the_default_branch() {
+    let issuer = FakeIssuer::start().await;
+    let fake = branched();
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    for route in ["", "/tree/docs", "/blob/a.txt"] {
+        let (status, body) = page(&app, &format!("{r}{route}?branch=gone%2Fx"), &session).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{route}: {body}");
+        let body = unescaped(&body);
+        assert!(body.contains("Branch not found"), "{route}: {body}");
+        assert!(body.contains(&format!("href=\"{r}\">Open <span class=\"mono\">main</span>")), "{route}: {body}");
+    }
+    assert!(trees(&fake).is_empty(), "no tree is read for an unknown branch");
+}
+
+#[tokio::test]
+async fn a_branch_nothing_was_pushed_to_is_not_found_and_reads_no_tree() {
+    let issuer = FakeIssuer::start().await;
+    let fake = branched();
+    fake.state.lock().unwrap().branches[0].latest = Bytes::from_static(&[0; 32]);
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}{ON}"), &session).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("Not found") && !body.contains("This repository is empty"), "{body}");
+    assert!(trees(&fake).is_empty());
+}
+
+#[tokio::test]
+async fn the_file_page_reads_the_lock_on_the_branch_it_shows() {
+    let issuer = FakeIssuer::start().await;
+    let fake = branched();
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.levels.insert(String::new(), vec![node("hero.psd", 0)]);
+        state.blobs.insert(vec![7; 32], (Fragment { flags: 0, size_payload: 3, size_content: 3 }, vec![0xff, 0xfe, 0x00]));
+    }
+    let gateway = FakeGateway::over(&fake);
+    let (app, cookie, _) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}/blob/hero.psd{ON}"), &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asked: Vec<_> = gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).collect();
+    assert!(!asked.is_empty() && asked.iter().all(|call| call.body["branch"] == FEATURE), "{asked:?}");
+}

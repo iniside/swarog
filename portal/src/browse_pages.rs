@@ -16,6 +16,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::{Deserialize, Serialize};
 
+use crate::branch_switch::{open_on, refused, view_at, BranchParam, Opening};
 use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, MAX_COUNTED_REPOSITORIES};
 use crate::gateway::Lock;
@@ -23,7 +24,7 @@ use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
 use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP};
 use crate::history_pages;
-use crate::merge_request_pages::token;
+use crate::merge_request_pages::{query_value, token};
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
 use crate::session::Session;
 use crate::views::{Accounts, User};
@@ -144,7 +145,7 @@ async fn repositories(
 }
 
 /// A repository opened for one page: what the user may read, the repository's own listing entry,
-/// its branches and its default branch.
+/// its branches, its default branch and the branch the page reads.
 pub(crate) struct Opened<'a> {
     pub(crate) repo: Repo<'a>,
     pub(crate) known: Vec<ListedRepository>,
@@ -152,6 +153,8 @@ pub(crate) struct Opened<'a> {
     visibility_known: bool,
     pub(crate) branches: Listing<Branch>,
     pub(crate) default_branch: Branch,
+    /// The branch the page reads: the default branch unless the page asked for another ([`open_on`]).
+    pub(crate) branch: Branch,
     /// What the Merge requests tab counts.
     pub(crate) merge_requests: Option<i64>,
 }
@@ -203,7 +206,8 @@ pub(crate) async fn open_counting<'a>(
     let (branches, merge_requests) = tokio::join!(repo.branches(), counted);
     let branches = branches?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
-    Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, merge_requests })
+    let branch = default_branch.clone();
+    Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, branch, merge_requests })
 }
 
 /// How long a page waits for its open merge request counts (a repository's Merge requests tab, the repositories
@@ -301,36 +305,50 @@ impl Opened<'_> {
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         let mut view = RepoView::new(&self.listed, &self.branches, &portal.config.clone_host);
         view.merge_requests = self.merge_requests;
+        if !self.on_default() {
+            view.branch = self.branch.name.clone();
+            view.on = format!("?branch={}", query_value(&self.branch.name));
+        }
         view
     }
 
-    /// Whether nothing was pushed to the repository: its default branch names no revision.
-    fn unpushed(&self) -> bool {
-        unpushed(&self.default_branch.latest)
+    /// Whether the page reads the default branch.
+    fn on_default(&self) -> bool {
+        self.branch.id == self.default_branch.id
     }
 
-    /// The quick start of a repository nothing was pushed to ([`Opened::unpushed`]): the page every
-    /// Files tab path answers there, with the repository's header and tabs, before any tree request.
+    /// Whether nothing was pushed to the branch the page reads: it names no revision.
+    fn unpushed(&self) -> bool {
+        unpushed(&self.branch.latest)
+    }
+
+    /// The quick start of a repository nothing was pushed to (its default branch is [`Opened::unpushed`]): the page
+    /// every Files tab path of the default branch answers there, with the repository's header and tabs, before any
+    /// tree request.
     async fn empty(&self, portal: &Portal, session: Option<&Session>) -> Option<Built> {
-        if !self.unpushed() {
+        if !self.unpushed() || !self.on_default() {
             return None;
         }
         Some(Built::Empty(pages::empty(signed_in(portal, session).await, self.view(portal), &portal.config.clone_host)))
     }
 
     /// The query of one folder level of the revision pinned when the page opened, with each entry's
-    /// last revision. Every tree request of a page names the revision the default branch's `latest`
+    /// last revision. Every tree request of a page names the revision the page's branch's `latest`
     /// named when the page opened it, so a push between two requests cannot hand a later one another
     /// tree: one whose own directory became a mount would stream the linked repository's links as
-    /// this one's. loreserver refuses the tree of a zeroed revision, and every Files tab path answers
-    /// [`Opened::empty`] before it asks for one: a query of an unpushed branch is a bug, refused as
-    /// [`BrowseError::Failed`] with no request made.
+    /// this one's. loreserver refuses the tree of a zeroed revision, and every Files tab path of the
+    /// default branch answers [`Opened::empty`] before it asks for one: a query of an unpushed default
+    /// branch is a bug, refused as [`BrowseError::Failed`], and one of another unpushed branch is
+    /// [`BrowseError::NotFound`], both with no request made.
     fn query(&self, folder: &Reached) -> Result<TreeQuery, BrowseError> {
-        if self.unpushed() {
+        if self.unpushed() && self.on_default() {
             return Err(BrowseError::Failed("a tree query of a default branch nothing was pushed to".into()));
         }
+        if self.unpushed() {
+            return Err(not_found(format_args!("nothing was pushed to branch {:?}", self.branch.name)));
+        }
         Ok(TreeQuery {
-            revision: self.default_branch.latest.clone(),
+            revision: self.branch.latest.clone(),
             path_prefix: (!folder.0.is_empty()).then(|| folder.0.clone()),
             last_revision: true,
         })
@@ -381,17 +399,19 @@ async fn root(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path(id): Path<String>,
+    Query(params): Query<BranchParam>,
 ) -> Response {
-    folder_page(&portal, session.as_deref(), &id, "").await
+    folder_page(&portal, session.as_deref(), &id, "", params.branch.as_deref()).await
 }
 
 async fn folder(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, path)): Path<(String, String)>,
+    Query(params): Query<BranchParam>,
 ) -> Response {
     match clean(&path) {
-        Some(path) => folder_page(&portal, session.as_deref(), &id, &path).await,
+        Some(path) => folder_page(&portal, session.as_deref(), &id, &path, params.branch.as_deref()).await,
         None => {
             let error = not_found(format_args!("the folder path {path:?} is not clean"));
             failed(&portal, session.as_deref(), &error).await
@@ -399,15 +419,15 @@ async fn folder(
     }
 }
 
-async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folder: &str) -> Response {
-    let built = async {
-        let opened = open(portal, session, id).await?;
+async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folder: &str, branch: Option<&str>) -> Response {
+    let built: Result<Built, Opening> = async {
+        let opened = open_on(portal, session, id, branch, "").await?;
         if let Some(empty) = opened.empty(portal, session).await {
             return Ok(empty);
         }
         let tree = opened.level(&opened.reach(folder).await?).await?;
         if !folder.is_empty() && tree.listing.entries.is_empty() {
-            return Err(not_found(format_args!("the folder {folder:?} lists no entries")));
+            return Err(not_found(format_args!("the folder {folder:?} lists no entries")).into());
         }
         // Only the listed entries are looked at for a README: searching a cut level past its cut
         // would cost every view of the folder a scan of the whole level. A README that cannot be
@@ -422,9 +442,10 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
             }
         }
         let names = opened.accounts(portal, session).await.names(pages::authors(&tree)).await;
+        let route = if folder.is_empty() { String::new() } else { format!("/tree/{}", pages::encode_path(folder)) };
         let page = pages::files(FolderInput {
             user: signed_in(portal, session).await,
-            repo: opened.view(portal),
+            repo: view_at(&opened, portal, &route),
             folder,
             tree: &tree,
             known: &opened.known,
@@ -443,13 +464,14 @@ async fn file(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, path)): Path<(String, String)>,
+    Query(params): Query<BranchParam>,
 ) -> Response {
     let Some(path) = clean(&path) else {
         let error = not_found(format_args!("the file path {path:?} is not clean"));
         return failed(&portal, session.as_deref(), &error).await;
     };
-    let built: Result<Built, BrowseError> = async {
-        let opened = open(&portal, session.as_deref(), &id).await?;
+    let built: Result<Built, Opening> = async {
+        let opened = open_on(&portal, session.as_deref(), &id, params.branch.as_deref(), "").await?;
         if let Some(empty) = opened.empty(&portal, session.as_deref()).await {
             return Ok(empty);
         }
@@ -463,30 +485,31 @@ async fn file(
         let found;
         let (tree, node) = match pages::file_or_folder_node(&level, &path) {
             Some(node) => (&level, node),
-            None if !level.listing.cut => return Err(not_found(format_args!("no file {path:?} in its folder"))),
+            None if !level.listing.cut => return Err(not_found(format_args!("no file {path:?} in its folder")).into()),
             None => match opened.find(&folder, |node| pages::is_file_or_folder_at(node, &path)).await? {
                 Lookup::Found(node) => {
                     found = node;
                     (&unattributed, &found)
                 }
                 Lookup::Missing => {
-                    return Err(not_found(format_args!("no file {path:?} in its folder past the cut")))
+                    return Err(not_found(format_args!("no file {path:?} in its folder past the cut")).into())
                 }
-                Lookup::TooLarge => return Err(BrowseError::PastCut),
+                Lookup::TooLarge => return Err(BrowseError::PastCut.into()),
             },
         };
         // A link's text cannot tell a file from a folder, so a README's `[docs](docs)` names a
         // folder as a file: the folder's own page answers it. Both lookups return only this
         // repository's nodes, so a link mount or a linked folder stays Not found.
         if node.node_type == NodeType::Directory as i32 {
-            return Ok(Built::Folder(format!("{}/tree/{}", opened.view(&portal).href, pages::encode_path(&path))));
+            return Ok(Built::Folder(opened.view(&portal).link(&format!("/tree/{}", pages::encode_path(&path)))));
         }
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
+        let route = format!("/blob/{}", pages::encode_path(&path));
         let content = opened.repo.content(address).await?;
         let names = opened.accounts(&portal, session.as_deref()).await.names(pages::author_of(tree, node)).await;
         let input = FileInput {
             user: signed_in(&portal, session.as_deref()).await,
-            repo: opened.view(&portal),
+            repo: view_at(&opened, &portal, &route),
             path: &path,
             tree,
             node,
@@ -512,11 +535,11 @@ async fn file(
 /// The most `lore.locks` pages the file page reads looking for its file's lock.
 const LOCK_PAGES: usize = 10;
 
-/// The locks on `path` on the default branch of `opened`, read with [`Opened::bearer`]; `None`, shown as
+/// The locks on `path` on the branch the page of `opened` reads, read with [`Opened::bearer`]; `None`, shown as
 /// "unknown", when the read failed or did not reach the last page.
 async fn file_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Session>, path: &str) -> Option<Vec<Lock>> {
     let token = opened.bearer(session).await;
-    let (id, branch) = (&opened.listed.id, &opened.default_branch.name);
+    let (id, branch) = (&opened.listed.id, &opened.branch.name);
     let mut held = Vec::new();
     let mut cursor = String::new();
     for _ in 0..LOCK_PAGES {
@@ -549,16 +572,16 @@ enum Built {
 
 /// The response of a Files tab path: `built`'s page, or the state page of its error. The page is rendered before
 /// any await, so no model is held across one.
-async fn answer(portal: &Portal, session: Option<&Session>, built: Result<Built, BrowseError>) -> Response {
-    let error = match built {
+async fn answer(portal: &Portal, session: Option<&Session>, built: Result<Built, Opening>) -> Response {
+    let opening = match built {
         Ok(Built::Files(template, model)) => return page(portal, template, &model),
         Ok(Built::Text(model)) => return page(portal, "file-text.html", &model),
         Ok(Built::Asset(model)) => return page(portal, "file-asset.html", &model),
         Ok(Built::Folder(href)) => return Redirect::to(&href).into_response(),
         Ok(Built::Empty(model)) => return page(portal, "repo-empty.html", &model),
-        Err(error) => error,
+        Err(opening) => opening,
     };
-    failed(portal, session, &error).await
+    refused(portal, session, opening).await
 }
 
 #[cfg(test)]
@@ -567,3 +590,6 @@ mod tests;
 #[cfg(test)]
 #[path = "browse_anonymous_tests.rs"]
 mod anonymous_tests;
+#[cfg(test)]
+#[path = "browse_branch_tests.rs"]
+mod branch_tests;

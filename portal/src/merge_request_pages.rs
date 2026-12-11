@@ -230,7 +230,7 @@ pub(crate) fn head(mr: &MergeRequest, ends: &Ends, repo_href: &str, now: u64) ->
         source: ends.source_name(),
         target: ends.target_name(),
         opened: when(&mr.created_at, now),
-        description: markdown::render(&mr.description, repo_href, ""),
+        description: markdown::render(&mr.description, repo_href, "", ""),
         labels: mr.labels.clone(),
         comments: mr.comment_count,
     }
@@ -253,7 +253,7 @@ fn shown_comment(comment: &ReviewComment, repo_href: &str, now: u64) -> Comment 
         when: when(&comment.created_at, now),
         file: comment.file.clone(),
         line: comment.line,
-        body: markdown::render(&comment.body, repo_href, ""),
+        body: markdown::render(&comment.body, repo_href, "", ""),
     }
 }
 

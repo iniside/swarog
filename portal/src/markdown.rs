@@ -12,8 +12,9 @@ use pulldown_cmark::{html, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd
 use crate::pages::encode_path;
 
 /// `source`, the README of `folder` (empty at the root) of the repository whose pages are under
-/// `repo_href` (`/r/<id>`), rendered to an HTML fragment.
-pub(crate) fn render(source: &str, repo_href: &str, folder: &str) -> String {
+/// `repo_href` (`/r/<id>`), rendered to an HTML fragment; `on` is the query a link to the repository's pages keeps
+/// (the page's branch), empty for none.
+pub(crate) fn render(source: &str, repo_href: &str, on: &str, folder: &str) -> String {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
     // A link dropped to plain text drops its end too; CommonMark links do not nest.
     let mut dropped = false;
@@ -23,7 +24,7 @@ pub(crate) fn render(source: &str, repo_href: &str, folder: &str) -> String {
             // An e-mail autolink's destination is the bare address; the writer adds `mailto:`.
             let dest_url = match link_type {
                 LinkType::Email => Some(dest_url),
-                _ => target(safe(dest_url), repo_href, folder),
+                _ => target(safe(dest_url), repo_href, on, folder),
             };
             match dest_url {
                 Some(dest_url) => Some(Event::Start(Tag::Link { link_type, dest_url, title, id })),
@@ -71,7 +72,7 @@ fn safe(dest: CowStr<'_>) -> CowStr<'_> {
 /// page of its target, its query dropped and its fragment kept; `None` when it climbs above the
 /// root; an empty, absolute, scheme or fragment-only destination as written. A folder named without a
 /// trailing `/` goes to its `/blob/` page, which redirects to the folder's.
-fn target<'a>(dest: CowStr<'a>, repo_href: &str, folder: &str) -> Option<CowStr<'a>> {
+fn target<'a>(dest: CowStr<'a>, repo_href: &str, on: &str, folder: &str) -> Option<CowStr<'a>> {
     if dest.starts_with(['#', '/', '\\', '?']) || dest.is_empty() || scheme(&dest).is_some() {
         return Some(dest);
     }
@@ -90,10 +91,10 @@ fn target<'a>(dest: CowStr<'a>, repo_href: &str, folder: &str) -> Option<CowStr<
     let folder_link = path.ends_with('/') || matches!(path.rsplit('/').next(), Some("." | ".."));
     let joined = segments.join("/");
     let href = if joined.is_empty() {
-        format!("{repo_href}{fragment}")
+        format!("{repo_href}{on}{fragment}")
     } else {
         let route = if folder_link { "tree" } else { "blob" };
-        format!("{repo_href}/{route}/{}{fragment}", encode_path(&joined))
+        format!("{repo_href}/{route}/{}{on}{fragment}", encode_path(&joined))
     };
     Some(CowStr::from(href))
 }
@@ -130,7 +131,7 @@ mod tests {
     fn raw_html_is_escaped_and_script_links_are_neutralised() {
         let source = "# Title\n\n<script>alert(1)</script>\n\n\
                       [x](javascript:alert(1)) [y](https://a.example/p) [z](docs/a.md)\n";
-        let page = render(source, REPO, "");
+        let page = render(source, REPO, "", "");
         assert!(page.contains("<h1>Title</h1>"), "{page}");
         assert!(!page.contains("<script>"), "{page}");
         assert!(page.contains("&lt;script&gt;"), "{page}");
@@ -152,11 +153,11 @@ mod tests {
             "<javascript:alert(1)>",
         ];
         for source in sources {
-            let page = render(source, REPO, "docs");
+            let page = render(source, REPO, "", "docs");
             assert!(page.contains("href=\"#\""), "{source}: {page}");
             assert_eq!(page.matches("href=").count(), 1, "{source}: {page}");
         }
-        let page = render("![i](data:image/svg+xml;base64,PHN2Zz4=)", REPO, "docs");
+        let page = render("![i](data:image/svg+xml;base64,PHN2Zz4=)", REPO, "", "docs");
         assert!(page.contains("src=\"#\"") && !page.contains("data:"), "{page}");
     }
 
@@ -176,28 +177,37 @@ mod tests {
             ("100%.md", "/r/0123/blob/docs/guide/100%25.md"),
         ];
         for (dest, href) in cases {
-            let page = render(&format!("[l]({dest})"), REPO, "docs/guide");
+            let page = render(&format!("[l]({dest})"), REPO, "", "docs/guide");
             assert!(page.contains(&format!("href=\"{href}\"")), "{dest}: {page}");
         }
-        let page = render("[l](a.md)", REPO, "");
+        let page = render("[l](a.md)", REPO, "", "");
         assert!(page.contains("href=\"/r/0123/blob/a.md\""), "{page}");
+    }
+
+    #[test]
+    fn a_relative_link_keeps_the_pages_branch_before_its_fragment() {
+        let on = "?branch=feat%2Fa%26b";
+        let page = render("[l](./setup.md#install) [r](../../) [w](https://a.example/p)", REPO, on, "docs/guide");
+        assert!(page.contains("href=\"/r/0123/blob/docs/guide/setup.md?branch=feat%2Fa%26b#install\""), "{page}");
+        assert!(page.contains("href=\"/r/0123?branch=feat%2Fa%26b\""), "{page}");
+        assert!(page.contains("href=\"https://a.example/p\""), "{page}");
     }
 
     #[test]
     fn a_link_above_the_root_is_plain_text_and_other_links_stay_as_written() {
         for (dest, folder) in [("../x.md", ""), ("../../../x.md", "docs/guide"), ("a/../../..", "docs")] {
-            let page = render(&format!("see [the *x*]({dest}) here"), REPO, folder);
+            let page = render(&format!("see [the *x*]({dest}) here"), REPO, "", folder);
             assert!(!page.contains("href") && !page.contains("<a"), "{dest}: {page}");
             assert!(page.contains("see the <em>x</em> here"), "{dest}: {page}");
         }
         for dest in ["/abs/x.md", "https://a.example/x", "mailto:a@b.example", "#top", "?q=1", "HTTP://a.example"] {
-            let page = render(&format!("[l]({dest})"), REPO, "docs");
+            let page = render(&format!("[l]({dest})"), REPO, "", "docs");
             assert!(page.contains(&format!("href=\"{dest}\"")), "{dest}: {page}");
         }
-        let page = render("<a@b.example>", REPO, "docs");
+        let page = render("<a@b.example>", REPO, "", "docs");
         assert!(page.contains("href=\"mailto:a@b.example\""), "{page}");
         // The blob route answers a page, not the bytes: an image keeps its source.
-        let page = render("![i](pic.png) [![i](pic.png)](../y/)", REPO, "docs");
+        let page = render("![i](pic.png) [![i](pic.png)](../y/)", REPO, "", "docs");
         assert!(page.matches("src=\"pic.png\"").count() == 2 && page.contains("href=\"/r/0123/tree/y\""), "{page}");
     }
 }

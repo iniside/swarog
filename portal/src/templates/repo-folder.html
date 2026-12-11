@@ -1,6 +1,6 @@
 {% extends "repo-files.html" %}
 {% block pathbar %}
-            <span class="ref" style="font-size: 13px"><a href="{{ repo.href }}" style="color: var(--accent)">{{ repo.name }}</a> / <a href="{{ repo.href }}" style="color: var(--accent)">{{ repo.branch }}</a>
+            <span class="ref" style="font-size: 13px"><a href="{{ repo.href }}{{ repo.on }}" style="color: var(--accent)">{{ repo.name }}</a> / <a href="{{ repo.href }}{{ repo.on }}" style="color: var(--accent)">{{ repo.branch }}</a>
               {%- for crumb in crumbs %} / {% if loop.last %}<a href="{{ crumb.href }}" style="color: var(--text)"><b>{{ crumb.name }}</b></a>{% else %}<a href="{{ crumb.href }}" style="color: var(--accent)">{{ crumb.name }}</a>{% endif %}{% endfor %}</span>
 {% endblock %}
 {% block pathtools %}
