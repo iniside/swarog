@@ -38,6 +38,11 @@ and tracker ids are created with `user` names from the start. Roadmap row: `docs
    because it will be deleted later ("do not implement yet"). Neither is renamed; see Exclusions.
 9. Owner, 2026-12-11: "do not run cargo before step is finished", clarified as **verify only at a batch boundary** —
    steps land as individual unverified commits and one serialized build/test pass covers each batch (errata under I7).
+10. Owner, 2026-12-11: **run Steps 1–27 only; Step 28 is deferred** ("as for step 28, just do till the step 27"). The
+    code lands renamed and verified, but nothing is blessed and no host work happens: the contract golden, the
+    public-api baseline, the conformance input golden, the core admin goldens and the C# generator's goldens all stay
+    stale by design, the Hetzner wipe and redeploy do not run, and the split proof does not run. Step 28 is the
+    follow-up once the owner schedules it.
 
 **Exclusions:** the C# client (`clients/csharp`, `tools/csharp-client-gen`) and weles (`deploy/gen-*`). These are not
 renamed. If a contract rename breaks one of their builds, only the compile fix (a symbol path) is applied.
@@ -441,6 +446,9 @@ showing no `player` hit left in the module outside the keep-list.
 - (d) `[docs]` docs-writer, sonnet.
 
 ### Step 28: bless, verify, wipe, redeploy
+
+**Deferred by owner decision 10 (2026-12-11): not run in this pass.** Everything below stays owed; until it runs, the
+goldens listed under I7 remain red rather than wrong, and the host is untouched.
 
 - (a) The lead runs commands only and makes no hand edits to source. A failure goes to a diagnosed fix.
   1. Wipe the local DB: `DROP SCHEMA ... CASCADE` for every module schema, `asyncevents` and `admin`, on the
