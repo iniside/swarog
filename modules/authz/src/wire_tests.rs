@@ -6,7 +6,7 @@
 //! call made straight on [`Service`], so the envelope changes nothing, and the two domain
 //! refusals whose status a peer reads are checked to cross with their message: NotFound
 //! [`UNKNOWN_KIND`], which a caller tells apart from the edge's unknown-method NotFound by
-//! `msg`, and Conflict [`PLAYER_DELETED`]. The split half is `tools/splitproof`'s
+//! `msg`, and Conflict [`USER_DELETED`]. The split half is `tools/splitproof`'s
 //! `authz_checks`.
 
 use super::*;
@@ -222,13 +222,13 @@ async fn every_op_crosses_the_edge_with_its_answer() {
         UNKNOWN_KIND,
     );
 
-    // Conflict PLAYER_DELETED crosses as Conflict: the Directory still knows `gone`, authz
+    // Conflict USER_DELETED crosses as Conflict: the Directory still knows `gone`, authz
     // has recorded it deleted, and the grant writes nothing.
     plant_purged(&pool, &gone).await;
     expect_err(
         wire.write.grant(kind.clone(), "r3".into(), user(&gone), CREATOR_ROLE.into()).await,
         Status::Conflict,
-        PLAYER_DELETED,
+        USER_DELETED,
     );
     assert_eq!(grants_on(&pool, &kind, "r3").await, 0);
 

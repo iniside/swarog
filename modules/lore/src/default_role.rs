@@ -97,7 +97,7 @@ impl DefaultRole {
         if is(Status::Conflict, authzapi::ALREADY_GRANTED) {
             return Ok(());
         }
-        if is(Status::Conflict, authzapi::PLAYER_DELETED) || is(Status::NotFound, authzapi::UNKNOWN_PLAYER) {
+        if is(Status::Conflict, authzapi::USER_DELETED) || is(Status::NotFound, authzapi::UNKNOWN_USER) {
             tracing::info!(player = %player_id, error = %e, "lore: no default global role for a deleted player");
             return Ok(());
         }

@@ -17,10 +17,10 @@ use async_trait::async_trait;
 use authzapi::{
     check_actions, check_name, Actions, AuthzCatalog, AuthzQuery, AuthzWrite, Holder, HoldersPage, Principal,
     PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, ALREADY_GRANTED, AUDIENCE_TAKEN,
-    CLIENT_DELETED, CREATOR_ROLE, FULL_CATALOG_ROLE, GRANT_CHANGED, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID,
+    CLIENT_DELETED, CREATOR_ROLE, FULL_CATALOG_ROLE, GRANT_CHANGED, KIND_OWNED_ELSEWHERE, MALFORMED_USER_ID,
     MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_BYTES,
-    MAX_RESOURCE_URL_BYTES, PLAYER_DELETED, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION,
-    UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_PLAYER, UNKNOWN_ROLE,
+    MAX_RESOURCE_URL_BYTES, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION, UNKNOWN_CLIENT,
+    UNKNOWN_KIND, UNKNOWN_ROLE, UNKNOWN_USER, USER_DELETED,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
@@ -159,7 +159,7 @@ fn check_principal_id_len(p: &Principal) -> Result<(), Error> {
 }
 
 fn player_id(p: &Principal) -> Result<String, Error> {
-    canonical_player_id(&p.id).ok_or_else(|| Error::invalid(MALFORMED_PLAYER_ID))
+    canonical_player_id(&p.id).ok_or_else(|| Error::invalid(MALFORMED_USER_ID))
 }
 
 /// A page size: 0 is Invalid, over [`MAX_PAGE_LIMIT`] is clamped to it.
@@ -308,7 +308,7 @@ fn cut_page<T>(rows: &mut Vec<T>, limit: usize) -> Option<&T> {
 
 /// The lowercase hyphenated spelling of a uuid written hyphenated (36 chars) or as 32 hex
 /// digits, in any case. The braced and `urn:uuid:` spellings are `None`, which the callers
-/// answer as `MALFORMED_PLAYER_ID`.
+/// answer as `MALFORMED_USER_ID`.
 pub(crate) fn canonical_player_id(id: &str) -> Option<String> {
     let b = id.as_bytes();
     let hex: String = match b.len() {
@@ -409,7 +409,7 @@ impl Service {
         self.store.pool.begin().await.map_err(internal)
     }
 
-    /// Unknown is NotFound [`UNKNOWN_PLAYER`]; every directory failure is Unavailable, since
+    /// Unknown is NotFound [`UNKNOWN_USER`]; every directory failure is Unavailable, since
     /// the id was already canonicalised.
     async fn require_player(&self, player_id: &str) -> Result<(), Error> {
         let directory = self
@@ -421,7 +421,7 @@ impl Service {
             .await
             .map_err(|e| Error::unavailable(format!("player directory unavailable: {}", e.msg)))?;
         if found.is_empty() {
-            return Err(Error::not_found(UNKNOWN_PLAYER));
+            return Err(Error::not_found(UNKNOWN_USER));
         }
         Ok(())
     }
@@ -488,11 +488,11 @@ impl Service {
         }
     }
 
-    /// Fails with Conflict [`PLAYER_DELETED`] for a player, or [`CLIENT_DELETED`] for a client,
+    /// Fails with Conflict [`USER_DELETED`] for a user, or [`CLIENT_DELETED`] for a client,
     /// authz recorded as deleted; the caller holds the principal lock.
     async fn refuse_purged(&self, conn: &mut PgConnection, kind: PrincipalKind, id: &str) -> Result<(), Error> {
         let (purged, deleted) = match kind {
-            PrincipalKind::User => (self.store.is_player_purged_tx(conn, id).await, PLAYER_DELETED),
+            PrincipalKind::User => (self.store.is_player_purged_tx(conn, id).await, USER_DELETED),
             PrincipalKind::Client => (self.store.is_client_purged_tx(conn, id).await, CLIENT_DELETED),
         };
         if purged.map_err(internal)? {

@@ -117,7 +117,7 @@ fn lore_server() -> ResourceServer {
     }
 }
 
-fn player() -> Principal {
+fn user() -> Principal {
     Principal { kind: PrincipalKind::User, id: "00000000-0000-4000-8000-000000000001".into() }
 }
 
@@ -222,10 +222,10 @@ async fn resource_access_round_trips_every_answer_over_the_edge() {
         let served = query(Ok(answer.clone()));
         let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
 
-        assert_eq!(client.resource_access(player(), RESOURCE.into()).await.unwrap(), answer);
+        assert_eq!(client.resource_access(user(), RESOURCE.into()).await.unwrap(), answer);
         assert_eq!(
             *served.seen.lock().unwrap(),
-            vec![(player(), RESOURCE.to_string())],
+            vec![(user(), RESOURCE.to_string())],
             "the peer receives the principal and the resource as sent"
         );
         running.close();
@@ -261,7 +261,7 @@ async fn resource_access_error_comes_back_with_its_status() {
     let served = query(Err(Error::unavailable("authz: resource servers not served yet")));
     let (_, client, running) = over_edge(catalog(Ok(())), served).await;
 
-    let err = client.resource_access(player(), RESOURCE.into()).await.unwrap_err();
+    let err = client.resource_access(user(), RESOURCE.into()).await.unwrap_err();
     assert_eq!(err.status, Status::Unavailable);
     assert_eq!(err.msg, "authz: resource servers not served yet");
     running.close();
@@ -334,11 +334,11 @@ async fn grants_of_round_trips_over_the_edge() {
     let served = grants_query(Ok(page.clone()));
     let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
 
-    let got = client.grants_of(player(), "lore".into(), Some("Y3Vyc29y".into()), 50).await.unwrap();
+    let got = client.grants_of(user(), "lore".into(), Some("Y3Vyc29y".into()), 50).await.unwrap();
     assert_eq!(got, page);
     assert_eq!(
         *served.grants_seen.lock().unwrap(),
-        vec![(player(), "lore".to_string(), Some("Y3Vyc29y".to_string()), 50)],
+        vec![(user(), "lore".to_string(), Some("Y3Vyc29y".to_string()), 50)],
         "the peer receives every argument as sent"
     );
     running.close();

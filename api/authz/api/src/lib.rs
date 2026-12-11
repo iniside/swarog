@@ -8,7 +8,7 @@
 //! method is `authz.<lowerCamel>` and `edge::Server` panics on a duplicate registration.
 //!
 //! Every op is wire-only (no `Identity`, no `#[http]`): authz answers trusted peers, never a
-//! player. A consumer declares its resource kinds, writes grants as its own resources come and
+//! user. A consumer declares its resource kinds, writes grants as its own resources come and
 //! go, and asks what a principal may do.
 //!
 //! A module that serves its resources from a resource server of its own declares it on its
@@ -18,8 +18,8 @@
 //!
 //! Errors are `opsapi::Error`. Each domain NotFound or Conflict carries one of the message
 //! constants below, so a caller tells it apart from the edge's unknown-method NotFound by
-//! comparing `msg`. A Directory outage while checking a player is Unavailable, never
-//! [`UNKNOWN_PLAYER`].
+//! comparing `msg`. A Directory outage while checking a user is Unavailable, never
+//! [`UNKNOWN_USER`].
 
 use std::collections::BTreeSet;
 
@@ -98,8 +98,8 @@ pub const UNKNOWN_KIND: &str = "authz: unknown kind";
 pub const KIND_OWNED_ELSEWHERE: &str = "authz: kind owned elsewhere";
 /// NotFound: the kind has no role of that name.
 pub const UNKNOWN_ROLE: &str = "authz: unknown role";
-/// Invalid: a `User` principal's id is not a player uuid.
-pub const MALFORMED_PLAYER_ID: &str = "authz: malformed player id";
+/// Invalid: a `User` principal's id is not a user uuid.
+pub const MALFORMED_USER_ID: &str = "authz: malformed user id";
 /// Conflict: the resource was dropped; its id is never reusable.
 pub const RESOURCE_DROPPED: &str = "authz: resource dropped";
 /// Conflict: [`AuthzWrite::grant_checked`] or [`AuthzWrite::grant_global_checked`] expected no
@@ -108,19 +108,19 @@ pub const ALREADY_GRANTED: &str = "authz: already granted";
 /// Conflict: the principal's role on the resource (or its global role on the kind) is not the one
 /// a checked write expected, or it holds none there.
 pub const GRANT_CHANGED: &str = "authz: grant changed";
-/// Conflict: a checked write given `keep` would leave no player holding that action on the
+/// Conflict: a checked write given `keep` would leave no user holding that action on the
 /// resource where one held it.
 pub const LAST_HOLDER: &str = "authz: last holder";
 /// Invalid: an edit of a `full_catalog` role, whose actions are the kind's whole current catalog.
 pub const FULL_CATALOG_ROLE: &str = "authz: full catalog role";
 /// Invalid: the action is outside the kind's current catalog.
 pub const UNKNOWN_ACTION: &str = "authz: unknown action";
-/// NotFound: the Directory knows no player with that id.
-pub const UNKNOWN_PLAYER: &str = "authz: unknown player";
+/// NotFound: the Directory knows no user with that id.
+pub const UNKNOWN_USER: &str = "authz: unknown user";
 /// NotFound: the ClientDirectory knows no client with that id, or the client was deleted.
 pub const UNKNOWN_CLIENT: &str = "authz: unknown client";
-/// Conflict: the player was deleted.
-pub const PLAYER_DELETED: &str = "authz: player deleted";
+/// Conflict: the user was deleted.
+pub const USER_DELETED: &str = "authz: user deleted";
 /// Conflict: the client was deleted.
 pub const CLIENT_DELETED: &str = "authz: client deleted";
 /// Conflict: another kind's resource server declares the same audience.
@@ -189,16 +189,16 @@ pub fn root_domain_refusal(domain: &str) -> Option<String> {
     }
 }
 
-/// What a principal is: a player or a service client.
+/// What a principal is: a user or a service client.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PrincipalKind {
     User,
     Client,
 }
 
-/// Who holds a role. A `User` id is a player uuid, parsed and stored in canonical form
+/// Who holds a role. A `User` id is a user uuid, parsed and stored in canonical form
 /// (lowercase, hyphenated), so two spellings of one uuid are one principal; anything else is
-/// Invalid [`MALFORMED_PLAYER_ID`]. A `Client` id is stored as given.
+/// Invalid [`MALFORMED_USER_ID`]. A `Client` id is stored as given.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Principal {
     pub kind: PrincipalKind,
@@ -375,19 +375,19 @@ pub trait AuthzCatalog: Send + Sync {
 /// write as they refuse any other mismatch, so they are not retry-safe. An undeclared kind is
 /// NotFound [`UNKNOWN_KIND`]. `grant` and `grant_creator` ask accounts for the principal
 /// first, before the kind is checked: the Directory for a `User`, the ClientDirectory for a
-/// `Client`. A player it does not know is NotFound [`UNKNOWN_PLAYER`], a client it does not
+/// `Client`. A user it does not know is NotFound [`UNKNOWN_USER`], a client it does not
 /// know (or a deleted one) NotFound [`UNKNOWN_CLIENT`], and an outage is Unavailable, even when
-/// the kind is undeclared. A player authz has recorded as deleted is Conflict
-/// [`PLAYER_DELETED`] and such a client Conflict [`CLIENT_DELETED`], checked inside the
+/// the kind is undeclared. A user authz has recorded as deleted is Conflict
+/// [`USER_DELETED`] and such a client Conflict [`CLIENT_DELETED`], checked inside the
 /// write's transaction.
 #[rpc(prefix = "authz")]
 #[async_trait]
 pub trait AuthzWrite: Send + Sync {
     /// Gives `principal` the role `role` on `resource`, replacing the role it held there. A
-    /// principal accounts does not know is NotFound [`UNKNOWN_PLAYER`] or [`UNKNOWN_CLIENT`] (an
+    /// principal accounts does not know is NotFound [`UNKNOWN_USER`] or [`UNKNOWN_CLIENT`] (an
     /// outage is Unavailable), checked before the kind; then an undeclared kind is NotFound
-    /// [`UNKNOWN_KIND`] and a role the kind lacks is NotFound [`UNKNOWN_ROLE`]. A deleted player
-    /// is Conflict [`PLAYER_DELETED`] and a deleted client Conflict [`CLIENT_DELETED`]. A
+    /// [`UNKNOWN_KIND`] and a role the kind lacks is NotFound [`UNKNOWN_ROLE`]. A deleted user
+    /// is Conflict [`USER_DELETED`] and a deleted client Conflict [`CLIENT_DELETED`]. A
     /// dropped resource is Conflict
     /// [`RESOURCE_DROPPED`]: a resource id is never reusable, so a consumer that re-creates a
     /// resource gives it a new id.
@@ -420,13 +420,13 @@ pub trait AuthzWrite: Send + Sync {
     /// `role`.
     ///
     /// With `keep` Some(action), the write is also refused with Conflict [`LAST_HOLDER`] when,
-    /// after it, no player (a [`PrincipalKind::User`] authz has not recorded as deleted) would
+    /// after it, no user (a [`PrincipalKind::User`] authz has not recorded as deleted) would
     /// hold on the resource a role answering that action, while one did before; clients and
-    /// global roles never count, and a write that leaves at least one such player, or meets none
+    /// global roles never count, and a write that leaves at least one such user, or meets none
     /// before it, is never refused by it. The count and the write run in one transaction under
     /// the resource's lock, which every write that can change who holds the action on the
     /// resource takes, except an operator's role edit and a kind redeclare that drops the
-    /// action: either can leave no holder. The purge sweep removes only a deleted player's rows,
+    /// action: either can leave no holder. The purge sweep removes only a deleted user's rows,
     /// which never counted. A `keep` failing [`check_name`] is Invalid, checked with `role`;
     /// `None` guards nothing.
     ///
@@ -466,9 +466,9 @@ pub trait AuthzWrite: Send + Sync {
     /// [`GRANT_CHANGED`], even when the role held is now `role`; a refused call writes nothing.
     /// Its checks run as [`AuthzWrite::grant`]'s, in the same order, without a resource: an
     /// `expected` failing [`check_name`] is Invalid, checked with `role`; a principal accounts
-    /// does not know is NotFound [`UNKNOWN_PLAYER`] or [`UNKNOWN_CLIENT`] (an outage is
+    /// does not know is NotFound [`UNKNOWN_USER`] or [`UNKNOWN_CLIENT`] (an outage is
     /// Unavailable) before an undeclared kind is NotFound [`UNKNOWN_KIND`] and a role the kind
-    /// lacks NotFound [`UNKNOWN_ROLE`]; a deleted player is Conflict [`PLAYER_DELETED`] and a
+    /// lacks NotFound [`UNKNOWN_ROLE`]; a deleted user is Conflict [`USER_DELETED`] and a
     /// deleted client Conflict [`CLIENT_DELETED`]. Not retry-safe, as
     /// [`AuthzWrite::grant_checked`]: a lost answer reaches the caller as Unavailable.
     async fn grant_global_checked(
@@ -493,7 +493,7 @@ pub trait AuthzWrite: Send + Sync {
 
     /// Gives `principal` the kind's creator role on `resource`, as [`AuthzWrite::grant`] does
     /// with that role, with the same answers: the principal check runs first, so an unknown
-    /// player is NotFound [`UNKNOWN_PLAYER`] and an unknown client NotFound [`UNKNOWN_CLIENT`]
+    /// user is NotFound [`UNKNOWN_USER`] and an unknown client NotFound [`UNKNOWN_CLIENT`]
     /// (an outage Unavailable) before an undeclared kind is NotFound [`UNKNOWN_KIND`].
     #[retry_safe]
     async fn grant_creator(
@@ -547,7 +547,7 @@ pub trait AuthzQuery: Send + Sync {
     async fn roles(&self, kind: String) -> Result<Vec<RoleInfo>, Error>;
 
     /// One page of the grants on `resource`, ordered by principal kind, then id. A deleted
-    /// player or client is left out.
+    /// user or client is left out.
     #[retry_safe]
     async fn holders(
         &self,
@@ -560,7 +560,7 @@ pub trait AuthzQuery: Send + Sync {
     /// One page of every role held on `kind`: one row per principal, role and scope, so a
     /// principal holding a role globally and on some resources gets a `global` row and one
     /// resource row. Ordered by principal kind, id, global rows first, then role. A deleted
-    /// player or client is left out.
+    /// user or client is left out.
     #[retry_safe]
     async fn holders_of_kind(
         &self,
@@ -571,9 +571,9 @@ pub trait AuthzQuery: Send + Sync {
 
     /// One page of the grants `principal` holds on resources of `kind`, ordered by resource,
     /// bytewise; its global role is not among them. A dropped resource has no grants left, and a
-    /// player or client authz has recorded as deleted answers an empty page. Checked first: a
-    /// `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a player uuid
-    /// ([`MALFORMED_PLAYER_ID`]) is Invalid; an undeclared kind is NotFound [`UNKNOWN_KIND`].
+    /// user or client authz has recorded as deleted answers an empty page. Checked first: a
+    /// `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a user uuid
+    /// ([`MALFORMED_USER_ID`]) is Invalid; an undeclared kind is NotFound [`UNKNOWN_KIND`].
     #[retry_safe]
     async fn grants_of(
         &self,
@@ -583,10 +583,10 @@ pub trait AuthzQuery: Send + Sync {
         limit: u32,
     ) -> Result<GrantsPage, Error>;
 
-    /// The global role `principal` holds on `kind`, if any; a player or client authz has recorded
+    /// The global role `principal` holds on `kind`, if any; a user or client authz has recorded
     /// as deleted answers None. Checked first, as [`AuthzQuery::grants_of`] checks it: a
-    /// `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a player uuid
-    /// ([`MALFORMED_PLAYER_ID`]) is Invalid; an undeclared kind is NotFound [`UNKNOWN_KIND`].
+    /// `principal.id` over [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a user uuid
+    /// ([`MALFORMED_USER_ID`]) is Invalid; an undeclared kind is NotFound [`UNKNOWN_KIND`].
     #[retry_safe]
     async fn global_role(&self, principal: Principal, kind: String) -> Result<Option<String>, Error>;
 
@@ -596,8 +596,8 @@ pub trait AuthzQuery: Send + Sync {
     /// the server's `actions` and the kind's current catalog, in catalog order: Granted when they
     /// hold `required_action`, else [`ResourceAccess::Denied`]; a Granted answer's `audience`,
     /// `root_domains` and `grant` are within [`MAX_RESOURCE_ANSWER_JSON_BYTES`]. Checked first: a `principal.id` over
-    /// [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a player uuid
-    /// ([`MALFORMED_PLAYER_ID`]) is Invalid. No rule refuses a `resource`: one over
+    /// [`MAX_PRINCIPAL_ID_BYTES`] or a `User` id that is not a user uuid
+    /// ([`MALFORMED_USER_ID`]) is Invalid. No rule refuses a `resource`: one over
     /// [`MAX_RESOURCE_URL_BYTES`], which no template can produce, and one no template admits,
     /// empty or holding a control character among them, are NotAResource.
     #[retry_safe]
@@ -614,7 +614,7 @@ pub trait AuthzQuery: Send + Sync {
     /// `actions` and the kind's current catalog, in catalog order: Granted when they hold
     /// `required_action`. Else [`ResourceAccess::Listing`] when the principal's role on at least
     /// one resource of the kind holds `required_action` there, within the server's `actions`
-    /// and the current catalog; a deleted player or client authz has recorded holds none. Else
+    /// and the current catalog; a deleted user or client authz has recorded holds none. Else
     /// [`ResourceAccess::Denied`]. A Granted answer carries the server's declared `audience` and
     /// `root_domains` and a grant on its `resource_wildcard`, a Listing answer the same audience
     /// and root domains. Checked first: `principal` as [`AuthzQuery::resource_access`]

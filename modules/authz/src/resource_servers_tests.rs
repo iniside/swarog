@@ -322,7 +322,7 @@ async fn a_resource_no_template_admits_is_not_a_resource() {
         assert_eq!(access(&svc, user(&p), &resource).await, ResourceAccess::NotAResource, "{resource:?}");
     }
     let malformed = svc.resource_access(user("not-a-uuid"), url("0")).await;
-    expect_err(malformed, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_err(malformed, Status::Invalid, MALFORMED_USER_ID);
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -502,7 +502,7 @@ async fn an_unknown_audience_is_not_a_resource() {
     let over = svc.audience_access(client("svc-a"), format!("{at_cap}a")).await;
     assert_eq!(over.unwrap_err().status, Status::Invalid);
     let malformed = svc.audience_access(user("not-a-uuid"), format!("https://{kind}.example")).await;
-    expect_err(malformed, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_err(malformed, Status::Invalid, MALFORMED_USER_ID);
     cleanup(&pool, &[&kind], &[]).await;
 }
 

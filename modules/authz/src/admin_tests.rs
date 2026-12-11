@@ -801,7 +801,7 @@ async fn the_global_actions_act_on_the_row_they_showed() {
     assert_eq!(defaults(&f), vec![(FIELD_PLAYER, None), (FIELD_CLIENT, None), (FIELD_ROLE, None)]);
     let set = |player: &str, role: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_PLAYER, player), (FIELD_ROLE, role)], None);
     assert_eq!(field_err(admin.invoke(set("nobody#1", "editor")).await.unwrap(), FIELD_PLAYER), unknown_player("nobody#1"));
-    assert_eq!(field_err(admin.invoke(set("player#bad", "editor")).await.unwrap(), FIELD_PLAYER), MALFORMED_PLAYER_ID);
+    assert_eq!(field_err(admin.invoke(set("player#bad", "editor")).await.unwrap(), FIELD_PLAYER), MALFORMED_USER_ID);
     assert_eq!(field_err(admin.invoke(set(&handle(&p[0]), "ghost")).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
     assert_ok(admin.invoke(set(&handle(&p[0]), "editor")).await.unwrap());
 
@@ -970,7 +970,7 @@ async fn a_deleted_unknown_or_unreachable_player_is_answered_on_the_set_forms() 
         .unwrap();
     let admin = AuthzAdmin::new(svc);
     let set = |player: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_PLAYER, player), (FIELD_ROLE, CREATOR_ROLE)], None);
-    assert_eq!(field_err(admin.invoke(set(&p[0])).await.unwrap(), FIELD_PLAYER), PLAYER_DELETED);
+    assert_eq!(field_err(admin.invoke(set(&p[0])).await.unwrap(), FIELD_PLAYER), USER_DELETED);
     let _ = sqlx::query("DELETE FROM authz.purged_players WHERE player_id = $1::uuid").bind(&p[0]).execute(&pool).await;
 
     let ctx = Context::with_db(pool.clone());
@@ -982,7 +982,7 @@ async fn a_deleted_unknown_or_unreachable_player_is_answered_on_the_set_forms() 
         .set(Arc::new(Failing(Status::Internal)) as Arc<dyn accountsapi::Directory>)
         .unwrap_or_else(|_| panic!("directory OnceLock set once"));
     let admin = AuthzAdmin::new(svc);
-    assert_eq!(field_err(admin.invoke(set(&p[1])).await.unwrap(), FIELD_PLAYER), UNKNOWN_PLAYER);
+    assert_eq!(field_err(admin.invoke(set(&p[1])).await.unwrap(), FIELD_PLAYER), UNKNOWN_USER);
     assert_eq!(admin.invoke(set("Some#0001")).await.unwrap_err().status, Status::Unavailable);
     cleanup(&pool, &kind).await;
 }

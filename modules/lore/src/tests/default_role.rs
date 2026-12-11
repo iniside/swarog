@@ -3,7 +3,7 @@
 
 use super::*;
 use accountsevents::{UserPromoted, UserRegistered};
-use authzapi::{ALREADY_GRANTED, GRANT_CHANGED, PLAYER_DELETED, UNKNOWN_PLAYER, UNKNOWN_ROLE};
+use authzapi::{ALREADY_GRANTED, GRANT_CHANGED, UNKNOWN_ROLE, UNKNOWN_USER, USER_DELETED};
 use crate::default_role::{check_until_declared, configured, DefaultRole, PROMOTED_SUB, REGISTERED_SUB, ROLE_VAR};
 
 const ROLE: &str = "developer";
@@ -212,7 +212,7 @@ async fn another_conflict_fails_the_delivery() {
 
 #[tokio::test]
 async fn a_deleted_player_is_acknowledged() {
-    for gone in [Error::conflict(PLAYER_DELETED), Error::not_found(UNKNOWN_PLAYER)] {
+    for gone in [Error::conflict(USER_DELETED), Error::not_found(UNKNOWN_USER)] {
         let fake = FakeGlobal::new(&[ROLE]);
         *fake.fails.lock().unwrap() = Some(gone.clone());
         granter(Some(ROLE), &fake).registered(&registered("p1", "password")).await.unwrap_or_else(|e| {

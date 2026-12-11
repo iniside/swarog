@@ -8,7 +8,7 @@
 //! runs in both topologies.
 
 use anyhow::{anyhow, bail, Context as _, Result};
-use authzapi::{Actions, Holder, HoldersPage, Principal, PrincipalKind, CREATOR_ROLE, PLAYER_DELETED, UNKNOWN_KIND};
+use authzapi::{Actions, Holder, HoldersPage, Principal, PrincipalKind, CREATOR_ROLE, UNKNOWN_KIND, USER_DELETED};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
@@ -233,7 +233,7 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, kind: &st
     let rows = grants_on(pool, kind, "r2").await;
     p.check(
         "[AZ4e] authz.grant naming a player authz recorded deleted, over the edge -> Conflict with the PLAYER_DELETED message AND no row written",
-        refused.0 == "Conflict" && refused.1 == PLAYER_DELETED && rows == 0,
+        refused.0 == "Conflict" && refused.1 == USER_DELETED && rows == 0,
         format!("answer={refused:?} rows={rows} player={}", w.player_id),
     );
     Ok(())

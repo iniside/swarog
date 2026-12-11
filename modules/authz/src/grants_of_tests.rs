@@ -49,7 +49,7 @@ async fn grants_of_pages_one_principals_grants_on_one_kind_by_resource() {
     expect_err(page(Some(foreign)).await, Status::Invalid, MALFORMED_CURSOR);
     expect_err(page(Some(encode_cursor(GRANTS_OF_CURSOR, &[""]))).await, Status::Invalid, MALFORMED_CURSOR);
     expect_invalid(svc.grants_of(user(ids[0]), kind.clone(), None, 0).await);
-    expect_err(svc.grants_of(user("not-a-uuid"), kind.clone(), None, 1).await, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_err(svc.grants_of(user("not-a-uuid"), kind.clone(), None, 1).await, Status::Invalid, MALFORMED_USER_ID);
     let undeclared = unique_kind(&pool, "go").await;
     expect_err(svc.grants_of(user(ids[0]), undeclared, None, 1).await, Status::NotFound, UNKNOWN_KIND);
     cleanup(&pool, &[&kind, &other], &ids).await;

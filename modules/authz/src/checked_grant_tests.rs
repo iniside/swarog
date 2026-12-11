@@ -128,9 +128,9 @@ async fn grant_global_checked_writes_only_over_the_expected_role() {
     let e = svc.grant_global_checked(undeclared.clone(), user(&b), Some("Not A Name".into()), "reader".into()).await;
     assert!(e.unwrap_err().msg.starts_with("expected:"), "the expected name is checked before the kind");
     let e = svc.grant_global_checked(undeclared.clone(), user("not-a-uuid"), None, "reader".into()).await;
-    expect_err(e, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_err(e, Status::Invalid, MALFORMED_USER_ID);
     let unknown_first = svc.grant_global_checked(undeclared.clone(), user(&stranger), None, "reader".into()).await;
-    expect_err(unknown_first, Status::NotFound, UNKNOWN_PLAYER);
+    expect_err(unknown_first, Status::NotFound, UNKNOWN_USER);
     let no_kind = svc.grant_global_checked(undeclared, user(&b), None, "reader".into()).await;
     expect_err(no_kind, Status::NotFound, UNKNOWN_KIND);
     expect_err(checked(&b, None, "nope").await, Status::NotFound, UNKNOWN_ROLE);
@@ -166,7 +166,7 @@ async fn revoke_global_checked_removes_only_the_shown_role() {
     assert!(e.unwrap_err().msg.starts_with("shown:"), "the shown name is checked before the kind");
     let undeclared = unique_kind(&pool, "rgc").await;
     let e = svc.revoke_global_checked(undeclared.clone(), user("not-a-uuid"), "reader".into()).await;
-    expect_err(e, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_err(e, Status::Invalid, MALFORMED_USER_ID);
     let unknown = svc.revoke_global_checked(undeclared, user(&a), "reader".into()).await;
     expect_err(unknown, Status::NotFound, UNKNOWN_KIND);
     cleanup(&pool, &[&kind], &[&a, &b]).await;
@@ -259,7 +259,7 @@ async fn a_deleted_player_has_no_global_role() {
     assert_eq!(svc.global_role(user(&gone), kind.clone()).await.unwrap(), None);
     assert_eq!(global_of(&pool, &kind, &gone).await.as_deref(), Some(CREATOR_ROLE));
     let refused = svc.grant_global_checked(kind.clone(), user(&fresh), None, CREATOR_ROLE.into()).await;
-    expect_err(refused, Status::Conflict, PLAYER_DELETED);
+    expect_err(refused, Status::Conflict, USER_DELETED);
     assert_eq!(global_of(&pool, &kind, &fresh).await, None);
     cleanup(&pool, &[&kind], &[&gone, &fresh]).await;
 }

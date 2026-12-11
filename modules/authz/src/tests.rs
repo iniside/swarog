@@ -12,10 +12,10 @@ use crate::service::{
 use crate::store::{client_lock_key, player_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
 use bus::{AnyTx, Delivery, TxHandler};
 use authzapi::{
-    Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_PLAYER_ID, MAX_ACTIONS,
+    Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_USER_ID, MAX_ACTIONS,
     MAX_CURSOR_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES,
-    CLIENT_DELETED, PLAYER_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_PLAYER,
-    UNKNOWN_ROLE,
+    CLIENT_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_ROLE, UNKNOWN_USER,
+    USER_DELETED,
 };
 use opsapi::{Error, Status};
 use sqlx::{PgConnection, PgPool};
@@ -532,17 +532,17 @@ async fn grant_checks_its_principal() {
     declare(&svc, &kind, &["read"]).await;
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
 
-    expect_err(grant(&svc, &kind, "r", &stranger, CREATOR_ROLE).await, Status::NotFound, UNKNOWN_PLAYER);
+    expect_err(grant(&svc, &kind, "r", &stranger, CREATOR_ROLE).await, Status::NotFound, UNKNOWN_USER);
     let moved_hyphen = format!("{}-{}{}", &player[..7], &player[7..8], &player[9..]);
     let too_long = format!("{player}0");
     for bad in ["not-a-uuid", "", moved_hyphen.as_str(), too_long.as_str()] {
-        expect_err(grant(&svc, &kind, "r", bad, CREATOR_ROLE).await, Status::Invalid, MALFORMED_PLAYER_ID);
-        expect_err(svc.revoke(kind.clone(), "r".into(), user(bad)).await, Status::Invalid, MALFORMED_PLAYER_ID);
+        expect_err(grant(&svc, &kind, "r", bad, CREATOR_ROLE).await, Status::Invalid, MALFORMED_USER_ID);
+        expect_err(svc.revoke(kind.clone(), "r".into(), user(bad)).await, Status::Invalid, MALFORMED_USER_ID);
     }
     let oversized = "a".repeat(MAX_PRINCIPAL_ID_BYTES + 1);
     let e = grant(&svc, &kind, "r", &oversized, CREATOR_ROLE).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid);
-    assert_ne!(e.msg, MALFORMED_PLAYER_ID, "the byte cap runs before the uuid parse");
+    assert_ne!(e.msg, MALFORMED_USER_ID, "the byte cap runs before the uuid parse");
 
     let bot = || client("svc-a");
     let unknown = |e: Result<(), Error>| expect_err(e, Status::NotFound, UNKNOWN_CLIENT);
@@ -744,7 +744,7 @@ async fn a_deleted_player_is_refused() {
     declare(&svc, &kind, &["read"]).await;
     plant_purged(&pool, &gone).await;
 
-    let deleted = |e: Result<(), Error>| expect_err(e, Status::Conflict, PLAYER_DELETED);
+    let deleted = |e: Result<(), Error>| expect_err(e, Status::Conflict, USER_DELETED);
     deleted(grant(&svc, &kind, "r", &gone, CREATOR_ROLE).await);
     deleted(grant(&svc, &kind, "r", &gone.to_uppercase(), CREATOR_ROLE).await);
     deleted(svc.grant_creator(kind.clone(), "r".into(), user(&gone)).await);
@@ -776,7 +776,7 @@ async fn grant_answers_its_refusals_in_order() {
     declare(&svc, &kind, &["read"]).await;
     expect_err(grant(&svc, &kind, "r", &player, "ghost").await, Status::NotFound, UNKNOWN_ROLE);
     expect_err(grant(&svc, &kind, "r", &player, CREATOR_ROLE).await, Status::Conflict, RESOURCE_DROPPED);
-    expect_err(grant(&svc, &kind, "r2", &player, CREATOR_ROLE).await, Status::Conflict, PLAYER_DELETED);
+    expect_err(grant(&svc, &kind, "r2", &player, CREATOR_ROLE).await, Status::Conflict, USER_DELETED);
     cleanup(&pool, &[&kind], &[&player]).await;
 }
 
@@ -944,7 +944,7 @@ async fn set_global_role_replaces_and_clear_is_idempotent() {
     let r = svc.set_global_role(&kind, &user(&player), "ghost").await;
     expect_err(r, Status::NotFound, UNKNOWN_ROLE);
     let r = svc.set_global_role(&kind, &user(&stranger), "viewer").await;
-    expect_err(r, Status::NotFound, UNKNOWN_PLAYER);
+    expect_err(r, Status::NotFound, UNKNOWN_USER);
     let r = down.set_global_role(&kind, &user(&player), "viewer").await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
     assert_eq!(global_of(&pool, &kind, &player).await.as_deref(), Some(CREATOR_ROLE));
@@ -1118,7 +1118,7 @@ async fn actions_answer_the_global_and_the_resource_role() {
     assert_eq!(ask(user(&p), Some("r3")).await.unwrap().resource, Vec::<String>::new());
     // Another spelling of the same uuid is the same principal.
     assert_eq!(ask(user(&p.to_ascii_uppercase()), Some("r1")).await.unwrap().resource, strings(&["read", "write"]));
-    expect_err(ask(user("not-a-uuid"), None).await, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_err(ask(user("not-a-uuid"), None).await, Status::Invalid, MALFORMED_USER_ID);
     // A client principal matches only its own rows: none, then the planted one.
     let none = Actions { global: vec![], resource: vec![] };
     assert_eq!(ask(client("svc-a"), Some("r1")).await.unwrap(), none);
@@ -1614,7 +1614,7 @@ async fn a_grant_behind_an_open_sweep_is_player_deleted() {
     );
     sweep_tx.commit().await.unwrap();
 
-    expect_err(racer.await.unwrap(), Status::Conflict, PLAYER_DELETED);
+    expect_err(racer.await.unwrap(), Status::Conflict, USER_DELETED);
     assert_eq!(grant_of(&pool, &kind, "r", &player).await, None);
     cleanup(&pool, &[&kind], &[&player]).await;
 }
@@ -1664,7 +1664,7 @@ async fn a_grant_in_flight_when_the_sweep_starts_is_swept() {
     sweeper.await.unwrap();
     assert_eq!(grant_of(&pool, &kind, "r", &player).await, None);
     assert_eq!(tombstone(&pool, &player).await, Some(true));
-    expect_err(grant(&svc, &kind, "r", &player, CREATOR_ROLE).await, Status::Conflict, PLAYER_DELETED);
+    expect_err(grant(&svc, &kind, "r", &player, CREATOR_ROLE).await, Status::Conflict, USER_DELETED);
     cleanup(&pool, &[&kind], &[&player]).await;
 }
 
@@ -2195,7 +2195,7 @@ async fn global_and_grants_pages_page_filter_and_refuse_a_foreign_cursor() {
     assert_eq!(filtered(Some("r2"), Some(ids[2])).await, vec![all[4].clone()]);
     assert_eq!(filtered(Some("a|b"), Some(ids[0])).await, vec![]);
     assert_eq!(filtered(None, Some(&ids[1].to_ascii_uppercase())).await, vec![all[0].clone(), all[2].clone()]);
-    expect_err(svc.grants_page(&kind, None, Some(&user("not-a-uuid")), None, 1).await, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_err(svc.grants_page(&kind, None, Some(&user("not-a-uuid")), None, 1).await, Status::Invalid, MALFORMED_USER_ID);
     expect_invalid(svc.grants_page(&kind, Some(""), None, None, 1).await);
     expect_invalid(svc.grants_page(&kind, None, None, None, 0).await);
     expect_invalid(svc.global_holders_page(&kind, None, 0).await);
@@ -2326,7 +2326,7 @@ async fn explain_names_the_role_behind_each_half_of_the_answer() {
         explained(&svc, &kind, user(&p), Some("r1")).await,
         e(held_role("reader", &[]), held_role("editor", &[]))
     );
-    expect_err(svc.explain(&user("not-a-uuid"), &kind, None).await, Status::Invalid, MALFORMED_PLAYER_ID);
+    expect_err(svc.explain(&user("not-a-uuid"), &kind, None).await, Status::Invalid, MALFORMED_USER_ID);
     cleanup(&pool, &[&kind], &[]).await;
 }
 
