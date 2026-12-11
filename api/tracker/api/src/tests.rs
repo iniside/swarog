@@ -12,16 +12,6 @@ fn the_key_rule_takes_two_to_ten_ascii_uppercase_letters() {
 }
 
 #[test]
-fn a_visibility_is_public_or_private() {
-    assert!(check_visibility("visibility", VISIBILITY_PUBLIC).is_ok());
-    assert!(check_visibility("visibility", VISIBILITY_PRIVATE).is_ok());
-    for v in ["", "Public", "internal"] {
-        let err = check_visibility("visibility", v).expect_err(v);
-        assert_eq!(err.status, opsapi::Status::Invalid, "{v:?}");
-    }
-}
-
-#[test]
 fn the_kind_and_its_actions_are_authz_names() {
     authzapi::check_name("kind", AUTHZ_KIND).unwrap();
     let actions: Vec<String> = ACTIONS.iter().map(|a| a.to_string()).collect();
@@ -52,5 +42,4 @@ fn contract_constants_are_pinned() {
         ["viewer", "contributor", "maintainer", "admin"]
     );
     assert_eq!((MIN_KEY_LEN, MAX_KEY_LEN), (2, 10));
-    assert_eq!((VISIBILITY_PUBLIC, VISIBILITY_PRIVATE), ("public", "private"));
 }

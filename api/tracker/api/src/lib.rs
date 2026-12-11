@@ -7,9 +7,6 @@
 //! its visibility; authz holds permissions only. A project the caller cannot read is
 //! [`opsapi::Status::NotFound`], never `Forbidden`: a 403 would confirm the id names a real
 //! project.
-//!
-//! **Scalars here are `i64` and `String` only**: `tools/csharp-client-gen` does not model
-//! `u32` or `bool` (`UNMODELLED_SCALARS`), so visibility is a string.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -55,11 +52,6 @@ pub const MAX_NAME_BYTES: usize = 255;
 /// Bytes of a project description.
 pub const MAX_DESCRIPTION_BYTES: usize = 4096;
 
-/// [`Project::visibility`] of a project anyone may read.
-pub const VISIBILITY_PUBLIC: &str = "public";
-/// [`Project::visibility`] of a project only its members may read.
-pub const VISIBILITY_PRIVATE: &str = "private";
-
 /// Upper bound on a [`User::list`] `limit`; a larger value is clamped to it.
 pub const MAX_PAGE_LIMIT: i64 = 100;
 /// The page size [`User::list`] uses when `limit == 0`.
@@ -80,17 +72,6 @@ pub fn check_key(key: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// A visibility: [`VISIBILITY_PUBLIC`] or [`VISIBILITY_PRIVATE`]. Anything else is Invalid,
-/// the message led by `field`.
-pub fn check_visibility(field: &str, visibility: &str) -> Result<(), Error> {
-    if visibility != VISIBILITY_PUBLIC && visibility != VISIBILITY_PRIVATE {
-        return Err(Error::invalid(format!(
-            "{field}: {VISIBILITY_PUBLIC} or {VISIBILITY_PRIVATE}"
-        )));
-    }
-    Ok(())
-}
-
 /// A project the caller can read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
@@ -100,8 +81,8 @@ pub struct Project {
     pub key: String,
     pub name: String,
     pub description: String,
-    /// [`VISIBILITY_PUBLIC`] or [`VISIBILITY_PRIVATE`].
-    pub visibility: String,
+    /// Anyone may read a public project; only its members may read a private one.
+    pub public: bool,
     /// The caller's tracker actions on the project, global and on it, in catalog order.
     pub actions: Vec<String>,
 }
@@ -122,8 +103,8 @@ pub struct ProjectPage {
 pub trait User: Send + Sync {
     /// Creates a project; the caller needs the global [`CREATE_PROJECT`] (else Forbidden) and
     /// becomes its creator. A `key` failing [`check_key`] or held by another project, a
-    /// `name` empty or over [`MAX_NAME_BYTES`], a `description` over
-    /// [`MAX_DESCRIPTION_BYTES`] or a `visibility` failing [`check_visibility`] is Invalid.
+    /// `name` empty or over [`MAX_NAME_BYTES`] or a `description` over
+    /// [`MAX_DESCRIPTION_BYTES`] is Invalid.
     /// A create whose creator grant did not land is finished by the same caller's repeat;
     /// another caller's create of that key meanwhile is Unavailable.
     #[http(verb = "POST", path = "/tracker/projects", auth = "user", success = 201)]
@@ -133,7 +114,7 @@ pub trait User: Send + Sync {
         key: String,
         name: String,
         description: String,
-        visibility: String,
+        public: bool,
     ) -> Result<Project, Error>;
 
     /// Deletes `project` and drops its authz resource; the caller needs [`ADMIN`] there (else
@@ -158,17 +139,17 @@ pub trait User: Send + Sync {
     async fn get(&self, identity: Identity, project: String) -> Result<Project, Error>;
 
     /// Sets `project`'s visibility; the caller needs [`ADMIN`] there (else Forbidden), and a
-    /// project the caller cannot read is NotFound. `shown_visibility` is the visibility the
-    /// caller saw: `visibility` equal to it is Invalid, and a visibility changed since is
-    /// Conflict. Either value failing [`check_visibility`] is Invalid.
+    /// project the caller cannot read is NotFound. `shown_public` is the visibility the
+    /// caller saw: `public` equal to it is Invalid, and a visibility changed since is
+    /// Conflict.
     #[http(verb = "POST", path = "/tracker/projects/{id}/visibility", auth = "user", success = 204,
            path_args(project = "id"))]
     async fn set_visibility(
         &self,
         identity: Identity,
         project: String,
-        visibility: String,
-        shown_visibility: String,
+        public: bool,
+        shown_public: bool,
     ) -> Result<(), Error>;
 }
 
