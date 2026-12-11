@@ -1,6 +1,6 @@
 # Core edge
 
-Last updated: 2026-12-08
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -8,6 +8,10 @@ _None._
 
 ## Open
 
+- [ ] **Reaper grace tests flake under a loaded workspace run**
+  `request_waiting_for_budget_is_reaped_at_grace` and `unfinished_request_stream_is_reaped_after_grace`
+  (`core/edge/src/player_tests.rs:632`) failed in `cargo test --workspace` and pass when run alone; the
+  grace timing is likely too tight on a busy machine. Source: lore-portal-review workspace run (2026-12-11).
 - [ ] **Player QUIC front keys its per-IP caps by the raw IPv6 address**
   core/edge/src/player.rs keys the per-IP connection cap (~487) and the per-IP request bucket (~424/427) by the
   raw address, so an IPv6 client gets one cap per address of its /64. Owner approved keying them through

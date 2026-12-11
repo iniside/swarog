@@ -1,6 +1,6 @@
 # Event plane
 
-Last updated: 2026-12-08
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -8,6 +8,10 @@ _None._
 
 ## Open
 
+- [ ] **`stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint` fails**
+  `core/asyncevents/src/tests.rs:377` panics with "delivery backend survived stop", in the workspace run and when run
+  alone (2026-12-11, local PostgreSQL 19). Not investigated; core/asyncevents was last changed 2026-12-04.
+  Source: lore-portal-review workspace run (2026-12-11).
 - [ ] **`deliver_all` retries a backed-off subscription in the same call**
   `TestTransport::deliver_all` (`core/asyncevents/src/lib.rs`) loops drain passes until nothing is delivered, and the
   1 s backoff is wall-clock, so a slow pass lets the same call retry a failed subscription again. Tests cannot pin
