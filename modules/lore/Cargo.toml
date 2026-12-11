@@ -20,7 +20,7 @@ controlplane = { workspace = true }
 # The authz CONTRACT traits only (never `authzrpc` glue): in the split a `remote::Stub`
 # provides edge-backed clients under the same registry keys.
 authzapi = { workspace = true }
-# The accounts CONTRACT traits only: the token verifier and the player directory, provided in the
+# The accounts CONTRACT traits only: the token verifier and the user directory, provided in the
 # split by a `remote::Stub` under the same registry keys.
 accountsapi = { workspace = true }
 # `lore.user.v1`: Lore's vendored wire types and stubs, served on the process router.

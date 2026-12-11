@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mods = leaderboard_svc::modules(&ProcessWiring::new());
 
-    // No player front: leaderboard-svc is fronted by gateway-svc, never directly by
-    // players.
+    // No client front: leaderboard-svc is fronted by gateway-svc, never directly by
+    // clients.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

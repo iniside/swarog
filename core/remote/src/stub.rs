@@ -342,9 +342,9 @@ impl Module for Stub {
     /// so any stub-holding process can front the provider's `#[http]` ops remotely.
     ///
     /// For `"characters"` the capability clients are `characters.ownership` (inventory
-    /// resolves it for `list_character`'s authz) and `characters.player` from the
-    /// generated player client — both over the SAME reconnecting caller — plus the
-    /// player route bindings. `"inventory"` is a LEAF (no peer `require`s an inventory
+    /// resolves it for `list_character`'s authz) and `characters.user` from the
+    /// generated user client — both over the SAME reconnecting caller — plus the
+    /// user route bindings. `"inventory"` is a LEAF (no peer `require`s an inventory
     /// capability), so it contributes route bindings ONLY: a dead capability provide
     /// would be noise, add one only when a consumer appears.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {

@@ -7,7 +7,7 @@
 //!
 //! * **The producer may hold a database transaction's connection.** `push::Sink::send` is
 //!   synchronous for that reason, and a durable-event handler that blocks (or returns an
-//!   error) pauses its whole subscription for every player. So the sink does a
+//!   error) pauses its whole subscription for every user. So the sink does a
 //!   NON-BLOCKING offer and returns immediately; a full queue is a counted drop, never
 //!   backpressure and never a failure the producer must handle.
 //! * **Ordering is per producer.** The drain sends one ORDERED batch per call, stamped
@@ -215,7 +215,7 @@ impl Module for PushSender {
 
     /// Contributes the sink. `core/app` installs at most one after the module build, so a
     /// process that also hosts the sockets locally is a loud startup failure there rather
-    /// than a silent second answer to "where do this player's connections live".
+    /// than a silent second answer to "where do this user's connections live".
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         let sink: Arc<dyn push::Sink> = self.sink.clone();
         ctx.contribute(push::SINK_SLOT, sink);

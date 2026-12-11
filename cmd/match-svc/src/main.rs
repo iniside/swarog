@@ -42,6 +42,6 @@ async fn main() -> anyhow::Result<()> {
         ProcessWiring::new().with_peer("rating", env_addr("RATING_EDGE_ADDR", "127.0.0.1:9007"));
     let mods = match_svc::modules(&wiring);
 
-    // No player front: match-svc serves peers over the internal mTLS edge, not players.
+    // No client front: match-svc serves peers over the internal mTLS edge, not clients.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

@@ -98,7 +98,7 @@ impl Identity {
 /// already-encoded wire request and the returned `Vec<u8>` is the wire response —
 /// the generated client owns the serde on both sides.
 ///
-/// `identity` carries the caller's verified player_id (`None` when the call is
+/// `identity` carries the caller's verified user_id (`None` when the call is
 /// unauthenticated, i.e. `AuthNone`); the edge client stamps it into the request
 /// envelope's identity field so the peer's generated adapter can read it.
 /// `retry_mode` is generated from private RPC metadata and defaults to no replay.
@@ -402,7 +402,7 @@ pub struct OpManifest {
 /// A process's `#[http]` op manifest — the payload of the reserved [`DESCRIBE_METHOD`]
 /// op. Serializable both ways: a svc serves the JSON, a gateway reconstructs its route
 /// table from it with NO compile-time `<name>rpc` import. Wire-only methods (no
-/// `#[http]`) are excluded — only player-facing HTTP ops are gateway-routed.
+/// `#[http]`) are excluded — only user-facing HTTP ops are gateway-routed.
 #[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct DescribeManifest {
     pub ops: Vec<OpManifest>,

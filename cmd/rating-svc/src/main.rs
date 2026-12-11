@@ -26,10 +26,10 @@ async fn main() -> anyhow::Result<()> {
     // `init`, `app::run` applies + `listen`s it.
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
 
-    // No gateway (no ops, no player front).
+    // No gateway (no ops, no client front).
     let mods = rating_svc::modules(&ProcessWiring::new());
 
-    // Serves rating.mmr on its own mTLS edge (EDGE_ADDR); no player front — rating is a
-    // wire-only provider + a durable reactor, never fronted directly by players.
+    // Serves rating.mmr on its own mTLS edge (EDGE_ADDR); no client front — rating is a
+    // wire-only provider + a durable reactor, never fronted directly by clients.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

@@ -38,7 +38,7 @@ fn describe_reflects_delete_path_wildcard() {
 /// `create` and `list` are BODY/no-arg HTTP ops on the same trait — the manifest carries
 /// all three `#[http]` ops with their bindings, none of the leading `Identity` params.
 #[test]
-fn describe_covers_all_player_http_ops() {
+fn describe_covers_all_user_http_ops() {
     let methods: std::collections::BTreeSet<String> =
         user_rpc::describe().ops.into_iter().map(|o| o.method).collect();
     assert_eq!(

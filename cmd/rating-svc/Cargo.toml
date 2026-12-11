@@ -11,7 +11,7 @@ publish = false
 # durable `rating.match-finished.v1` subscription needs a pull checkpoint, so this process
 # still needs a DB pool and thus hosts the durable-events plane (app-owned, DB ⇒ plane;
 # its pull worker drains
-# `match.finished` from match-svc). No gateway: rating fronts no typed op and no player
+# `match.finished` from match-svc). No gateway: rating fronts no typed op and no client
 # plane — it is a wire-only provider + a durable event reactor.
 [[bin]]
 name = "rating-svc"
