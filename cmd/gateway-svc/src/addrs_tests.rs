@@ -47,6 +47,7 @@ const FLEET: &[(&str, &str)] = &[
     ("PARTY_EDGE_ADDR", "127.0.0.1:9017"),
     ("REVIEW_EDGE_ADDR", "127.0.0.1:9020"),
     ("LORE_EDGE_ADDR", "127.0.0.1:9019"),
+    ("TRACKER_EDGE_ADDR", "127.0.0.1:9021"),
     ("ADMIN_HTTP_ADDR", "127.0.0.1:8085"),
     ("ACCOUNTS_HTTP_ADDR", "127.0.0.1:8084"),
     ("LORE_HTTP_ADDR", "127.0.0.1:8101"),
@@ -119,6 +120,7 @@ impl FakeAgent {
             (("party", AddrKind::Edge), Ok(vec![addr("PARTY_EDGE_ADDR")])),
             (("review", AddrKind::Edge), Ok(vec![addr("REVIEW_EDGE_ADDR")])),
             (("lore", AddrKind::Edge), Ok(vec![addr("LORE_EDGE_ADDR")])),
+            (("tracker", AddrKind::Edge), Ok(vec![addr("TRACKER_EDGE_ADDR")])),
             (("admin", AddrKind::Http), Ok(vec![addr("ADMIN_HTTP_ADDR")])),
             (("accounts", AddrKind::Http), Ok(vec![addr("ACCOUNTS_HTTP_ADDR")])),
             (("lore", AddrKind::Http), Ok(vec![addr("LORE_HTTP_ADDR")])),
@@ -253,6 +255,7 @@ async fn standalone_unset_env_is_todays_defaults() {
     assert_eq!(wiring.peer_set_or("wallet", &["unset"]), vec!["127.0.0.1:9010"]);
     assert_eq!(wiring.peer_set_or("review", &["unset"]), vec!["127.0.0.1:9020"]);
     assert_eq!(wiring.peer_set_or("lore", &["unset"]), vec!["127.0.0.1:9019"]);
+    assert_eq!(wiring.peer_set_or("tracker", &["unset"]), vec!["127.0.0.1:9021"]);
     assert_eq!(
         passthroughs(&addrs),
         vec![
@@ -340,6 +343,7 @@ async fn managed_resolves_the_same_pairs_as_env() {
             ("party", AddrKind::Edge),
             ("review", AddrKind::Edge),
             ("lore", AddrKind::Edge),
+            ("tracker", AddrKind::Edge),
             ("admin", AddrKind::Http),
             ("accounts", AddrKind::Http),
             ("lore", AddrKind::Http),
