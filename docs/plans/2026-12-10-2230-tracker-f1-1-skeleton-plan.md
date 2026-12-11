@@ -77,7 +77,9 @@ rollout at a time). No goldens and no `verifyctl` in F1.1 (step 9 dropped, owner
   `modules/lore/src/lib.rs:442-460`); `start` never waits. `init` contributes the
   user glue to `EDGE_SLOT` and `describe()` to `DESCRIBE_SLOT`.
 - Ops: project create (needs global `create-project`, as lore gates register on
-  `create-repo`, `modules/lore/src/service.rs:161-164`; creator gets authz `creator`
+  `create-repo`, `modules/lore/src/service.rs:161-164`; the kind also declares a global
+  role `project-creator` holding `create-project`, as lore declares `repo-creator` (owner
+  2026-12-11); creator gets authz `creator`
   through `grant_creator`), delete (confirm key; row removed, then `drop_resource`),
   list (projects the caller can read), get, set visibility (`admin`, with the shown
   value to refuse a stale form).
@@ -159,7 +161,8 @@ architecture-review once after step 8 (new module, new seams).
 ## Owner questions
 
 1. Decided 2026-12-11: project creation is gated on a global `create-project` action,
-   like lore's `create-repo`.
+   like lore's `create-repo`; the tracker declares the global role `project-creator` that
+   holds it (owner 2026-12-11, like lore's `repo-creator`).
 2. Hetzner Postgres: checked 2026-12-11, `pg_trgm` 1.6 available and trusted in the
    Docker PG 17.11, role `swarog` has `CREATE` (F1.0 findings).
 
