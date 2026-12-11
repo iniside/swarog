@@ -29,7 +29,7 @@ pub(crate) struct BrowserSessionRow {
 
 /// A live session read back by its cookie token.
 pub(crate) struct BrowserSession {
-    pub player_id: String,
+    pub user_id: String,
     pub csrf_token: String,
 }
 
@@ -41,31 +41,31 @@ impl Store {
     #[cfg(test)]
     pub async fn create_browser_session(
         &self,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<NewBrowserSession>, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
-        self.create_browser_session_tx(&mut conn, player_id).await
+        self.create_browser_session_tx(&mut conn, user_id).await
     }
 
-    /// Mints a browser session for `player_id` on the caller's connection. `None` when there
-    /// is no such player, including one deleted while this insert waited on its row: the
+    /// Mints a browser session for `user_id` on the caller's connection. `None` when there
+    /// is no such user, including one deleted while this insert waited on its row: the
     /// foreign key check then fails instead of leaving a session behind the deletion.
     pub async fn create_browser_session_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<NewBrowserSession>, sqlx::Error> {
         let session = NewBrowserSession {
             token: new_token(),
             csrf_token: new_token(),
         };
         let res = sqlx::query(
-            "INSERT INTO accounts.browser_sessions (token_digest, player_id, csrf_token, expires_at) \
+            "INSERT INTO accounts.browser_sessions (token_digest, user_id, csrf_token, expires_at) \
              SELECT $1, p.id, $3, now() + make_interval(hours => $4) \
-               FROM accounts.players p WHERE p.id = $2::uuid",
+               FROM accounts.users p WHERE p.id = $2::uuid",
         )
         .bind(digest(&session.token))
-        .bind(player_id)
+        .bind(user_id)
         .bind(&session.csrf_token)
         .bind(BROWSER_SESSION_TTL_HOURS)
         .execute(&mut *conn)
@@ -87,22 +87,22 @@ impl Store {
             return Ok(None);
         }
         let row: Option<(String, String)> = sqlx::query_as(
-            "SELECT player_id::text, csrf_token FROM accounts.browser_sessions \
+            "SELECT user_id::text, csrf_token FROM accounts.browser_sessions \
               WHERE token_digest = $1 AND expires_at > now()",
         )
         .bind(digest(token))
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(player_id, csrf_token)| BrowserSession { player_id, csrf_token }))
+        Ok(row.map(|(user_id, csrf_token)| BrowserSession { user_id, csrf_token }))
     }
 
-    /// The newest `limit` live browser sessions of a player, plus how many it holds.
+    /// The newest `limit` live browser sessions of a user, plus how many it holds.
     pub async fn live_browser_session_rows(
         &self,
-        player_id: &str,
+        user_id: &str,
         limit: i64,
     ) -> Result<(Vec<BrowserSessionRow>, i64), sqlx::Error> {
-        if !is_canonical_uuid(player_id) {
+        if !is_canonical_uuid(user_id) {
             return Ok((Vec::new(), 0));
         }
         let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(
@@ -111,10 +111,10 @@ impl Store {
                     floor(EXTRACT(EPOCH FROM (expires_at - now())))::int8, \
                     count(*) OVER () \
                FROM accounts.browser_sessions \
-              WHERE player_id = $1::uuid AND expires_at > now() \
+              WHERE user_id = $1::uuid AND expires_at > now() \
               ORDER BY created_at DESC, token_digest LIMIT $2",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;

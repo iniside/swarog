@@ -207,7 +207,7 @@ fn invalid(web: &Web) -> Response {
     enter(web, StatusCode::BAD_REQUEST, INVALID_CODE_ERROR)
 }
 
-/// Why a lookup has no screen to show: the player is gone, or the store failed (logged).
+/// Why a lookup has no screen to show: the user is gone, or the store failed (logged).
 enum Refused {
     SignedOut,
     Unavailable,
@@ -234,7 +234,7 @@ fn session_lasts(refresh: bool) -> String {
     }
 }
 
-/// The pending, unexpired code `typed` names with its client and the signed-in player; `Ok(None)`
+/// The pending, unexpired code `typed` names with its client and the signed-in user; `Ok(None)`
 /// for any other code.
 async fn found(web: &Web, session: &BrowserSession, typed: &str) -> Result<Option<Found>, Refused> {
     let Some(code) = normalize_user_code(typed) else { return Ok(None) };
@@ -249,10 +249,10 @@ async fn found(web: &Web, session: &BrowserSession, typed: &str) -> Result<Optio
         Ok(None) => return Ok(None),
         Err(e) => return Err(store_failed("client lookup", e)),
     };
-    let user = match store.player_summary(&session.player_id).await {
-        Ok(Some(player)) => player.display_name,
+    let user = match store.user_summary(&session.user_id).await {
+        Ok(Some(user)) => user.display_name,
         Ok(None) => return Err(Refused::SignedOut),
-        Err(e) => return Err(store_failed("player lookup", e)),
+        Err(e) => return Err(store_failed("user lookup", e)),
     };
     Ok(Some(Found {
         code,

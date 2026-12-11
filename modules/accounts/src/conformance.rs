@@ -426,7 +426,7 @@ const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebacke
 /// The cap `AccountsAdmin::invoke` applies to every input value before anything else.
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
-/// The one length the admin's `is_uuid` admits for a bound player or session family.
+/// The one length the admin's `is_uuid` admits for a bound user or session family.
 pub const UUID_SHAPE_BYTES: usize = crate::admin::UUID_BYTES;
 
 /// A `len`-byte value with the four dashes at their uuid positions, so only the length
@@ -443,7 +443,7 @@ fn uuid_shaped(len: usize) -> String {
 /// Drives `revoke-session` through `AccountsAdmin::invoke` over the dead pool; `true` when
 /// the call is refused as `Invalid`. Every guard runs before the transaction opens, so a
 /// value that passes them reaches the dead store and answers `Internal`.
-fn revoke_refused(input: BTreeMap<String, String>, player: String, family: String) -> bool {
+fn revoke_refused(input: BTreeMap<String, String>, user: String, family: String) -> bool {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -455,7 +455,7 @@ fn revoke_refused(input: BTreeMap<String, String>, player: String, family: Strin
     let call = InvokeCall {
         module: "accounts".to_string(),
         action: REVOKE_SESSION.to_string(),
-        entity: Some(EntityRef { kind: "user".to_string(), id: player }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: user }),
         input,
         expected_revision: None,
         reason: None,
@@ -475,10 +475,10 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
     revoke_refused(input, uuid_shaped(UUID_SHAPE_BYTES), uuid_shaped(UUID_SHAPE_BYTES))
 }
 
-/// The bound player id's shape, on the same authority: any length but the uuid's is
-/// `bound_player`'s own `Invalid` ahead of the checkout.
+/// The bound user id's shape, on the same authority: any length but the uuid's is
+/// `bound_user`'s own `Invalid` ahead of the checkout.
 #[doc(hidden)]
-pub fn conformance_admin_player_rejected(len: usize) -> bool {
+pub fn conformance_admin_user_rejected(len: usize) -> bool {
     revoke_refused(BTreeMap::new(), uuid_shaped(len), uuid_shaped(UUID_SHAPE_BYTES))
 }
 
@@ -661,7 +661,7 @@ pub fn conformance_mint_audience_rejected(len: usize) -> bool {
 /// batch is never filtered empty and reaches the dead store as `Internal`; over the cap
 /// only the batch bound answers `Invalid`.
 #[doc(hidden)]
-pub fn conformance_players_by_id_rejected(count: usize) -> bool {
+pub fn conformance_users_by_id_rejected(count: usize) -> bool {
     let ids: Vec<String> = (0..count)
         .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
         .collect();

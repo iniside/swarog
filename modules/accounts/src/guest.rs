@@ -1,5 +1,5 @@
 //! The guest/device provider: a credential this backend MINTS rather than verifies
-//! against a third party. `create_guest` provisions a player and reveals the ticket
+//! against a third party. `create_guest` provisions a user and reveals the ticket
 //! exactly once; a returning device replays it through `login_federated("guest", …)`,
 //! which resolves this verifier like any other registry entry.
 //!

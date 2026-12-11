@@ -683,8 +683,8 @@ async fn third_login_queues_and_thirty_third_is_shed() {
 
 use testdb::test_pool;
 
-/// Migrate's closing check fails while any committed player lacks a claim; hold for write while committing one.
-pub(crate) static GHOST_PLAYER: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+/// Migrate's closing check fails while any committed user lacks a claim; hold for write while committing one.
+pub(crate) static GHOST_USER: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
 /// The KEK every test that migrates schema `accounts` seals with, so a test run and a dev
 /// fleet on the same database open each other's keys.
@@ -734,7 +734,7 @@ async fn ensure_schema(pool: &PgPool) {
     let ctx = Context::with_db(pool.clone());
     let a = Accounts::with_signing_kek(dev_kek());
     a.register(&ctx).unwrap();
-    let _no_ghost = GHOST_PLAYER.read().await;
+    let _no_ghost = GHOST_USER.read().await;
     a.migrate(&ctx).await.unwrap();
     sqlx::query(
         "INSERT INTO accounts.oidc_clients (client_id, display_name, grant_types, audience) \
@@ -796,10 +796,10 @@ pub(crate) fn unverified_claims(token: &str) -> serde_json::Value {
     serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
 }
 
-/// The `"Name#1234"` handle of `player_id`.
-pub(crate) async fn handle_of(svc: &Service, player_id: &str) -> String {
+/// The `"Name#1234"` handle of `user_id`.
+pub(crate) async fn handle_of(svc: &Service, user_id: &str) -> String {
     let mut conn = svc.store.pool.acquire().await.unwrap();
-    svc.store.handle_of_tx(&mut conn, player_id).await.unwrap().unwrap()
+    svc.store.handle_of_tx(&mut conn, user_id).await.unwrap().unwrap()
 }
 
 pub(crate) async fn set_client_grants(pool: &PgPool, client_id: &str, grants: &[&str]) {
@@ -855,13 +855,13 @@ pub(crate) fn suffix() -> String {
     store::new_token()[..12].to_string()
 }
 
-pub(crate) async fn cleanup_player(pool: &PgPool, player_id: &str) {
-    // players CASCADEs to identities + sessions inside the accounts schema.
-    let _ = sqlx::query("DELETE FROM accounts.players WHERE id = $1::uuid")
-        .bind(player_id)
+pub(crate) async fn cleanup_user(pool: &PgPool, user_id: &str) {
+    // users CASCADEs to identities + sessions inside the accounts schema.
+    let _ = sqlx::query("DELETE FROM accounts.users WHERE id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await;
-    let _ = asyncevents::testing::cleanup_events(pool, "user_id", player_id).await;
+    let _ = asyncevents::testing::cleanup_events(pool, "user_id", user_id).await;
 }
 
 /// Polls until a backend waits on a lock held by `holder` and answers the query it runs;
@@ -886,14 +886,14 @@ pub(crate) async fn blocked_query(pool: &PgPool, holder: i32) -> Option<String> 
     None
 }
 
-async fn registered_events(pool: &PgPool, player_id: &str) -> i64 {
-    asyncevents::testing::events_count(pool, "user.registered", "user_id", player_id)
+async fn registered_events(pool: &PgPool, user_id: &str) -> i64 {
+    asyncevents::testing::events_count(pool, "user.registered", "user_id", user_id)
         .await
         .unwrap()
 }
 
-async fn promoted_events(pool: &PgPool, player_id: &str) -> i64 {
-    asyncevents::testing::events_count(pool, "user.promoted", "user_id", player_id)
+async fn promoted_events(pool: &PgPool, user_id: &str) -> i64 {
+    asyncevents::testing::events_count(pool, "user.promoted", "user_id", user_id)
         .await
         .unwrap()
 }
@@ -901,7 +901,7 @@ async fn promoted_events(pool: &PgPool, player_id: &str) -> i64 {
 /// A `Service` whose bus append always fails ([`asyncevents::testing::failing_transport`]),
 /// sharing the live pool so its writes land in the same rows a normal `wired` service
 /// would use. Built fresh per test rather than swapping `wired`'s bus, so the setup
-/// (guest/player provisioning) still goes through a working bus.
+/// (guest/user provisioning) still goes through a working bus.
 async fn wired_with_failing_bus(pool: &PgPool) -> Arc<Service> {
     ensure_schema(pool).await;
     let ctx = Context::with_db_and_transport(pool.clone(), asyncevents::testing::failing_transport());
@@ -947,9 +947,9 @@ async fn wait_for_identity_lock_waiters(pool: &PgPool, key: i64, expected: i64) 
 }
 
 /// THE ATOMIC EMIT PROOF + the register/login/session round-trip: register writes
-/// the player+identity rows AND the `user.registered` log event in one tx;
+/// the user+identity rows AND the `user.registered` log event in one tx;
 /// login verifies the stored argon2 hash; the minted session resolves back to the
-/// player; garbage tokens resolve to nobody; a duplicate email is Conflict.
+/// user; garbage tokens resolve to nobody; a duplicate email is Conflict.
 #[tokio::test]
 async fn register_login_session_roundtrip_with_durable_event() {
     let Some(pool) = test_pool().await else { return };
@@ -987,7 +987,7 @@ async fn register_login_session_roundtrip_with_durable_event() {
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized);
 
-    // The minted access token verifies to the player; garbage does not.
+    // The minted access token verifies to the user; garbage does not.
     assert_eq!(
         svc.tokens.verify_access(&s2.token).await.unwrap().map(|c| c.sub),
         Some(sess.user_id.clone())
@@ -1003,7 +1003,7 @@ async fn register_login_session_roundtrip_with_durable_event() {
         .iter()
         .any(|i| i.provider == "password" && i.subject == normalize_email(&email)));
 
-    cleanup_player(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
 }
 
 #[tokio::test]
@@ -1028,8 +1028,8 @@ async fn a_refused_mint_rolls_back_registration_and_event() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let player_rows: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM accounts.players WHERE display_name = $1")
+    let user_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM accounts.users WHERE display_name = $1")
             .bind(&attempted_display)
             .fetch_one(&pool)
             .await
@@ -1047,7 +1047,7 @@ async fn a_refused_mint_rolls_back_registration_and_event() {
 
     assert!(result.is_err(), "a mint refused for an unknown client must fail registration");
     assert_eq!(identity_rows, 0, "identity insert must roll back");
-    assert_eq!(player_rows, 0, "player insert must roll back");
+    assert_eq!(user_rows, 0, "user insert must roll back");
     assert_eq!(event_rows, 0, "user.registered append must roll back");
 }
 
@@ -1104,14 +1104,14 @@ async fn a_family_revocation_refuses_its_access_token() {
         .execute(&pool)
         .await
         .unwrap();
-    cleanup_player(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
 
     assert_eq!(claims.sub, sess.user_id);
     assert_eq!(after, None, "a revoked family's access token must not verify");
 }
 
-/// external_login: first sight provisions player+event+session atomically; second
-/// sight maps to the same player and creates only another session.
+/// external_login: first sight provisions user+event+session atomically; second
+/// sight maps to the same user and creates only another session.
 #[tokio::test]
 async fn external_login_is_idempotent_and_issues_each_session() {
     let Some(pool) = test_pool().await else { return };
@@ -1130,15 +1130,15 @@ async fn external_login_is_idempotent_and_issues_each_session() {
         .await
         .unwrap();
     assert!(!created2, "second login must not provision");
-    assert_eq!(again.user_id, first.user_id, "same identity mapped to different players");
+    assert_eq!(again.user_id, first.user_id, "same identity mapped to different users");
     assert_ne!(again.token, first.token, "each login must issue its own session");
     assert_eq!(registered_events(&pool, &first.user_id).await, 1, "no second event");
 
-    cleanup_player(&pool, &first.user_id).await;
+    cleanup_user(&pool, &first.user_id).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn concurrent_first_logins_create_one_player_event_and_two_sessions() {
+async fn concurrent_first_logins_create_one_user_event_and_two_sessions() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let sub = format!("race-first-{}", suffix());
@@ -1163,7 +1163,7 @@ async fn concurrent_first_logins_create_one_player_event_and_two_sessions() {
     gate.rollback().await.unwrap();
     let (first, second) = (first.await.unwrap().unwrap(), second.await.unwrap().unwrap());
     let families: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM accounts.token_families WHERE player_id = $1::uuid",
+        "SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid",
     )
     .bind(&first.0.user_id)
     .fetch_one(&pool)
@@ -1171,7 +1171,7 @@ async fn concurrent_first_logins_create_one_player_event_and_two_sessions() {
     .unwrap();
     let events = registered_events(&pool, &first.0.user_id).await;
 
-    cleanup_player(&pool, &first.0.user_id).await;
+    cleanup_user(&pool, &first.0.user_id).await;
 
     assert!(both_waiting, "both first-logins must block on the exact identity key");
     assert_eq!(first.0.user_id, second.0.user_id);
@@ -1218,7 +1218,7 @@ async fn link_racing_first_login_has_only_two_coherent_outcomes() {
     let link = link.await.unwrap();
     let (login_session, created) = login.await.unwrap().unwrap();
     let identity_owner: String = sqlx::query_scalar(
-        "SELECT player_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1",
+        "SELECT user_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1",
     )
     .bind(&sub)
     .fetch_one(&pool)
@@ -1226,9 +1226,9 @@ async fn link_racing_first_login_has_only_two_coherent_outcomes() {
     .unwrap();
     let login_events = registered_events(&pool, &login_session.user_id).await;
 
-    cleanup_player(&pool, &owner.user_id).await;
+    cleanup_user(&pool, &owner.user_id).await;
     if login_session.user_id != owner.user_id {
-        cleanup_player(&pool, &login_session.user_id).await;
+        cleanup_user(&pool, &login_session.user_id).await;
     }
 
     assert!(both_waiting, "link and first-login must block on the exact same key");
@@ -1275,8 +1275,8 @@ async fn link_identity_attaches_and_rejects_duplicates() {
     let err = svc.link_identity(&other.user_id, "epic", &sub).await.unwrap_err();
     assert_eq!(err.status, opsapi::Status::Conflict);
 
-    cleanup_player(&pool, &sess.user_id).await;
-    cleanup_player(&pool, &other.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &other.user_id).await;
 }
 
 #[tokio::test]
@@ -1303,9 +1303,9 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
     assert_eq!(got, vec![("epic", a.as_str()), ("epic", b.as_str()), (pw.0.as_str(), pw.1.as_str())]);
     let upper = svc.store.me_row(&sess.user_id.to_uppercase()).await.unwrap().unwrap();
     assert_eq!(upper.user_id, sess.user_id);
-    assert_eq!(me.handle, svc.store.player_summary(&sess.user_id).await.unwrap().unwrap().handle);
+    assert_eq!(me.handle, svc.store.user_summary(&sess.user_id).await.unwrap().unwrap().handle);
 
-    sqlx::query("DELETE FROM accounts.identities WHERE player_id = $1::uuid")
+    sqlx::query("DELETE FROM accounts.identities WHERE user_id = $1::uuid")
         .bind(&sess.user_id)
         .execute(&pool)
         .await
@@ -1319,18 +1319,18 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
     assert!(svc.store.me_row("not-a-uuid").await.unwrap().is_none());
     assert_eq!(svc.me_view("not-a-uuid").await.unwrap_err().status, opsapi::Status::NotFound);
 
-    cleanup_player(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
 }
 
 // ============================================================================
-// Step 10 — `Service::link_identity`'s promotion authority: the player lock,
+// Step 10 — `Service::link_identity`'s promotion authority: the user lock,
 // the pre-insert `had_real` read, and the same-tx `user.promoted` emit.
 // ============================================================================
 
 /// The race Step 9 exists for: `identity_lock_key` is `(provider, subject)`-scoped, so
 /// two links of DIFFERENT providers to the same guest never share it — before the
-/// player lock, both readers would see "no real identity" under READ COMMITTED and
-/// both would emit. Gates on `player_lock_key`, mirroring
+/// user lock, both readers would see "no real identity" under READ COMMITTED and
+/// both would emit. Gates on `user_lock_key`, mirroring
 /// `link_racing_first_login_has_only_two_coherent_outcomes`'s gate on
 /// `identity_lock_key`, and asserts a count of exactly one after both tasks commit —
 /// no sleep, no timing assumption.
@@ -1339,9 +1339,9 @@ async fn concurrent_links_of_different_providers_emit_exactly_one_promotion() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let guest = svc.create_guest(test_client()).await.unwrap();
-    let key = store::player_lock_key(&guest.user_id);
+    let key = store::user_lock_key(&guest.user_id);
     let mut gate = pool.begin().await.unwrap();
-    svc.store.lock_player_tx(&mut gate, &guest.user_id).await.unwrap();
+    svc.store.lock_user_tx(&mut gate, &guest.user_id).await.unwrap();
 
     let epic_sub = format!("promo-epic-{}", suffix());
     let google_sub = format!("promo-google-{}", suffix());
@@ -1372,7 +1372,7 @@ async fn concurrent_links_of_different_providers_emit_exactly_one_promotion() {
     let expected_sub = if to_provider == "epic" { &epic_sub } else { &google_sub };
     let matches_row: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM accounts.identities \
-          WHERE provider = $1 AND subject = $2 AND player_id = $3::uuid)",
+          WHERE provider = $1 AND subject = $2 AND user_id = $3::uuid)",
     )
     .bind(&to_provider)
     .bind(expected_sub)
@@ -1381,10 +1381,10 @@ async fn concurrent_links_of_different_providers_emit_exactly_one_promotion() {
     .await
     .unwrap();
 
-    cleanup_player(&pool, &guest.user_id).await;
+    cleanup_user(&pool, &guest.user_id).await;
 
     assert_eq!(promoted, 1, "two racing different-provider links must emit exactly one promotion");
-    assert!(both_waiting, "both links must block on the exact player key");
+    assert!(both_waiting, "both links must block on the exact user key");
     assert!(epic_result.is_ok(), "different-provider links must not conflict: {epic_result:?}");
     assert!(google_result.is_ok(), "different-provider links must not conflict: {google_result:?}");
     assert!(matches!(to_provider.as_str(), "epic" | "google"), "unexpected to_provider: {to_provider}");
@@ -1418,7 +1418,7 @@ async fn link_identity_rolls_back_row_and_event_when_append_fails() {
     .unwrap();
     let promoted = promoted_events(&pool, &guest.user_id).await;
 
-    cleanup_player(&pool, &guest.user_id).await;
+    cleanup_user(&pool, &guest.user_id).await;
 
     assert_eq!(err.status, opsapi::Status::Internal);
     assert!(
@@ -1450,7 +1450,7 @@ async fn link_identity_conflict_on_foreign_identity_writes_and_emits_nothing() {
         .unwrap_err();
 
     let identity_owner: String = sqlx::query_scalar(
-        "SELECT player_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1",
+        "SELECT user_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1",
     )
     .bind(&sub)
     .fetch_one(&pool)
@@ -1458,15 +1458,15 @@ async fn link_identity_conflict_on_foreign_identity_writes_and_emits_nothing() {
     .unwrap();
     let promoted = promoted_events(&pool, &challenger.user_id).await;
 
-    cleanup_player(&pool, &owner.user_id).await;
-    cleanup_player(&pool, &challenger.user_id).await;
+    cleanup_user(&pool, &owner.user_id).await;
+    cleanup_user(&pool, &challenger.user_id).await;
 
     assert_eq!(err.status, opsapi::Status::Conflict);
     assert_eq!(identity_owner, owner.user_id, "the identity must still belong to its original owner");
     assert_eq!(promoted, 0, "a rejected challenger link must never promote");
 }
 
-/// Re-linking the identity a player already owns is idempotent
+/// Re-linking the identity a user already owns is idempotent
 /// ([`store::LinkOutcome::AlreadyLinked`]). The second call's `!had_real` is what
 /// suppresses its emit here — the first link's row now makes `had_real` true —
 /// not `outcome == Linked`, which the second call never satisfies either.
@@ -1484,7 +1484,7 @@ async fn relinking_same_identity_is_idempotent_with_no_second_promotion() {
     let second = svc.link_identity(&guest.user_id, "epic", &sub).await.unwrap();
     let promoted = promoted_events(&pool, &guest.user_id).await;
 
-    cleanup_player(&pool, &guest.user_id).await;
+    cleanup_user(&pool, &guest.user_id).await;
 
     assert_eq!(second, store::LinkOutcome::AlreadyLinked);
     assert_eq!(promoted, 1, "re-linking the same identity must not emit a second promotion");
@@ -1511,14 +1511,14 @@ async fn guest_linking_real_provider_emits_promotion_with_correct_providers() {
     .await
     .unwrap();
 
-    cleanup_player(&pool, &guest.user_id).await;
+    cleanup_user(&pool, &guest.user_id).await;
 
     assert_eq!(from_provider, "guest");
     assert_eq!(to_provider, "epic");
 }
 
 /// A guest linking a SECOND guest identity satisfies `outcome == Linked && !had_real`
-/// (guest is excluded from `has_real_identity_tx`, so a guest-only player always
+/// (guest is excluded from `has_real_identity_tx`, so a guest-only user always
 /// reads `had_real == false`) — only `provider != GUEST` stops this from promoting
 /// a guest to itself. `user.promoted` is durable and 7-day-retained, and a
 /// starter-grant consumer keys off it, so a bogus guest-to-guest promotion is a
@@ -1533,16 +1533,16 @@ async fn guest_linking_second_guest_identity_emits_no_promotion() {
     let outcome = svc.link_identity(&guest.user_id, GUEST, &sub).await.unwrap();
     let promoted = promoted_events(&pool, &guest.user_id).await;
 
-    cleanup_player(&pool, &guest.user_id).await;
+    cleanup_user(&pool, &guest.user_id).await;
 
     assert_eq!(outcome, store::LinkOutcome::Linked);
     assert_eq!(promoted, 0, "linking a second guest identity must never promote");
 }
 
-/// A player that already holds a non-guest identity (here `dev`, from `register`)
+/// A user that already holds a non-guest identity (here `dev`, from `register`)
 /// links a second real provider without triggering a re-promotion.
 #[tokio::test]
-async fn non_guest_player_linking_second_provider_emits_nothing() {
+async fn non_guest_user_linking_second_provider_emits_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let owner = svc
@@ -1554,15 +1554,15 @@ async fn non_guest_player_linking_second_provider_emits_nothing() {
     let outcome = svc.link_identity(&owner.user_id, "google", &sub).await.unwrap();
     let promoted = promoted_events(&pool, &owner.user_id).await;
 
-    cleanup_player(&pool, &owner.user_id).await;
+    cleanup_user(&pool, &owner.user_id).await;
 
     assert_eq!(outcome, store::LinkOutcome::Linked);
-    assert_eq!(promoted, 0, "a player with an existing real identity must never re-promote");
+    assert_eq!(promoted, 0, "a user with an existing real identity must never re-promote");
 }
 
 /// Drives the whole Epic OAuth LINK flow against a mock Epic (local JWKS + local
 /// token endpoint): the callback exchanges the code, verifies the id_token and
-/// links the Epic identity to the session's player — no real Epic (Go's
+/// links the Epic identity to the session's user — no real Epic (Go's
 /// TestEpicOAuthLinkFlow).
 #[tokio::test(flavor = "multi_thread")]
 async fn epic_oauth_link_flow_end_to_end() {
@@ -1616,7 +1616,7 @@ async fn epic_oauth_link_flow_end_to_end() {
         .unwrap(),
     );
 
-    // A logged-in dev player to link onto.
+    // A logged-in dev user to link onto.
     let sess = svc
         .register(format!("oauth-{}@test.local", suffix()), "pw".into(), "Linker".into(), test_client())
         .await
@@ -1651,10 +1651,10 @@ async fn epic_oauth_link_flow_end_to_end() {
     let ids = svc.store.me_row(&sess.user_id).await.unwrap().unwrap().identities;
     assert!(
         ids.iter().any(|i| i.provider == "epic" && i.subject == epic_acct),
-        "epic identity not linked to player; got {ids:?}"
+        "epic identity not linked to user; got {ids:?}"
     );
 
-    cleanup_player(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
 }
 
 /// Spins up a mock Epic (local JWKS + token endpoint minting an id_token whose
@@ -1725,24 +1725,24 @@ async fn epic_link_harness(
     (client, base, oauth)
 }
 
-/// A LINK flow whose Epic account is already bound to a DIFFERENT player must NOT
-/// read as success: the callback redirects to `/?epic=error` and the linking player
+/// A LINK flow whose Epic account is already bound to a DIFFERENT user must NOT
+/// read as success: the callback redirects to `/?epic=error` and the linking user
 /// gains no epic identity (the false-success bug this fix closes).
 #[tokio::test(flavor = "multi_thread")]
-async fn epic_link_cross_player_collision_is_error() {
+async fn epic_link_cross_user_collision_is_error() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
 
     let epic_acct = format!("epicacct-{}", suffix());
 
-    // Player A already owns the Epic identity.
+    // User A already owns the Epic identity.
     let a = svc
         .register(format!("a-{}@test.local", suffix()), "pw".into(), "A".into(), test_client())
         .await
         .unwrap();
     svc.link_identity(&a.user_id, "epic", &epic_acct).await.unwrap();
 
-    // Player B, logged in, tries to link the SAME Epic account.
+    // User B, logged in, tries to link the SAME Epic account.
     let b = svc
         .register(format!("b-{}@test.local", suffix()), "pw".into(), "B".into(), test_client())
         .await
@@ -1763,7 +1763,7 @@ async fn epic_link_cross_player_collision_is_error() {
     assert_eq!(
         resp.headers().get("location").unwrap().to_str().unwrap(),
         "/?epic=error",
-        "a cross-player collision must not report linked"
+        "a cross-user collision must not report linked"
     );
 
     let ids = svc.store.me_row(&b.user_id).await.unwrap().unwrap().identities;
@@ -1772,14 +1772,14 @@ async fn epic_link_cross_player_collision_is_error() {
         "B must not gain an epic identity on collision; got {ids:?}"
     );
 
-    cleanup_player(&pool, &a.user_id).await;
-    cleanup_player(&pool, &b.user_id).await;
+    cleanup_user(&pool, &a.user_id).await;
+    cleanup_user(&pool, &b.user_id).await;
 }
 
-/// A LINK flow re-linking the player's OWN already-linked Epic account is
+/// A LINK flow re-linking the user's OWN already-linked Epic account is
 /// idempotent: `/?epic=linked` and no duplicate identity row.
 #[tokio::test(flavor = "multi_thread")]
-async fn epic_link_same_player_is_idempotent() {
+async fn epic_link_same_user_is_idempotent() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
 
@@ -1816,7 +1816,7 @@ async fn epic_link_same_player_is_idempotent() {
         .count();
     assert_eq!(epic_rows, 1, "re-link must not duplicate the identity row; got {ids:?}");
 
-    cleanup_player(&pool, &a.user_id).await;
+    cleanup_user(&pool, &a.user_id).await;
 }
 
 /// Backdates a state's `created_at` past the TTL so a redemption sees it as expired
@@ -2252,7 +2252,7 @@ fn binding_from_set_cookie(resp: &reqwest::Response) -> String {
 
 /// The security-boundary regression (Step 15a): a store outage during `start`
 /// with a Bearer present must NOT be folded into "no session" — that silently
-/// downgrades a LINK into a LOGIN that provisions a NEW player at callback
+/// downgrades a LINK into a LOGIN that provisions a NEW user at callback
 /// (duplicate-account risk). It must fail closed with 503 (the verifier.rs
 /// "503-not-401" precedent) and mint NO redeemable state. On the old code this
 /// returned 200 with a LOGIN-mode state.
@@ -2296,7 +2296,7 @@ async fn epic_start_store_error_is_503_and_mints_no_state() {
 
 /// Happy-path LINK: a healthy store + a valid bearer session ⇒ 200 and the minted
 /// state carries the NON-EMPTY session token (a genuine LINK flow bound to the
-/// caller's player).
+/// caller's user).
 #[tokio::test(flavor = "multi_thread")]
 async fn epic_start_valid_session_mints_link_state() {
     let Some(pool) = test_pool().await else { return };
@@ -2329,7 +2329,7 @@ async fn epic_start_valid_session_mints_link_state() {
         "a valid bearer must mint a LINK state carrying the caller's session token"
     );
 
-    cleanup_player(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
 }
 
 /// Happy-path LOGIN: no bearer ⇒ 200 and the minted state carries an EMPTY session

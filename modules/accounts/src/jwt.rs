@@ -1,4 +1,4 @@
-//! Access tokens, ES256 JWTs signed with a live key of `signing_keys` (a player's, a token
+//! Access tokens, ES256 JWTs signed with a live key of `signing_keys` (a user's, a token
 //! exchange's and a service client's), and their verification against the live keys and the
 //! unexpired revocations.
 
@@ -26,7 +26,7 @@ pub(crate) const ACTIVE_KEY_CACHE_TTL: Duration = Duration::from_secs(60);
 pub(crate) const ACCESS_TTL_SECS: i64 = ACCESS_TTL_MINUTES as i64 * 60;
 
 /// The claims of one access token. `sid` is the token family's id, `aud` its client's
-/// audience, `preferred_username` the player's handle; `root_domains` is present only when
+/// audience, `preferred_username` the user's handle; `root_domains` is present only when
 /// the client lists some.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AccessClaims {
@@ -84,7 +84,7 @@ pub(crate) struct ResourceAnswer {
 pub(crate) const ID_TOKEN_TYP: &str = "JWT";
 
 /// The claims of one id_token (OIDC Core 1.0 section 2). `aud` is the client's id,
-/// `auth_time` when the player logged in, `nonce` the authorization request's when it sent
+/// `auth_time` when the user logged in, `nonce` the authorization request's when it sent
 /// one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct IdClaims {
@@ -99,7 +99,7 @@ pub(crate) struct IdClaims {
     pub(crate) preferred_username: String,
 }
 
-/// `(family_id, player_id, client_id, revoked_at_unix)` of one revoked subject.
+/// `(family_id, user_id, client_id, revoked_at_unix)` of one revoked subject.
 type RevocationRow = (Option<String>, Option<String>, Option<String>, i64);
 
 struct ActiveKey {
@@ -158,7 +158,7 @@ impl Tokens {
         self.keys.clone()
     }
 
-    /// The claims of the token `minted` stamped in family `sid` for player `sub`.
+    /// The claims of the token `minted` stamped in family `sid` for user `sub`.
     pub(crate) fn claims(&self, sub: &str, sid: &str, minted: &MintedAccess) -> AccessClaims {
         AccessClaims {
             iss: self.issuer.clone(),
@@ -177,7 +177,7 @@ impl Tokens {
 
     /// The claims of the token a token exchange mints at `now` (Unix seconds) from `subject`,
     /// an access token of this issuer: `aud`, `root_domains` and `resources` (`[grant]`) from
-    /// `answer`, the subject's player, client, family and handle, and an `exp` never past the
+    /// `answer`, the subject's user, client, family and handle, and an `exp` never past the
     /// subject's.
     fn resource_claims(&self, subject: &AccessClaims, answer: ResourceAnswer, now: i64) -> AccessClaims {
         AccessClaims {
@@ -324,7 +324,7 @@ impl Tokens {
     }
 
     /// The length of the longest token this issuer signs for a client of `audience` and
-    /// `root_domains`: the longest player id, client id and JSON-escaped handle. Reads a stale
+    /// `root_domains`: the longest user id, client id and JSON-escaped handle. Reads a stale
     /// signing key on `conn`.
     pub(crate) async fn longest_token_bytes(
         &self,
@@ -421,16 +421,16 @@ impl Tokens {
     pub(crate) async fn snapshot(&self) -> anyhow::Result<TokenStateSnapshot> {
         let keys = self.keys.jwks().await?.keys.clone();
         let rows: Vec<RevocationRow> = sqlx::query_as(
-            "SELECT family_id::text, player_id::text, client_id, \
+            "SELECT family_id::text, user_id::text, client_id, \
                     ceil(extract(epoch FROM max(revoked_at)))::bigint \
                FROM accounts.token_revocations WHERE expires_at > now() \
-              GROUP BY family_id, player_id, client_id ORDER BY 1, 2, 3",
+              GROUP BY family_id, user_id, client_id ORDER BY 1, 2, 3",
         )
         .fetch_all(&self.pool)
         .await?;
         let mut snapshot = TokenStateSnapshot { issuer: self.issuer.clone(), keys, ..Default::default() };
-        for (family, player, client, revoked_at_unix) in rows {
-            match (family, player, client) {
+        for (family, user, client, revoked_at_unix) in rows {
+            match (family, user, client) {
                 (Some(family), _, _) => snapshot.revoked_families.push(family),
                 (None, Some(id), _) => snapshot.revoked_users.push(Revoked { id, revoked_at_unix }),
                 (None, None, Some(id)) => snapshot.revoked_clients.push(Revoked { id, revoked_at_unix }),
@@ -442,7 +442,7 @@ impl Tokens {
 }
 
 impl Tokens {
-    /// The claims of the id_token issued to `client_id` at `iat` for player `sub` of `handle`,
+    /// The claims of the id_token issued to `client_id` at `iat` for user `sub` of `handle`,
     /// who logged in at `auth_time`. It lives as long as an access token.
     pub(crate) fn id_claims(
         &self,
@@ -533,7 +533,7 @@ impl Tokens {
     /// of `audiences`, not past `exp` by more than [`ACCESS_EXP_LEEWAY`]. A token with
     /// `is_service_account` set decodes as [`ServiceClaims`] and only its client's cut-off
     /// refuses it; any other decodes as [`AccessClaims`] and [`Tokens::cut_off`] refuses it.
-    /// Whether its player or client still exists is the caller's check.
+    /// Whether its user or client still exists is the caller's check.
     pub(crate) fn verify_for(
         snapshot: &TokenStateSnapshot,
         token: &str,
@@ -552,17 +552,17 @@ impl Tokens {
             if Tokens::cut_off(snapshot, &claims) {
                 return None;
             }
-            Verified::Player(claims)
+            Verified::User(claims)
         };
         let exp = match &verified {
-            Verified::Player(claims) => claims.exp,
+            Verified::User(claims) => claims.exp,
             Verified::Client(claims) => claims.exp,
         };
         (now <= exp.saturating_add(ACCESS_EXP_LEEWAY.as_secs() as i64)).then_some(verified)
     }
 
     /// Whether a revocation of `snapshot` refuses `claims`: its family is revoked, or its
-    /// player or client was revoked at or after its `iat`.
+    /// user or client was revoked at or after its `iat`.
     pub(crate) fn cut_off(snapshot: &TokenStateSnapshot, claims: &AccessClaims) -> bool {
         snapshot.revoked_families.contains(&claims.sid)
             || revoked_since(&snapshot.revoked_users, &claims.sub, claims.iat)
@@ -606,11 +606,11 @@ impl Tokens {
     }
 }
 
-/// What [`Tokens::verify_for`] accepted: a player's token (a login or exchanged one) or a
+/// What [`Tokens::verify_for`] accepted: a user's token (a login or exchanged one) or a
 /// service client's.
 #[derive(Debug)]
 pub(crate) enum Verified {
-    Player(AccessClaims),
+    User(AccessClaims),
     Client(ServiceClaims),
 }
 

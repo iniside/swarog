@@ -1,11 +1,11 @@
-//! `accounts` — player identity (port of Go's `modules/accounts`). It owns schema
+//! `accounts` — user identity (port of Go's `modules/accounts`). It owns schema
 //! `accounts` and is a trusted VERIFIER of external identities: the production model
 //! is federation (the EOS Connect shape) — the backend checks an IdP's signed token,
 //! never holds a password, except for the `password` provider: login is always on,
 //! self-registration is gated behind `ACCOUNTS_OPEN_REGISTRATION` (explicit opt-in,
 //! default OFF, loud warn when set). Its subject is the email after [`normalize_email`]. One
-//! product-scoped `player_id`, many credential providers over it
-//! (`identities(provider, subject) → player_id`), ES256 JWT access tokens
+//! product-scoped `user_id`, many credential providers over it
+//! (`identities(provider, subject) → user_id`), ES256 JWT access tokens
 //! ([`accountsapi::ACCESS_TTL_MINUTES`]-minute, signed in `jwt`) renewed by rotating
 //! opaque refresh tokens whose family lives at most 30 days.
 //!
@@ -18,13 +18,13 @@
 //!     createGuest/refresh/me/link/beginDelete/deleteAccount, ALL contributed as gateway
 //!     operations UNCONDITIONALLY — the dev/provider gating lives at the impl (see
 //!     `ops.rs`).
-//!   - `accounts.directory` ([`accountsapi::Directory`]) — wire-only player lookup by
-//!     id or `Name#1234` handle, for a consumer that renders or validates a player
+//!   - `accounts.directory` ([`accountsapi::Directory`]) — wire-only user lookup by
+//!     id or `Name#1234` handle, for a consumer that renders or validates a user
 //!     other than its own caller.
 //!   - `accounts.client_directory` ([`accountsapi::ClientDirectory`]) — wire-only OIDC
 //!     client lookup by id, for authz to check a client principal before a write.
 //!   - `accounts.token_verifier` ([`accountsapi::TokenVerifier`]) — wire-only verification of
-//!     an access token for a resource server's own audiences (a player's or a service client's).
+//!     an access token for a resource server's own audiences (a user's or a service client's).
 //!   - `accounts.service_tokens` ([`accountsapi::ServiceTokens`]) — wire-only mint of a confidential
 //!     client's service token, the `client_credentials` grant of `/accounts/oidc/token` without HTTP.
 //!   - `/accounts/oidc/token` grant `client_credentials` — a confidential client's service token, its
@@ -38,7 +38,7 @@
 //!
 //! Durable-events rule (deliberate deviation from Go's plain `Emit`):
 //! `user.registered` is emitted via `bus::emit_tx` INSIDE the registration store
-//! transaction — the event is durable iff the player row is.
+//! transaction — the event is durable iff the user row is.
 
 mod admin;
 mod admin_client_label;
@@ -81,7 +81,7 @@ use crate::password::{hash_password, ArgonVerifier, PasswordVerifier, DUMMY_HASH
 use crate::providers::{
     CredentialVerifier, ProviderConfig, Providers, Resolution, VerifiedSubject, VerifyError, GUEST,
 };
-use crate::store::{LinkOutcome, Player, Store, StoreError};
+use crate::store::{LinkOutcome, User, Store, StoreError};
 use crate::web::session::NewBrowserSession;
 
 /// Input caps enforced before any expensive verifier, Argon2, RPC, or database work.
@@ -124,8 +124,8 @@ impl PasswordRefusal {
 
 /// What [`Service::reset_password`] did.
 pub(crate) enum PasswordReset {
-    NoPlayer,
-    /// The player signs in with no password; nothing changed.
+    NoUser,
+    /// The user signs in with no password; nothing changed.
     NoPassword,
     /// The new password, shown once, and the emails it signs in with.
     Reset { emails: Vec<String>, password: String },
@@ -191,43 +191,43 @@ static SCHEMA_DDL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         r#"
 CREATE SCHEMA IF NOT EXISTS accounts;
 
-CREATE TABLE IF NOT EXISTS accounts.players (
+CREATE TABLE IF NOT EXISTS accounts.users (
 	id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	display_name  text        NOT NULL,
 	discriminator text        NOT NULL,
 	created_at    timestamptz NOT NULL DEFAULT now()
 );
 -- The handle authority: display names are NOT unique, so `Name#1234` is what addresses a
--- player, and THIS table decides which pairs are free. Minting INSERTs a claim here and
--- retries what the unique key rejects; deleting a player NULLs `player_id` and keeps the
+-- user, and THIS table decides which pairs are free. Minting INSERTs a claim here and
+-- retries what the unique key rejects; deleting a user NULLs `user_id` and keeps the
 -- row, so a freed handle is refused by the same key that refuses a live one and can never
--- be re-minted (impersonation-by-recycling). NO foreign key to `players`: the cascade
+-- be re-minted (impersonation-by-recycling). NO foreign key to `users`: the cascade
 -- would take the reservation with the row it exists to outlive.
--- Every live player has a row here — an `accounts` schema without one per player is
+-- Every live user has a row here — an `accounts` schema without one per user is
 -- wiped and rebooted (wipe-over-migrations), never backfilled.
 CREATE TABLE IF NOT EXISTS accounts.handles (
 	display_name_lower text NOT NULL,
 	discriminator      text NOT NULL,
-	player_id          uuid,
+	user_id            uuid,
 	claimed_at         timestamptz NOT NULL DEFAULT now(),
 	PRIMARY KEY (display_name_lower, discriminator)
 );
 
--- The confirmation ticket `begin_delete` mints. One live ticket per player (the primary
--- key), so a repeated call returns the same one; it dies with the player through the
+-- The confirmation ticket `begin_delete` mints. One live ticket per user (the primary
+-- key), so a repeated call returns the same one; it dies with the user through the
 -- cascade, unlike the reservation and the receipt.
 CREATE TABLE IF NOT EXISTS accounts.delete_tickets (
-	player_id  uuid PRIMARY KEY REFERENCES accounts.players(id) ON DELETE CASCADE,
+	user_id    uuid PRIMARY KEY REFERENCES accounts.users(id) ON DELETE CASCADE,
 	ticket     text        NOT NULL,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	expires_at timestamptz NOT NULL
 );
 
 -- The permanent record of one completed deletion: what an internal-edge replay of
--- `delete_account` is answered from after the player row is gone. NO foreign key to
--- `players`, for the same reason as `handles`.
+-- `delete_account` is answered from after the user row is gone. NO foreign key to
+-- `users`, for the same reason as `handles`.
 CREATE TABLE IF NOT EXISTS accounts.deletion_receipts (
-	player_id  uuid PRIMARY KEY,
+	user_id    uuid PRIMARY KEY,
 	handle     text        NOT NULL,
 	ticket     text        NOT NULL,
 	deleted_at timestamptz NOT NULL DEFAULT now()
@@ -236,7 +236,7 @@ CREATE TABLE IF NOT EXISTS accounts.deletion_receipts (
 CREATE TABLE IF NOT EXISTS accounts.identities (
 	provider    text NOT NULL,
 	subject     text NOT NULL,
-	player_id   uuid NOT NULL REFERENCES accounts.players(id) ON DELETE CASCADE,
+	user_id     uuid NOT NULL REFERENCES accounts.users(id) ON DELETE CASCADE,
 	secret_hash text,                         -- password: argon2id PHC; guest: SHA-256 digest
 	created_at  timestamptz NOT NULL DEFAULT now(),
 	last_used_at timestamptz,                 -- the newest session family minted through it
@@ -248,7 +248,7 @@ CREATE TABLE IF NOT EXISTS accounts.identities (
 -- an operation.
 CREATE TABLE IF NOT EXISTS accounts.browser_sessions (
 	token_digest bytea PRIMARY KEY,
-	player_id    uuid        NOT NULL REFERENCES accounts.players(id) ON DELETE CASCADE,
+	user_id      uuid        NOT NULL REFERENCES accounts.users(id) ON DELETE CASCADE,
 	csrf_token   text        NOT NULL,
 	created_at   timestamptz NOT NULL DEFAULT now(),
 	expires_at   timestamptz NOT NULL
@@ -277,7 +277,7 @@ CREATE TABLE IF NOT EXISTS accounts.oidc_clients (
 -- family's row is deleted, and its refresh tokens with it.
 CREATE TABLE IF NOT EXISTS accounts.token_families (
 	id                uuid PRIMARY KEY,
-	player_id         uuid        NOT NULL REFERENCES accounts.players(id) ON DELETE CASCADE,
+	user_id           uuid        NOT NULL REFERENCES accounts.users(id) ON DELETE CASCADE,
 	client_id         text        NOT NULL REFERENCES accounts.oidc_clients(client_id) ON DELETE CASCADE,
 	created_at        timestamptz NOT NULL DEFAULT now(),
 	-- The newest access token's expiry, moved forward by every mint in the family.
@@ -288,7 +288,7 @@ CREATE TABLE IF NOT EXISTS accounts.token_families (
 -- it minted: it is the only record that can tell a replay from an unknown token.
 CREATE TABLE IF NOT EXISTS accounts.refresh_tokens (
 	token       text PRIMARY KEY,
-	player_id   uuid        NOT NULL REFERENCES accounts.players(id) ON DELETE CASCADE,
+	user_id     uuid        NOT NULL REFERENCES accounts.users(id) ON DELETE CASCADE,
 	family_id   uuid        NOT NULL REFERENCES accounts.token_families(id) ON DELETE CASCADE,
 	issued_at   timestamptz NOT NULL DEFAULT now(),
 	expires_at  timestamptz NOT NULL,
@@ -296,16 +296,16 @@ CREATE TABLE IF NOT EXISTS accounts.refresh_tokens (
 	replaced_by text
 );
 
--- Access-token revocations, read by every verifier. No foreign keys: a deleted player's or
+-- Access-token revocations, read by every verifier. No foreign keys: a deleted user's or
 -- client's row must outlive the cascade until every token it refuses has expired.
 CREATE TABLE IF NOT EXISTS accounts.token_revocations (
 	id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	family_id  uuid,
-	player_id  uuid,
+	user_id    uuid,
 	client_id  text,
 	revoked_at timestamptz NOT NULL,
 	expires_at timestamptz NOT NULL,
-	CHECK (num_nonnulls(family_id, player_id, client_id) = 1)
+	CHECK (num_nonnulls(family_id, user_id, client_id) = 1)
 );
 
 -- Authorization codes of /accounts/oidc/authorize, keyed by the code's SHA-256 digest. A
@@ -313,12 +313,12 @@ CREATE TABLE IF NOT EXISTS accounts.token_revocations (
 -- session_digest is the browser session the code was issued under. Deleting the session
 -- (logout, prune, login rotation, reset) sets it NULL rather than deleting the row: a code
 -- redeems only while it is set, and a redeemed row must stay for replay detection. It is
--- declared after player_id so the insert's foreign-key checks lock the player row before the
+-- declared after user_id so the insert's foreign-key checks lock the user row before the
 -- session row, the order a reset locks them (the checks fire in constraint-creation order).
 CREATE TABLE IF NOT EXISTS accounts.oidc_codes (
 	code_digest    bytea PRIMARY KEY,
 	client_id      text        NOT NULL REFERENCES accounts.oidc_clients(client_id) ON DELETE CASCADE,
-	player_id      uuid        NOT NULL REFERENCES accounts.players(id) ON DELETE CASCADE,
+	user_id        uuid        NOT NULL REFERENCES accounts.users(id) ON DELETE CASCADE,
 	session_digest bytea       REFERENCES accounts.browser_sessions(token_digest) ON DELETE SET NULL,
 	redirect_uri   text        NOT NULL,
 	code_challenge text        NOT NULL,
@@ -332,12 +332,12 @@ CREATE TABLE IF NOT EXISTS accounts.oidc_codes (
 );
 
 -- Device authorization grants (RFC 8628), keyed by the device_code's SHA-256 digest; the
--- user_code the player types is stored as its digest too. A row stays until the replay window
+-- user_code the user types is stored as its digest too. A row stays until the replay window
 -- passes its expiry, so a replayed device_code can still find its redemption. Approval sets
--- player_id, session_digest and auth_time from the approving browser session. Deleting that
+-- user_id, session_digest and auth_time from the approving browser session. Deleting that
 -- session sets session_digest NULL, and an approved code redeems only while it is set.
--- player_id is declared before session_digest so the approval's foreign-key checks lock the
--- player row before the session row, the order a reset locks them.
+-- user_id is declared before session_digest so the approval's foreign-key checks lock the
+-- user row before the session row, the order a reset locks them.
 CREATE TABLE IF NOT EXISTS accounts.device_codes (
 	device_code_digest bytea PRIMARY KEY,
 	user_code_digest   bytea       NOT NULL UNIQUE,
@@ -348,7 +348,7 @@ CREATE TABLE IF NOT EXISTS accounts.device_codes (
 	expires_at         timestamptz NOT NULL,
 	status             text        NOT NULL DEFAULT 'pending'
 		CHECK (status IN ('pending', 'approved', 'denied')),
-	player_id          uuid        REFERENCES accounts.players(id) ON DELETE CASCADE,
+	user_id            uuid        REFERENCES accounts.users(id) ON DELETE CASCADE,
 	session_digest     bytea       REFERENCES accounts.browser_sessions(token_digest) ON DELETE SET NULL,
 	auth_time          timestamptz,
 	redeemed_at        timestamptz,
@@ -356,8 +356,8 @@ CREATE TABLE IF NOT EXISTS accounts.device_codes (
 	requested_ip       text        NOT NULL CHECK (octet_length(requested_ip) <= {MAX_DEVICE_IP}),
 	user_agent         text        CHECK (octet_length(user_agent) <= {MAX_DEVICE_UA}),
 	created_at         timestamptz NOT NULL DEFAULT now(),
-	CHECK ((status = 'approved') = (player_id IS NOT NULL AND auth_time IS NOT NULL)),
-	CHECK ((status = 'approved') OR (player_id IS NULL AND auth_time IS NULL AND session_digest IS NULL)),
+	CHECK ((status = 'approved') = (user_id IS NOT NULL AND auth_time IS NOT NULL)),
+	CHECK ((status = 'approved') OR (user_id IS NULL AND auth_time IS NULL AND session_digest IS NULL)),
 	CHECK ((redeemed_at IS NULL) = (family_id IS NULL)),
 	CHECK (redeemed_at IS NULL OR status = 'approved')
 );
@@ -374,11 +374,11 @@ CREATE TABLE IF NOT EXISTS accounts.device_codes (
 /// process memory, so a provider's callback can LB-route to ANY replica: new_state INSERTs
 /// and take_state is a DELETE ... RETURNING scoped to the redeeming provider
 /// (cross-replica exactly-once single-redemption, 10-min TTL as a created_at predicate).
-/// intent decides the callback: login mints a player session for client_id, link attaches the identity
-/// to session_token's player, browser mints a browser session, ends replaces_session (the
+/// intent decides the callback: login mints a user session for client_id, link attaches the identity
+/// to session_token's user, browser mints a browser session, ends replaces_session (the
 /// digest of the browser's previous session cookie) and returns to return_to. Only Epic
-/// has login and link. No player_id and deliberately NO cascade: a LINK row still in
-/// flight when its player is deleted names only that player's session token, and it is
+/// has login and link. No user_id and deliberately NO cascade: a LINK row still in
+/// flight when its user is deleted names only that user's session token, and it is
 /// swept by the same 10-minute TTL prune as any abandoned one. client_id has no FK either:
 /// the mint refuses a client deleted while its login is in flight.
 static OAUTH_STATES_DDL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -542,12 +542,12 @@ pub(crate) enum RefreshPresenter<'a> {
     Client(&'a str),
 }
 
-/// A password [`Service::verify_password`] accepted: the player, the normalised email
+/// A password [`Service::verify_password`] accepted: the user, the normalised email
 /// of its `password` identity and the stored hash the password matched. Minting through
 /// it checks, in the minting transaction, that the identity still stores that hash, so
 /// a sign-in verified just before an operator reset cannot mint after it.
 pub(crate) struct VerifiedPassword {
-    pub(crate) player: Player,
+    pub(crate) user: User,
     email: String,
     hash: String,
 }
@@ -564,7 +564,7 @@ fn delete_store_error(e: sqlx::Error) -> Error {
 }
 
 /// The ONE answer every miss on the delete path gives: an unknown ticket, an expired
-/// one, one belonging to another player, and an unparseable caller id.
+/// one, one belonging to another user, and an unparseable caller id.
 const TICKET_NOT_FOUND: &str = "delete ticket not found";
 
 // ============================================================================
@@ -580,7 +580,7 @@ pub struct Service {
     bus: Arc<Bus>,
     /// Whether password self-registration is open (`ACCOUNTS_OPEN_REGISTRATION`, resolved
     /// in `register`). Gates only `Auth::register`, at the SERVICE level: the HTTP op
-    /// is contributed unconditionally, so the gateway route, the player-QUIC plane and
+    /// is contributed unconditionally, so the gateway route, the client QUIC plane and
     /// the internal mTLS edge face all meet this one guard and answer NotFound when it
     /// is off. Password login has no gate.
     open_registration: bool,
@@ -623,23 +623,23 @@ impl Service {
     /// already capped `client_id` at its op's entry ([`client_id_within_cap`]). With
     /// `via.secret_hash` (a password sign-in) the identity must still store the hash that
     /// was verified, else nothing is minted and the answer is the wrong-password 401. All
-    /// three commit with whatever else that transaction carries (the player row, the
+    /// three commit with whatever else that transaction carries (the user row, the
     /// `user.registered` append); a refresh rotates inside a family and never comes here,
     /// so it never stamps.
     ///
     /// Lock order: whatever the caller already holds (a registration or first external
-    /// login has inserted the player, identity and handle rows; an external login holds the
+    /// login has inserted the user, identity and handle rows; an external login holds the
     /// identity's advisory lock), then the client row (FOR KEY SHARE, so a client delete
-    /// waits for this commit), then the player row (FOR KEY SHARE, taken by the family
+    /// waits for this commit), then the user row (FOR KEY SHARE, taken by the family
     /// insert's FK), BEFORE the identity row (the stamp's UPDATE), the same order
-    /// `delete_player_tx` locks them in (player, then its identities by cascade). Taking
-    /// the client after the caller's rows makes no cycle: a client delete takes no player,
+    /// `delete_user_tx` locks them in (user, then its identities by cascade). Taking
+    /// the client after the caller's rows makes no cycle: a client delete takes no user,
     /// identity or handle lock. The stamp must stay after the first statement that
-    /// references `players`, or a login racing the same player's self-delete can deadlock.
+    /// references `users`, or a login racing the same user's self-delete can deadlock.
     async fn issue_session_tx(
         &self,
         conn: &mut PgConnection,
-        p: &Player,
+        p: &User,
         via: MintedVia<'_>,
         client_id: &str,
     ) -> Result<accountsapi::Session, Error> {
@@ -665,37 +665,37 @@ impl Service {
     }
 
     /// The mint every login and code exchange calls after its grant check: a new token
-    /// family for `player_id` and `client_id`, under `family_id` when given, its refresh
+    /// family for `user_id` and `client_id`, under `family_id` when given, its refresh
     /// root when `grants` lists `refresh_token`, and its first access token, on the caller's
     /// transaction, answered with what that token was minted with. The caller's grant check
-    /// holds the client row FOR KEY SHARE; the family insert takes the player row FOR KEY
+    /// holds the client row FOR KEY SHARE; the family insert takes the user row FOR KEY
     /// SHARE through its FK.
     async fn mint_session_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         client_id: &str,
         grants: clients::MintGrants,
         family_id: Option<&str>,
     ) -> Result<(accountsapi::Session, store::MintedAccess), Error> {
         let family_id = self
             .store
-            .insert_family_tx(conn, player_id, client_id, family_id)
+            .insert_family_tx(conn, user_id, client_id, family_id)
             .await
             .map_err(internal)?;
         let refresh_token = if grants.refresh_token {
             let refresh_token = store::new_token();
             self.store
-                .insert_refresh_root_tx(conn, &refresh_token, player_id, &family_id)
+                .insert_refresh_root_tx(conn, &refresh_token, user_id, &family_id)
                 .await
                 .map_err(internal)?;
             refresh_token
         } else {
             String::new()
         };
-        let (token, minted) = self.sign_access(conn, player_id, &family_id).await?;
+        let (token, minted) = self.sign_access(conn, user_id, &family_id).await?;
         let session = accountsapi::Session {
-            user_id: player_id.to_string(),
+            user_id: user_id.to_string(),
             token,
             refresh_token,
             access_expires_in_secs: store::access_expires_in_secs(),
@@ -703,17 +703,17 @@ impl Service {
         Ok((session, minted))
     }
 
-    /// Mints and signs the next access token of family `family_id` for `player_id`
+    /// Mints and signs the next access token of family `family_id` for `user_id`
     /// ([`store::Store::mint_access_tx`]), reading the client's audience and root domains,
-    /// the player's handle and a stale signing key on `conn`, the caller's transaction.
+    /// the user's handle and a stale signing key on `conn`, the caller's transaction.
     async fn sign_access(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         family_id: &str,
     ) -> Result<(String, store::MintedAccess), Error> {
         let minted = self.store.mint_access_tx(conn, family_id).await.map_err(internal)?;
-        let claims = self.tokens.claims(player_id, family_id, &minted);
+        let claims = self.tokens.claims(user_id, family_id, &minted);
         let token = self.tokens.sign(conn, &claims).await.map_err(|e| internal(format!("{e:#}")))?;
         Ok((token, minted))
     }
@@ -730,7 +730,7 @@ impl Service {
         let session = self
             .issue_session_tx(
                 &mut tx,
-                &verified.player,
+                &verified.user,
                 MintedVia {
                     provider: providers::PASSWORD,
                     subject: &verified.email,
@@ -745,10 +745,10 @@ impl Service {
 
     /// Mints the hosted pages' browser session through the password identity `verified`
     /// matched, stamping it used, only while that identity still stores the verified hash
-    /// (the bearer mint's check, [`Store::stamp_identity_used_tx`]). A refusal, or a player
+    /// (the bearer mint's check, [`Store::stamp_identity_used_tx`]). A refusal, or a user
     /// deleted meanwhile, is the wrong-password 401. The same commit ends the session whose
     /// digest is `replaces`, so a refusal leaves it alive. Lock order as
-    /// [`Service::issue_session_tx`]: the insert's foreign key takes the player row
+    /// [`Service::issue_session_tx`]: the insert's foreign key takes the user row
     /// before the stamp takes the identity, and the replaced session's row comes last.
     pub(crate) async fn issue_password_browser_session(
         &self,
@@ -758,7 +758,7 @@ impl Service {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let Some(minted) = self
             .store
-            .create_browser_session_tx(&mut tx, &verified.player.id)
+            .create_browser_session_tx(&mut tx, &verified.user.id)
             .await
             .map_err(internal)?
         else {
@@ -770,7 +770,7 @@ impl Service {
                 &mut tx,
                 providers::PASSWORD,
                 &verified.email,
-                &verified.player.id,
+                &verified.user.id,
                 Some(&verified.hash),
             )
             .await
@@ -844,9 +844,9 @@ impl Service {
         if !(verified && known_user && valid_input) {
             return Err(Error::unauthorized("invalid credentials"));
         }
-        let (player, hash) = identity.expect("known_user implies identity");
+        let (user, hash) = identity.expect("known_user implies identity");
         Ok(VerifiedPassword {
-            player,
+            user,
             email: email.to_string(),
             hash,
         })
@@ -870,19 +870,19 @@ impl Service {
         .map_err(internal)
     }
 
-    /// Inserts a player with its `password` identity `email` (already normalised) and
+    /// Inserts a user with its `password` identity `email` (already normalised) and
     /// appends `user.registered` on the caller's tx: the core self-registration and the
     /// operator's Create account share. A refusal leaves the tx for the caller to roll back.
-    async fn insert_password_player_tx(
+    async fn insert_password_user_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         email: &str,
         display: &str,
         hash: &str,
-    ) -> Result<Result<Player, PasswordRefusal>, Error> {
+    ) -> Result<Result<User, PasswordRefusal>, Error> {
         let p = match self
             .store
-            .insert_player_with_identity_tx(tx, providers::PASSWORD, email, display, Some(hash))
+            .insert_user_with_identity_tx(tx, providers::PASSWORD, email, display, Some(hash))
             .await
         {
             Ok(p) => p,
@@ -897,19 +897,19 @@ impl Service {
         Ok(Ok(p))
     }
 
-    /// The operator's Create account: a player with a `password` identity `email` (already
+    /// The operator's Create account: a user with a `password` identity `email` (already
     /// normalised) and a fresh random password, inserted with its `user.registered` in
-    /// one tx and no session. Answers the player and the password, which nothing stores
+    /// one tx and no session. Answers the user and the password, which nothing stores
     /// readably.
     pub(crate) async fn create_password_account(
         &self,
         email: &str,
         display: &str,
-    ) -> Result<Result<(Player, String), PasswordRefusal>, Error> {
+    ) -> Result<Result<(User, String), PasswordRefusal>, Error> {
         let password = password::new_password();
         let hash = self.hash_on_permit(password.clone()).await?;
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        match self.insert_password_player_tx(&mut tx, email, display, &hash).await {
+        match self.insert_password_user_tx(&mut tx, email, display, &hash).await {
             Ok(Ok(p)) => {
                 tx.commit().await.map_err(internal)?;
                 Ok(Ok((p, password)))
@@ -926,19 +926,19 @@ impl Service {
     }
 
     /// The operator's Reset password: a fresh random password on every `password` identity
-    /// of the player and, in the same tx, the end of all its logins
-    /// ([`Store::kill_player_families_tx`]: token families, refresh tokens, browser
+    /// of the user and, in the same tx, the end of all its logins
+    /// ([`Store::kill_user_families_tx`]: token families, refresh tokens, browser
     /// sessions), so a signed-in holder of the old password is signed out with it.
-    pub(crate) async fn reset_password(&self, player_id: &str) -> Result<PasswordReset, Error> {
+    pub(crate) async fn reset_password(&self, user_id: &str) -> Result<PasswordReset, Error> {
         let password = password::new_password();
         let hash = self.hash_on_permit(password.clone()).await?;
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        // Takes the player row first, the lock order of every login and refresh.
-        if self.store.kill_player_families_tx(&mut tx, player_id).await.map_err(internal)?.is_none() {
+        // Takes the user row first, the lock order of every login and refresh.
+        if self.store.kill_user_families_tx(&mut tx, user_id).await.map_err(internal)?.is_none() {
             tx.rollback().await.map_err(internal)?;
-            return Ok(PasswordReset::NoPlayer);
+            return Ok(PasswordReset::NoUser);
         }
-        let emails = self.store.set_password_hash_tx(&mut tx, player_id, &hash).await.map_err(internal)?;
+        let emails = self.store.set_password_hash_tx(&mut tx, user_id, &hash).await.map_err(internal)?;
         if emails.is_empty() {
             tx.rollback().await.map_err(internal)?;
             return Ok(PasswordReset::NoPassword);
@@ -955,7 +955,7 @@ impl Service {
         client_id: &str,
     ) -> Result<accountsapi::Session, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        let p = match self.insert_password_player_tx(&mut tx, email, display, hash).await {
+        let p = match self.insert_password_user_tx(&mut tx, email, display, hash).await {
             Ok(Ok(p)) => p,
             Ok(Err(refusal)) => {
                 tx.rollback().await.map_err(internal)?;
@@ -986,7 +986,7 @@ impl Service {
     }
 
     /// Transactional first-login: lock the external identity, re-read under that
-    /// lock, then create at most one player/event while every caller gets its own
+    /// lock, then create at most one user/event while every caller gets its own
     /// session in the same transaction. IdP I/O has already completed before entry.
     pub(crate) async fn external_login(
         &self,
@@ -998,7 +998,7 @@ impl Service {
     ) -> Result<(accountsapi::Session, bool), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let (p, created) =
-            match self.external_player_tx(&mut tx, provider, subject, display_name, secret_hash).await {
+            match self.external_user_tx(&mut tx, provider, subject, display_name, secret_hash).await {
                 Ok(found) => found,
                 Err(err) => {
                     tx.rollback().await.ok();
@@ -1024,16 +1024,16 @@ impl Service {
         Ok((session, created))
     }
 
-    /// `external_login` for a browser sign-in: the same find-or-create, but no player
-    /// session or refresh token. Answers the player and whether it was created.
+    /// `external_login` for a browser sign-in: the same find-or-create, but no user
+    /// session or refresh token. Answers the user and whether it was created.
     pub(crate) async fn external_browser_login(
         &self,
         provider: &str,
         subject: &str,
         display_name: &str,
-    ) -> Result<(Player, bool), Error> {
+    ) -> Result<(User, bool), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        let found = match self.external_player_tx(&mut tx, provider, subject, display_name, None).await {
+        let found = match self.external_user_tx(&mut tx, provider, subject, display_name, None).await {
             Ok(found) => found,
             Err(err) => {
                 tx.rollback().await.ok();
@@ -1045,16 +1045,16 @@ impl Service {
     }
 
     /// Locks the external identity, re-reads under that lock and creates at most one
-    /// player (with its durable `user.registered`) inside `tx`. The caller rolls back
+    /// user (with its durable `user.registered`) inside `tx`. The caller rolls back
     /// on `Err`.
-    async fn external_player_tx(
+    async fn external_user_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         provider: &str,
         subject: &str,
         display_name: &str,
         secret_hash: Option<&str>,
-    ) -> Result<(Player, bool), Error> {
+    ) -> Result<(User, bool), Error> {
         // First statement after BEGIN: every external identity writer shares it.
         self.store
             .lock_identity_tx(tx, provider, subject)
@@ -1062,7 +1062,7 @@ impl Service {
             .map_err(internal)?;
         if let Some(p) = self
             .store
-            .player_by_identity_tx(tx, provider, subject)
+            .user_by_identity_tx(tx, provider, subject)
             .await
             .map_err(internal)?
         {
@@ -1070,7 +1070,7 @@ impl Service {
         }
         let p = match self
             .store
-            .insert_player_with_identity_tx(tx, provider, subject, display_name, secret_hash)
+            .insert_user_with_identity_tx(tx, provider, subject, display_name, secret_hash)
             .await
         {
             Ok(p) => p,
@@ -1125,36 +1125,36 @@ impl Service {
         }
     }
 
-    /// Attaches an already-verified identity to an EXISTING player: the single
+    /// Attaches an already-verified identity to an EXISTING user: the single
     /// tx-owning, lock-taking, emit-owning authority for linking (the `link` op and
     /// the Epic web-OAuth callback both come here; neither opens a transaction).
     ///
-    /// Lock ORDER is part of the contract: the PLAYER lock first, the identity lock
+    /// Lock ORDER is part of the contract: the USER lock first, the identity lock
     /// second. The identity lock alone serializes writers of one `(provider,
-    /// subject)`, which two links of different providers to the same player never
-    /// share — without the player lock both would read "no non-guest identity" under
+    /// subject)`, which two links of different providers to the same user never
+    /// share — without the user lock both would read "no non-guest identity" under
     /// READ COMMITTED and both would emit `user.promoted`. Any future site taking
     /// both takes them in this order (`external_login` takes only the identity lock,
-    /// since it creates a player rather than mutating one).
+    /// since it creates a user rather than mutating one).
     ///
     /// The promotion decision is made HERE, from state read under those locks before
     /// the insert, and its event rides the same transaction as the identity row.
     pub(crate) async fn link_identity(
         &self,
-        player_id: &str,
+        user_id: &str,
         provider: &str,
         subject: &str,
     ) -> Result<LinkOutcome, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         self.store
-            .lock_player_tx(&mut tx, player_id)
+            .lock_user_tx(&mut tx, user_id)
             .await
             .map_err(internal)?;
         self.store
             .lock_identity_tx(&mut tx, provider, subject)
             .await
             .map_err(internal)?;
-        let had_real = match self.store.has_real_identity_tx(&mut tx, player_id).await {
+        let had_real = match self.store.has_real_identity_tx(&mut tx, user_id).await {
             Ok(had_real) => had_real,
             Err(e) => {
                 tx.rollback().await.ok();
@@ -1163,15 +1163,15 @@ impl Service {
         };
         let outcome = match self
             .store
-            .link_identity_tx(&mut tx, player_id, provider, subject)
+            .link_identity_tx(&mut tx, user_id, provider, subject)
             .await
         {
             Ok(outcome) => outcome,
             Err(StoreError::Taken) => {
                 tx.rollback().await.ok();
-                return Err(Error::conflict("identity already linked to another player"));
+                return Err(Error::conflict("identity already linked to another user"));
             }
-            // Linking writes no player row, so the handle mint is not on this path.
+            // Linking writes no user row, so the handle mint is not on this path.
             Err(StoreError::HandleExhausted) => {
                 tx.rollback().await.ok();
                 return Err(Error::internal("link cannot exhaust a handle"));
@@ -1182,7 +1182,7 @@ impl Service {
             }
         };
         if outcome == LinkOutcome::Linked && !had_real && provider != GUEST {
-            if let Err(err) = self.emit_promoted_tx(&mut tx, player_id, provider).await {
+            if let Err(err) = self.emit_promoted_tx(&mut tx, user_id, provider).await {
                 tx.rollback().await.ok();
                 return Err(err);
             }
@@ -1195,7 +1195,7 @@ impl Service {
     async fn emit_promoted_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        player_id: &str,
+        user_id: &str,
         to_provider: &str,
     ) -> Result<(), Error> {
         self.bus
@@ -1203,7 +1203,7 @@ impl Service {
                 AnyTx::new(&mut **tx),
                 &accountsevents::USER_PROMOTED,
                 &accountsevents::UserPromoted {
-                    user_id: player_id.to_string(),
+                    user_id: user_id.to_string(),
                     from_provider: GUEST.to_string(),
                     to_provider: to_provider.to_string(),
                 },
@@ -1212,14 +1212,14 @@ impl Service {
             .map_err(internal)
     }
 
-    /// The `{user_id, display_name, handle, identities}` view of one player — shared
+    /// The `{user_id, display_name, handle, identities}` view of one user — shared
     /// by `me` and `link` so both answer with the same read.
-    async fn me_view(&self, player_id: &str) -> Result<accountsapi::MeView, Error> {
+    async fn me_view(&self, user_id: &str) -> Result<accountsapi::MeView, Error> {
         self.store
-            .me_row(player_id)
+            .me_row(user_id)
             .await
             .map_err(internal)?
-            .ok_or_else(|| Error::not_found("player not found"))
+            .ok_or_else(|| Error::not_found("user not found"))
     }
 
     /// Writes the successor refresh row and moves the family's access expiry for a
@@ -1227,7 +1227,7 @@ impl Service {
     async fn complete_rotation_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         family_id: &str,
         consumed: &str,
         successor: String,
@@ -1236,7 +1236,7 @@ impl Service {
             .insert_refresh_successor_tx(conn, &successor, consumed)
             .await
             .map_err(internal)?;
-        self.issue_access_in_family_tx(conn, player_id, family_id, successor)
+        self.issue_access_in_family_tx(conn, user_id, family_id, successor)
             .await
     }
 
@@ -1313,11 +1313,11 @@ impl Service {
         };
         let outcome = match store::classify_presentation(rotated, row) {
             store::RefreshVerdict::Rotate {
-                player_id,
+                user_id,
                 family_id,
             } => match self.refresh_allowed_tx(&mut tx, &family_id, presenter, true).await {
                 Ok(()) => {
-                    self.complete_rotation_tx(&mut tx, &player_id, &family_id, &refresh_token, successor)
+                    self.complete_rotation_tx(&mut tx, &user_id, &family_id, &refresh_token, successor)
                         .await
                 }
                 Err(err) => {
@@ -1326,12 +1326,12 @@ impl Service {
                 }
             },
             store::RefreshVerdict::GraceReplay {
-                player_id,
+                user_id,
                 family_id,
                 successor,
             } => match self.refresh_allowed_tx(&mut tx, &family_id, presenter, true).await {
                 Ok(()) => {
-                    self.issue_access_in_family_tx(&mut tx, &player_id, &family_id, successor)
+                    self.issue_access_in_family_tx(&mut tx, &user_id, &family_id, successor)
                         .await
                 }
                 Err(err) => {
@@ -1372,46 +1372,46 @@ impl Service {
     async fn issue_access_in_family_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         family_id: &str,
         refresh_token: String,
     ) -> Result<accountsapi::Session, Error> {
-        let (token, _) = self.sign_access(conn, player_id, family_id).await?;
+        let (token, _) = self.sign_access(conn, user_id, family_id).await?;
         Ok(accountsapi::Session {
-            user_id: player_id.to_string(),
+            user_id: user_id.to_string(),
             token,
             refresh_token,
             access_expires_in_secs: store::access_expires_in_secs(),
         })
     }
 
-    /// Erases one player in ONE transaction: consume the ticket, reserve the handle
-    /// permanently, write the receipt, delete the player row — whose cascades take its
+    /// Erases one user in ONE transaction: consume the ticket, reserve the handle
+    /// permanently, write the receipt, delete the user row — whose cascades take its
     /// identities, token families, refresh tokens and remaining ticket — and append
     /// `user.deleted`.
     ///
-    /// The player revocation shares this transaction with the append, and a consumer
+    /// The user revocation shares this transaction with the append, and a consumer
     /// becomes eligible for an event only once the appending transaction is globally
     /// visible, so every purge handler runs after accounts' own verification refuses the
-    /// player's access tokens. A gateway refuses them only from its next token-state pull.
+    /// user's access tokens. A gateway refuses them only from its next token-state pull.
     ///
-    /// The player lock is the first statement after BEGIN (the lock order this module
+    /// The user lock is the first statement after BEGIN (the lock order this module
     /// documents on `link_identity`), which is also what makes the replay deterministic:
     /// a second delivery waits for the original to commit, then finds no ticket and reads
     /// the receipt instead of racing the delete.
-    async fn delete_player_atomic(
+    async fn delete_user_atomic(
         &self,
-        player_id: &str,
+        user_id: &str,
         ticket: &str,
     ) -> Result<accountsapi::DeleteReceipt, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        if let Err(e) = self.store.lock_player_tx(&mut tx, player_id).await {
+        if let Err(e) = self.store.lock_user_tx(&mut tx, user_id).await {
             tx.rollback().await.ok();
             return Err(internal(e));
         }
         let consumed = match self
             .store
-            .consume_delete_ticket_tx(&mut tx, player_id, ticket)
+            .consume_delete_ticket_tx(&mut tx, user_id, ticket)
             .await
         {
             Ok(consumed) => consumed,
@@ -1420,10 +1420,10 @@ impl Service {
                 return Err(delete_store_error(e));
             }
         };
-        let Some(player_id) = consumed else {
+        let Some(user_id) = consumed else {
             let replay = match self
                 .store
-                .deletion_receipt_tx(&mut tx, player_id, ticket)
+                .deletion_receipt_tx(&mut tx, user_id, ticket)
                 .await
             {
                 Ok(replay) => replay,
@@ -1436,7 +1436,7 @@ impl Service {
             return replay.ok_or_else(|| Error::not_found(TICKET_NOT_FOUND));
         };
 
-        let receipt = match self.delete_player_steps(&mut tx, &player_id, ticket).await {
+        let receipt = match self.delete_user_steps(&mut tx, &user_id, ticket).await {
             Ok(receipt) => receipt,
             Err(err) => {
                 tx.rollback().await.ok();
@@ -1450,30 +1450,30 @@ impl Service {
     /// The writes of a deletion, in the order they depend on each other: the reservation
     /// and the handle read BEFORE the row they read is gone, then the receipt, then the
     /// delete, then the append.
-    async fn delete_player_steps(
+    async fn delete_user_steps(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        player_id: &str,
+        user_id: &str,
         ticket: &str,
     ) -> Result<accountsapi::DeleteReceipt, Error> {
         let handle = self
             .store
-            .handle_of_tx(tx, player_id)
+            .handle_of_tx(tx, user_id)
             .await
             .map_err(internal)?
             .ok_or_else(|| Error::not_found(TICKET_NOT_FOUND))?;
         self.store
-            .reserve_handle_tx(tx, player_id)
+            .reserve_handle_tx(tx, user_id)
             .await
             .map_err(internal)?;
         let receipt = self
             .store
-            .insert_deletion_receipt_tx(tx, player_id, &handle, ticket)
+            .insert_deletion_receipt_tx(tx, user_id, &handle, ticket)
             .await
             .map_err(internal)?;
         if !self
             .store
-            .delete_player_tx(tx, player_id)
+            .delete_user_tx(tx, user_id)
             .await
             .map_err(internal)?
         {
@@ -1484,7 +1484,7 @@ impl Service {
                 AnyTx::new(&mut **tx),
                 &accountsevents::USER_DELETED,
                 &accountsevents::UserDeleted {
-                    user_id: player_id.to_string(),
+                    user_id: user_id.to_string(),
                     handle,
                 },
             )
@@ -1498,7 +1498,7 @@ impl Service {
     async fn emit_registered_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        p: &Player,
+        p: &User,
         provider: &str,
     ) -> Result<(), Error> {
         self.bus
@@ -1537,7 +1537,7 @@ impl Service {
 
 #[async_trait]
 impl accountsapi::Directory for Service {
-    /// The summaries for `ids`, omitting every id that names no player. Over
+    /// The summaries for `ids`, omitting every id that names no user. Over
     /// [`accountsapi::MAX_LOOKUP_IDS`] ids is `Invalid` — the batch bound is refused,
     /// never silently truncated to a result the caller would read as complete.
     async fn users_by_id(
@@ -1547,10 +1547,10 @@ impl accountsapi::Directory for Service {
         if ids.len() > accountsapi::MAX_LOOKUP_IDS {
             return Err(Error::invalid("too many ids"));
         }
-        self.store.players_by_id(&ids).await.map_err(internal)
+        self.store.users_by_id(&ids).await.map_err(internal)
     }
 
-    /// The player a `"Name#1234"` handle names, or `Ok(None)` for a miss.
+    /// The user a `"Name#1234"` handle names, or `Ok(None)` for a miss.
     async fn find_by_handle(
         &self,
         handle: String,
@@ -1558,7 +1558,7 @@ impl accountsapi::Directory for Service {
         if !handle_within_cap(&handle) {
             return Err(Error::invalid("handle too long"));
         }
-        self.store.player_by_handle(&handle).await.map_err(internal)
+        self.store.user_by_handle(&handle).await.map_err(internal)
     }
 }
 
@@ -1592,7 +1592,7 @@ impl accountsapi::ServiceTokens for Service {
 #[async_trait]
 impl accountsapi::TokenVerifier for Service {
     /// The audiences are checked first, then the token's size, both before any key or store
-    /// read; the existence of the token's player or client row is read last.
+    /// read; the existence of the token's user or client row is read last.
     async fn verify_access_token(
         &self,
         token: String,
@@ -1614,8 +1614,8 @@ impl accountsapi::TokenVerifier for Service {
         let snapshot = self.tokens.snapshot().await.map_err(|e| unavailable(&format!("{e:#}")))?;
         let subject = match jwt::Tokens::verify_for(&snapshot, &token, &audiences, jwt::Tokens::unix_now()) {
             None => return Ok(None),
-            Some(jwt::Verified::Player(claims)) => {
-                let row = self.store.player_summary(&claims.sub).await.map_err(|e| unavailable(&e))?;
+            Some(jwt::Verified::User(claims)) => {
+                let row = self.store.user_summary(&claims.sub).await.map_err(|e| unavailable(&e))?;
                 row.map(|_| accountsapi::VerifiedSubject { kind: accountsapi::SubjectKind::User, id: claims.sub })
             }
             Some(jwt::Verified::Client(claims)) => {
@@ -1639,7 +1639,7 @@ impl accountsapi::TokenState for Service {
 
 #[async_trait]
 impl accountsapi::Auth for Service {
-    /// Password self-registration (AuthNone): creates a player + password identity
+    /// Password self-registration (AuthNone): creates a user + password identity
     /// and appends the `user.registered` durable event in ONE tx, then mints a session.
     /// `NotFound` (404) unless registration is open; missing email/password → `Invalid`
     /// (400); an email already registered in any letter case → `Conflict` (409).
@@ -1699,7 +1699,7 @@ impl accountsapi::Auth for Service {
     }
 
     /// Federated login (AuthNone): resolves `provider`, verifies `credential` with
-    /// it and logs the player in, provisioning on first sight (which emits
+    /// it and logs the user in, provisioning on first sight (which emits
     /// `user.registered` durably). An unknown provider name and an unconfigured
     /// one are DIFFERENT answers — `Invalid` (400) is caller-supplied garbage,
     /// `Unavailable` (503) is a deployment fact about this process. A rejected
@@ -1722,7 +1722,7 @@ impl accountsapi::Auth for Service {
         Ok(session)
     }
 
-    /// Mints a guest player (AuthNone): provisions player + `guest` identity, appends
+    /// Mints a guest user (AuthNone): provisions user + `guest` identity, appends
     /// `user.registered` durably and issues a session in ONE transaction — the same
     /// provisioning path a first-sight federated login takes, differing only in that
     /// this identity carries a secret digest. The ticket is returned here and nowhere
@@ -1765,7 +1765,7 @@ impl accountsapi::Auth for Service {
         self.refresh_as(refresh_token, RefreshPresenter::OpPath).await
     }
 
-    /// The caller's own player + identities (user_id from `identity`, injected by
+    /// The caller's own user + identities (user_id from `identity`, injected by
     /// the gateway after bearer verification — the AuthUser trust boundary; the
     /// service never reads a client-supplied identity). A missing identity is
     /// `Invalid` (→ 400); the gateway rejects an unauthenticated request with 401
@@ -1773,15 +1773,15 @@ impl accountsapi::Auth for Service {
     async fn me(&self, identity: Identity) -> Result<accountsapi::MeView, Error> {
         let pid = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
         self.me_view(pid).await
     }
 
-    /// Attaches a second credential to the CALLING player: verifies `credential`
+    /// Attaches a second credential to the CALLING user: verifies `credential`
     /// through the same provider registry and guard order as
     /// [`accountsapi::Auth::login_federated`], then links the resulting subject and
     /// answers with the caller's refreshed view. Re-linking an identity the caller
-    /// already owns is an idempotent success; an identity owned by another player is
+    /// already owns is an idempotent success; an identity owned by another user is
     /// `Conflict` (409) — accounts are never merged here.
     async fn link(
         &self,
@@ -1791,7 +1791,7 @@ impl accountsapi::Auth for Service {
     ) -> Result<accountsapi::MeView, Error> {
         let pid = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
         let verified = self.verify_credential(&provider, &credential).await?;
         self.link_identity(pid, &provider, &verified.subject).await?;
         self.me_view(pid).await
@@ -1800,18 +1800,18 @@ impl accountsapi::Auth for Service {
     /// Mints — or re-reads — the caller's ONE live delete ticket. The upsert is the whole
     /// safety property: a repeat answers with the same ticket and the same expiry, so a
     /// client that calls twice cannot invalidate the confirmation its user is looking at.
-    /// A caller identity that names no player is `NotFound`.
+    /// A caller identity that names no user is `NotFound`.
     async fn begin_delete(&self, identity: Identity) -> Result<accountsapi::DeleteTicket, Error> {
         let pid = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
         let minted = self
             .store
             .upsert_delete_ticket(pid, &store::new_token())
             .await
             .map_err(internal)?;
         let Some((ticket, expires_at)) = minted else {
-            return Err(Error::not_found("player not found"));
+            return Err(Error::not_found("user not found"));
         };
         Ok(accountsapi::DeleteTicket {
             ticket,
@@ -1819,11 +1819,11 @@ impl accountsapi::Auth for Service {
         })
     }
 
-    /// Erases the calling player against the ticket `begin_delete` minted. The cap is the
-    /// only shape check: a ticket that is not this player's live one — unknown, expired,
-    /// or another player's — is the same `NotFound`, since a `Forbidden` would confirm it
+    /// Erases the calling user against the ticket `begin_delete` minted. The cap is the
+    /// only shape check: a ticket that is not this user's live one — unknown, expired,
+    /// or another user's — is the same `NotFound`, since a `Forbidden` would confirm it
     /// exists. Everything the deletion does happens in one transaction
-    /// ([`Service::delete_player_atomic`]).
+    /// ([`Service::delete_user_atomic`]).
     async fn delete_account(
         &self,
         identity: Identity,
@@ -1831,11 +1831,11 @@ impl accountsapi::Auth for Service {
     ) -> Result<accountsapi::DeleteReceipt, Error> {
         let pid = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
         if !delete_ticket_within_cap(&ticket) {
             return Err(Error::invalid("ticket too long"));
         }
-        self.delete_player_atomic(pid, &ticket).await
+        self.delete_user_atomic(pid, &ticket).await
     }
 }
 
@@ -1928,7 +1928,7 @@ impl TxHandler for PruneHandler {
 /// `edge::EDGE_SLOT` unconditionally, and `app::run` installs them iff this process
 /// serves an internal QUIC edge — the module never knows. The Auth face's gated
 /// `register` self-rejects at the service level when `ACCOUNTS_OPEN_REGISTRATION` is
-/// off — the impl guard is the SINGLE gate for every exposure path (HTTP op, player
+/// off — the impl guard is the SINGLE gate for every exposure path (HTTP op, user
 /// QUIC, mTLS edge), so the trust model cannot diverge.
 pub struct Accounts {
     svc: OnceLock<Arc<Service>>,
@@ -1993,21 +1993,21 @@ impl Accounts {
         Ddl::new(pool)
             .sql(SCHEMA_DDL.as_str())
             .sql(OAUTH_STATES_DDL.as_str())
-            // A second, DB-level constraint on `players` itself (see the claim-coverage
+            // A second, DB-level constraint on `users` itself (see the claim-coverage
             // check below): `accounts.handles` decides freeness at mint time, this index
-            // backs `player_by_handle`'s lookup and still refuses a duplicate pair.
+            // backs `user_by_handle`'s lookup and still refuses a duplicate pair.
             .index(
                 "accounts.accounts_handle_idx",
                 "CREATE UNIQUE INDEX accounts_handle_idx \
-                 ON accounts.players (lower(display_name), discriminator)",
+                 ON accounts.users (lower(display_name), discriminator)",
             )
             .index(
-                "accounts.identities_player_idx",
-                "CREATE INDEX identities_player_idx ON accounts.identities(player_id)",
+                "accounts.identities_user_idx",
+                "CREATE INDEX identities_user_idx ON accounts.identities(user_id)",
             )
             .index(
-                "accounts.token_families_player_idx",
-                "CREATE INDEX token_families_player_idx ON accounts.token_families(player_id)",
+                "accounts.token_families_user_idx",
+                "CREATE INDEX token_families_user_idx ON accounts.token_families(user_id)",
             )
             .index(
                 "accounts.token_families_client_idx",
@@ -2023,16 +2023,16 @@ impl Accounts {
                 "CREATE INDEX refresh_family_idx ON accounts.refresh_tokens(family_id)",
             )
             .index(
-                "accounts.refresh_player_idx",
-                "CREATE INDEX refresh_player_idx ON accounts.refresh_tokens(player_id)",
+                "accounts.refresh_user_idx",
+                "CREATE INDEX refresh_user_idx ON accounts.refresh_tokens(user_id)",
             )
             .index(
                 "accounts.refresh_expires_idx",
                 "CREATE INDEX refresh_expires_idx ON accounts.refresh_tokens(expires_at)",
             )
             .index(
-                "accounts.browser_sessions_player_idx",
-                "CREATE INDEX browser_sessions_player_idx ON accounts.browser_sessions(player_id)",
+                "accounts.browser_sessions_user_idx",
+                "CREATE INDEX browser_sessions_user_idx ON accounts.browser_sessions(user_id)",
             )
             .index(
                 "accounts.browser_sessions_expires_idx",
@@ -2043,8 +2043,8 @@ impl Accounts {
                 "CREATE INDEX oauth_states_created_idx ON accounts.oauth_states(created_at)",
             )
             .index(
-                "accounts.oidc_codes_player_idx",
-                "CREATE INDEX oidc_codes_player_idx ON accounts.oidc_codes(player_id)",
+                "accounts.oidc_codes_user_idx",
+                "CREATE INDEX oidc_codes_user_idx ON accounts.oidc_codes(user_id)",
             )
             .index(
                 "accounts.oidc_codes_client_idx",
@@ -2059,8 +2059,8 @@ impl Accounts {
                 "CREATE INDEX oidc_codes_created_idx ON accounts.oidc_codes(created_at)",
             )
             .index(
-                "accounts.device_codes_player_idx",
-                "CREATE INDEX device_codes_player_idx ON accounts.device_codes(player_id)",
+                "accounts.device_codes_user_idx",
+                "CREATE INDEX device_codes_user_idx ON accounts.device_codes(user_id)",
             )
             .index(
                 "accounts.device_codes_client_idx",
@@ -2084,9 +2084,9 @@ impl Accounts {
         // `CREATE TABLE IF NOT EXISTS` is silent on a schema that predates
         // `accounts.handles`, leaving `accounts_handle_idx` as a SECOND uniqueness
         // authority the mint loop cannot see: a draw the claim table accepts then trips
-        // 23505 on the players INSERT and aborts the caller's whole transaction.
+        // 23505 on the users INSERT and aborts the caller's whole transaction.
         let unclaimed: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM accounts.players p \
+            "SELECT count(*) FROM accounts.users p \
              WHERE NOT EXISTS (SELECT 1 FROM accounts.handles h \
                                 WHERE h.display_name_lower = lower(p.display_name) \
                                   AND h.discriminator = p.discriminator)",
@@ -2095,7 +2095,7 @@ impl Accounts {
         .await?;
         if unclaimed != 0 {
             anyhow::bail!(
-                "accounts: {unclaimed} player(s) have no accounts.handles claim, so \
+                "accounts: {unclaimed} user(s) have no accounts.handles claim, so \
                  accounts_handle_idx can refuse a handle the claim table just granted and \
                  abort a register/login transaction. Remedy: DROP SCHEMA accounts CASCADE; \
                  and reboot. NOT a backfill: wipe is this phase's migration strategy, and a \
@@ -2197,12 +2197,12 @@ impl Accounts {
             svc.authz.set(authz).map_err(|_| anyhow::anyhow!("accounts.init ran twice"))?;
         }
 
-        // Player operations: the generated Auth OpSets, ALL contributed
+        // User operations: the generated Auth OpSets, ALL contributed
         // unconditionally — the gating lives at the impl (register/login → NotFound
         // when dev auth is off, loginFederated → Unavailable for a known but
         // unconfigured provider),
         // so the monolith and split front-door route sets are structurally equal.
-        ops::register_player_ops(ctx, svc.clone());
+        ops::register_user_ops(ctx, svc.clone());
 
         // Durable session prune as a REACTION to scheduler.fired on the durable plane.
         // Raw subscribe by the CONTRACT descriptor's topic const (no payload-type
@@ -2333,7 +2333,7 @@ impl Module for Accounts {
     /// Only wires up — no I/O (#8). Reads the env gates, parses and validates the
     /// credential providers (verifier construction is pure — the JWKS fetch is
     /// LAZY — so a malformed value can only be caught here), mounts the OAuth
-    /// browser routes and the OIDC discovery and JWKS, contributes the player
+    /// browser routes and the OIDC discovery and JWKS, contributes the user
     /// operations (all unconditional — the dev/epic gating lives at the impl), takes the authz
     /// query when the registry holds one, and contributes the generated TokenState, Directory,
     /// ClientDirectory, TokenVerifier, ServiceTokens and Auth RPC faces to the edge slot.

@@ -648,7 +648,7 @@ impl Store {
 
     /// Whether a row was deleted. Lock order: the client row first, so no login adds a
     /// family under it after the next lock, then its families in ascending id (the order of
-    /// [`Store::kill_player_families_tx`]), then one client revocation and the delete, whose
+    /// [`Store::kill_user_families_tx`]), then one client revocation and the delete, whose
     /// cascade takes the families.
     pub(crate) async fn delete_client_tx(&self, conn: &mut PgConnection, client_id: &str) -> sqlx::Result<bool> {
         let found: Option<(i32,)> =

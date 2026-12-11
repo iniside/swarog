@@ -1,7 +1,7 @@
 //! The hosted browser pages under `/accounts/oidc`: the email-and-password sign-in form
 //! with "Continue with Epic" and "Continue with Google", each shown when that provider's
 //! web OAuth is configured, the signed-in landing page and logout. A successful sign-in mints a browser session (`session.rs`), never a
-//! player bearer. The OIDC authorization endpoint (`authorize.rs`) issues codes to a signed-in browser,
+//! user bearer. The OIDC authorization endpoint (`authorize.rs`) issues codes to a signed-in browser,
 //! the token endpoint (`token.rs`) exchanges them and the revocation endpoint (`revoke.rs`) ends a client's tokens.
 //! The device authorization endpoint (`device.rs`) issues the code pairs a device polls `/token` with, and
 //! its approval pages let a signed-in browser approve or deny one.
@@ -362,16 +362,16 @@ async fn landing(State(web): State<Arc<Web>>, jar: CookieJar) -> Response {
         Ok(None) => return see_other(LOGIN),
         Err(e) => return session_lookup_failed(e),
     };
-    match web.svc.store.player_summary(&session.player_id).await {
-        Ok(Some(player)) => web.render(
+    match web.svc.store.user_summary(&session.user_id).await {
+        Ok(Some(user)) => web.render(
             "landing.html",
             StatusCode::OK,
-            LandingView { handle: &player.handle, csrf: &session.csrf_token },
+            LandingView { handle: &user.handle, csrf: &session.csrf_token },
         ),
         Ok(None) => see_other(LOGIN),
         Err(e) => {
-            tracing::error!(err = %e, "signed-in player lookup failed");
-            (StatusCode::INTERNAL_SERVER_ERROR, "player lookup failed").into_response()
+            tracing::error!(err = %e, "signed-in user lookup failed");
+            (StatusCode::INTERNAL_SERVER_ERROR, "user lookup failed").into_response()
         }
     }
 }

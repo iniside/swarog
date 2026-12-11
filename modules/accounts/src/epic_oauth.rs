@@ -114,7 +114,7 @@ pub(crate) fn router(oauth: Arc<EpicOAuth>, svc: Arc<Service>, limiter: Arc<web:
 }
 
 /// Builds the authorize URL. Called via fetch with the user's bearer token: if
-/// present and valid, this becomes a LINK flow bound to that player; otherwise a
+/// present and valid, this becomes a LINK flow bound to that user; otherwise a
 /// plain login flow for `client_id`. Returns JSON so the page can redirect (Go's
 /// `handleEpicStart`). A login start with a missing, over-cap or unknown `client_id` is 401
 /// before any state; a link start mints nothing and ignores `client_id`.
@@ -128,13 +128,13 @@ async fn handle_start(
     let mut link = None;
     if let Some(tok) = bearer(&headers) {
         match svc.tokens.verify_access(&tok).await {
-            // Valid access token ⇒ LINK flow bound to that player.
+            // Valid access token ⇒ LINK flow bound to that user.
             Ok(Some(_)) => link = Some(Intent::Link { session_token: tok }),
             // Not a valid access token ⇒ genuine LOGIN flow.
             Ok(None) => {}
             // Store outage: DO NOT fold into "no session" — that would silently
             // downgrade a LINK request (bearer present) into a LOGIN that
-            // PROVISIONS A NEW PLAYER at callback (duplicate-account risk). A
+            // PROVISIONS A NEW USER at callback (duplicate-account risk). A
             // transient lookup failure is retryable, never bad credentials, so
             // fail closed with 503 (the gateway verifier.rs "503-not-401"
             // precedent) BEFORE any state is minted — an unresolvable request
@@ -190,7 +190,7 @@ async fn handle_start(
 }
 
 /// Epic's own intents once the neutral callback has redeemed the state and verified the
-/// id_token: LINK to the originating session's player or LOG IN (provisioning on first
+/// id_token: LINK to the originating session's user or LOG IN (provisioning on first
 /// sight, which emits `user.registered` durably inside the store tx). Every failure
 /// redirects to `/?epic=error` exactly as Go's `handleEpicCallback`.
 async fn complete(svc: &Service, outcome: Outcome) -> Response {
@@ -202,8 +202,8 @@ async fn complete(svc: &Service, outcome: Outcome) -> Response {
         HookIntent::Link { session_token } => session_token,
         HookIntent::Login { client_id } => return login(svc, &subject, &client_id).await,
     };
-    // LINK flow: attach the Epic identity to the already-logged-in player.
-    let player_id = match svc.tokens.verify_access(&session_token).await {
+    // LINK flow: attach the Epic identity to the already-logged-in user.
+    let user_id = match svc.tokens.verify_access(&session_token).await {
         Ok(Some(claims)) => claims.sub,
         // Token expired or revoked between start and callback: the link target no
         // longer holds a valid token — visibly an error redirect.
@@ -218,10 +218,10 @@ async fn complete(svc: &Service, outcome: Outcome) -> Response {
             return Redirect::to("/?epic=error").into_response();
         }
     };
-    match svc.link_identity(&player_id, SPEC.name, &subject).await {
+    match svc.link_identity(&user_id, SPEC.name, &subject).await {
         Ok(_) => {}
         Err(err) if err.status == opsapi::Status::Conflict => {
-            tracing::warn!(%player_id, "epic link: identity already linked to a different player");
+            tracing::warn!(%user_id, "epic link: identity already linked to a different user");
             return Redirect::to("/?epic=error").into_response();
         }
         Err(err) => {
@@ -232,7 +232,7 @@ async fn complete(svc: &Service, outcome: Outcome) -> Response {
     Redirect::to("/?epic=linked").into_response()
 }
 
-/// LOGIN flow: find or create a player for this Epic identity (durable
+/// LOGIN flow: find or create a user for this Epic identity (durable
 /// user.registered on first sight), mint a session for the client that started the
 /// login, hand BOTH tokens back via the URL fragment for the page to pick up — the
 /// access token alone would strand the browser at its expiry with nothing to

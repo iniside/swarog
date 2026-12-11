@@ -54,8 +54,8 @@ pub(crate) enum TokenError {
     AuthorizationPending,
     /// RFC 8628 §3.5: polled sooner than its interval.
     SlowDown,
-    /// RFC 8628 §3.5: the player denied the device code; on a token exchange, authz does not
-    /// let the subject's player have the resource, and on a client credentials grant the client.
+    /// RFC 8628 §3.5: the user denied the device code; on a token exchange, authz does not
+    /// let the subject's user have the resource, and on a client credentials grant the client.
     AccessDenied,
     /// RFC 8628 §3.5: the device code expired, or its approving browser session ended.
     ExpiredToken,
@@ -358,8 +358,8 @@ async fn exchange_grant(
     })
 }
 
-/// Lock order: the client row, then the subject's player and family rows FOR KEY SHARE, the
-/// order of a login (client, then player) and of a refresh (player, then family), so neither a
+/// Lock order: the client row, then the subject's user and family rows FOR KEY SHARE, the
+/// order of a login (client, then user) and of a refresh (user, then family), so neither a
 /// client delete nor a Revoke all, which take those rows FOR UPDATE in the same order, can
 /// deadlock with it. Each of them deletes what it revokes, so a row gone here is a revocation
 /// committed after [`Tokens::verify_subject`] read the token state: `invalid_grant`, as is a
@@ -698,9 +698,9 @@ pub(crate) async fn mint_code<'a>(
 }
 
 /// Lock order: the code family's advisory lock (which a replay's revocation takes first
-/// too), then the client row and the player row FOR KEY SHARE, the order of every login.
-/// The client must list the grant's name. After the player's key share it re-reads the
-/// grant's row in its own table, which a reset or Revoke all that held the player first has
+/// too), then the client row and the user row FOR KEY SHARE, the order of every login.
+/// The client must list the grant's name. After the user's key share it re-reads the
+/// grant's row in its own table, which a reset or Revoke all that held the user first has
 /// deleted, so no grant redeemed before one mints after it.
 async fn mint_code_tx(
     svc: &Service,
@@ -720,20 +720,20 @@ async fn mint_code_tx(
     else {
         return Err(invalid_grant());
     };
-    if !svc.store.key_share_player_tx(conn, code.player_id).await.map_err(internal)? {
+    if !svc.store.key_share_user_tx(conn, code.user_id).await.map_err(internal)? {
         return Err(invalid_grant());
     }
     if !svc.store.redeemed_grant_kept_tx(conn, code).await.map_err(internal)? {
         return Err(invalid_grant());
     }
     let (session, minted) = svc
-        .mint_session_tx(conn, code.player_id, code.client_id, grants, Some(code.family_id))
+        .mint_session_tx(conn, code.user_id, code.client_id, grants, Some(code.family_id))
         .await?;
     if !code.scope.split(' ').any(|s| s == OPENID) {
         return Ok((session, None));
     }
     let claims = svc.tokens.id_claims(
-        code.player_id,
+        code.user_id,
         code.client_id,
         minted.iat,
         code.auth_time,

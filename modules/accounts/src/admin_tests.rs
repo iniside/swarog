@@ -24,12 +24,12 @@ use crate::signing_keys::KeyRow;
 use crate::store::FamilyRow;
 use crate::web::session::BrowserSessionRow;
 use crate::tests::{
-    cleanup_player, client_spec, delete_client, dev_kek, insert_client, insert_client_for, suffix, test_client,
+    cleanup_user, client_spec, delete_client, dev_kek, insert_client, insert_client_for, suffix, test_client,
     test_signer, wired, TEST_CLIENT_ID,
 };
 
 /// A canonical uuid no registration mints: registrations are v4, this is v0.
-const NO_PLAYER: &str = "00000000-0000-0000-0000-000000000000";
+const NO_USER: &str = "00000000-0000-0000-0000-000000000000";
 
 fn query(contribution: &str) -> PanelQuery {
     PanelQuery {
@@ -50,14 +50,14 @@ fn label_query(refs: Vec<String>) -> PanelQuery {
     PanelQuery { refs, ..query("label") }
 }
 
-fn player_query(contribution: &str, id: &str) -> PanelQuery {
+fn user_query(contribution: &str, id: &str) -> PanelQuery {
     PanelQuery {
         entity: Some(EntityRef { kind: "user".to_string(), id: id.to_string() }),
         ..query(contribution)
     }
 }
 
-fn players_query(search: Option<&str>, provider: Option<&str>, cursor: Option<String>) -> PanelQuery {
+fn users_query(search: Option<&str>, provider: Option<&str>, cursor: Option<String>) -> PanelQuery {
     let mut params = BTreeMap::new();
     if let Some(p) = provider {
         params.insert("provider".to_string(), p.to_string());
@@ -67,13 +67,13 @@ fn players_query(search: Option<&str>, provider: Option<&str>, cursor: Option<St
 
 fn table(body: PanelBody) -> DataTable {
     let Primitive::DataTable(table) = body.primitive else {
-        panic!("a players or detail panel answers a DataTable");
+        panic!("a users or detail panel answers a DataTable");
     };
     table
 }
 
 fn row_ids(table: &DataTable) -> Vec<String> {
-    let id = |r: &controlplane::Row| r.entity.as_ref().expect("a players row names its player").id.clone();
+    let id = |r: &controlplane::Row| r.entity.as_ref().expect("a users row names its user").id.clone();
     table.rows.iter().map(id).collect()
 }
 
@@ -87,7 +87,7 @@ async fn family_of(pool: &PgPool, token: &str) -> String {
 }
 
 #[tokio::test]
-async fn player_label_answers_each_handle_and_leaves_out_a_missing_player() {
+async fn user_label_answers_each_handle_and_leaves_out_a_missing_user() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let mut ids = Vec::new();
@@ -95,21 +95,21 @@ async fn player_label_answers_each_handle_and_leaves_out_a_missing_player() {
         let email = format!("{name}-{}@test.local", suffix());
         ids.push(svc.register(email, "pw".into(), name.into(), test_client()).await.unwrap().user_id);
     }
-    let refs = vec![ids[0].clone(), NO_PLAYER.to_string(), "not-a-uuid".to_string(), ids[1].clone()];
+    let refs = vec![ids[0].clone(), NO_USER.to_string(), "not-a-uuid".to_string(), ids[1].clone()];
     let answer = AccountsAdmin::new(Arc::clone(&svc)).panel(label_query(refs)).await;
     for id in &ids {
-        cleanup_player(&pool, id).await;
+        cleanup_user(&pool, id).await;
     }
 
     let Primitive::ColumnCells(cells) = answer.unwrap().primitive else {
-        panic!("a player label answers ColumnCells");
+        panic!("a user label answers ColumnCells");
     };
     let drawn: BTreeMap<&str, (&str, CellKind)> =
         cells.iter().map(|(id, c)| (id.as_str(), (c.value.as_str(), c.kind))).collect();
     let keys: Vec<&str> = drawn.keys().copied().collect();
     let mut known: Vec<&str> = ids.iter().map(String::as_str).collect();
     known.sort();
-    assert_eq!(keys, known, "one label per known player; a missing or malformed id draws nothing");
+    assert_eq!(keys, known, "one label per known user; a missing or malformed id draws nothing");
     for (id, name) in ids.iter().zip(["LabelA", "LabelB"]) {
         let (value, kind) = drawn[id.as_str()];
         assert_eq!(kind, CellKind::Text, "a label is a text cell");
@@ -117,7 +117,7 @@ async fn player_label_answers_each_handle_and_leaves_out_a_missing_player() {
             .strip_prefix(name)
             .and_then(|rest| rest.strip_prefix('#'))
             .unwrap_or_else(|| {
-                panic!("label {value:?} for {id} is not {name}#...: keyed to the wrong player")
+                panic!("label {value:?} for {id} is not {name}#...: keyed to the wrong user")
             });
         assert!(
             digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()),
@@ -127,40 +127,40 @@ async fn player_label_answers_each_handle_and_leaves_out_a_missing_player() {
 }
 
 #[tokio::test]
-async fn player_search_hit_links_to_the_player_entity() {
+async fn user_search_hit_links_to_the_user_entity() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("Seeker-{}@test.local", suffix());
     let id = svc.register(email, "pw".into(), "Seeker".into(), test_client()).await.unwrap().user_id;
     let query = SearchQuery { module: "accounts".to_string(), kind: "user".to_string(), q: id.clone(), limit: 10 };
     let hits = AccountsAdmin::new(Arc::clone(&svc)).search(query).await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     let hits = hits.unwrap();
     let hit = hits
         .iter()
         .find(|h| h.subtitle.ends_with(&id))
-        .unwrap_or_else(|| panic!("searching by id finds player {id}: {hits:?}"));
+        .unwrap_or_else(|| panic!("searching by id finds user {id}: {hits:?}"));
     assert_eq!(
         hit.link,
         Link::Entity(EntityRef { kind: "user".to_string(), id: id.clone() }),
-        "a player hit opens that player's entity page",
+        "a user hit opens that user's entity page",
     );
 }
 
 #[tokio::test]
-async fn players_table_pages_by_created_then_id_and_resumes_after_the_cursor() {
+async fn users_table_pages_by_created_then_id_and_resumes_after_the_cursor() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     // One shared created_at, so only the id orders the rows and the cursor's id half decides
     // where page two starts. Each row commits with its handle claim, as migrate requires.
     let name = format!("Pg{}", suffix());
     let mut ids: Vec<String> = sqlx::query_scalar(
-        "WITH p AS (INSERT INTO accounts.players (display_name, discriminator, created_at) \
+        "WITH p AS (INSERT INTO accounts.users (display_name, discriminator, created_at) \
                     SELECT $1, lpad(g::text, 4, '0'), '2001-01-01T00:00:00Z' \
                       FROM generate_series(1, $2) g \
                     RETURNING id, display_name, discriminator), \
-              h AS (INSERT INTO accounts.handles (display_name_lower, discriminator, player_id) \
+              h AS (INSERT INTO accounts.handles (display_name_lower, discriminator, user_id) \
                     SELECT lower(display_name), discriminator, id FROM p) \
          SELECT id::text FROM p",
     )
@@ -170,11 +170,11 @@ async fn players_table_pages_by_created_then_id_and_resumes_after_the_cursor() {
     .await
     .unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
-    let first = admin.panel(players_query(Some(&name), None, None)).await;
+    let first = admin.panel(users_query(Some(&name), None, None)).await;
     let cursor = first.as_ref().ok().and_then(|b| table(b.clone()).page.next_cursor);
-    let second = admin.panel(players_query(Some(&name), None, cursor.clone())).await;
+    let second = admin.panel(users_query(Some(&name), None, cursor.clone())).await;
     for id in &ids {
-        cleanup_player(&pool, id).await;
+        cleanup_user(&pool, id).await;
     }
 
     let (first, second) = (table(first.unwrap()), table(second.unwrap()));
@@ -186,43 +186,43 @@ async fn players_table_pages_by_created_then_id_and_resumes_after_the_cursor() {
     shown.extend(row_ids(&second));
     ids.sort();
     ids.reverse();
-    assert_eq!(shown, ids, "two pages show every player once, id descending within one created_at");
+    assert_eq!(shown, ids, "two pages show every user once, id descending within one created_at");
 }
 
 #[tokio::test]
-async fn players_table_finds_by_id_handle_email_and_substring_and_filters_by_provider() {
+async fn users_table_finds_by_id_handle_email_and_substring_and_filters_by_provider() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let name = format!("Find{}", suffix());
     let email = format!("{}@test.local", name.to_lowercase());
     let id = svc.register(email.clone(), "pw".into(), name.clone(), test_client()).await.unwrap().user_id;
     let admin = AccountsAdmin::new(Arc::clone(&svc));
-    let row = admin.svc.store.player_row(&id).await.unwrap().unwrap();
+    let row = admin.svc.store.user_row(&id).await.unwrap().unwrap();
     let handle = format!("{}#{}", name.to_lowercase(), row.discriminator);
     let mut found = Vec::new();
     let upper_email = email.to_ascii_uppercase();
     for needle in [id.as_str(), handle.as_str(), email.as_str(), upper_email.as_str(), &name[2..]] {
-        found.push((needle.to_string(), admin.panel(players_query(Some(needle), None, None)).await));
+        found.push((needle.to_string(), admin.panel(users_query(Some(needle), None, None)).await));
     }
-    let password = admin.panel(players_query(Some(&id), Some("password"), None)).await;
-    let guest = admin.panel(players_query(Some(&id), Some("guest"), None)).await;
-    let unfiltered = admin.panel(players_query(None, None, None)).await;
-    cleanup_player(&pool, &id).await;
+    let password = admin.panel(users_query(Some(&id), Some("password"), None)).await;
+    let guest = admin.panel(users_query(Some(&id), Some("guest"), None)).await;
+    let unfiltered = admin.panel(users_query(None, None, None)).await;
+    cleanup_user(&pool, &id).await;
 
     for (needle, body) in found {
         let t = table(body.unwrap());
-        assert_eq!(row_ids(&t), vec![id.clone()], "needle {needle:?} finds exactly the player");
+        assert_eq!(row_ids(&t), vec![id.clone()], "needle {needle:?} finds exactly the user");
         assert_eq!(t.page.total, None, "a searched table has no total");
     }
     let password = table(password.unwrap());
-    assert_eq!(row_ids(&password), vec![id.clone()], "the password filter keeps a password player");
+    assert_eq!(row_ids(&password), vec![id.clone()], "the password filter keeps a password user");
     assert_eq!(password.page.total, None, "a filtered table has no total");
     let cells = &password.rows[0].cells;
     assert_eq!(cells[0].value, format!("{name}#{}", row.discriminator), "the User cell is the handle");
     let entity = EntityRef { kind: "user".to_string(), id: id.clone() };
-    assert_eq!(cells[0].link, Some(Link::Entity(entity)), "the User cell opens the player");
+    assert_eq!(cells[0].link, Some(Link::Entity(entity)), "the User cell opens the user");
     assert_eq!((cells[3].kind, cells[3].value.as_str()), (CellKind::Ref, "password"), "Identities tags password");
-    assert!(row_ids(&table(guest.unwrap())).is_empty(), "the guest filter drops a password-only player");
+    assert!(row_ids(&table(guest.unwrap())).is_empty(), "the guest filter drops a password-only user");
     assert!(
         table(unfiltered.unwrap()).page.total.is_some_and(|n| n >= 1),
         "an unsearched, unfiltered table carries the exact count",
@@ -230,19 +230,19 @@ async fn players_table_finds_by_id_handle_email_and_substring_and_filters_by_pro
 }
 
 #[tokio::test]
-async fn players_table_refuses_an_unknown_provider_an_overlong_search_and_a_bad_cursor() {
+async fn users_table_refuses_an_unknown_provider_an_overlong_search_and_a_bad_cursor() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let admin = AccountsAdmin::new(svc);
     let long = "x".repeat(MAX_NEEDLE_BYTES + 1);
-    let past_exact = format!("{}.{NO_PLAYER}", (1_i64 << 53) + 1);
+    let past_exact = format!("{}.{NO_USER}", (1_i64 << 53) + 1);
     let cases = [
-        ("unknown provider", players_query(None, Some("steam"), None)),
-        ("overlong search", players_query(Some(&long), None, None)),
-        ("cursor without a dot", players_query(None, None, Some("123".to_string()))),
-        ("cursor with a bad id", players_query(None, None, Some("123.nope".to_string()))),
-        ("cursor with signed micros", players_query(None, None, Some(format!("-1.{NO_PLAYER}")))),
-        ("cursor past exact float8", players_query(None, None, Some(past_exact))),
+        ("unknown provider", users_query(None, Some("steam"), None)),
+        ("overlong search", users_query(Some(&long), None, None)),
+        ("cursor without a dot", users_query(None, None, Some("123".to_string()))),
+        ("cursor with a bad id", users_query(None, None, Some("123.nope".to_string()))),
+        ("cursor with signed micros", users_query(None, None, Some(format!("-1.{NO_USER}")))),
+        ("cursor past exact float8", users_query(None, None, Some(past_exact))),
     ];
     for (what, q) in cases {
         let e = admin.panel(q).await.unwrap_err();
@@ -251,20 +251,20 @@ async fn players_table_refuses_an_unknown_provider_an_overlong_search_and_a_bad_
 }
 
 #[tokio::test]
-async fn nav_counter_draws_the_player_count_with_separators() {
+async fn nav_counter_draws_the_user_count_with_separators() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("count-{}@test.local", suffix());
     let id = svc.register(email, "pw".into(), "Counted".into(), test_client()).await.unwrap().user_id;
     let body = AccountsAdmin::new(Arc::clone(&svc)).panel(query("nav.users")).await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     let Primitive::Cell(cell) = body.unwrap().primitive else {
-        panic!("with a player registered the nav counter is a cell");
+        panic!("with a user registered the nav counter is a cell");
     };
     assert_eq!(cell.kind, CellKind::Badge);
     let n: i64 = cell.value.replace(',', "").parse().expect("the counter is a grouped number");
-    assert!(n >= 1, "the counter counts the registered player");
+    assert!(n >= 1, "the counter counts the registered user");
     assert_eq!(cell.value, thousands(n), "the counter groups its digits");
 }
 
@@ -273,11 +273,11 @@ const EXPIRE_REFRESH: &str = "UPDATE accounts.refresh_tokens SET expires_at = no
 /// Past `exp` plus `ACCESS_EXP_LEEWAY`, so the family's access token no longer verifies.
 const EXPIRE_ACCESS: &str = "UPDATE accounts.token_families \
                                 SET access_expires_at = now() - interval '1 minute' WHERE id = $1::uuid";
-const EXPIRE_PLAYER_REFRESH: &str = "UPDATE accounts.refresh_tokens \
-                                        SET expires_at = now() - interval '1 second' WHERE player_id = $1::uuid";
-const EXPIRE_PLAYER_ACCESS: &str = "UPDATE accounts.token_families \
+const EXPIRE_USER_REFRESH: &str = "UPDATE accounts.refresh_tokens \
+                                        SET expires_at = now() - interval '1 second' WHERE user_id = $1::uuid";
+const EXPIRE_USER_ACCESS: &str = "UPDATE accounts.token_families \
                                        SET access_expires_at = now() - interval '1 minute' \
-                                     WHERE player_id = $1::uuid";
+                                     WHERE user_id = $1::uuid";
 
 #[tokio::test]
 async fn sessions_panel_lists_the_families_revoke_all_counts_newest_first() {
@@ -306,7 +306,7 @@ async fn sessions_panel_lists_the_families_revoke_all_counts_newest_first() {
             .unwrap();
     }
     let admin = AccountsAdmin::new(Arc::clone(&svc));
-    let body = admin.panel(player_query("sessions", &id)).await;
+    let body = admin.panel(user_query("sessions", &id)).await;
     let modal = admin
         .prepare(PrepareCall {
             module: "accounts".to_string(),
@@ -323,7 +323,7 @@ async fn sessions_panel_lists_the_families_revoke_all_counts_newest_first() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     let body = body.unwrap();
     assert_eq!(body.meta.as_deref(), Some("3"), "the meta counts live families, not tokens");
@@ -351,8 +351,8 @@ async fn identities_panel_masks_the_subject_and_counts_the_links() {
     let email = format!("ident-{}@test.local", suffix().to_lowercase());
     let id = svc.register(email.clone(), "pw".into(), "Ident".into(), test_client()).await.unwrap().user_id;
     let linked = svc.link_identity(&id, "epic", &format!("ident-{}", suffix())).await.map(|_| ());
-    let body = AccountsAdmin::new(Arc::clone(&svc)).panel(player_query("identities", &id)).await;
-    cleanup_player(&pool, &id).await;
+    let body = AccountsAdmin::new(Arc::clone(&svc)).panel(user_query("identities", &id)).await;
+    cleanup_user(&pool, &id).await;
 
     linked.unwrap();
     let body = body.unwrap();
@@ -455,17 +455,17 @@ async fn a_removed_action_is_not_found_and_a_declared_one_is_forbidden() {
 }
 
 #[tokio::test]
-async fn player_panels_draw_the_handle_and_refuse_a_missing_or_absent_player() {
+async fn user_panels_draw_the_handle_and_refuse_a_missing_or_absent_user() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("Head-{}@test.local", suffix());
     let id = svc.register(email, "pw".into(), "Head".into(), test_client()).await.unwrap().user_id;
     let admin = AccountsAdmin::new(Arc::clone(&svc));
-    let header = admin.panel(player_query("header", &id)).await;
-    let fact = admin.panel(player_query("fact.id", &id)).await;
-    let missing = admin.panel(player_query("profile", NO_PLAYER)).await;
+    let header = admin.panel(user_query("header", &id)).await;
+    let fact = admin.panel(user_query("fact.id", &id)).await;
+    let missing = admin.panel(user_query("profile", NO_USER)).await;
     let absent = admin.panel(query("profile")).await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     let Primitive::EntityHeader(h) = header.unwrap().primitive else {
         panic!("the header panel is an EntityHeader");
@@ -476,12 +476,12 @@ async fn player_panels_draw_the_handle_and_refuse_a_missing_or_absent_player() {
     assert_eq!(h.subtitle, format!("@{handle}"));
     let Primitive::Cell(cell) = fact.unwrap().primitive else { panic!("fact.id is a cell") };
     assert_eq!((cell.kind, cell.value), (CellKind::Mono, id.clone()));
-    assert_eq!(missing.unwrap_err().status, Status::NotFound, "a missing player is NotFound");
-    assert_eq!(absent.unwrap_err().status, Status::Invalid, "a player panel needs an entity");
+    assert_eq!(missing.unwrap_err().status, Status::NotFound, "a missing user is NotFound");
+    assert_eq!(absent.unwrap_err().status, Status::Invalid, "a user panel needs an entity");
 }
 
 #[tokio::test]
-async fn player_search_answers_nothing_for_another_kind_or_a_blank_query() {
+async fn user_search_answers_nothing_for_another_kind_or_a_blank_query() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let name = format!("Srch{}", suffix().replace(['-', '_'], "x"));
@@ -494,14 +494,14 @@ async fn player_search_answers_nothing_for_another_kind_or_a_blank_query() {
         q,
         limit: 10,
     };
-    // Both queries would list the player just registered (newest first, and an
+    // Both queries would list the user just registered (newest first, and an
     // empty needle matches every name) if search did not answer them early.
     let other_kind = admin.search(search("character", name.clone())).await;
     let blank = admin.search(search("user", "   ".to_string())).await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
-    assert_eq!(other_kind.unwrap(), Vec::new(), "another kind finds nothing, not the named player");
-    assert_eq!(blank.unwrap(), Vec::new(), "a blank query finds nothing, not every player");
+    assert_eq!(other_kind.unwrap(), Vec::new(), "another kind finds nothing, not the named user");
+    assert_eq!(blank.unwrap(), Vec::new(), "a blank query finds nothing, not every user");
 }
 
 #[tokio::test]
@@ -512,8 +512,8 @@ async fn active_tile_and_profile_draw_nothing_the_store_cannot_back() {
     let id = svc.register(email, "pw".into(), "Prof".into(), test_client()).await.unwrap().user_id;
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     let tile = admin.panel(query("tile.active")).await;
-    let profile = admin.panel(player_query("profile", &id)).await;
-    cleanup_player(&pool, &id).await;
+    let profile = admin.panel(user_query("profile", &id)).await;
+    cleanup_user(&pool, &id).await;
 
     let Primitive::KpiTile(tile) = tile.unwrap().primitive else {
         panic!("the active tile is a KpiTile");
@@ -527,11 +527,11 @@ async fn active_tile_and_profile_draw_nothing_the_store_cannot_back() {
     assert!(!labels.contains(&"Country"), "no country is stored for an account: {labels:?}");
 }
 
-fn revoke(action: &str, player: Option<&str>, item: Option<&str>) -> InvokeCall {
+fn revoke(action: &str, user: Option<&str>, item: Option<&str>) -> InvokeCall {
     InvokeCall {
         module: "accounts".to_string(),
         action: action.to_string(),
-        entity: player.map(|id| EntityRef { kind: "user".to_string(), id: id.to_string() }),
+        entity: user.map(|id| EntityRef { kind: "user".to_string(), id: id.to_string() }),
         input: BTreeMap::new(),
         expected_revision: None,
         reason: None,
@@ -554,13 +554,13 @@ async fn family_rows(pool: &PgPool, family: &str) -> i64 {
     .unwrap()
 }
 
-/// Refresh tokens and family rows left to one player.
-async fn player_rows(pool: &PgPool, player: &str) -> i64 {
+/// Refresh tokens and family rows left to one user.
+async fn user_rows(pool: &PgPool, user: &str) -> i64 {
     sqlx::query_scalar(
-        "SELECT (SELECT count(*) FROM accounts.refresh_tokens WHERE player_id = $1::uuid) \
-              + (SELECT count(*) FROM accounts.token_families WHERE player_id = $1::uuid)",
+        "SELECT (SELECT count(*) FROM accounts.refresh_tokens WHERE user_id = $1::uuid) \
+              + (SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid)",
     )
-    .bind(player)
+    .bind(user)
     .fetch_one(pool)
     .await
     .unwrap()
@@ -657,21 +657,21 @@ async fn revoke_session_ends_one_family_and_a_repeat_or_a_foreign_family_is_noop
     let repeat = admin.invoke(revoke(REVOKE_SESSION, Some(&id), Some(&a))).await;
     let cross = admin.invoke(revoke(REVOKE_SESSION, Some(&id), Some(&foreign))).await;
     let foreign_rows = family_rows(&pool, &foreign).await;
-    cleanup_player(&pool, &id).await;
-    cleanup_player(&pool, &other.user_id).await;
+    cleanup_user(&pool, &id).await;
+    cleanup_user(&pool, &other.user_id).await;
 
     assert!(matches!(revoked.unwrap(), InvokeOutcome::Ok { ref message, .. } if message == "Session revoked"));
     assert_eq!(rows.0, 0, "the revoked family keeps no token and no family row");
-    assert_eq!(rows.1, 2, "the player's other login keeps its token and family");
+    assert_eq!(rows.1, 2, "the user's other login keeps its token and family");
     assert_eq!(refresh.unwrap_err().status, Status::Unauthorized, "the revoked refresh token is dead");
     assert_eq!(verified.unwrap(), None, "the revoked access token is dead");
     assert!(matches!(repeat.unwrap(), InvokeOutcome::NoOp { .. }), "a repeat finds nothing to revoke");
-    assert!(matches!(cross.unwrap(), InvokeOutcome::NoOp { .. }), "another player's family is not this player's");
-    assert_eq!(foreign_rows, 2, "another player's family survives a revoke bound to this player");
+    assert!(matches!(cross.unwrap(), InvokeOutcome::NoOp { .. }), "another user's family is not this user's");
+    assert_eq!(foreign_rows, 2, "another user's family survives a revoke bound to this user");
 }
 
 #[tokio::test]
-async fn revoke_all_ends_every_family_of_the_player_only_and_a_repeat_is_noop() {
+async fn revoke_all_ends_every_family_of_the_user_only_and_a_repeat_is_noop() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev2-{}@test.local", suffix());
@@ -681,21 +681,21 @@ async fn revoke_all_ends_every_family_of_the_player_only_and_a_repeat_is_noop() 
     let other_email = format!("rev2o-{}@test.local", suffix());
     let other = svc.register(other_email, "pw".into(), "RevAllOther".into(), test_client()).await.unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
-    let before = player_rows(&pool, &id).await;
+    let before = user_rows(&pool, &id).await;
     let revoked = admin.invoke(revoke(REVOKE_ALL, Some(&id), None)).await;
-    let after = player_rows(&pool, &id).await;
-    let others = player_rows(&pool, &other.user_id).await;
+    let after = user_rows(&pool, &id).await;
+    let others = user_rows(&pool, &other.user_id).await;
     let repeat = admin.invoke(revoke(REVOKE_ALL, Some(&id), None)).await;
-    let player_kept = svc.store.player_row(&id).await.unwrap().is_some();
-    cleanup_player(&pool, &id).await;
-    cleanup_player(&pool, &other.user_id).await;
+    let user_kept = svc.store.user_row(&id).await.unwrap().is_some();
+    cleanup_user(&pool, &id).await;
+    cleanup_user(&pool, &other.user_id).await;
 
     assert_eq!(before, 4, "two logins: two tokens and two families");
     assert!(matches!(revoked.unwrap(), InvokeOutcome::Ok { ref message, .. } if message == "All sessions revoked"));
-    assert_eq!(after, 0, "every token and family of the player is gone");
-    assert_eq!(others, 2, "another player's login is untouched");
+    assert_eq!(after, 0, "every token and family of the user is gone");
+    assert_eq!(others, 2, "another user's login is untouched");
     assert!(matches!(repeat.unwrap(), InvokeOutcome::NoOp { .. }), "a repeat finds nothing to revoke");
-    assert!(player_kept, "revoking sessions keeps the account");
+    assert!(user_kept, "revoking sessions keeps the account");
 }
 
 #[tokio::test]
@@ -705,29 +705,29 @@ async fn revoke_actions_refuse_a_missing_or_malformed_binding_and_an_overlong_in
     let admin = AccountsAdmin::new(svc);
     let status = |r: Result<InvokeOutcome, opsapi::Error>| r.unwrap_err().status;
     for action in [REVOKE_ALL, REVOKE_SESSION] {
-        let item = Some(NO_PLAYER);
+        let item = Some(NO_USER);
         assert_eq!(status(admin.invoke(revoke(action, None, item)).await), Status::Invalid, "{action}");
         assert_eq!(status(admin.invoke(revoke(action, Some("not-a-uuid"), item)).await), Status::Invalid);
-        assert_eq!(status(admin.invoke(revoke(action, Some(NO_PLAYER), item)).await), Status::NotFound);
-        let mut long = revoke(action, Some(NO_PLAYER), item);
+        assert_eq!(status(admin.invoke(revoke(action, Some(NO_USER), item)).await), Status::NotFound);
+        let mut long = revoke(action, Some(NO_USER), item);
         long.input.insert("x".to_string(), "a".repeat(controlplane::MAX_INPUT_VALUE_BYTES + 1));
         assert_eq!(status(admin.invoke(long).await), Status::Invalid, "{action}");
     }
-    let no_item = admin.invoke(revoke(REVOKE_SESSION, Some(NO_PLAYER), None)).await;
+    let no_item = admin.invoke(revoke(REVOKE_SESSION, Some(NO_USER), None)).await;
     assert_eq!(status(no_item), Status::Invalid);
-    let bad_item = admin.invoke(revoke(REVOKE_SESSION, Some(NO_PLAYER), Some("fam"))).await;
+    let bad_item = admin.invoke(revoke(REVOKE_SESSION, Some(NO_USER), Some("fam"))).await;
     assert_eq!(status(bad_item), Status::Invalid);
 }
 
 #[tokio::test]
-async fn revoke_all_prepare_names_the_player_and_counts_live_sessions() {
+async fn revoke_all_prepare_names_the_user_and_counts_live_sessions() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev3-{}@test.local", suffix());
     let first = svc.register(email.clone(), "pw".into(), "RevPrep".into(), test_client()).await.unwrap();
     svc.login(email, "pw".into(), test_client()).await.unwrap();
     let id = first.user_id.clone();
-    let handle = svc.store.player_row(&id).await.unwrap().map(|r| {
+    let handle = svc.store.user_row(&id).await.unwrap().map(|r| {
         crate::store::render_handle(&r.display_name, &r.discriminator)
     });
     let call = |id: &str| PrepareCall {
@@ -740,9 +740,9 @@ async fn revoke_all_prepare_names_the_player_and_counts_live_sessions() {
     };
     let admin = AccountsAdmin::new(Arc::clone(&svc));
     let spec = admin.prepare(call(&id)).await;
-    let rows = player_rows(&pool, &id).await;
-    let missing = admin.prepare(call(NO_PLAYER)).await;
-    cleanup_player(&pool, &id).await;
+    let rows = user_rows(&pool, &id).await;
+    let missing = admin.prepare(call(NO_USER)).await;
+    cleanup_user(&pool, &id).await;
 
     let Then::Confirm(spec) = spec.unwrap() else { panic!("revoke-all prepares a Confirm") };
     assert_eq!(spec.title, format!("Revoke all sessions of {}?", handle.unwrap()));
@@ -755,7 +755,7 @@ async fn revoke_all_prepare_names_the_player_and_counts_live_sessions() {
     assert_eq!(missing.unwrap_err().status, Status::NotFound);
 }
 
-/// A login holding the player row (FOR KEY SHARE through its family insert) when Revoke all
+/// A login holding the user row (FOR KEY SHARE through its family insert) when Revoke all
 /// starts: the revoke waits for it, then takes its family too. The real `login` is parked at
 /// its identity stamp by a third transaction holding the identity row.
 #[tokio::test(flavor = "multi_thread")]
@@ -766,7 +766,7 @@ async fn revoke_all_waits_for_a_racing_login_and_revokes_it_whole() {
     let id = svc.register(email.clone(), "pw".into(), "RevRace".into(), test_client()).await.unwrap().user_id;
     let mut stamp_gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut stamp_gate).await;
-    sqlx::query("SELECT 1 FROM accounts.identities WHERE player_id = $1::uuid FOR UPDATE")
+    sqlx::query("SELECT 1 FROM accounts.identities WHERE user_id = $1::uuid FOR UPDATE")
         .bind(&id)
         .execute(&mut *stamp_gate)
         .await
@@ -785,11 +785,11 @@ async fn revoke_all_waits_for_a_racing_login_and_revokes_it_whole() {
     stamp_gate.rollback().await.unwrap();
     let session = login.await.unwrap();
     let revoked = revoke.await.unwrap();
-    let left = player_rows(&pool, &id).await;
-    cleanup_player(&pool, &id).await;
+    let left = user_rows(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     assert!(login_pid.is_some(), "the login must park at its identity stamp");
-    assert!(waited, "Revoke all must wait on the login holding the player row");
+    assert!(waited, "Revoke all must wait on the login holding the user row");
     let session = session.unwrap();
     assert_eq!(session.user_id, id);
     assert!(matches!(revoked.unwrap(), InvokeOutcome::Ok { .. }));
@@ -797,9 +797,9 @@ async fn revoke_all_waits_for_a_racing_login_and_revokes_it_whole() {
 }
 
 /// A refresh that has taken its position when Revoke all starts: before the fix the refresh
-/// held its token row and then wanted the player row Revoke all held, while Revoke all held
-/// the player row and wanted the token, and Postgres aborted one with a deadlock. Now the
-/// refresh takes the player row first, so Revoke all waits for it and then revokes the
+/// held its token row and then wanted the user row Revoke all held, while Revoke all held
+/// the user row and wanted the token, and Postgres aborted one with a deadlock. Now the
+/// refresh takes the user row first, so Revoke all waits for it and then revokes the
 /// rotated family whole. A third transaction holds the token row so the refresh parks there.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refresh_racing_revoke_all_finishes_first_and_is_revoked_whole() {
@@ -830,8 +830,8 @@ async fn a_refresh_racing_revoke_all_finishes_first_and_is_revoked_whole() {
     token_gate.rollback().await.unwrap();
     let rotated = refresh.await.unwrap();
     let revoked = revoke.await.unwrap();
-    let left = player_rows(&pool, &id).await;
-    cleanup_player(&pool, &id).await;
+    let left = user_rows(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     assert!(refresh_pid.is_some(), "the refresh must park on the held token row");
     assert!(revoke_parked, "Revoke all must wait while the refresh holds its position");
@@ -840,7 +840,7 @@ async fn a_refresh_racing_revoke_all_finishes_first_and_is_revoked_whole() {
     assert_eq!(left, 0, "the rotated family is revoked whole: both tokens and the family");
 }
 
-/// A player whose only family is past both expiries has nothing Revoke all would end: the
+/// A user whose only family is past both expiries has nothing Revoke all would end: the
 /// modal counts 0 and the action is NoOp, deleting nothing.
 #[tokio::test]
 async fn revoke_all_counts_and_revokes_only_families_that_still_grant_access() {
@@ -848,7 +848,7 @@ async fn revoke_all_counts_and_revokes_only_families_that_still_grant_access() {
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("rev7-{}@test.local", suffix());
     let id = svc.register(email, "pw".into(), "RevDead".into(), test_client()).await.unwrap().user_id;
-    for sql in [EXPIRE_PLAYER_REFRESH, EXPIRE_PLAYER_ACCESS] {
+    for sql in [EXPIRE_USER_REFRESH, EXPIRE_USER_ACCESS] {
         sqlx::query(sql)
         .bind(&id)
         .execute(&pool)
@@ -867,8 +867,8 @@ async fn revoke_all_counts_and_revokes_only_families_that_still_grant_access() {
         })
         .await;
     let outcome = admin.invoke(revoke(REVOKE_ALL, Some(&id), None)).await;
-    let left = player_rows(&pool, &id).await;
-    cleanup_player(&pool, &id).await;
+    let left = user_rows(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     let Then::Confirm(spec) = spec.unwrap() else { panic!("revoke-all prepares a Confirm") };
     assert_eq!(spec.impact[0].1.value, "0");
@@ -876,7 +876,7 @@ async fn revoke_all_counts_and_revokes_only_families_that_still_grant_access() {
     assert_eq!(left, 2, "a NoOp deletes nothing");
 }
 
-/// A player whose only login is a browser session: the modal counts it and Revoke all
+/// A user whose only login is a browser session: the modal counts it and Revoke all
 /// ends it instead of answering NoOp and rolling the delete back.
 #[tokio::test]
 async fn revoke_all_counts_and_ends_a_browser_session() {
@@ -885,7 +885,7 @@ async fn revoke_all_counts_and_ends_a_browser_session() {
     let email = format!("rev6-{}@test.local", suffix());
     let id = svc.register(email, "pw".into(), "RevBrowser".into(), test_client()).await.unwrap().user_id;
     let mut tx = pool.begin().await.unwrap();
-    svc.store.kill_player_families_tx(&mut tx, &id).await.unwrap();
+    svc.store.kill_user_families_tx(&mut tx, &id).await.unwrap();
     tx.commit().await.unwrap();
     let browser = svc.store.create_browser_session(&id).await.unwrap().unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
@@ -902,12 +902,12 @@ async fn revoke_all_counts_and_ends_a_browser_session() {
     let outcome = admin.invoke(revoke(REVOKE_ALL, Some(&id), None)).await;
     let read = svc.store.browser_session(&browser.token).await.unwrap();
     let left: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE player_id = $1::uuid")
+        sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE user_id = $1::uuid")
             .bind(&id)
             .fetch_one(&pool)
             .await
             .unwrap();
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     let Then::Confirm(spec) = spec.unwrap() else { panic!("revoke-all prepares a Confirm") };
     assert_eq!(spec.impact[0].1.value, "0", "no family grants access");
@@ -917,7 +917,7 @@ async fn revoke_all_counts_and_ends_a_browser_session() {
     assert_eq!(left, 0, "Revoke all deletes the browser session");
 }
 
-/// Revoke all holding the player row when a login starts: the login waits, then commits
+/// Revoke all holding the user row when a login starts: the login waits, then commits
 /// after it, whole.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_login_racing_revoke_all_waits_and_survives_whole() {
@@ -927,7 +927,7 @@ async fn a_login_racing_revoke_all_waits_and_survives_whole() {
     let id = svc.register(email.clone(), "pw".into(), "RevLate".into(), test_client()).await.unwrap().user_id;
     let mut gate = pool.begin().await.unwrap();
     let gate_pid = backend_pid(&mut gate).await;
-    let killed = svc.store.kill_player_families_tx(&mut gate, &id).await.unwrap();
+    let killed = svc.store.kill_user_families_tx(&mut gate, &id).await.unwrap();
     let task = {
         let svc = Arc::clone(&svc);
         tokio::spawn(async move { svc.login(email, "pw".into(), test_client()).await })
@@ -935,11 +935,11 @@ async fn a_login_racing_revoke_all_waits_and_survives_whole() {
     let waited = waits_on(&pool, gate_pid).await;
     gate.commit().await.unwrap();
     let session = task.await.unwrap();
-    let left = player_rows(&pool, &id).await;
-    cleanup_player(&pool, &id).await;
+    let left = user_rows(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     assert_eq!(killed, Some(1), "the registration's family is revoked");
-    assert!(waited, "the login must wait on Revoke all's player row lock");
+    assert!(waited, "the login must wait on Revoke all's user row lock");
     session.unwrap();
     assert_eq!(left, 2, "the login after the revoke survives whole: token and family");
 }
@@ -967,11 +967,11 @@ fn create_call(email: &str, display: &str) -> InvokeCall {
     }
 }
 
-fn prepare_call(action: &str, player: Option<&str>) -> PrepareCall {
+fn prepare_call(action: &str, user: Option<&str>) -> PrepareCall {
     PrepareCall {
         module: "accounts".to_string(),
         action: action.to_string(),
-        entity: player.map(|id| EntityRef { kind: "user".to_string(), id: id.to_string() }),
+        entity: user.map(|id| EntityRef { kind: "user".to_string(), id: id.to_string() }),
         item: None,
         items: Vec::new(),
         operator: "op".to_string(),
@@ -1000,7 +1000,7 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
     let created = admin.invoke(create_call(&mixed, "OpMade")).await.unwrap();
     let (label, password) = revealed(created);
     let stored: (String, String) = sqlx::query_as(
-        "SELECT player_id::text, secret_hash FROM accounts.identities WHERE provider = 'password' AND subject = $1",
+        "SELECT user_id::text, secret_hash FROM accounts.identities WHERE provider = 'password' AND subject = $1",
     )
     .bind(&lower)
     .fetch_one(&pool)
@@ -1008,7 +1008,7 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
     .unwrap();
     let id = stored.0.clone();
     let families_after_create: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE player_id = $1::uuid")
+        sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
             .bind(&id)
             .fetch_one(&pool)
             .await
@@ -1022,14 +1022,14 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
     let blank = admin.invoke(create_call("  ", "OpMade")).await;
     let no_at = admin.invoke(create_call("not-an-address", "OpMade")).await;
     let no_name = admin.invoke(create_call(&lower, " ")).await;
-    let players: i64 = sqlx::query_scalar(
+    let users: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM accounts.identities WHERE provider = 'password' AND subject = $1",
     )
     .bind(&lower)
     .fetch_one(&pool)
     .await
     .unwrap();
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     let Then::Form(form) = form.unwrap() else { panic!("create-account prepares a Form") };
     let keys: Vec<&str> = form.fields.iter().map(|f| f.key.as_str()).collect();
@@ -1049,7 +1049,7 @@ async fn create_account_reveals_a_password_that_signs_in_and_a_taken_email_is_a_
     assert!(email_error(blank, FIELD_EMAIL));
     assert!(email_error(no_at, FIELD_EMAIL));
     assert!(email_error(no_name, FIELD_DISPLAY_NAME));
-    assert_eq!(players, 1, "a refused create writes nothing");
+    assert_eq!(users, 1, "a refused create writes nothing");
 }
 
 #[tokio::test]
@@ -1072,7 +1072,7 @@ async fn reset_password_ends_every_login_and_only_the_new_password_signs_in() {
     let new_login = svc.login(lower.clone(), password.clone(), test_client()).await;
     let again = admin.invoke(revoke(RESET_PASSWORD, Some(&id), None)).await.unwrap();
     let (_, second) = revealed(again);
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     let Then::Confirm(spec) = spec.unwrap() else { panic!("reset-password prepares a Confirm") };
     assert!(spec.title.starts_with("Reset the password of ResetMe#"), "{}", spec.title);
@@ -1101,16 +1101,16 @@ async fn a_password_verified_before_a_reset_mints_no_session_after_it() {
     let bearer = svc.issue_password_session(&verified, TEST_CLIENT_ID).await;
     let browser = svc.issue_password_browser_session(&verified, None).await;
     let rows: (i64, i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM accounts.refresh_tokens WHERE player_id = $1::uuid), \
-                (SELECT count(*) FROM accounts.token_families WHERE player_id = $1::uuid), \
-                (SELECT count(*) FROM accounts.browser_sessions WHERE player_id = $1::uuid)",
+        "SELECT (SELECT count(*) FROM accounts.refresh_tokens WHERE user_id = $1::uuid), \
+                (SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid), \
+                (SELECT count(*) FROM accounts.browser_sessions WHERE user_id = $1::uuid)",
     )
     .bind(&id)
     .fetch_one(&pool)
     .await
     .unwrap();
     let fresh = svc.verify_password(&lower, "old-pw".into()).await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     assert_eq!(bearer.unwrap_err().status, Status::Unauthorized, "the bearer mint is refused");
     assert_eq!(browser.err().map(|e| e.status), Some(Status::Unauthorized), "the browser mint is refused");
@@ -1119,16 +1119,16 @@ async fn a_password_verified_before_a_reset_mints_no_session_after_it() {
 }
 
 #[tokio::test]
-async fn reset_password_refuses_a_player_without_a_password_and_a_missing_player() {
+async fn reset_password_refuses_a_user_without_a_password_and_a_missing_user() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let mut tx = pool.begin().await.unwrap();
     let subject = format!("epic-only-{}", suffix());
     let epic = svc
         .store
-        .insert_player_with_identity_tx(&mut tx, "epic", &subject, "EpicOnly", None)
+        .insert_user_with_identity_tx(&mut tx, "epic", &subject, "EpicOnly", None)
         .await
-        .unwrap_or_else(|_| panic!("an epic-only player"));
+        .unwrap_or_else(|_| panic!("an epic-only user"));
     let session = svc
         .issue_session_tx(
             &mut tx,
@@ -1156,10 +1156,10 @@ async fn reset_password_refuses_a_player_without_a_password_and_a_missing_player
             .fetch_one(&pool)
             .await
             .unwrap();
-    let missing = admin.invoke(revoke(RESET_PASSWORD, Some(NO_PLAYER), None)).await;
-    let missing_spec = admin.prepare(prepare_call(RESET_PASSWORD, Some(NO_PLAYER))).await;
+    let missing = admin.invoke(revoke(RESET_PASSWORD, Some(NO_USER), None)).await;
+    let missing_spec = admin.prepare(prepare_call(RESET_PASSWORD, Some(NO_USER))).await;
     let unbound = admin.invoke(revoke(RESET_PASSWORD, None, None)).await;
-    cleanup_player(&pool, &epic.id).await;
+    cleanup_user(&pool, &epic.id).await;
 
     assert_eq!(spec.unwrap_err().status, Status::Conflict, "no password to reset: refused before the modal");
     assert_eq!(reset.unwrap_err().status, Status::Conflict);
@@ -1188,8 +1188,8 @@ async fn sessions_panel_lists_live_browser_sessions_without_their_token() {
         .await
         .unwrap();
     let admin = AccountsAdmin::new(Arc::clone(&svc));
-    let body = admin.panel(player_query("sessions", &id)).await.unwrap();
-    cleanup_player(&pool, &id).await;
+    let body = admin.panel(user_query("sessions", &id)).await.unwrap();
+    cleanup_user(&pool, &id).await;
 
     assert_eq!(body.meta.as_deref(), Some("2"), "one family and one live browser session");
     let t = table(body);
@@ -1861,7 +1861,7 @@ async fn client_families(pool: &PgPool, client_id: &str) -> i64 {
 /// A login holding its client row (FOR KEY SHARE) when the client is deleted: the delete
 /// waits for it, then takes the login's family by cascade. The real `login` is parked right
 /// after its client check, at the family insert's FK check, by a third transaction holding
-/// the player row: the family insert has not locked the client yet.
+/// the user row: the family insert has not locked the client yet.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_delete_waits_for_a_racing_login_and_cascades_its_family() {
     let Some(pool) = test_pool().await else { return };
@@ -1879,18 +1879,18 @@ async fn a_client_delete_waits_for_a_racing_login_and_cascades_its_family() {
     .unwrap();
     assert_eq!(
         fk_checks,
-        ["player_id", "client_id"],
-        "the family insert checks its player FK before its client FK, so the player gate parks it first",
+        ["user_id", "client_id"],
+        "the family insert checks its user FK before its client FK, so the user gate parks it first",
     );
     let grants = [accountsapi::grant_types::PASSWORD, accountsapi::grant_types::REFRESH_TOKEN];
     let client = insert_client(&pool, &grants).await;
     let email = format!("delcl1-{}@test.local", suffix());
     let id = svc.register(email.clone(), "pw".into(), "DelClLogin".into(), client.clone()).await.unwrap().user_id;
-    let mut player_gate = pool.begin().await.unwrap();
-    let gate_pid = backend_pid(&mut player_gate).await;
-    sqlx::query("SELECT 1 FROM accounts.players WHERE id = $1::uuid FOR UPDATE")
+    let mut user_gate = pool.begin().await.unwrap();
+    let gate_pid = backend_pid(&mut user_gate).await;
+    sqlx::query("SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE")
         .bind(&id)
-        .execute(&mut *player_gate)
+        .execute(&mut *user_gate)
         .await
         .unwrap();
     let login = {
@@ -1905,12 +1905,12 @@ async fn a_client_delete_waits_for_a_racing_login_and_cascades_its_family() {
         tokio::spawn(async move { admin.invoke(delete_client_call(&client)).await })
     };
     let waited = login_pid.is_some() && waits_on(&pool, login_pid.unwrap()).await;
-    player_gate.rollback().await.unwrap();
+    user_gate.rollback().await.unwrap();
     let session = login.await.unwrap();
     let deleted = delete.await.unwrap();
     let families = client_families(&pool, &client).await;
-    let left = player_rows(&pool, &id).await;
-    cleanup_player(&pool, &id).await;
+    let left = user_rows(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     assert!(login_pid.is_some(), "the login must park at its family insert");
     assert!(waited, "the client delete must wait on the login holding the client row");
@@ -1955,8 +1955,8 @@ async fn a_client_delete_waits_for_a_racing_refresh_and_cascades_its_family() {
     let rotated = refresh.await.unwrap();
     let deleted = delete.await.unwrap();
     let families = client_families(&pool, &client).await;
-    let left = player_rows(&pool, &id).await;
-    cleanup_player(&pool, &id).await;
+    let left = user_rows(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     assert!(refresh_pid.is_some(), "the refresh must park on the held token row");
     assert!(waited, "the client delete must wait on the refresh holding the family row");
@@ -1977,18 +1977,18 @@ enum FamilyDeleter {
 fn spawn_deleter(
     svc: &Arc<crate::Service>,
     deleter: FamilyDeleter,
-    player: &str,
+    user: &str,
     client: &str,
 ) -> tokio::task::JoinHandle<Result<(), String>> {
     let svc = Arc::clone(svc);
-    let (player, client) = (player.to_string(), client.to_string());
+    let (user, client) = (user.to_string(), client.to_string());
     tokio::spawn(async move {
         let admin = AccountsAdmin::new(Arc::clone(&svc));
         let outcome = match deleter {
-            FamilyDeleter::RevokeAll => admin.invoke(revoke(REVOKE_ALL, Some(&player), None)).await,
+            FamilyDeleter::RevokeAll => admin.invoke(revoke(REVOKE_ALL, Some(&user), None)).await,
             FamilyDeleter::DeleteClient => admin.invoke(delete_client_call(&client)).await,
             FamilyDeleter::ResetPassword => {
-                return svc.reset_password(&player).await.map(drop).map_err(|e| format!("{e:?}"));
+                return svc.reset_password(&user).await.map(drop).map_err(|e| format!("{e:?}"));
             }
         };
         match outcome {
@@ -1998,7 +1998,7 @@ fn spawn_deleter(
     })
 }
 
-/// Two deletes racing over seven live families of one player under one client. The
+/// Two deletes racing over seven live families of one user under one client. The
 /// families are inserted in descending id, so a scan without an order meets the largest
 /// first, and a third transaction holds the largest (FOR KEY SHARE). `first` parks there,
 /// and taking families in ascending id it has locked every other one by then, which a probe
@@ -2020,7 +2020,7 @@ async fn race_families(first: FamilyDeleter, second: FamilyDeleter) {
     let mut conn = pool.acquire().await.unwrap();
     for family in &ids {
         sqlx::query(
-            "INSERT INTO accounts.token_families (id, player_id, client_id, access_expires_at) \
+            "INSERT INTO accounts.token_families (id, user_id, client_id, access_expires_at) \
              VALUES ($1::uuid, $2::uuid, $3, now() + interval '1 hour')",
         )
         .bind(family)
@@ -2078,7 +2078,7 @@ async fn race_families(first: FamilyDeleter, second: FamilyDeleter) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
     delete_client(&pool, &client).await;
 
     assert_eq!(listed, ascending, "revoke all takes the families it reads in ascending id");
@@ -2105,7 +2105,7 @@ async fn a_password_reset_and_a_racing_client_delete_take_two_families_in_one_or
     race_families(FamilyDeleter::ResetPassword, FamilyDeleter::DeleteClient).await;
 }
 
-/// What the player's family in [`prune_race`] holds, so that exactly one clause of the
+/// What the user's family in [`prune_race`] holds, so that exactly one clause of the
 /// prune's lock pass reaches it.
 #[derive(Clone, Copy)]
 enum PruneChild {
@@ -2139,10 +2139,10 @@ async fn parked_behind(pool: &PgPool, waiter: i32, holder: i32) -> bool {
     false
 }
 
-/// The prune racing a password reset over a family of the player that the prune reaches
-/// through `child`. A third transaction holds a stale family of another player with a
+/// The prune racing a password reset over a family of the user that the prune reaches
+/// through `child`. A third transaction holds a stale family of another user with a
 /// LARGER id, so the prune, taking families in ascending id, parks there holding the
-/// player's family and no child row yet: a probe skipping locked rows sees the family taken
+/// user's family and no child row yet: a probe skipping locked rows sees the family taken
 /// and the child still free. The reset then waits behind the prune, and both finish. A
 /// prune that deleted the child before it locked the family would hold the child the
 /// reset's cascade waits on, then wait on the family the reset holds, and Postgres would
@@ -2155,7 +2155,7 @@ async fn prune_race(child: PruneChild) {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prunerace-{}@test.local", suffix());
-    let player = svc.register(email, "pw".into(), "PruneRace".into(), test_client()).await.unwrap().user_id;
+    let user = svc.register(email, "pw".into(), "PruneRace".into(), test_client()).await.unwrap().user_id;
     let email = format!("prunegate-{}@test.local", suffix());
     let other = svc.register(email, "pw".into(), "PruneGate".into(), test_client()).await.unwrap().user_id;
     let (target, gated): (String, String) = sqlx::query_as(
@@ -2169,9 +2169,9 @@ async fn prune_race(child: PruneChild) {
         PruneChild::Refresh => "1 hour",
         PruneChild::Childless => "-1 hour",
     };
-    for (family, owner, access) in [(&target, &player, target_access), (&gated, &other, "-1 hour")] {
+    for (family, owner, access) in [(&target, &user, target_access), (&gated, &other, "-1 hour")] {
         sqlx::query(
-            "INSERT INTO accounts.token_families (id, player_id, client_id, access_expires_at) \
+            "INSERT INTO accounts.token_families (id, user_id, client_id, access_expires_at) \
              VALUES ($1::uuid, $2::uuid, $3, now() + $4::interval)",
         )
         .bind(family)
@@ -2189,11 +2189,11 @@ async fn prune_race(child: PruneChild) {
     .map(|table| (table, crate::store::new_token()));
     if let Some((table, token)) = &child_row {
         sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO {table} (token, player_id, family_id, expires_at) \
+            "INSERT INTO {table} (token, user_id, family_id, expires_at) \
              VALUES ($1, $2::uuid, $3::uuid, now() - interval '1 hour')"
         )))
         .bind(token)
-        .bind(&player)
+        .bind(&user)
         .bind(&target)
         .execute(&pool)
         .await
@@ -2243,7 +2243,7 @@ async fn prune_race(child: PruneChild) {
         ),
         _ => None,
     };
-    let mut reset = spawn_deleter(&svc, FamilyDeleter::ResetPassword, &player, TEST_CLIENT_ID);
+    let mut reset = spawn_deleter(&svc, FamilyDeleter::ResetPassword, &user, TEST_CLIENT_ID);
     // The reset either finishes or parks on the prune; only then is the gate released.
     let reset_early = if parked {
         tokio::select! {
@@ -2276,17 +2276,17 @@ async fn prune_race(child: PruneChild) {
             .unwrap(),
         None => 0,
     };
-    cleanup_player(&pool, &player).await;
-    cleanup_player(&pool, &other).await;
+    cleanup_user(&pool, &user).await;
+    cleanup_user(&pool, &other).await;
 
     assert!(parked, "the prune must park on the held family");
-    assert_eq!(family_free, Some(0), "the prune locked the player's family before the held one");
+    assert_eq!(family_free, Some(0), "the prune locked the user's family before the held one");
     if child_row.is_some() {
         assert_eq!(child_free, Some(1), "the prune locked no child row before its families");
     }
     reset_done.expect("the password reset finishes without a deadlock");
     pruned.expect("the prune finishes without a deadlock");
-    assert_eq!(families_left, 0, "the player's family and the held stale family are gone");
+    assert_eq!(families_left, 0, "the user's family and the held stale family are gone");
     assert_eq!(child_left, 0, "the expired child row is gone");
 }
 

@@ -13,7 +13,7 @@ pub(crate) const CODE_TTL_SECS: i32 = 60;
 /// How long a code row is kept after its issue, redeemed or not, so a replay still finds it.
 pub(crate) const REPLAY_WINDOW_SECS: i32 = 600;
 
-/// What `/authorize` binds a code to besides the signed-in player.
+/// What `/authorize` binds a code to besides the signed-in user.
 pub(crate) struct NewCode<'a> {
     pub(crate) client_id: &'a str,
     pub(crate) redirect_uri: &'a str,
@@ -26,7 +26,7 @@ pub(crate) struct NewCode<'a> {
 /// A code a redemption consumed, with the id of the token family it mints.
 pub(crate) struct RedeemedCode {
     pub(crate) client_id: String,
-    pub(crate) player_id: String,
+    pub(crate) user_id: String,
     pub(crate) redirect_uri: String,
     pub(crate) code_challenge: String,
     pub(crate) scope: String,
@@ -36,8 +36,8 @@ pub(crate) struct RedeemedCode {
     pub(crate) family_id: String,
 }
 
-/// The table a redeemed grant's row lives in, which the mint re-reads after the player's key
-/// share: a reset or Revoke all deletes the player's rows of both under the player row lock.
+/// The table a redeemed grant's row lives in, which the mint re-reads after the user's key
+/// share: a reset or Revoke all deletes the user's rows of both under the user row lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeptIn {
     OidcCodes,
@@ -50,7 +50,7 @@ pub(crate) struct RedeemedGrant<'a> {
     pub(crate) grant: &'static str,
     pub(crate) kept_in: KeptIn,
     pub(crate) client_id: &'a str,
-    pub(crate) player_id: &'a str,
+    pub(crate) user_id: &'a str,
     pub(crate) scope: &'a str,
     pub(crate) nonce: Option<&'a str>,
     /// Unix seconds of the browser sign-in the grant was issued or approved under.
@@ -64,7 +64,7 @@ impl<'a> From<&'a RedeemedCode> for RedeemedGrant<'a> {
             grant: AUTHORIZATION_CODE,
             kept_in: KeptIn::OidcCodes,
             client_id: &code.client_id,
-            player_id: &code.player_id,
+            user_id: &code.user_id,
             scope: &code.scope,
             nonce: code.nonce.as_deref(),
             auth_time: code.auth_time,
@@ -79,7 +79,7 @@ impl<'a> From<&'a RedeemedDevice> for RedeemedGrant<'a> {
             grant: DEVICE_CODE,
             kept_in: KeptIn::DeviceCodes,
             client_id: &device.client_id,
-            player_id: &device.player_id,
+            user_id: &device.user_id,
             scope: &device.scope,
             nonce: None,
             auth_time: device.auth_time,
@@ -108,7 +108,7 @@ fn code_family_lock_key(family_id: &str) -> i64 {
 impl Store {
     /// Deletes every code issued [`REPLAY_WINDOW_SECS`] or more ago, answering how many.
     pub(crate) async fn prune_oidc_codes<'e, E: sqlx::PgExecutor<'e>>(&self, db: E) -> sqlx::Result<u64> {
-        // SKIP LOCKED: the prune never waits on a row a player's code delete holds, so the
+        // SKIP LOCKED: the prune never waits on a row a user's code delete holds, so the
         // two cannot deadlock over rows they take in different orders.
         let res = sqlx::query(
             "DELETE FROM accounts.oidc_codes WHERE code_digest IN ( \
@@ -123,9 +123,9 @@ impl Store {
     }
 
     /// Issues `code` under the live browser session whose token hashes to `session_digest`:
-    /// to that session's player, with its sign-in time as `auth_time`, bound to the session
+    /// to that session's user, with its sign-in time as `auth_time`, bound to the session
     /// by a foreign key that a session delete sets NULL. `false` when that session is gone,
-    /// or its player, the client or the session itself was deleted before the insert. The
+    /// or its user, the client or the session itself was deleted before the insert. The
     /// insert reads the session without a lock; its foreign-key check on the session row is
     /// what refuses a session a racing reset, Revoke all or logout deleted, and what makes
     /// that delete wait for, then unbind, a code inserted first.
@@ -137,9 +137,9 @@ impl Store {
     ) -> sqlx::Result<bool> {
         let res = sqlx::query(
             "INSERT INTO accounts.oidc_codes \
-               (code_digest, client_id, player_id, session_digest, redirect_uri, code_challenge, \
+               (code_digest, client_id, user_id, session_digest, redirect_uri, code_challenge, \
                 scope, nonce, auth_time) \
-             SELECT $1, $2, s.player_id, s.token_digest, $3, $4, $5, $6, s.created_at \
+             SELECT $1, $2, s.user_id, s.token_digest, $3, $4, $5, $6, s.created_at \
                FROM accounts.browser_sessions s \
               WHERE s.token_digest = $7 AND s.expires_at > now()",
         )
@@ -162,7 +162,7 @@ impl Store {
     /// Consumes `code` when it is unredeemed, was issued less than [`CODE_TTL_SECS`] ago and
     /// its browser session is still live, stamping a fresh family id on its row; any other
     /// code is `None`. The caller commits it before the mint, so this row lock is never held
-    /// across the player lock.
+    /// across the user lock.
     ///
     /// A session delete sets the row's `session_digest` NULL instead of deleting it, so an
     /// unredeemed code of an ended session answers like an unknown code, while a redeemed row
@@ -182,7 +182,7 @@ impl Store {
             "UPDATE accounts.oidc_codes SET redeemed_at = now(), family_id = gen_random_uuid() \
               WHERE code_digest = $1 AND redeemed_at IS NULL AND session_digest IS NOT NULL \
                 AND created_at > now() - make_interval(secs => $2) \
-             RETURNING client_id, player_id::text, redirect_uri, code_challenge, scope, nonce, \
+             RETURNING client_id, user_id::text, redirect_uri, code_challenge, scope, nonce, \
                        floor(EXTRACT(EPOCH FROM auth_time))::int8, family_id::text",
         )
         .bind(code_digest(code))
@@ -190,9 +190,9 @@ impl Store {
         .fetch_optional(db)
         .await?;
         Ok(row.map(
-            |(client_id, player_id, redirect_uri, code_challenge, scope, nonce, auth_time, family_id)| RedeemedCode {
+            |(client_id, user_id, redirect_uri, code_challenge, scope, nonce, auth_time, family_id)| RedeemedCode {
                 client_id,
-                player_id,
+                user_id,
                 redirect_uri,
                 code_challenge,
                 scope,
@@ -252,58 +252,58 @@ impl Store {
             .await
     }
 
-    /// Whether `player_id` exists, taking its row FOR KEY SHARE on the caller's transaction,
-    /// the lock the family insert's foreign key takes, so a code's mint answers a player
+    /// Whether `user_id` exists, taking its row FOR KEY SHARE on the caller's transaction,
+    /// the lock the family insert's foreign key takes, so a code's mint answers a user
     /// deleted after its redemption instead of failing that insert.
-    pub(crate) async fn key_share_player_tx(&self, conn: &mut PgConnection, player_id: &str) -> sqlx::Result<bool> {
-        let row: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM accounts.players WHERE id = $1::uuid FOR KEY SHARE")
-            .bind(player_id)
+    pub(crate) async fn key_share_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> sqlx::Result<bool> {
+        let row: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR KEY SHARE")
+            .bind(user_id)
             .fetch_optional(&mut *conn)
             .await?;
         Ok(row.is_some())
     }
 
     /// Whether the row of the code redeemed under `family_id` is still kept, on the caller's
-    /// transaction. A reset or Revoke all deletes the player's codes under the player row lock,
-    /// so read after [`Store::key_share_player_tx`] it answers `false` for a code whose player
+    /// transaction. A reset or Revoke all deletes the user's codes under the user row lock,
+    /// so read after [`Store::key_share_user_tx`] it answers `false` for a code whose user
     /// was reset before the mint, and no later reset can commit before the mint does.
     pub(crate) async fn redeemed_code_kept_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         family_id: &str,
     ) -> sqlx::Result<bool> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM accounts.oidc_codes \
-                            WHERE player_id = $1::uuid AND family_id = $2::uuid)",
+                            WHERE user_id = $1::uuid AND family_id = $2::uuid)",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(family_id)
         .fetch_one(&mut *conn)
         .await
     }
 
     /// Whether the row `grant` was redeemed from is still kept, on the caller's transaction;
-    /// read after [`Store::key_share_player_tx`] as [`Store::redeemed_code_kept_tx`] is.
+    /// read after [`Store::key_share_user_tx`] as [`Store::redeemed_code_kept_tx`] is.
     pub(crate) async fn redeemed_grant_kept_tx(
         &self,
         conn: &mut PgConnection,
         grant: &RedeemedGrant<'_>,
     ) -> sqlx::Result<bool> {
         match grant.kept_in {
-            KeptIn::OidcCodes => self.redeemed_code_kept_tx(conn, grant.player_id, grant.family_id).await,
-            KeptIn::DeviceCodes => self.redeemed_device_kept_tx(conn, grant.player_id, grant.family_id).await,
+            KeptIn::OidcCodes => self.redeemed_code_kept_tx(conn, grant.user_id, grant.family_id).await,
+            KeptIn::DeviceCodes => self.redeemed_device_kept_tx(conn, grant.user_id, grant.family_id).await,
         }
     }
 
-    /// Deletes every code of a player on the caller's transaction, answering how many.
-    pub(crate) async fn delete_player_oidc_codes_tx(
+    /// Deletes every code of a user on the caller's transaction, answering how many.
+    pub(crate) async fn delete_user_oidc_codes_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> sqlx::Result<u64> {
-        let res = sqlx::query("DELETE FROM accounts.oidc_codes WHERE player_id = $1::uuid")
-            .bind(player_id)
+        let res = sqlx::query("DELETE FROM accounts.oidc_codes WHERE user_id = $1::uuid")
+            .bind(user_id)
             .execute(&mut *conn)
             .await?;
         Ok(res.rows_affected())

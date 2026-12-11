@@ -11,11 +11,11 @@ use super::{
     canonical_grants, canonical_scopes, dev_seed_from, listed_lines, migrate_dev_seed, new_client_id,
     redirect_uri_refusal, seed_dev_client, DEV_SEED_ENV, MAX_REDIRECT_URI_BYTES,
 };
-use crate::tests::{dev_kek, wired, GHOST_PLAYER};
+use crate::tests::{dev_kek, wired, GHOST_USER};
 use crate::Accounts;
 
 /// Held by every test here that touches the `dev-game` row, after `wired` (which takes
-/// `GHOST_PLAYER` for read): the migrate tests delete and reseed it committed, which a
+/// `GHOST_USER` for read): the migrate tests delete and reseed it committed, which a
 /// rolled-back test would otherwise see mid-transaction.
 static DEV_CLIENT_ROW: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -181,7 +181,7 @@ async fn the_dev_seed_switch_inserts_the_dev_client_only_when_on() {
 async fn migrate_with_the_switch_on_reseeds_a_deleted_dev_client() {
     let Some(pool) = test_pool().await else { return };
     let (ctx, _svc) = wired(&pool).await;
-    let _no_ghost = GHOST_PLAYER.write().await;
+    let _no_ghost = GHOST_USER.write().await;
     let _row = DEV_CLIENT_ROW.lock().await;
     let mut conn = pool.acquire().await.unwrap();
     sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")
@@ -204,7 +204,7 @@ async fn migrate_with_the_switch_on_reseeds_a_deleted_dev_client() {
 async fn migrate_with_the_switch_off_leaves_a_deleted_dev_client_deleted() {
     let Some(pool) = test_pool().await else { return };
     let (ctx, _svc) = wired(&pool).await;
-    let _no_ghost = GHOST_PLAYER.write().await;
+    let _no_ghost = GHOST_USER.write().await;
     let _row = DEV_CLIENT_ROW.lock().await;
     let mut conn = pool.acquire().await.unwrap();
     sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")

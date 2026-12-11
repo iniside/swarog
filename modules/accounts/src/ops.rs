@@ -1,4 +1,4 @@
-//! Contributes the accounts player operations to the gateway slots (port of Go's
+//! Contributes the accounts user operations to the gateway slots (port of Go's
 //! `modules/accounts/ops.go`). Route, HTTP↔wire binding and in-process invoker are
 //! all GENERATED from `accountsapi::Auth` + its `#[http]` bindings, so the gateway's
 //! LocalBackend and RemoteBackend consume the SAME wire envelopes.
@@ -16,7 +16,7 @@ use lifecycle::Context;
 
 use crate::Service;
 
-pub(crate) fn register_player_ops(ctx: &Context, svc: Arc<Service>) {
+pub(crate) fn register_user_ops(ctx: &Context, svc: Arc<Service>) {
     // Hand the service to the generated glue AS the pure capability trait.
     let auth: Arc<dyn accountsapi::Auth> = svc;
     for op in accountsapi::auth_rpc::operations(auth) {

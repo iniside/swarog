@@ -35,10 +35,10 @@ pub(crate) fn access_expires_in_secs() -> i64 {
     i64::from(ACCESS_TTL_MINUTES) * 60
 }
 
-/// The product-scoped identity row (`accounts.players`). Module-private: the wire
+/// The product-scoped identity row (`accounts.users`). Module-private: the wire
 /// types (`Session`/`MeView`) live in `accountsapi`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Player {
+pub(crate) struct User {
     pub id: String,
     pub display_name: String,
 }
@@ -64,13 +64,13 @@ pub(crate) fn is_unique_violation(e: &sqlx::Error) -> bool {
 }
 
 /// `true` for a Postgres foreign-key violation (23503) — on the delete-ticket upsert or
-/// a browser session insert, a player that no longer exists.
+/// a browser session insert, a user that no longer exists.
 pub(crate) fn is_foreign_key_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("23503"))
 }
 
 /// `true` for a Postgres invalid-text-representation (22P02) — an id the `::uuid` cast
-/// could not parse. The delete path folds it into the same `NotFound` an unknown player
+/// could not parse. The delete path folds it into the same `NotFound` an unknown user
 /// gets, rather than a 500 (friends' precedent).
 pub(crate) fn is_invalid_uuid(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("22P02"))
@@ -80,8 +80,8 @@ pub(crate) fn is_invalid_uuid(e: &sqlx::Error) -> bool {
 /// key of `accounts.handles` is the mint-time freeness check: each attempt INSERTs a
 /// claim and reads back whether the key accepted it, so there is no window between a
 /// check and the write for a concurrent registration — or for a deletion's permanent
-/// reservation — to slip through. `accounts.players`' `accounts_handle_idx` is a second,
-/// DB-level constraint on the same pair (`Module::migrate` asserts every player is
+/// reservation — to slip through. `accounts.users`' `accounts_handle_idx` is a second,
+/// DB-level constraint on the same pair (`Module::migrate` asserts every user is
 /// claimed so it can never trip). A name whose free discriminators are thinned by
 /// reservations fails minting sooner; that is the cost of never recycling a handle.
 const HANDLE_MINT_ATTEMPTS: usize = 8;
@@ -116,20 +116,20 @@ fn split_handle(handle: &str) -> Option<(&str, &str)> {
 }
 
 /// The one projection every [`accountsapi::UserSummary`] read shares: the summary
-/// columns plus the newest live access token's expiry over the player's token families,
+/// columns plus the newest live access token's expiry over the user's token families,
 /// rendered RFC3339 (empty when none). `max(...)` over a join FILTERED to live families,
-/// so one statement answers for a whole batch — never a per-player follow-up query.
+/// so one statement answers for a whole batch — never a per-user follow-up query.
 const SUMMARY_SELECT: &str = "SELECT p.id::text, p.display_name, p.discriminator, \
      coalesce(to_char(max(f.access_expires_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-       FROM accounts.players p \
-       LEFT JOIN accounts.token_families f ON f.player_id = p.id AND f.access_expires_at > now() ";
+       FROM accounts.users p \
+       LEFT JOIN accounts.token_families f ON f.user_id = p.id AND f.access_expires_at > now() ";
 
 /// `(client_id, iat, audience, root_domains, display_name, discriminator)` of one mint.
 type MintRow = (String, i64, String, Vec<String>, String, String);
 
 /// What [`Store::mint_access_tx`] stamped for one access token, with the claims read in the
 /// same statement: the family's client and that client's audience and root domains, and the
-/// family player's handle.
+/// family user's handle.
 pub(crate) struct MintedAccess {
     pub(crate) client_id: String,
     /// Unix seconds.
@@ -150,10 +150,10 @@ fn rfc3339(column: &str) -> String {
 }
 
 fn summary_of(row: (String, String, String, String)) -> accountsapi::UserSummary {
-    let (player_id, display_name, discriminator, online_until) = row;
+    let (user_id, display_name, discriminator, online_until) = row;
     accountsapi::UserSummary {
         handle: render_handle(&display_name, &discriminator),
-        user_id: player_id,
+        user_id: user_id,
         display_name,
         online_until,
     }
@@ -177,15 +177,15 @@ pub(crate) fn identity_lock_key(provider: &str, subject: &str) -> i64 {
     hash as i64
 }
 
-/// Domain-separated stable FNV-1a key for serializing every writer of one PLAYER's
+/// Domain-separated stable FNV-1a key for serializing every writer of one USER's
 /// identity set. Distinct from [`identity_lock_key`] on purpose: that one serializes
 /// writers of a single `(provider, subject)`, which two links of DIFFERENT providers
-/// to the same player never share — only this key makes them mutually exclusive.
-pub(crate) fn player_lock_key(player_id: &str) -> i64 {
+/// to the same user never share — only this key makes them mutually exclusive.
+pub(crate) fn user_lock_key(user_id: &str) -> i64 {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut hash = OFFSET_BASIS;
-    for byte in b"accounts.player.v1\0".iter().chain(player_id.as_bytes()) {
+    for byte in b"accounts.user.v1\0".iter().chain(user_id.as_bytes()) {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(PRIME);
     }
@@ -198,7 +198,7 @@ pub(crate) fn player_lock_key(player_id: &str) -> i64 {
 pub(crate) enum LinkOutcome {
     /// The identity row was inserted by this call.
     Linked,
-    /// The identity already belonged to this player; nothing was written.
+    /// The identity already belonged to this user; nothing was written.
     AlreadyLinked,
 }
 
@@ -215,7 +215,7 @@ pub(crate) fn new_token() -> String {
 /// UPDATE used, so the classification cannot disagree with the predicate that produced
 /// it.
 pub(crate) struct RefreshRow {
-    pub player_id: String,
+    pub user_id: String,
     pub family_id: String,
     /// The successor recorded when this token was consumed.
     pub replaced_by: Option<String>,
@@ -229,11 +229,11 @@ pub(crate) struct RefreshRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RefreshVerdict {
     /// The token was live and unused: it is now consumed in favour of `successor`.
-    Rotate { player_id: String, family_id: String },
+    Rotate { user_id: String, family_id: String },
     /// A consumed token presented within the grace window — the lost-response case.
     /// The recorded successor is handed back; nothing is revoked.
     GraceReplay {
-        player_id: String,
+        user_id: String,
         family_id: String,
         successor: String,
     },
@@ -256,9 +256,9 @@ pub(crate) fn classify_presentation(
     rotated: Option<(String, String)>,
     row: Option<RefreshRow>,
 ) -> RefreshVerdict {
-    if let Some((player_id, family_id)) = rotated {
+    if let Some((user_id, family_id)) = rotated {
         return RefreshVerdict::Rotate {
-            player_id,
+            user_id,
             family_id,
         };
     }
@@ -270,7 +270,7 @@ pub(crate) fn classify_presentation(
     }
     match row.replaced_by {
         Some(successor) if row.used_within_grace => RefreshVerdict::GraceReplay {
-            player_id: row.player_id,
+            user_id: row.user_id,
             family_id: row.family_id,
             successor,
         },
@@ -281,8 +281,8 @@ pub(crate) fn classify_presentation(
     }
 }
 
-/// One player as the admin portal lists it.
-pub(crate) struct PlayerListRow {
+/// One user as the admin portal lists it.
+pub(crate) struct UserListRow {
     pub id: String,
     pub display_name: String,
     pub discriminator: String,
@@ -291,37 +291,37 @@ pub(crate) struct PlayerListRow {
     pub created_at_micros: i64,
     /// The linked providers, sorted and distinct.
     pub providers: Vec<String>,
-    /// Seconds since the player's last token mint, login or refresh, on the database clock;
-    /// `None` once every family of the player is revoked or pruned.
+    /// Seconds since the user's last token mint, login or refresh, on the database clock;
+    /// `None` once every family of the user is revoked or pruned.
     pub last_seen_secs: Option<i64>,
 }
 
-/// [`PlayerListRow`]'s columns, in field order; the providers comma-joined, then the
-/// seconds since the newest access token of the player's families expires (negative while
+/// [`UserListRow`]'s columns, in field order; the providers comma-joined, then the
+/// seconds since the newest access token of the user's families expires (negative while
 /// it is live).
-type PlayerListColumns = (String, String, String, String, i64, String, Option<i64>);
+type UserListColumns = (String, String, String, String, i64, String, Option<i64>);
 
 /// [`Store::me_row`]'s columns: id, display name, discriminator, then the providers and
-/// the subjects of the player's identities, index-aligned.
+/// the subjects of the user's identities, index-aligned.
 type MeColumns = (String, String, String, Vec<String>, Vec<String>);
 
-/// [`PlayerListRow`]'s projection. The two correlated reads use `identities_player_idx` and
-/// `token_families_player_idx`. Every mint, login or refresh, moves its family's
+/// [`UserListRow`]'s projection. The two correlated reads use `identities_user_idx` and
+/// `token_families_user_idx`. Every mint, login or refresh, moves its family's
 /// `access_expires_at` to [`ACCESS_TTL_MINUTES`] past the mint, so the newest expiry less
-/// that TTL is the player's last mint; [`player_list_row`] adds the TTL back.
-const PLAYER_LIST_SELECT: &str = "SELECT p.id::text, p.display_name, p.discriminator, \
+/// that TTL is the user's last mint; [`user_list_row`] adds the TTL back.
+const USER_LIST_SELECT: &str = "SELECT p.id::text, p.display_name, p.discriminator, \
         to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), \
         (EXTRACT(EPOCH FROM p.created_at) * 1000000)::int8, \
         coalesce((SELECT string_agg(DISTINCT i.provider, ',' ORDER BY i.provider) \
-                    FROM accounts.identities i WHERE i.player_id = p.id), ''), \
+                    FROM accounts.identities i WHERE i.user_id = p.id), ''), \
         (SELECT floor(EXTRACT(EPOCH FROM (now() - max(f.access_expires_at))))::int8 \
-           FROM accounts.token_families f WHERE f.player_id = p.id) \
-   FROM accounts.players p ";
+           FROM accounts.token_families f WHERE f.user_id = p.id) \
+   FROM accounts.users p ";
 
-fn player_list_row(row: PlayerListColumns) -> PlayerListRow {
+fn user_list_row(row: UserListColumns) -> UserListRow {
     let (id, display_name, discriminator, created, created_at_micros, providers, since_expiry) = row;
     let last_seen_secs = since_expiry.map(|secs| secs + access_expires_in_secs());
-    PlayerListRow {
+    UserListRow {
         id,
         display_name,
         discriminator,
@@ -336,12 +336,12 @@ fn player_list_row(row: PlayerListColumns) -> PlayerListRow {
     }
 }
 
-/// One page of the admin players list, newest first.
-pub(crate) struct PlayerListing<'a> {
-    /// Matches an exact player id, an exact `Name#1234` handle, an exact `dev` email, or a
+/// One page of the admin users list, newest first.
+pub(crate) struct UserListing<'a> {
+    /// Matches an exact user id, an exact `Name#1234` handle, an exact `dev` email, or a
     /// substring of the display name.
     pub needle: Option<&'a str>,
-    /// Only players with an identity of this provider.
+    /// Only users with an identity of this provider.
     pub provider: Option<&'a str>,
     /// The `(created_at µs, id)` keyset of the last row already shown.
     pub after: Option<(i64, &'a str)>,
@@ -414,7 +414,7 @@ const STALE_FAMILY: &str = concat!(
                         WHERE t.family_id = f.id AND t.expires_at > now())"
 );
 
-/// The token families of player `$1` that still grant access, as one statement
+/// The token families of user `$1` that still grant access, as one statement
 /// selecting `$select` per family and ending in `$tail`. A family grants access while its
 /// newest access token can still verify ([`access_verifies`]) or it holds an unexpired
 /// refresh token; per family,
@@ -426,12 +426,12 @@ macro_rules! granting_families {
             "SELECT ", $select, " FROM (\
                SELECT family_id, issued_at AS since, expires_at, expires_at > now() AS live \
                  FROM accounts.refresh_tokens \
-                WHERE player_id = $1::uuid \
+                WHERE user_id = $1::uuid \
                UNION ALL \
                SELECT id, created_at, access_expires_at, ",
             access_verifies!("access_expires_at"),
             " FROM accounts.token_families \
-                WHERE player_id = $1::uuid\
+                WHERE user_id = $1::uuid\
              ) AS family_rows \
              GROUP BY family_id HAVING bool_or(live) ",
             $tail,
@@ -445,10 +445,10 @@ const REVOCATION_LIFETIME_SECS: i64 = (accountsapi::ACCESS_TTL_MINUTES * 60
     + accountsapi::REVOCATION_SKEW_MARGIN.as_secs()) as i64;
 
 /// The subject of one `token_revocations` row: every token of a family, or the tokens of a
-/// player or client issued at or before the row's `revoked_at`.
+/// user or client issued at or before the row's `revoked_at`.
 pub(crate) enum Revocation<'a> {
     Family(&'a str),
-    Player(&'a str),
+    User(&'a str),
     Client(&'a str),
 }
 
@@ -457,18 +457,18 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// Creates a player and its first identity ON THE GIVEN CONNECTION (the caller's
-    /// tx), so a failed identity insert rolls back the orphaned player AND the
+    /// Creates a user and its first identity ON THE GIVEN CONNECTION (the caller's
+    /// tx), so a failed identity insert rolls back the orphaned user AND the
     /// caller can ride its `user.registered` durable event append on the same tx. A
     /// `(provider, subject)` collision is [`StoreError::Taken`].
-    pub async fn insert_player_with_identity_tx(
+    pub async fn insert_user_with_identity_tx(
         &self,
         conn: &mut PgConnection,
         provider: &str,
         subject: &str,
         display_name: &str,
         secret_hash: Option<&str>,
-    ) -> Result<Player, StoreError> {
+    ) -> Result<User, StoreError> {
         let mut minted: Option<String> = None;
         for _ in 0..HANDLE_MINT_ATTEMPTS {
             let discriminator = new_discriminator();
@@ -479,7 +479,7 @@ impl Store {
                 continue;
             };
             sqlx::query(
-                "INSERT INTO accounts.players (id, display_name, discriminator) \
+                "INSERT INTO accounts.users (id, display_name, discriminator) \
                  VALUES ($1::uuid, $2, $3)",
             )
             .bind(&id)
@@ -495,7 +495,7 @@ impl Store {
         };
         let display_name = display_name.to_string();
         let res = sqlx::query(
-            "INSERT INTO accounts.identities (provider, subject, player_id, secret_hash) \
+            "INSERT INTO accounts.identities (provider, subject, user_id, secret_hash) \
              VALUES ($1, $2, $3::uuid, $4)",
         )
         .bind(provider)
@@ -505,16 +505,16 @@ impl Store {
         .execute(&mut *conn)
         .await;
         match res {
-            Ok(_) => Ok(Player { id, display_name }),
+            Ok(_) => Ok(User { id, display_name }),
             Err(e) if is_unique_violation(&e) => Err(StoreError::Taken),
             Err(e) => Err(e.into()),
         }
     }
 
-    /// Claims one `(lower(display_name), discriminator)` pair, answering the player id
-    /// minted with it, or `None` when the pair is already claimed — by a live player OR
+    /// Claims one `(lower(display_name), discriminator)` pair, answering the user id
+    /// minted with it, or `None` when the pair is already claimed — by a live user OR
     /// by a deletion's permanent reservation, which are the same row shape and the same
-    /// refusal. The id is minted HERE so the claim can precede the player row it belongs
+    /// refusal. The id is minted HERE so the claim can precede the user row it belongs
     /// to; the caller inserts that row on the same transaction, so a rollback frees the
     /// claim with it.
     ///
@@ -527,10 +527,10 @@ impl Store {
         discriminator: &str,
     ) -> Result<Option<String>, sqlx::Error> {
         let row: Option<(String,)> = sqlx::query_as(
-            "INSERT INTO accounts.handles (display_name_lower, discriminator, player_id) \
+            "INSERT INTO accounts.handles (display_name_lower, discriminator, user_id) \
              VALUES (lower($1), $2, gen_random_uuid()) \
              ON CONFLICT (display_name_lower, discriminator) DO NOTHING \
-             RETURNING player_id::text",
+             RETURNING user_id::text",
         )
         .bind(display_name)
         .bind(discriminator)
@@ -539,24 +539,24 @@ impl Store {
         Ok(row.map(|(id,)| id))
     }
 
-    /// Mints or re-reads the ONE live delete ticket of a player, answering
-    /// `(ticket, expires_at)`. A player already holding a live ticket gets that same
+    /// Mints or re-reads the ONE live delete ticket of a user, answering
+    /// `(ticket, expires_at)`. A user already holding a live ticket gets that same
     /// ticket and its original expiry back: the conflict arm keeps the stored values
     /// while they are live and replaces them only once they are not, so a repeated
     /// `begin_delete` can neither invalidate an outstanding confirmation nor extend one
     /// indefinitely. One statement, so two concurrent calls cannot each mint.
     ///
-    /// `None` is a `player_id` that names no player — the foreign key's rejection, or an
+    /// `None` is a `user_id` that names no user — the foreign key's rejection, or an
     /// id the uuid cast could not parse at all; the caller answers `NotFound` for both.
     pub async fn upsert_delete_ticket(
         &self,
-        player_id: &str,
+        user_id: &str,
         ticket: &str,
     ) -> Result<Option<(String, String)>, sqlx::Error> {
         let res: Result<(String, String), sqlx::Error> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO accounts.delete_tickets (player_id, ticket, expires_at) \
+            "INSERT INTO accounts.delete_tickets (user_id, ticket, expires_at) \
              VALUES ($1::uuid, $2, now() + make_interval(mins => $3)) \
-             ON CONFLICT (player_id) DO UPDATE SET \
+             ON CONFLICT (user_id) DO UPDATE SET \
                ticket = CASE WHEN accounts.delete_tickets.expires_at > now() \
                              THEN accounts.delete_tickets.ticket ELSE excluded.ticket END, \
                expires_at = CASE WHEN accounts.delete_tickets.expires_at > now() \
@@ -564,7 +564,7 @@ impl Store {
              RETURNING ticket, {}",
             rfc3339("expires_at")
         )))
-        .bind(player_id)
+        .bind(user_id)
         .bind(ticket)
         .bind(DELETE_TICKET_TTL_MINUTES)
         .fetch_one(&self.pool)
@@ -577,65 +577,65 @@ impl Store {
     }
 
     /// Consumes the caller's live delete ticket on the caller's transaction, answering
-    /// the DB-canonical spelling of the player id (wallet's precedent: what the receipt
+    /// the DB-canonical spelling of the user id (wallet's precedent: what the receipt
     /// and the event carry is the database's spelling, never the caller's). A ticket
-    /// belonging to another player is simply not this player's row, so it reads the same
+    /// belonging to another user is simply not this user's row, so it reads the same
     /// as an unknown one — the caller owes both the same `NotFound`.
     pub async fn consume_delete_ticket_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         ticket: &str,
     ) -> Result<Option<String>, sqlx::Error> {
         let row: Option<(String,)> = sqlx::query_as(
             "DELETE FROM accounts.delete_tickets \
-              WHERE player_id = $1::uuid AND ticket = $2 AND expires_at > now() \
-             RETURNING player_id::text",
+              WHERE user_id = $1::uuid AND ticket = $2 AND expires_at > now() \
+             RETURNING user_id::text",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(ticket)
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.map(|(id,)| id))
     }
 
-    /// The `"Name#1234"` of a player on the caller's transaction, read from the two
+    /// The `"Name#1234"` of a user on the caller's transaction, read from the two
     /// columns the claim was minted against so the reserved pair and the reported handle
     /// cannot disagree.
     pub async fn handle_of_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<String>, sqlx::Error> {
         let row: Option<(String, String)> = sqlx::query_as(
-            "SELECT display_name, discriminator FROM accounts.players WHERE id = $1::uuid",
+            "SELECT display_name, discriminator FROM accounts.users WHERE id = $1::uuid",
         )
-        .bind(player_id)
+        .bind(user_id)
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.map(|(display_name, discriminator)| render_handle(&display_name, &discriminator)))
     }
 
-    /// Reserves a player's handle FOREVER on the caller's transaction, from the player's
+    /// Reserves a user's handle FOREVER on the caller's transaction, from the user's
     /// own row — so the reserved pair is by construction the pair the claim holds. The
-    /// claim row survives the player: `player_id` goes NULL (the deleted player is not
+    /// claim row survives the user: `user_id` goes NULL (the deleted user is not
     /// named by the registry that outlives it) and the pair stays unmintable, since
     /// [`Store::claim_handle_tx`] asks the same primary key.
     ///
-    /// The INSERT arm covers a player whose claim predates this table; the UPDATE arm is
-    /// the ordinary release. Run BEFORE the player row is deleted — it reads it.
+    /// The INSERT arm covers a user whose claim predates this table; the UPDATE arm is
+    /// the ordinary release. Run BEFORE the user row is deleted — it reads it.
     pub async fn reserve_handle_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO accounts.handles (display_name_lower, discriminator, player_id) \
+            "INSERT INTO accounts.handles (display_name_lower, discriminator, user_id) \
              SELECT lower(display_name), discriminator, NULL \
-               FROM accounts.players WHERE id = $1::uuid \
-             ON CONFLICT (display_name_lower, discriminator) DO UPDATE SET player_id = NULL",
+               FROM accounts.users WHERE id = $1::uuid \
+             ON CONFLICT (display_name_lower, discriminator) DO UPDATE SET user_id = NULL",
         )
-        .bind(player_id)
+        .bind(user_id)
         .execute(&mut *conn)
         .await?;
         Ok(())
@@ -645,83 +645,83 @@ impl Store {
     pub async fn insert_deletion_receipt_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         handle: &str,
         ticket: &str,
     ) -> Result<accountsapi::DeleteReceipt, sqlx::Error> {
         let (deleted_at,): (String,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO accounts.deletion_receipts (player_id, handle, ticket) \
+            "INSERT INTO accounts.deletion_receipts (user_id, handle, ticket) \
              VALUES ($1::uuid, $2, $3) RETURNING {}",
             rfc3339("deleted_at")
         )))
-        .bind(player_id)
+        .bind(user_id)
         .bind(handle)
         .bind(ticket)
         .fetch_one(&mut *conn)
         .await?;
         Ok(accountsapi::DeleteReceipt {
-            user_id: player_id.to_string(),
+            user_id: user_id.to_string(),
             handle: handle.to_string(),
             deleted_at,
         })
     }
 
     /// The receipt of an ALREADY completed deletion, matched on the ticket that produced
-    /// it — what an internal-edge replay is answered from once the player, and with it
+    /// it — what an internal-edge replay is answered from once the user, and with it
     /// the ticket row, are gone. A different ticket answers nothing, so the receipt can
     /// only be re-read by the call that wrote it.
     pub async fn deletion_receipt_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         ticket: &str,
     ) -> Result<Option<accountsapi::DeleteReceipt>, sqlx::Error> {
         let row: Option<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT player_id::text, handle, {} FROM accounts.deletion_receipts \
-              WHERE player_id = $1::uuid AND ticket = $2",
+            "SELECT user_id::text, handle, {} FROM accounts.deletion_receipts \
+              WHERE user_id = $1::uuid AND ticket = $2",
             rfc3339("deleted_at")
         )))
-        .bind(player_id)
+        .bind(user_id)
         .bind(ticket)
         .fetch_optional(&mut *conn)
         .await?;
-        Ok(row.map(|(player_id, handle, deleted_at)| accountsapi::DeleteReceipt {
-            user_id: player_id,
+        Ok(row.map(|(user_id, handle, deleted_at)| accountsapi::DeleteReceipt {
+            user_id: user_id,
             handle,
             deleted_at,
         }))
     }
 
-    /// Deletes the player row on the caller's transaction, answering whether it was
-    /// there. Its token families end first through [`Store::kill_player_families_tx`] — THE
-    /// player revocation, committing with whatever else this transaction carries — and
+    /// Deletes the user row on the caller's transaction, answering whether it was
+    /// there. Its token families end first through [`Store::kill_user_families_tx`] — THE
+    /// user revocation, committing with whatever else this transaction carries — and
     /// the schema's `ON DELETE CASCADE`s take its identities and delete ticket.
-    pub async fn delete_player_tx(
+    pub async fn delete_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
-        if self.kill_player_families_tx(conn, player_id).await?.is_none() {
+        if self.kill_user_families_tx(conn, user_id).await?.is_none() {
             return Ok(false);
         }
-        let res = sqlx::query("DELETE FROM accounts.players WHERE id = $1::uuid")
-            .bind(player_id)
+        let res = sqlx::query("DELETE FROM accounts.users WHERE id = $1::uuid")
+            .bind(user_id)
             .execute(&mut *conn)
             .await?;
         Ok(res.rows_affected() > 0)
     }
 
-    /// The player and stored hash for a dev identity, or `Ok(None)` when there is no
+    /// The user and stored hash for a dev identity, or `Ok(None)` when there is no
     /// such identity OR no stored hash — the same "invalid credentials" answer as a
     /// bad password, so the endpoint doesn't leak which emails exist.
     pub async fn password_identity(
         &self,
         email: &str,
-    ) -> Result<Option<(Player, String)>, sqlx::Error> {
+    ) -> Result<Option<(User, String)>, sqlx::Error> {
         let row: Option<(String, String, Option<String>)> = sqlx::query_as(
             "SELECT p.id::text, p.display_name, i.secret_hash \
                FROM accounts.identities i \
-               JOIN accounts.players p ON p.id = i.player_id \
+               JOIN accounts.users p ON p.id = i.user_id \
               WHERE i.provider = $1 AND i.subject = $2",
         )
         .bind(crate::providers::PASSWORD)
@@ -729,26 +729,26 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(match row {
-            Some((id, display_name, Some(hash))) => Some((Player { id, display_name }, hash)),
+            Some((id, display_name, Some(hash))) => Some((User { id, display_name }, hash)),
             _ => None,
         })
     }
 
-    /// Replaces the stored hash of every `password` identity of a player on the caller's
-    /// tx, answering their emails (sorted); empty when the player signs in with no password.
+    /// Replaces the stored hash of every `password` identity of a user on the caller's
+    /// tx, answering their emails (sorted); empty when the user signs in with no password.
     pub async fn set_password_hash_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         secret_hash: &str,
     ) -> Result<Vec<String>, sqlx::Error> {
         let mut emails: Vec<String> = sqlx::query_scalar(
             "UPDATE accounts.identities SET secret_hash = $3 \
-              WHERE provider = $1 AND player_id = $2::uuid \
+              WHERE provider = $1 AND user_id = $2::uuid \
              RETURNING subject",
         )
         .bind(crate::providers::PASSWORD)
-        .bind(player_id)
+        .bind(user_id)
         .bind(secret_hash)
         .fetch_all(&mut *conn)
         .await?;
@@ -756,14 +756,14 @@ impl Store {
         Ok(emails)
     }
 
-    /// The emails of a player's `password` identities, sorted; empty when it has none.
-    pub async fn password_emails(&self, player_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    /// The emails of a user's `password` identities, sorted; empty when it has none.
+    pub async fn password_emails(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT subject FROM accounts.identities \
-              WHERE provider = $1 AND player_id = $2::uuid ORDER BY subject",
+              WHERE provider = $1 AND user_id = $2::uuid ORDER BY subject",
         )
         .bind(crate::providers::PASSWORD)
-        .bind(player_id)
+        .bind(user_id)
         .fetch_all(&self.pool)
         .await
     }
@@ -806,53 +806,53 @@ impl Store {
         Ok(())
     }
 
-    /// The player an external identity maps to on the caller's locked transaction.
-    pub async fn player_by_identity_tx(
+    /// The user an external identity maps to on the caller's locked transaction.
+    pub async fn user_by_identity_tx(
         &self,
         conn: &mut PgConnection,
         provider: &str,
         subject: &str,
-    ) -> Result<Option<Player>, sqlx::Error> {
+    ) -> Result<Option<User>, sqlx::Error> {
         let row: Option<(String, String)> = sqlx::query_as(
             "SELECT p.id::text, p.display_name \
                FROM accounts.identities i \
-               JOIN accounts.players p ON p.id = i.player_id \
+               JOIN accounts.users p ON p.id = i.user_id \
               WHERE i.provider = $1 AND i.subject = $2",
         )
         .bind(provider)
         .bind(subject)
         .fetch_optional(&mut *conn)
         .await?;
-        Ok(row.map(|(id, display_name)| Player { id, display_name }))
+        Ok(row.map(|(id, display_name)| User { id, display_name }))
     }
 
-    /// Takes the transaction-scoped writer lock for one PLAYER's identity set. A
+    /// Takes the transaction-scoped writer lock for one USER's identity set. A
     /// caller that takes this AND [`Store::lock_identity_tx`] takes this one FIRST.
-    pub async fn lock_player_tx(
+    pub async fn lock_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(player_lock_key(player_id))
+            .bind(user_lock_key(user_id))
             .execute(&mut *conn)
             .await?;
         Ok(())
     }
 
-    /// Whether `player_id` already holds an identity from a provider other than
+    /// Whether `user_id` already holds an identity from a provider other than
     /// `guest`, on the caller's locked transaction. Read BEFORE the link insert:
     /// after it, the answer would include the row being written.
     pub async fn has_real_identity_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let row: Option<(i32,)> = sqlx::query_as(
             "SELECT 1 FROM accounts.identities \
-              WHERE player_id = $1::uuid AND provider <> $2 LIMIT 1",
+              WHERE user_id = $1::uuid AND provider <> $2 LIMIT 1",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(crate::providers::GUEST)
         .fetch_optional(&mut *conn)
         .await?;
@@ -865,25 +865,25 @@ impl Store {
     pub async fn link_identity_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         provider: &str,
         subject: &str,
     ) -> Result<LinkOutcome, StoreError> {
         if let Some(owner) = self
-            .player_by_identity_tx(&mut *conn, provider, subject)
+            .user_by_identity_tx(&mut *conn, provider, subject)
             .await?
         {
-            if owner.id == player_id {
+            if owner.id == user_id {
                 return Ok(LinkOutcome::AlreadyLinked);
             }
             return Err(StoreError::Taken);
         }
         let res = sqlx::query(
-            "INSERT INTO accounts.identities (provider, subject, player_id) VALUES ($1, $2, $3::uuid)",
+            "INSERT INTO accounts.identities (provider, subject, user_id) VALUES ($1, $2, $3::uuid)",
         )
         .bind(provider)
         .bind(subject)
-        .bind(player_id)
+        .bind(user_id)
         .execute(&mut *conn)
         .await;
         match res {
@@ -893,7 +893,7 @@ impl Store {
         }
     }
 
-    /// Stamps identity `(provider, subject)` of `player_id` as used now, on the caller's
+    /// Stamps identity `(provider, subject)` of `user_id` as used now, on the caller's
     /// tx, answering whether it did. With `secret_hash` the identity must still store that
     /// hash: a password verified against a hash an operator reset has since replaced
     /// stamps nothing, and the caller mints nothing. The UPDATE re-checks the row it
@@ -903,39 +903,39 @@ impl Store {
         conn: &mut PgConnection,
         provider: &str,
         subject: &str,
-        player_id: &str,
+        user_id: &str,
         secret_hash: Option<&str>,
     ) -> Result<bool, sqlx::Error> {
         let done = sqlx::query(
             "UPDATE accounts.identities SET last_used_at = now() \
-              WHERE provider = $1 AND subject = $2 AND player_id = $3::uuid \
+              WHERE provider = $1 AND subject = $2 AND user_id = $3::uuid \
                 AND ($4::text IS NULL OR secret_hash = $4)",
         )
         .bind(provider)
         .bind(subject)
-        .bind(player_id)
+        .bind(user_id)
         .bind(secret_hash)
         .execute(&mut *conn)
         .await?;
         Ok(done.rows_affected() == 1)
     }
 
-    /// Starts a NEW token family of `player_id` for `client_id` on the caller's tx, with an
+    /// Starts a NEW token family of `user_id` for `client_id` on the caller's tx, with an
     /// access expiry [`Store::mint_access_tx`] then moves to its first token's `exp`, and
     /// answers its id: `family_id` when given (a code redemption chose it), else a fresh one.
     pub async fn insert_family_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         client_id: &str,
         family_id: Option<&str>,
     ) -> Result<String, sqlx::Error> {
         sqlx::query_scalar(
-            "INSERT INTO accounts.token_families (id, player_id, client_id, access_expires_at) \
+            "INSERT INTO accounts.token_families (id, user_id, client_id, access_expires_at) \
              VALUES (coalesce($4::uuid, gen_random_uuid()), $1::uuid, $2, now() + make_interval(mins => $3)) \
              RETURNING id::text",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(client_id)
         .bind(ACCESS_TTL_MINUTES)
         .bind(family_id)
@@ -947,11 +947,11 @@ impl Store {
     /// [`MintedAccess`], and moves the family's `access_expires_at` to that token's `exp`. A
     /// vanished family surfaces as `RowNotFound`.
     ///
-    /// `iat` is the database clock in whole seconds, raised past every live player and
+    /// `iat` is the database clock in whole seconds, raised past every live user and
     /// client cut-off of the family ([`Revocation`]): verifiers refuse `iat <= revoked_at`
     /// rounded up, so a token minted after a revocation must carry a later second even when
     /// the revocation was stamped in the same second or ahead of the clock. The caller has
-    /// already locked the player row FOR KEY SHARE (and on a login the client row), so this
+    /// already locked the user row FOR KEY SHARE (and on a login the client row), so this
     /// statement sees every revocation committed before its mint could proceed, and a
     /// revocation still waiting on those locks stamps itself after this mint commits.
     pub async fn mint_access_tx(
@@ -965,14 +965,14 @@ impl Store {
                         floor(extract(epoch FROM clock_timestamp())), \
                         (SELECT ceil(extract(epoch FROM max(r.revoked_at))) + 1 \
                            FROM accounts.token_revocations r \
-                          WHERE r.player_id = f.player_id AND r.expires_at > now()), \
+                          WHERE r.user_id = f.user_id AND r.expires_at > now()), \
                         (SELECT ceil(extract(epoch FROM max(r.revoked_at))) + 1 \
                            FROM accounts.token_revocations r \
                           WHERE r.client_id = f.client_id AND r.expires_at > now()) \
                       )::int8 AS iat \
                  FROM accounts.token_families f \
                  JOIN accounts.oidc_clients c ON c.client_id = f.client_id \
-                 JOIN accounts.players p ON p.id = f.player_id \
+                 JOIN accounts.users p ON p.id = f.user_id \
                 WHERE f.id = $1::uuid \
              ) \
              UPDATE accounts.token_families f \
@@ -996,15 +996,15 @@ impl Store {
         &self,
         conn: &mut PgConnection,
         token: &str,
-        player_id: &str,
+        user_id: &str,
         family_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO accounts.refresh_tokens (token, player_id, family_id, expires_at) \
+            "INSERT INTO accounts.refresh_tokens (token, user_id, family_id, expires_at) \
              VALUES ($1, $2::uuid, $3::uuid, now() + make_interval(days => $4))",
         )
         .bind(token)
-        .bind(player_id)
+        .bind(user_id)
         .bind(family_id)
         .bind(REFRESH_TTL_DAYS)
         .execute(&mut *conn)
@@ -1013,17 +1013,17 @@ impl Store {
     }
 
     /// Consumes `token` and records `successor` as its replacement, returning the
-    /// `(player_id, family_id)` it belonged to. Zero rows — an absent, expired or
+    /// `(user_id, family_id)` it belonged to. Zero rows — an absent, expired or
     /// ALREADY CONSUMED token — is `Ok(None)`, which the caller resolves by re-reading
     /// the row in this same transaction ([`Store::refresh_row_tx`]).
     ///
     /// The predicate is the whole concurrency story: two dials with the same token
     /// serialize on this row, and only the one that finds `used_at IS NULL` rotates.
     ///
-    /// Lock order: the token's player row and family row FOR KEY SHARE first, then the
-    /// token row. The successor insert and family touch that follow need that player
-    /// row too, and an operator revocation ([`Store::lock_player_row_tx`]) and a
-    /// self-delete take the player row before the token rows, as a client delete takes
+    /// Lock order: the token's user row and family row FOR KEY SHARE first, then the
+    /// token row. The successor insert and family touch that follow need that user
+    /// row too, and an operator revocation ([`Store::lock_user_row_tx`]) and a
+    /// self-delete take the user row before the token rows, as a client delete takes
     /// the family row before its tokens; a refresh holding its token while it waits for
     /// either would deadlock with them.
     pub async fn rotate_refresh_tx(
@@ -1033,8 +1033,8 @@ impl Store {
         successor: &str,
     ) -> Result<Option<(String, String)>, sqlx::Error> {
         sqlx::query(
-            "SELECT 1 FROM accounts.players p \
-               JOIN accounts.refresh_tokens t ON t.player_id = p.id \
+            "SELECT 1 FROM accounts.users p \
+               JOIN accounts.refresh_tokens t ON t.user_id = p.id \
                JOIN accounts.token_families f ON f.id = t.family_id \
               WHERE t.token = $1 \
                 FOR KEY SHARE OF p, f",
@@ -1046,7 +1046,7 @@ impl Store {
             "UPDATE accounts.refresh_tokens \
                 SET used_at = now(), replaced_by = $2 \
               WHERE token = $1 AND used_at IS NULL AND expires_at > now() \
-             RETURNING player_id::text, family_id::text",
+             RETURNING user_id::text, family_id::text",
         )
         .bind(token)
         .bind(successor)
@@ -1054,23 +1054,23 @@ impl Store {
         .await
     }
 
-    /// Whether player `player_id` and its family `family_id` both exist, taking both rows FOR
+    /// Whether user `user_id` and its family `family_id` both exist, taking both rows FOR
     /// KEY SHARE on the caller's tx in [`Store::rotate_refresh_tx`]'s order: a token exchange's
     /// subject, so a revocation that deletes either row waits for the exchange's mint, or
     /// commits first and refuses it.
     pub async fn key_share_subject_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         family_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let row: Option<(i32,)> = sqlx::query_as(
-            "SELECT 1 FROM accounts.players p \
-               JOIN accounts.token_families f ON f.player_id = p.id \
+            "SELECT 1 FROM accounts.users p \
+               JOIN accounts.token_families f ON f.user_id = p.id \
               WHERE p.id = $1::uuid AND f.id = $2::uuid \
                 FOR KEY SHARE OF p, f",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(family_id)
         .fetch_optional(&mut *conn)
         .await?;
@@ -1078,7 +1078,7 @@ impl Store {
     }
 
     /// Inserts the successor of an already-consumed `parent` on the caller's tx. The
-    /// player, the family AND the expiry are copied from the parent row rather than
+    /// user, the family AND the expiry are copied from the parent row rather than
     /// passed in, so a rotation cannot slide the family's hard 30-day bound forward —
     /// a family that renewed its own expiry would never expire at all. A vanished
     /// parent inserts nothing and surfaces as `RowNotFound`.
@@ -1089,8 +1089,8 @@ impl Store {
         parent: &str,
     ) -> Result<(), sqlx::Error> {
         let _: (String,) = sqlx::query_as(
-            "INSERT INTO accounts.refresh_tokens (token, player_id, family_id, expires_at) \
-             SELECT $1, player_id, family_id, expires_at \
+            "INSERT INTO accounts.refresh_tokens (token, user_id, family_id, expires_at) \
+             SELECT $1, user_id, family_id, expires_at \
                FROM accounts.refresh_tokens WHERE token = $2 \
              RETURNING token",
         )
@@ -1109,7 +1109,7 @@ impl Store {
         token: &str,
     ) -> Result<Option<RefreshRow>, sqlx::Error> {
         let row: Option<(String, String, Option<String>, bool, bool, bool)> = sqlx::query_as(
-            "SELECT player_id::text, family_id::text, replaced_by, \
+            "SELECT user_id::text, family_id::text, replaced_by, \
                     used_at IS NOT NULL, \
                     coalesce(used_at > now() - make_interval(secs => $2), false), \
                     expires_at <= now() \
@@ -1120,8 +1120,8 @@ impl Store {
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.map(
-            |(player_id, family_id, replaced_by, used, used_within_grace, expired)| RefreshRow {
-                player_id,
+            |(user_id, family_id, replaced_by, used, used_within_grace, expired)| RefreshRow {
+                user_id,
                 family_id,
                 replaced_by,
                 used,
@@ -1133,7 +1133,7 @@ impl Store {
 
     /// Revokes one token FAMILY on the caller's tx: its family row, whose deletion takes
     /// every refresh token descended from that login by cascade, and
-    /// nothing belonging to the player's other logins, plus a family revocation when the row
+    /// nothing belonging to the user's other logins, plus a family revocation when the row
     /// existed. Deletion, not a flag: with the rows gone every token of the family answers
     /// as unknown, so a replay can never resurrect the family through the grace window.
     pub async fn kill_family_tx(
@@ -1157,7 +1157,7 @@ impl Store {
     }
 
     /// Writes one `token_revocations` row on the caller's tx, after the locks the caller's
-    /// revoke holds and before it deletes the families the row covers. A player or client row
+    /// revoke holds and before it deletes the families the row covers. A user or client row
     /// refuses that subject's tokens with `iat <= revoked_at` rounded up to the second (the
     /// verifiers' rule), so every token minted before those locks must fall under it, and
     /// `revoked_at` is the latest of:
@@ -1176,28 +1176,28 @@ impl Store {
         conn: &mut PgConnection,
         revocation: Revocation<'_>,
     ) -> Result<(), sqlx::Error> {
-        let (family, player, client) = match revocation {
+        let (family, user, client) = match revocation {
             Revocation::Family(id) => (Some(id), None, None),
-            Revocation::Player(id) => (None, Some(id), None),
+            Revocation::User(id) => (None, Some(id), None),
             Revocation::Client(id) => (None, None, Some(id)),
         };
         sqlx::query(
             "INSERT INTO accounts.token_revocations \
-                    (family_id, player_id, client_id, revoked_at, expires_at) \
+                    (family_id, user_id, client_id, revoked_at, expires_at) \
              SELECT $1::uuid, $2::uuid, $3, t, t + $4::bigint * interval '1 second' \
                FROM (SELECT greatest( \
                               clock_timestamp(), \
                               (SELECT max(r.revoked_at) + interval '1 second' \
                                  FROM accounts.token_revocations r \
-                                WHERE (r.player_id = $2::uuid OR r.client_id = $3) \
+                                WHERE (r.user_id = $2::uuid OR r.client_id = $3) \
                                   AND r.expires_at > now()), \
                               (SELECT max(f.access_expires_at) - make_interval(mins => $5) \
                                  FROM accounts.token_families f \
-                                WHERE f.player_id = $2::uuid OR f.client_id = $3) \
+                                WHERE f.user_id = $2::uuid OR f.client_id = $3) \
                             ) AS t) stamp",
         )
         .bind(family)
-        .bind(player)
+        .bind(user)
         .bind(client)
         .bind(REVOCATION_LIFETIME_SECS)
         .bind(ACCESS_TTL_MINUTES)
@@ -1215,160 +1215,160 @@ impl Store {
         Ok(res.rows_affected())
     }
 
-    /// Takes the player row FOR UPDATE on the caller's tx, answering whether the player
+    /// Takes the user row FOR UPDATE on the caller's tx, answering whether the user
     /// exists. FOR UPDATE conflicts with the FOR KEY SHARE every login and refresh takes on
     /// that row as its FIRST lock (a login through its family insert's FK, a refresh in
     /// [`Store::rotate_refresh_tx`] before it touches its token), so either one commits
     /// before the lock is granted or waits for the locking transaction to end while it
     /// holds nothing the locker needs next.
-    pub async fn lock_player_row_tx(
+    pub async fn lock_user_row_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let row: Option<(i32,)> =
-            sqlx::query_as("SELECT 1 FROM accounts.players WHERE id = $1::uuid FOR UPDATE")
-                .bind(player_id)
+            sqlx::query_as("SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE")
+                .bind(user_id)
                 .fetch_optional(&mut *conn)
                 .await?;
         Ok(row.is_some())
     }
 
-    /// Whether `family_id` names a token family of `player_id` that has not been revoked.
-    pub async fn family_of_player_tx(
+    /// Whether `family_id` names a token family of `user_id` that has not been revoked.
+    pub async fn family_of_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         family_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let row: Option<(i32,)> = sqlx::query_as(
-            "SELECT 1 FROM accounts.token_families WHERE id = $1::uuid AND player_id = $2::uuid",
+            "SELECT 1 FROM accounts.token_families WHERE id = $1::uuid AND user_id = $2::uuid",
         )
         .bind(family_id)
-        .bind(player_id)
+        .bind(user_id)
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.is_some())
     }
 
-    /// Revokes every token family of a player on the caller's tx: all its family rows (and
+    /// Revokes every token family of a user on the caller's tx: all its family rows (and
     /// by cascade their refresh tokens), its browser sessions, its authorization codes, and
-    /// every access token issued so far through one player revocation. `None`
-    /// when there is no such player; otherwise a "did anything end" signal only: deleted
+    /// every access token issued so far through one user revocation. `None`
+    /// when there is no such user; otherwise a "did anything end" signal only: deleted
     /// family rows (expired ones included) plus the browser sessions that were still live.
     /// Not a session count.
     ///
-    /// Lock order: the player row first ([`Store::lock_player_row_tx`]), then its families
+    /// Lock order: the user row first ([`Store::lock_user_row_tx`]), then its families
     /// in ascending id (the order every delete of several families takes them, so two such
     /// deletes cannot deadlock), then their token rows — the order every login
-    /// and refresh takes them (FOR KEY SHARE on the player, then their own rows). Holding
-    /// the player row makes the two deletes one cut: a login or refresh racing this either
+    /// and refresh takes them (FOR KEY SHARE on the user, then their own rows). Holding
+    /// the user row makes the two deletes one cut: a login or refresh racing this either
     /// committed before the lock was granted and both deletes see its rows, or waits on the
     /// lock and commits after, whole.
-    pub async fn kill_player_families_tx(
+    pub async fn kill_user_families_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<u64>, sqlx::Error> {
-        if !self.lock_player_row_tx(conn, player_id).await? {
+        if !self.lock_user_row_tx(conn, user_id).await? {
             return Ok(None);
         }
         sqlx::query(
-            "SELECT 1 FROM accounts.token_families WHERE player_id = $1::uuid ORDER BY id FOR UPDATE",
+            "SELECT 1 FROM accounts.token_families WHERE user_id = $1::uuid ORDER BY id FOR UPDATE",
         )
-        .bind(player_id)
+        .bind(user_id)
         .execute(&mut *conn)
         .await?;
-        self.insert_revocation_tx(conn, Revocation::Player(player_id)).await?;
-        let families = sqlx::query("DELETE FROM accounts.token_families WHERE player_id = $1::uuid")
-            .bind(player_id)
+        self.insert_revocation_tx(conn, Revocation::User(user_id)).await?;
+        let families = sqlx::query("DELETE FROM accounts.token_families WHERE user_id = $1::uuid")
+            .bind(user_id)
             .execute(&mut *conn)
             .await?;
-        let browsers = self.delete_player_browser_sessions_tx(conn, player_id).await?;
+        let browsers = self.delete_user_browser_sessions_tx(conn, user_id).await?;
         // The session delete only sets the codes' session_digest NULL (a redeemed row stays
-        // for replay detection): these deletes are what remove the player's codes.
-        self.delete_player_oidc_codes_tx(conn, player_id).await?;
-        self.delete_player_device_codes_tx(conn, player_id).await?;
+        // for replay detection): these deletes are what remove the user's codes.
+        self.delete_user_oidc_codes_tx(conn, user_id).await?;
+        self.delete_user_device_codes_tx(conn, user_id).await?;
         Ok(Some(families.rows_affected() + browsers))
     }
 
-    /// Deletes every browser session of a player, expired ones included, on the caller's
+    /// Deletes every browser session of a user, expired ones included, on the caller's
     /// tx, answering how many of them were still live.
-    pub async fn delete_player_browser_sessions_tx(
+    pub async fn delete_user_browser_sessions_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<u64, sqlx::Error> {
         let live: i64 = sqlx::query_scalar(
-            "WITH gone AS (DELETE FROM accounts.browser_sessions WHERE player_id = $1::uuid \
+            "WITH gone AS (DELETE FROM accounts.browser_sessions WHERE user_id = $1::uuid \
                            RETURNING expires_at) \
              SELECT count(*) FILTER (WHERE expires_at > now()) FROM gone",
         )
-        .bind(player_id)
+        .bind(user_id)
         .fetch_one(&mut *conn)
         .await?;
         Ok(live as u64)
     }
 
-    /// How many unexpired browser sessions a player holds: what Revoke all ends besides
+    /// How many unexpired browser sessions a user holds: what Revoke all ends besides
     /// its families.
     pub async fn live_browser_sessions_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<u64, sqlx::Error> {
         let live: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM accounts.browser_sessions \
-              WHERE player_id = $1::uuid AND expires_at > now()",
+              WHERE user_id = $1::uuid AND expires_at > now()",
         )
-        .bind(player_id)
+        .bind(user_id)
         .fetch_one(&mut *conn)
         .await?;
         Ok(live as u64)
     }
 
-    /// The token families of a player that still grant access ([`granting_families`]), in
+    /// The token families of a user that still grant access ([`granting_families`]), in
     /// ascending id: those whose newest access token can still verify or that hold an
     /// unexpired refresh token. A family past both grants nothing; the prune sweeps remove
     /// its rows.
     pub async fn revocable_families_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(granting_families!("family_id::text", "ORDER BY family_rows.family_id"))
-        .bind(player_id)
+        .bind(user_id)
         .fetch_all(&mut *conn)
         .await
     }
 
-    /// Revokes every family of a player that still grants access
+    /// Revokes every family of a user that still grants access
     /// ([`Store::revocable_families_tx`]), every browser session and authorization code, and
-    /// every access token issued so far through one player revocation, on the caller's tx:
-    /// `None` when there is no such player, otherwise how many families and live browser
-    /// sessions it revoked. The set it counts is the set it deletes, read after the player
-    /// row lock ([`Store::lock_player_row_tx`], the lock order of
-    /// [`Store::kill_player_families_tx`]), so no login or refresh can add a family between
+    /// every access token issued so far through one user revocation, on the caller's tx:
+    /// `None` when there is no such user, otherwise how many families and live browser
+    /// sessions it revoked. The set it counts is the set it deletes, read after the user
+    /// row lock ([`Store::lock_user_row_tx`], the lock order of
+    /// [`Store::kill_user_families_tx`]), so no login or refresh can add a family between
     /// the two. It deletes the families one at a time in ascending id, the family lock order
-    /// of [`Store::kill_player_families_tx`].
-    pub async fn revoke_player_families_tx(
+    /// of [`Store::kill_user_families_tx`].
+    pub async fn revoke_user_families_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<usize>, sqlx::Error> {
-        if !self.lock_player_row_tx(conn, player_id).await? {
+        if !self.lock_user_row_tx(conn, user_id).await? {
             return Ok(None);
         }
-        let families = self.revocable_families_tx(conn, player_id).await?;
-        self.insert_revocation_tx(conn, Revocation::Player(player_id)).await?;
+        let families = self.revocable_families_tx(conn, user_id).await?;
+        self.insert_revocation_tx(conn, Revocation::User(user_id)).await?;
         for family in &families {
             self.delete_family_tx(conn, family).await?;
         }
-        let browsers = self.delete_player_browser_sessions_tx(conn, player_id).await?;
+        let browsers = self.delete_user_browser_sessions_tx(conn, user_id).await?;
         // The session delete only sets the codes' session_digest NULL (a redeemed row stays
-        // for replay detection): these deletes are what remove the player's codes.
-        self.delete_player_oidc_codes_tx(conn, player_id).await?;
-        self.delete_player_device_codes_tx(conn, player_id).await?;
+        // for replay detection): these deletes are what remove the user's codes.
+        self.delete_user_oidc_codes_tx(conn, user_id).await?;
+        self.delete_user_device_codes_tx(conn, user_id).await?;
         Ok(Some(families.len() + browsers as usize))
     }
 
@@ -1402,7 +1402,7 @@ impl Store {
     /// commits with the subscription's checkpoint. A CONSUMED refresh token is the reuse
     /// detector and stays until it expires; an expired one can only answer `Deny`. Every
     /// family these deletes reach is locked first, in one ascending-id pass (the order of
-    /// [`Store::kill_player_families_tx`]): a token deleted before its family is locked would
+    /// [`Store::kill_user_families_tx`]): a token deleted before its family is locked would
     /// be held while a family delete's cascade waits on it, and that delete holds the family.
     /// The deletes reach only the families that pass locked: a row committed after it is left
     /// to the next prune.
@@ -1445,12 +1445,12 @@ impl Store {
     }
 
     /// The summaries for `ids` in ONE statement, for the batched
-    /// [`accountsapi::Directory::users_by_id`]. Ids that name no player are simply
+    /// [`accountsapi::Directory::users_by_id`]. Ids that name no user are simply
     /// absent from the result, so the caller gets a short vector, never an error;
     /// non-canonical spellings are filtered out before binding and read as unknown.
     /// The `text[]` half of `$1::text[]::uuid[]` is spelled out so the bound array's
     /// type never depends on parameter inference.
-    pub async fn players_by_id(
+    pub async fn users_by_id(
         &self,
         ids: &[String],
     ) -> Result<Vec<accountsapi::UserSummary>, sqlx::Error> {
@@ -1472,22 +1472,22 @@ impl Store {
         Ok(rows.into_iter().map(summary_of).collect())
     }
 
-    /// One player by id, as the SAME summary the batch answers with. A malformed id
+    /// One user by id, as the SAME summary the batch answers with. A malformed id
     /// is `Ok(None)`, like a genuine miss.
-    pub async fn player_summary(
+    pub async fn user_summary(
         &self,
         id: &str,
     ) -> Result<Option<accountsapi::UserSummary>, sqlx::Error> {
         let ids = [id.to_owned()];
-        Ok(self.players_by_id(&ids).await?.into_iter().next())
+        Ok(self.users_by_id(&ids).await?.into_iter().next())
     }
 
-    /// The player one `"Name#1234"` handle names, matched case-insensitively on the name
+    /// The user one `"Name#1234"` handle names, matched case-insensitively on the name
     /// half — the same `(lower(display_name), discriminator)` pair `claim_handle_tx`
-    /// claims, with `accounts_handle_idx` still enforcing uniqueness on `players` itself,
+    /// claims, with `accounts_handle_idx` still enforcing uniqueness on `users` itself,
     /// so exactly one row can ever match. A handle that does not parse is `Ok(None)`,
     /// indistinguishable from an unknown one.
-    pub async fn player_by_handle(
+    pub async fn user_by_handle(
         &self,
         handle: &str,
     ) -> Result<Option<accountsapi::UserSummary>, sqlx::Error> {
@@ -1505,7 +1505,7 @@ impl Store {
         Ok(row.map(summary_of))
     }
 
-    /// One player's `me` view in a single statement: the summary's id and handle plus
+    /// One user's `me` view in a single statement: the summary's id and handle plus
     /// every credential mapping ordered by provider, subject. A malformed id is
     /// `Ok(None)`, like a genuine miss.
     pub async fn me_row(&self, id: &str) -> Result<Option<accountsapi::MeView>, sqlx::Error> {
@@ -1515,18 +1515,18 @@ impl Store {
         let row: Option<MeColumns> = sqlx::query_as(
             "SELECT p.id::text, p.display_name, p.discriminator, \
                coalesce((SELECT array_agg(i.provider ORDER BY i.provider, i.subject) \
-                           FROM accounts.identities i WHERE i.player_id = p.id), '{}'), \
+                           FROM accounts.identities i WHERE i.user_id = p.id), '{}'), \
                coalesce((SELECT array_agg(i.subject ORDER BY i.provider, i.subject) \
-                           FROM accounts.identities i WHERE i.player_id = p.id), '{}') \
-              FROM accounts.players p WHERE p.id = $1::uuid",
+                           FROM accounts.identities i WHERE i.user_id = p.id), '{}') \
+              FROM accounts.users p WHERE p.id = $1::uuid",
         )
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(player_id, display_name, discriminator, providers, subjects)| {
+        Ok(row.map(|(user_id, display_name, discriminator, providers, subjects)| {
             accountsapi::MeView {
                 handle: render_handle(&display_name, &discriminator),
-                user_id: player_id,
+                user_id: user_id,
                 display_name,
                 identities: providers
                     .into_iter()
@@ -1537,28 +1537,28 @@ impl Store {
         }))
     }
 
-    /// Every player, for the admin total and nav counter. An exact `count(*)` scans the
+    /// Every user, for the admin total and nav counter. An exact `count(*)` scans the
     /// whole table on each call: no estimate is kept (plan R1 adds no table or index).
-    pub async fn player_count(&self) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar("SELECT count(*) FROM accounts.players")
+    pub async fn user_count(&self) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar("SELECT count(*) FROM accounts.users")
             .fetch_one(&self.pool)
             .await
     }
 
-    /// Players with a token minted in the last 24 hours, on the pool.
-    pub async fn active_players_24h(&self) -> Result<i64, sqlx::Error> {
+    /// Users with a token minted in the last 24 hours, on the pool.
+    pub async fn active_users_24h(&self) -> Result<i64, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
-        self.active_players_24h_tx(&mut conn).await
+        self.active_users_24h_tx(&mut conn).await
     }
 
-    /// Players with a token minted in the last 24 hours, login or refresh, on `conn`. A
+    /// Users with a token minted in the last 24 hours, login or refresh, on `conn`. A
     /// family's last mint is its `access_expires_at` less [`ACCESS_TTL_MINUTES`] (see
-    /// [`PLAYER_LIST_SELECT`]), so the bound is on `access_expires_at` itself and the scan
+    /// [`USER_LIST_SELECT`]), so the bound is on `access_expires_at` itself and the scan
     /// goes through `token_families_access_expires_idx`. A revoked or pruned family no
     /// longer counts.
-    pub async fn active_players_24h_tx(&self, conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    pub async fn active_users_24h_tx(&self, conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT count(DISTINCT player_id) FROM accounts.token_families \
+            "SELECT count(DISTINCT user_id) FROM accounts.token_families \
               WHERE access_expires_at > now() - interval '24 hours' + make_interval(mins => $1)",
         )
         .bind(ACCESS_TTL_MINUTES)
@@ -1566,27 +1566,27 @@ impl Store {
         .await
     }
 
-    /// One page of players, `(created_at, id)` descending, resumed after `listing.after`.
-    /// No index covers `players.created_at` (plan R1), so each page sorts every matching
-    /// player, and a needle that is not an exact id, handle or email scans the table.
-    pub async fn players_page(
+    /// One page of users, `(created_at, id)` descending, resumed after `listing.after`.
+    /// No index covers `users.created_at` (plan R1), so each page sorts every matching
+    /// user, and a needle that is not an exact id, handle or email scans the table.
+    pub async fn users_page(
         &self,
-        listing: &PlayerListing<'_>,
-    ) -> Result<Vec<PlayerListRow>, sqlx::Error> {
+        listing: &UserListing<'_>,
+    ) -> Result<Vec<UserListRow>, sqlx::Error> {
         let needle = listing.needle;
         let id = needle.filter(|n| is_canonical_uuid(n));
         let handle = needle.and_then(split_handle);
-        let rows: Vec<PlayerListColumns> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{PLAYER_LIST_SELECT} \
+        let rows: Vec<UserListColumns> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{USER_LIST_SELECT} \
               WHERE ($1::text IS NULL \
                      OR p.id = $2::uuid \
                      OR (lower(p.display_name) = lower($3) AND p.discriminator = $4) \
                      OR EXISTS (SELECT 1 FROM accounts.identities d \
-                                 WHERE d.player_id = p.id AND d.provider = $5 AND d.subject = $10) \
+                                 WHERE d.user_id = p.id AND d.provider = $5 AND d.subject = $10) \
                      OR strpos(lower(p.display_name), lower($1)) > 0) \
                 AND ($6::text IS NULL \
                      OR EXISTS (SELECT 1 FROM accounts.identities f \
-                                 WHERE f.player_id = p.id AND f.provider = $6)) \
+                                 WHERE f.user_id = p.id AND f.provider = $6)) \
                 AND ($7::int8 IS NULL \
                      OR (p.created_at, p.id) < (to_timestamp(0) + $7 * interval '1 microsecond', $8::uuid)) \
               ORDER BY p.created_at DESC, p.id DESC \
@@ -1604,34 +1604,34 @@ impl Store {
         .bind(needle.map(crate::normalize_email))
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.into_iter().map(player_list_row).collect())
+        Ok(rows.into_iter().map(user_list_row).collect())
     }
 
-    /// One player as the list shows it; a malformed id is `Ok(None)`, like a miss.
-    pub async fn player_row(&self, id: &str) -> Result<Option<PlayerListRow>, sqlx::Error> {
+    /// One user as the list shows it; a malformed id is `Ok(None)`, like a miss.
+    pub async fn user_row(&self, id: &str) -> Result<Option<UserListRow>, sqlx::Error> {
         if !is_canonical_uuid(id) {
             return Ok(None);
         }
-        let row: Option<PlayerListColumns> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!("{PLAYER_LIST_SELECT} WHERE p.id = $1::uuid")))
+        let row: Option<UserListColumns> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("{USER_LIST_SELECT} WHERE p.id = $1::uuid")))
                 .bind(id)
                 .fetch_optional(&self.pool)
                 .await?;
-        Ok(row.map(player_list_row))
+        Ok(row.map(user_list_row))
     }
 
-    /// A player's identities, oldest link first; a malformed id has none.
-    pub async fn identity_rows(&self, player_id: &str) -> Result<Vec<IdentityRow>, sqlx::Error> {
-        if !is_canonical_uuid(player_id) {
+    /// A user's identities, oldest link first; a malformed id has none.
+    pub async fn identity_rows(&self, user_id: &str) -> Result<Vec<IdentityRow>, sqlx::Error> {
+        if !is_canonical_uuid(user_id) {
             return Ok(Vec::new());
         }
         let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
             "SELECT provider, subject, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), \
                     floor(EXTRACT(EPOCH FROM (now() - last_used_at)))::int8 \
-               FROM accounts.identities WHERE player_id = $1::uuid \
+               FROM accounts.identities WHERE user_id = $1::uuid \
               ORDER BY created_at, provider, subject",
         )
-        .bind(player_id)
+        .bind(user_id)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
@@ -1645,15 +1645,15 @@ impl Store {
             .collect())
     }
 
-    /// The newest `limit` refresh families of a player that still grant access, plus how
+    /// The newest `limit` refresh families of a user that still grant access, plus how
     /// many do: the set [`Store::revocable_families_tx`] counts and the families Revoke all
     /// deletes ([`granting_families`]). A revoked family has no rows left.
     pub async fn live_families(
         &self,
-        player_id: &str,
+        user_id: &str,
         limit: i64,
     ) -> Result<(Vec<FamilyRow>, i64), sqlx::Error> {
-        if !is_canonical_uuid(player_id) {
+        if !is_canonical_uuid(user_id) {
             return Ok((Vec::new(), 0));
         }
         let rows: Vec<(String, String, i64, i64, String, i64)> = sqlx::query_as(
@@ -1669,7 +1669,7 @@ impl Store {
                 "ORDER BY min(since) DESC, family_rows.family_id LIMIT $2"
             ),
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;

@@ -12,7 +12,7 @@
 //! process DOES serve on its own HTTP port are the Epic web-OAuth browser routes
 //! (`POST /accounts/epic/start`, `GET /accounts/epic/callback`) — the accounts module
 //! mounts those via `ctx.mount`, independent of any gateway — plus the infra surface
-//! (`/healthz`, `/readyz`, `/metrics`). `player.registered` is appended to the shared
+//! (`/healthz`, `/readyz`, `/metrics`). `user.registered` is appended to the shared
 //! durable log (app-owned plane, DB ⇒ plane); consumers (audit-svc) pull it with their
 //! own workers — no per-process events env, no relay, no `POST /events` sink.
 //!
@@ -46,7 +46,7 @@ async fn main() -> anyhow::Result<()> {
     let wiring = ProcessWiring::new().with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"));
     let mods = accounts_svc::modules(&wiring);
 
-    // Serves accounts.* on its own mTLS edge (EDGE_ADDR); no player front — accounts
+    // Serves accounts.* on its own mTLS edge (EDGE_ADDR); no client front — accounts
     // is fronted by front processes' gateways (HTTP/QUIC), plus its own Epic OAuth routes.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

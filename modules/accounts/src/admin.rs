@@ -1,5 +1,5 @@
-//! The `accounts` control-plane provider: the Users & players page, the `player` entity
-//! (header, facts, the Profile & identities tab), the player search, the active-players
+//! The `accounts` control-plane provider: the Users page, the `user` entity
+//! (header, facts, the Profile & identities tab), the user search, the active-users
 //! tile, the nav counter, the operator session revocations, the operator's Create
 //! account and Reset password, which reveal a generated password once, and the OIDC clients
 //! page with its Create client, Device code lifetime and Delete client.
@@ -29,7 +29,7 @@ use crate::clients::{
 use crate::signing_keys::{KeyRow, RotateRefusal, KEYS_SHOWN, PUBLISH_WINDOW, RETIRE_AFTER};
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
-use crate::store::{render_handle, FamilyRow, IdentityRow, PlayerListRow, PlayerListing};
+use crate::store::{render_handle, FamilyRow, IdentityRow, UserListRow, UserListing};
 use crate::web::session::BrowserSessionRow;
 use crate::{
     display_name_within_cap, email_within_cap, normalize_email, PasswordRefusal, PasswordReset,
@@ -89,7 +89,7 @@ pub(crate) const FIELD_DISPLAY_NAME: &str = "display_name";
 /// Where an operator-created account signs in, named in the reveal.
 const SIGN_IN_PATH: &str = "/accounts/oidc/login";
 
-/// The players table's filter keys in `PanelQuery::params`.
+/// The users table's filter keys in `PanelQuery::params`.
 const FILTER_KIND: &str = "kind";
 const FILTER_STATUS: &str = "status";
 const FILTER_PROVIDER: &str = "provider";
@@ -112,7 +112,7 @@ const PROVIDERS: [&str; 4] = [GUEST, PASSWORD, EPIC, GOOGLE];
 /// The length of the canonical uuid spelling, hyphens included.
 pub(crate) const UUID_BYTES: usize = 36;
 
-/// The largest cursor µs `store::players_page` compares exactly: its
+/// The largest cursor µs `store::users_page` compares exactly: its
 /// `$7 * interval '1 microsecond'` multiplies through float8, exact up to 2^53, which is
 /// mid-2255 after the epoch.
 const MAX_CURSOR_MICROS: i64 = 1 << 53;
@@ -140,13 +140,13 @@ fn is_uuid(value: &str) -> bool {
         })
 }
 
-/// The player an action is bound to: its entity, a uuid-shaped `player` ref, checked
+/// The user an action is bound to: its entity, a uuid-shaped `user` ref, checked
 /// before any statement.
-fn bound_player(entity: Option<&EntityRef>) -> Result<&str, Error> {
+fn bound_user(entity: Option<&EntityRef>) -> Result<&str, Error> {
     match entity {
         Some(e) if e.kind == KIND && is_uuid(&e.id) => Ok(&e.id),
-        Some(e) if e.kind == KIND => Err(Error::invalid("accounts: malformed player id")),
-        _ => Err(Error::invalid("accounts: this action needs a player")),
+        Some(e) if e.kind == KIND => Err(Error::invalid("accounts: malformed user id")),
+        _ => Err(Error::invalid("accounts: this action needs a user")),
     }
 }
 
@@ -214,7 +214,7 @@ pub(crate) fn create_form() -> FormSpec {
 }
 
 /// `"<created_at µs>.<id>"` of the last row shown.
-fn cursor_of(row: &PlayerListRow) -> String {
+fn cursor_of(row: &UserListRow) -> String {
     format!("{}.{}", row.created_at_micros, row.id)
 }
 
@@ -242,7 +242,7 @@ fn expires_in(secs: i64) -> String {
 }
 
 /// A provider subject shown only as its first and last four characters: a `dev` subject
-/// is the player's email.
+/// is the user's email.
 fn mask(subject: &str) -> String {
     let chars: Vec<char> = subject.chars().collect();
     if chars.len() <= 8 {
@@ -570,14 +570,14 @@ pub(crate) fn signing_keys_body(rows: &[KeyRow]) -> PanelBody {
 /// The signing keys panel's title when the table holds none.
 pub(crate) const NO_SIGNING_KEYS: &str = "No signing keys";
 
-fn player_ref(id: &str) -> EntityRef {
+fn user_ref(id: &str) -> EntityRef {
     EntityRef {
         kind: KIND.to_string(),
         id: id.to_string(),
     }
 }
 
-fn players_page() -> Link {
+fn users_page() -> Link {
     Link::Page {
         module: MODULE.to_string(),
         page: PAGE.to_string(),
@@ -597,7 +597,7 @@ fn providers_cell(providers: &[String]) -> Cell {
     }
 }
 
-fn last_seen(row: &PlayerListRow) -> String {
+fn last_seen(row: &UserListRow) -> String {
     row.last_seen_secs.map_or_else(|| "—".to_string(), controlplane::ago)
 }
 
@@ -701,11 +701,11 @@ fn not_implemented(
     }
 }
 
-/// `revoke-all`'s modal; `prepare` names the player and counts the live sessions.
+/// `revoke-all`'s modal; `prepare` names the user and counts the live sessions.
 fn revoke_all_spec(title: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
     ConfirmSpec {
         title,
-        body: "The player is signed out on every device and must log in again.".to_string(),
+        body: "The user is signed out on every device and must log in again.".to_string(),
         tone: ConfirmTone::Danger,
         impact,
         reason: ReasonReq::None,
@@ -744,11 +744,11 @@ fn span(d: std::time::Duration) -> String {
     }
 }
 
-/// `reset-password`'s modal; `prepare` names the player and the emails it signs in with.
+/// `reset-password`'s modal; `prepare` names the user and the emails it signs in with.
 fn reset_password_spec(title: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
     ConfirmSpec {
         title,
-        body: "A new random password is generated and shown once. The player is signed out on \
+        body: "A new random password is generated and shown once. The user is signed out on \
                every device and in the browser."
             .to_string(),
         tone: ConfirmTone::Danger,
@@ -809,7 +809,7 @@ fn manifest() -> Manifest {
             PageDecl {
                 id: PAGE.to_string(),
                 title: "Users".to_string(),
-                subtitle: "Staff and players share one account space; Lore access is a role on the \
+                subtitle: "Staff and users share one account space; Lore access is a role on the \
                            account."
                     .to_string(),
                 head_actions: vec![CREATE_ACCOUNT.to_string()],
@@ -820,7 +820,7 @@ fn manifest() -> Manifest {
             PageDecl {
                 id: CLIENTS_PAGE.to_string(),
                 title: "OIDC clients".to_string(),
-                subtitle: "The programs players sign in through, each with the grant types it may use."
+                subtitle: "The programs users sign in through, each with the grant types it may use."
                     .to_string(),
                 head_actions: vec![ROTATE_SIGNING_KEY.to_string(), CREATE_CLIENT.to_string()],
                 tiles: Vec::new(),
@@ -846,11 +846,11 @@ fn manifest() -> Manifest {
                 TILE_ACTIVE,
                 Point::DashboardTile,
                 order::dashboard_tile::ACCOUNTS,
-                "Active players (24 h)",
+                "Active users (24 h)",
                 "",
                 Some(60),
             ),
-            // Untitled: the mockup's players table has no panel head.
+            // Untitled: the mockup's users table has no panel head.
             contribution(USERS, Point::Page(PAGE.to_string()), 10, "", "", None),
             contribution(HEADER, Point::EntityHeader(KIND.to_string()), 0, "Player", "user", None),
             contribution(
@@ -912,7 +912,7 @@ fn manifest() -> Manifest {
                 false,
                 plain,
             ),
-            // NEW: deletion is the player's own two-step flow, with no operator path.
+            // NEW: deletion is the user's own two-step flow, with no operator path.
             not_implemented(
                 DELETE_ACCOUNT,
                 row(),
@@ -998,70 +998,70 @@ fn manifest() -> Manifest {
     }
 }
 
-/// The entity id of a player panel's request.
-fn player_id(req: &PanelQuery) -> Result<&str, Error> {
+/// The entity id of a user panel's request.
+fn user_id(req: &PanelQuery) -> Result<&str, Error> {
     match &req.entity {
         Some(entity) if entity.kind == KIND => Ok(&entity.id),
-        _ => Err(Error::invalid("accounts: this panel needs a player")),
+        _ => Err(Error::invalid("accounts: this panel needs a user")),
     }
 }
 
 impl AccountsAdmin {
-    async fn player(&self, req: &PanelQuery) -> Result<PlayerListRow, Error> {
-        let id = player_id(req)?;
+    async fn user(&self, req: &PanelQuery) -> Result<UserListRow, Error> {
+        let id = user_id(req)?;
         self.svc
             .store
-            .player_row(id)
+            .user_row(id)
             .await
             .map_err(internal)?
-            .ok_or_else(|| Error::not_found(format!("accounts: no player {id}")))
+            .ok_or_else(|| Error::not_found(format!("accounts: no user {id}")))
     }
 
     async fn nav_counter(&self) -> Result<Primitive, Error> {
-        let players = self.svc.store.player_count().await.map_err(internal)?;
-        if players == 0 {
+        let users = self.svc.store.user_count().await.map_err(internal)?;
+        if users == 0 {
             return Ok(Primitive::Empty {
-                title: "No players yet".to_string(),
+                title: "No users yet".to_string(),
                 detail: String::new(),
             });
         }
-        Ok(Primitive::Cell(text(CellKind::Badge, thousands(players))))
+        Ok(Primitive::Cell(text(CellKind::Badge, thousands(users))))
     }
 
     async fn tile(&self) -> Result<Primitive, Error> {
-        let active = self.svc.store.active_players_24h().await.map_err(internal)?;
+        let active = self.svc.store.active_users_24h().await.map_err(internal)?;
         Ok(Primitive::KpiTile(KpiTile {
-            label: "Active players (24 h)".to_string(),
+            label: "Active users (24 h)".to_string(),
             value: thousands(active),
             unit: None,
             delta: None,
             series: Vec::new(),
             spark: Palette::Chart1,
             capacity: None,
-            link: Some(players_page()),
+            link: Some(users_page()),
         }))
     }
 
-    async fn players(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+    async fn users(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let needle = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if needle.is_some_and(|n| n.len() > MAX_NEEDLE_BYTES) {
             return Err(Error::invalid(format!(
                 "accounts: the search is longer than {MAX_NEEDLE_BYTES} bytes"
             )));
         }
-        // The Kind and Status chips are inert: every account is a player and active.
+        // The Kind and Status chips are inert: every account is a user and active.
         let provider = req.params.get(FILTER_PROVIDER).map(String::as_str);
         if let Some(p) = provider.filter(|p| !PROVIDERS.contains(p)) {
             return Err(Error::invalid(format!("accounts: unknown provider {p:?}")));
         }
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
-        let listing = PlayerListing {
+        let listing = UserListing {
             needle,
             provider,
             after,
             limit: PAGE_SIZE as i64 + 1,
         };
-        let mut rows = self.svc.store.players_page(&listing).await.map_err(internal)?;
+        let mut rows = self.svc.store.users_page(&listing).await.map_err(internal)?;
         let next_cursor = if rows.len() > PAGE_SIZE {
             rows.truncate(PAGE_SIZE);
             rows.last().map(cursor_of)
@@ -1071,7 +1071,7 @@ impl AccountsAdmin {
         let total = if needle.is_some() || provider.is_some() {
             None
         } else {
-            Some(self.svc.store.player_count().await.map_err(internal)?.max(0) as u64)
+            Some(self.svc.store.user_count().await.map_err(internal)?.max(0) as u64)
         };
         let created = Column {
             sorted: Some(SortDir::Desc),
@@ -1086,7 +1086,7 @@ impl AccountsAdmin {
                 column("last_seen", "Last seen", CellKind::Time),
                 created,
             ],
-            rows: rows.iter().map(player_row).collect(),
+            rows: rows.iter().map(user_row).collect(),
             page: PageInfo {
                 next_cursor,
                 size: PAGE_SIZE as u32,
@@ -1108,7 +1108,7 @@ impl AccountsAdmin {
     }
 
     async fn header(&self, req: &PanelQuery) -> Result<Primitive, Error> {
-        let row = self.player(req).await?;
+        let row = self.user(req).await?;
         let handle = render_handle(&row.display_name, &row.discriminator);
         Ok(Primitive::EntityHeader(EntityHeader {
             title: row.display_name.clone(),
@@ -1121,7 +1121,7 @@ impl AccountsAdmin {
     }
 
     async fn profile(&self, req: &PanelQuery) -> Result<Primitive, Error> {
-        let row = self.player(req).await?;
+        let row = self.user(req).await?;
         let prop = |label: &str, cell: Cell| (label.to_string(), cell);
         let id = Cell {
             more: vec![text(CellKind::Ref, format!("{KIND}:{}", row.id))],
@@ -1144,7 +1144,7 @@ impl AccountsAdmin {
     }
 
     async fn identities(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let identities = self.svc.store.identity_rows(id).await.map_err(internal)?;
         let rows = identities.iter().map(identity_row).collect();
         let columns = vec![
@@ -1160,7 +1160,7 @@ impl AccountsAdmin {
     }
 
     async fn sessions(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let (families, live) = self
             .svc
             .store
@@ -1186,24 +1186,24 @@ impl AccountsAdmin {
         })
     }
 
-    /// Revokes one login of the bound player: the family in `req.item`, its refresh
-    /// tokens and access tokens, under the player row lock taken first
-    /// (`Store::lock_player_row_tx`). A refresh takes that row before its token too, so
+    /// Revokes one login of the bound user: the family in `req.item`, its refresh
+    /// tokens and access tokens, under the user row lock taken first
+    /// (`Store::lock_user_row_tx`). A refresh takes that row before its token too, so
     /// one rotating inside the family either committed before and goes with it, or waits
-    /// and then finds its token gone. A family holding nothing, or not this player's, is
+    /// and then finds its token gone. A family holding nothing, or not this user's, is
     /// NoOp.
     async fn revoke_session(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let player = bound_player(req.entity.as_ref())?;
+        let user = bound_user(req.entity.as_ref())?;
         let family = match req.item.as_deref() {
             Some(item) if is_uuid(item) => item,
             _ => return Err(Error::invalid("accounts: revoke-session needs a session family id")),
         };
         let store = &self.svc.store;
         let mut tx = store.pool.begin().await.map_err(internal)?;
-        if !store.lock_player_row_tx(&mut tx, player).await.map_err(internal)? {
-            return Err(Error::not_found(format!("accounts: no player {player}")));
+        if !store.lock_user_row_tx(&mut tx, user).await.map_err(internal)? {
+            return Err(Error::not_found(format!("accounts: no user {user}")));
         }
-        if !store.family_of_player_tx(&mut tx, player, family).await.map_err(internal)? {
+        if !store.family_of_user_tx(&mut tx, user, family).await.map_err(internal)? {
             tx.rollback().await.map_err(internal)?;
             return Ok(InvokeOutcome::NoOp { message: "That session is no longer active".to_string() });
         }
@@ -1229,18 +1229,18 @@ impl AccountsAdmin {
         )))
     }
 
-    /// Revokes every login of the bound player that still grants access, in one
-    /// transaction (`Store::revoke_player_families_tx`). A player with no such family and
+    /// Revokes every login of the bound user that still grants access, in one
+    /// transaction (`Store::revoke_user_families_tx`). A user with no such family and
     /// no live browser session is NoOp, the same set the modal counts.
     async fn revoke_all(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let player = bound_player(req.entity.as_ref())?;
+        let user = bound_user(req.entity.as_ref())?;
         let store = &self.svc.store;
         let mut tx = store.pool.begin().await.map_err(internal)?;
-        match store.revoke_player_families_tx(&mut tx, player).await.map_err(internal)? {
-            None => Err(Error::not_found(format!("accounts: no player {player}"))),
+        match store.revoke_user_families_tx(&mut tx, user).await.map_err(internal)? {
+            None => Err(Error::not_found(format!("accounts: no user {user}"))),
             Some(0) => {
                 tx.rollback().await.map_err(internal)?;
-                Ok(InvokeOutcome::NoOp { message: "The player has no sessions".to_string() })
+                Ok(InvokeOutcome::NoOp { message: "The user has no sessions".to_string() })
             }
             Some(_) => {
                 tx.commit().await.map_err(internal)?;
@@ -1249,19 +1249,19 @@ impl AccountsAdmin {
         }
     }
 
-    /// The Revoke all modal, naming the player and counting the families and live browser
+    /// The Revoke all modal, naming the user and counting the families and live browser
     /// sessions Revoke all would end, the set the action deletes.
     async fn prepare_revoke_all(&self, req: &PrepareCall) -> Result<Then, Error> {
-        let player = bound_player(req.entity.as_ref())?;
+        let user = bound_user(req.entity.as_ref())?;
         let store = &self.svc.store;
         let row = store
-            .player_row(player)
+            .user_row(user)
             .await
             .map_err(internal)?
-            .ok_or_else(|| Error::not_found(format!("accounts: no player {player}")))?;
+            .ok_or_else(|| Error::not_found(format!("accounts: no user {user}")))?;
         let mut conn = store.pool.acquire().await.map_err(internal)?;
-        let families = store.revocable_families_tx(&mut conn, player).await.map_err(internal)?;
-        let browsers = store.live_browser_sessions_tx(&mut conn, player).await.map_err(internal)?;
+        let families = store.revocable_families_tx(&mut conn, user).await.map_err(internal)?;
+        let browsers = store.live_browser_sessions_tx(&mut conn, user).await.map_err(internal)?;
         let handle = render_handle(&row.display_name, &row.discriminator);
         let impact = vec![
             ("Active sessions".to_string(), text(CellKind::Text, families.len().to_string())),
@@ -1270,7 +1270,7 @@ impl AccountsAdmin {
         Ok(Then::Confirm(revoke_all_spec(format!("Revoke all sessions of {handle}?"), impact)))
     }
 
-    /// Create account: a player with a `password` identity and a generated password, shown
+    /// Create account: a user with a `password` identity and a generated password, shown
     /// once ([`Service::create_password_account`]). An email taken in any letter case is a
     /// field error on the email.
     async fn create_account(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
@@ -1296,7 +1296,7 @@ impl AccountsAdmin {
             Ok((_, password)) => Ok(password_reveal(
                 format!("Account created — {email}"),
                 password,
-                format!("The player signs in with this email and password at {SIGN_IN_PATH}."),
+                format!("The user signs in with this email and password at {SIGN_IN_PATH}."),
             )),
             Err(PasswordRefusal::EmailTaken) => Ok(field_error(FIELD_EMAIL, "an account with this email exists")),
             Err(PasswordRefusal::NoFreeHandle) => {
@@ -1305,36 +1305,36 @@ impl AccountsAdmin {
         }
     }
 
-    /// Reset password: a new generated password on the bound player's `password`
-    /// identity, shown once, and every login of the player ended in the same tx
-    /// ([`Service::reset_password`]). A player with no password sign-in is a Conflict.
+    /// Reset password: a new generated password on the bound user's `password`
+    /// identity, shown once, and every login of the user ended in the same tx
+    /// ([`Service::reset_password`]). A user with no password sign-in is a Conflict.
     async fn reset_password(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let player = bound_player(req.entity.as_ref())?;
-        match self.svc.reset_password(player).await? {
-            PasswordReset::NoPlayer => Err(Error::not_found(format!("accounts: no player {player}"))),
-            PasswordReset::NoPassword => Err(Error::conflict("accounts: the player has no password sign-in")),
+        let user = bound_user(req.entity.as_ref())?;
+        match self.svc.reset_password(user).await? {
+            PasswordReset::NoUser => Err(Error::not_found(format!("accounts: no user {user}"))),
+            PasswordReset::NoPassword => Err(Error::conflict("accounts: the user has no password sign-in")),
             PasswordReset::Reset { emails, password } => Ok(password_reveal(
                 format!("Password reset — {}", emails.join(", ")),
                 password,
-                "The old password no longer works and every session of the player has ended."
+                "The old password no longer works and every session of the user has ended."
                     .to_string(),
             )),
         }
     }
 
-    /// The Reset password modal, naming the player and the emails the new password signs
-    /// in with; a player with no password sign-in is refused before the modal opens.
+    /// The Reset password modal, naming the user and the emails the new password signs
+    /// in with; a user with no password sign-in is refused before the modal opens.
     async fn prepare_reset_password(&self, req: &PrepareCall) -> Result<Then, Error> {
-        let player = bound_player(req.entity.as_ref())?;
+        let user = bound_user(req.entity.as_ref())?;
         let store = &self.svc.store;
         let row = store
-            .player_row(player)
+            .user_row(user)
             .await
             .map_err(internal)?
-            .ok_or_else(|| Error::not_found(format!("accounts: no player {player}")))?;
-        let emails = store.password_emails(player).await.map_err(internal)?;
+            .ok_or_else(|| Error::not_found(format!("accounts: no user {user}")))?;
+        let emails = store.password_emails(user).await.map_err(internal)?;
         if emails.is_empty() {
-            return Err(Error::conflict("accounts: the player has no password sign-in"));
+            return Err(Error::conflict("accounts: the user has no password sign-in"));
         }
         let handle = render_handle(&row.display_name, &row.discriminator);
         let impact = vec![("Email".to_string(), text(CellKind::Mono, emails.join(", ")))];
@@ -1455,21 +1455,21 @@ impl AccountsAdmin {
         Ok(Then::Confirm(delete_client_spec(title, impact, Some(row.client_id))))
     }
 
-    /// Each requested player's handle, keyed by id; an id naming no player is left out.
+    /// Each requested user's handle, keyed by id; an id naming no user is left out.
     async fn labels(&self, req: &PanelQuery) -> Result<Primitive, Error> {
-        let players = self.svc.store.players_by_id(&req.refs).await.map_err(internal)?;
-        let cells = players.into_iter().map(|p| (p.user_id, text(CellKind::Text, p.handle)));
+        let users = self.svc.store.users_by_id(&req.refs).await.map_err(internal)?;
+        let cells = users.into_iter().map(|p| (p.user_id, text(CellKind::Text, p.handle)));
         Ok(Primitive::ColumnCells(cells.collect()))
     }
 }
 
-fn player_row(row: &PlayerListRow) -> Row {
+fn user_row(row: &UserListRow) -> Row {
     let user = Cell {
-        link: Some(Link::Entity(player_ref(&row.id))),
+        link: Some(Link::Entity(user_ref(&row.id))),
         ..text(CellKind::User, render_handle(&row.display_name, &row.discriminator))
     };
     Row {
-        entity: Some(player_ref(&row.id)),
+        entity: Some(user_ref(&row.id)),
         cells: vec![
             user,
             text(CellKind::Label, ACCOUNT_KIND),
@@ -1559,14 +1559,14 @@ impl Provider for AccountsAdmin {
         match req.contribution.as_str() {
             NAV_USERS => self.nav_counter().await.map(PanelBody::new),
             TILE_ACTIVE => self.tile().await.map(PanelBody::new),
-            USERS => self.players(&req).await,
+            USERS => self.users(&req).await,
             HEADER => self.header(&req).await.map(PanelBody::new),
             FACT_ID => {
-                let row = self.player(&req).await?;
+                let row = self.user(&req).await?;
                 Ok(PanelBody::new(Primitive::Cell(text(CellKind::Mono, row.id))))
             }
             FACT_JOINED => {
-                let row = self.player(&req).await?;
+                let row = self.user(&req).await?;
                 let joined = format!("joined {}", row.created);
                 Ok(PanelBody::new(Primitive::Cell(text(CellKind::Text, joined))))
             }
@@ -1588,17 +1588,17 @@ impl Provider for AccountsAdmin {
         if req.kind != KIND || q.is_empty() || q.len() > MAX_NEEDLE_BYTES {
             return Ok(Vec::new());
         }
-        let listing = PlayerListing {
+        let listing = UserListing {
             needle: Some(q),
             provider: None,
             after: None,
             limit: i64::from(req.limit.min(PAGE_SIZE as u32)),
         };
-        let rows = self.svc.store.players_page(&listing).await.map_err(internal)?;
+        let rows = self.svc.store.users_page(&listing).await.map_err(internal)?;
         Ok(rows
             .iter()
             .map(|row| SearchHit {
-                link: Link::Entity(player_ref(&row.id)),
+                link: Link::Entity(user_ref(&row.id)),
                 title: render_handle(&row.display_name, &row.discriminator),
                 subtitle: format!("{ACCOUNT_KIND} · {}", row.id),
                 badge: Some(ACCOUNT_STATUS.to_string()),

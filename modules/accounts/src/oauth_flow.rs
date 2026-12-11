@@ -47,7 +47,7 @@ pub(crate) struct ProviderSpec {
 }
 
 impl ProviderSpec {
-    /// The display name a player first created by this provider gets.
+    /// The display name a user first created by this provider gets.
     pub(crate) fn display_name(&self, subject: &str) -> String {
         format!("{}:{}", self.display_prefix, short_id(subject))
     }
@@ -56,11 +56,11 @@ impl ProviderSpec {
 /// What the callback does with a redeemed state (`accounts.oauth_states.intent`).
 #[derive(Debug, PartialEq)]
 pub(crate) enum Intent {
-    /// Find or create the player and hand the demo page a player session for `client_id`.
+    /// Find or create the user and hand the demo page a user session for `client_id`.
     Login { client_id: String },
-    /// Attach the identity to the player behind this access token.
+    /// Attach the identity to the user behind this access token.
     Link { session_token: String },
-    /// Find or create the player, mint a browser session ending the one whose digest is
+    /// Find or create the user, mint a browser session ending the one whose digest is
     /// `replaces` in the same commit, and go to `return_to`.
     Browser { return_to: String, replaces: Option<Vec<u8>> },
 }
@@ -409,7 +409,7 @@ where
     }
 }
 
-/// BROWSER flow: find or create the player without a player session, mint a browser
+/// BROWSER flow: find or create the user without a user session, mint a browser
 /// session and end the session the browser held when it started (its cookie is not sent
 /// to this path) in the same commit, then follow `return_to`.
 async fn browser_sign_in(
@@ -421,11 +421,11 @@ async fn browser_sign_in(
 ) -> Response {
     let return_to = web::safe_return_to(Some(return_to));
     let fail = || flow.browser_failed(return_to);
-    let player = match svc
+    let user = match svc
         .external_browser_login(flow.spec.name, subject, &flow.spec.display_name(subject))
         .await
     {
-        Ok((player, _created)) => player,
+        Ok((user, _created)) => user,
         Err(err) => {
             tracing::error!(%err, "{} browser sign-in failed", flow.spec.name);
             return fail();
@@ -438,17 +438,17 @@ async fn browser_sign_in(
             return fail();
         }
     };
-    let minted = match svc.store.create_browser_session_tx(&mut tx, &player.id).await {
+    let minted = match svc.store.create_browser_session_tx(&mut tx, &user.id).await {
         Ok(Some(minted)) => minted,
-        // The player was deleted between the find and the mint.
+        // The user was deleted between the find and the mint.
         Ok(None) => return fail(),
         Err(err) => {
             tracing::error!(%err, "browser session mint failed");
             return fail();
         }
     };
-    // After the insert, whose foreign key takes the player row first (lock order in
-    // `Store::kill_player_families_tx`), so a refused mint leaves the old session alive.
+    // After the insert, whose foreign key takes the user row first (lock order in
+    // `Store::kill_user_families_tx`), so a refused mint leaves the old session alive.
     if let Some(old) = replaces {
         if let Err(err) = svc.store.delete_browser_session_digest_tx(&mut tx, old).await {
             tracing::error!(%err, "replaced browser session delete failed");

@@ -1,5 +1,5 @@
 //! `accounts.device_codes`: the device authorization grant (RFC 8628). A device asks for a code
-//! pair, the player approves or denies the short `user_code` in the browser, and the device polls
+//! pair, the user approves or denies the short `user_code` in the browser, and the device polls
 //! `/accounts/oidc/token` with the long `device_code` until the grant settles.
 
 use std::net::IpAddr;
@@ -58,7 +58,7 @@ pub(crate) struct PendingDevice {
 /// An approved code a poll redeemed, with the id of the token family it mints.
 pub(crate) struct RedeemedDevice {
     pub(crate) client_id: String,
-    pub(crate) player_id: String,
+    pub(crate) user_id: String,
     pub(crate) scope: String,
     /// Unix seconds of the browser sign-in the code was approved under.
     pub(crate) auth_time: i64,
@@ -80,7 +80,7 @@ pub(crate) enum DevicePoll {
     SlowDown,
     /// Not approved or denied yet: `authorization_pending`.
     Pending,
-    /// Denied by the player: `access_denied`.
+    /// Denied by the user: `access_denied`.
     Denied,
     /// Approved and now redeemed; the caller mints under its family id.
     Redeemed(RedeemedDevice),
@@ -220,16 +220,16 @@ impl Store {
     }
 
     /// Approves the pending, unexpired code a typed `user_code` names under the live browser
-    /// session whose token hashes to `session_digest`: its player, the session itself (a
+    /// session whose token hashes to `session_digest`: its user, the session itself (a
     /// foreign key that a session delete sets NULL) and its sign-in time as `auth_time`.
-    /// `false` for any other code, or when the session is gone or its player or the session
+    /// `false` for any other code, or when the session is gone or its user or the session
     /// was deleted before the update, which its foreign-key checks refuse as
     /// [`Store::insert_oidc_code`]'s insert does.
     pub(crate) async fn approve_device_code(&self, user_code: &str, session_digest: &[u8]) -> sqlx::Result<bool> {
         let Some(code) = normalize_user_code(user_code) else { return Ok(false) };
         let res = sqlx::query(
             "UPDATE accounts.device_codes d \
-                SET status = 'approved', player_id = s.player_id, session_digest = s.token_digest, \
+                SET status = 'approved', user_id = s.user_id, session_digest = s.token_digest, \
                     auth_time = s.created_at \
                FROM accounts.browser_sessions s \
               WHERE d.user_code_digest = $1 AND d.status = 'pending' AND d.expires_at > now() \
@@ -293,11 +293,11 @@ impl Store {
     }
 
     /// One pass of the checks over the row of `digest`. Lock order: a reset, Revoke all or
-    /// self-delete locks the player row before it deletes the player's device codes, and a
+    /// self-delete locks the user row before it deletes the user's device codes, and a
     /// client delete locks the client row before its cascade, so a poll must never hold the
     /// device row while it waits on either. Each statement below therefore commits on its own
     /// and no transaction spans two of them; the redemption commits before the mint, which
-    /// takes the player and client locks in its own transaction (D7). The price is that the row
+    /// takes the user and client locks in its own transaction (D7). The price is that the row
     /// can change between two statements, which the guarded statements detect and
     /// [`Store::settle_device_poll`] answers.
     async fn device_poll_attempt(&self, digest: &[u8], client_id: &str, stamped: bool) -> sqlx::Result<PollAttempt> {
@@ -393,15 +393,15 @@ impl Store {
             "UPDATE accounts.device_codes SET redeemed_at = now(), family_id = gen_random_uuid() \
               WHERE device_code_digest = $1 AND status = 'approved' AND redeemed_at IS NULL \
                 AND session_digest IS NOT NULL AND expires_at > now() \
-             RETURNING client_id, player_id::text, scope, floor(EXTRACT(EPOCH FROM auth_time))::int8, \
+             RETURNING client_id, user_id::text, scope, floor(EXTRACT(EPOCH FROM auth_time))::int8, \
                        family_id::text",
         )
         .bind(digest)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(redeemed.map(|(client_id, player_id, scope, auth_time, family_id)| RedeemedDevice {
+        Ok(redeemed.map(|(client_id, user_id, scope, auth_time, family_id)| RedeemedDevice {
             client_id,
-            player_id,
+            user_id,
             scope,
             auth_time,
             family_id,
@@ -432,34 +432,34 @@ impl Store {
     }
 
     /// Whether the row of the device code redeemed under `family_id` is still kept, on the
-    /// caller's transaction. A reset or Revoke all deletes the player's device codes under the
-    /// player row lock, so read after [`Store::key_share_player_tx`] it answers `false` for a
-    /// code whose player was reset before the mint, and no later reset can commit before the
+    /// caller's transaction. A reset or Revoke all deletes the user's device codes under the
+    /// user row lock, so read after [`Store::key_share_user_tx`] it answers `false` for a
+    /// code whose user was reset before the mint, and no later reset can commit before the
     /// mint does.
     pub(crate) async fn redeemed_device_kept_tx(
         &self,
         conn: &mut sqlx::PgConnection,
-        player_id: &str,
+        user_id: &str,
         family_id: &str,
     ) -> sqlx::Result<bool> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM accounts.device_codes \
-                            WHERE player_id = $1::uuid AND family_id = $2::uuid)",
+                            WHERE user_id = $1::uuid AND family_id = $2::uuid)",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(family_id)
         .fetch_one(&mut *conn)
         .await
     }
 
-    /// Deletes every code approved by a player on the caller's transaction, answering how many.
-    pub(crate) async fn delete_player_device_codes_tx(
+    /// Deletes every code approved by a user on the caller's transaction, answering how many.
+    pub(crate) async fn delete_user_device_codes_tx(
         &self,
         conn: &mut sqlx::PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> sqlx::Result<u64> {
-        let res = sqlx::query("DELETE FROM accounts.device_codes WHERE player_id = $1::uuid")
-            .bind(player_id)
+        let res = sqlx::query("DELETE FROM accounts.device_codes WHERE user_id = $1::uuid")
+            .bind(user_id)
             .execute(&mut *conn)
             .await?;
         Ok(res.rows_affected())

@@ -1,6 +1,6 @@
 //! `POST /accounts/oidc/revoke` (RFC 7009): a client revokes a refresh token or an access
 //! token of its own, which takes the token family they belong to, by the path and the locks
-//! of the other family revocations (`Store::kill_family_tx` under the player row lock, as the
+//! of the other family revocations (`Store::kill_family_tx` under the user row lock, as the
 //! admin's revoke-session). A token the server does not know, or another client's, is a 200
 //! that revokes nothing: the answer never says which.
 
@@ -22,9 +22,9 @@ use crate::Service;
 pub(crate) const REVOKE: &str = "/accounts/oidc/revoke";
 pub(crate) const MAX_REVOKE_BODY_BYTES: usize = 8 * 1024;
 
-/// The family a presented token belongs to, and the player it is the login of.
+/// The family a presented token belongs to, and the user it is the login of.
 struct Target {
-    player_id: String,
+    user_id: String,
     family_id: String,
 }
 
@@ -60,7 +60,7 @@ async fn locate(svc: &Service, client: &TokenClient, token: &str) -> Result<Opti
     let row = svc.store.refresh_row_tx(&mut conn, token).await.map_err(|e| unavailable("refresh token lookup", e))?;
     drop(conn);
     if let Some(row) = row {
-        return Ok(Some(Target { player_id: row.player_id, family_id: row.family_id }));
+        return Ok(Some(Target { user_id: row.user_id, family_id: row.family_id }));
     }
     let claims = svc
         .tokens
@@ -69,21 +69,21 @@ async fn locate(svc: &Service, client: &TokenClient, token: &str) -> Result<Opti
         .map_err(|e| unavailable("access token verify", e))?;
     Ok(claims
         .filter(|c| c.client_id == client.client_id)
-        .map(|c| Target { player_id: c.sub, family_id: c.sid }))
+        .map(|c| Target { user_id: c.sub, family_id: c.sid }))
 }
 
-/// Kills the family when it is the client's: the player row first (a refresh takes it before
+/// Kills the family when it is the client's: the user row first (a refresh takes it before
 /// its token, so one rotating inside the family either committed before and goes with it, or
 /// waits and finds its token gone), then the family's owner, then the family. A vanished
-/// player or family, or another client's, revokes nothing.
+/// user or family, or another client's, revokes nothing.
 async fn revoke_family(svc: &Service, client: &TokenClient, target: &Target) -> Result<(), TokenError> {
     let store = &svc.store;
     let mut tx = store.pool.begin().await.map_err(|e| unavailable("revoke begin", e))?;
-    let player = store
-        .lock_player_row_tx(&mut tx, &target.player_id)
+    let user = store
+        .lock_user_row_tx(&mut tx, &target.user_id)
         .await
-        .map_err(|e| unavailable("revoke player lock", e))?;
-    if !player {
+        .map_err(|e| unavailable("revoke user lock", e))?;
+    if !user {
         return Ok(());
     }
     let owner = store
