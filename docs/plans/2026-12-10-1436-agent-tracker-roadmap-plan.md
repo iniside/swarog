@@ -187,8 +187,8 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 
 ### F1.1 Module skeleton, schema, project registry
 - Plan: `docs/plans/2026-12-10-2230-tracker-f1-1-skeleton-plan.md` (approved 2026-12-11).
-- Depends on the player-to-user rename's deferred step 28 (rename-only golden bless) before
-  F1.1's own goldens step, so the two blesses never share a diff.
+- The player-to-user rename's step 28 (rename-only golden bless) landed 2026-12-11
+  (183f58e8), so F1.1's goldens step blesses only tracker additions.
 - Expected steps:
   1. Contracts `api/tracker/{api,events,rpc}`: project, member and area types and op
      signatures; `rpc` holds the user op glue; `events` empty on purpose until F4

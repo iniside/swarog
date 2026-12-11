@@ -140,11 +140,9 @@ rollout at a time). Goldens and `verifyctl` once, in step 9.
 - Tests: each tool's own tests pass with tracker present.
 
 ### Step 9: goldens and full verification [main session]
-- Prerequisite: the player-to-user rename's deferred step 28 (local wipe, rename-only
-  golden bless, `verifyctl --fast`, split proof) has landed. Its bless is checked as
-  rename-only, so the tracker's additions must not be blessed in the same diff. Until
-  then steps 1-8 expect the goldens step 28 lists as red (public-api, `contracts.txt`,
-  `input-fields.golden.tsv`, core admin goldens) and judge only their own tests.
+- Prerequisite met 2026-12-11: the player-to-user rename's step 28 landed (bless
+  183f58e8, clippy fix e94a3dcb), so the goldens start green and step 9 blesses only the
+  tracker's additions.
 - Bless goldens once (public-api snapshot for `api/tracker`, topiccheck, contracts), then
   `verifyctl` once with the split manifest `weles/fleet.split.toml`, under
   safe-verification. Its split-proof stage runs the existing assertions with tracker-svc
