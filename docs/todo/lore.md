@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## In progress
 
@@ -424,6 +424,65 @@ _None._
   `a_pair_validate_refuses_fails_init` (modules/lore/src/tests.rs:340) asserts only `server.audience:`, which the URL
   check's errors share; assert the "does not start with http:// or https://" text for the `https:host` rows. Source:
   proof-auditor of a8acab72 (2026-11-29).
+
+### Portal mockup fidelity
+
+Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` unless a path is given.
+
+- [ ] **Shell: Home item, repository sub-items and search**
+  Mockup `index.html:30,32-34,56`; portal `shell.html:29,53-56`. No search read is designed.
+  [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
+- [ ] **Shell: My locks count and display name**
+  Mockup `index.html:42,47-50`; portal `shell.html:39,46-49` (handle only). `loreapi::UserProfile` already returns
+  `display_name` (`api/lore/api/src/lib.rs:141-147`); the portal's account keeps only id and handle
+  (`portal/src/gateway.rs:156`). [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
+- [ ] **Repository header: access badge and Locks tab count**
+  Mockup `repo-files.html:78,89`; portal `repo.html:25,38`. The portal derives only `manages()` from
+  `Repository.actions` (`portal/src/lore/mod.rs:139-140`), so a read/write/admin label needs a mapping;
+  `Repository.locks` is `None` without the bridge. [Repository header](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-header).
+- [ ] **Home page**
+  Mockup `index.html:55-173`; the portal routes `/` to the Repositories list (`portal/src/browse_pages.rs:36`).
+  Recent activity needs a read across repositories, pinned repositories a place to keep pins. [Home](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#home).
+- [ ] **Repository files: sidebar and file actions**
+  Go to file, Copy, "Connect a device", About rows, Your access, Open merge requests panel: mockup
+  `repo-files.html:98,144-145,153-157,161-173`; portal `repo-files.html:56-67`. Protected branches depends on
+  "The Protection switch always starts off". [Repository files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-files).
+- [ ] **Folder listing: crumbs, file counts and lock chips**
+  Mockup `repo-folder.html:61,113-117,122`. Crumbs stop at the branch (`repo.html:21` is not overridden); folder
+  rows show a byte size (`portal/src/pages.rs:486`). Lock chips depend on "File page lock state past 1000 locks".
+  [Repository folder](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-folder).
+- [ ] **File text: language, highlighting and file actions**
+  Language label, syntax colours, Code/Raw, Copy path, Download, changed-line highlight: mockup
+  `file-text.html:94,97-99,104-135`; portal `file-text.html:22-35`. The highlight depends on "No per-line
+  attribution in the portal's file view" or a diff with the previous revision. [File text](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-text).
+- [ ] **File asset: layout, lock details and file history**
+  Mockup `file-asset.html:81-167`; portal `file-asset.html:10-36`. `loreapi::Lock` has no lock id and no machine
+  (`api/lore/api/src/lib.rs:159-175`); file history needs a revision list filtered by path, which Lore's list
+  cannot do. [File asset](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-asset).
+- [ ] **History: filters, totals, row details and paging**
+  Mockup `history.html:82-86,91-100,103`; portal `history.html:12-32`. Browse files needs file pages that accept a
+  revision (they pin the branch head, `portal/src/browse_pages.rs:310,335-353`); the merge request id needs a link
+  from the merge revision, but review records only the source head. [History](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#history).
+- [ ] **Revision page details**
+  Mockup `revision.html:74-86,93,105-119`; portal `revision.html:13-25`. The portal's review calls offer no
+  revision comments. [Revision](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#revision).
+- [ ] **Branches: filter, segments, foot text and pager**
+  Mockup `branches.html:87-88,96`; portal `branches.html:26-50`. [Branches](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#branches).
+- [ ] **Repository locks: path filter and lock ids**
+  Mockup `repo-locks.html:95-99,105-112,116`; portal `repo-locks.html:15-37`. Needs a path filter and a lock id
+  from lore. [Repository locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-locks).
+- [ ] **My locks: subtitle, stale banner, lock id and machine**
+  Mockup `my-locks.html:97,101,110-112`; portal `my-locks.html:17,22,36`. `Lock` has no lock id or machine.
+  Footer "Releasing a lock does not discard your local changes" (mockup :116): check whether it went with the
+  removed Release control. [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
+- [ ] **Sign-in page details**
+  Mockup `sign-in.html:29-30,38-55`; portal `sign-in.html:25-26`. [Sign-in](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#sign-in).
+- [ ] **State panels**
+  Mockup `states.html:105`; portal `state.html`, `repo.html:29-31`. [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
+- [ ] **Profile page**
+  Mockup `profile.html:79-178`; the portal has no route. Step 12c of
+  `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (own refresh families, PAT create/list/revoke).
+  [Profile](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#profile).
 
 ### Deferred
 

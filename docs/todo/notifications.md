@@ -1,6 +1,6 @@
 # Notifications
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## In progress
 
@@ -46,6 +46,16 @@ _None._
 - [ ] **Required fields are checked trimmed but stored untrimmed**
   The Send notification form refuses a blank title or message after trimming, but stores
   the values as typed, with their leading and trailing spaces.
+
+### Portal mockup fidelity
+
+- [ ] **Notifications page details**
+  Subtitle, Repository/Reason chips, day groups, icon per kind, Start review, merged row detail: mockup
+  `UILayout/portal/notifications.html:97,108-121`; portal `portal/src/templates/notifications.html:31,51,57`.
+  [Notifications](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#notifications).
+- [ ] **Bell popover**
+  The mockup's topbar bell is a button that opens a menu (`notifications.html:127-140`, `index.html:57`); the
+  portal's bell is a link (`portal/src/templates/shell.html:56`). [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
 
 ### Deferred
 

@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## In progress
 
@@ -358,6 +358,14 @@ _None._
   A running accounts keeps the old KEK: once its keys are re-sealed it can no longer open the active
   key, so signing fails until a restart with the new KEK. Only the usage text says "with accounts
   stopped". A re-run finishes a mixed table (`d1adf62e`).
+
+### Portal mockup fidelity
+
+- [ ] **Device approval screens differ from the portal mockup**
+  Against `UILayout/portal/device-approval.html`, in `modules/accounts/src/web/templates/`: subtitle
+  (`device_enter.html.tmpl:5`, mockup :28), scope text (`device_confirm.html.tmpl:6`, :51), device OS/version line
+  (`:11`, :55), "revoke in Profile" (:57), approved screen (`device_result.html.tmpl:7-8`, :66-71).
+  [Device approval](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#device-approval).
 
 ### Deferred
 
