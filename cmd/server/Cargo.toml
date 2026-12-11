@@ -33,9 +33,9 @@ path = "src/main.rs"
 [features]
 default = ["profile-full"]
 # desc: every module and the dev demo SPA (the default build)
-profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lore", "review", "webui"]
-# desc: a Lore server: repositories, merge-request review, review notifications and the audit ledger
-profile-lore = ["lore", "review", "audit", "notifications"]
+profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lore", "review", "tracker", "webui"]
+# desc: a Lore server: repositories, merge-request review, the project tracker, review notifications and the audit ledger
+profile-lore = ["lore", "review", "tracker", "audit", "notifications"]
 # desc: a game backend: every game module, the audit ledger and mail, no Lore
 profile-game = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party"]
 config = ["dep:config"]
@@ -54,6 +54,7 @@ storage = ["dep:storage"]
 party = ["dep:party"]
 lore = ["dep:lore"]
 review = ["dep:review", "lore"]
+tracker = ["dep:tracker"]
 webui = ["dep:webui"]
 
 [dependencies]
@@ -83,6 +84,7 @@ party = { workspace = true, optional = true }
 authz = { workspace = true }
 lore = { workspace = true, optional = true }
 review = { workspace = true, optional = true }
+tracker = { workspace = true, optional = true }
 webui = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 rustls = { workspace = true }

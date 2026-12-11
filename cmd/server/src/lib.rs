@@ -91,6 +91,8 @@ pub fn modules(
         Box::new(lore::Lore::new()), // Lore repositories: schema "lore", declares the lore resource kind with authz
         #[cfg(feature = "review")]
         Box::new(review::Review::new()), // merge requests on Lore branches: schema "review", consumes authz, lore and accounts capabilities
+        #[cfg(feature = "tracker")]
+        Box::new(tracker::Tracker::new()), // projects, members and areas: schema "tracker", declares the tracker resource kind with authz, consumes accounts' Directory
         Box::new(gw),                            // HTTP + client QUIC front, auth-once (real accounts sessions)
     ]
 }

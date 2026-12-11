@@ -230,6 +230,7 @@ members = [
     "cmd/authz-svc",
     "cmd/lore-svc",
     "cmd/review-svc",
+    "cmd/tracker-svc",
 ]
 # The patched sqlx-core is third-party code (`vendor/sqlx-core/SWAROG-PATCH.md`), built
 # through [patch.crates-io] below but not linted or tested as a member.
@@ -521,6 +522,7 @@ party-svc = { path = "cmd/party-svc" }
 authz-svc = { path = "cmd/authz-svc" }
 lore-svc = { path = "cmd/lore-svc" }
 review-svc = { path = "cmd/review-svc" }
+tracker-svc = { path = "cmd/tracker-svc" }
 
 [patch.crates-io]
 # sqlx's pool flushes instead of pinging a connection on release (`vendor/sqlx-core/SWAROG-PATCH.md`).

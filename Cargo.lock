@@ -4938,6 +4938,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "tracker",
  "wallet",
  "webui",
 ]
@@ -5943,6 +5944,23 @@ dependencies = [
  "tracing",
  "trackerapi",
  "trackerrpc",
+]
+
+[[package]]
+name = "tracker-svc"
+version = "0.1.0"
+dependencies = [
+ "accountsrpc",
+ "anyhow",
+ "app",
+ "authzrpc",
+ "edge",
+ "lifecycle",
+ "metrics",
+ "remote",
+ "tokio",
+ "tracing-subscriber",
+ "tracker",
 ]
 
 [[package]]
