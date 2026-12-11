@@ -20,6 +20,9 @@ use trackerapi::User as _;
 
 use crate::service::Projects;
 
+/// A well-formed user id for the directory to look up.
+const A_USER: &str = "00000000-0000-4000-8000-0000000000ff";
+
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
 
 /// A project id that is no uuid: an op past its guards answers NotFound without a statement.
@@ -128,7 +131,7 @@ fn projects() -> Projects {
 }
 
 fn identity() -> Identity {
-    Identity::user("00000000-0000-4000-8000-0000000000ff")
+    Identity::user(A_USER)
 }
 
 /// Runs one op of a fresh `Projects` and reports whether it answered Invalid.
@@ -151,11 +154,19 @@ fn filler(len: usize) -> String {
     "a".repeat(len)
 }
 
-/// `User::create` with authz unreachable: its first capability call answers Unavailable, the tracker's
-/// one outage story (nothing is allowed while authz is down).
+/// `User::create` with authz unreachable: its first capability call answers Unavailable (nothing is
+/// allowed while authz is down).
 #[doc(hidden)]
 pub async fn conformance_authz_outage() -> Result<(), Error> {
     projects().create(identity(), "AB".into(), "name".into(), String::new(), false).await.map(|_| ())
+}
+
+/// The member ops' hydrate (`Projects::handles`) with the accounts directory unreachable: its
+/// `users_by_id` error must answer Unavailable, never an empty map that renders blank handles. Every
+/// member op asks authz first, so this calls the hydrate itself.
+#[doc(hidden)]
+pub async fn conformance_directory_outage() -> Result<(), Error> {
+    projects().handles(vec![A_USER.into()]).await.map(|_| ())
 }
 
 /// `trackerapi::MAX_KEY_LEN`, through `User::create`.

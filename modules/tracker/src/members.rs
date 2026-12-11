@@ -117,7 +117,7 @@ impl Projects {
     }
 
     /// The handles of `ids`, in batches accounts takes; a user accounts no longer knows is left out.
-    async fn handles(&self, ids: Vec<String>) -> Result<HashMap<String, String>, Error> {
+    pub(crate) async fn handles(&self, ids: Vec<String>) -> Result<HashMap<String, String>, Error> {
         let mut handles = HashMap::new();
         for batch in ids.chunks(MAX_LOOKUP_IDS) {
             let found = self.users.users_by_id(batch.to_vec()).await?;

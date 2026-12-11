@@ -384,7 +384,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("tracker.addMember", "handle", External), Validated { cap: trackerapi::MAX_HANDLE_BYTES, basis: "tracker validates the handle (at most MAX_HANDLE_BYTES, as accounts caps it) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker add member handle\" CapCase drives User::add_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
         (key("tracker.addMember", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
         (key("tracker.addMember", "role", External), Validated { cap: trackerapi::MAX_ROLE_BYTES, basis: "tracker validates the role (at most MAX_ROLE_BYTES) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker add member role\" CapCase drives User::add_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
-        (key("tracker.archiveArea", "area", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.archiveArea", "area", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::areas checks it with is_uuid(area_id) after administered has read the project and checked the caller's admin, and answers NotFound for anything else before any area statement, so a malformed id is never stored, interpolated or echoed" }),
         (key("tracker.archiveArea", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
         (key("tracker.areas", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
         (key("tracker.changeMember", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
@@ -397,12 +397,12 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("tracker.delete", "confirm_key", External), Opaque { rationale: "compared for equality with the stored key of the project after the project is read and the caller's admin is checked, never persisted, interpolated or echoed; anything but that key answers Invalid" }),
         (key("tracker.delete", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
         (key("tracker.get", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
-        (key("tracker.list", "cursor", External), Validated { cap: trackerapi::MAX_KEY_LEN, basis: "tracker validates the cursor (empty, or a project key as trackerapi::check_key states it, so MAX_KEY_LEN is the bound that binds; MAX_CURSOR_BYTES is only the outer limit) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker list cursor\" CapCase drives User::list itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.list", "cursor", External), Validated { cap: trackerapi::MAX_KEY_LEN, basis: "tracker validates the cursor (empty, or a project key as trackerapi::check_key states it, so MAX_KEY_LEN is its bound) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker list cursor\" CapCase drives User::list itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
         (key("tracker.members", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
         (key("tracker.removeMember", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
         (key("tracker.removeMember", "shown_role", External), Validated { cap: trackerapi::MAX_ROLE_BYTES, basis: "tracker validates shown_role (at most MAX_ROLE_BYTES, in tracker::members::target) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker remove member shown role\" CapCase drives User::remove_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
         (key("tracker.removeMember", "user", External), Validated { cap: trackerapi::MAX_USER_ID_BYTES, basis: "tracker validates the user id (non-empty, at most MAX_USER_ID_BYTES, in tracker::members::target) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker remove member user\" CapCase drives User::remove_member itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
-        (key("tracker.renameArea", "area", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
+        (key("tracker.renameArea", "area", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::areas checks it with is_uuid(area_id) after administered has read the project and checked the caller's admin, and answers NotFound for anything else before any area statement, so a malformed id is never stored, interpolated or echoed" }),
         (key("tracker.renameArea", "name", External), Validated { cap: trackerapi::MAX_AREA_NAME_BYTES, basis: "tracker validates the name (1 to MAX_AREA_NAME_BYTES, tracker::areas::check_name) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker rename area name\" CapCase drives User::rename_area itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
         (key("tracker.renameArea", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
         (key("tracker.setVisibility", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling: tracker::service::visible answers NotFound for anything else before any statement or authz call, so a malformed id is never persisted, interpolated or echoed" }),
@@ -3740,9 +3740,13 @@ fn tracker() -> Entry {
             ),
             (
                 Convention::InfraOutage503,
-                // authz IS the tracker's one synchronous external dependency: every op asks it
+                // The tracker has two synchronous external dependencies. authz: every op asks it
                 // what the caller may do before any write, and `tracker::service::authz` passes
-                // its Unavailable through, never an allow.
+                // its Unavailable through, never an allow. The accounts directory: the member ops
+                // resolve handles (`find_by_handle`) and hydrate holders (`users_by_id`) through
+                // it, and its Unavailable must pass through too, never a default that answers
+                // UNKNOWN_HANDLE or blank handles. The member ops ask authz first, so the second
+                // case drives the hydrate (`Projects::handles`) directly.
                 Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
                     name: "tracker create over an unreachable authz capability",
                     probe: Arc::new(|| {
@@ -3755,6 +3759,23 @@ fn tracker() -> Entry {
                                 )),
                                 Ok(()) => OutageClass::Other(
                                     "create succeeded with the authz capability down".into(),
+                                ),
+                            }
+                        })
+                    }),
+                },
+                OutageCase {
+                    name: "tracker member handles over an unreachable accounts directory capability",
+                    probe: Arc::new(|| {
+                        Box::pin(async {
+                            match tracker::conformance::conformance_directory_outage().await {
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                Err(error) => OutageClass::Other(format!(
+                                    "unexpected error status {:?}: {}",
+                                    error.status, error.msg
+                                )),
+                                Ok(()) => OutageClass::Other(
+                                    "the handles resolved with the directory capability down".into(),
                                 ),
                             }
                         })

@@ -11,7 +11,7 @@ use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
     check_key, Area, Areas, Member, Members, Project, ProjectPage, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT, DEFAULT_PAGE_LIMIT,
-    MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, READ,
+    MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, READ,
 };
 
 use crate::store::{self, Inserted, NewProject, ProjectRow};
@@ -279,7 +279,7 @@ impl trackerapi::User for Projects {
             return Err(Error::invalid(NEGATIVE_LIMIT));
         }
         let limit = if limit == 0 { DEFAULT_PAGE_LIMIT } else { limit.min(MAX_PAGE_LIMIT) };
-        if cursor.len() > MAX_CURSOR_BYTES || (!cursor.is_empty() && check_key(&cursor).is_err()) {
+        if !cursor.is_empty() && check_key(&cursor).is_err() {
             return Err(Error::invalid(MALFORMED_CURSOR));
         }
         let grants = self.read_grants(&caller).await?;

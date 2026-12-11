@@ -67,9 +67,6 @@ pub const MAX_AREA_NAME_BYTES: usize = 255;
 pub const MAX_PAGE_LIMIT: i64 = 100;
 /// The page size [`User::list`] uses when `limit == 0`.
 pub const DEFAULT_PAGE_LIMIT: i64 = 50;
-/// Bytes of the opaque paging cursor; a longer one is Invalid.
-pub const MAX_CURSOR_BYTES: usize = 256;
-
 /// A project key: [`MIN_KEY_LEN`] to [`MAX_KEY_LEN`] ASCII uppercase letters, the prefix of
 /// its items' ids (`SWG-123`). Anything else is Invalid. Uniqueness among projects is the
 /// tracker's check, not this one.
@@ -98,7 +95,7 @@ pub struct Project {
     pub actions: Vec<String>,
 }
 
-/// One page of [`User::list`]. `next` is opaque and EMPTY when the page is the last one.
+/// One page of [`User::list`]. `next` is the last project key of the page, EMPTY when the page is the last one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectPage {
     pub projects: Vec<Project>,
@@ -175,8 +172,9 @@ pub trait User: Send + Sync {
 
     /// One page of the projects the caller can read, by key. An empty `cursor` starts at the
     /// first page; `limit == 0` means [`DEFAULT_PAGE_LIMIT`] and a `limit` above
-    /// [`MAX_PAGE_LIMIT`] is clamped to it. A negative `limit`, or a cursor that is malformed
-    /// or over [`MAX_CURSOR_BYTES`], is Invalid.
+    /// [`MAX_PAGE_LIMIT`] is clamped to it. A cursor is the last project key of the previous page
+    /// ([`ProjectPage::next`]); a negative `limit`, or a non-empty cursor that is no valid key
+    /// ([`check_key`]), is Invalid.
     #[http(verb = "POST", path = "/tracker/projects/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProjectPage, Error>;
