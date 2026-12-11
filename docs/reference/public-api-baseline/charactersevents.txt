@@ -4,7 +4,7 @@ pub struct charactersevents::Created
 pub charactersevents::Created::character_id: alloc::string::String
 pub charactersevents::Created::class: alloc::string::String
 pub charactersevents::Created::name: alloc::string::String
-pub charactersevents::Created::player_id: alloc::string::String
+pub charactersevents::Created::user_id: alloc::string::String
 impl core::clone::Clone for charactersevents::Created
 pub fn charactersevents::Created::clone(&self) -> Self
 impl core::cmp::Eq for charactersevents::Created
@@ -27,7 +27,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for charactersevents::Created
 impl core::panic::unwind_safe::UnwindSafe for charactersevents::Created
 pub struct charactersevents::Deleted
 pub charactersevents::Deleted::character_id: alloc::string::String
-pub charactersevents::Deleted::player_id: alloc::string::String
+pub charactersevents::Deleted::user_id: alloc::string::String
 impl core::clone::Clone for charactersevents::Deleted
 pub fn charactersevents::Deleted::clone(&self) -> Self
 impl core::cmp::Eq for charactersevents::Deleted

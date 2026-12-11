@@ -5,8 +5,8 @@ pub walletevents::Changed::balance_after: i64
 pub walletevents::Changed::currency: alloc::string::String
 pub walletevents::Changed::delta: i64
 pub walletevents::Changed::ledger_id: alloc::string::String
-pub walletevents::Changed::player_id: alloc::string::String
 pub walletevents::Changed::reason: alloc::string::String
+pub walletevents::Changed::user_id: alloc::string::String
 impl core::clone::Clone for walletevents::Changed
 pub fn walletevents::Changed::clone(&self) -> Self
 impl core::cmp::Eq for walletevents::Changed

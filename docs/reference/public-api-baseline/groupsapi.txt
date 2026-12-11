@@ -3,7 +3,7 @@ pub mod groupsapi
 pub mod groupsapi::membership_rpc
 pub struct groupsapi::membership_rpc::RoleOfRequest
 pub groupsapi::membership_rpc::RoleOfRequest::group_id: alloc::string::String
-pub groupsapi::membership_rpc::RoleOfRequest::player_id: alloc::string::String
+pub groupsapi::membership_rpc::RoleOfRequest::user_id: alloc::string::String
 impl serde_core::ser::Serialize for groupsapi::membership_rpc::RoleOfRequest
 pub fn groupsapi::membership_rpc::RoleOfRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for groupsapi::membership_rpc::RoleOfRequest
@@ -38,315 +38,315 @@ pub fn groupsapi::membership_rpc::describe() -> opsapi::DescribeManifest
 pub fn groupsapi::membership_rpc::operations(alloc::rcs::arc::Arc<(dyn groupsapi::Membership + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn groupsapi::membership_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn groupsapi::membership_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
-pub mod groupsapi::player_rpc
-pub struct groupsapi::player_rpc::CreateRequest
-pub groupsapi::player_rpc::CreateRequest::join_policy: alloc::string::String
-pub groupsapi::player_rpc::CreateRequest::name: alloc::string::String
-impl core::default::Default for groupsapi::player_rpc::CreateRequest
-pub fn groupsapi::player_rpc::CreateRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::CreateRequest
-pub fn groupsapi::player_rpc::CreateRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::CreateRequest where groupsapi::player_rpc::CreateRequest: core::default::Default
-pub fn groupsapi::player_rpc::CreateRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::CreateRequest
-impl core::marker::Freeze for groupsapi::player_rpc::CreateRequest
-impl core::marker::Send for groupsapi::player_rpc::CreateRequest
-impl core::marker::Sync for groupsapi::player_rpc::CreateRequest
-impl core::marker::Unpin for groupsapi::player_rpc::CreateRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::CreateRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::CreateRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::CreateRequest
-pub struct groupsapi::player_rpc::CreateResponse
-pub groupsapi::player_rpc::CreateResponse::err: alloc::string::String
-pub groupsapi::player_rpc::CreateResponse::status: opsapi::Status
-pub groupsapi::player_rpc::CreateResponse::value: serde_json::value::Value
-impl serde_core::ser::Serialize for groupsapi::player_rpc::CreateResponse
-pub fn groupsapi::player_rpc::CreateResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::CreateResponse
-pub fn groupsapi::player_rpc::CreateResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::CreateResponse
-impl core::marker::Freeze for groupsapi::player_rpc::CreateResponse
-impl core::marker::Send for groupsapi::player_rpc::CreateResponse
-impl core::marker::Sync for groupsapi::player_rpc::CreateResponse
-impl core::marker::Unpin for groupsapi::player_rpc::CreateResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::CreateResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::CreateResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::CreateResponse
-pub struct groupsapi::player_rpc::DecideRequest
-pub groupsapi::player_rpc::DecideRequest::decision: alloc::string::String
-pub groupsapi::player_rpc::DecideRequest::group_id: alloc::string::String
-pub groupsapi::player_rpc::DecideRequest::subject_id: alloc::string::String
-impl core::default::Default for groupsapi::player_rpc::DecideRequest
-pub fn groupsapi::player_rpc::DecideRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::DecideRequest
-pub fn groupsapi::player_rpc::DecideRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::DecideRequest where groupsapi::player_rpc::DecideRequest: core::default::Default
-pub fn groupsapi::player_rpc::DecideRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::DecideRequest
-impl core::marker::Freeze for groupsapi::player_rpc::DecideRequest
-impl core::marker::Send for groupsapi::player_rpc::DecideRequest
-impl core::marker::Sync for groupsapi::player_rpc::DecideRequest
-impl core::marker::Unpin for groupsapi::player_rpc::DecideRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::DecideRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::DecideRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::DecideRequest
-pub struct groupsapi::player_rpc::DecideResponse
-pub groupsapi::player_rpc::DecideResponse::err: alloc::string::String
-pub groupsapi::player_rpc::DecideResponse::status: opsapi::Status
-impl serde_core::ser::Serialize for groupsapi::player_rpc::DecideResponse
-pub fn groupsapi::player_rpc::DecideResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::DecideResponse
-pub fn groupsapi::player_rpc::DecideResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::DecideResponse
-impl core::marker::Freeze for groupsapi::player_rpc::DecideResponse
-impl core::marker::Send for groupsapi::player_rpc::DecideResponse
-impl core::marker::Sync for groupsapi::player_rpc::DecideResponse
-impl core::marker::Unpin for groupsapi::player_rpc::DecideResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::DecideResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::DecideResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::DecideResponse
-pub struct groupsapi::player_rpc::InviteRequest
-pub groupsapi::player_rpc::InviteRequest::group_id: alloc::string::String
-pub groupsapi::player_rpc::InviteRequest::target_handle: alloc::string::String
-impl core::default::Default for groupsapi::player_rpc::InviteRequest
-pub fn groupsapi::player_rpc::InviteRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::InviteRequest
-pub fn groupsapi::player_rpc::InviteRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::InviteRequest where groupsapi::player_rpc::InviteRequest: core::default::Default
-pub fn groupsapi::player_rpc::InviteRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::InviteRequest
-impl core::marker::Freeze for groupsapi::player_rpc::InviteRequest
-impl core::marker::Send for groupsapi::player_rpc::InviteRequest
-impl core::marker::Sync for groupsapi::player_rpc::InviteRequest
-impl core::marker::Unpin for groupsapi::player_rpc::InviteRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::InviteRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::InviteRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::InviteRequest
-pub struct groupsapi::player_rpc::InviteResponse
-pub groupsapi::player_rpc::InviteResponse::err: alloc::string::String
-pub groupsapi::player_rpc::InviteResponse::status: opsapi::Status
-impl serde_core::ser::Serialize for groupsapi::player_rpc::InviteResponse
-pub fn groupsapi::player_rpc::InviteResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::InviteResponse
-pub fn groupsapi::player_rpc::InviteResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::InviteResponse
-impl core::marker::Freeze for groupsapi::player_rpc::InviteResponse
-impl core::marker::Send for groupsapi::player_rpc::InviteResponse
-impl core::marker::Sync for groupsapi::player_rpc::InviteResponse
-impl core::marker::Unpin for groupsapi::player_rpc::InviteResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::InviteResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::InviteResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::InviteResponse
-pub struct groupsapi::player_rpc::JoinRequest
-pub groupsapi::player_rpc::JoinRequest::group_id: alloc::string::String
-impl core::default::Default for groupsapi::player_rpc::JoinRequest
-pub fn groupsapi::player_rpc::JoinRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::JoinRequest
-pub fn groupsapi::player_rpc::JoinRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::JoinRequest where groupsapi::player_rpc::JoinRequest: core::default::Default
-pub fn groupsapi::player_rpc::JoinRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::JoinRequest
-impl core::marker::Freeze for groupsapi::player_rpc::JoinRequest
-impl core::marker::Send for groupsapi::player_rpc::JoinRequest
-impl core::marker::Sync for groupsapi::player_rpc::JoinRequest
-impl core::marker::Unpin for groupsapi::player_rpc::JoinRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::JoinRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::JoinRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::JoinRequest
-pub struct groupsapi::player_rpc::JoinResponse
-pub groupsapi::player_rpc::JoinResponse::err: alloc::string::String
-pub groupsapi::player_rpc::JoinResponse::status: opsapi::Status
-pub groupsapi::player_rpc::JoinResponse::value: serde_json::value::Value
-impl serde_core::ser::Serialize for groupsapi::player_rpc::JoinResponse
-pub fn groupsapi::player_rpc::JoinResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::JoinResponse
-pub fn groupsapi::player_rpc::JoinResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::JoinResponse
-impl core::marker::Freeze for groupsapi::player_rpc::JoinResponse
-impl core::marker::Send for groupsapi::player_rpc::JoinResponse
-impl core::marker::Sync for groupsapi::player_rpc::JoinResponse
-impl core::marker::Unpin for groupsapi::player_rpc::JoinResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::JoinResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::JoinResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::JoinResponse
-pub struct groupsapi::player_rpc::LeaveRequest
-pub groupsapi::player_rpc::LeaveRequest::group_id: alloc::string::String
-impl core::default::Default for groupsapi::player_rpc::LeaveRequest
-pub fn groupsapi::player_rpc::LeaveRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::LeaveRequest
-pub fn groupsapi::player_rpc::LeaveRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::LeaveRequest where groupsapi::player_rpc::LeaveRequest: core::default::Default
-pub fn groupsapi::player_rpc::LeaveRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::LeaveRequest
-impl core::marker::Freeze for groupsapi::player_rpc::LeaveRequest
-impl core::marker::Send for groupsapi::player_rpc::LeaveRequest
-impl core::marker::Sync for groupsapi::player_rpc::LeaveRequest
-impl core::marker::Unpin for groupsapi::player_rpc::LeaveRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::LeaveRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::LeaveRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::LeaveRequest
-pub struct groupsapi::player_rpc::LeaveResponse
-pub groupsapi::player_rpc::LeaveResponse::err: alloc::string::String
-pub groupsapi::player_rpc::LeaveResponse::status: opsapi::Status
-impl serde_core::ser::Serialize for groupsapi::player_rpc::LeaveResponse
-pub fn groupsapi::player_rpc::LeaveResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::LeaveResponse
-pub fn groupsapi::player_rpc::LeaveResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::LeaveResponse
-impl core::marker::Freeze for groupsapi::player_rpc::LeaveResponse
-impl core::marker::Send for groupsapi::player_rpc::LeaveResponse
-impl core::marker::Sync for groupsapi::player_rpc::LeaveResponse
-impl core::marker::Unpin for groupsapi::player_rpc::LeaveResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::LeaveResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::LeaveResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::LeaveResponse
-pub struct groupsapi::player_rpc::ListMineRequest
-pub groupsapi::player_rpc::ListMineRequest::cursor: alloc::string::String
-pub groupsapi::player_rpc::ListMineRequest::limit: i64
-impl core::default::Default for groupsapi::player_rpc::ListMineRequest
-pub fn groupsapi::player_rpc::ListMineRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::ListMineRequest
-pub fn groupsapi::player_rpc::ListMineRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::ListMineRequest where groupsapi::player_rpc::ListMineRequest: core::default::Default
-pub fn groupsapi::player_rpc::ListMineRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::ListMineRequest
-impl core::marker::Freeze for groupsapi::player_rpc::ListMineRequest
-impl core::marker::Send for groupsapi::player_rpc::ListMineRequest
-impl core::marker::Sync for groupsapi::player_rpc::ListMineRequest
-impl core::marker::Unpin for groupsapi::player_rpc::ListMineRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::ListMineRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::ListMineRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::ListMineRequest
-pub struct groupsapi::player_rpc::ListMineResponse
-pub groupsapi::player_rpc::ListMineResponse::err: alloc::string::String
-pub groupsapi::player_rpc::ListMineResponse::status: opsapi::Status
-pub groupsapi::player_rpc::ListMineResponse::value: serde_json::value::Value
-impl serde_core::ser::Serialize for groupsapi::player_rpc::ListMineResponse
-pub fn groupsapi::player_rpc::ListMineResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::ListMineResponse
-pub fn groupsapi::player_rpc::ListMineResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::ListMineResponse
-impl core::marker::Freeze for groupsapi::player_rpc::ListMineResponse
-impl core::marker::Send for groupsapi::player_rpc::ListMineResponse
-impl core::marker::Sync for groupsapi::player_rpc::ListMineResponse
-impl core::marker::Unpin for groupsapi::player_rpc::ListMineResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::ListMineResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::ListMineResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::ListMineResponse
-pub struct groupsapi::player_rpc::MembersRequest
-pub groupsapi::player_rpc::MembersRequest::cursor: alloc::string::String
-pub groupsapi::player_rpc::MembersRequest::group_id: alloc::string::String
-pub groupsapi::player_rpc::MembersRequest::limit: i64
-impl core::default::Default for groupsapi::player_rpc::MembersRequest
-pub fn groupsapi::player_rpc::MembersRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::MembersRequest
-pub fn groupsapi::player_rpc::MembersRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::MembersRequest where groupsapi::player_rpc::MembersRequest: core::default::Default
-pub fn groupsapi::player_rpc::MembersRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::MembersRequest
-impl core::marker::Freeze for groupsapi::player_rpc::MembersRequest
-impl core::marker::Send for groupsapi::player_rpc::MembersRequest
-impl core::marker::Sync for groupsapi::player_rpc::MembersRequest
-impl core::marker::Unpin for groupsapi::player_rpc::MembersRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::MembersRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::MembersRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::MembersRequest
-pub struct groupsapi::player_rpc::MembersResponse
-pub groupsapi::player_rpc::MembersResponse::err: alloc::string::String
-pub groupsapi::player_rpc::MembersResponse::status: opsapi::Status
-pub groupsapi::player_rpc::MembersResponse::value: serde_json::value::Value
-impl serde_core::ser::Serialize for groupsapi::player_rpc::MembersResponse
-pub fn groupsapi::player_rpc::MembersResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::MembersResponse
-pub fn groupsapi::player_rpc::MembersResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::MembersResponse
-impl core::marker::Freeze for groupsapi::player_rpc::MembersResponse
-impl core::marker::Send for groupsapi::player_rpc::MembersResponse
-impl core::marker::Sync for groupsapi::player_rpc::MembersResponse
-impl core::marker::Unpin for groupsapi::player_rpc::MembersResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::MembersResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::MembersResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::MembersResponse
-pub struct groupsapi::player_rpc::PendingRequest
-pub groupsapi::player_rpc::PendingRequest::cursor: alloc::string::String
-pub groupsapi::player_rpc::PendingRequest::group_id: alloc::string::String
-pub groupsapi::player_rpc::PendingRequest::limit: i64
-impl core::default::Default for groupsapi::player_rpc::PendingRequest
-pub fn groupsapi::player_rpc::PendingRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::PendingRequest
-pub fn groupsapi::player_rpc::PendingRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::PendingRequest where groupsapi::player_rpc::PendingRequest: core::default::Default
-pub fn groupsapi::player_rpc::PendingRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::PendingRequest
-impl core::marker::Freeze for groupsapi::player_rpc::PendingRequest
-impl core::marker::Send for groupsapi::player_rpc::PendingRequest
-impl core::marker::Sync for groupsapi::player_rpc::PendingRequest
-impl core::marker::Unpin for groupsapi::player_rpc::PendingRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::PendingRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::PendingRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::PendingRequest
-pub struct groupsapi::player_rpc::PendingResponse
-pub groupsapi::player_rpc::PendingResponse::err: alloc::string::String
-pub groupsapi::player_rpc::PendingResponse::status: opsapi::Status
-pub groupsapi::player_rpc::PendingResponse::value: serde_json::value::Value
-impl serde_core::ser::Serialize for groupsapi::player_rpc::PendingResponse
-pub fn groupsapi::player_rpc::PendingResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::PendingResponse
-pub fn groupsapi::player_rpc::PendingResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::PendingResponse
-impl core::marker::Freeze for groupsapi::player_rpc::PendingResponse
-impl core::marker::Send for groupsapi::player_rpc::PendingResponse
-impl core::marker::Sync for groupsapi::player_rpc::PendingResponse
-impl core::marker::Unpin for groupsapi::player_rpc::PendingResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::PendingResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::PendingResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::PendingResponse
-pub struct groupsapi::player_rpc::RespondRequest
-pub groupsapi::player_rpc::RespondRequest::decision: alloc::string::String
-pub groupsapi::player_rpc::RespondRequest::group_id: alloc::string::String
-impl core::default::Default for groupsapi::player_rpc::RespondRequest
-pub fn groupsapi::player_rpc::RespondRequest::default() -> Self
-impl serde_core::ser::Serialize for groupsapi::player_rpc::RespondRequest
-pub fn groupsapi::player_rpc::RespondRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::RespondRequest where groupsapi::player_rpc::RespondRequest: core::default::Default
-pub fn groupsapi::player_rpc::RespondRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::RespondRequest
-impl core::marker::Freeze for groupsapi::player_rpc::RespondRequest
-impl core::marker::Send for groupsapi::player_rpc::RespondRequest
-impl core::marker::Sync for groupsapi::player_rpc::RespondRequest
-impl core::marker::Unpin for groupsapi::player_rpc::RespondRequest
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::RespondRequest
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::RespondRequest
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::RespondRequest
-pub struct groupsapi::player_rpc::RespondResponse
-pub groupsapi::player_rpc::RespondResponse::err: alloc::string::String
-pub groupsapi::player_rpc::RespondResponse::status: opsapi::Status
-impl serde_core::ser::Serialize for groupsapi::player_rpc::RespondResponse
-pub fn groupsapi::player_rpc::RespondResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for groupsapi::player_rpc::RespondResponse
-pub fn groupsapi::player_rpc::RespondResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for groupsapi::player_rpc::RespondResponse
-impl core::marker::Freeze for groupsapi::player_rpc::RespondResponse
-impl core::marker::Send for groupsapi::player_rpc::RespondResponse
-impl core::marker::Sync for groupsapi::player_rpc::RespondResponse
-impl core::marker::Unpin for groupsapi::player_rpc::RespondResponse
-impl core::marker::UnsafeUnpin for groupsapi::player_rpc::RespondResponse
-impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::player_rpc::RespondResponse
-impl core::panic::unwind_safe::UnwindSafe for groupsapi::player_rpc::RespondResponse
-pub const groupsapi::player_rpc::METHOD_CREATE: &str
-pub const groupsapi::player_rpc::METHOD_DECIDE: &str
-pub const groupsapi::player_rpc::METHOD_INVITE: &str
-pub const groupsapi::player_rpc::METHOD_JOIN: &str
-pub const groupsapi::player_rpc::METHOD_LEAVE: &str
-pub const groupsapi::player_rpc::METHOD_LIST_MINE: &str
-pub const groupsapi::player_rpc::METHOD_MEMBERS: &str
-pub const groupsapi::player_rpc::METHOD_PENDING: &str
-pub const groupsapi::player_rpc::METHOD_RESPOND: &str
-pub const groupsapi::player_rpc::REGISTRY_KEY: &str
-pub fn groupsapi::player_rpc::describe() -> opsapi::DescribeManifest
-pub fn groupsapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn groupsapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
-pub fn groupsapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
-pub fn groupsapi::player_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod groupsapi::user_rpc
+pub struct groupsapi::user_rpc::CreateRequest
+pub groupsapi::user_rpc::CreateRequest::join_policy: alloc::string::String
+pub groupsapi::user_rpc::CreateRequest::name: alloc::string::String
+impl core::default::Default for groupsapi::user_rpc::CreateRequest
+pub fn groupsapi::user_rpc::CreateRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::CreateRequest
+pub fn groupsapi::user_rpc::CreateRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::CreateRequest where groupsapi::user_rpc::CreateRequest: core::default::Default
+pub fn groupsapi::user_rpc::CreateRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::CreateRequest
+impl core::marker::Freeze for groupsapi::user_rpc::CreateRequest
+impl core::marker::Send for groupsapi::user_rpc::CreateRequest
+impl core::marker::Sync for groupsapi::user_rpc::CreateRequest
+impl core::marker::Unpin for groupsapi::user_rpc::CreateRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::CreateRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::CreateRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::CreateRequest
+pub struct groupsapi::user_rpc::CreateResponse
+pub groupsapi::user_rpc::CreateResponse::err: alloc::string::String
+pub groupsapi::user_rpc::CreateResponse::status: opsapi::Status
+pub groupsapi::user_rpc::CreateResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for groupsapi::user_rpc::CreateResponse
+pub fn groupsapi::user_rpc::CreateResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::CreateResponse
+pub fn groupsapi::user_rpc::CreateResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::CreateResponse
+impl core::marker::Freeze for groupsapi::user_rpc::CreateResponse
+impl core::marker::Send for groupsapi::user_rpc::CreateResponse
+impl core::marker::Sync for groupsapi::user_rpc::CreateResponse
+impl core::marker::Unpin for groupsapi::user_rpc::CreateResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::CreateResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::CreateResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::CreateResponse
+pub struct groupsapi::user_rpc::DecideRequest
+pub groupsapi::user_rpc::DecideRequest::decision: alloc::string::String
+pub groupsapi::user_rpc::DecideRequest::group_id: alloc::string::String
+pub groupsapi::user_rpc::DecideRequest::subject_id: alloc::string::String
+impl core::default::Default for groupsapi::user_rpc::DecideRequest
+pub fn groupsapi::user_rpc::DecideRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::DecideRequest
+pub fn groupsapi::user_rpc::DecideRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::DecideRequest where groupsapi::user_rpc::DecideRequest: core::default::Default
+pub fn groupsapi::user_rpc::DecideRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::DecideRequest
+impl core::marker::Freeze for groupsapi::user_rpc::DecideRequest
+impl core::marker::Send for groupsapi::user_rpc::DecideRequest
+impl core::marker::Sync for groupsapi::user_rpc::DecideRequest
+impl core::marker::Unpin for groupsapi::user_rpc::DecideRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::DecideRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::DecideRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::DecideRequest
+pub struct groupsapi::user_rpc::DecideResponse
+pub groupsapi::user_rpc::DecideResponse::err: alloc::string::String
+pub groupsapi::user_rpc::DecideResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for groupsapi::user_rpc::DecideResponse
+pub fn groupsapi::user_rpc::DecideResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::DecideResponse
+pub fn groupsapi::user_rpc::DecideResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::DecideResponse
+impl core::marker::Freeze for groupsapi::user_rpc::DecideResponse
+impl core::marker::Send for groupsapi::user_rpc::DecideResponse
+impl core::marker::Sync for groupsapi::user_rpc::DecideResponse
+impl core::marker::Unpin for groupsapi::user_rpc::DecideResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::DecideResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::DecideResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::DecideResponse
+pub struct groupsapi::user_rpc::InviteRequest
+pub groupsapi::user_rpc::InviteRequest::group_id: alloc::string::String
+pub groupsapi::user_rpc::InviteRequest::target_handle: alloc::string::String
+impl core::default::Default for groupsapi::user_rpc::InviteRequest
+pub fn groupsapi::user_rpc::InviteRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::InviteRequest
+pub fn groupsapi::user_rpc::InviteRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::InviteRequest where groupsapi::user_rpc::InviteRequest: core::default::Default
+pub fn groupsapi::user_rpc::InviteRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::InviteRequest
+impl core::marker::Freeze for groupsapi::user_rpc::InviteRequest
+impl core::marker::Send for groupsapi::user_rpc::InviteRequest
+impl core::marker::Sync for groupsapi::user_rpc::InviteRequest
+impl core::marker::Unpin for groupsapi::user_rpc::InviteRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::InviteRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::InviteRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::InviteRequest
+pub struct groupsapi::user_rpc::InviteResponse
+pub groupsapi::user_rpc::InviteResponse::err: alloc::string::String
+pub groupsapi::user_rpc::InviteResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for groupsapi::user_rpc::InviteResponse
+pub fn groupsapi::user_rpc::InviteResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::InviteResponse
+pub fn groupsapi::user_rpc::InviteResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::InviteResponse
+impl core::marker::Freeze for groupsapi::user_rpc::InviteResponse
+impl core::marker::Send for groupsapi::user_rpc::InviteResponse
+impl core::marker::Sync for groupsapi::user_rpc::InviteResponse
+impl core::marker::Unpin for groupsapi::user_rpc::InviteResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::InviteResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::InviteResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::InviteResponse
+pub struct groupsapi::user_rpc::JoinRequest
+pub groupsapi::user_rpc::JoinRequest::group_id: alloc::string::String
+impl core::default::Default for groupsapi::user_rpc::JoinRequest
+pub fn groupsapi::user_rpc::JoinRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::JoinRequest
+pub fn groupsapi::user_rpc::JoinRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::JoinRequest where groupsapi::user_rpc::JoinRequest: core::default::Default
+pub fn groupsapi::user_rpc::JoinRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::JoinRequest
+impl core::marker::Freeze for groupsapi::user_rpc::JoinRequest
+impl core::marker::Send for groupsapi::user_rpc::JoinRequest
+impl core::marker::Sync for groupsapi::user_rpc::JoinRequest
+impl core::marker::Unpin for groupsapi::user_rpc::JoinRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::JoinRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::JoinRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::JoinRequest
+pub struct groupsapi::user_rpc::JoinResponse
+pub groupsapi::user_rpc::JoinResponse::err: alloc::string::String
+pub groupsapi::user_rpc::JoinResponse::status: opsapi::Status
+pub groupsapi::user_rpc::JoinResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for groupsapi::user_rpc::JoinResponse
+pub fn groupsapi::user_rpc::JoinResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::JoinResponse
+pub fn groupsapi::user_rpc::JoinResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::JoinResponse
+impl core::marker::Freeze for groupsapi::user_rpc::JoinResponse
+impl core::marker::Send for groupsapi::user_rpc::JoinResponse
+impl core::marker::Sync for groupsapi::user_rpc::JoinResponse
+impl core::marker::Unpin for groupsapi::user_rpc::JoinResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::JoinResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::JoinResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::JoinResponse
+pub struct groupsapi::user_rpc::LeaveRequest
+pub groupsapi::user_rpc::LeaveRequest::group_id: alloc::string::String
+impl core::default::Default for groupsapi::user_rpc::LeaveRequest
+pub fn groupsapi::user_rpc::LeaveRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::LeaveRequest
+pub fn groupsapi::user_rpc::LeaveRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::LeaveRequest where groupsapi::user_rpc::LeaveRequest: core::default::Default
+pub fn groupsapi::user_rpc::LeaveRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::LeaveRequest
+impl core::marker::Freeze for groupsapi::user_rpc::LeaveRequest
+impl core::marker::Send for groupsapi::user_rpc::LeaveRequest
+impl core::marker::Sync for groupsapi::user_rpc::LeaveRequest
+impl core::marker::Unpin for groupsapi::user_rpc::LeaveRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::LeaveRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::LeaveRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::LeaveRequest
+pub struct groupsapi::user_rpc::LeaveResponse
+pub groupsapi::user_rpc::LeaveResponse::err: alloc::string::String
+pub groupsapi::user_rpc::LeaveResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for groupsapi::user_rpc::LeaveResponse
+pub fn groupsapi::user_rpc::LeaveResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::LeaveResponse
+pub fn groupsapi::user_rpc::LeaveResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::LeaveResponse
+impl core::marker::Freeze for groupsapi::user_rpc::LeaveResponse
+impl core::marker::Send for groupsapi::user_rpc::LeaveResponse
+impl core::marker::Sync for groupsapi::user_rpc::LeaveResponse
+impl core::marker::Unpin for groupsapi::user_rpc::LeaveResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::LeaveResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::LeaveResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::LeaveResponse
+pub struct groupsapi::user_rpc::ListMineRequest
+pub groupsapi::user_rpc::ListMineRequest::cursor: alloc::string::String
+pub groupsapi::user_rpc::ListMineRequest::limit: i64
+impl core::default::Default for groupsapi::user_rpc::ListMineRequest
+pub fn groupsapi::user_rpc::ListMineRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::ListMineRequest
+pub fn groupsapi::user_rpc::ListMineRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::ListMineRequest where groupsapi::user_rpc::ListMineRequest: core::default::Default
+pub fn groupsapi::user_rpc::ListMineRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::ListMineRequest
+impl core::marker::Freeze for groupsapi::user_rpc::ListMineRequest
+impl core::marker::Send for groupsapi::user_rpc::ListMineRequest
+impl core::marker::Sync for groupsapi::user_rpc::ListMineRequest
+impl core::marker::Unpin for groupsapi::user_rpc::ListMineRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::ListMineRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::ListMineRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::ListMineRequest
+pub struct groupsapi::user_rpc::ListMineResponse
+pub groupsapi::user_rpc::ListMineResponse::err: alloc::string::String
+pub groupsapi::user_rpc::ListMineResponse::status: opsapi::Status
+pub groupsapi::user_rpc::ListMineResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for groupsapi::user_rpc::ListMineResponse
+pub fn groupsapi::user_rpc::ListMineResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::ListMineResponse
+pub fn groupsapi::user_rpc::ListMineResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::ListMineResponse
+impl core::marker::Freeze for groupsapi::user_rpc::ListMineResponse
+impl core::marker::Send for groupsapi::user_rpc::ListMineResponse
+impl core::marker::Sync for groupsapi::user_rpc::ListMineResponse
+impl core::marker::Unpin for groupsapi::user_rpc::ListMineResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::ListMineResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::ListMineResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::ListMineResponse
+pub struct groupsapi::user_rpc::MembersRequest
+pub groupsapi::user_rpc::MembersRequest::cursor: alloc::string::String
+pub groupsapi::user_rpc::MembersRequest::group_id: alloc::string::String
+pub groupsapi::user_rpc::MembersRequest::limit: i64
+impl core::default::Default for groupsapi::user_rpc::MembersRequest
+pub fn groupsapi::user_rpc::MembersRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::MembersRequest
+pub fn groupsapi::user_rpc::MembersRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::MembersRequest where groupsapi::user_rpc::MembersRequest: core::default::Default
+pub fn groupsapi::user_rpc::MembersRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::MembersRequest
+impl core::marker::Freeze for groupsapi::user_rpc::MembersRequest
+impl core::marker::Send for groupsapi::user_rpc::MembersRequest
+impl core::marker::Sync for groupsapi::user_rpc::MembersRequest
+impl core::marker::Unpin for groupsapi::user_rpc::MembersRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::MembersRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::MembersRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::MembersRequest
+pub struct groupsapi::user_rpc::MembersResponse
+pub groupsapi::user_rpc::MembersResponse::err: alloc::string::String
+pub groupsapi::user_rpc::MembersResponse::status: opsapi::Status
+pub groupsapi::user_rpc::MembersResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for groupsapi::user_rpc::MembersResponse
+pub fn groupsapi::user_rpc::MembersResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::MembersResponse
+pub fn groupsapi::user_rpc::MembersResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::MembersResponse
+impl core::marker::Freeze for groupsapi::user_rpc::MembersResponse
+impl core::marker::Send for groupsapi::user_rpc::MembersResponse
+impl core::marker::Sync for groupsapi::user_rpc::MembersResponse
+impl core::marker::Unpin for groupsapi::user_rpc::MembersResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::MembersResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::MembersResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::MembersResponse
+pub struct groupsapi::user_rpc::PendingRequest
+pub groupsapi::user_rpc::PendingRequest::cursor: alloc::string::String
+pub groupsapi::user_rpc::PendingRequest::group_id: alloc::string::String
+pub groupsapi::user_rpc::PendingRequest::limit: i64
+impl core::default::Default for groupsapi::user_rpc::PendingRequest
+pub fn groupsapi::user_rpc::PendingRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::PendingRequest
+pub fn groupsapi::user_rpc::PendingRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::PendingRequest where groupsapi::user_rpc::PendingRequest: core::default::Default
+pub fn groupsapi::user_rpc::PendingRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::PendingRequest
+impl core::marker::Freeze for groupsapi::user_rpc::PendingRequest
+impl core::marker::Send for groupsapi::user_rpc::PendingRequest
+impl core::marker::Sync for groupsapi::user_rpc::PendingRequest
+impl core::marker::Unpin for groupsapi::user_rpc::PendingRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::PendingRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::PendingRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::PendingRequest
+pub struct groupsapi::user_rpc::PendingResponse
+pub groupsapi::user_rpc::PendingResponse::err: alloc::string::String
+pub groupsapi::user_rpc::PendingResponse::status: opsapi::Status
+pub groupsapi::user_rpc::PendingResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for groupsapi::user_rpc::PendingResponse
+pub fn groupsapi::user_rpc::PendingResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::PendingResponse
+pub fn groupsapi::user_rpc::PendingResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::PendingResponse
+impl core::marker::Freeze for groupsapi::user_rpc::PendingResponse
+impl core::marker::Send for groupsapi::user_rpc::PendingResponse
+impl core::marker::Sync for groupsapi::user_rpc::PendingResponse
+impl core::marker::Unpin for groupsapi::user_rpc::PendingResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::PendingResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::PendingResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::PendingResponse
+pub struct groupsapi::user_rpc::RespondRequest
+pub groupsapi::user_rpc::RespondRequest::decision: alloc::string::String
+pub groupsapi::user_rpc::RespondRequest::group_id: alloc::string::String
+impl core::default::Default for groupsapi::user_rpc::RespondRequest
+pub fn groupsapi::user_rpc::RespondRequest::default() -> Self
+impl serde_core::ser::Serialize for groupsapi::user_rpc::RespondRequest
+pub fn groupsapi::user_rpc::RespondRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::RespondRequest where groupsapi::user_rpc::RespondRequest: core::default::Default
+pub fn groupsapi::user_rpc::RespondRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::RespondRequest
+impl core::marker::Freeze for groupsapi::user_rpc::RespondRequest
+impl core::marker::Send for groupsapi::user_rpc::RespondRequest
+impl core::marker::Sync for groupsapi::user_rpc::RespondRequest
+impl core::marker::Unpin for groupsapi::user_rpc::RespondRequest
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::RespondRequest
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::RespondRequest
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::RespondRequest
+pub struct groupsapi::user_rpc::RespondResponse
+pub groupsapi::user_rpc::RespondResponse::err: alloc::string::String
+pub groupsapi::user_rpc::RespondResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for groupsapi::user_rpc::RespondResponse
+pub fn groupsapi::user_rpc::RespondResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for groupsapi::user_rpc::RespondResponse
+pub fn groupsapi::user_rpc::RespondResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for groupsapi::user_rpc::RespondResponse
+impl core::marker::Freeze for groupsapi::user_rpc::RespondResponse
+impl core::marker::Send for groupsapi::user_rpc::RespondResponse
+impl core::marker::Sync for groupsapi::user_rpc::RespondResponse
+impl core::marker::Unpin for groupsapi::user_rpc::RespondResponse
+impl core::marker::UnsafeUnpin for groupsapi::user_rpc::RespondResponse
+impl core::panic::unwind_safe::RefUnwindSafe for groupsapi::user_rpc::RespondResponse
+impl core::panic::unwind_safe::UnwindSafe for groupsapi::user_rpc::RespondResponse
+pub const groupsapi::user_rpc::METHOD_CREATE: &str
+pub const groupsapi::user_rpc::METHOD_DECIDE: &str
+pub const groupsapi::user_rpc::METHOD_INVITE: &str
+pub const groupsapi::user_rpc::METHOD_JOIN: &str
+pub const groupsapi::user_rpc::METHOD_LEAVE: &str
+pub const groupsapi::user_rpc::METHOD_LIST_MINE: &str
+pub const groupsapi::user_rpc::METHOD_MEMBERS: &str
+pub const groupsapi::user_rpc::METHOD_PENDING: &str
+pub const groupsapi::user_rpc::METHOD_RESPOND: &str
+pub const groupsapi::user_rpc::REGISTRY_KEY: &str
+pub fn groupsapi::user_rpc::describe() -> opsapi::DescribeManifest
+pub fn groupsapi::user_rpc::operations(alloc::rcs::arc::Arc<(dyn groupsapi::User + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn groupsapi::user_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn groupsapi::user_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub struct groupsapi::GroupPage
 pub groupsapi::GroupPage::items: alloc::vec::Vec<groupsapi::GroupSummary>
 pub groupsapi::GroupPage::next_cursor: alloc::string::String
@@ -423,9 +423,9 @@ impl core::panic::unwind_safe::UnwindSafe for groupsapi::MemberPage
 pub struct groupsapi::MemberSummary
 pub groupsapi::MemberSummary::handle: alloc::string::String
 pub groupsapi::MemberSummary::joined_at: alloc::string::String
-pub groupsapi::MemberSummary::player_id: alloc::string::String
 pub groupsapi::MemberSummary::role: alloc::string::String
 pub groupsapi::MemberSummary::state: alloc::string::String
+pub groupsapi::MemberSummary::user_id: alloc::string::String
 impl core::clone::Clone for groupsapi::MemberSummary
 pub fn groupsapi::MemberSummary::clone(&self) -> Self
 impl core::cmp::Eq for groupsapi::MemberSummary
@@ -461,13 +461,13 @@ pub const groupsapi::STATE_MEMBER: &str
 pub const groupsapi::STATE_REQUESTED: &str
 pub trait groupsapi::Membership: core::marker::Send + core::marker::Sync
 pub fn groupsapi::Membership::role_of<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::string::String, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub trait groupsapi::Player: core::marker::Send + core::marker::Sync
-pub fn groupsapi::Player::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::GroupSummary, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn groupsapi::Player::decide<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn groupsapi::Player::invite<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn groupsapi::Player::join<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::MemberSummary, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn groupsapi::Player::leave<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn groupsapi::Player::list_mine<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::GroupPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn groupsapi::Player::members<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::MemberPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn groupsapi::Player::pending<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::MemberPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn groupsapi::Player::respond<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait groupsapi::User: core::marker::Send + core::marker::Sync
+pub fn groupsapi::User::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::GroupSummary, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn groupsapi::User::decide<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn groupsapi::User::invite<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn groupsapi::User::join<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::MemberSummary, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn groupsapi::User::leave<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn groupsapi::User::list_mine<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::GroupPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn groupsapi::User::members<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::MemberPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn groupsapi::User::pending<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<groupsapi::MemberPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn groupsapi::User::respond<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

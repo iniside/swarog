@@ -1010,7 +1010,7 @@ pub const authzapi::FULL_CATALOG_ROLE: &str
 pub const authzapi::GRANT_CHANGED: &str
 pub const authzapi::KIND_OWNED_ELSEWHERE: &str
 pub const authzapi::LAST_HOLDER: &str
-pub const authzapi::MALFORMED_PLAYER_ID: &str
+pub const authzapi::MALFORMED_USER_ID: &str
 pub const authzapi::MAX_ACTIONS: usize
 pub const authzapi::MAX_CURSOR_BYTES: usize
 pub const authzapi::MAX_NAME_BYTES: usize
@@ -1029,15 +1029,15 @@ pub const authzapi::MAX_RESOURCE_TEMPLATE_BYTES: usize
 pub const authzapi::MAX_RESOURCE_URL_BYTES: usize
 pub const authzapi::MAX_ROLE_DECLS: usize
 pub const authzapi::MAX_ROOT_DOMAIN_BYTES: usize
-pub const authzapi::PLAYER_DELETED: &str
 pub const authzapi::RESOURCE_DROPPED: &str
 pub const authzapi::RESOURCE_ID_PLACEHOLDER: &str
 pub const authzapi::RESOURCE_TEMPLATE_OVERLAPS: &str
 pub const authzapi::UNKNOWN_ACTION: &str
 pub const authzapi::UNKNOWN_CLIENT: &str
 pub const authzapi::UNKNOWN_KIND: &str
-pub const authzapi::UNKNOWN_PLAYER: &str
 pub const authzapi::UNKNOWN_ROLE: &str
+pub const authzapi::UNKNOWN_USER: &str
+pub const authzapi::USER_DELETED: &str
 pub trait authzapi::AuthzCatalog: core::marker::Send + core::marker::Sync
 pub fn authzapi::AuthzCatalog::declare_kind<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn authzapi::AuthzCatalog::declare_resource_server<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, authzapi::ResourceServer) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

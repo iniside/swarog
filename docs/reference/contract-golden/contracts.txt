@@ -59,9 +59,6 @@ event topic=lore.lock_changed version=1 history=min-retention:30d
 event topic=lore.repository_changed version=1 history=min-retention:30d
 event topic=mail.send_requested version=1 history=min-retention:1d
 event topic=match.finished version=1 history=min-retention:7d
-event topic=player.deleted version=1 history=min-retention:90d
-event topic=player.promoted version=1 history=min-retention:7d
-event topic=player.registered version=1 history=min-retention:7d
 event topic=review.closed version=1 history=min-retention:30d
 event topic=review.commented version=1 history=min-retention:30d
 event topic=review.merged version=1 history=min-retention:30d
@@ -70,6 +67,9 @@ event topic=review.reopened version=1 history=min-retention:30d
 event topic=review.reviewed version=1 history=min-retention:30d
 event topic=review.updated version=1 history=min-retention:30d
 event topic=scheduler.fired version=1 history=min-retention:7d
+event topic=user.deleted version=1 history=min-retention:90d
+event topic=user.promoted version=1 history=min-retention:7d
+event topic=user.registered version=1 history=min-retention:7d
 event topic=wallet.changed version=1 history=min-retention:30d
 payload topic=admin.action version=1 payload.action:string
 payload topic=admin.action version=1 payload.actor:string
@@ -78,9 +78,9 @@ payload topic=admin.action version=1 payload.target:string
 payload topic=character.created version=1 payload.character_id:string
 payload topic=character.created version=1 payload.class:string
 payload topic=character.created version=1 payload.name:string
-payload topic=character.created version=1 payload.player_id:string
+payload topic=character.created version=1 payload.user_id:string
 payload topic=character.deleted version=1 payload.character_id:string
-payload topic=character.deleted version=1 payload.player_id:string
+payload topic=character.deleted version=1 payload.user_id:string
 payload topic=client.deleted version=1 payload.client_id:string
 payload topic=config.changed version=1 payload.key:string
 payload topic=config.changed version=1 payload.namespace:string
@@ -109,27 +109,31 @@ payload topic=group.created version=1 payload.group_id:string
 payload topic=group.created version=1 payload.join_policy:string
 payload topic=group.created version=1 payload.name:string
 payload topic=group.member_joined version=1 payload.group_id:string
-payload topic=group.member_joined version=1 payload.player_id:string
 payload topic=group.member_joined version=1 payload.role:string
+payload topic=group.member_joined version=1 payload.user_id:string
 payload topic=group.member_left version=1 payload.actor_id:string
 payload topic=group.member_left version=1 payload.group_id:string
-payload topic=group.member_left version=1 payload.player_id:string
 payload topic=group.member_left version=1 payload.reason:string
+payload topic=group.member_left version=1 payload.user_id:string
 payload topic=group.role_changed version=1 payload.actor_id:string
 payload topic=group.role_changed version=1 payload.actor_kind:string
 payload topic=group.role_changed version=1 payload.group_id:string
-payload topic=group.role_changed version=1 payload.player_id:string
 payload topic=group.role_changed version=1 payload.role:string
+payload topic=group.role_changed version=1 payload.user_id:string
 payload topic=lore.branch_created version=1 payload.branch:string
 payload topic=lore.branch_created version=1 payload.branch_name:string
 payload topic=lore.branch_created version=1 payload.head:string
+payload topic=lore.branch_created version=1 payload.pushed_by:null
+payload topic=lore.branch_created version=1 payload.pushed_by:string
 payload topic=lore.branch_created version=1 payload.repository:string
+payload topic=lore.branch_created version=1 payload.seeded:bool
 payload topic=lore.branch_deleted version=1 payload.branch:string
 payload topic=lore.branch_deleted version=1 payload.branch_name:string
 payload topic=lore.branch_deleted version=1 payload.last_head:string
 payload topic=lore.branch_deleted version=1 payload.repository:string
 payload topic=lore.branch_pushed version=1 payload.branch:string
 payload topic=lore.branch_pushed version=1 payload.branch_name:string
+payload topic=lore.branch_pushed version=1 payload.first_push:bool
 payload topic=lore.branch_pushed version=1 payload.head:string
 payload topic=lore.branch_pushed version=1 payload.previous_head:string
 payload topic=lore.branch_pushed version=1 payload.pushed_by:null
@@ -155,18 +159,11 @@ payload topic=mail.send_requested version=1 payload.to:string
 payload topic=match.finished version=1 payload.loser:string
 payload topic=match.finished version=1 payload.match_id:string
 payload topic=match.finished version=1 payload.winner:string
-payload topic=player.deleted version=1 payload.handle:string
-payload topic=player.deleted version=1 payload.player_id:string
-payload topic=player.promoted version=1 payload.from_provider:string
-payload topic=player.promoted version=1 payload.player_id:string
-payload topic=player.promoted version=1 payload.to_provider:string
-payload topic=player.registered version=1 payload.display_name:string
-payload topic=player.registered version=1 payload.player_id:string
-payload topic=player.registered version=1 payload.provider:string
 payload topic=review.closed version=1 payload.actor_handle:string
 payload topic=review.closed version=1 payload.actor_id:string
 payload topic=review.closed version=1 payload.author_id:string
 payload topic=review.closed version=1 payload.merge_request_id:string
+payload topic=review.closed version=1 payload.number:number
 payload topic=review.closed version=1 payload.repository:string
 payload topic=review.closed version=1 payload.title:string
 payload topic=review.commented version=1 payload.actor_handle:string
@@ -179,6 +176,7 @@ payload topic=review.commented version=1 payload.file:string
 payload topic=review.commented version=1 payload.line:number
 payload topic=review.commented version=1 payload.mentioned_ids[]:string
 payload topic=review.commented version=1 payload.merge_request_id:string
+payload topic=review.commented version=1 payload.number:number
 payload topic=review.commented version=1 payload.repository:string
 payload topic=review.commented version=1 payload.reviewer_ids[]:string
 payload topic=review.commented version=1 payload.revision:string
@@ -190,6 +188,7 @@ payload topic=review.merged version=1 payload.merge_request_id:string
 payload topic=review.merged version=1 payload.merged_by_handle:string
 payload topic=review.merged version=1 payload.merged_by_id:null
 payload topic=review.merged version=1 payload.merged_by_id:string
+payload topic=review.merged version=1 payload.number:number
 payload topic=review.merged version=1 payload.repository:string
 payload topic=review.merged version=1 payload.source_head:string
 payload topic=review.merged version=1 payload.target_branch:string
@@ -199,6 +198,7 @@ payload topic=review.opened version=1 payload.author_handle:string
 payload topic=review.opened version=1 payload.author_id:string
 payload topic=review.opened version=1 payload.draft:number
 payload topic=review.opened version=1 payload.merge_request_id:string
+payload topic=review.opened version=1 payload.number:number
 payload topic=review.opened version=1 payload.repository:string
 payload topic=review.opened version=1 payload.reviewer_ids[]:string
 payload topic=review.opened version=1 payload.source_branch:string
@@ -208,6 +208,7 @@ payload topic=review.reopened version=1 payload.actor_handle:string
 payload topic=review.reopened version=1 payload.actor_id:string
 payload topic=review.reopened version=1 payload.author_id:string
 payload topic=review.reopened version=1 payload.merge_request_id:string
+payload topic=review.reopened version=1 payload.number:number
 payload topic=review.reopened version=1 payload.repository:string
 payload topic=review.reopened version=1 payload.title:string
 payload topic=review.reviewed version=1 payload.actor_handle:string
@@ -217,6 +218,7 @@ payload topic=review.reviewed version=1 payload.body:string
 payload topic=review.reviewed version=1 payload.comment_id:string
 payload topic=review.reviewed version=1 payload.mentioned_ids[]:string
 payload topic=review.reviewed version=1 payload.merge_request_id:string
+payload topic=review.reviewed version=1 payload.number:number
 payload topic=review.reviewed version=1 payload.repository:string
 payload topic=review.reviewed version=1 payload.title:string
 payload topic=review.reviewed version=1 payload.verdict:string
@@ -227,94 +229,106 @@ payload topic=review.updated version=1 payload.author_id:string
 payload topic=review.updated version=1 payload.change:string
 payload topic=review.updated version=1 payload.draft:number
 payload topic=review.updated version=1 payload.merge_request_id:string
+payload topic=review.updated version=1 payload.number:number
 payload topic=review.updated version=1 payload.repository:string
 payload topic=review.updated version=1 payload.reviewer_ids[]:string
 payload topic=review.updated version=1 payload.title:string
 payload topic=scheduler.fired version=1 payload.name:string
+payload topic=user.deleted version=1 payload.handle:string
+payload topic=user.deleted version=1 payload.user_id:string
+payload topic=user.promoted version=1 payload.from_provider:string
+payload topic=user.promoted version=1 payload.to_provider:string
+payload topic=user.promoted version=1 payload.user_id:string
+payload topic=user.registered version=1 payload.display_name:string
+payload topic=user.registered version=1 payload.provider:string
+payload topic=user.registered version=1 payload.user_id:string
 payload topic=wallet.changed version=1 payload.balance_after:number
 payload topic=wallet.changed version=1 payload.currency:string
 payload topic=wallet.changed version=1 payload.delta:number
 payload topic=wallet.changed version=1 payload.ledger_id:string
-payload topic=wallet.changed version=1 payload.player_id:string
 payload topic=wallet.changed version=1 payload.reason:string
-rpc module=accountsapi::auth_rpc method=accounts.beginDelete verb=POST path=/accounts/delete/begin auth=Player success=200 retry=Never
+payload topic=wallet.changed version=1 payload.user_id:string
+rpc module=accountsapi::auth_rpc method=accounts.beginDelete verb=POST path=/accounts/delete/begin auth=User success=200 retry=Never
 rpc module=accountsapi::auth_rpc method=accounts.createGuest verb=POST path=/accounts/guest auth=None success=201 retry=Never
-rpc module=accountsapi::auth_rpc method=accounts.deleteAccount verb=POST path=/accounts/delete auth=Player success=200 retry=OnceAfterReconnect
-rpc module=accountsapi::auth_rpc method=accounts.link verb=POST path=/accounts/link auth=Player success=200 retry=Never
+rpc module=accountsapi::auth_rpc method=accounts.deleteAccount verb=POST path=/accounts/delete auth=User success=200 retry=OnceAfterReconnect
+rpc module=accountsapi::auth_rpc method=accounts.link verb=POST path=/accounts/link auth=User success=200 retry=Never
 rpc module=accountsapi::auth_rpc method=accounts.login verb=POST path=/accounts/login auth=None success=200 retry=Never
 rpc module=accountsapi::auth_rpc method=accounts.loginFederated verb=POST path=/accounts/login/federated auth=None success=200 retry=Never
-rpc module=accountsapi::auth_rpc method=accounts.me verb=GET path=/accounts/me auth=Player success=200 retry=OnceAfterReconnect
+rpc module=accountsapi::auth_rpc method=accounts.me verb=GET path=/accounts/me auth=User success=200 retry=OnceAfterReconnect
 rpc module=accountsapi::auth_rpc method=accounts.refresh verb=POST path=/accounts/refresh auth=None success=200 retry=Never
 rpc module=accountsapi::auth_rpc method=accounts.register verb=POST path=/accounts/register auth=None success=201 retry=Never
-rpc module=charactersapi::player_rpc method=characters.create verb=POST path=/characters auth=Player success=201 retry=Never
-rpc module=charactersapi::player_rpc method=characters.delete verb=DELETE path=/characters/{id} auth=Player success=204 retry=Never
-rpc module=charactersapi::player_rpc method=characters.list verb=GET path=/characters auth=Player success=200 retry=OnceAfterReconnect
-rpc module=friendsapi::player_rpc method=friends.accept verb=POST path=/friends/requests/{id}/accept auth=Player success=204 retry=Never
-rpc module=friendsapi::player_rpc method=friends.decline verb=POST path=/friends/requests/{id}/decline auth=Player success=204 retry=Never
-rpc module=friendsapi::player_rpc method=friends.list verb=POST path=/friends/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=friendsapi::player_rpc method=friends.pending verb=POST path=/friends/requests/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=friendsapi::player_rpc method=friends.remove verb=DELETE path=/friends/{id} auth=Player success=204 retry=Never
-rpc module=friendsapi::player_rpc method=friends.request verb=POST path=/friends/requests auth=Player success=201 retry=Never
-rpc module=groupsapi::player_rpc method=groups.create verb=POST path=/groups auth=Player success=201 retry=Never
-rpc module=groupsapi::player_rpc method=groups.decide verb=POST path=/groups/{id}/decide auth=Player success=204 retry=Never
-rpc module=groupsapi::player_rpc method=groups.invite verb=POST path=/groups/{id}/invites auth=Player success=201 retry=Never
-rpc module=groupsapi::player_rpc method=groups.join verb=POST path=/groups/{id}/join auth=Player success=200 retry=Never
-rpc module=groupsapi::player_rpc method=groups.leave verb=POST path=/groups/{id}/leave auth=Player success=204 retry=Never
-rpc module=groupsapi::player_rpc method=groups.listMine verb=POST path=/groups/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=groupsapi::player_rpc method=groups.members verb=POST path=/groups/{id}/members/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=groupsapi::player_rpc method=groups.pending verb=POST path=/groups/{id}/pending/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=groupsapi::player_rpc method=groups.respond verb=POST path=/groups/{id}/respond auth=Player success=204 retry=Never
-rpc module=inventoryapi::holdings_rpc method=inventory.grant verb=POST path=/inventory/me/grant auth=Player success=200 retry=Never
-rpc module=inventoryapi::holdings_rpc method=inventory.listCharacter verb=GET path=/inventory/character/{id} auth=Player success=200 retry=OnceAfterReconnect
-rpc module=inventoryapi::holdings_rpc method=inventory.listMine verb=GET path=/inventory/me auth=Player success=200 retry=OnceAfterReconnect
+rpc module=charactersapi::user_rpc method=characters.create verb=POST path=/characters auth=User success=201 retry=Never
+rpc module=charactersapi::user_rpc method=characters.delete verb=DELETE path=/characters/{id} auth=User success=204 retry=Never
+rpc module=charactersapi::user_rpc method=characters.list verb=GET path=/characters auth=User success=200 retry=OnceAfterReconnect
+rpc module=friendsapi::user_rpc method=friends.accept verb=POST path=/friends/requests/{id}/accept auth=User success=204 retry=Never
+rpc module=friendsapi::user_rpc method=friends.decline verb=POST path=/friends/requests/{id}/decline auth=User success=204 retry=Never
+rpc module=friendsapi::user_rpc method=friends.list verb=POST path=/friends/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=friendsapi::user_rpc method=friends.pending verb=POST path=/friends/requests/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=friendsapi::user_rpc method=friends.remove verb=DELETE path=/friends/{id} auth=User success=204 retry=Never
+rpc module=friendsapi::user_rpc method=friends.request verb=POST path=/friends/requests auth=User success=201 retry=Never
+rpc module=groupsapi::user_rpc method=groups.create verb=POST path=/groups auth=User success=201 retry=Never
+rpc module=groupsapi::user_rpc method=groups.decide verb=POST path=/groups/{id}/decide auth=User success=204 retry=Never
+rpc module=groupsapi::user_rpc method=groups.invite verb=POST path=/groups/{id}/invites auth=User success=201 retry=Never
+rpc module=groupsapi::user_rpc method=groups.join verb=POST path=/groups/{id}/join auth=User success=200 retry=Never
+rpc module=groupsapi::user_rpc method=groups.leave verb=POST path=/groups/{id}/leave auth=User success=204 retry=Never
+rpc module=groupsapi::user_rpc method=groups.listMine verb=POST path=/groups/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=groupsapi::user_rpc method=groups.members verb=POST path=/groups/{id}/members/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=groupsapi::user_rpc method=groups.pending verb=POST path=/groups/{id}/pending/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=groupsapi::user_rpc method=groups.respond verb=POST path=/groups/{id}/respond auth=User success=204 retry=Never
+rpc module=inventoryapi::holdings_rpc method=inventory.grant verb=POST path=/inventory/me/grant auth=User success=200 retry=Never
+rpc module=inventoryapi::holdings_rpc method=inventory.listCharacter verb=GET path=/inventory/character/{id} auth=User success=200 retry=OnceAfterReconnect
+rpc module=inventoryapi::holdings_rpc method=inventory.listMine verb=GET path=/inventory/me auth=User success=200 retry=OnceAfterReconnect
 rpc module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores verb=GET path=/leaderboard auth=None success=200 retry=OnceAfterReconnect
-rpc module=loreapi::player_rpc method=lore.addMember verb=POST path=/lore/repositories/{id}/members auth=Player success=201 retry=Never
-rpc module=loreapi::player_rpc method=lore.changeMember verb=POST path=/lore/repositories/{id}/members/change auth=Player success=200 retry=Never
-rpc module=loreapi::player_rpc method=lore.create verb=POST path=/lore/repositories auth=Player success=201 retry=Never
-rpc module=loreapi::player_rpc method=lore.delete verb=POST path=/lore/repositories/{id}/delete auth=Player success=204 retry=Never
-rpc module=loreapi::player_rpc method=lore.list verb=POST path=/lore/repositories/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=loreapi::player_rpc method=lore.locks verb=POST path=/lore/repositories/{id}/locks/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=loreapi::player_rpc method=lore.members verb=POST path=/lore/repositories/{id}/members/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=loreapi::player_rpc method=lore.myLocks verb=POST path=/lore/my-locks/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=loreapi::player_rpc method=lore.protect verb=POST path=/lore/repositories/{id}/protect auth=Player success=204 retry=Never
-rpc module=loreapi::player_rpc method=lore.publicList verb=POST path=/lore/public/repositories/list auth=None success=200 retry=OnceAfterReconnect
-rpc module=loreapi::player_rpc method=lore.removeMember verb=POST path=/lore/repositories/{id}/members/remove auth=Player success=204 retry=Never
-rpc module=loreapi::player_rpc method=lore.setVisibility verb=POST path=/lore/repositories/{id}/visibility auth=Player success=204 retry=Never
+rpc module=loreapi::user_rpc method=lore.addMember verb=POST path=/lore/repositories/{id}/members auth=User success=201 retry=Never
+rpc module=loreapi::user_rpc method=lore.changeMember verb=POST path=/lore/repositories/{id}/members/change auth=User success=200 retry=Never
+rpc module=loreapi::user_rpc method=lore.create verb=POST path=/lore/repositories auth=User success=201 retry=Never
+rpc module=loreapi::user_rpc method=lore.delete verb=POST path=/lore/repositories/{id}/delete auth=User success=204 retry=Never
+rpc module=loreapi::user_rpc method=lore.list verb=POST path=/lore/repositories/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=loreapi::user_rpc method=lore.locks verb=POST path=/lore/repositories/{id}/locks/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=loreapi::user_rpc method=lore.members verb=POST path=/lore/repositories/{id}/members/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=loreapi::user_rpc method=lore.myLocks verb=POST path=/lore/my-locks/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=loreapi::user_rpc method=lore.protect verb=POST path=/lore/repositories/{id}/protect auth=User success=204 retry=Never
+rpc module=loreapi::user_rpc method=lore.publicList verb=POST path=/lore/public/repositories/list auth=None success=200 retry=OnceAfterReconnect
+rpc module=loreapi::user_rpc method=lore.publicLocks verb=POST path=/lore/public/repositories/{id}/locks/list auth=None success=200 retry=OnceAfterReconnect
+rpc module=loreapi::user_rpc method=lore.removeMember verb=POST path=/lore/repositories/{id}/members/remove auth=User success=204 retry=Never
+rpc module=loreapi::user_rpc method=lore.setVisibility verb=POST path=/lore/repositories/{id}/visibility auth=User success=204 retry=Never
+rpc module=loreapi::user_rpc method=lore.users verb=POST path=/lore/repositories/{id}/users auth=User success=200 retry=OnceAfterReconnect
 rpc module=matchapi::match_rpc method=match.report verb=POST path=/match/report auth=None success=202 retry=OnceAfterReconnect
-rpc module=notificationsapi::player_rpc method=notifications.delete verb=DELETE path=/notifications/{id} auth=Player success=204 retry=Never
-rpc module=notificationsapi::player_rpc method=notifications.list verb=POST path=/notifications/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=notificationsapi::player_rpc method=notifications.markAllRead verb=POST path=/notifications/read auth=Player success=204 retry=OnceAfterReconnect
-rpc module=notificationsapi::player_rpc method=notifications.markRead verb=POST path=/notifications/{id}/read auth=Player success=204 retry=OnceAfterReconnect
-rpc module=partyapi::player_rpc method=party.accept verb=POST path=/party/accept auth=Player success=200 retry=Never
-rpc module=partyapi::player_rpc method=party.create verb=POST path=/party/create auth=Player success=201 retry=Never
-rpc module=partyapi::player_rpc method=party.decline verb=POST path=/party/decline auth=Player success=204 retry=Never
-rpc module=partyapi::player_rpc method=party.get verb=POST path=/party/get auth=Player success=200 retry=OnceAfterReconnect
-rpc module=partyapi::player_rpc method=party.heartbeat verb=POST path=/party/heartbeat auth=Player success=200 retry=OnceAfterReconnect
-rpc module=partyapi::player_rpc method=party.invite verb=POST path=/party/invite auth=Player success=201 retry=Never
-rpc module=partyapi::player_rpc method=party.invites verb=POST path=/party/invites auth=Player success=200 retry=OnceAfterReconnect
-rpc module=partyapi::player_rpc method=party.kick verb=POST path=/party/kick auth=Player success=200 retry=Never
-rpc module=partyapi::player_rpc method=party.leave verb=POST path=/party/leave auth=Player success=200 retry=Never
-rpc module=partyapi::player_rpc method=party.promote verb=POST path=/party/promote auth=Player success=200 retry=Never
-rpc module=partyapi::player_rpc method=party.setReady verb=POST path=/party/set_ready auth=Player success=200 retry=Never
-rpc module=reviewapi::player_rpc method=review.close verb=POST path=/review/merge-requests/{id}/close auth=Player success=200 retry=Never
-rpc module=reviewapi::player_rpc method=review.comment verb=POST path=/review/merge-requests/{id}/comments auth=Player success=201 retry=Never
-rpc module=reviewapi::player_rpc method=review.create verb=POST path=/review/merge-requests auth=Player success=201 retry=Never
-rpc module=reviewapi::player_rpc method=review.edit verb=POST path=/review/merge-requests/{id}/edit auth=Player success=200 retry=Never
-rpc module=reviewapi::player_rpc method=review.get verb=POST path=/review/merge-requests/{id}/get auth=Player success=200 retry=OnceAfterReconnect
-rpc module=reviewapi::player_rpc method=review.list verb=POST path=/review/merge-requests/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=reviewapi::player_rpc method=review.ready verb=POST path=/review/merge-requests/{id}/ready auth=Player success=200 retry=Never
-rpc module=reviewapi::player_rpc method=review.reopen verb=POST path=/review/merge-requests/{id}/reopen auth=Player success=200 retry=Never
-rpc module=reviewapi::player_rpc method=review.resolve verb=POST path=/review/merge-requests/{id}/resolve auth=Player success=204 retry=Never
-rpc module=reviewapi::player_rpc method=review.review verb=POST path=/review/merge-requests/{id}/review auth=Player success=200 retry=Never
-rpc module=reviewapi::player_rpc method=review.setReviewers verb=POST path=/review/merge-requests/{id}/reviewers auth=Player success=200 retry=Never
-rpc module=reviewapi::player_rpc method=review.viewed verb=POST path=/review/merge-requests/{id}/viewed auth=Player success=204 retry=Never
-rpc module=reviewapi::player_rpc method=review.viewedFiles verb=POST path=/review/merge-requests/{id}/viewed/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=storageapi::player_rpc method=storage.delete verb=DELETE path=/storage/{collection}/{key} auth=Player success=204 retry=Never
-rpc module=storageapi::player_rpc method=storage.get verb=POST path=/storage/{collection}/{key}/get auth=Player success=200 retry=OnceAfterReconnect
-rpc module=storageapi::player_rpc method=storage.list verb=POST path=/storage/list auth=Player success=200 retry=OnceAfterReconnect
-rpc module=storageapi::player_rpc method=storage.put verb=POST path=/storage/{collection}/{key} auth=Player success=200 retry=Never
-rpc module=walletapi::player_rpc method=wallet.listCurrencies verb=GET path=/wallet/currencies auth=Player success=200 retry=OnceAfterReconnect
-rpc module=walletapi::player_rpc method=wallet.myBalances verb=GET path=/wallet/me auth=Player success=200 retry=OnceAfterReconnect
+rpc module=notificationsapi::user_rpc method=notifications.delete verb=DELETE path=/notifications/{id} auth=User success=204 retry=Never
+rpc module=notificationsapi::user_rpc method=notifications.list verb=POST path=/notifications/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=notificationsapi::user_rpc method=notifications.markAllRead verb=POST path=/notifications/read auth=User success=204 retry=OnceAfterReconnect
+rpc module=notificationsapi::user_rpc method=notifications.markRead verb=POST path=/notifications/{id}/read auth=User success=204 retry=OnceAfterReconnect
+rpc module=partyapi::user_rpc method=party.accept verb=POST path=/party/accept auth=User success=200 retry=Never
+rpc module=partyapi::user_rpc method=party.create verb=POST path=/party/create auth=User success=201 retry=Never
+rpc module=partyapi::user_rpc method=party.decline verb=POST path=/party/decline auth=User success=204 retry=Never
+rpc module=partyapi::user_rpc method=party.get verb=POST path=/party/get auth=User success=200 retry=OnceAfterReconnect
+rpc module=partyapi::user_rpc method=party.heartbeat verb=POST path=/party/heartbeat auth=User success=200 retry=OnceAfterReconnect
+rpc module=partyapi::user_rpc method=party.invite verb=POST path=/party/invite auth=User success=201 retry=Never
+rpc module=partyapi::user_rpc method=party.invites verb=POST path=/party/invites auth=User success=200 retry=OnceAfterReconnect
+rpc module=partyapi::user_rpc method=party.kick verb=POST path=/party/kick auth=User success=200 retry=Never
+rpc module=partyapi::user_rpc method=party.leave verb=POST path=/party/leave auth=User success=200 retry=Never
+rpc module=partyapi::user_rpc method=party.promote verb=POST path=/party/promote auth=User success=200 retry=Never
+rpc module=partyapi::user_rpc method=party.setReady verb=POST path=/party/set_ready auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.close verb=POST path=/review/merge-requests/{id}/close auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.comment verb=POST path=/review/merge-requests/{id}/comments auth=User success=201 retry=Never
+rpc module=reviewapi::user_rpc method=review.create verb=POST path=/review/merge-requests auth=User success=201 retry=Never
+rpc module=reviewapi::user_rpc method=review.edit verb=POST path=/review/merge-requests/{id}/edit auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.get verb=POST path=/review/merge-requests/{id}/get auth=User success=200 retry=OnceAfterReconnect
+rpc module=reviewapi::user_rpc method=review.list verb=POST path=/review/merge-requests/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=reviewapi::user_rpc method=review.openCounts verb=POST path=/review/merge-requests/open-counts auth=User success=200 retry=OnceAfterReconnect
+rpc module=reviewapi::user_rpc method=review.ready verb=POST path=/review/merge-requests/{id}/ready auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.reopen verb=POST path=/review/merge-requests/{id}/reopen auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.resolve verb=POST path=/review/merge-requests/{id}/resolve auth=User success=204 retry=Never
+rpc module=reviewapi::user_rpc method=review.review verb=POST path=/review/merge-requests/{id}/review auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.setReviewers verb=POST path=/review/merge-requests/{id}/reviewers auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.viewed verb=POST path=/review/merge-requests/{id}/viewed auth=User success=204 retry=Never
+rpc module=reviewapi::user_rpc method=review.viewedFiles verb=POST path=/review/merge-requests/{id}/viewed/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=storageapi::user_rpc method=storage.delete verb=DELETE path=/storage/{collection}/{key} auth=User success=204 retry=Never
+rpc module=storageapi::user_rpc method=storage.get verb=POST path=/storage/{collection}/{key}/get auth=User success=200 retry=OnceAfterReconnect
+rpc module=storageapi::user_rpc method=storage.list verb=POST path=/storage/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=storageapi::user_rpc method=storage.put verb=POST path=/storage/{collection}/{key} auth=User success=200 retry=Never
+rpc module=walletapi::user_rpc method=wallet.listCurrencies verb=GET path=/wallet/currencies auth=User success=200 retry=OnceAfterReconnect
+rpc module=walletapi::user_rpc method=wallet.myBalances verb=GET path=/wallet/me auth=User success=200 retry=OnceAfterReconnect
 rpc-arg module=accountsapi::auth_rpc method=accounts.createGuest param=client_id wire_key=clientId source=body
 rpc-arg module=accountsapi::auth_rpc method=accounts.deleteAccount param=ticket wire_key=ticket source=body
 rpc-arg module=accountsapi::auth_rpc method=accounts.link param=credential wire_key=credential source=body
@@ -330,147 +344,154 @@ rpc-arg module=accountsapi::auth_rpc method=accounts.register param=client_id wi
 rpc-arg module=accountsapi::auth_rpc method=accounts.register param=display_name wire_key=displayName source=body
 rpc-arg module=accountsapi::auth_rpc method=accounts.register param=email wire_key=email source=body
 rpc-arg module=accountsapi::auth_rpc method=accounts.register param=password wire_key=password source=body
-rpc-arg module=charactersapi::player_rpc method=characters.create param=class wire_key=class source=body
-rpc-arg module=charactersapi::player_rpc method=characters.create param=name wire_key=name source=body
-rpc-arg module=charactersapi::player_rpc method=characters.delete param=character_id wire_key=character_id source=path:id
-rpc-arg module=friendsapi::player_rpc method=friends.accept param=edge_id wire_key=edge_id source=path:id
-rpc-arg module=friendsapi::player_rpc method=friends.decline param=edge_id wire_key=edge_id source=path:id
-rpc-arg module=friendsapi::player_rpc method=friends.list param=cursor wire_key=cursor source=body
-rpc-arg module=friendsapi::player_rpc method=friends.list param=limit wire_key=limit source=body
-rpc-arg module=friendsapi::player_rpc method=friends.pending param=cursor wire_key=cursor source=body
-rpc-arg module=friendsapi::player_rpc method=friends.pending param=limit wire_key=limit source=body
-rpc-arg module=friendsapi::player_rpc method=friends.remove param=edge_id wire_key=edge_id source=path:id
-rpc-arg module=friendsapi::player_rpc method=friends.request param=target_handle wire_key=target_handle source=body
-rpc-arg module=groupsapi::player_rpc method=groups.create param=join_policy wire_key=join_policy source=body
-rpc-arg module=groupsapi::player_rpc method=groups.create param=name wire_key=name source=body
-rpc-arg module=groupsapi::player_rpc method=groups.decide param=decision wire_key=decision source=body
-rpc-arg module=groupsapi::player_rpc method=groups.decide param=group_id wire_key=group_id source=path:id
-rpc-arg module=groupsapi::player_rpc method=groups.decide param=subject_id wire_key=subject_id source=body
-rpc-arg module=groupsapi::player_rpc method=groups.invite param=group_id wire_key=group_id source=path:id
-rpc-arg module=groupsapi::player_rpc method=groups.invite param=target_handle wire_key=target_handle source=body
-rpc-arg module=groupsapi::player_rpc method=groups.join param=group_id wire_key=group_id source=path:id
-rpc-arg module=groupsapi::player_rpc method=groups.leave param=group_id wire_key=group_id source=path:id
-rpc-arg module=groupsapi::player_rpc method=groups.listMine param=cursor wire_key=cursor source=body
-rpc-arg module=groupsapi::player_rpc method=groups.listMine param=limit wire_key=limit source=body
-rpc-arg module=groupsapi::player_rpc method=groups.members param=cursor wire_key=cursor source=body
-rpc-arg module=groupsapi::player_rpc method=groups.members param=group_id wire_key=group_id source=path:id
-rpc-arg module=groupsapi::player_rpc method=groups.members param=limit wire_key=limit source=body
-rpc-arg module=groupsapi::player_rpc method=groups.pending param=cursor wire_key=cursor source=body
-rpc-arg module=groupsapi::player_rpc method=groups.pending param=group_id wire_key=group_id source=path:id
-rpc-arg module=groupsapi::player_rpc method=groups.pending param=limit wire_key=limit source=body
-rpc-arg module=groupsapi::player_rpc method=groups.respond param=decision wire_key=decision source=body
-rpc-arg module=groupsapi::player_rpc method=groups.respond param=group_id wire_key=group_id source=path:id
+rpc-arg module=charactersapi::user_rpc method=characters.create param=class wire_key=class source=body
+rpc-arg module=charactersapi::user_rpc method=characters.create param=name wire_key=name source=body
+rpc-arg module=charactersapi::user_rpc method=characters.delete param=character_id wire_key=character_id source=path:id
+rpc-arg module=friendsapi::user_rpc method=friends.accept param=edge_id wire_key=edge_id source=path:id
+rpc-arg module=friendsapi::user_rpc method=friends.decline param=edge_id wire_key=edge_id source=path:id
+rpc-arg module=friendsapi::user_rpc method=friends.list param=cursor wire_key=cursor source=body
+rpc-arg module=friendsapi::user_rpc method=friends.list param=limit wire_key=limit source=body
+rpc-arg module=friendsapi::user_rpc method=friends.pending param=cursor wire_key=cursor source=body
+rpc-arg module=friendsapi::user_rpc method=friends.pending param=limit wire_key=limit source=body
+rpc-arg module=friendsapi::user_rpc method=friends.remove param=edge_id wire_key=edge_id source=path:id
+rpc-arg module=friendsapi::user_rpc method=friends.request param=target_handle wire_key=target_handle source=body
+rpc-arg module=groupsapi::user_rpc method=groups.create param=join_policy wire_key=join_policy source=body
+rpc-arg module=groupsapi::user_rpc method=groups.create param=name wire_key=name source=body
+rpc-arg module=groupsapi::user_rpc method=groups.decide param=decision wire_key=decision source=body
+rpc-arg module=groupsapi::user_rpc method=groups.decide param=group_id wire_key=group_id source=path:id
+rpc-arg module=groupsapi::user_rpc method=groups.decide param=subject_id wire_key=subject_id source=body
+rpc-arg module=groupsapi::user_rpc method=groups.invite param=group_id wire_key=group_id source=path:id
+rpc-arg module=groupsapi::user_rpc method=groups.invite param=target_handle wire_key=target_handle source=body
+rpc-arg module=groupsapi::user_rpc method=groups.join param=group_id wire_key=group_id source=path:id
+rpc-arg module=groupsapi::user_rpc method=groups.leave param=group_id wire_key=group_id source=path:id
+rpc-arg module=groupsapi::user_rpc method=groups.listMine param=cursor wire_key=cursor source=body
+rpc-arg module=groupsapi::user_rpc method=groups.listMine param=limit wire_key=limit source=body
+rpc-arg module=groupsapi::user_rpc method=groups.members param=cursor wire_key=cursor source=body
+rpc-arg module=groupsapi::user_rpc method=groups.members param=group_id wire_key=group_id source=path:id
+rpc-arg module=groupsapi::user_rpc method=groups.members param=limit wire_key=limit source=body
+rpc-arg module=groupsapi::user_rpc method=groups.pending param=cursor wire_key=cursor source=body
+rpc-arg module=groupsapi::user_rpc method=groups.pending param=group_id wire_key=group_id source=path:id
+rpc-arg module=groupsapi::user_rpc method=groups.pending param=limit wire_key=limit source=body
+rpc-arg module=groupsapi::user_rpc method=groups.respond param=decision wire_key=decision source=body
+rpc-arg module=groupsapi::user_rpc method=groups.respond param=group_id wire_key=group_id source=path:id
 rpc-arg module=inventoryapi::holdings_rpc method=inventory.grant param=item_id wire_key=item_id source=body
 rpc-arg module=inventoryapi::holdings_rpc method=inventory.grant param=qty wire_key=qty source=body
 rpc-arg module=inventoryapi::holdings_rpc method=inventory.listCharacter param=character_id wire_key=character_id source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.addMember param=handle wire_key=handle source=body
-rpc-arg module=loreapi::player_rpc method=lore.addMember param=repository wire_key=repository source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.addMember param=role wire_key=role source=body
-rpc-arg module=loreapi::player_rpc method=lore.changeMember param=player wire_key=player source=body
-rpc-arg module=loreapi::player_rpc method=lore.changeMember param=repository wire_key=repository source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.changeMember param=role wire_key=role source=body
-rpc-arg module=loreapi::player_rpc method=lore.changeMember param=shown_role wire_key=shown_role source=body
-rpc-arg module=loreapi::player_rpc method=lore.create param=description wire_key=description source=body
-rpc-arg module=loreapi::player_rpc method=lore.create param=name wire_key=name source=body
-rpc-arg module=loreapi::player_rpc method=lore.create param=public wire_key=public source=body
-rpc-arg module=loreapi::player_rpc method=lore.delete param=confirm_name wire_key=confirm_name source=body
-rpc-arg module=loreapi::player_rpc method=lore.delete param=repository wire_key=repository source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.list param=cursor wire_key=cursor source=body
-rpc-arg module=loreapi::player_rpc method=lore.list param=limit wire_key=limit source=body
-rpc-arg module=loreapi::player_rpc method=lore.locks param=branch wire_key=branch source=body
-rpc-arg module=loreapi::player_rpc method=lore.locks param=cursor wire_key=cursor source=body
-rpc-arg module=loreapi::player_rpc method=lore.locks param=limit wire_key=limit source=body
-rpc-arg module=loreapi::player_rpc method=lore.locks param=repository wire_key=repository source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.members param=repository wire_key=repository source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.myLocks param=cursor wire_key=cursor source=body
-rpc-arg module=loreapi::player_rpc method=lore.myLocks param=limit wire_key=limit source=body
-rpc-arg module=loreapi::player_rpc method=lore.protect param=branch wire_key=branch source=body
-rpc-arg module=loreapi::player_rpc method=lore.protect param=protected wire_key=protected source=body
-rpc-arg module=loreapi::player_rpc method=lore.protect param=repository wire_key=repository source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.publicList param=cursor wire_key=cursor source=body
-rpc-arg module=loreapi::player_rpc method=lore.publicList param=limit wire_key=limit source=body
-rpc-arg module=loreapi::player_rpc method=lore.removeMember param=player wire_key=player source=body
-rpc-arg module=loreapi::player_rpc method=lore.removeMember param=repository wire_key=repository source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.removeMember param=shown_role wire_key=shown_role source=body
-rpc-arg module=loreapi::player_rpc method=lore.setVisibility param=public wire_key=public source=body
-rpc-arg module=loreapi::player_rpc method=lore.setVisibility param=repository wire_key=repository source=path:id
-rpc-arg module=loreapi::player_rpc method=lore.setVisibility param=shown_public wire_key=shown_public source=body
+rpc-arg module=loreapi::user_rpc method=lore.addMember param=handle wire_key=handle source=body
+rpc-arg module=loreapi::user_rpc method=lore.addMember param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.addMember param=role wire_key=role source=body
+rpc-arg module=loreapi::user_rpc method=lore.changeMember param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.changeMember param=role wire_key=role source=body
+rpc-arg module=loreapi::user_rpc method=lore.changeMember param=shown_role wire_key=shown_role source=body
+rpc-arg module=loreapi::user_rpc method=lore.changeMember param=user wire_key=user source=body
+rpc-arg module=loreapi::user_rpc method=lore.create param=description wire_key=description source=body
+rpc-arg module=loreapi::user_rpc method=lore.create param=name wire_key=name source=body
+rpc-arg module=loreapi::user_rpc method=lore.create param=public wire_key=public source=body
+rpc-arg module=loreapi::user_rpc method=lore.delete param=confirm_name wire_key=confirm_name source=body
+rpc-arg module=loreapi::user_rpc method=lore.delete param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.list param=cursor wire_key=cursor source=body
+rpc-arg module=loreapi::user_rpc method=lore.list param=limit wire_key=limit source=body
+rpc-arg module=loreapi::user_rpc method=lore.locks param=branch wire_key=branch source=body
+rpc-arg module=loreapi::user_rpc method=lore.locks param=cursor wire_key=cursor source=body
+rpc-arg module=loreapi::user_rpc method=lore.locks param=limit wire_key=limit source=body
+rpc-arg module=loreapi::user_rpc method=lore.locks param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.members param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.myLocks param=cursor wire_key=cursor source=body
+rpc-arg module=loreapi::user_rpc method=lore.myLocks param=limit wire_key=limit source=body
+rpc-arg module=loreapi::user_rpc method=lore.protect param=branch wire_key=branch source=body
+rpc-arg module=loreapi::user_rpc method=lore.protect param=protected wire_key=protected source=body
+rpc-arg module=loreapi::user_rpc method=lore.protect param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.publicList param=cursor wire_key=cursor source=body
+rpc-arg module=loreapi::user_rpc method=lore.publicList param=limit wire_key=limit source=body
+rpc-arg module=loreapi::user_rpc method=lore.publicLocks param=branch wire_key=branch source=body
+rpc-arg module=loreapi::user_rpc method=lore.publicLocks param=cursor wire_key=cursor source=body
+rpc-arg module=loreapi::user_rpc method=lore.publicLocks param=limit wire_key=limit source=body
+rpc-arg module=loreapi::user_rpc method=lore.publicLocks param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.removeMember param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.removeMember param=shown_role wire_key=shown_role source=body
+rpc-arg module=loreapi::user_rpc method=lore.removeMember param=user wire_key=user source=body
+rpc-arg module=loreapi::user_rpc method=lore.setVisibility param=public wire_key=public source=body
+rpc-arg module=loreapi::user_rpc method=lore.setVisibility param=repository wire_key=repository source=path:id
+rpc-arg module=loreapi::user_rpc method=lore.setVisibility param=shown_public wire_key=shown_public source=body
+rpc-arg module=loreapi::user_rpc method=lore.users param=ids wire_key=ids source=body
+rpc-arg module=loreapi::user_rpc method=lore.users param=repository wire_key=repository source=path:id
 rpc-arg module=matchapi::match_rpc method=match.report param=loser wire_key=Loser source=body
 rpc-arg module=matchapi::match_rpc method=match.report param=report_id wire_key=ReportId source=body
 rpc-arg module=matchapi::match_rpc method=match.report param=winner wire_key=Winner source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.delete param=notification_id wire_key=notification_id source=path:id
-rpc-arg module=notificationsapi::player_rpc method=notifications.list param=cursor wire_key=cursor source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.list param=kind wire_key=kind source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.list param=limit wire_key=limit source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.list param=repository wire_key=repository source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.list param=unread_only wire_key=unread_only source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.markAllRead param=kind wire_key=kind source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.markAllRead param=repository wire_key=repository source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.markAllRead param=up_to wire_key=up_to source=body
-rpc-arg module=notificationsapi::player_rpc method=notifications.markRead param=notification_id wire_key=notification_id source=path:id
-rpc-arg module=partyapi::player_rpc method=party.accept param=invite_id wire_key=invite_id source=body
-rpc-arg module=partyapi::player_rpc method=party.decline param=invite_id wire_key=invite_id source=body
-rpc-arg module=partyapi::player_rpc method=party.invite param=target_handle wire_key=target_handle source=body
-rpc-arg module=partyapi::player_rpc method=party.kick param=player_id wire_key=player_id source=body
-rpc-arg module=partyapi::player_rpc method=party.promote param=player_id wire_key=player_id source=body
-rpc-arg module=partyapi::player_rpc method=party.setReady param=state wire_key=state source=body
-rpc-arg module=reviewapi::player_rpc method=review.close param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.comment param=body wire_key=body source=body
-rpc-arg module=reviewapi::player_rpc method=review.comment param=file wire_key=file source=body
-rpc-arg module=reviewapi::player_rpc method=review.comment param=line wire_key=line source=body
-rpc-arg module=reviewapi::player_rpc method=review.comment param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.comment param=revision wire_key=revision source=body
-rpc-arg module=reviewapi::player_rpc method=review.comment param=side wire_key=side source=body
-rpc-arg module=reviewapi::player_rpc method=review.comment param=thread_root wire_key=thread_root source=body
-rpc-arg module=reviewapi::player_rpc method=review.create param=description wire_key=description source=body
-rpc-arg module=reviewapi::player_rpc method=review.create param=draft wire_key=draft source=body
-rpc-arg module=reviewapi::player_rpc method=review.create param=labels wire_key=labels source=body
-rpc-arg module=reviewapi::player_rpc method=review.create param=repository wire_key=repository source=body
-rpc-arg module=reviewapi::player_rpc method=review.create param=reviewers wire_key=reviewers source=body
-rpc-arg module=reviewapi::player_rpc method=review.create param=source_branch wire_key=source_branch source=body
-rpc-arg module=reviewapi::player_rpc method=review.create param=target_branch wire_key=target_branch source=body
-rpc-arg module=reviewapi::player_rpc method=review.create param=title wire_key=title source=body
-rpc-arg module=reviewapi::player_rpc method=review.edit param=description wire_key=description source=body
-rpc-arg module=reviewapi::player_rpc method=review.edit param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.edit param=title wire_key=title source=body
-rpc-arg module=reviewapi::player_rpc method=review.get param=cursor wire_key=cursor source=body
-rpc-arg module=reviewapi::player_rpc method=review.get param=limit wire_key=limit source=body
-rpc-arg module=reviewapi::player_rpc method=review.get param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.list param=author_id wire_key=author_id source=body
-rpc-arg module=reviewapi::player_rpc method=review.list param=cursor wire_key=cursor source=body
-rpc-arg module=reviewapi::player_rpc method=review.list param=limit wire_key=limit source=body
-rpc-arg module=reviewapi::player_rpc method=review.list param=repository wire_key=repository source=body
-rpc-arg module=reviewapi::player_rpc method=review.list param=reviewer_id wire_key=reviewer_id source=body
-rpc-arg module=reviewapi::player_rpc method=review.list param=state wire_key=state source=body
-rpc-arg module=reviewapi::player_rpc method=review.ready param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.reopen param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.resolve param=comment_id wire_key=comment_id source=body
-rpc-arg module=reviewapi::player_rpc method=review.resolve param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.review param=body wire_key=body source=body
-rpc-arg module=reviewapi::player_rpc method=review.review param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.review param=verdict wire_key=verdict source=body
-rpc-arg module=reviewapi::player_rpc method=review.setReviewers param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.setReviewers param=reviewers wire_key=reviewers source=body
-rpc-arg module=reviewapi::player_rpc method=review.viewed param=file wire_key=file source=body
-rpc-arg module=reviewapi::player_rpc method=review.viewed param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=reviewapi::player_rpc method=review.viewed param=revision wire_key=revision source=body
-rpc-arg module=reviewapi::player_rpc method=review.viewed param=viewed wire_key=viewed source=body
-rpc-arg module=reviewapi::player_rpc method=review.viewedFiles param=cursor wire_key=cursor source=body
-rpc-arg module=reviewapi::player_rpc method=review.viewedFiles param=limit wire_key=limit source=body
-rpc-arg module=reviewapi::player_rpc method=review.viewedFiles param=merge_request_id wire_key=merge_request_id source=path:id
-rpc-arg module=storageapi::player_rpc method=storage.delete param=collection wire_key=collection source=path:collection
-rpc-arg module=storageapi::player_rpc method=storage.delete param=key wire_key=key source=path:key
-rpc-arg module=storageapi::player_rpc method=storage.get param=collection wire_key=collection source=path:collection
-rpc-arg module=storageapi::player_rpc method=storage.get param=key wire_key=key source=path:key
-rpc-arg module=storageapi::player_rpc method=storage.get param=owner_id wire_key=owner_id source=body
-rpc-arg module=storageapi::player_rpc method=storage.list param=collection wire_key=collection source=body
-rpc-arg module=storageapi::player_rpc method=storage.list param=cursor wire_key=cursor source=body
-rpc-arg module=storageapi::player_rpc method=storage.list param=limit wire_key=limit source=body
-rpc-arg module=storageapi::player_rpc method=storage.put param=acl wire_key=acl source=body
-rpc-arg module=storageapi::player_rpc method=storage.put param=collection wire_key=collection source=path:collection
-rpc-arg module=storageapi::player_rpc method=storage.put param=expected_version wire_key=expected_version source=body
-rpc-arg module=storageapi::player_rpc method=storage.put param=key wire_key=key source=path:key
-rpc-arg module=storageapi::player_rpc method=storage.put param=value wire_key=value source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.delete param=notification_id wire_key=notification_id source=path:id
+rpc-arg module=notificationsapi::user_rpc method=notifications.list param=cursor wire_key=cursor source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.list param=kind wire_key=kind source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.list param=limit wire_key=limit source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.list param=repository wire_key=repository source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.list param=unread_only wire_key=unread_only source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.markAllRead param=kind wire_key=kind source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.markAllRead param=repository wire_key=repository source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.markAllRead param=up_to wire_key=up_to source=body
+rpc-arg module=notificationsapi::user_rpc method=notifications.markRead param=notification_id wire_key=notification_id source=path:id
+rpc-arg module=partyapi::user_rpc method=party.accept param=invite_id wire_key=invite_id source=body
+rpc-arg module=partyapi::user_rpc method=party.decline param=invite_id wire_key=invite_id source=body
+rpc-arg module=partyapi::user_rpc method=party.invite param=target_handle wire_key=target_handle source=body
+rpc-arg module=partyapi::user_rpc method=party.kick param=user_id wire_key=user_id source=body
+rpc-arg module=partyapi::user_rpc method=party.promote param=user_id wire_key=user_id source=body
+rpc-arg module=partyapi::user_rpc method=party.setReady param=state wire_key=state source=body
+rpc-arg module=reviewapi::user_rpc method=review.close param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.comment param=body wire_key=body source=body
+rpc-arg module=reviewapi::user_rpc method=review.comment param=file wire_key=file source=body
+rpc-arg module=reviewapi::user_rpc method=review.comment param=line wire_key=line source=body
+rpc-arg module=reviewapi::user_rpc method=review.comment param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.comment param=revision wire_key=revision source=body
+rpc-arg module=reviewapi::user_rpc method=review.comment param=side wire_key=side source=body
+rpc-arg module=reviewapi::user_rpc method=review.comment param=thread_root wire_key=thread_root source=body
+rpc-arg module=reviewapi::user_rpc method=review.create param=description wire_key=description source=body
+rpc-arg module=reviewapi::user_rpc method=review.create param=draft wire_key=draft source=body
+rpc-arg module=reviewapi::user_rpc method=review.create param=labels wire_key=labels source=body
+rpc-arg module=reviewapi::user_rpc method=review.create param=repository wire_key=repository source=body
+rpc-arg module=reviewapi::user_rpc method=review.create param=reviewers wire_key=reviewers source=body
+rpc-arg module=reviewapi::user_rpc method=review.create param=source_branch wire_key=source_branch source=body
+rpc-arg module=reviewapi::user_rpc method=review.create param=target_branch wire_key=target_branch source=body
+rpc-arg module=reviewapi::user_rpc method=review.create param=title wire_key=title source=body
+rpc-arg module=reviewapi::user_rpc method=review.edit param=description wire_key=description source=body
+rpc-arg module=reviewapi::user_rpc method=review.edit param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.edit param=title wire_key=title source=body
+rpc-arg module=reviewapi::user_rpc method=review.get param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.get param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::user_rpc method=review.get param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.list param=author_id wire_key=author_id source=body
+rpc-arg module=reviewapi::user_rpc method=review.list param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.list param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::user_rpc method=review.list param=repository wire_key=repository source=body
+rpc-arg module=reviewapi::user_rpc method=review.list param=reviewer_id wire_key=reviewer_id source=body
+rpc-arg module=reviewapi::user_rpc method=review.list param=state wire_key=state source=body
+rpc-arg module=reviewapi::user_rpc method=review.openCounts param=repositories wire_key=repositories source=body
+rpc-arg module=reviewapi::user_rpc method=review.ready param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.reopen param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.resolve param=comment_id wire_key=comment_id source=body
+rpc-arg module=reviewapi::user_rpc method=review.resolve param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.review param=body wire_key=body source=body
+rpc-arg module=reviewapi::user_rpc method=review.review param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.review param=verdict wire_key=verdict source=body
+rpc-arg module=reviewapi::user_rpc method=review.setReviewers param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.setReviewers param=reviewers wire_key=reviewers source=body
+rpc-arg module=reviewapi::user_rpc method=review.viewed param=file wire_key=file source=body
+rpc-arg module=reviewapi::user_rpc method=review.viewed param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.viewed param=revision wire_key=revision source=body
+rpc-arg module=reviewapi::user_rpc method=review.viewed param=viewed wire_key=viewed source=body
+rpc-arg module=reviewapi::user_rpc method=review.viewedFiles param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.viewedFiles param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::user_rpc method=review.viewedFiles param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=storageapi::user_rpc method=storage.delete param=collection wire_key=collection source=path:collection
+rpc-arg module=storageapi::user_rpc method=storage.delete param=key wire_key=key source=path:key
+rpc-arg module=storageapi::user_rpc method=storage.get param=collection wire_key=collection source=path:collection
+rpc-arg module=storageapi::user_rpc method=storage.get param=key wire_key=key source=path:key
+rpc-arg module=storageapi::user_rpc method=storage.get param=owner_id wire_key=owner_id source=body
+rpc-arg module=storageapi::user_rpc method=storage.list param=collection wire_key=collection source=body
+rpc-arg module=storageapi::user_rpc method=storage.list param=cursor wire_key=cursor source=body
+rpc-arg module=storageapi::user_rpc method=storage.list param=limit wire_key=limit source=body
+rpc-arg module=storageapi::user_rpc method=storage.put param=acl wire_key=acl source=body
+rpc-arg module=storageapi::user_rpc method=storage.put param=collection wire_key=collection source=path:collection
+rpc-arg module=storageapi::user_rpc method=storage.put param=expected_version wire_key=expected_version source=body
+rpc-arg module=storageapi::user_rpc method=storage.put param=key wire_key=key source=path:key
+rpc-arg module=storageapi::user_rpc method=storage.put param=value wire_key=value source=body
 rpc-body module=accountsapi::auth_rpc method=accounts.beginDelete body:object{}
 rpc-body module=accountsapi::auth_rpc method=accounts.createGuest body.clientId:string
 rpc-body module=accountsapi::auth_rpc method=accounts.deleteAccount body.ticket:string
@@ -488,132 +509,137 @@ rpc-body module=accountsapi::auth_rpc method=accounts.register body.clientId:str
 rpc-body module=accountsapi::auth_rpc method=accounts.register body.displayName:string
 rpc-body module=accountsapi::auth_rpc method=accounts.register body.email:string
 rpc-body module=accountsapi::auth_rpc method=accounts.register body.password:string
-rpc-body module=charactersapi::player_rpc method=characters.create body.class:string
-rpc-body module=charactersapi::player_rpc method=characters.create body.name:string
-rpc-body module=charactersapi::player_rpc method=characters.delete body:object{}
-rpc-body module=charactersapi::player_rpc method=characters.list body:object{}
-rpc-body module=friendsapi::player_rpc method=friends.accept body:object{}
-rpc-body module=friendsapi::player_rpc method=friends.decline body:object{}
-rpc-body module=friendsapi::player_rpc method=friends.list body.cursor:string
-rpc-body module=friendsapi::player_rpc method=friends.list body.limit:number
-rpc-body module=friendsapi::player_rpc method=friends.pending body.cursor:string
-rpc-body module=friendsapi::player_rpc method=friends.pending body.limit:number
-rpc-body module=friendsapi::player_rpc method=friends.remove body:object{}
-rpc-body module=friendsapi::player_rpc method=friends.request body.target_handle:string
-rpc-body module=groupsapi::player_rpc method=groups.create body.join_policy:string
-rpc-body module=groupsapi::player_rpc method=groups.create body.name:string
-rpc-body module=groupsapi::player_rpc method=groups.decide body.decision:string
-rpc-body module=groupsapi::player_rpc method=groups.decide body.subject_id:string
-rpc-body module=groupsapi::player_rpc method=groups.invite body.target_handle:string
-rpc-body module=groupsapi::player_rpc method=groups.join body:object{}
-rpc-body module=groupsapi::player_rpc method=groups.leave body:object{}
-rpc-body module=groupsapi::player_rpc method=groups.listMine body.cursor:string
-rpc-body module=groupsapi::player_rpc method=groups.listMine body.limit:number
-rpc-body module=groupsapi::player_rpc method=groups.members body.cursor:string
-rpc-body module=groupsapi::player_rpc method=groups.members body.limit:number
-rpc-body module=groupsapi::player_rpc method=groups.pending body.cursor:string
-rpc-body module=groupsapi::player_rpc method=groups.pending body.limit:number
-rpc-body module=groupsapi::player_rpc method=groups.respond body.decision:string
+rpc-body module=charactersapi::user_rpc method=characters.create body.class:string
+rpc-body module=charactersapi::user_rpc method=characters.create body.name:string
+rpc-body module=charactersapi::user_rpc method=characters.delete body:object{}
+rpc-body module=charactersapi::user_rpc method=characters.list body:object{}
+rpc-body module=friendsapi::user_rpc method=friends.accept body:object{}
+rpc-body module=friendsapi::user_rpc method=friends.decline body:object{}
+rpc-body module=friendsapi::user_rpc method=friends.list body.cursor:string
+rpc-body module=friendsapi::user_rpc method=friends.list body.limit:number
+rpc-body module=friendsapi::user_rpc method=friends.pending body.cursor:string
+rpc-body module=friendsapi::user_rpc method=friends.pending body.limit:number
+rpc-body module=friendsapi::user_rpc method=friends.remove body:object{}
+rpc-body module=friendsapi::user_rpc method=friends.request body.target_handle:string
+rpc-body module=groupsapi::user_rpc method=groups.create body.join_policy:string
+rpc-body module=groupsapi::user_rpc method=groups.create body.name:string
+rpc-body module=groupsapi::user_rpc method=groups.decide body.decision:string
+rpc-body module=groupsapi::user_rpc method=groups.decide body.subject_id:string
+rpc-body module=groupsapi::user_rpc method=groups.invite body.target_handle:string
+rpc-body module=groupsapi::user_rpc method=groups.join body:object{}
+rpc-body module=groupsapi::user_rpc method=groups.leave body:object{}
+rpc-body module=groupsapi::user_rpc method=groups.listMine body.cursor:string
+rpc-body module=groupsapi::user_rpc method=groups.listMine body.limit:number
+rpc-body module=groupsapi::user_rpc method=groups.members body.cursor:string
+rpc-body module=groupsapi::user_rpc method=groups.members body.limit:number
+rpc-body module=groupsapi::user_rpc method=groups.pending body.cursor:string
+rpc-body module=groupsapi::user_rpc method=groups.pending body.limit:number
+rpc-body module=groupsapi::user_rpc method=groups.respond body.decision:string
 rpc-body module=inventoryapi::holdings_rpc method=inventory.grant body.item_id:string
 rpc-body module=inventoryapi::holdings_rpc method=inventory.grant body.qty:number
 rpc-body module=inventoryapi::holdings_rpc method=inventory.listCharacter body:object{}
 rpc-body module=inventoryapi::holdings_rpc method=inventory.listMine body:object{}
 rpc-body module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores body:object{}
-rpc-body module=loreapi::player_rpc method=lore.addMember body.handle:string
-rpc-body module=loreapi::player_rpc method=lore.addMember body.role:string
-rpc-body module=loreapi::player_rpc method=lore.changeMember body.player:string
-rpc-body module=loreapi::player_rpc method=lore.changeMember body.role:string
-rpc-body module=loreapi::player_rpc method=lore.changeMember body.shown_role:string
-rpc-body module=loreapi::player_rpc method=lore.create body.description:string
-rpc-body module=loreapi::player_rpc method=lore.create body.name:string
-rpc-body module=loreapi::player_rpc method=lore.create body.public:bool
-rpc-body module=loreapi::player_rpc method=lore.delete body.confirm_name:string
-rpc-body module=loreapi::player_rpc method=lore.list body.cursor:string
-rpc-body module=loreapi::player_rpc method=lore.list body.limit:number
-rpc-body module=loreapi::player_rpc method=lore.locks body.branch:string
-rpc-body module=loreapi::player_rpc method=lore.locks body.cursor:string
-rpc-body module=loreapi::player_rpc method=lore.locks body.limit:number
-rpc-body module=loreapi::player_rpc method=lore.members body:object{}
-rpc-body module=loreapi::player_rpc method=lore.myLocks body.cursor:string
-rpc-body module=loreapi::player_rpc method=lore.myLocks body.limit:number
-rpc-body module=loreapi::player_rpc method=lore.protect body.branch:string
-rpc-body module=loreapi::player_rpc method=lore.protect body.protected:bool
-rpc-body module=loreapi::player_rpc method=lore.publicList body.cursor:string
-rpc-body module=loreapi::player_rpc method=lore.publicList body.limit:number
-rpc-body module=loreapi::player_rpc method=lore.removeMember body.player:string
-rpc-body module=loreapi::player_rpc method=lore.removeMember body.shown_role:string
-rpc-body module=loreapi::player_rpc method=lore.setVisibility body.public:bool
-rpc-body module=loreapi::player_rpc method=lore.setVisibility body.shown_public:bool
+rpc-body module=loreapi::user_rpc method=lore.addMember body.handle:string
+rpc-body module=loreapi::user_rpc method=lore.addMember body.role:string
+rpc-body module=loreapi::user_rpc method=lore.changeMember body.role:string
+rpc-body module=loreapi::user_rpc method=lore.changeMember body.shown_role:string
+rpc-body module=loreapi::user_rpc method=lore.changeMember body.user:string
+rpc-body module=loreapi::user_rpc method=lore.create body.description:string
+rpc-body module=loreapi::user_rpc method=lore.create body.name:string
+rpc-body module=loreapi::user_rpc method=lore.create body.public:bool
+rpc-body module=loreapi::user_rpc method=lore.delete body.confirm_name:string
+rpc-body module=loreapi::user_rpc method=lore.list body.cursor:string
+rpc-body module=loreapi::user_rpc method=lore.list body.limit:number
+rpc-body module=loreapi::user_rpc method=lore.locks body.branch:string
+rpc-body module=loreapi::user_rpc method=lore.locks body.cursor:string
+rpc-body module=loreapi::user_rpc method=lore.locks body.limit:number
+rpc-body module=loreapi::user_rpc method=lore.members body:object{}
+rpc-body module=loreapi::user_rpc method=lore.myLocks body.cursor:string
+rpc-body module=loreapi::user_rpc method=lore.myLocks body.limit:number
+rpc-body module=loreapi::user_rpc method=lore.protect body.branch:string
+rpc-body module=loreapi::user_rpc method=lore.protect body.protected:bool
+rpc-body module=loreapi::user_rpc method=lore.publicList body.cursor:string
+rpc-body module=loreapi::user_rpc method=lore.publicList body.limit:number
+rpc-body module=loreapi::user_rpc method=lore.publicLocks body.branch:string
+rpc-body module=loreapi::user_rpc method=lore.publicLocks body.cursor:string
+rpc-body module=loreapi::user_rpc method=lore.publicLocks body.limit:number
+rpc-body module=loreapi::user_rpc method=lore.removeMember body.shown_role:string
+rpc-body module=loreapi::user_rpc method=lore.removeMember body.user:string
+rpc-body module=loreapi::user_rpc method=lore.setVisibility body.public:bool
+rpc-body module=loreapi::user_rpc method=lore.setVisibility body.shown_public:bool
+rpc-body module=loreapi::user_rpc method=lore.users body.ids:array[]
 rpc-body module=matchapi::match_rpc method=match.report body.Loser:string
 rpc-body module=matchapi::match_rpc method=match.report body.ReportId:string
 rpc-body module=matchapi::match_rpc method=match.report body.Winner:string
-rpc-body module=notificationsapi::player_rpc method=notifications.delete body:object{}
-rpc-body module=notificationsapi::player_rpc method=notifications.list body.cursor:string
-rpc-body module=notificationsapi::player_rpc method=notifications.list body.kind:string
-rpc-body module=notificationsapi::player_rpc method=notifications.list body.limit:number
-rpc-body module=notificationsapi::player_rpc method=notifications.list body.repository:string
-rpc-body module=notificationsapi::player_rpc method=notifications.list body.unread_only:number
-rpc-body module=notificationsapi::player_rpc method=notifications.markAllRead body.kind:string
-rpc-body module=notificationsapi::player_rpc method=notifications.markAllRead body.repository:string
-rpc-body module=notificationsapi::player_rpc method=notifications.markAllRead body.up_to:string
-rpc-body module=notificationsapi::player_rpc method=notifications.markRead body:object{}
-rpc-body module=partyapi::player_rpc method=party.accept body.invite_id:string
-rpc-body module=partyapi::player_rpc method=party.create body:object{}
-rpc-body module=partyapi::player_rpc method=party.decline body.invite_id:string
-rpc-body module=partyapi::player_rpc method=party.get body:object{}
-rpc-body module=partyapi::player_rpc method=party.heartbeat body:object{}
-rpc-body module=partyapi::player_rpc method=party.invite body.target_handle:string
-rpc-body module=partyapi::player_rpc method=party.invites body:object{}
-rpc-body module=partyapi::player_rpc method=party.kick body.player_id:string
-rpc-body module=partyapi::player_rpc method=party.leave body:object{}
-rpc-body module=partyapi::player_rpc method=party.promote body.player_id:string
-rpc-body module=partyapi::player_rpc method=party.setReady body.state:string
-rpc-body module=reviewapi::player_rpc method=review.close body:object{}
-rpc-body module=reviewapi::player_rpc method=review.comment body.body:string
-rpc-body module=reviewapi::player_rpc method=review.comment body.file:string
-rpc-body module=reviewapi::player_rpc method=review.comment body.line:number
-rpc-body module=reviewapi::player_rpc method=review.comment body.revision:string
-rpc-body module=reviewapi::player_rpc method=review.comment body.side:string
-rpc-body module=reviewapi::player_rpc method=review.comment body.thread_root:string
-rpc-body module=reviewapi::player_rpc method=review.create body.description:string
-rpc-body module=reviewapi::player_rpc method=review.create body.draft:number
-rpc-body module=reviewapi::player_rpc method=review.create body.labels:array[]
-rpc-body module=reviewapi::player_rpc method=review.create body.repository:string
-rpc-body module=reviewapi::player_rpc method=review.create body.reviewers:array[]
-rpc-body module=reviewapi::player_rpc method=review.create body.source_branch:string
-rpc-body module=reviewapi::player_rpc method=review.create body.target_branch:string
-rpc-body module=reviewapi::player_rpc method=review.create body.title:string
-rpc-body module=reviewapi::player_rpc method=review.edit body.description:string
-rpc-body module=reviewapi::player_rpc method=review.edit body.title:string
-rpc-body module=reviewapi::player_rpc method=review.get body.cursor:string
-rpc-body module=reviewapi::player_rpc method=review.get body.limit:number
-rpc-body module=reviewapi::player_rpc method=review.list body.author_id:string
-rpc-body module=reviewapi::player_rpc method=review.list body.cursor:string
-rpc-body module=reviewapi::player_rpc method=review.list body.limit:number
-rpc-body module=reviewapi::player_rpc method=review.list body.repository:string
-rpc-body module=reviewapi::player_rpc method=review.list body.reviewer_id:string
-rpc-body module=reviewapi::player_rpc method=review.list body.state:string
-rpc-body module=reviewapi::player_rpc method=review.ready body:object{}
-rpc-body module=reviewapi::player_rpc method=review.reopen body:object{}
-rpc-body module=reviewapi::player_rpc method=review.resolve body.comment_id:string
-rpc-body module=reviewapi::player_rpc method=review.review body.body:string
-rpc-body module=reviewapi::player_rpc method=review.review body.verdict:string
-rpc-body module=reviewapi::player_rpc method=review.setReviewers body.reviewers:array[]
-rpc-body module=reviewapi::player_rpc method=review.viewed body.file:string
-rpc-body module=reviewapi::player_rpc method=review.viewed body.revision:string
-rpc-body module=reviewapi::player_rpc method=review.viewed body.viewed:number
-rpc-body module=reviewapi::player_rpc method=review.viewedFiles body.cursor:string
-rpc-body module=reviewapi::player_rpc method=review.viewedFiles body.limit:number
-rpc-body module=storageapi::player_rpc method=storage.delete body:object{}
-rpc-body module=storageapi::player_rpc method=storage.get body.owner_id:string
-rpc-body module=storageapi::player_rpc method=storage.list body.collection:string
-rpc-body module=storageapi::player_rpc method=storage.list body.cursor:string
-rpc-body module=storageapi::player_rpc method=storage.list body.limit:number
-rpc-body module=storageapi::player_rpc method=storage.put body.acl:string
-rpc-body module=storageapi::player_rpc method=storage.put body.expected_version:number
-rpc-body module=storageapi::player_rpc method=storage.put body.value:string
-rpc-body module=walletapi::player_rpc method=wallet.listCurrencies body:object{}
-rpc-body module=walletapi::player_rpc method=wallet.myBalances body:object{}
+rpc-body module=notificationsapi::user_rpc method=notifications.delete body:object{}
+rpc-body module=notificationsapi::user_rpc method=notifications.list body.cursor:string
+rpc-body module=notificationsapi::user_rpc method=notifications.list body.kind:string
+rpc-body module=notificationsapi::user_rpc method=notifications.list body.limit:number
+rpc-body module=notificationsapi::user_rpc method=notifications.list body.repository:string
+rpc-body module=notificationsapi::user_rpc method=notifications.list body.unread_only:number
+rpc-body module=notificationsapi::user_rpc method=notifications.markAllRead body.kind:string
+rpc-body module=notificationsapi::user_rpc method=notifications.markAllRead body.repository:string
+rpc-body module=notificationsapi::user_rpc method=notifications.markAllRead body.up_to:string
+rpc-body module=notificationsapi::user_rpc method=notifications.markRead body:object{}
+rpc-body module=partyapi::user_rpc method=party.accept body.invite_id:string
+rpc-body module=partyapi::user_rpc method=party.create body:object{}
+rpc-body module=partyapi::user_rpc method=party.decline body.invite_id:string
+rpc-body module=partyapi::user_rpc method=party.get body:object{}
+rpc-body module=partyapi::user_rpc method=party.heartbeat body:object{}
+rpc-body module=partyapi::user_rpc method=party.invite body.target_handle:string
+rpc-body module=partyapi::user_rpc method=party.invites body:object{}
+rpc-body module=partyapi::user_rpc method=party.kick body.user_id:string
+rpc-body module=partyapi::user_rpc method=party.leave body:object{}
+rpc-body module=partyapi::user_rpc method=party.promote body.user_id:string
+rpc-body module=partyapi::user_rpc method=party.setReady body.state:string
+rpc-body module=reviewapi::user_rpc method=review.close body:object{}
+rpc-body module=reviewapi::user_rpc method=review.comment body.body:string
+rpc-body module=reviewapi::user_rpc method=review.comment body.file:string
+rpc-body module=reviewapi::user_rpc method=review.comment body.line:number
+rpc-body module=reviewapi::user_rpc method=review.comment body.revision:string
+rpc-body module=reviewapi::user_rpc method=review.comment body.side:string
+rpc-body module=reviewapi::user_rpc method=review.comment body.thread_root:string
+rpc-body module=reviewapi::user_rpc method=review.create body.description:string
+rpc-body module=reviewapi::user_rpc method=review.create body.draft:number
+rpc-body module=reviewapi::user_rpc method=review.create body.labels:array[]
+rpc-body module=reviewapi::user_rpc method=review.create body.repository:string
+rpc-body module=reviewapi::user_rpc method=review.create body.reviewers:array[]
+rpc-body module=reviewapi::user_rpc method=review.create body.source_branch:string
+rpc-body module=reviewapi::user_rpc method=review.create body.target_branch:string
+rpc-body module=reviewapi::user_rpc method=review.create body.title:string
+rpc-body module=reviewapi::user_rpc method=review.edit body.description:string
+rpc-body module=reviewapi::user_rpc method=review.edit body.title:string
+rpc-body module=reviewapi::user_rpc method=review.get body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.get body.limit:number
+rpc-body module=reviewapi::user_rpc method=review.list body.author_id:string
+rpc-body module=reviewapi::user_rpc method=review.list body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.list body.limit:number
+rpc-body module=reviewapi::user_rpc method=review.list body.repository:string
+rpc-body module=reviewapi::user_rpc method=review.list body.reviewer_id:string
+rpc-body module=reviewapi::user_rpc method=review.list body.state:string
+rpc-body module=reviewapi::user_rpc method=review.openCounts body.repositories:array[]
+rpc-body module=reviewapi::user_rpc method=review.ready body:object{}
+rpc-body module=reviewapi::user_rpc method=review.reopen body:object{}
+rpc-body module=reviewapi::user_rpc method=review.resolve body.comment_id:string
+rpc-body module=reviewapi::user_rpc method=review.review body.body:string
+rpc-body module=reviewapi::user_rpc method=review.review body.verdict:string
+rpc-body module=reviewapi::user_rpc method=review.setReviewers body.reviewers:array[]
+rpc-body module=reviewapi::user_rpc method=review.viewed body.file:string
+rpc-body module=reviewapi::user_rpc method=review.viewed body.revision:string
+rpc-body module=reviewapi::user_rpc method=review.viewed body.viewed:number
+rpc-body module=reviewapi::user_rpc method=review.viewedFiles body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.viewedFiles body.limit:number
+rpc-body module=storageapi::user_rpc method=storage.delete body:object{}
+rpc-body module=storageapi::user_rpc method=storage.get body.owner_id:string
+rpc-body module=storageapi::user_rpc method=storage.list body.collection:string
+rpc-body module=storageapi::user_rpc method=storage.list body.cursor:string
+rpc-body module=storageapi::user_rpc method=storage.list body.limit:number
+rpc-body module=storageapi::user_rpc method=storage.put body.acl:string
+rpc-body module=storageapi::user_rpc method=storage.put body.expected_version:number
+rpc-body module=storageapi::user_rpc method=storage.put body.value:string
+rpc-body module=walletapi::user_rpc method=wallet.listCurrencies body:object{}
+rpc-body module=walletapi::user_rpc method=wallet.myBalances body:object{}
 wire module=accountsapi::auth_rpc method=accounts.beginDelete retry=Never
 wire module=accountsapi::auth_rpc method=accounts.createGuest retry=Never
 wire module=accountsapi::auth_rpc method=accounts.deleteAccount retry=OnceAfterReconnect
@@ -625,7 +651,7 @@ wire module=accountsapi::auth_rpc method=accounts.refresh retry=Never
 wire module=accountsapi::auth_rpc method=accounts.register retry=Never
 wire module=accountsapi::client_directory_rpc method=accounts.findClient retry=OnceAfterReconnect
 wire module=accountsapi::directory_rpc method=accounts.findByHandle retry=OnceAfterReconnect
-wire module=accountsapi::directory_rpc method=accounts.playersById retry=OnceAfterReconnect
+wire module=accountsapi::directory_rpc method=accounts.usersById retry=OnceAfterReconnect
 wire module=accountsapi::service_tokens_rpc method=accounts.mintServiceToken retry=Never
 wire module=accountsapi::token_state_rpc method=accounts.tokenState retry=OnceAfterReconnect
 wire module=accountsapi::token_verifier_rpc method=accounts.verifyAccessToken retry=OnceAfterReconnect
@@ -651,85 +677,89 @@ wire module=authzapi::authz_write_rpc method=authz.revoke retry=OnceAfterReconne
 wire module=authzapi::authz_write_rpc method=authz.revokeChecked retry=Never
 wire module=authzapi::authz_write_rpc method=authz.revokeGlobalChecked retry=Never
 wire module=charactersapi::ownership_rpc method=characters.ownerOf retry=OnceAfterReconnect
-wire module=charactersapi::player_rpc method=characters.create retry=Never
-wire module=charactersapi::player_rpc method=characters.delete retry=Never
-wire module=charactersapi::player_rpc method=characters.list retry=OnceAfterReconnect
+wire module=charactersapi::user_rpc method=characters.create retry=Never
+wire module=charactersapi::user_rpc method=characters.delete retry=Never
+wire module=charactersapi::user_rpc method=characters.list retry=OnceAfterReconnect
 wire module=configapi::config_snapshot_rpc method=config.snapshot retry=OnceAfterReconnect
 wire module=controlplane::control_plane_rpc method=cp.invoke retry=Never
 wire module=controlplane::control_plane_rpc method=cp.manifests retry=OnceAfterReconnect
 wire module=controlplane::control_plane_rpc method=cp.panel retry=OnceAfterReconnect
 wire module=controlplane::control_plane_rpc method=cp.prepare retry=OnceAfterReconnect
 wire module=controlplane::control_plane_rpc method=cp.search retry=OnceAfterReconnect
-wire module=friendsapi::player_rpc method=friends.accept retry=Never
-wire module=friendsapi::player_rpc method=friends.decline retry=Never
-wire module=friendsapi::player_rpc method=friends.list retry=OnceAfterReconnect
-wire module=friendsapi::player_rpc method=friends.pending retry=OnceAfterReconnect
-wire module=friendsapi::player_rpc method=friends.remove retry=Never
-wire module=friendsapi::player_rpc method=friends.request retry=Never
+wire module=friendsapi::user_rpc method=friends.accept retry=Never
+wire module=friendsapi::user_rpc method=friends.decline retry=Never
+wire module=friendsapi::user_rpc method=friends.list retry=OnceAfterReconnect
+wire module=friendsapi::user_rpc method=friends.pending retry=OnceAfterReconnect
+wire module=friendsapi::user_rpc method=friends.remove retry=Never
+wire module=friendsapi::user_rpc method=friends.request retry=Never
 wire module=groupsapi::membership_rpc method=groups.roleOf retry=OnceAfterReconnect
-wire module=groupsapi::player_rpc method=groups.create retry=Never
-wire module=groupsapi::player_rpc method=groups.decide retry=Never
-wire module=groupsapi::player_rpc method=groups.invite retry=Never
-wire module=groupsapi::player_rpc method=groups.join retry=Never
-wire module=groupsapi::player_rpc method=groups.leave retry=Never
-wire module=groupsapi::player_rpc method=groups.listMine retry=OnceAfterReconnect
-wire module=groupsapi::player_rpc method=groups.members retry=OnceAfterReconnect
-wire module=groupsapi::player_rpc method=groups.pending retry=OnceAfterReconnect
-wire module=groupsapi::player_rpc method=groups.respond retry=Never
+wire module=groupsapi::user_rpc method=groups.create retry=Never
+wire module=groupsapi::user_rpc method=groups.decide retry=Never
+wire module=groupsapi::user_rpc method=groups.invite retry=Never
+wire module=groupsapi::user_rpc method=groups.join retry=Never
+wire module=groupsapi::user_rpc method=groups.leave retry=Never
+wire module=groupsapi::user_rpc method=groups.listMine retry=OnceAfterReconnect
+wire module=groupsapi::user_rpc method=groups.members retry=OnceAfterReconnect
+wire module=groupsapi::user_rpc method=groups.pending retry=OnceAfterReconnect
+wire module=groupsapi::user_rpc method=groups.respond retry=Never
 wire module=inventoryapi::holdings_rpc method=inventory.grant retry=Never
 wire module=inventoryapi::holdings_rpc method=inventory.listCharacter retry=OnceAfterReconnect
 wire module=inventoryapi::holdings_rpc method=inventory.listMine retry=OnceAfterReconnect
 wire module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores retry=OnceAfterReconnect
-wire module=loreapi::player_rpc method=lore.addMember retry=Never
-wire module=loreapi::player_rpc method=lore.changeMember retry=Never
-wire module=loreapi::player_rpc method=lore.create retry=Never
-wire module=loreapi::player_rpc method=lore.delete retry=Never
-wire module=loreapi::player_rpc method=lore.list retry=OnceAfterReconnect
-wire module=loreapi::player_rpc method=lore.locks retry=OnceAfterReconnect
-wire module=loreapi::player_rpc method=lore.members retry=OnceAfterReconnect
-wire module=loreapi::player_rpc method=lore.myLocks retry=OnceAfterReconnect
-wire module=loreapi::player_rpc method=lore.protect retry=Never
-wire module=loreapi::player_rpc method=lore.publicList retry=OnceAfterReconnect
-wire module=loreapi::player_rpc method=lore.removeMember retry=Never
-wire module=loreapi::player_rpc method=lore.setVisibility retry=Never
 wire module=loreapi::revisions_rpc method=lore.branchHead retry=OnceAfterReconnect
+wire module=loreapi::revisions_rpc method=lore.defaultBranch retry=OnceAfterReconnect
 wire module=loreapi::revisions_rpc method=lore.mergedHeads retry=OnceAfterReconnect
+wire module=loreapi::user_rpc method=lore.addMember retry=Never
+wire module=loreapi::user_rpc method=lore.changeMember retry=Never
+wire module=loreapi::user_rpc method=lore.create retry=Never
+wire module=loreapi::user_rpc method=lore.delete retry=Never
+wire module=loreapi::user_rpc method=lore.list retry=OnceAfterReconnect
+wire module=loreapi::user_rpc method=lore.locks retry=OnceAfterReconnect
+wire module=loreapi::user_rpc method=lore.members retry=OnceAfterReconnect
+wire module=loreapi::user_rpc method=lore.myLocks retry=OnceAfterReconnect
+wire module=loreapi::user_rpc method=lore.protect retry=Never
+wire module=loreapi::user_rpc method=lore.publicList retry=OnceAfterReconnect
+wire module=loreapi::user_rpc method=lore.publicLocks retry=OnceAfterReconnect
+wire module=loreapi::user_rpc method=lore.removeMember retry=Never
+wire module=loreapi::user_rpc method=lore.setVisibility retry=Never
+wire module=loreapi::user_rpc method=lore.users retry=OnceAfterReconnect
 wire module=matchapi::match_rpc method=match.report retry=OnceAfterReconnect
-wire module=notificationsapi::player_rpc method=notifications.delete retry=Never
-wire module=notificationsapi::player_rpc method=notifications.list retry=OnceAfterReconnect
-wire module=notificationsapi::player_rpc method=notifications.markAllRead retry=OnceAfterReconnect
-wire module=notificationsapi::player_rpc method=notifications.markRead retry=OnceAfterReconnect
-wire module=partyapi::player_rpc method=party.accept retry=Never
-wire module=partyapi::player_rpc method=party.create retry=Never
-wire module=partyapi::player_rpc method=party.decline retry=Never
-wire module=partyapi::player_rpc method=party.get retry=OnceAfterReconnect
-wire module=partyapi::player_rpc method=party.heartbeat retry=OnceAfterReconnect
-wire module=partyapi::player_rpc method=party.invite retry=Never
-wire module=partyapi::player_rpc method=party.invites retry=OnceAfterReconnect
-wire module=partyapi::player_rpc method=party.kick retry=Never
-wire module=partyapi::player_rpc method=party.leave retry=Never
-wire module=partyapi::player_rpc method=party.promote retry=Never
-wire module=partyapi::player_rpc method=party.setReady retry=Never
+wire module=notificationsapi::user_rpc method=notifications.delete retry=Never
+wire module=notificationsapi::user_rpc method=notifications.list retry=OnceAfterReconnect
+wire module=notificationsapi::user_rpc method=notifications.markAllRead retry=OnceAfterReconnect
+wire module=notificationsapi::user_rpc method=notifications.markRead retry=OnceAfterReconnect
+wire module=partyapi::user_rpc method=party.accept retry=Never
+wire module=partyapi::user_rpc method=party.create retry=Never
+wire module=partyapi::user_rpc method=party.decline retry=Never
+wire module=partyapi::user_rpc method=party.get retry=OnceAfterReconnect
+wire module=partyapi::user_rpc method=party.heartbeat retry=OnceAfterReconnect
+wire module=partyapi::user_rpc method=party.invite retry=Never
+wire module=partyapi::user_rpc method=party.invites retry=OnceAfterReconnect
+wire module=partyapi::user_rpc method=party.kick retry=Never
+wire module=partyapi::user_rpc method=party.leave retry=Never
+wire module=partyapi::user_rpc method=party.promote retry=Never
+wire module=partyapi::user_rpc method=party.setReady retry=Never
 wire module=ratingapi::mmr_reader_rpc method=rating.mmr retry=OnceAfterReconnect
-wire module=reviewapi::player_rpc method=review.close retry=Never
-wire module=reviewapi::player_rpc method=review.comment retry=Never
-wire module=reviewapi::player_rpc method=review.create retry=Never
-wire module=reviewapi::player_rpc method=review.edit retry=Never
-wire module=reviewapi::player_rpc method=review.get retry=OnceAfterReconnect
-wire module=reviewapi::player_rpc method=review.list retry=OnceAfterReconnect
-wire module=reviewapi::player_rpc method=review.ready retry=Never
-wire module=reviewapi::player_rpc method=review.reopen retry=Never
-wire module=reviewapi::player_rpc method=review.resolve retry=Never
-wire module=reviewapi::player_rpc method=review.review retry=Never
-wire module=reviewapi::player_rpc method=review.setReviewers retry=Never
-wire module=reviewapi::player_rpc method=review.viewed retry=Never
-wire module=reviewapi::player_rpc method=review.viewedFiles retry=OnceAfterReconnect
-wire module=storageapi::player_rpc method=storage.delete retry=Never
-wire module=storageapi::player_rpc method=storage.get retry=OnceAfterReconnect
-wire module=storageapi::player_rpc method=storage.list retry=OnceAfterReconnect
-wire module=storageapi::player_rpc method=storage.put retry=Never
-wire module=walletapi::player_rpc method=wallet.listCurrencies retry=OnceAfterReconnect
-wire module=walletapi::player_rpc method=wallet.myBalances retry=OnceAfterReconnect
+wire module=reviewapi::user_rpc method=review.close retry=Never
+wire module=reviewapi::user_rpc method=review.comment retry=Never
+wire module=reviewapi::user_rpc method=review.create retry=Never
+wire module=reviewapi::user_rpc method=review.edit retry=Never
+wire module=reviewapi::user_rpc method=review.get retry=OnceAfterReconnect
+wire module=reviewapi::user_rpc method=review.list retry=OnceAfterReconnect
+wire module=reviewapi::user_rpc method=review.openCounts retry=OnceAfterReconnect
+wire module=reviewapi::user_rpc method=review.ready retry=Never
+wire module=reviewapi::user_rpc method=review.reopen retry=Never
+wire module=reviewapi::user_rpc method=review.resolve retry=Never
+wire module=reviewapi::user_rpc method=review.review retry=Never
+wire module=reviewapi::user_rpc method=review.setReviewers retry=Never
+wire module=reviewapi::user_rpc method=review.viewed retry=Never
+wire module=reviewapi::user_rpc method=review.viewedFiles retry=OnceAfterReconnect
+wire module=storageapi::user_rpc method=storage.delete retry=Never
+wire module=storageapi::user_rpc method=storage.get retry=OnceAfterReconnect
+wire module=storageapi::user_rpc method=storage.list retry=OnceAfterReconnect
+wire module=storageapi::user_rpc method=storage.put retry=Never
+wire module=walletapi::user_rpc method=wallet.listCurrencies retry=OnceAfterReconnect
+wire module=walletapi::user_rpc method=wallet.myBalances retry=OnceAfterReconnect
 wire module=walletapi::wallet_rpc method=wallet.balances retry=OnceAfterReconnect
 wire module=walletapi::wallet_rpc method=wallet.credit retry=OnceAfterReconnect
 wire module=walletapi::wallet_rpc method=wallet.currencies retry=OnceAfterReconnect

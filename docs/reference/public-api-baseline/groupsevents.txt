@@ -27,8 +27,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for groupsevents::Created
 impl core::panic::unwind_safe::UnwindSafe for groupsevents::Created
 pub struct groupsevents::MemberJoined
 pub groupsevents::MemberJoined::group_id: alloc::string::String
-pub groupsevents::MemberJoined::player_id: alloc::string::String
 pub groupsevents::MemberJoined::role: alloc::string::String
+pub groupsevents::MemberJoined::user_id: alloc::string::String
 impl core::clone::Clone for groupsevents::MemberJoined
 pub fn groupsevents::MemberJoined::clone(&self) -> Self
 impl core::cmp::Eq for groupsevents::MemberJoined
@@ -52,8 +52,8 @@ impl core::panic::unwind_safe::UnwindSafe for groupsevents::MemberJoined
 pub struct groupsevents::MemberLeft
 pub groupsevents::MemberLeft::actor_id: alloc::string::String
 pub groupsevents::MemberLeft::group_id: alloc::string::String
-pub groupsevents::MemberLeft::player_id: alloc::string::String
 pub groupsevents::MemberLeft::reason: alloc::string::String
+pub groupsevents::MemberLeft::user_id: alloc::string::String
 impl core::clone::Clone for groupsevents::MemberLeft
 pub fn groupsevents::MemberLeft::clone(&self) -> Self
 impl core::cmp::Eq for groupsevents::MemberLeft
@@ -78,8 +78,8 @@ pub struct groupsevents::RoleChanged
 pub groupsevents::RoleChanged::actor_id: alloc::string::String
 pub groupsevents::RoleChanged::actor_kind: alloc::string::String
 pub groupsevents::RoleChanged::group_id: alloc::string::String
-pub groupsevents::RoleChanged::player_id: alloc::string::String
 pub groupsevents::RoleChanged::role: alloc::string::String
+pub groupsevents::RoleChanged::user_id: alloc::string::String
 impl core::clone::Clone for groupsevents::RoleChanged
 pub fn groupsevents::RoleChanged::clone(&self) -> Self
 impl core::cmp::Eq for groupsevents::RoleChanged
@@ -101,7 +101,7 @@ impl core::marker::UnsafeUnpin for groupsevents::RoleChanged
 impl core::panic::unwind_safe::RefUnwindSafe for groupsevents::RoleChanged
 impl core::panic::unwind_safe::UnwindSafe for groupsevents::RoleChanged
 pub const groupsevents::ACTOR_OPERATOR: &str
-pub const groupsevents::ACTOR_PLAYER: &str
+pub const groupsevents::ACTOR_USER: &str
 pub const groupsevents::REASON_ACCOUNT_DELETED: &str
 pub const groupsevents::REASON_DECLINED: &str
 pub const groupsevents::REASON_EXPIRED: &str

@@ -30,6 +30,7 @@ pub reviewevents::Closed::actor_handle: alloc::string::String
 pub reviewevents::Closed::actor_id: alloc::string::String
 pub reviewevents::Closed::author_id: alloc::string::String
 pub reviewevents::Closed::merge_request_id: alloc::string::String
+pub reviewevents::Closed::number: i64
 pub reviewevents::Closed::repository: alloc::string::String
 pub reviewevents::Closed::title: alloc::string::String
 impl core::clone::Clone for reviewevents::Closed
@@ -63,6 +64,7 @@ pub reviewevents::Commented::file: alloc::string::String
 pub reviewevents::Commented::line: i64
 pub reviewevents::Commented::mentioned_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Commented::merge_request_id: alloc::string::String
+pub reviewevents::Commented::number: i64
 pub reviewevents::Commented::repository: alloc::string::String
 pub reviewevents::Commented::reviewer_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Commented::revision: alloc::string::String
@@ -94,6 +96,7 @@ pub reviewevents::Merged::author_id: alloc::string::String
 pub reviewevents::Merged::merge_request_id: alloc::string::String
 pub reviewevents::Merged::merged_by_handle: alloc::string::String
 pub reviewevents::Merged::merged_by_id: core::option::Option<alloc::string::String>
+pub reviewevents::Merged::number: i64
 pub reviewevents::Merged::repository: alloc::string::String
 pub reviewevents::Merged::source_head: alloc::string::String
 pub reviewevents::Merged::target_branch: alloc::string::String
@@ -124,6 +127,7 @@ pub reviewevents::Opened::author_handle: alloc::string::String
 pub reviewevents::Opened::author_id: alloc::string::String
 pub reviewevents::Opened::draft: i64
 pub reviewevents::Opened::merge_request_id: alloc::string::String
+pub reviewevents::Opened::number: i64
 pub reviewevents::Opened::repository: alloc::string::String
 pub reviewevents::Opened::reviewer_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Opened::source_branch: alloc::string::String
@@ -154,6 +158,7 @@ pub reviewevents::Reopened::actor_handle: alloc::string::String
 pub reviewevents::Reopened::actor_id: alloc::string::String
 pub reviewevents::Reopened::author_id: alloc::string::String
 pub reviewevents::Reopened::merge_request_id: alloc::string::String
+pub reviewevents::Reopened::number: i64
 pub reviewevents::Reopened::repository: alloc::string::String
 pub reviewevents::Reopened::title: alloc::string::String
 impl core::clone::Clone for reviewevents::Reopened
@@ -184,6 +189,7 @@ pub reviewevents::Reviewed::body: alloc::string::String
 pub reviewevents::Reviewed::comment_id: alloc::string::String
 pub reviewevents::Reviewed::mentioned_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Reviewed::merge_request_id: alloc::string::String
+pub reviewevents::Reviewed::number: i64
 pub reviewevents::Reviewed::repository: alloc::string::String
 pub reviewevents::Reviewed::title: alloc::string::String
 pub reviewevents::Reviewed::verdict: alloc::string::String
@@ -215,6 +221,7 @@ pub reviewevents::Updated::author_id: alloc::string::String
 pub reviewevents::Updated::change: reviewevents::Change
 pub reviewevents::Updated::draft: i64
 pub reviewevents::Updated::merge_request_id: alloc::string::String
+pub reviewevents::Updated::number: i64
 pub reviewevents::Updated::repository: alloc::string::String
 pub reviewevents::Updated::reviewer_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Updated::title: alloc::string::String

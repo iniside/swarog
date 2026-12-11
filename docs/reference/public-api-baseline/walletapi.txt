@@ -1,78 +1,78 @@
 # cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
 pub mod walletapi
-pub mod walletapi::player_rpc
-pub struct walletapi::player_rpc::ListCurrenciesRequest
-impl core::default::Default for walletapi::player_rpc::ListCurrenciesRequest
-pub fn walletapi::player_rpc::ListCurrenciesRequest::default() -> Self
-impl serde_core::ser::Serialize for walletapi::player_rpc::ListCurrenciesRequest
-pub fn walletapi::player_rpc::ListCurrenciesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for walletapi::player_rpc::ListCurrenciesRequest where walletapi::player_rpc::ListCurrenciesRequest: core::default::Default
-pub fn walletapi::player_rpc::ListCurrenciesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for walletapi::player_rpc::ListCurrenciesRequest
-impl core::marker::Freeze for walletapi::player_rpc::ListCurrenciesRequest
-impl core::marker::Send for walletapi::player_rpc::ListCurrenciesRequest
-impl core::marker::Sync for walletapi::player_rpc::ListCurrenciesRequest
-impl core::marker::Unpin for walletapi::player_rpc::ListCurrenciesRequest
-impl core::marker::UnsafeUnpin for walletapi::player_rpc::ListCurrenciesRequest
-impl core::panic::unwind_safe::RefUnwindSafe for walletapi::player_rpc::ListCurrenciesRequest
-impl core::panic::unwind_safe::UnwindSafe for walletapi::player_rpc::ListCurrenciesRequest
-pub struct walletapi::player_rpc::ListCurrenciesResponse
-pub walletapi::player_rpc::ListCurrenciesResponse::err: alloc::string::String
-pub walletapi::player_rpc::ListCurrenciesResponse::status: opsapi::Status
-pub walletapi::player_rpc::ListCurrenciesResponse::value: serde_json::value::Value
-impl serde_core::ser::Serialize for walletapi::player_rpc::ListCurrenciesResponse
-pub fn walletapi::player_rpc::ListCurrenciesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for walletapi::player_rpc::ListCurrenciesResponse
-pub fn walletapi::player_rpc::ListCurrenciesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for walletapi::player_rpc::ListCurrenciesResponse
-impl core::marker::Freeze for walletapi::player_rpc::ListCurrenciesResponse
-impl core::marker::Send for walletapi::player_rpc::ListCurrenciesResponse
-impl core::marker::Sync for walletapi::player_rpc::ListCurrenciesResponse
-impl core::marker::Unpin for walletapi::player_rpc::ListCurrenciesResponse
-impl core::marker::UnsafeUnpin for walletapi::player_rpc::ListCurrenciesResponse
-impl core::panic::unwind_safe::RefUnwindSafe for walletapi::player_rpc::ListCurrenciesResponse
-impl core::panic::unwind_safe::UnwindSafe for walletapi::player_rpc::ListCurrenciesResponse
-pub struct walletapi::player_rpc::MyBalancesRequest
-impl core::default::Default for walletapi::player_rpc::MyBalancesRequest
-pub fn walletapi::player_rpc::MyBalancesRequest::default() -> Self
-impl serde_core::ser::Serialize for walletapi::player_rpc::MyBalancesRequest
-pub fn walletapi::player_rpc::MyBalancesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for walletapi::player_rpc::MyBalancesRequest where walletapi::player_rpc::MyBalancesRequest: core::default::Default
-pub fn walletapi::player_rpc::MyBalancesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for walletapi::player_rpc::MyBalancesRequest
-impl core::marker::Freeze for walletapi::player_rpc::MyBalancesRequest
-impl core::marker::Send for walletapi::player_rpc::MyBalancesRequest
-impl core::marker::Sync for walletapi::player_rpc::MyBalancesRequest
-impl core::marker::Unpin for walletapi::player_rpc::MyBalancesRequest
-impl core::marker::UnsafeUnpin for walletapi::player_rpc::MyBalancesRequest
-impl core::panic::unwind_safe::RefUnwindSafe for walletapi::player_rpc::MyBalancesRequest
-impl core::panic::unwind_safe::UnwindSafe for walletapi::player_rpc::MyBalancesRequest
-pub struct walletapi::player_rpc::MyBalancesResponse
-pub walletapi::player_rpc::MyBalancesResponse::err: alloc::string::String
-pub walletapi::player_rpc::MyBalancesResponse::status: opsapi::Status
-pub walletapi::player_rpc::MyBalancesResponse::value: serde_json::value::Value
-impl serde_core::ser::Serialize for walletapi::player_rpc::MyBalancesResponse
-pub fn walletapi::player_rpc::MyBalancesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for walletapi::player_rpc::MyBalancesResponse
-pub fn walletapi::player_rpc::MyBalancesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for walletapi::player_rpc::MyBalancesResponse
-impl core::marker::Freeze for walletapi::player_rpc::MyBalancesResponse
-impl core::marker::Send for walletapi::player_rpc::MyBalancesResponse
-impl core::marker::Sync for walletapi::player_rpc::MyBalancesResponse
-impl core::marker::Unpin for walletapi::player_rpc::MyBalancesResponse
-impl core::marker::UnsafeUnpin for walletapi::player_rpc::MyBalancesResponse
-impl core::panic::unwind_safe::RefUnwindSafe for walletapi::player_rpc::MyBalancesResponse
-impl core::panic::unwind_safe::UnwindSafe for walletapi::player_rpc::MyBalancesResponse
-pub const walletapi::player_rpc::METHOD_LIST_CURRENCIES: &str
-pub const walletapi::player_rpc::METHOD_MY_BALANCES: &str
-pub const walletapi::player_rpc::REGISTRY_KEY: &str
-pub fn walletapi::player_rpc::describe() -> opsapi::DescribeManifest
-pub fn walletapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn walletapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
-pub fn walletapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
-pub fn walletapi::player_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod walletapi::user_rpc
+pub struct walletapi::user_rpc::ListCurrenciesRequest
+impl core::default::Default for walletapi::user_rpc::ListCurrenciesRequest
+pub fn walletapi::user_rpc::ListCurrenciesRequest::default() -> Self
+impl serde_core::ser::Serialize for walletapi::user_rpc::ListCurrenciesRequest
+pub fn walletapi::user_rpc::ListCurrenciesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for walletapi::user_rpc::ListCurrenciesRequest where walletapi::user_rpc::ListCurrenciesRequest: core::default::Default
+pub fn walletapi::user_rpc::ListCurrenciesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for walletapi::user_rpc::ListCurrenciesRequest
+impl core::marker::Freeze for walletapi::user_rpc::ListCurrenciesRequest
+impl core::marker::Send for walletapi::user_rpc::ListCurrenciesRequest
+impl core::marker::Sync for walletapi::user_rpc::ListCurrenciesRequest
+impl core::marker::Unpin for walletapi::user_rpc::ListCurrenciesRequest
+impl core::marker::UnsafeUnpin for walletapi::user_rpc::ListCurrenciesRequest
+impl core::panic::unwind_safe::RefUnwindSafe for walletapi::user_rpc::ListCurrenciesRequest
+impl core::panic::unwind_safe::UnwindSafe for walletapi::user_rpc::ListCurrenciesRequest
+pub struct walletapi::user_rpc::ListCurrenciesResponse
+pub walletapi::user_rpc::ListCurrenciesResponse::err: alloc::string::String
+pub walletapi::user_rpc::ListCurrenciesResponse::status: opsapi::Status
+pub walletapi::user_rpc::ListCurrenciesResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for walletapi::user_rpc::ListCurrenciesResponse
+pub fn walletapi::user_rpc::ListCurrenciesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for walletapi::user_rpc::ListCurrenciesResponse
+pub fn walletapi::user_rpc::ListCurrenciesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for walletapi::user_rpc::ListCurrenciesResponse
+impl core::marker::Freeze for walletapi::user_rpc::ListCurrenciesResponse
+impl core::marker::Send for walletapi::user_rpc::ListCurrenciesResponse
+impl core::marker::Sync for walletapi::user_rpc::ListCurrenciesResponse
+impl core::marker::Unpin for walletapi::user_rpc::ListCurrenciesResponse
+impl core::marker::UnsafeUnpin for walletapi::user_rpc::ListCurrenciesResponse
+impl core::panic::unwind_safe::RefUnwindSafe for walletapi::user_rpc::ListCurrenciesResponse
+impl core::panic::unwind_safe::UnwindSafe for walletapi::user_rpc::ListCurrenciesResponse
+pub struct walletapi::user_rpc::MyBalancesRequest
+impl core::default::Default for walletapi::user_rpc::MyBalancesRequest
+pub fn walletapi::user_rpc::MyBalancesRequest::default() -> Self
+impl serde_core::ser::Serialize for walletapi::user_rpc::MyBalancesRequest
+pub fn walletapi::user_rpc::MyBalancesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for walletapi::user_rpc::MyBalancesRequest where walletapi::user_rpc::MyBalancesRequest: core::default::Default
+pub fn walletapi::user_rpc::MyBalancesRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for walletapi::user_rpc::MyBalancesRequest
+impl core::marker::Freeze for walletapi::user_rpc::MyBalancesRequest
+impl core::marker::Send for walletapi::user_rpc::MyBalancesRequest
+impl core::marker::Sync for walletapi::user_rpc::MyBalancesRequest
+impl core::marker::Unpin for walletapi::user_rpc::MyBalancesRequest
+impl core::marker::UnsafeUnpin for walletapi::user_rpc::MyBalancesRequest
+impl core::panic::unwind_safe::RefUnwindSafe for walletapi::user_rpc::MyBalancesRequest
+impl core::panic::unwind_safe::UnwindSafe for walletapi::user_rpc::MyBalancesRequest
+pub struct walletapi::user_rpc::MyBalancesResponse
+pub walletapi::user_rpc::MyBalancesResponse::err: alloc::string::String
+pub walletapi::user_rpc::MyBalancesResponse::status: opsapi::Status
+pub walletapi::user_rpc::MyBalancesResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for walletapi::user_rpc::MyBalancesResponse
+pub fn walletapi::user_rpc::MyBalancesResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for walletapi::user_rpc::MyBalancesResponse
+pub fn walletapi::user_rpc::MyBalancesResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for walletapi::user_rpc::MyBalancesResponse
+impl core::marker::Freeze for walletapi::user_rpc::MyBalancesResponse
+impl core::marker::Send for walletapi::user_rpc::MyBalancesResponse
+impl core::marker::Sync for walletapi::user_rpc::MyBalancesResponse
+impl core::marker::Unpin for walletapi::user_rpc::MyBalancesResponse
+impl core::marker::UnsafeUnpin for walletapi::user_rpc::MyBalancesResponse
+impl core::panic::unwind_safe::RefUnwindSafe for walletapi::user_rpc::MyBalancesResponse
+impl core::panic::unwind_safe::UnwindSafe for walletapi::user_rpc::MyBalancesResponse
+pub const walletapi::user_rpc::METHOD_LIST_CURRENCIES: &str
+pub const walletapi::user_rpc::METHOD_MY_BALANCES: &str
+pub const walletapi::user_rpc::REGISTRY_KEY: &str
+pub fn walletapi::user_rpc::describe() -> opsapi::DescribeManifest
+pub fn walletapi::user_rpc::operations(alloc::rcs::arc::Arc<(dyn walletapi::User + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn walletapi::user_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn walletapi::user_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub mod walletapi::wallet_rpc
 pub struct walletapi::wallet_rpc::BalancesRequest
-pub walletapi::wallet_rpc::BalancesRequest::player_id: alloc::string::String
+pub walletapi::wallet_rpc::BalancesRequest::user_id: alloc::string::String
 impl serde_core::ser::Serialize for walletapi::wallet_rpc::BalancesRequest
 pub fn walletapi::wallet_rpc::BalancesRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
 impl<'de> serde_core::de::Deserialize<'de> for walletapi::wallet_rpc::BalancesRequest
@@ -251,8 +251,8 @@ pub struct walletapi::Movement
 pub walletapi::Movement::amount: i64
 pub walletapi::Movement::currency: alloc::string::String
 pub walletapi::Movement::idempotency_key: alloc::string::String
-pub walletapi::Movement::player_id: alloc::string::String
 pub walletapi::Movement::reason: alloc::string::String
+pub walletapi::Movement::user_id: alloc::string::String
 impl core::clone::Clone for walletapi::Movement
 pub fn walletapi::Movement::clone(&self) -> Self
 impl core::cmp::Eq for walletapi::Movement
@@ -277,9 +277,9 @@ pub const walletapi::MAX_CURRENCY_CODE_BYTES: usize
 pub const walletapi::MAX_IDEMPOTENCY_KEY_BYTES: usize
 pub const walletapi::MAX_MOVEMENT_AMOUNT: i64
 pub const walletapi::MAX_REASON_BYTES: usize
-pub trait walletapi::Player: core::marker::Send + core::marker::Sync
-pub fn walletapi::Player::list_currencies<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<walletapi::Currency>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn walletapi::Player::my_balances<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<walletapi::Balance>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait walletapi::User: core::marker::Send + core::marker::Sync
+pub fn walletapi::User::list_currencies<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<walletapi::Currency>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn walletapi::User::my_balances<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<walletapi::Balance>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait walletapi::Wallet: core::marker::Send + core::marker::Sync
 pub fn walletapi::Wallet::balances<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<walletapi::Balance>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn walletapi::Wallet::credit<'life0, 'async_trait>(&'life0 self, walletapi::Movement) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<i64, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

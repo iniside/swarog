@@ -1,146 +1,146 @@
 # cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
 pub mod notificationsapi
-pub mod notificationsapi::player_rpc
-pub struct notificationsapi::player_rpc::DeleteRequest
-pub notificationsapi::player_rpc::DeleteRequest::notification_id: alloc::string::String
-impl core::default::Default for notificationsapi::player_rpc::DeleteRequest
-pub fn notificationsapi::player_rpc::DeleteRequest::default() -> Self
-impl serde_core::ser::Serialize for notificationsapi::player_rpc::DeleteRequest
-pub fn notificationsapi::player_rpc::DeleteRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::DeleteRequest where notificationsapi::player_rpc::DeleteRequest: core::default::Default
-pub fn notificationsapi::player_rpc::DeleteRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for notificationsapi::player_rpc::DeleteRequest
-impl core::marker::Freeze for notificationsapi::player_rpc::DeleteRequest
-impl core::marker::Send for notificationsapi::player_rpc::DeleteRequest
-impl core::marker::Sync for notificationsapi::player_rpc::DeleteRequest
-impl core::marker::Unpin for notificationsapi::player_rpc::DeleteRequest
-impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::DeleteRequest
-impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::DeleteRequest
-impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::DeleteRequest
-pub struct notificationsapi::player_rpc::DeleteResponse
-pub notificationsapi::player_rpc::DeleteResponse::err: alloc::string::String
-pub notificationsapi::player_rpc::DeleteResponse::status: opsapi::Status
-impl serde_core::ser::Serialize for notificationsapi::player_rpc::DeleteResponse
-pub fn notificationsapi::player_rpc::DeleteResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::DeleteResponse
-pub fn notificationsapi::player_rpc::DeleteResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for notificationsapi::player_rpc::DeleteResponse
-impl core::marker::Freeze for notificationsapi::player_rpc::DeleteResponse
-impl core::marker::Send for notificationsapi::player_rpc::DeleteResponse
-impl core::marker::Sync for notificationsapi::player_rpc::DeleteResponse
-impl core::marker::Unpin for notificationsapi::player_rpc::DeleteResponse
-impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::DeleteResponse
-impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::DeleteResponse
-impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::DeleteResponse
-pub struct notificationsapi::player_rpc::ListRequest
-pub notificationsapi::player_rpc::ListRequest::cursor: alloc::string::String
-pub notificationsapi::player_rpc::ListRequest::kind: alloc::string::String
-pub notificationsapi::player_rpc::ListRequest::limit: i64
-pub notificationsapi::player_rpc::ListRequest::repository: alloc::string::String
-pub notificationsapi::player_rpc::ListRequest::unread_only: i64
-impl core::default::Default for notificationsapi::player_rpc::ListRequest
-pub fn notificationsapi::player_rpc::ListRequest::default() -> Self
-impl serde_core::ser::Serialize for notificationsapi::player_rpc::ListRequest
-pub fn notificationsapi::player_rpc::ListRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::ListRequest where notificationsapi::player_rpc::ListRequest: core::default::Default
-pub fn notificationsapi::player_rpc::ListRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for notificationsapi::player_rpc::ListRequest
-impl core::marker::Freeze for notificationsapi::player_rpc::ListRequest
-impl core::marker::Send for notificationsapi::player_rpc::ListRequest
-impl core::marker::Sync for notificationsapi::player_rpc::ListRequest
-impl core::marker::Unpin for notificationsapi::player_rpc::ListRequest
-impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::ListRequest
-impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::ListRequest
-impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::ListRequest
-pub struct notificationsapi::player_rpc::ListResponse
-pub notificationsapi::player_rpc::ListResponse::err: alloc::string::String
-pub notificationsapi::player_rpc::ListResponse::status: opsapi::Status
-pub notificationsapi::player_rpc::ListResponse::value: serde_json::value::Value
-impl serde_core::ser::Serialize for notificationsapi::player_rpc::ListResponse
-pub fn notificationsapi::player_rpc::ListResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::ListResponse
-pub fn notificationsapi::player_rpc::ListResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for notificationsapi::player_rpc::ListResponse
-impl core::marker::Freeze for notificationsapi::player_rpc::ListResponse
-impl core::marker::Send for notificationsapi::player_rpc::ListResponse
-impl core::marker::Sync for notificationsapi::player_rpc::ListResponse
-impl core::marker::Unpin for notificationsapi::player_rpc::ListResponse
-impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::ListResponse
-impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::ListResponse
-impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::ListResponse
-pub struct notificationsapi::player_rpc::MarkAllReadRequest
-pub notificationsapi::player_rpc::MarkAllReadRequest::kind: alloc::string::String
-pub notificationsapi::player_rpc::MarkAllReadRequest::repository: alloc::string::String
-pub notificationsapi::player_rpc::MarkAllReadRequest::up_to: alloc::string::String
-impl core::default::Default for notificationsapi::player_rpc::MarkAllReadRequest
-pub fn notificationsapi::player_rpc::MarkAllReadRequest::default() -> Self
-impl serde_core::ser::Serialize for notificationsapi::player_rpc::MarkAllReadRequest
-pub fn notificationsapi::player_rpc::MarkAllReadRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::MarkAllReadRequest where notificationsapi::player_rpc::MarkAllReadRequest: core::default::Default
-pub fn notificationsapi::player_rpc::MarkAllReadRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for notificationsapi::player_rpc::MarkAllReadRequest
-impl core::marker::Freeze for notificationsapi::player_rpc::MarkAllReadRequest
-impl core::marker::Send for notificationsapi::player_rpc::MarkAllReadRequest
-impl core::marker::Sync for notificationsapi::player_rpc::MarkAllReadRequest
-impl core::marker::Unpin for notificationsapi::player_rpc::MarkAllReadRequest
-impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::MarkAllReadRequest
-impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::MarkAllReadRequest
-impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::MarkAllReadRequest
-pub struct notificationsapi::player_rpc::MarkAllReadResponse
-pub notificationsapi::player_rpc::MarkAllReadResponse::err: alloc::string::String
-pub notificationsapi::player_rpc::MarkAllReadResponse::status: opsapi::Status
-impl serde_core::ser::Serialize for notificationsapi::player_rpc::MarkAllReadResponse
-pub fn notificationsapi::player_rpc::MarkAllReadResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::MarkAllReadResponse
-pub fn notificationsapi::player_rpc::MarkAllReadResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for notificationsapi::player_rpc::MarkAllReadResponse
-impl core::marker::Freeze for notificationsapi::player_rpc::MarkAllReadResponse
-impl core::marker::Send for notificationsapi::player_rpc::MarkAllReadResponse
-impl core::marker::Sync for notificationsapi::player_rpc::MarkAllReadResponse
-impl core::marker::Unpin for notificationsapi::player_rpc::MarkAllReadResponse
-impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::MarkAllReadResponse
-impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::MarkAllReadResponse
-impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::MarkAllReadResponse
-pub struct notificationsapi::player_rpc::MarkReadRequest
-pub notificationsapi::player_rpc::MarkReadRequest::notification_id: alloc::string::String
-impl core::default::Default for notificationsapi::player_rpc::MarkReadRequest
-pub fn notificationsapi::player_rpc::MarkReadRequest::default() -> Self
-impl serde_core::ser::Serialize for notificationsapi::player_rpc::MarkReadRequest
-pub fn notificationsapi::player_rpc::MarkReadRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::MarkReadRequest where notificationsapi::player_rpc::MarkReadRequest: core::default::Default
-pub fn notificationsapi::player_rpc::MarkReadRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for notificationsapi::player_rpc::MarkReadRequest
-impl core::marker::Freeze for notificationsapi::player_rpc::MarkReadRequest
-impl core::marker::Send for notificationsapi::player_rpc::MarkReadRequest
-impl core::marker::Sync for notificationsapi::player_rpc::MarkReadRequest
-impl core::marker::Unpin for notificationsapi::player_rpc::MarkReadRequest
-impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::MarkReadRequest
-impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::MarkReadRequest
-impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::MarkReadRequest
-pub struct notificationsapi::player_rpc::MarkReadResponse
-pub notificationsapi::player_rpc::MarkReadResponse::err: alloc::string::String
-pub notificationsapi::player_rpc::MarkReadResponse::status: opsapi::Status
-impl serde_core::ser::Serialize for notificationsapi::player_rpc::MarkReadResponse
-pub fn notificationsapi::player_rpc::MarkReadResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
-impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::player_rpc::MarkReadResponse
-pub fn notificationsapi::player_rpc::MarkReadResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
-impl core::marker::Forget for notificationsapi::player_rpc::MarkReadResponse
-impl core::marker::Freeze for notificationsapi::player_rpc::MarkReadResponse
-impl core::marker::Send for notificationsapi::player_rpc::MarkReadResponse
-impl core::marker::Sync for notificationsapi::player_rpc::MarkReadResponse
-impl core::marker::Unpin for notificationsapi::player_rpc::MarkReadResponse
-impl core::marker::UnsafeUnpin for notificationsapi::player_rpc::MarkReadResponse
-impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::player_rpc::MarkReadResponse
-impl core::panic::unwind_safe::UnwindSafe for notificationsapi::player_rpc::MarkReadResponse
-pub const notificationsapi::player_rpc::METHOD_DELETE: &str
-pub const notificationsapi::player_rpc::METHOD_LIST: &str
-pub const notificationsapi::player_rpc::METHOD_MARK_ALL_READ: &str
-pub const notificationsapi::player_rpc::METHOD_MARK_READ: &str
-pub const notificationsapi::player_rpc::REGISTRY_KEY: &str
-pub fn notificationsapi::player_rpc::describe() -> opsapi::DescribeManifest
-pub fn notificationsapi::player_rpc::operations(alloc::rcs::arc::Arc<(dyn notificationsapi::Player + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
-pub fn notificationsapi::player_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
-pub fn notificationsapi::player_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod notificationsapi::user_rpc
+pub struct notificationsapi::user_rpc::DeleteRequest
+pub notificationsapi::user_rpc::DeleteRequest::notification_id: alloc::string::String
+impl core::default::Default for notificationsapi::user_rpc::DeleteRequest
+pub fn notificationsapi::user_rpc::DeleteRequest::default() -> Self
+impl serde_core::ser::Serialize for notificationsapi::user_rpc::DeleteRequest
+pub fn notificationsapi::user_rpc::DeleteRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::user_rpc::DeleteRequest where notificationsapi::user_rpc::DeleteRequest: core::default::Default
+pub fn notificationsapi::user_rpc::DeleteRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::user_rpc::DeleteRequest
+impl core::marker::Freeze for notificationsapi::user_rpc::DeleteRequest
+impl core::marker::Send for notificationsapi::user_rpc::DeleteRequest
+impl core::marker::Sync for notificationsapi::user_rpc::DeleteRequest
+impl core::marker::Unpin for notificationsapi::user_rpc::DeleteRequest
+impl core::marker::UnsafeUnpin for notificationsapi::user_rpc::DeleteRequest
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::user_rpc::DeleteRequest
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::user_rpc::DeleteRequest
+pub struct notificationsapi::user_rpc::DeleteResponse
+pub notificationsapi::user_rpc::DeleteResponse::err: alloc::string::String
+pub notificationsapi::user_rpc::DeleteResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for notificationsapi::user_rpc::DeleteResponse
+pub fn notificationsapi::user_rpc::DeleteResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::user_rpc::DeleteResponse
+pub fn notificationsapi::user_rpc::DeleteResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::user_rpc::DeleteResponse
+impl core::marker::Freeze for notificationsapi::user_rpc::DeleteResponse
+impl core::marker::Send for notificationsapi::user_rpc::DeleteResponse
+impl core::marker::Sync for notificationsapi::user_rpc::DeleteResponse
+impl core::marker::Unpin for notificationsapi::user_rpc::DeleteResponse
+impl core::marker::UnsafeUnpin for notificationsapi::user_rpc::DeleteResponse
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::user_rpc::DeleteResponse
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::user_rpc::DeleteResponse
+pub struct notificationsapi::user_rpc::ListRequest
+pub notificationsapi::user_rpc::ListRequest::cursor: alloc::string::String
+pub notificationsapi::user_rpc::ListRequest::kind: alloc::string::String
+pub notificationsapi::user_rpc::ListRequest::limit: i64
+pub notificationsapi::user_rpc::ListRequest::repository: alloc::string::String
+pub notificationsapi::user_rpc::ListRequest::unread_only: i64
+impl core::default::Default for notificationsapi::user_rpc::ListRequest
+pub fn notificationsapi::user_rpc::ListRequest::default() -> Self
+impl serde_core::ser::Serialize for notificationsapi::user_rpc::ListRequest
+pub fn notificationsapi::user_rpc::ListRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::user_rpc::ListRequest where notificationsapi::user_rpc::ListRequest: core::default::Default
+pub fn notificationsapi::user_rpc::ListRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::user_rpc::ListRequest
+impl core::marker::Freeze for notificationsapi::user_rpc::ListRequest
+impl core::marker::Send for notificationsapi::user_rpc::ListRequest
+impl core::marker::Sync for notificationsapi::user_rpc::ListRequest
+impl core::marker::Unpin for notificationsapi::user_rpc::ListRequest
+impl core::marker::UnsafeUnpin for notificationsapi::user_rpc::ListRequest
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::user_rpc::ListRequest
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::user_rpc::ListRequest
+pub struct notificationsapi::user_rpc::ListResponse
+pub notificationsapi::user_rpc::ListResponse::err: alloc::string::String
+pub notificationsapi::user_rpc::ListResponse::status: opsapi::Status
+pub notificationsapi::user_rpc::ListResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for notificationsapi::user_rpc::ListResponse
+pub fn notificationsapi::user_rpc::ListResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::user_rpc::ListResponse
+pub fn notificationsapi::user_rpc::ListResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::user_rpc::ListResponse
+impl core::marker::Freeze for notificationsapi::user_rpc::ListResponse
+impl core::marker::Send for notificationsapi::user_rpc::ListResponse
+impl core::marker::Sync for notificationsapi::user_rpc::ListResponse
+impl core::marker::Unpin for notificationsapi::user_rpc::ListResponse
+impl core::marker::UnsafeUnpin for notificationsapi::user_rpc::ListResponse
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::user_rpc::ListResponse
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::user_rpc::ListResponse
+pub struct notificationsapi::user_rpc::MarkAllReadRequest
+pub notificationsapi::user_rpc::MarkAllReadRequest::kind: alloc::string::String
+pub notificationsapi::user_rpc::MarkAllReadRequest::repository: alloc::string::String
+pub notificationsapi::user_rpc::MarkAllReadRequest::up_to: alloc::string::String
+impl core::default::Default for notificationsapi::user_rpc::MarkAllReadRequest
+pub fn notificationsapi::user_rpc::MarkAllReadRequest::default() -> Self
+impl serde_core::ser::Serialize for notificationsapi::user_rpc::MarkAllReadRequest
+pub fn notificationsapi::user_rpc::MarkAllReadRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::user_rpc::MarkAllReadRequest where notificationsapi::user_rpc::MarkAllReadRequest: core::default::Default
+pub fn notificationsapi::user_rpc::MarkAllReadRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::user_rpc::MarkAllReadRequest
+impl core::marker::Freeze for notificationsapi::user_rpc::MarkAllReadRequest
+impl core::marker::Send for notificationsapi::user_rpc::MarkAllReadRequest
+impl core::marker::Sync for notificationsapi::user_rpc::MarkAllReadRequest
+impl core::marker::Unpin for notificationsapi::user_rpc::MarkAllReadRequest
+impl core::marker::UnsafeUnpin for notificationsapi::user_rpc::MarkAllReadRequest
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::user_rpc::MarkAllReadRequest
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::user_rpc::MarkAllReadRequest
+pub struct notificationsapi::user_rpc::MarkAllReadResponse
+pub notificationsapi::user_rpc::MarkAllReadResponse::err: alloc::string::String
+pub notificationsapi::user_rpc::MarkAllReadResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for notificationsapi::user_rpc::MarkAllReadResponse
+pub fn notificationsapi::user_rpc::MarkAllReadResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::user_rpc::MarkAllReadResponse
+pub fn notificationsapi::user_rpc::MarkAllReadResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::user_rpc::MarkAllReadResponse
+impl core::marker::Freeze for notificationsapi::user_rpc::MarkAllReadResponse
+impl core::marker::Send for notificationsapi::user_rpc::MarkAllReadResponse
+impl core::marker::Sync for notificationsapi::user_rpc::MarkAllReadResponse
+impl core::marker::Unpin for notificationsapi::user_rpc::MarkAllReadResponse
+impl core::marker::UnsafeUnpin for notificationsapi::user_rpc::MarkAllReadResponse
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::user_rpc::MarkAllReadResponse
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::user_rpc::MarkAllReadResponse
+pub struct notificationsapi::user_rpc::MarkReadRequest
+pub notificationsapi::user_rpc::MarkReadRequest::notification_id: alloc::string::String
+impl core::default::Default for notificationsapi::user_rpc::MarkReadRequest
+pub fn notificationsapi::user_rpc::MarkReadRequest::default() -> Self
+impl serde_core::ser::Serialize for notificationsapi::user_rpc::MarkReadRequest
+pub fn notificationsapi::user_rpc::MarkReadRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::user_rpc::MarkReadRequest where notificationsapi::user_rpc::MarkReadRequest: core::default::Default
+pub fn notificationsapi::user_rpc::MarkReadRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::user_rpc::MarkReadRequest
+impl core::marker::Freeze for notificationsapi::user_rpc::MarkReadRequest
+impl core::marker::Send for notificationsapi::user_rpc::MarkReadRequest
+impl core::marker::Sync for notificationsapi::user_rpc::MarkReadRequest
+impl core::marker::Unpin for notificationsapi::user_rpc::MarkReadRequest
+impl core::marker::UnsafeUnpin for notificationsapi::user_rpc::MarkReadRequest
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::user_rpc::MarkReadRequest
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::user_rpc::MarkReadRequest
+pub struct notificationsapi::user_rpc::MarkReadResponse
+pub notificationsapi::user_rpc::MarkReadResponse::err: alloc::string::String
+pub notificationsapi::user_rpc::MarkReadResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for notificationsapi::user_rpc::MarkReadResponse
+pub fn notificationsapi::user_rpc::MarkReadResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for notificationsapi::user_rpc::MarkReadResponse
+pub fn notificationsapi::user_rpc::MarkReadResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for notificationsapi::user_rpc::MarkReadResponse
+impl core::marker::Freeze for notificationsapi::user_rpc::MarkReadResponse
+impl core::marker::Send for notificationsapi::user_rpc::MarkReadResponse
+impl core::marker::Sync for notificationsapi::user_rpc::MarkReadResponse
+impl core::marker::Unpin for notificationsapi::user_rpc::MarkReadResponse
+impl core::marker::UnsafeUnpin for notificationsapi::user_rpc::MarkReadResponse
+impl core::panic::unwind_safe::RefUnwindSafe for notificationsapi::user_rpc::MarkReadResponse
+impl core::panic::unwind_safe::UnwindSafe for notificationsapi::user_rpc::MarkReadResponse
+pub const notificationsapi::user_rpc::METHOD_DELETE: &str
+pub const notificationsapi::user_rpc::METHOD_LIST: &str
+pub const notificationsapi::user_rpc::METHOD_MARK_ALL_READ: &str
+pub const notificationsapi::user_rpc::METHOD_MARK_READ: &str
+pub const notificationsapi::user_rpc::REGISTRY_KEY: &str
+pub fn notificationsapi::user_rpc::describe() -> opsapi::DescribeManifest
+pub fn notificationsapi::user_rpc::operations(alloc::rcs::arc::Arc<(dyn notificationsapi::User + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn notificationsapi::user_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn notificationsapi::user_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub struct notificationsapi::Notification
 pub notificationsapi::Notification::actor_handle: alloc::string::String
 pub notificationsapi::Notification::body: alloc::string::String
@@ -149,6 +149,7 @@ pub notificationsapi::Notification::file: alloc::string::String
 pub notificationsapi::Notification::id: alloc::string::String
 pub notificationsapi::Notification::kind: alloc::string::String
 pub notificationsapi::Notification::line: i64
+pub notificationsapi::Notification::number: i64
 pub notificationsapi::Notification::read_at: alloc::string::String
 pub notificationsapi::Notification::repository: alloc::string::String
 pub notificationsapi::Notification::subject: alloc::string::String
@@ -209,8 +210,8 @@ pub const notificationsapi::MAX_REPOSITORY_BYTES: usize
 pub const notificationsapi::MAX_SUBJECT_BYTES: usize
 pub const notificationsapi::MAX_TITLE_BYTES: usize
 pub const notificationsapi::PUSH_NEW_TOPIC: &str
-pub trait notificationsapi::Player: core::marker::Send + core::marker::Sync
-pub fn notificationsapi::Player::delete<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn notificationsapi::Player::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64, i64, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<notificationsapi::Page, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn notificationsapi::Player::mark_all_read<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn notificationsapi::Player::mark_read<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait notificationsapi::User: core::marker::Send + core::marker::Sync
+pub fn notificationsapi::User::delete<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn notificationsapi::User::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64, i64, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<notificationsapi::Page, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn notificationsapi::User::mark_all_read<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn notificationsapi::User::mark_read<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

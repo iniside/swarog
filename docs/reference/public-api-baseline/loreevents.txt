@@ -4,7 +4,9 @@ pub struct loreevents::BranchCreated
 pub loreevents::BranchCreated::branch: alloc::string::String
 pub loreevents::BranchCreated::branch_name: alloc::string::String
 pub loreevents::BranchCreated::head: alloc::string::String
+pub loreevents::BranchCreated::pushed_by: core::option::Option<alloc::string::String>
 pub loreevents::BranchCreated::repository: alloc::string::String
+pub loreevents::BranchCreated::seeded: bool
 impl core::clone::Clone for loreevents::BranchCreated
 pub fn loreevents::BranchCreated::clone(&self) -> Self
 impl core::cmp::Eq for loreevents::BranchCreated
@@ -53,6 +55,7 @@ impl core::panic::unwind_safe::UnwindSafe for loreevents::BranchDeleted
 pub struct loreevents::BranchPushed
 pub loreevents::BranchPushed::branch: alloc::string::String
 pub loreevents::BranchPushed::branch_name: alloc::string::String
+pub loreevents::BranchPushed::first_push: bool
 pub loreevents::BranchPushed::head: alloc::string::String
 pub loreevents::BranchPushed::previous_head: alloc::string::String
 pub loreevents::BranchPushed::pushed_by: core::option::Option<alloc::string::String>

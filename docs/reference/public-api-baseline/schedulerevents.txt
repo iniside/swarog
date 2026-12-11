@@ -7,8 +7,8 @@ pub const schedulerevents::schedule_names::INVENTORY_GRANTS_PRUNE: &str
 pub const schedulerevents::schedule_names::LORE_EVENTS_PRUNE: &str
 pub const schedulerevents::schedule_names::MAIL_PRUNE: &str
 pub const schedulerevents::schedule_names::NOTIFICATIONS_PRUNE: &str
-pub const schedulerevents::schedule_names::PLAYER_PURGE: &str
 pub const schedulerevents::schedule_names::SESSIONS_PRUNE: &str
+pub const schedulerevents::schedule_names::USER_PURGE: &str
 pub struct schedulerevents::Fired
 pub schedulerevents::Fired::name: alloc::string::String
 impl core::clone::Clone for schedulerevents::Fired

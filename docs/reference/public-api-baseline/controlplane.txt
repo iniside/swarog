@@ -217,35 +217,35 @@ pub const controlplane::order::platform_nav::CONFIG: i32
 pub const controlplane::order::platform_nav::EVENTS: i32
 pub const controlplane::order::platform_nav::MAIL: i32
 pub const controlplane::order::platform_nav::SCHEDULER: i32
-pub mod controlplane::order::player_column
-pub const controlplane::order::player_column::CHARACTERS: i32
-pub const controlplane::order::player_column::WALLET: i32
-pub mod controlplane::order::player_fact
-pub const controlplane::order::player_fact::ACCOUNTS_ID: i32
-pub const controlplane::order::player_fact::ACCOUNTS_JOINED: i32
-pub const controlplane::order::player_fact::CHARACTERS: i32
-pub const controlplane::order::player_fact::WALLET: i32
-pub mod controlplane::order::player_header_action
-pub const controlplane::order::player_header_action::ACCOUNTS_SUSPEND: i32
-pub const controlplane::order::player_header_action::NOTIFICATIONS_NOTIFY: i32
-pub mod controlplane::order::player_row_action
-pub const controlplane::order::player_row_action::ACCOUNTS_DELETE: i32
-pub const controlplane::order::player_row_action::ACCOUNTS_RESET_PASSWORD: i32
-pub const controlplane::order::player_row_action::ACCOUNTS_SUSPEND: i32
-pub const controlplane::order::player_row_action::INVENTORY: i32
-pub const controlplane::order::player_row_action::NOTIFICATIONS: i32
-pub const controlplane::order::player_row_action::WALLET: i32
-pub mod controlplane::order::player_tab
-pub const controlplane::order::player_tab::ACCOUNTS_IDENTITIES: i32
-pub const controlplane::order::player_tab::ACCOUNTS_PROFILE: i32
-pub const controlplane::order::player_tab::ACCOUNTS_SESSIONS: i32
-pub const controlplane::order::player_tab::CHARACTERS: i32
-pub const controlplane::order::player_tab::FRIENDS: i32
-pub const controlplane::order::player_tab::GROUPS: i32
-pub const controlplane::order::player_tab::INVENTORY: i32
-pub const controlplane::order::player_tab::NOTIFICATIONS: i32
-pub const controlplane::order::player_tab::STORAGE: i32
-pub const controlplane::order::player_tab::WALLET: i32
+pub mod controlplane::order::user_column
+pub const controlplane::order::user_column::CHARACTERS: i32
+pub const controlplane::order::user_column::WALLET: i32
+pub mod controlplane::order::user_fact
+pub const controlplane::order::user_fact::ACCOUNTS_ID: i32
+pub const controlplane::order::user_fact::ACCOUNTS_JOINED: i32
+pub const controlplane::order::user_fact::CHARACTERS: i32
+pub const controlplane::order::user_fact::WALLET: i32
+pub mod controlplane::order::user_header_action
+pub const controlplane::order::user_header_action::ACCOUNTS_SUSPEND: i32
+pub const controlplane::order::user_header_action::NOTIFICATIONS_NOTIFY: i32
+pub mod controlplane::order::user_row_action
+pub const controlplane::order::user_row_action::ACCOUNTS_DELETE: i32
+pub const controlplane::order::user_row_action::ACCOUNTS_RESET_PASSWORD: i32
+pub const controlplane::order::user_row_action::ACCOUNTS_SUSPEND: i32
+pub const controlplane::order::user_row_action::INVENTORY: i32
+pub const controlplane::order::user_row_action::NOTIFICATIONS: i32
+pub const controlplane::order::user_row_action::WALLET: i32
+pub mod controlplane::order::user_tab
+pub const controlplane::order::user_tab::ACCOUNTS_IDENTITIES: i32
+pub const controlplane::order::user_tab::ACCOUNTS_PROFILE: i32
+pub const controlplane::order::user_tab::ACCOUNTS_SESSIONS: i32
+pub const controlplane::order::user_tab::CHARACTERS: i32
+pub const controlplane::order::user_tab::FRIENDS: i32
+pub const controlplane::order::user_tab::GROUPS: i32
+pub const controlplane::order::user_tab::INVENTORY: i32
+pub const controlplane::order::user_tab::NOTIFICATIONS: i32
+pub const controlplane::order::user_tab::STORAGE: i32
+pub const controlplane::order::user_tab::WALLET: i32
 pub enum controlplane::ActionPoint
 pub controlplane::ActionPoint::HeaderAction(alloc::string::String)
 pub controlplane::ActionPoint::PageHead(alloc::string::String)
