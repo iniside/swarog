@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -17,6 +17,15 @@ _None._
   push refused) with Swarog as `cmd/*-svc` processes behind gateway-svc. Only the monolith run has been done.
 
 ## Open
+
+### Known limits (lore-portal-review step 18)
+
+- [ ] **Ask Lore to publish a push only once the branch list shows it**
+  loreserver sends `BranchPushed` right after a successful push, before `BranchList` shows the new revision (measured
+  on Hetzner 2026-12-11: the event at 06:48:19.63, the list still on the old head at 06:48:19.64, the new head at
+  06:48:22). No event says the list caught up, so the bridge holds the push hint and reconciles again about every
+  second until the list matches. Raise it with Lore: publish `BranchPushed` after the head is visible to
+  `BranchList`, or add an event for it; then the re-reconcile loop can go.
 
 ### Known limits (lore-portal-review step 7a)
 
