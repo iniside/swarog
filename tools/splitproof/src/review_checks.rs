@@ -67,7 +67,8 @@
 //! signed with blake3 as Lore signs them. The pass deletes its merge requests, merge checks,
 //! grants and repository (nothing is emitted) and forgets it in the fake, whether or not it
 //! completed; a repository an earlier, crashed run left behind is deleted first, by its name
-//! prefix.
+//! prefix, and the review rows and grant of an unregistered RV8 repository it left are swept by
+//! their title, `UNREAD_TITLE` (that repository has no `lore.repositories` row to find).
 //!
 //! Break run (a full splitproof run, then reverted; 2026-12-02, step 10h; the green run had every
 //! [RV] and [DL16] check green, 442 passed, 36 failed, all expected, no new or stale red):
@@ -86,6 +87,13 @@
 //!   `deliver_fan` an empty `Fan`: RV6, RV7, RV6m and RV7m red (cursors delivered=1, the reviewer's
 //!   inbox only its starter `wallet.credit`, the author's without RV2's `review.commented`); RV1-RV5
 //!   and DL16 in both topologies green; 442 passed, 40 failed: 36 expected, 4 new, 0 stale.
+//! - (2026-12-11, lore-portal-review step 14a; its green run 464 passed, 38 failed: 36 expected and
+//!   LU6/LU6m, fixed in step 14b) four breaks in one run, each red only in its own tag: the
+//!   no-repository `list` branch in `modules/review/src/service.rs` answering `None` (no readable
+//!   filter): RV8 and RV8m red (A's counts open 2); `open_counts` without `asked.retain`: RV9 and
+//!   RV9m red (A's answer held both repositories); `edit`'s author check off: RV10 and RV10m red
+//!   (B's edit 200); `insert_comment` in `modules/review/src/store.rs` binding `""` for the side:
+//!   RV11 and RV11m red (side `""`); 456 passed, 46 failed: 36 expected, 10 new, 0 stale.
 //!
 //! Not break-run, each by its assertion: RV1 catches a create that fails the crossing, stores
 //! heads other than S1/S2 and T0, drops the named reviewer or skips `review.opened` (that `open`
@@ -604,7 +612,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let (edited_get_code, edited_view) = friends_call(ctx, front, &b.token, Method::POST, &format!("/review/merge-requests/{mr2}/get"),
         Some(json!({ "cursor": "", "limit": 0 }))).await?;
     p.check(
-        &format!("[RV10{tag}] the author edits MR2's title and description -> 200 with both; the reviewer B, who reads the repository, edits it -> 403; B's get reads back the author's title and description"),
+        &format!("[RV10{tag}] the author edits MR2's title and description -> 200 with both; B, MR1's reviewer, who reads the repository, edits MR2 -> 403; B's get reads back the author's title and description"),
         a_edit_code == 200
             && text(&a_edit, "/title") == title
             && text(&a_edit, "/description") == description
