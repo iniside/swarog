@@ -1,6 +1,6 @@
 # Tracker F1.2: item operations
 
-Status: waiting for approval
+Status: approved 2026-12-11 ("zaczynaj")
 
 ## Context
 
