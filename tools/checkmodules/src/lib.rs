@@ -9,8 +9,8 @@
 //! Every process' `modules()` is built with an EMPTY [`ProcessWiring`] (a dummy —
 //! `register`/`init` do no I/O, so a missing peer address just falls back to that
 //! lib's own default; the same trick `topiccheck`'s lazy DB pool already relies on)
-//! and, for the two Gateway-hosting processes, `player: None` (no real QUIC socket
-//! is ever allocated here).
+//! and, for the two Gateway-hosting processes, `client_plane: None` (no real QUIC
+//! socket is ever allocated here).
 
 use lifecycle::{Module, ProcessWiring};
 
