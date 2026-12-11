@@ -66,7 +66,7 @@ impl OperationBackend for LocalBackend {
 
 /// Dispatches an operation to a provider hosted in a PEER process over the QUIC edge.
 /// Generic over any [`opsapi::Caller`] — production wires an `edge::Client`; a test
-/// wires a fake caller (or a loopback edge server). The verified player_id rides the
+/// wires a fake caller (or a loopback edge server). The verified user_id rides the
 /// envelope's identity field so the peer's generated adapter reads it there instead
 /// of re-verifying — the auth-once boundary extends across the wire.
 pub struct RemoteBackend {

@@ -32,7 +32,7 @@ fn hub_of(topic: &str) -> &str {
 /// Every connection this process owns, under ONE lock.
 ///
 /// One `Mutex` over one struct, not a lock per map: a fan-out walking the groups while a
-/// disconnect edits the per-player index is a real inversion, and three independent locks
+/// disconnect edits the per-user index is a real inversion, and three independent locks
 /// would make the order in which they are taken the thing that decides whether it
 /// deadlocks. Nothing here is ever held across an `.await` — a caller clones what it
 /// needs out, drops the guard, then awaits.
@@ -66,13 +66,13 @@ pub(super) struct HubState {
     /// passed the test register into an already-drained map and never be closed.
     pub(super) closing: bool,
     conns: HashMap<ConnId, Conn>,
-    /// Connections per player in BIND order — [`PushHub::bind`] is the only writer, and
+    /// Connections per user in BIND order — [`PushHub::bind`] is the only writer, and
     /// it runs after the handshake, so this is not accept order: a socket that spent its
     /// whole handshake grace binds behind one that upgraded later and bound immediately.
-    /// The cap evicts the front, i.e. the connection that has been a live PLAYER
+    /// The cap evicts the front, i.e. the connection that has been a live USER
     /// connection longest, which is the one this ordering is meant to name; an unbound
-    /// socket carries no player identity and is bounded by the handshake grace instead.
-    by_player: HashMap<String, VecDeque<ConnId>>,
+    /// socket carries no user identity and is bounded by the handshake grace instead.
+    by_user: HashMap<String, VecDeque<ConnId>>,
     /// Live connections per client, keyed by `httpmw::bucket_key` (an IPv4 address, or an
     /// IPv6 /64), the key the request limiters use.
     pub(super) per_ip: HashMap<IpAddr, usize>,
@@ -91,9 +91,9 @@ impl HubState {
     /// ([`handshake`](crate::push_ws::handshake)'s queue branch).
     fn resolve(&self, target: &Target) -> Vec<Arc<ConnQueue>> {
         match target {
-            Target::User(player) => self
-                .by_player
-                .get(player)
+            Target::User(user) => self
+                .by_user
+                .get(user)
                 .map(|ids| ids.iter().filter_map(|id| self.addressable(id)).collect())
                 .unwrap_or_default(),
             Target::Group(name) => self
@@ -104,7 +104,7 @@ impl HubState {
             Target::All => self
                 .conns
                 .values()
-                .filter(|conn| conn.player.is_some())
+                .filter(|conn| conn.user.is_some())
                 .map(|conn| conn.queue.clone())
                 .collect(),
         }
@@ -112,14 +112,14 @@ impl HubState {
 
     fn addressable(&self, id: &ConnId) -> Option<Arc<ConnQueue>> {
         let conn = self.conns.get(id)?;
-        conn.player.as_ref()?;
+        conn.user.as_ref()?;
         Some(conn.queue.clone())
     }
 }
 
 struct Conn {
     /// `None` until the handshake binds an identity to the socket.
-    player: Option<String>,
+    user: Option<String>,
     queue: Arc<ConnQueue>,
     /// Set by the connection task before it does anything else, so a shutdown can force
     /// down a task that will not observe its queue.
@@ -130,10 +130,10 @@ struct Conn {
 /// What [`PushHub::bind`] observed, for the caller to act on once the registry guard is
 /// released.
 pub(crate) struct Bound {
-    /// This is the player's FIRST bound connection on this front — the offline→online
+    /// This is the user's FIRST bound connection on this front — the offline→online
     /// transition a presence announcement reports.
     pub(super) first: bool,
-    /// The connection the per-player cap evicted, to be closed by the caller.
+    /// The connection the per-user cap evicted, to be closed by the caller.
     pub(super) evicted: Option<Arc<ConnQueue>>,
 }
 
@@ -157,7 +157,7 @@ impl PushHub {
             state: Mutex::new(HubState {
                 closing: false,
                 conns: HashMap::new(),
-                by_player: HashMap::new(),
+                by_user: HashMap::new(),
                 per_ip: HashMap::new(),
                 groups: HashMap::new(),
             }),
@@ -199,7 +199,7 @@ impl PushHub {
             state.conns.insert(
                 id,
                 Conn {
-                    player: None,
+                    user: None,
                     queue: queue.clone(),
                     abort: None,
                     groups: HashSet::new(),
@@ -224,22 +224,22 @@ impl PushHub {
         }
     }
 
-    /// Binds a verified player to an accepted connection, enforcing the per-player cap by
-    /// evicting the longest-bound one (see [`HubState::by_player`] on why that is not the
+    /// Binds a verified user to an accepted connection, enforcing the per-user cap by
+    /// evicting the longest-bound one (see [`HubState::by_user`] on why that is not the
     /// same as the earliest-accepted one). Everything the caller must act on happens AFTER
     /// the guard is dropped, so [`Bound`] carries it out rather than this doing it here.
-    pub(crate) fn bind(&self, id: ConnId, player: &str) -> Option<Bound> {
+    pub(crate) fn bind(&self, id: ConnId, user: &str) -> Option<Bound> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         {
             // A `None` here means the slot was released underneath us; the task is about
             // to end anyway, so there is nothing to bind and nothing to evict.
             let conn = state.conns.get_mut(&id)?;
-            conn.player = Some(player.to_string());
+            conn.user = Some(user.to_string());
         }
-        let ids = state.by_player.entry(player.to_string()).or_default();
+        let ids = state.by_user.entry(user.to_string()).or_default();
         ids.push_back(id);
         let first = ids.len() == 1;
-        let over_cap = ids.len() > self.limits.max_per_player;
+        let over_cap = ids.len() > self.limits.max_per_user;
         let evicted_id = if over_cap { ids.pop_front() } else { None };
         let evicted =
             evicted_id.and_then(|id| state.conns.get(&id).map(|conn| conn.queue.clone()));
@@ -357,7 +357,7 @@ impl PushHub {
     /// mutation ([`PushHub::bind`] for online, [`Slot::drop`] for offline); re-reading the
     /// registry here to decide would let a reconnect land in between and latch a stale
     /// verdict.
-    pub(crate) fn announce(&self, player: &str, online: bool) {
+    pub(crate) fn announce(&self, user: &str, online: bool) {
         if !self.limits.presence {
             return;
         }
@@ -366,7 +366,7 @@ impl PushHub {
         if self.state.lock().unwrap_or_else(|e| e.into_inner()).closing {
             return;
         }
-        let payload = serde_json::to_vec(&Presence { player_id: player, online })
+        let payload = serde_json::to_vec(&Presence { user_id: user, online })
             .expect("presence payload serialization cannot fail");
         self.deliver(&Target::All, &Message::new(PRESENCE_TOPIC, payload));
     }
@@ -435,10 +435,10 @@ pub(crate) struct Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         // The removal DECIDES the online→offline transition, under the same guard that
-        // performs it: exactly one removal can empty a player's deque. Deciding afterwards
-        // — by re-reading the registry — would let the player's reconnect bind in between,
+        // performs it: exactly one removal can empty a user's deque. Deciding afterwards
+        // — by re-reading the registry — would let the user's reconnect bind in between,
         // announce itself online, and then be overwritten by this connection's stale
-        // offline, latching "offline" on a player who is connected.
+        // offline, latching "offline" on a user who is connected.
         let departed = {
             let mut state = self.hub.state.lock().unwrap_or_else(|e| e.into_inner());
             let key = httpmw::bucket_key(self.ip);
@@ -450,12 +450,12 @@ impl Drop for Slot {
             }
             let mut departed = None;
             if let Some(conn) = state.conns.remove(&self.id) {
-                if let Some(player) = conn.player {
-                    if let Some(ids) = state.by_player.get_mut(&player) {
+                if let Some(user) = conn.user {
+                    if let Some(ids) = state.by_user.get_mut(&user) {
                         ids.retain(|id| *id != self.id);
                         if ids.is_empty() {
-                            state.by_player.remove(&player);
-                            departed = Some(player);
+                            state.by_user.remove(&user);
+                            departed = Some(user);
                         }
                     }
                 }
@@ -474,9 +474,9 @@ impl Drop for Slot {
         // make the stop grace elapse in full.
         self.hub.drained.notify_waiters();
         // Announced from the release path, not from the connection task, so a connection
-        // that was aborted or panicked still reports its player's departure.
-        if let Some(player) = departed {
-            self.hub.announce(&player, false);
+        // that was aborted or panicked still reports its user's departure.
+        if let Some(user) = departed {
+            self.hub.announce(&user, false);
         }
     }
 }

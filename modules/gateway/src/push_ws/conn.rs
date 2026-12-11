@@ -137,12 +137,12 @@ async fn run(
     };
     // Admitted against `AuthReq::User`, which denies a missing bearer and resolves an
     // identity only from a verified session, so both are `Some` here.
-    let (Some(player), Some(bearer)) = (identity.user_id().map(str::to_string), creds.bearer)
+    let (Some(user), Some(bearer)) = (identity.user_id().map(str::to_string), creds.bearer)
     else {
         return write_close(&mut socket, CloseCode::Unauthorized, limits.write_deadline).await;
     };
 
-    let bound = slot.hub.bind(slot.id, &player);
+    let bound = slot.hub.bind(slot.id, &user);
     let first = bound.as_ref().is_some_and(|bound| bound.first);
     if let Some(evicted) = bound.and_then(|bound| bound.evicted) {
         evicted.close(CloseCode::Replaced);
@@ -150,15 +150,15 @@ async fn run(
     enqueue_ack(&slot.queue, slot.id);
 
     // `first` was decided inside `bind`, under the guard that pushed this connection onto
-    // the player's deque; announcing here, with that guard gone, is the emission only.
+    // the user's deque; announcing here, with that guard gone, is the emission only.
     if first {
-        slot.hub.announce(&player, true);
+        slot.hub.announce(&user, true);
     }
 
     // The matching offline announcement belongs to `Slot::drop`, which runs when this
     // returns — and on the paths this never returns from.
     let inbound = Inbound::new(front, &slot, bearer, creds.api_key, &limits);
-    serve(inbound, &mut wake, &mut socket, &player).await;
+    serve(inbound, &mut wake, &mut socket, &user).await;
 }
 
 /// Queues the handshake ack on the reply lane, so no event backlog can evict or delay it.
@@ -200,7 +200,7 @@ pub(crate) async fn handshake(
                 // the grace of a stopping process.
                 out = slot.queue.recv(wake) => match out {
                     Some(Outbound::Close(code)) => return Err(Some(code)),
-                    // `HubState::resolve` never names a connection with no player, so a
+                    // `HubState::resolve` never names a connection with no user, so a
                     // frame here would mean the hub addressed an unauthenticated socket —
                     // a routing defect, not a frame to swallow.
                     Some(Outbound::Text(_) | Outbound::Result(..)) => {
@@ -237,7 +237,7 @@ async fn serve(
     mut inbound: Inbound<'_>,
     wake: &mut mpsc::Receiver<()>,
     socket: &mut WebSocket,
-    player: &str,
+    user: &str,
 ) {
     let slot = inbound.slot;
     let limits = inbound.limits;
@@ -319,10 +319,10 @@ async fn serve(
                     break;
                 }
                 match inbound.front.reverify_push(&inbound.bearer).await {
-                    Ok(identity) if identity.user_id() == Some(player) => {
+                    Ok(identity) if identity.user_id() == Some(user) => {
                         last_ok = Instant::now();
                     }
-                    // A token that now resolves to a DIFFERENT player is not this
+                    // A token that now resolves to a DIFFERENT user is not this
                     // connection's credential any more.
                     Ok(_) => {
                         close = Some(CloseCode::Unauthorized);
@@ -428,7 +428,7 @@ impl<'a> Inbound<'a> {
         let api_key = self.api_key.clone();
         let timeout = self.limits.invoke_timeout;
         self.tasks.spawn(async move {
-            let dispatch = front.handle_player(invoke.method, Some(bearer), api_key, payload);
+            let dispatch = front.handle_client_plane(invoke.method, Some(bearer), api_key, payload);
             // A Local op runs domain code in this task: a panic in it must still answer the
             // invoke, or the client waits forever on an id that will never come back.
             let bounded = AssertUnwindSafe(tokio::time::timeout(timeout, dispatch));

@@ -8,7 +8,7 @@ use opsapi::{Error, Status};
 
 /// Caps the request body the gateway buffers before decoding an operation, so a
 /// hostile client cannot make the front-handler allocate without bound. 1 MiB is
-/// comfortably above any player operation's request (matches Go's `maxBodyBytes`,
+/// comfortably above any user operation's request (matches Go's `maxBodyBytes`,
 /// and `edge::MAX_CLIENT_FRAME` mirrors it on the QUIC plane).
 pub(crate) const MAX_BODY_BYTES: usize = 1 << 20;
 
@@ -16,7 +16,7 @@ pub(crate) const MAX_BODY_BYTES: usize = 1 << 20;
 /// macro generates (`tools/rpc-macro`'s `gen_response_struct`): the field is **`err`**
 /// (not `error`), an empty `err` is omitted (`skip_serializing_if`), and [`Status`]
 /// serializes as its bare variant name. Emitting the macro's own grammar means a
-/// player client decodes ONE envelope shape whether the outcome came from the
+/// a client decodes ONE envelope shape whether the outcome came from the
 /// provider or from the front. (Value-typed responses also carry a `#[serde(default)]`
 /// `value` field, so its absence here still parses on the generated client.)
 #[derive(serde::Serialize)]

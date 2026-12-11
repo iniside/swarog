@@ -1,5 +1,5 @@
 //! The shared two-plane front door: one slot registry, one route table, one admission
-//! seam, and the HTTP and player handlers that dispatch through both.
+//! seam, and the HTTP and client-plane handlers that dispatch through both.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// The front-door façade both public planes dispatch through. The HTTP fallback
-/// ([`FrontDoor::router`]) and the player-QUIC handler ([`FrontDoor::player_handler`])
+/// ([`FrontDoor::router`]) and the client-plane handler ([`FrontDoor::client_plane_handler`])
 /// hold the SAME slot registry, verifier, and once-built route table, so route
 /// matching, the auth-once trust boundary, and Local/Remote backend selection are one
 /// code path regardless of which transport a request arrived on — a fix on one plane
@@ -207,25 +207,25 @@ impl FrontDoor {
             )
     }
 
-    /// The player-plane dispatch handler, installed on an [`edge::ClientPlaneServer`].
+    /// The client-plane dispatch handler, installed on an [`edge::ClientPlaneServer`].
     ///
     /// The PINNED response grammar: every FRONT-originated domain outcome — auth
     /// failures included — returns handler `Ok(bytes)` where `bytes` is the generated
     /// response envelope `{status, err}` (the field is `err`, exactly the `#[rpc]`
     /// macro's shape — see [`front_envelope`]). The transport-level `Err` (which the
-    /// player server surfaces as `ok:false`) is reserved for transport faults and is
-    /// NEVER used for a domain failure, so a player client decodes ONE grammar:
+    /// client-plane server surfaces as `ok:false`) is reserved for transport faults and is
+    /// NEVER used for a domain failure, so a client decodes ONE grammar:
     /// check `ok`, then decode the payload and check `status`.
-    pub fn player_handler(self: &Arc<Self>) -> edge::ClientPlaneHandler {
+    pub fn client_plane_handler(self: &Arc<Self>) -> edge::ClientPlaneHandler {
         let front = self.clone();
         Arc::new(move |method, token, api_key, payload| {
             let front = front.clone();
-            Box::pin(async move { Ok(front.handle_player(method, token, api_key, payload).await) })
+            Box::pin(async move { Ok(front.handle_client_plane(method, token, api_key, payload).await) })
         })
     }
 
-    /// One player-plane call: the same match → auth-once → dispatch the HTTP handler
-    /// runs, minus the HTTP body/path translation (the player speaks the wire request
+    /// One client-plane call: the same match → auth-once → dispatch the HTTP handler
+    /// runs, minus the HTTP body/path translation (the client speaks the wire request
     /// shape directly, so there is no `OpBinding::decode`/`encode` on this path).
     ///
     ///   1. **Well-formedness gate:** the payload must be JSON. Without this gate,
@@ -240,15 +240,15 @@ impl FrontDoor {
     ///      session auth, same order as the HTTP plane: missing → Unauthorized,
     ///      unknown/revoked → Unauthorized, policy miss → Forbidden.
     ///   4. **Auth-once:** `token` is ATTACKER-CONTROLLED input (a claim, not an
-    ///      identity — the player envelope carries no identity field by design).
+    ///      identity — the client envelope carries no identity field by design).
     ///      For an `AuthReq::User` op it is required and verified via the
-    ///      [`SessionVerifier`]; only the VERIFIED player_id becomes the `Identity`
+    ///      [`SessionVerifier`]; only the VERIFIED user_id becomes the `Identity`
     ///      threaded downstream, and nothing downstream re-verifies. `AuthReq::None`
     ///      runs with `Identity::none()`.
     ///   5. **Dispatch** and return the wire response bytes VERBATIM — the domain
     ///      `Status` already rides inside the generated response envelope. A backend
     ///      `Err(opsapi::Error)` is re-serialized as the same `{status, err}` shape.
-    pub(crate) async fn handle_player(
+    pub(crate) async fn handle_client_plane(
         &self,
         method: String,
         token: Option<String>,
@@ -260,16 +260,16 @@ impl FrontDoor {
             return front_envelope(Status::Invalid, "malformed request payload");
         }
 
-        // One table snapshot for the whole player call (match + dispatch); `table()` returns
+        // One table snapshot for the whole client call (match + dispatch); `table()` returns
         // an owned `Arc`, so no `.clone()` is needed.
         let table = self.table();
 
-        // (2) Method match — miss means not player-reachable (the allow-list gate).
+        // (2) Method match — miss means not client-reachable (the allow-list gate).
         let Some(route) = table.find_by_method(&method) else {
             return front_envelope(Status::NotFound, "unknown operation");
         };
 
-        // (3)+(4) Credential admission — the api-key check THEN (for a player-auth op)
+        // (3)+(4) Credential admission — the api-key check THEN (for a user-auth op)
         // the session verify, the WHOLE thing bounded by the process's admission
         // budget (see [`FrontDoor::admit`]). A hung key/session backend surfaces as the
         // pinned `Unavailable` envelope, never a leaked handler. The denial renders
@@ -287,7 +287,7 @@ impl FrontDoor {
             Err(denial) => return front_envelope(denial.status(), denial.message()),
         };
 
-        // (5) Dispatch; the wire response IS the player response (envelope included).
+        // (5) Dispatch; the wire response IS the client response (envelope included).
         match table.dispatch(&route.op, identity, payload).await {
             Ok(bytes) => bytes,
             Err(e) => front_envelope(e.status, &e.msg),
@@ -305,7 +305,7 @@ impl FrontDoor {
     ///
     /// A fired timeout is [`AdmissionDenial::Timeout`], which each front renders into the
     /// SAME existing `Unavailable` class it already uses for a verifier outage (503 on
-    /// HTTP, the `Unavailable` envelope on the player plane) — zero new status mappings.
+    /// HTTP, the `Unavailable` envelope on the client plane) — zero new status mappings.
     ///
     /// **RAII-safety the timeout relies on:** dropping the timed-out future is safe.
     /// `RealKeyVerifier`'s flight lock is an `Arc<tokio::sync::Mutex<()>>` held via
@@ -351,8 +351,8 @@ impl FrontDoor {
             .await
             .map_err(AdmissionDenial::Key)?;
 
-        // (b) Auth-once: the single trust boundary. For a player-auth op the bearer is
-        // required and verified; only the VERIFIED player_id becomes the identity.
+        // (b) Auth-once: the single trust boundary. For a user-auth op the bearer is
+        // required and verified; only the VERIFIED user_id becomes the identity.
         verify_bearer(&*self.verifier, bearer, auth).await
     }
 
@@ -362,7 +362,7 @@ impl FrontDoor {
     ///
     /// The caller decides what each denial means for the connection — in particular
     /// [`AdmissionDenial::SessionUnavailable`]/[`AdmissionDenial::Timeout`] must not end
-    /// it, or an accounts blip would disconnect every player at once.
+    /// it, or an accounts blip would disconnect every user at once.
     ///
     /// It applies the budget itself rather than going through [`FrontDoor::admit`]: there
     /// is no key check to share the deadline with, and re-running one would consult the

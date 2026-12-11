@@ -1,4 +1,4 @@
-//! The bearer-token → player_id verifier the gateway consults at its single
+//! The bearer-token → user_id verifier the gateway consults at its single
 //! auth-once seam. A consumer-defined interface (CLAUDE.md rule 4): the gateway
 //! depends on the *capability* to verify a token, not on the `accounts` module.
 //!
@@ -29,12 +29,12 @@ use serde::Deserialize;
 /// The single non-auth failure class of a [`SessionVerifier::verify`]: the verifier
 /// has no current answer from accounts and so cannot say whether the token is valid. It is DISTINCT from `Ok(None)` (the token is definitively
 /// missing/invalid): an outage must surface as 503/`Status::Unavailable` (retry may
-/// succeed), never masquerade as an invalid session (which would log players out en
+/// succeed), never masquerade as an invalid session (which would log users out en
 /// masse the moment accounts blips).
 #[derive(Debug)]
 pub struct VerifyUnavailable;
 
-/// Verifies a bearer token and returns the caller's `player_id`, `Ok(None)` when the
+/// Verifies a bearer token and returns the caller's `user_id`, `Ok(None)` when the
 /// token is missing/invalid, or `Err(VerifyUnavailable)` when the verifier itself is
 /// unreachable (an accounts outage — a retryable dependency failure, NOT an invalid
 /// session). The gateway calls this at exactly one place — the front handler, after
@@ -49,8 +49,8 @@ pub trait SessionVerifier: Send + Sync {
 const DEV_PREFIX: &str = "dev-";
 
 /// A dev-only [`SessionVerifier`] standing in for the real `accounts` token
-/// verification. It accepts a token shaped **`dev-<player_id>`** and returns the
-/// suffix verbatim as the player_id (e.g. `dev-alice` → `alice`,
+/// verification. It accepts a token shaped **`dev-<user_id>`** and returns the
+/// suffix verbatim as the user_id (e.g. `dev-alice` → `alice`,
 /// `dev-4f9c…-uuid` → `4f9c…-uuid`); ANY other token is rejected. It emits a single
 /// loud warning the first time it is consulted, so it is impossible to run this in
 /// production without noticing dev auth is on.
@@ -78,12 +78,12 @@ impl SessionVerifier for DevSessionVerifier {
         }
         self.warned.call_once(|| {
             tracing::warn!(
-                "DEV SESSION AUTH IS ON: the gateway accepts any `Bearer dev-<player_id>` token \
-                 as a verified player. This is a dev stand-in for `accounts` — NEVER run \
+                "DEV SESSION AUTH IS ON: the gateway accepts any `Bearer dev-<user_id>` token \
+                 as a verified user. This is a dev stand-in for `accounts` — NEVER run \
                  it in production."
             );
         });
-        // `dev-` prefix with a non-empty suffix → that suffix is the player_id. The
+        // `dev-` prefix with a non-empty suffix → that suffix is the user_id. The
         // dev verifier never has an outage — it is a pure prefix match.
         Ok(match token.strip_prefix(DEV_PREFIX) {
             Some(pid) if !pid.is_empty() => Some(pid.to_string()),
@@ -232,7 +232,7 @@ impl Loaded {
     }
 
     /// The checks every request runs, a cache hit included: `exp` with the leeway, a non-empty
-    /// `sub`, and no family, player or client revocation in this snapshot refusing the token.
+    /// `sub`, and no family, user or client revocation in this snapshot refusing the token.
     fn admits(&self, claims: &AccessClaims, unix_now: i64) -> bool {
         if expired(claims.exp, unix_now) || claims.sub.is_empty() {
             return false;
@@ -489,7 +489,7 @@ pub(crate) fn resolve_verifier_with(
     if dev_verifier {
         tracing::warn!(
             "gateway: no accounts.token_state capability in this process; GATEWAY_DEV_VERIFIER \
-             is explicitly set, so falling back to DevSessionVerifier (dev-<player_id> tokens)"
+             is explicitly set, so falling back to DevSessionVerifier (dev-<user_id> tokens)"
         );
         return Ok(ResolvedVerifier { verifier: Arc::new(DevSessionVerifier::new()), pull: None });
     }

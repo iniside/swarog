@@ -8,7 +8,7 @@
 use lifecycle::{Context, Module, ProcessWiring};
 
 /// Build the real module set (standalone wiring: empty `ProcessWiring` → default peer
-/// addresses, no edge-list resolver, no player edge), run register-all then init-all (the
+/// addresses, no edge-list resolver, no client plane), run register-all then init-all (the
 /// lifecycle two-phase order), and assert:
 ///   1. every module's `register` SUCCEEDS (the zero-factory bail no longer fires on the
 ///      peer-only describe stubs), and

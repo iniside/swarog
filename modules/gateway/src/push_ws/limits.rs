@@ -41,9 +41,9 @@ pub struct PushLimits {
     pub max_connections: usize,
     /// Sockets one resolved client IP may hold (see [`PushLimits::trusted_proxies`]).
     pub max_per_ip: usize,
-    /// Sockets one player may hold across devices. The longest-bound one is closed when a
-    /// new one would exceed this, so a player's newest device always connects.
-    pub max_per_player: usize,
+    /// Sockets one user may hold across devices. The longest-bound one is closed when a
+    /// new one would exceed this, so a user's newest device always connects.
+    pub max_per_user: usize,
     /// Event frames one connection may have pending, TOTAL across its hub lanes, before
     /// the queue evicts the oldest frame of its longest lane. Replies (ack, results) are
     /// not counted and never evicted.
@@ -61,7 +61,7 @@ pub struct PushLimits {
     /// written).
     pub reverify_interval: Duration,
     /// How long a connection may keep running while re-verification is UNAVAILABLE.
-    /// An accounts outage must not log every player out, so an unavailable verdict
+    /// An accounts outage must not log every user out, so an unavailable verdict
     /// keeps the connection — but not forever.
     pub max_stale: Duration,
     /// How long a bound connection may go without any inbound frame before the re-verify
@@ -96,7 +96,7 @@ impl Default for PushLimits {
         PushLimits {
             max_connections: 100_000,
             max_per_ip: 64,
-            max_per_player: 8,
+            max_per_user: 8,
             queue_depth: 64,
             max_frame_bytes: 128 * 1024,
             handshake_grace: Duration::from_secs(10),
@@ -216,7 +216,7 @@ impl PushLimits {
                 d.max_connections,
             )?,
             max_per_ip: count(MAX_PER_IP, get(MAX_PER_IP), d.max_per_ip)?,
-            max_per_player: count(MAX_PER_PLAYER, get(MAX_PER_PLAYER), d.max_per_player)?,
+            max_per_user: count(MAX_PER_USER, get(MAX_PER_USER), d.max_per_user)?,
             queue_depth: count(QUEUE_DEPTH, get(QUEUE_DEPTH), d.queue_depth)?,
             max_frame_bytes: count(MAX_FRAME_BYTES, get(MAX_FRAME_BYTES), d.max_frame_bytes)?,
             handshake_grace: ms(HANDSHAKE_MS, get(HANDSHAKE_MS), d.handshake_grace)?,
@@ -248,7 +248,7 @@ impl PushLimits {
 /// environment under exactly these names and cannot drift from the parser.
 pub(crate) const MAX_CONNECTIONS: &str = "PUSH_MAX_CONNECTIONS";
 pub(crate) const MAX_PER_IP: &str = "PUSH_MAX_CONNECTIONS_PER_IP";
-pub(crate) const MAX_PER_PLAYER: &str = "PUSH_MAX_CONNECTIONS_PER_PLAYER";
+pub(crate) const MAX_PER_USER: &str = "PUSH_MAX_CONNECTIONS_PER_USER";
 pub(crate) const QUEUE_DEPTH: &str = "PUSH_QUEUE_DEPTH";
 pub(crate) const MAX_FRAME_BYTES: &str = "PUSH_MAX_FRAME_BYTES";
 pub(crate) const HANDSHAKE_MS: &str = "PUSH_HANDSHAKE_TIMEOUT_MS";

@@ -3,7 +3,7 @@
 //! verifier, and deliberately the same shape: a consumer-defined trait (rule 4), a
 //! REAL adapter over the `apikeys.keys` capability (`apikeysapi::Keys`, a CONTRACT
 //! crate — never the impl), resolved from the registry at gateway `init`, and an
-//! explicit-only dev escape hatch. A session bearer authorizes the *player*; a key
+//! explicit-only dev escape hatch. A session bearer authorizes the *user*; a key
 //! authorizes the *client class* — orthogonal checks, both enforced at the front.
 //!
 //! Unlike sessions, key lookups sit on EVERY request (both planes), so the real
@@ -75,7 +75,7 @@ pub trait KeyVerifier: Send + Sync {
 
 /// The four ways the front denies a request at the key check. One evaluation
 /// ([`check_api_key`]) serves BOTH planes; only the response envelope differs, so the
-/// message + status mapping lives here and cannot drift between HTTP and player-QUIC.
+/// message + status mapping lives here and cannot drift between HTTP and the client plane.
 pub(crate) enum KeyDenial {
     /// No key was presented at all (no `X-Api-Key` header / no `api_key` field).
     Missing,

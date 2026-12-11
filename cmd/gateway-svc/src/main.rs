@@ -19,7 +19,7 @@
 //! `APIKEYS_DEV_ALLOW=1` is explicitly set.
 //!
 //! Two public planes, one shared `FrontDoor`: HTTP (`PORT`, default `:8082`) and the
-//! player-facing QUIC front (`CLIENT_EDGE_ADDR`, default `:9100`) — server-cert-only
+//! client-facing QUIC front (`CLIENT_EDGE_ADDR`, default `:9100`) — server-cert-only
 //! TLS, bearer-in-envelope auth verified once at the front against the matched op's
 //! `AuthReq`, method allow-listed dispatch (never a blind prefix relay). Ports are set
 //! by the run scripts, not here.
@@ -87,10 +87,10 @@ async fn main() -> anyhow::Result<()> {
     // Every public front main parses TLS via `TlsFronts::from_values` and pins ring above.
     let tls = app::TlsFronts::from_values(|k| std::env::var(k).ok())?;
 
-    // One shared player-facing QUIC server for this process; `Gateway::with_player_edge`
+    // One shared client-facing QUIC server for this process; `Gateway::with_client_plane`
     // installs the front's dispatch handler onto it during `init`, and `app::run`
-    // `listen`s the same handle after Build — this IS the QUIC player front door.
-    let player = Arc::new(Mutex::new(edge::ClientPlaneServer::new()));
+    // `listen`s the same handle after Build — this IS the QUIC client front door.
+    let client_plane = Arc::new(Mutex::new(edge::ClientPlaneServer::new()));
 
     // No provider modules: `Stub`s stand in for every fronted provider, so this process
     // hosts no schema and every op dispatches Remote over the edge. `remote` is generic
@@ -149,7 +149,7 @@ async fn main() -> anyhow::Result<()> {
         .map(|f| f as &dyn Fn(&'static str) -> remote::PeerListResolver);
     let mods = gateway_svc::modules(
         &wiring,
-        Some(player.clone()),
+        Some(client_plane.clone()),
         edge_mk_ref,
         Some(push_limits_from_env()?),
     );
@@ -170,7 +170,7 @@ async fn main() -> anyhow::Result<()> {
     // `with_rate_limit_default(20.0, 40)`: the front door ALWAYS rate limits (Go's
     // `cmd/gateway-svc` values), unlike a module host where it is opt-in. `RATE_LIMIT_RPS`
     // / `RATE_LIMIT_BURST` / `TRUSTED_PROXY_CIDRS` env still override. The limiter fronts
-    // the HTTP plane (ops + every passthrough alike); the player QUIC
+    // the HTTP plane (ops + every passthrough alike); the client QUIC
     // front is not rate limited (HTTP-plane concern, Go parity).
     app::run(
         app::Config::from_env()
@@ -179,7 +179,7 @@ async fn main() -> anyhow::Result<()> {
             .with_tls(tls),
         mods,
         Some(Arc::new(Mutex::new(edge::Server::new()))),
-        Some(player),
+        Some(client_plane),
     )
     .await
 }

@@ -178,7 +178,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9008",
     },
-    // wallet's player reads (`GET /wallet/me`, `GET /wallet/currencies`) front here
+    // wallet's user reads (`GET /wallet/me`, `GET /wallet/currencies`) front here
     // Remote over the mTLS edge; like the other pure-HTTP providers its routes arrive
     // through `__describe`, so this table supplies only the address.
     AddrSpec {
@@ -187,7 +187,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9010",
     },
-    // notifications' player ops (list/mark_read/delete) front here Remote over the
+    // notifications' user ops (list/mark_read/delete) front here Remote over the
     // mTLS edge; like the other pure-HTTP providers its routes arrive through
     // `__describe`, so this table supplies only the address.
     AddrSpec {
@@ -196,7 +196,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9011",
     },
-    // friends' player ops (request/accept/decline/remove/list/pending) front here
+    // friends' user ops (request/accept/decline/remove/list/pending) front here
     // Remote over the mTLS edge; like the other pure-HTTP providers its routes arrive
     // through `__describe`, so this table supplies only the address.
     AddrSpec {
@@ -205,7 +205,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9014",
     },
-    // groups' player ops front here Remote over the mTLS edge; like the other
+    // groups' user ops front here Remote over the mTLS edge; like the other
     // pure-HTTP providers its routes arrive through `__describe`, so this table
     // supplies only the address.
     AddrSpec {
@@ -214,7 +214,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9015",
     },
-    // storage's player ops (put/get/delete/list) front here Remote over the mTLS edge;
+    // storage's user ops (put/get/delete/list) front here Remote over the mTLS edge;
     // like the other pure-HTTP providers its routes arrive through `__describe`, so this
     // table supplies only the address.
     AddrSpec {
@@ -223,7 +223,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9016",
     },
-    // party's player ops front here Remote over the mTLS edge; like the other pure-HTTP
+    // party's user ops front here Remote over the mTLS edge; like the other pure-HTTP
     // providers its routes arrive through `__describe`, so this table supplies only the
     // address.
     AddrSpec {
@@ -232,7 +232,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9017",
     },
-    // review's player ops front here Remote over the mTLS edge; like the other pure-HTTP
+    // review's user ops front here Remote over the mTLS edge; like the other pure-HTTP
     // providers its routes arrive through `__describe`, so this table supplies only the
     // address.
     AddrSpec {
@@ -241,7 +241,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9020",
     },
-    // lore's player ops front here Remote over the mTLS edge; like the other pure-HTTP
+    // lore's user ops front here Remote over the mTLS edge; like the other pure-HTTP
     // providers its routes arrive through `__describe`, so this table supplies only the
     // address. lore-svc's HTTP origin is a separate spec below (`LORE_HTTP_ADDR`).
     AddrSpec {

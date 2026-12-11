@@ -31,7 +31,7 @@ pub(crate) enum ClientFrame {
     ///
     /// A join is NOT permission-checked and is not meant to be: any authenticated client
     /// may name any group, so a group addresses an audience, never a privilege. Nothing
-    /// only some players may see can be addressed by group alone.
+    /// only some users may see can be addressed by group alone.
     Join { group: String },
     /// Removes this connection from a group. Membership also dies with the connection —
     /// it is per-process, is not restored on a reconnect, and the client rejoins.
@@ -48,7 +48,7 @@ pub(crate) struct Kind<'a> {
     pub(crate) kind: std::borrow::Cow<'a, str>,
 }
 
-/// `{"type":"invoke","id":…,"method":…,"payload":{…}}`: one player op over this socket,
+/// `{"type":"invoke","id":…,"method":…,"payload":{…}}`: one user op over this socket,
 /// answered by a `result` frame with the same `id`. Parsed apart from [`ClientFrame`]
 /// because a `RawValue` does not deserialize inside an internally tagged enum.
 #[derive(serde::Deserialize)]
@@ -62,7 +62,7 @@ pub(crate) struct InvokeFrame {
 /// The presence payload published on [`PRESENCE_TOPIC`](crate::push_ws::limits::PRESENCE_TOPIC).
 #[derive(serde::Serialize)]
 pub(crate) struct Presence<'a> {
-    pub(crate) player_id: &'a str,
+    pub(crate) user_id: &'a str,
     pub(crate) online: bool,
 }
 
@@ -81,7 +81,7 @@ pub(crate) enum ServerFrame<'a> {
         topic: &'a str,
         payload: String,
     },
-    /// The answer to the `invoke` with the same `id`: `handle_player`'s envelope verbatim.
+    /// The answer to the `invoke` with the same `id`: `handle_client_plane`'s envelope verbatim.
     Result { id: i64, response: &'a RawValue },
     /// The connection is ending, and why.
     Close {
@@ -97,7 +97,7 @@ pub(crate) enum ServerFrame<'a> {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CloseCode {
     /// No bearer, or one the session verifier definitively rejected at bind time; also
-    /// sent on re-verify when the bearer now resolves to a different player.
+    /// sent on re-verify when the bearer now resolves to a different user.
     Unauthorized,
     /// No api key, or one the store definitively does not know.
     ApiKey,
@@ -112,7 +112,7 @@ pub(crate) enum CloseCode {
     /// `reason` text is also the body of the HTTP 503 an aggregate cap answers before the
     /// upgrade.
     Capacity,
-    /// This player connected from more devices than the per-player cap allows and this
+    /// This user connected from more devices than the per-user cap allows and this
     /// was the oldest.
     Replaced,
     /// Re-verification stopped accepting the bind-time bearer — an expired token and a
@@ -178,7 +178,7 @@ impl CloseCode {
             CloseCode::HandshakeTimeout => "no handshake within the grace period",
             CloseCode::Protocol => "malformed handshake frame",
             CloseCode::Capacity => "push capacity exhausted",
-            CloseCode::Replaced => "replaced by a newer connection for this player",
+            CloseCode::Replaced => "replaced by a newer connection for this user",
             CloseCode::SessionExpired => "session no longer valid",
             CloseCode::Shutdown => "server shutting down",
             CloseCode::BadFrame => "malformed invoke frame",

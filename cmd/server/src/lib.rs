@@ -43,7 +43,7 @@ pub fn modules(
 ) -> Vec<Box<dyn Module>> {
     let mut gw = gateway::Gateway::new();
     if let Some(p) = player {
-        gw = gw.with_player_edge(p);
+        gw = gw.with_client_plane(p);
     }
     if let Some(budget) = wiring.admission_budget() {
         gw = gw.with_admission_budget(budget);

@@ -7,9 +7,9 @@
 //!   - **HTTP** — one axum FALLBACK handler mounted onto the shared `Context` router,
 //!     so `app` stays topology-blind (the leaf-slot seam). Port of Go's
 //!     `modules/gateway` (`gateway.go` + `backend.go`).
-//!   - **Player QUIC** — an [`edge::ClientPlaneHandler`] installed on a shared
+//!   - **Client QUIC** — an [`edge::ClientPlaneHandler`] installed on a shared
 //!     [`edge::ClientPlaneServer`] (when `main` wires one via
-//!     [`Gateway::with_player_edge`]). The player speaks the wire request shape
+//!     [`Gateway::with_client_plane`]). The client speaks the wire request shape
 //!     directly, so this plane skips the HTTP body/path translation but shares
 //!     EVERYTHING else: the same route table, the same auth-once boundary, the same
 //!     backend selection.
@@ -26,7 +26,7 @@
 //!      the passthroughs) never reach this check by construction.
 //!   3. **Auth-once:** for an `AuthReq::User` op it verifies the `Authorization:
 //!      Bearer <token>` header via the [`SessionVerifier`] and threads the resolved
-//!      player_id as an `opsapi::Identity`. This is the SINGLE trust boundary —
+//!      user_id as an `opsapi::Identity`. This is the SINGLE trust boundary —
 //!      downstream (local invoker or peer over the edge) never re-verifies. An
 //!      `AuthReq::None` op runs with `Identity::none()`.
 //!   4. **Decode** the HTTP body + matched path wildcards into the wire request via
@@ -41,8 +41,8 @@
 //!      domain `Status` (→ its HTTP code); an `Ok` writes the op's declared `success`
 //!      code with the domain body.
 //!
-//! A player-QUIC request runs the same match/auth/dispatch, minus the HTTP
-//! translation — see [`FrontDoor::player_handler`] for the pinned response grammar.
+//! A client-plane request runs the same match/auth/dispatch, minus the HTTP
+//! translation — see [`FrontDoor::client_plane_handler`] for the pinned response grammar.
 //!
 //! Beside the fallback the router carries ONE fixed route, `GET /push`: the server→client
 //! WebSocket (see `push_ws`). It is credentialed through the same authorities — the api
@@ -76,7 +76,7 @@
 //! advertising a method outside its own provider prefix — fails startup loudly), a describe
 //! FETCH failure is tolerated (error-keeps-last per peer). The
 //! module stays topology-blind — the composition root decides the mode, exactly as it
-//! decides [`Gateway::with_player_edge`]. The monolith/standalone path above is UNCHANGED.
+//! decides [`Gateway::with_client_plane`]. The monolith/standalone path above is UNCHANGED.
 
 mod admit;
 mod backend;
@@ -177,7 +177,7 @@ const POOL_STOP_BUDGET: Duration = Duration::from_secs(2);
 // ---------------------------------------------------------------------------
 
 /// The front-door module. Stateless apart from the [`SessionVerifier`] it fronts
-/// auth with and the optional shared [`edge::ClientPlaneServer`] it wires the player
+/// auth with and the optional shared [`edge::ClientPlaneServer`] it wires the client
 /// plane onto; the route table is read lazily from the `Context` on the first
 /// request.
 pub struct Gateway {
@@ -193,11 +193,11 @@ pub struct Gateway {
     /// fallback; absent both, startup FAILS loudly (see `keys::resolve_key_verifier`).
     /// `Some` is a caller-supplied override (tests).
     key_verifier: Option<Arc<dyn KeyVerifier>>,
-    /// When set, the process-wide player-facing QUIC server (built by `main` and
+    /// When set, the process-wide client-facing QUIC server (built by `main` and
     /// passed as a shared handle). `init` installs the
-    /// [`FrontDoor::player_handler`] on it so the process fronts players over QUIC
-    /// as well as HTTP. `None` for a process with no public player port.
-    player_edge: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
+    /// [`FrontDoor::client_plane_handler`] on it so the process fronts clients over QUIC
+    /// as well as HTTP. `None` for a process with no public client port.
+    client_plane: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
     /// HTTP reverse-proxy passthrough routes `(prefix, origin)` the composition root
     /// wired via [`Gateway::with_passthrough`] (e.g. `("/admin", "127.0.0.1:8085")`).
     /// Handed to the [`FrontDoor`]'s [`proxy::ProxyTable`] at `init`. Empty on the
@@ -224,7 +224,7 @@ pub struct Gateway {
     /// slots (which carry no `Operation`s in that process) but from each peer's runtime
     /// `__describe` manifest, re-fetched on [`DESCRIBE_REFRESH_INTERVAL`](crate::describe::DESCRIBE_REFRESH_INTERVAL). The module stays
     /// topology-blind: the composition root decides this exactly as it decides
-    /// [`Gateway::with_player_edge`]/passthroughs — the module never reads env. `false` (the
+    /// [`Gateway::with_client_plane`]/passthroughs — the module never reads env. `false` (the
     /// default) is the monolith/standalone lazy-from-slots path, UNCHANGED.
     describe_routing: bool,
     /// The [`FrontDoor`] built and mounted in `init`, stored so `start` can eagerly
@@ -261,7 +261,7 @@ impl Gateway {
         Gateway {
             verifier: None,
             key_verifier: None,
-            player_edge: None,
+            client_plane: None,
             passthroughs: Vec::new(),
             grpc_passthroughs: Vec::new(),
             admission_budget: None,
@@ -282,7 +282,7 @@ impl Gateway {
         Gateway {
             verifier: Some(verifier),
             key_verifier: None,
-            player_edge: None,
+            client_plane: None,
             passthroughs: Vec::new(),
             grpc_passthroughs: Vec::new(),
             admission_budget: None,
@@ -298,7 +298,7 @@ impl Gateway {
     }
 
     /// Switches this gateway to D2 routing-as-data (builder-style, cmd-injected like
-    /// [`Gateway::with_player_edge`]): the route table is built from each peer's runtime
+    /// [`Gateway::with_client_plane`]): the route table is built from each peer's runtime
     /// `__describe` manifest instead of the process slots, and re-fetched on
     /// [`DESCRIBE_REFRESH_INTERVAL`](crate::describe::DESCRIBE_REFRESH_INTERVAL) so a peer that was DOWN at boot is routed once it comes
     /// up. The managed `cmd/gateway-svc` calls this; the monolith/standalone never does (its
@@ -354,13 +354,13 @@ impl Gateway {
         self
     }
 
-    /// Additionally fronts players over the shared QUIC [`edge::ClientPlaneServer`]
+    /// Additionally fronts clients over the shared QUIC [`edge::ClientPlaneServer`]
     /// (builder-style, composable with [`Gateway::with_verifier`]). `main` constructs
     /// the server, hands the SAME handle here and to `app::run` (which `listen`s it
     /// after Build) — `init` installs the front handler in between, so by the time
     /// the port is open the front is wired.
-    pub fn with_player_edge(mut self, shared: Arc<Mutex<edge::ClientPlaneServer>>) -> Self {
-        self.player_edge = Some(shared);
+    pub fn with_client_plane(mut self, shared: Arc<Mutex<edge::ClientPlaneServer>>) -> Self {
+        self.client_plane = Some(shared);
         self
     }
 }
@@ -380,8 +380,8 @@ impl Module for Gateway {
     // No `requires`: the gateway reads opsapi SLOTS (contributions), not services.
 
     /// Builds ONE [`FrontDoor`] and mounts it on every plane this process fronts:
-    /// the axum fallback always, and — when `main` handed a shared player server —
-    /// the player-QUIC handler too. No I/O. The façade captures the slot registry +
+    /// the axum fallback always, and — when `main` handed a shared client-plane server —
+    /// the client-plane handler too. No I/O. The façade captures the slot registry +
     /// verifier and lazily builds the route table on first request.
     ///
     /// BOTH verifiers are resolved HERE (phase 2) when none was injected: every
@@ -450,8 +450,8 @@ impl Module for Gateway {
             edge::EDGE_SLOT,
             push_ws::deliver_registration(front_door.push_hub()),
         );
-        if let Some(shared) = &self.player_edge {
-            shared.lock().unwrap().set_handler(front_door.player_handler());
+        if let Some(shared) = &self.client_plane {
+            shared.lock().unwrap().set_handler(front_door.client_plane_handler());
         }
         // Stash the façade so `start` can eagerly validate the route table.
         let _ = self.front_door.set(front_door);
@@ -521,7 +521,7 @@ impl Module for Gateway {
     ///    ([`FrontDoor::stop_pools`]) — each pool runs a probe task per instance plus a live
     ///    QUIC connection, and NOTHING releases them during teardown: the `FrontDoor` (and
     ///    through it the table and its pools) is retained by [`Gateway::front_door`], the
-    ///    mounted axum router, and the player-edge handler, all of which outlive `stop`. The
+    ///    mounted axum router, and the client-plane handler, all of which outlive `stop`. The
     ///    Arcs do of course die when the process later returns from `main` — so what this
     ///    step buys is not leak-avoidance but a graceful per-instance CONNECTION_CLOSE to
     ///    each peer while there is still a runtime to send it on (see

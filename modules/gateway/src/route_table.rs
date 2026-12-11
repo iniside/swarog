@@ -43,7 +43,7 @@ pub(crate) struct RouteTable {
     /// the erased side cannot be stopped; a `Pool` is only cleaned up by its `Drop` safety
     /// net (probe ABORT, no connection close) and only once its LAST `Arc` goes — which, for
     /// the installed table, is long after module teardown (the `FrontDoor` is retained by
-    /// `Gateway::front_door`, the mounted axum router, and the player handler). Keeping the
+    /// `Gateway::front_door`, the mounted axum router, and the client-plane handler). Keeping the
     /// concrete `Arc<remote::Pool>` here gives [`RouteTable::stop_pools`] the graceful
     /// `Pool::stop` (probe grace-then-abort + connection close) the owning module calls.
     /// Carried across a describe refresh together with its `remotes` entry
@@ -190,8 +190,8 @@ impl RouteTable {
         None
     }
 
-    /// Finds a route by its rpc METHOD name — the player plane's lookup (there is no
-    /// verb/path on that plane). A miss means the method is not player-reachable:
+    /// Finds a route by its rpc METHOD name — the client plane's lookup (there is no
+    /// verb/path on that plane). A miss means the method is not client-reachable:
     /// only `#[http]`-bound ops are ever contributed to the table, so a wire-only
     /// internal method is invisible here by construction.
     pub(crate) fn find_by_method(&self, method: &str) -> Option<&Route> {
@@ -200,7 +200,7 @@ impl RouteTable {
 
     /// Dispatches `op` on the topology-correct backend: a [`LocalBackend`] when this
     /// process holds the invoker, else a [`RemoteBackend`] over the provider's cached
-    /// `remote::Pool`. Serves BOTH planes — the HTTP handler and the player handler
+    /// `remote::Pool`. Serves BOTH planes — the HTTP handler and the client-plane handler
     /// funnel through here.
     ///
     /// **No evict-on-error (C2).** The cached per-provider caller is a self-healing

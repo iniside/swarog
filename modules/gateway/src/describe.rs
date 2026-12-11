@@ -432,7 +432,7 @@ impl DescribeRouter {
     /// keep its describe-FETCHER pools' connections + probe tasks alive, since those DO drop
     /// with the task) past module teardown. The DISPATCH pools are a separate ownership
     /// problem: they live in the installed `RouteTable`, which the `FrontDoor` — retained by
-    /// `Gateway::front_door`, the axum router and the player handler — keeps alive well past
+    /// `Gateway::front_door`, the axum router and the client-plane handler — keeps alive well past
     /// this task, so `Gateway::stop` stops them explicitly via [`FrontDoor::stop_pools`].
     /// `stop_rx` is observed only between passes; see [`DESCRIBE_STOP_GRACE`].
     pub(crate) fn spawn(

@@ -6,11 +6,11 @@
 //! back from [`ProcessWiring::peer_set_or`] (a one-element default set) —
 //! `register`/`init` do no I/O, so a dummy peer address is safe.
 //!
-//! `player` is the ONE runtime handle this lib is not allowed to construct itself
+//! `client_plane` is the ONE runtime handle this lib is not allowed to construct itself
 //! (Step 10's gateway-svc carve-out): `main.rs` owns the `Arc<Mutex<edge::ClientPlaneServer>>`
-//! socket handle and decides whether to install it via `with_player_edge` — a
+//! socket handle and decides whether to install it via `with_client_plane` — a
 //! checker passes `None` so it never touches a real QUIC listener. Gateway hosts no
-//! durable subscription either way, so the player-edge presence is invisible to
+//! durable subscription either way, so the client-plane presence is invisible to
 //! `topiccheck`/`requirecheck`'s recorded event/require graph.
 
 use std::sync::{Arc, Mutex};
@@ -40,7 +40,7 @@ fn edge_peer(
 
 pub fn modules(
     wiring: &ProcessWiring,
-    player: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
+    client_plane: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
     // `Some` only in managed boot (`main.rs` owns `addrs::edge_list_resolver`, bound to the
     // agent URL): each edge stub's capability caller is then a round-robin `remote::Pool`
     // re-resolving the live instance LIST. `None` in standalone and in the `checkmodules`
@@ -58,8 +58,8 @@ pub fn modules(
     // gateway module drives the describe fetch. A new `#[http]` op on any svc lights up here
     // with zero changes to this process.
     let mut gw = gateway::Gateway::new().with_describe_routing();
-    if let Some(p) = player {
-        gw = gw.with_player_edge(p);
+    if let Some(p) = client_plane {
+        gw = gw.with_client_plane(p);
     }
     for (prefix, origin) in wiring.passthrough() {
         gw = gw.with_passthrough(prefix, origin);
@@ -118,7 +118,7 @@ pub fn modules(
         // wallet is pure-HTTP from this front door's point of view: it exposes
         // `GET /wallet/me` + `GET /wallet/currencies` (routes arriving via `__describe`)
         // and the gateway consumes NO wallet capability of its own — nothing here
-        // `require`s `dyn Wallet`/`dyn Player`. So `describe_peer` (peer-only, zero
+        // `require`s `dyn Wallet`/`dyn User`. So `describe_peer` (peer-only, zero
         // factories), never `Stub::new`, whose zero-factory bail exists to catch a
         // forgotten `provide_factories()` on a stub that WAS meant to provide one.
         Box::new(remote::Stub::describe_peer(
@@ -143,7 +143,7 @@ pub fn modules(
             "friends",
             edge_peer(wiring, edge_list_resolver, "friends", "127.0.0.1:9014"),
         )),
-        // groups is pure-HTTP from this front door's point of view (its player-facing
+        // groups is pure-HTTP from this front door's point of view (its user-facing
         // membership/invite ops, routes arriving via `__describe`); the gateway consumes
         // no groups capability of its own. `describe_peer`, never `Stub::new` — `groupsrpc`
         // deliberately exposes no `remote_factories()`, and `Stub::new` with an empty
@@ -161,7 +161,7 @@ pub fn modules(
             "storage",
             edge_peer(wiring, edge_list_resolver, "storage", "127.0.0.1:9016"),
         )),
-        // party is pure-HTTP from this front door's point of view (its player-facing ops,
+        // party is pure-HTTP from this front door's point of view (its user-facing ops,
         // routes arriving via `__describe`); the gateway consumes no party capability of
         // its own. `describe_peer`, never `Stub::new` — `partyrpc` deliberately exposes
         // no `remote_factories()`, and `Stub::new` with an empty factory list
@@ -170,7 +170,7 @@ pub fn modules(
             "party",
             edge_peer(wiring, edge_list_resolver, "party", "127.0.0.1:9017"),
         )),
-        // review is pure-HTTP from this front door's point of view (its player-facing merge
+        // review is pure-HTTP from this front door's point of view (its user-facing merge
         // request ops, routes arriving via `__describe`); the gateway consumes no review
         // capability of its own. `describe_peer`, never `Stub::new` — `reviewrpc`
         // deliberately exposes no `remote_factories()`, and `Stub::new` with an empty
@@ -179,7 +179,7 @@ pub fn modules(
             "review",
             edge_peer(wiring, edge_list_resolver, "review", "127.0.0.1:9020"),
         )),
-        // lore is pure-HTTP from this front door's point of view (its player-facing
+        // lore is pure-HTTP from this front door's point of view (its user-facing
         // repository ops, routes arriving via `__describe`); the gateway consumes no lore
         // capability of its own. `describe_peer`, never `Stub::new`: the gateway needs no
         // `lorerpc` factory, and `Stub::new` with an empty factory list `anyhow::bail!`s in

@@ -49,7 +49,7 @@ fn test_limits() -> PushLimits {
     PushLimits {
         max_connections: 16,
         max_per_ip: 16,
-        max_per_player: 2,
+        max_per_user: 2,
         queue_depth: 8,
         max_frame_bytes: 16 * 1024,
         handshake_grace: Duration::from_secs(30),
@@ -80,9 +80,9 @@ fn accept(hub: &Arc<PushHub>, ip: IpAddr) -> (Slot, mpsc::Receiver<()>) {
 }
 
 /// Accepts AND binds — the shape every addressable connection has after its handshake.
-fn bound(hub: &Arc<PushHub>, ip: IpAddr, player: &str) -> (Slot, mpsc::Receiver<()>) {
+fn bound(hub: &Arc<PushHub>, ip: IpAddr, user: &str) -> (Slot, mpsc::Receiver<()>) {
     let (slot, wake) = accept(hub, ip);
-    hub.bind(slot.id, player).expect("a freshly accepted connection binds");
+    hub.bind(slot.id, user).expect("a freshly accepted connection binds");
     (slot, wake)
 }
 
@@ -238,22 +238,22 @@ impl SessionVerifier for UnavailableSessions {
     }
 }
 
-/// A session verifier whose FIRST answer admits `player` and whose later answers are
+/// A session verifier whose FIRST answer admits `user` and whose later answers are
 /// `later` — the re-verify fixture. It counts its calls, so a test can prove the tick
 /// actually ran rather than inferring it from a close.
 struct RevokingSessions {
-    player: String,
+    user: String,
     later: fn(&str) -> Result<Option<String>, VerifyUnavailable>,
     calls: AtomicUsize,
 }
 
 impl RevokingSessions {
     fn new(
-        player: &str,
+        user: &str,
         later: fn(&str) -> Result<Option<String>, VerifyUnavailable>,
     ) -> Arc<RevokingSessions> {
         Arc::new(RevokingSessions {
-            player: player.to_string(),
+            user: user.to_string(),
             later,
             calls: AtomicUsize::new(0),
         })
@@ -264,7 +264,7 @@ impl RevokingSessions {
 impl SessionVerifier for RevokingSessions {
     async fn verify(&self, token: &str) -> Result<Option<String>, VerifyUnavailable> {
         if self.calls.fetch_add(1, AtomicOrdering::SeqCst) == 0 {
-            return Ok(Some(self.player.clone()));
+            return Ok(Some(self.user.clone()));
         }
         (self.later)(token)
     }
@@ -403,7 +403,7 @@ fn push_limits_unset_or_blank_values_keep_the_defaults() {
     let unset = PushLimits::from_values(none()).expect("no values is the default build");
     assert_eq!(unset.max_connections, d.max_connections);
     assert_eq!(unset.max_per_ip, d.max_per_ip);
-    assert_eq!(unset.max_per_player, d.max_per_player);
+    assert_eq!(unset.max_per_user, d.max_per_user);
     assert_eq!(unset.queue_depth, d.queue_depth);
     assert_eq!(unset.max_frame_bytes, d.max_frame_bytes);
     assert_eq!(unset.handshake_grace, d.handshake_grace);
@@ -435,7 +435,7 @@ fn push_limits_parse_every_knob_from_values() {
     let limits = PushLimits::from_values(values(&[
         (MAX_CONNECTIONS, "11"),
         (MAX_PER_IP, "12"),
-        (MAX_PER_PLAYER, "13"),
+        (MAX_PER_USER, "13"),
         (QUEUE_DEPTH, "14"),
         (MAX_FRAME_BYTES, "15"),
         (HANDSHAKE_MS, "16"),
@@ -450,7 +450,7 @@ fn push_limits_parse_every_knob_from_values() {
 
     assert_eq!(limits.max_connections, 11);
     assert_eq!(limits.max_per_ip, 12);
-    assert_eq!(limits.max_per_player, 13);
+    assert_eq!(limits.max_per_user, 13);
     assert_eq!(limits.queue_depth, 14);
     assert_eq!(limits.max_frame_bytes, 15);
     assert_eq!(limits.handshake_grace, Duration::from_millis(16));
@@ -512,7 +512,7 @@ fn push_limits_reject_zero_and_garbage_naming_the_variable() {
     for name in [
         MAX_CONNECTIONS,
         MAX_PER_IP,
-        MAX_PER_PLAYER,
+        MAX_PER_USER,
         QUEUE_DEPTH,
         MAX_FRAME_BYTES,
         HANDSHAKE_MS,
@@ -580,7 +580,7 @@ fn push_limits_reject_a_malformed_trusted_proxy_cidr() {
 /// All four `Unavailable` arms — the api-key verifier, the session verifier, and the
 /// admission budget, whichever side reached them — map to ONE retryable close. This is
 /// the mapping both the bind-time admission and the re-verify tick call, so an accounts
-/// blip cannot log every player out on either path.
+/// blip cannot log every user out on either path.
 #[test]
 fn every_unavailable_denial_is_a_retryable_close_never_a_verdict() {
     for denial in [
@@ -1027,7 +1027,7 @@ async fn the_ack_is_the_first_frame_even_behind_queued_events_and_a_flood() {
 /// `filter` and one `?` in `HubState::resolve`/`addressable`, in a different function from
 /// the panic: an edit there turns a routing change into a PANICKING public-facing
 /// connection task (and a panicked task never runs its bind's matching offline
-/// announcement, latching that player's presence `online` forever).
+/// announcement, latching that user's presence `online` forever).
 #[tokio::test]
 async fn no_target_variant_reaches_an_accepted_but_unbound_connection() {
     let hub = hub_with(test_limits());
@@ -1036,7 +1036,7 @@ async fn no_target_variant_reaches_an_accepted_but_unbound_connection() {
     let (unbound, _wake) = accept(&hub, local());
     assert!(hub.join(unbound.id, "raid"), "the registry entry exists, so the join lands");
 
-    // A bound connection under the SAME player name and group, so each target below
+    // A bound connection under the SAME user name and group, so each target below
     // resolves to a non-empty set and the assertion is about WHICH connections it names.
     let (member, _wake2) = bound(&hub, local(), "alice");
     assert!(hub.join(member.id, "raid"));
@@ -1077,7 +1077,7 @@ async fn an_oversize_payload_is_refused_before_any_connection_is_touched() {
 }
 
 /// `Delivered::Local(n)` counts connections the frame REACHED: zero when nobody addressed
-/// is here (the normal answer on a front that owns none of this player's devices), and a
+/// is here (the normal answer on a front that owns none of this user's devices), and a
 /// closing connection is excluded rather than counted on its way out.
 #[tokio::test]
 async fn local_sink_counts_only_the_connections_a_frame_reached() {
@@ -1152,7 +1152,7 @@ async fn group_join_refuses_an_overlong_name_and_an_over_quota_connection() {
 
 /// Membership dies with the connection and is NOT restored on a reconnect: it is
 /// per-process ephemeral state the client rebuilds, never an authorization the hub owes
-/// a returning player.
+/// a returning user.
 #[tokio::test]
 async fn group_membership_dies_with_the_connection_and_is_not_restored() {
     let hub = hub_with(test_limits());
@@ -1167,13 +1167,13 @@ async fn group_membership_dies_with_the_connection_and_is_not_restored() {
         "the group is gone with its last member"
     );
 
-    // The same player reconnects: a NEW connection, with no membership.
+    // The same user reconnects: a NEW connection, with no membership.
     let (again, _wake2) = bound(&hub, local(), "alice");
     assert_eq!(hub.deliver(&Target::Group("raid".into()), &msg("m")), 0);
     assert_eq!(
         hub.deliver(&Target::User("alice".into()), &msg("m")),
         1,
-        "the player is addressable again — only the membership was lost"
+        "the user is addressable again — only the membership was lost"
     );
     assert_eq!(queued(&again.queue).len(), 1);
 }
@@ -1243,12 +1243,12 @@ async fn the_per_ip_cap_keys_ipv6_per_64_and_ipv4_alone() {
     let (_back, _w5) = accept(&hub, v6("2001:db8:1:2:ffff::9"));
 }
 
-/// The per-player cap evicts the LONGEST-BOUND device (so a player's newest device always
+/// The per-user cap evicts the LONGEST-BOUND device (so a user's newest device always
 /// connects), the eviction is a typed close on the victim, and the slot is released when
 /// that victim's task ends.
 #[tokio::test]
-async fn the_per_player_cap_evicts_the_longest_bound_device_and_releases_it() {
-    let hub = hub_with(PushLimits { max_per_player: 2, ..test_limits() });
+async fn the_per_user_cap_evicts_the_longest_bound_device_and_releases_it() {
+    let hub = hub_with(PushLimits { max_per_user: 2, ..test_limits() });
 
     let (a, _wa) = accept(&hub, local());
     let bound_a = hub.bind(a.id, "alice").expect("first device binds");
@@ -1282,9 +1282,9 @@ async fn the_per_player_cap_evicts_the_longest_bound_device_and_releases_it() {
         "the eviction walks the deque in bind order"
     );
 
-    // The RELEASE path. `a` and `b` left the player's deque AT their eviction, so their
+    // The RELEASE path. `a` and `b` left the user's deque AT their eviction, so their
     // tasks ending must NOT decrement anything a second time; the live devices are `c`
-    // and `d`, and one of THEM leaving must free a real slot — otherwise the player sits
+    // and `d`, and one of THEM leaving must free a real slot — otherwise the user sits
     // permanently at the cap and every reconnect evicts a device.
     drop(a);
     drop(b);
@@ -1300,7 +1300,7 @@ async fn the_per_player_cap_evicts_the_longest_bound_device_and_releases_it() {
     let (f, _wf) = accept(&hub, local());
     assert!(
         hub.bind(f.id, "alice").expect("binds").first,
-        "with every device gone the player's next bind is an online transition again"
+        "with every device gone the user's next bind is an online transition again"
     );
 }
 
@@ -1312,10 +1312,10 @@ fn presence_hub() -> Arc<PushHub> {
     hub_with(PushLimits { presence: true, ..test_limits() })
 }
 
-/// The transitions an observer sees: `online` on a player's FIRST device only, nothing on
+/// The transitions an observer sees: `online` on a user's FIRST device only, nothing on
 /// the second, and `offline` only when the LAST one leaves.
 #[tokio::test]
-async fn presence_announces_once_per_player_and_only_on_the_last_departure() {
+async fn presence_announces_once_per_user_and_only_on_the_last_departure() {
     let hub = presence_hub();
     let (observer, _wo) = bound(&hub, local(), "observer");
     // The observer's own bind announced nothing to itself yet — it announces AFTER
@@ -1342,19 +1342,19 @@ async fn presence_announces_once_per_player_and_only_on_the_last_departure() {
     let topics = queued_topics(&observer.queue);
     assert_eq!(topics, vec![PRESENCE_TOPIC.to_string(), PRESENCE_TOPIC.to_string()]);
     let payloads = queued_payloads(&observer.queue);
-    assert_eq!(payloads[0], r#"{"player_id":"alice","online":true}"#);
-    assert_eq!(payloads[1], r#"{"player_id":"alice","online":false}"#);
+    assert_eq!(payloads[0], r#"{"user_id":"alice","online":true}"#);
+    assert_eq!(payloads[1], r#"{"user_id":"alice","online":false}"#);
 }
 
 /// THE race the transition is decided under the mutation's own guard for: a disconnect
-/// landing after the same player's reconnect must not latch `offline` on a player who is
+/// landing after the same user's reconnect must not latch `offline` on a user who is
 /// connected. Deciding afterwards — by re-reading the registry — would announce it.
 ///
 /// A test that only connects and disconnects cannot see this: the removal happens either
 /// way, and only the ORDER of the deque emptiness check against the reconnect's push
 /// distinguishes the two implementations.
 #[tokio::test]
-async fn a_disconnect_racing_the_same_players_reconnect_does_not_latch_offline() {
+async fn a_disconnect_racing_the_same_users_reconnect_does_not_latch_offline() {
     let hub = presence_hub();
     let (observer, _wo) = bound(&hub, local(), "observer");
 
@@ -1366,7 +1366,7 @@ async fn a_disconnect_racing_the_same_players_reconnect_does_not_latch_offline()
     drop(old);
     assert!(
         queued(&observer.queue).is_empty(),
-        "the departing connection must observe that the player still has a device and \
+        "the departing connection must observe that the user still has a device and \
          announce nothing"
     );
     assert_eq!(
@@ -1379,7 +1379,7 @@ async fn a_disconnect_racing_the_same_players_reconnect_does_not_latch_offline()
     drop(new);
     assert_eq!(
         queued_payloads(&observer.queue),
-        vec![r#"{"player_id":"alice","online":false}"#.to_string()],
+        vec![r#"{"user_id":"alice","online":false}"#.to_string()],
         "offline is announced exactly once, by the LAST departure"
     );
 }
@@ -1797,7 +1797,7 @@ async fn a_header_credentialed_dial_binds_and_receives_its_ack() {
     let id = expect_ack(&mut ws).await;
     assert!(id > 0);
 
-    // The connection is BOUND: it is addressable by the player the bearer verified as.
+    // The connection is BOUND: it is addressable by the user the bearer verified as.
     let hub = front.push_hub();
     assert_eq!(hub.deliver(&Target::User("alice".into()), &msg("hello")), 1);
     let frame = next_json(&mut ws).await;
@@ -1862,7 +1862,7 @@ async fn a_group_verb_or_garbage_as_the_first_frame_is_a_protocol_close() {
 }
 
 /// An outage on EITHER credential authority closes retryably at bind time. An accounts or
-/// apikeys blip must not read as "your credentials are bad" — that logs every player out
+/// apikeys blip must not read as "your credentials are bad" — that logs every user out
 /// at once and they all reconnect into the same blip.
 #[tokio::test]
 async fn an_unavailable_credential_authority_closes_retryably_at_bind() {
@@ -1988,11 +1988,11 @@ async fn a_revoked_session_closes_the_live_socket_as_session_expired() {
     server.abort();
 }
 
-/// A token that now resolves to a DIFFERENT player is not this connection's credential
+/// A token that now resolves to a DIFFERENT user is not this connection's credential
 /// any more — and this arm must not be mistaken for the revocation one: the connection is
-/// bound to a player, not to a token.
+/// bound to a user, not to a token.
 #[tokio::test]
-async fn a_reverified_token_for_another_player_closes_unauthorized() {
+async fn a_reverified_token_for_another_user_closes_unauthorized() {
     let sessions = RevokingSessions::new("alice", |_| Ok(Some("mallory".to_string())));
     let front = front_with(
         PushLimits {
@@ -2013,7 +2013,7 @@ async fn a_reverified_token_for_another_player_closes_unauthorized() {
 }
 
 /// An UNAVAILABLE re-verification keeps the connection and retries on the next tick — an
-/// accounts blip must not disconnect every player at once — but not forever: the socket
+/// accounts blip must not disconnect every user at once — but not forever: the socket
 /// ends once it has been stale longer than `max_stale`.
 ///
 /// The assertion on elapsed time is a LOWER bound (the connection outlived several failing
@@ -2379,7 +2379,7 @@ async fn presence_transitions_are_observed_by_another_connection() {
     assert_eq!(online["topic"], PRESENCE_TOPIC);
     assert_eq!(presence_payload(&online), (String::from("alice"), true));
 
-    // A second device for the same player is NOT a second online.
+    // A second device for the same user is NOT a second online.
     let mut alice2 = dial_authed(addr, "dev-alice", KEY).await;
     expect_ack(&mut alice2).await;
     drop(alice2);
@@ -2401,7 +2401,7 @@ fn presence_payload(frame: &serde_json::Value) -> (String, bool) {
         .expect("base64");
     let v: serde_json::Value = serde_json::from_slice(&bytes).expect("presence is JSON");
     (
-        v["player_id"].as_str().expect("player_id").to_string(),
+        v["user_id"].as_str().expect("user_id").to_string(),
         v["online"].as_bool().expect("online"),
     )
 }
@@ -2529,7 +2529,7 @@ fn panicking_invoker() -> LocalInvoker {
     })
 }
 
-/// Slots carrying each `(method, invoker)` as a full player op (`Operation` + binding +
+/// Slots carrying each `(method, invoker)` as a full user op (`Operation` + binding +
 /// `LocalOp`), i.e. reachable through the route table.
 fn ops_slots(ops: Vec<(&str, LocalInvoker)>) -> Arc<Slots> {
     let slots = Arc::new(Slots::new());
@@ -2698,7 +2698,7 @@ async fn an_invoke_with_an_object_payload_is_dispatched_and_the_socket_stays_ope
     let (id, response) = next_result(&mut ws).await;
     assert_eq!(id, 7);
     assert_eq!(status_of(&response), "Ok");
-    assert_eq!(response["pid"], "alice", "the identity is the handshake bearer's player");
+    assert_eq!(response["pid"], "alice", "the identity is the handshake bearer's user");
     assert_eq!(response["echo"], serde_json::json!({"n":1,"nested":{"a":[1,2]}}));
 
     // A missing payload is `{}`, an array payload is legal JSON: both answer, on the same
@@ -2714,11 +2714,11 @@ async fn an_invoke_with_an_object_payload_is_dispatched_and_the_socket_stays_ope
     server.abort();
 }
 
-/// `response` is `handle_player`'s envelope VERBATIM: for the same input the socket answers
-/// exactly what the player-QUIC handler computes — success, a domain error, an unknown
+/// `response` is `handle_client_plane`'s envelope VERBATIM: for the same input the socket answers
+/// exactly what the client-plane handler computes — success, a domain error, an unknown
 /// method, a missing payload.
 #[tokio::test]
-async fn the_result_envelope_equals_handle_players_output_for_the_same_input() {
+async fn the_result_envelope_equals_handle_client_planes_output_for_the_same_input() {
     let probe = Probe::new();
     let front = ops_front(
         test_limits(),
@@ -2743,7 +2743,7 @@ async fn the_result_envelope_equals_handle_players_output_for_the_same_input() {
         assert_eq!(id, n as i64);
 
         let direct = front
-            .handle_player(
+            .handle_client_plane(
                 method.to_string(),
                 Some("dev-alice".to_string()),
                 Some(KEY.to_string()),
@@ -2751,7 +2751,7 @@ async fn the_result_envelope_equals_handle_players_output_for_the_same_input() {
             )
             .await;
         let direct: serde_json::Value = serde_json::from_slice(&direct).expect("an envelope");
-        assert_eq!(response, direct, "{method}: the socket answers handle_player's envelope");
+        assert_eq!(response, direct, "{method}: the socket answers handle_client_plane's envelope");
         if method == "demo.gone" {
             assert_eq!(status_of(&response), "NotFound", "the error arm is a real non-Ok envelope");
         }

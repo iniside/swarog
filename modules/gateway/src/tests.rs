@@ -54,7 +54,7 @@ fn match_pattern_literal_and_wildcard() {
     assert_eq!(args.get("id").map(String::as_str), Some("42"));
 
     // Wrong literal, wrong arity → no match.
-    assert!(match_pattern(&pat, &path_segments("/players/42")).is_none());
+    assert!(match_pattern(&pat, &path_segments("/users/42")).is_none());
     assert!(match_pattern(&pat, &path_segments("/characters")).is_none());
     assert!(match_pattern(&pat, &path_segments("/characters/42/extra")).is_none());
 }
@@ -160,7 +160,7 @@ async fn verify_bearer_paths() {
 #[tokio::test]
 async fn verify_bearer_verifier_outage_is_503_not_401() {
     // A verifier that cannot reach accounts must surface as 503 SERVICE_UNAVAILABLE —
-    // NOT 401 (which would mass-log-out players the moment accounts blips). The token
+    // NOT 401 (which would mass-log-out users the moment accounts blips). The token
     // is well-formed; only the dependency is down.
     let denial = verify_bearer(&UnavailableVerifier, Some("dev-alice"), AuthReq::User)
         .await
@@ -308,7 +308,7 @@ fn access_claims(sub: &str, client_id: &str, sid: &str, iat: i64) -> serde_json:
         "iat": iat,
         "exp": iat + 900,
         "jti": "jti-1",
-        "preferred_username": "Player#0001",
+        "preferred_username": "User#0001",
     })
 }
 
@@ -411,7 +411,7 @@ async fn jwt_cache_hit_is_refused_by_a_revocation_one_pull_later() {
     let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
     let revocations: RevocationRows = [
         ("family", |s| s.revoked_families = vec!["fam-1".into()]),
-        ("player", |s| {
+        ("user", |s| {
             s.revoked_users = vec![accountsapi::Revoked { id: "p1".into(), revoked_at_unix: NOW }]
         }),
         ("client", |s| {
@@ -585,7 +585,7 @@ async fn jwt_verifier_stamps_a_snapshot_with_the_instant_before_its_pull() {
 }
 
 #[tokio::test]
-async fn jwt_verifier_applies_family_player_and_client_revocations() {
+async fn jwt_verifier_applies_family_user_and_client_revocations() {
     let key = test_key("k1");
     let mut snapshot = token_snapshot(&[&key]);
     snapshot.revoked_families = vec!["fam-dead".into()];
@@ -618,7 +618,7 @@ async fn jwt_verifier_applies_family_player_and_client_revocations() {
     assert_eq!(
         verify(access_claims("p-cut", "c1", "fam-1", NOW - 99)).await.as_deref(),
         Some("p-cut"),
-        "a token issued after the player cut-off verifies"
+        "a token issued after the user cut-off verifies"
     );
     assert_eq!(
         verify(access_claims("p1", "c-cut", "fam-1", NOW - 99)).await.as_deref(),
@@ -657,18 +657,18 @@ async fn jwt_verifier_refuses_a_wrong_aud_iss_kid_or_signature() {
     }
 }
 
-/// The Lore portal calls the lore player ops with its signed-in user's login token, minted for the
+/// The Lore portal calls the lore user ops with its signed-in user's login token, minted for the
 /// portal's confidential client: the verifier knows no client kind (signature, `iss`, `aud`
-/// `swarog` and revocations only), so such a token is a player's like any other.
+/// `swarog` and revocations only), so such a token is a user's like any other.
 #[tokio::test]
-async fn jwt_verifier_accepts_a_player_token_minted_for_a_confidential_client() {
+async fn jwt_verifier_accepts_a_user_token_minted_for_a_confidential_client() {
     let key = test_key("k1");
     let token = mint(&key, &access_claims("p1", "lore-portal", "fam-portal", NOW));
     let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
 
     assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
     let admitted = verify_bearer(&verifier, Some(&token), AuthReq::User).await;
-    assert!(admitted.is_ok(), "a player op admits the portal's login token");
+    assert!(admitted.is_ok(), "a user op admits the portal's login token");
 }
 
 #[tokio::test]
@@ -887,7 +887,7 @@ fn demo_opset() -> OpSet {
 }
 
 /// Wires a `FrontDoor` over a `Slots` carrying the demo op, so a test can drive
-/// either plane (the axum fallback or the player handler) through it. Keys resolve
+/// either plane (the axum fallback or the client-plane handler) through it. Keys resolve
 /// via [`demo_keys`] — happy paths send [`TEST_KEY`].
 fn demo_front_door() -> Arc<FrontDoor> {
     let slots = Arc::new(Slots::new());
@@ -1058,7 +1058,7 @@ async fn front_door_leaves_unmatched_route_unlabelled() {
     );
 }
 
-// ---- find_by_method: the player plane's lookup ----
+// ---- find_by_method: the client plane's lookup ----
 
 #[test]
 fn find_by_method_hit_and_miss() {
@@ -1074,7 +1074,7 @@ fn find_by_method_hit_and_miss() {
     assert_eq!(route.op.auth, AuthReq::User);
 
     // A wire-only internal method was never contributed → invisible (the
-    // allow-list gate the player plane relies on).
+    // allow-list gate the client plane relies on).
     assert!(table.find_by_method("characters.ownerOf").is_none());
 }
 
@@ -1264,19 +1264,19 @@ async fn remote_caller_builds_and_caches_a_pool_for_a_single_instance_provider()
     assert!(Arc::ptr_eq(&caller, &again), "a cached pool must be reused, not rebuilt");
 }
 
-// ---- the player handler: the pinned {status, err} grammar on every outcome ----
+// ---- the client-plane handler: the pinned {status, err} grammar on every outcome ----
 
-/// Drives the player handler exactly as the `edge::ClientPlaneServer` would, returning
+/// Drives the client-plane handler exactly as the `edge::ClientPlaneServer` would, returning
 /// the response payload as a string. The handler is Ok on EVERY domain outcome
 /// (the pinned grammar), so unwrapping here is itself an assertion.
-async fn call_player(
+async fn call_client_plane(
     front: &Arc<FrontDoor>,
     method: &str,
     token: Option<&str>,
     api_key: Option<&str>,
     payload: &[u8],
 ) -> String {
-    let h = front.player_handler();
+    let h = front.client_plane_handler();
     let bytes = h(
         method.to_string(),
         token.map(str::to_string),
@@ -1289,24 +1289,24 @@ async fn call_player(
 }
 
 #[tokio::test]
-async fn player_missing_token_on_auth_op_is_unauthorized_envelope() {
+async fn client_plane_missing_token_on_auth_op_is_unauthorized_envelope() {
     let front = demo_front_door();
     // A valid key, so the failure is the SESSION's, not the key check's.
-    let body = call_player(&front, "demo.echo", None, Some(TEST_KEY), br#"{"n":1}"#).await;
+    let body = call_client_plane(&front, "demo.echo", None, Some(TEST_KEY), br#"{"n":1}"#).await;
     // Exact macro grammar: field `err`, Status as bare variant name.
     assert_eq!(body, r#"{"status":"Unauthorized","err":"unauthorized"}"#);
 }
 
 #[tokio::test]
-async fn player_bad_token_is_unauthorized_envelope() {
+async fn client_plane_bad_token_is_unauthorized_envelope() {
     let front = demo_front_door();
     let body =
-        call_player(&front, "demo.echo", Some("nope-x"), Some(TEST_KEY), br#"{"n":1}"#).await;
+        call_client_plane(&front, "demo.echo", Some("nope-x"), Some(TEST_KEY), br#"{"n":1}"#).await;
     assert_eq!(body, r#"{"status":"Unauthorized","err":"unauthorized"}"#);
 }
 
 #[tokio::test]
-async fn player_overlong_token_is_unauthorized_ahead_of_the_snapshot() {
+async fn client_plane_overlong_token_is_unauthorized_ahead_of_the_snapshot() {
     let slots = Arc::new(Slots::new());
     let op = demo_opset();
     slots.contribute(opsapi::SLOT, op.operation);
@@ -1324,7 +1324,7 @@ async fn player_overlong_token_is_unauthorized_ahead_of_the_snapshot() {
     ));
     let call = |token: String| {
         let front = front.clone();
-        async move { call_player(&front, "demo.echo", Some(&token), Some(TEST_KEY), br#"{"n":1}"#).await }
+        async move { call_client_plane(&front, "demo.echo", Some(&token), Some(TEST_KEY), br#"{"n":1}"#).await }
     };
 
     // With no snapshot every bearer the cap admits is Unavailable, so Unauthorized is the cap's.
@@ -1339,7 +1339,7 @@ async fn player_overlong_token_is_unauthorized_ahead_of_the_snapshot() {
 }
 
 #[tokio::test]
-async fn player_verifier_outage_is_unavailable_envelope() {
+async fn client_plane_verifier_outage_is_unavailable_envelope() {
     // A well-formed token whose verification cannot reach accounts → Unavailable
     // envelope (503), NOT Unauthorized: an outage must not read as an invalid session.
     let slots = Arc::new(Slots::new());
@@ -1353,7 +1353,7 @@ async fn player_verifier_outage_is_unavailable_envelope() {
         demo_keys(),
         Vec::new(),
     ));
-    let body = call_player(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
     assert_eq!(
         body,
         r#"{"status":"Unavailable","err":"session verification unavailable"}"#
@@ -1361,36 +1361,36 @@ async fn player_verifier_outage_is_unavailable_envelope() {
 }
 
 #[tokio::test]
-async fn player_unknown_method_is_not_found_envelope() {
+async fn client_plane_unknown_method_is_not_found_envelope() {
     let front = demo_front_door();
     // `characters.ownerOf` is the canonical wire-only internal: a peer edge
-    // serves it, but it is absent from the route table → not player-reachable.
+    // serves it, but it is absent from the route table → not client-reachable.
     let body =
-        call_player(&front, "characters.ownerOf", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
+        call_client_plane(&front, "characters.ownerOf", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
     assert_eq!(body, r#"{"status":"NotFound","err":"unknown operation"}"#);
 }
 
 #[tokio::test]
-async fn player_malformed_json_is_invalid_at_the_front() {
+async fn client_plane_malformed_json_is_invalid_at_the_front() {
     let front = demo_front_door();
     let body =
-        call_player(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{not json").await;
+        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{not json").await;
     assert_eq!(body, r#"{"status":"Invalid","err":"malformed request payload"}"#);
 }
 
 #[tokio::test]
-async fn player_happy_path_returns_wire_response_verbatim() {
+async fn client_plane_happy_path_returns_wire_response_verbatim() {
     let front = demo_front_door();
     // No OpBinding::decode on this plane: the payload IS the wire request.
     let body =
-        call_player(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
+        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
     assert!(body.contains(r#""status":"Ok""#), "{body}");
     assert!(body.contains(r#""pid":"alice""#), "{body}");
     assert!(body.contains(r#""echo":{"n":1}"#), "{body}");
 }
 
 #[tokio::test]
-async fn player_auth_none_op_runs_with_no_identity() {
+async fn client_plane_auth_none_op_runs_with_no_identity() {
     // An AuthNone op whose invoker ASSERTS it received no identity.
     let slots = Arc::new(Slots::new());
     let decode: DecodeFn = Arc::new(|_b, _p| Ok(b"null".to_vec()));
@@ -1423,12 +1423,12 @@ async fn player_auth_none_op_runs_with_no_identity() {
 
     // No token at all — must dispatch, not 401. (A key is still required: the key
     // gates the CLIENT class even on an AuthNone op.)
-    let body = call_player(&front, "demo.public", None, Some(TEST_KEY), b"{}").await;
+    let body = call_client_plane(&front, "demo.public", None, Some(TEST_KEY), b"{}").await;
     assert_eq!(body, r#"{"status":"Ok","anon":true}"#);
 }
 
 #[tokio::test]
-async fn player_backend_error_is_reserialized_as_status_err_envelope() {
+async fn client_plane_backend_error_is_reserialized_as_status_err_envelope() {
     // A backend failure (an Err(opsapi::Error), not a status-carrying payload)
     // must still come back in the pinned {status, err} grammar. Drive it with an
     // op that has no local invoker AND no PeerAddr contributed: dispatch fails
@@ -1454,7 +1454,7 @@ async fn player_backend_error_is_reserialized_as_status_err_envelope() {
     // NO LOCAL_SLOT contribution → Remote; no PeerAddr contributed for ghostprov,
     // so the front door has no peer address to dial.
     let remote_front = front_door_with_keys(slots, demo_keys());
-    let body = call_player(&remote_front, "ghostprov.op", None, Some(TEST_KEY), b"{}").await;
+    let body = call_client_plane(&remote_front, "ghostprov.op", None, Some(TEST_KEY), b"{}").await;
     assert!(body.starts_with(r#"{"status":"Unavailable","err":""#), "{body}");
     assert!(body.contains("no peer contributed"), "{body}");
     assert!(body.contains("ghostprov"), "{body}");
@@ -1548,29 +1548,29 @@ async fn http_unmatched_route_needs_no_api_key() {
     assert_ne!(body, "missing api key");
 }
 
-// ---- the API-key check: player plane (post-match, pre-auth, envelope grammar) ----
+// ---- the API-key check: client plane (post-match, pre-auth, envelope grammar) ----
 
 #[tokio::test]
-async fn player_missing_api_key_is_unauthorized_envelope() {
+async fn client_plane_missing_api_key_is_unauthorized_envelope() {
     let front = demo_front_door();
-    let body = call_player(&front, "demo.echo", Some("dev-alice"), None, br#"{"n":1}"#).await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), None, br#"{"n":1}"#).await;
     assert_eq!(body, r#"{"status":"Unauthorized","err":"missing api key"}"#);
 }
 
 #[tokio::test]
-async fn player_unknown_api_key_is_unauthorized_envelope() {
+async fn client_plane_unknown_api_key_is_unauthorized_envelope() {
     let front = demo_front_door();
     let body =
-        call_player(&front, "demo.echo", Some("dev-alice"), Some("bogus-key"), br#"{"n":1}"#)
+        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some("bogus-key"), br#"{"n":1}"#)
             .await;
     assert_eq!(body, r#"{"status":"Unauthorized","err":"invalid api key"}"#);
 }
 
 #[tokio::test]
-async fn player_denied_method_is_forbidden_envelope() {
+async fn client_plane_denied_method_is_forbidden_envelope() {
     let front = demo_front_door();
     let body =
-        call_player(&front, "demo.echo", Some("dev-alice"), Some(LIMITED_KEY), br#"{"n":1}"#)
+        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(LIMITED_KEY), br#"{"n":1}"#)
             .await;
     assert_eq!(
         body,
@@ -1582,10 +1582,10 @@ async fn player_denied_method_is_forbidden_envelope() {
 /// `find_by_method`, so an unknown method stays NotFound even under a key whose
 /// policy would deny it — method existence is never leaked through the key check.
 #[tokio::test]
-async fn player_unknown_method_stays_not_found_with_restrictive_key() {
+async fn client_plane_unknown_method_stays_not_found_with_restrictive_key() {
     let front = demo_front_door();
     let body =
-        call_player(&front, "characters.ownerOf", Some("dev-alice"), Some(LIMITED_KEY), b"{}")
+        call_client_plane(&front, "characters.ownerOf", Some("dev-alice"), Some(LIMITED_KEY), b"{}")
             .await;
     assert_eq!(body, r#"{"status":"NotFound","err":"unknown operation"}"#);
 }
@@ -2152,14 +2152,14 @@ async fn hung_key_verifier_http_front_is_503_within_budget() {
 }
 
 #[tokio::test]
-async fn hung_key_verifier_player_front_is_unavailable_within_budget() {
+async fn hung_key_verifier_client_front_is_unavailable_within_budget() {
     let front = admission_front_door(
         Arc::new(HungKeyVerifier),
         Arc::new(DevSessionVerifier::new()),
         Duration::from_millis(100),
     );
     let started = std::time::Instant::now();
-    let body = call_player(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
     assert!(started.elapsed() < BOUNDED, "admission must be bounded by the budget");
     assert_eq!(
         body,
@@ -2185,14 +2185,14 @@ async fn hung_session_verifier_http_front_is_503_within_budget() {
 }
 
 #[tokio::test]
-async fn hung_session_verifier_player_front_is_unavailable_within_budget() {
+async fn hung_session_verifier_client_front_is_unavailable_within_budget() {
     let front = admission_front_door(
         demo_keys(),
         Arc::new(HungSessionVerifier),
         Duration::from_millis(100),
     );
     let started = std::time::Instant::now();
-    let body = call_player(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
     assert!(started.elapsed() < BOUNDED, "admission must be bounded by the budget");
     assert_eq!(
         body,
@@ -2287,7 +2287,7 @@ async fn generous_budget_leaves_happy_path_unaffected() {
     assert!(body.contains(r#""pid":"alice""#), "{body}");
 
     let body =
-        call_player(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
+        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
     assert!(body.contains(r#""status":"Ok""#), "{body}");
     assert!(body.contains(r#""pid":"alice""#), "{body}");
 }
@@ -2314,7 +2314,7 @@ fn manifest_match_report() -> opsapi::OpManifest {
     }
 }
 
-/// `characters.delete` as a describe manifest: DELETE /characters/{id}, player-auth,
+/// `characters.delete` as a describe manifest: DELETE /characters/{id}, user-auth,
 /// 204, one PATH arg (`id` wildcard → `character_id`).
 fn manifest_characters_delete() -> opsapi::OpManifest {
     opsapi::OpManifest {

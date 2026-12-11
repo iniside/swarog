@@ -16,13 +16,13 @@ use crate::verifier::{SessionVerifier, VerifyUnavailable};
 /// hung apikeys/accounts backend would otherwise pin the per-key flight lock and the
 /// global lookup permits forever — every request behind it shedding 503. This budget
 /// makes the whole admission fail-closed within a bounded time; a fired timeout maps
-/// into the EXISTING Unavailable class (503 / player `Unavailable` envelope), never a
+/// into the EXISTING Unavailable class (503 / client `Unavailable` envelope), never a
 /// new status. The front processes' `main.rs` parse `CREDENTIAL_ADMISSION_TIMEOUT_MS`
 /// and override it via [`crate::Gateway::with_admission_budget`]; the module never reads env.
 pub(crate) const DEFAULT_ADMISSION_BUDGET: Duration = Duration::from_millis(5000);
 
 /// The ONE bearer admission: for an `AuthReq::User` op (or a `/push` dial) the token is
-/// required and verified, and only the VERIFIED player_id becomes an [`Identity`];
+/// required and verified, and only the VERIFIED user_id becomes an [`Identity`];
 /// `AuthReq::None` runs with [`Identity::none`].
 ///
 /// UNBUDGETED on purpose. [`crate::FrontDoor::admit`] wraps its key check and this call in ONE
@@ -51,7 +51,7 @@ pub(crate) async fn verify_bearer(
 
 /// Why the front refused a request at the credential-admission seam ([`crate::FrontDoor::admit`]).
 /// One evaluation serves BOTH planes; each front renders this into its own response
-/// grammar (an HTTP status via [`Status::http`], or the player `{status, err}` envelope),
+/// grammar (an HTTP status via [`Status::http`], or the client `{status, err}` envelope),
 /// so the api-key/session/timeout → status mapping cannot drift between planes and adds
 /// no status class the fronts didn't already use.
 pub(crate) enum AdmissionDenial {
