@@ -113,6 +113,10 @@ Step 8 and that is accepted. It is not wired into verifyctl or CI, so nothing ga
   - input golden, with `tools/conformance/src/tests.rs:726`
   - opscatalog is not on this list, because it is regenerated in Step 1
   - the core admin goldens
+  - `cargo test -p csharp-client-gen`'s `manifest_matches_golden` and `emitted_client_matches_golden`: that crate is
+    excluded from the rename (`clients/csharp` and its `testdata/*.golden.*` stay on the old contract), so its parser
+    now emits `user_id`/`usersById` where the goldens pin `player_id`/`playersById`. Re-blessing would require editing
+    the excluded C# tree, which Exclusions forbid. This stays red until the C# client is regenerated or dropped.
 
   A step reports exactly which of these failed and why. Any other failing test is a step failure.
 
