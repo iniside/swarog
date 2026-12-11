@@ -47,11 +47,13 @@ pub(crate) struct MergeRequestPage {
     pub(crate) counts: StateCounts,
 }
 
+/// `open` counts the open merge requests that are not drafts, `draft` the open drafts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct StateCounts {
     pub(crate) open: i64,
     pub(crate) merged: i64,
     pub(crate) closed: i64,
+    pub(crate) draft: i64,
 }
 
 /// A reviewer (`reviewapi::Reviewer`).
@@ -121,7 +123,7 @@ pub(crate) const MAX_COUNTED_REPOSITORIES: usize = 1_000;
 pub(crate) struct ListFilter<'a> {
     /// A repository id; empty lists every repository the caller reads.
     pub(crate) repository: &'a str,
-    /// `open`, `closed` or `merged`.
+    /// `open` (not drafts), `draft` (open drafts), `closed` or `merged`.
     pub(crate) state: &'a str,
     pub(crate) author_id: &'a str,
     pub(crate) reviewer_id: &'a str,

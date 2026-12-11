@@ -1,6 +1,7 @@
 //! `list`: paging, state, author and reviewer filters, counts and the cross-repository list.
 
 use super::*;
+use reviewapi::{STATE_CLOSED, STATE_DRAFT};
 
 #[tokio::test]
 async fn list_pages_newest_first_and_filters_by_state() {
@@ -36,7 +37,7 @@ async fn list_pages_newest_first_and_filters_by_state() {
         assert_eq!(closed.items[0].id, made[1].id);
         let merged = f.svc.list(who.clone(), repository.clone(), "merged".into(), String::new(), String::new(), String::new(), 0).await.unwrap();
         assert!(merged.items.is_empty());
-        let bad = f.svc.list(who.clone(), repository.clone(), "draft".into(), String::new(), String::new(), String::new(), 0).await;
+        let bad = f.svc.list(who.clone(), repository.clone(), "drafts".into(), String::new(), String::new(), String::new(), 0).await;
         assert_eq!(bad.unwrap_err().status, Status::Invalid);
         let bad = f.svc.list(who, repository.clone(), String::new(), String::new(), String::new(), "!!".into(), 0).await;
         assert_eq!(bad.unwrap_err().status, Status::Invalid);
@@ -74,7 +75,45 @@ fn ids_of(page: &MergeRequestPage) -> Vec<String> {
 }
 
 fn counts(open: i64, merged: i64, closed: i64) -> StateCounts {
-    StateCounts { open, merged, closed }
+    StateCounts { open, merged, closed, draft: 0 }
+}
+
+#[tokio::test]
+async fn the_draft_state_lists_and_counts_open_drafts_apart_from_open() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let author = player();
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        let first_draft = create_with(&f, &author, &repository, &target, 1, &[]).await;
+        let ready = create_with(&f, &author, &repository, &target, 0, &[]).await;
+        let second_draft = create_with(&f, &author, &repository, &target, 1, &[]).await;
+        let closed_draft = create_with(&f, &author, &repository, &target, 1, &[]).await;
+        set_state(&p, &closed_draft.id, "closed").await;
+        let r = repository.as_str();
+        let want = StateCounts { open: 1, merged: 0, closed: 1, draft: 2 };
+
+        let drafts = list_as(&f, &author, Ask { repository: r, state: STATE_DRAFT, ..Ask::default() }).await.unwrap();
+        assert_eq!(ids_of(&drafts), vec![second_draft.id.clone(), first_draft.id.clone()]);
+        assert_eq!(drafts.counts, want);
+        let open = list_as(&f, &author, Ask { repository: r, state: STATE_OPEN, ..Ask::default() }).await.unwrap();
+        assert_eq!(ids_of(&open), vec![ready.id.clone()]);
+        assert_eq!(open.counts, want);
+        let closed = list_as(&f, &author, Ask { repository: r, state: STATE_CLOSED, ..Ask::default() }).await.unwrap();
+        assert_eq!(ids_of(&closed), vec![closed_draft.id.clone()]);
+        let every = list_as(&f, &author, Ask { repository: r, ..Ask::default() }).await.unwrap();
+        assert_eq!(every.items.len(), 4);
+        let across = list_as(&f, &author, Ask { state: STATE_DRAFT, ..Ask::default() }).await.unwrap();
+        assert_eq!(ids_of(&across), vec![second_draft.id.clone(), first_draft.id.clone()]);
+
+        // The repository badge still counts every open merge request, drafts included.
+        let badge = f.svc.open_counts(Identity::player(&author), vec![repository.clone()]).await.unwrap();
+        assert_eq!(badge.iter().map(|c| c.open).collect::<Vec<_>>(), vec![3]);
+    })
+    .await;
 }
 
 #[tokio::test]

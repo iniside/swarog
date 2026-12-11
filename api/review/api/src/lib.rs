@@ -89,6 +89,10 @@ pub const STATE_CLOSED: &str = "closed";
 /// [`MergeRequest::state`] once the target branch's head contains the source head.
 pub const STATE_MERGED: &str = "merged";
 
+/// The [`Player::list`] `state` of the [`STATE_OPEN`] merge requests that are drafts; never a stored
+/// [`MergeRequest::state`].
+pub const STATE_DRAFT: &str = "draft";
+
 /// [`Reviewer::state`] of a reviewer who has not reviewed yet.
 pub const REVIEWER_REQUESTED: &str = "requested";
 
@@ -155,12 +159,15 @@ pub struct MergeRequestPage {
     pub counts: StateCounts,
 }
 
-/// How many merge requests [`Player::list`] finds in each state.
+/// How many merge requests [`Player::list`] finds in each state: `open` counts the open ones that are not
+/// drafts, `draft` the open drafts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateCounts {
     pub open: i64,
     pub merged: i64,
     pub closed: i64,
+    #[serde(default)]
+    pub draft: i64,
 }
 
 /// How many open merge requests [`Player::open_counts`] finds in `repository`.
@@ -237,8 +244,9 @@ pub struct ViewedFilePage {
 #[async_trait]
 #[allow(clippy::too_many_arguments)]
 pub trait Player: Send + Sync {
-    /// The merge requests of `repository` in `state` ([`STATE_OPEN`], [`STATE_CLOSED`] or
-    /// [`STATE_MERGED`]; empty for every state, anything else Invalid), newest first,
+    /// The merge requests of `repository` in `state` ([`STATE_OPEN`] for the open ones that are not
+    /// drafts, [`STATE_DRAFT`] for the open drafts, [`STATE_CLOSED`] or [`STATE_MERGED`]; empty for every
+    /// state, anything else Invalid), newest first,
     /// keyset-paged by `cursor`. An empty `repository` lists every repository the caller may
     /// read; a set one the caller cannot read is NotFound. `author_id` keeps the merge requests
     /// that player opened, `reviewer_id` those naming that player as a reviewer in any state;
@@ -256,7 +264,7 @@ pub trait Player: Send + Sync {
         limit: i64,
     ) -> Result<MergeRequestPage, Error>;
 
-    /// The number of [`STATE_OPEN`] merge requests in each of `repositories`, sorted by
+    /// The number of [`STATE_OPEN`] merge requests, drafts included, in each of `repositories`, sorted by
     /// `repository`, each id once however often it is asked. More than
     /// [`MAX_COUNTED_REPOSITORIES`] ids, or an id that is not [`LORE_ID_LEN`] lowercase hex, is
     /// Invalid. A repository the caller cannot read is left out of the answer, never an error; a

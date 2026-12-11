@@ -167,7 +167,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
   schema `review`; contracts `reviewapi`, `reviewevents`). Fourteen `#[http]` player ops under
   `/review/merge-requests` (`api/review/api/src/lib.rs`): list, open_counts, get, create, ready, edit, set_reviewers,
-  comment, resolve, review, viewed, viewed_files, close, reopen. `open_counts` answers the open merge requests of up to
+  comment, resolve, review, viewed, viewed_files, close, reopen. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or
+  empty, and its `counts` carry `draft` beside `open`. `open_counts` answers the open merge requests, drafts included, of up to
   `MAX_COUNTED_REPOSITORIES` repositories in one call and leaves out those the caller cannot read. Every op asks `AuthzQuery` for `read` on the repository (authz kind
   `lore`); a merge request in a repository the caller cannot read is NotFound. `requires` authz, lore and accounts:
   `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer handles through

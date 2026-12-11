@@ -196,7 +196,7 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     assert_eq!(review.close(id).await.unwrap().state, "closed");
     let filter = ListFilter { repository: "r1", state: "closed", ..ListFilter::default() };
     let page = review.list(&filter, "", 20).await.unwrap();
-    assert_eq!((page.items.len(), page.counts), (1, StateCounts { open: 0, merged: 0, closed: 1 }));
+    assert_eq!((page.items.len(), page.counts), (1, StateCounts { open: 0, merged: 0, closed: 1, draft: 0 }));
     assert_eq!(review.reopen(id).await.unwrap().state, "open");
 
     let calls = fake.calls();
@@ -255,11 +255,11 @@ async fn the_review_list_filters_counts_every_state_and_pages_newest_first() {
 
     let mine = ListFilter { repository: "r1", state: "open", author_id: "player-ann", ..ListFilter::default() };
     let first = review.list(&mine, "", 1).await.unwrap();
-    assert_eq!((titles(&first), first.counts), (vec!["four".to_string()], StateCounts { open: 2, merged: 0, closed: 1 }));
+    assert_eq!((titles(&first), first.counts), (vec!["four".to_string()], StateCounts { open: 2, merged: 0, closed: 1, draft: 0 }));
     let second = review.list(&mine, &first.next_cursor, 1).await.unwrap();
     assert_eq!((titles(&second), second.next_cursor.as_str()), (vec!["one".to_string()], ""));
     let every = review.list(&ListFilter::default(), "", 0).await.unwrap();
-    assert_eq!((every.items.len(), every.counts), (5, StateCounts { open: 3, merged: 1, closed: 1 }));
+    assert_eq!((every.items.len(), every.counts), (5, StateCounts { open: 3, merged: 1, closed: 1, draft: 0 }));
     let asked = ListFilter { reviewer_id: "player-bob", ..ListFilter::default() };
     assert_eq!(titles(&review.list(&asked, "", 0).await.unwrap()), ["one"]);
 }

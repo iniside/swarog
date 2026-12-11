@@ -243,7 +243,7 @@ async fn open_merge_requests(portal: &Portal, token: &str, hex: &str) -> Option<
     let filter = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
     let review = portal.gateway.review(token);
     match tokio::time::timeout(COUNT_BUDGET, review.list(&filter, "", 1)).await {
-        Ok(Ok(page)) => Some(page.counts.open),
+        Ok(Ok(page)) => Some(page.counts.open + page.counts.draft),
         Ok(Err(error)) => {
             tracing::warn!("the open merge requests of a repository could not be counted: {error}");
             None

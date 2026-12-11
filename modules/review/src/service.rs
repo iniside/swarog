@@ -10,7 +10,7 @@ use opsapi::{Error, Identity};
 use reviewapi::{
     MergeRequest, MergeRequestPage, MergeRequestView, Player, RepositoryCount, ReviewComment, Reviewer, ViewedFilePage,
     MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
-    REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE,
+    REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE,
     VERDICT_REQUEST_CHANGES,
 };
 use sqlx::{PgPool, Postgres, Transaction};
@@ -340,8 +340,8 @@ impl Player for Service {
         }
         let state = match state.as_str() {
             "" => None,
-            STATE_OPEN | STATE_CLOSED | STATE_MERGED => Some(state.as_str()),
-            _ => return Err(Error::invalid("state must be open, closed, merged or empty")),
+            STATE_OPEN | STATE_DRAFT | STATE_CLOSED | STATE_MERGED => Some(state.as_str()),
+            _ => return Err(Error::invalid("state must be open, draft, closed, merged or empty")),
         };
         check_text("author_id", &author_id, MAX_ID_BYTES, false)?;
         check_text("reviewer_id", &reviewer_id, MAX_ID_BYTES, false)?;

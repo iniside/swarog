@@ -2,8 +2,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use reviewapi::{
-    MergeRequest, ReviewComment, Reviewer, StateCounts, ViewedFile, REVIEWER_REQUESTED, STATE_CLOSED, STATE_MERGED,
-    STATE_OPEN,
+    MergeRequest, ReviewComment, Reviewer, StateCounts, ViewedFile, REVIEWER_REQUESTED, STATE_CLOSED, STATE_DRAFT,
+    STATE_MERGED, STATE_OPEN,
 };
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::Query;
@@ -594,8 +594,8 @@ impl Store {
         row.as_ref().map(merge_request).transpose()
     }
 
-    /// Newest first; `state` `None` lists every state. Answers up to `limit` rows with each
-    /// one's position.
+    /// Newest first; `state` `None` lists every state, [`STATE_OPEN`] the open non-drafts and
+    /// [`STATE_DRAFT`] the open drafts. Answers up to `limit` rows with each one's position.
     pub(crate) async fn list(
         &self,
         filter: &ListFilter<'_>,
@@ -605,9 +605,13 @@ impl Store {
     ) -> Result<Vec<(MergeRequest, Position)>, sqlx::Error> {
         let mut terms = filter.terms();
         let mut param = terms.len();
-        if state.is_some() {
+        if let Some(state) = state {
             param += 1;
-            terms.push(format!("state = ${param}"));
+            terms.push(match state {
+                STATE_OPEN => format!("state = ${param} AND NOT draft"),
+                STATE_DRAFT => format!("state = ${param} AND draft"),
+                _ => format!("state = ${param}"),
+            });
         }
         if before.is_some() {
             terms.push(format!("(created_at, id) < ({}, ${}::uuid)", at_micros(param + 1), param + 2));
@@ -621,7 +625,7 @@ impl Store {
         );
         let mut query = filter.bind(sqlx::query(sqlx::AssertSqlSafe(sql)));
         if let Some(state) = state {
-            query = query.bind(state);
+            query = query.bind(if state == STATE_DRAFT { STATE_OPEN } else { state });
         }
         if let Some((micros, id)) = before {
             query = query.bind(*micros).bind(id.as_str());
@@ -640,17 +644,18 @@ impl Store {
     /// The merge requests [`Store::list`] finds under `filter` in each state.
     pub(crate) async fn counts(&self, filter: &ListFilter<'_>) -> Result<StateCounts, sqlx::Error> {
         let sql = format!(
-            "SELECT state, count(*) AS n FROM review.merge_requests{} GROUP BY state",
+            "SELECT state, draft, count(*) AS n FROM review.merge_requests{} GROUP BY state, draft",
             where_clause(&filter.terms()),
         );
         let rows = filter.bind(sqlx::query(sqlx::AssertSqlSafe(sql))).fetch_all(&self.pool).await?;
         let mut counts = StateCounts::default();
         for row in &rows {
             let n: i64 = row.try_get("n")?;
-            match row.try_get::<String, _>("state")?.as_str() {
-                STATE_OPEN => counts.open = n,
-                STATE_MERGED => counts.merged = n,
-                STATE_CLOSED => counts.closed = n,
+            match (row.try_get::<String, _>("state")?.as_str(), row.try_get::<bool, _>("draft")?) {
+                (STATE_OPEN, true) => counts.draft += n,
+                (STATE_OPEN, false) => counts.open += n,
+                (STATE_MERGED, _) => counts.merged += n,
+                (STATE_CLOSED, _) => counts.closed += n,
                 _ => {}
             }
         }

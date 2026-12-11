@@ -232,9 +232,15 @@ impl Reviews {
             })
             .cloned()
             .collect();
-        let count = |s: &str| kept.iter().filter(|m| m["state"] == s).count();
-        let counts = json!({ "open": count("open"), "merged": count("merged"), "closed": count("closed") });
-        let kept = kept.into_iter().filter(|m| state.is_empty() || m["state"] == state.as_str()).collect();
+        // reviewapi's states: `open` keeps the open merge requests that are not drafts, `draft` the open drafts.
+        let in_state = |m: &Value, s: &str| match s {
+            "open" => m["state"] == "open" && m["draft"] != 1,
+            "draft" => m["state"] == "open" && m["draft"] == 1,
+            _ => m["state"] == s,
+        };
+        let count = |s: &str| kept.iter().filter(|m| in_state(m, s)).count();
+        let counts = json!({ "open": count("open"), "draft": count("draft"), "merged": count("merged"), "closed": count("closed") });
+        let kept = kept.into_iter().filter(|m| state.is_empty() || in_state(m, &state)).collect();
         let (items, next_cursor) = page(kept, body)?;
         Ok(Json(json!({ "items": items, "next_cursor": next_cursor, "counts": counts })).into_response())
     }

@@ -28,7 +28,7 @@ const PAGE: u32 = 50;
 /// Rows of the Recently merged panel.
 const RECENT: u32 = 5;
 /// The state tabs, in the order drawn.
-const TABS: [(&str, &str); 3] = [("open", "Open"), ("merged", "Merged"), ("closed", "Closed")];
+const TABS: [(&str, &str); 4] = [("open", "Open"), ("draft", "Drafts"), ("merged", "Merged"), ("closed", "Closed")];
 
 /// `GET /merge-requests` and `GET /r/{id}/merge-requests`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
@@ -179,6 +179,7 @@ fn list_href(base: &str, tab: &str, who: Option<Who>, cursor: &str) -> String {
 
 fn of(counts: &StateCounts, state: &str) -> i64 {
     match state {
+        "draft" => counts.draft,
         "merged" => counts.merged,
         "closed" => counts.closed,
         _ => counts.open,
@@ -355,7 +356,7 @@ async fn in_repository(
 ) -> Response {
     let asked = asked(params);
     let built = async {
-        // The page's own list counts the open merge requests the tab shows.
+        // The page's own list counts the open merge requests, drafts included, the tab shows.
         let opened = open_counting(&portal, Some(&session), &id, false).await?;
         let hex = RepositoryId::parse(&id).ok_or(BrowseError::NotFound)?.hex();
         let token = session.login.lock().await.access_token.clone();
@@ -370,7 +371,7 @@ async fn in_repository(
             name_past_the_cut(&opened.repo, &mut branches, shown).await;
         }
         let mut repo = opened.view(&portal);
-        repo.merge_requests = Some(listed.counts.open);
+        repo.merge_requests = Some(listed.counts.open + listed.counts.draft);
         let base = format!("{}/merge-requests", repo.href);
         let lists = lists(Input {
             asked: &asked,

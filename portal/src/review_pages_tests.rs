@@ -346,6 +346,38 @@ async fn a_query_naming_no_known_tab_or_filter_is_open_and_review_requested() {
 }
 
 #[tokio::test]
+async fn the_drafts_tab_lists_open_drafts_apart_from_open_and_the_repository_tab_counts_both() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        let added = state.reviews.add(REPO, &branch_hex("feature/draft"), &branch_hex("main"), "Mine draft", PLAYER_ID, "open");
+        let draft = state.reviews.merge_requests.iter_mut().find(|m| m["id"] == added["id"]).unwrap();
+        draft["draft"] = json!(1);
+    }
+    let (status, page) = f.page("/merge-requests?tab=draft&who=mine").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(field(&f.listed(), "state"), "draft");
+    rows(&page, &[]);
+    assert!(page.contains(">Mine draft</a>"), "{page}");
+    let on_tab = format!(r#"class="tab on" href="{}""#, escaped("/merge-requests?tab=draft&who=mine"));
+    assert!(page.contains(&on_tab), "{page}");
+    for (tab, count) in [("Open", 1), ("Drafts", 1), ("Merged", 1), ("Closed", 0)] {
+        assert!(page.contains(&format!(r#"{tab} <span class="count">{count}</span>"#)), "{tab}: {page}");
+    }
+
+    f.forget_calls();
+    let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine open", "Other open"]);
+    assert!(!page.contains(">Mine draft</a>"), "{page}");
+    let drafts = format!(r#"href="{}">Drafts <span class="count">1</span>"#, escaped(&format!("/r/{REPO}/merge-requests?tab=draft")));
+    assert!(page.contains(&drafts), "{page}");
+    assert!(page.contains(r#"Merge requests <span class="count">3</span>"#), "{page}");
+    let (_, page) = f.page(&format!("/r/{REPO}")).await;
+    assert!(page.contains(r#"Merge requests <span class="count">3</span></a>"#), "{page}");
+}
+
+#[tokio::test]
 async fn a_repositorys_list_sends_its_id_and_its_tab_counts_the_open_merge_requests() {
     let f = fixture().await;
     let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
