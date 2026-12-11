@@ -587,3 +587,13 @@ Owner decisions for Steps 17-18 (decided 2026-12-11, "ok mozesz tak zrobic, nara
 Per step: `cargo test` of every crate the step's commit touches (`git show --stat`), contract crates included, one
 rollout at a time; no verifyctl stage. After Step 13: the workspace suite. After Step 14: splitproof. Step 15: goldens
 and baselines regenerated and verifyctl run once (owner, 2026-12-10; Steps 2-5 re-blessed per step).
+
+### Step 21: Short merge request numbers (added 2026-12-11, approved by the owner 2026-12-11)
+
+Users see `!<uuid>` beside a merge request's title, in crumbs, on the lists, in the sidebar's Id and in My locks; names, never ids. Each merge request gets a number per repository, `!1`, `!2`…, shown wherever the id is shown today. URLs keep the uuid (no lookup by number).
+
+a. **review** [opus] — `review.merge_requests` gains `number bigint NOT NULL` with `UNIQUE (repository_id, number)` in its CREATE (modules/review/src/lib.rs:63) and a row in `ADDED_COLUMNS`; create-only DDL, so an existing schema is refused and rolls out by `DROP SCHEMA review CASCADE` and a fresh boot (Hetzner: owner approved). Every insert (`create` and the auto-open worker) assigns `max(number)+1` for the repository inside its transaction, under the repository advisory lock it already takes. `reviewapi::MergeRequest` gains `number: i64`. The seven `reviewevents` payloads gain `number` (`#[serde(default)]`). Tests: sequential numbers per repository, separate sequences per repository, a concurrent create and auto-open get distinct numbers, the events carry it. Crates: review, reviewapi, reviewevents, audit (store tests that build review payloads), notifications.
+b. **notifications** [opus] — a review row stores the number (a new column on the inbox table, `ADDED_COLUMNS` or the module's equivalent; rolls out by DROP of the notifications schema), returned by `list` beside `subject`. Crates: notifications, notificationsapi.
+c. **portal** [opus] — show `!{number}` instead of the uuid: merge-request.html (crumb, h1, sidebar Id), merge-request-files.html, merge-request-revisions.html, merge-request-lists.html, my-locks.html, and the notification rows; the fake gateway carries the number. Crates: portal.
+
+No golden bless or verifyctl here; contracts.txt and the public-api baseline (reviewapi, notificationsapi) are blessed at Step 15.
