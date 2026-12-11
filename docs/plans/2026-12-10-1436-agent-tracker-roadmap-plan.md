@@ -56,7 +56,10 @@ phase gets its own plan with research, one review and approval before any dispat
      quote, target item/document) are structured records, not plain comments, so agents
      can query decisions directly. Owner 2026-12-11: a record keeps "recorded by" (the
      JWT `actor`) apart from "decided by" (asserted, a project member), and the portal
-     shows both.
+     shows both. Permissions (2026-12-11): recording a decision record on an item needs
+     `write` (an agent documents a decision taken in chat: recorded by = agent, decided
+     by = the human); closing `needs-decision` still needs `decide` on the JWT `actor`.
+     Requiring `decide` for both would make recorded by != decided by almost never occur.
   2. **Write provenance (`on_behalf_of`, `model`):** items, comments, history entries,
      decisions and claims record optional `on_behalf_of` (resolved player handle of the
      human the agent acts for) and optional `model` (short free-text string, never a
@@ -77,7 +80,10 @@ phase gets its own plan with research, one review and approval before any dispat
      claim" file), so agents never export anything; `TRACKER_CLAIM` / `--claim` only
      override. When the session key is missing or the session holds several active
      claims, the CLI never guesses and asks for `--claim`. Owner 2026-12-11: the session
-     key is the harness session id (in Claude Code `CLAUDE_CODE_SESSION_ID`). Subagents
+     key is the harness session id, found through a chain: `TRACKER_SESSION_ID` first,
+     then `CLAUDE_CODE_SESSION_ID`, then other harnesses' variables (Antigravity, Codex;
+     the F1.4 plan verifies their names, none is guessed), so the CLI is not tied to one
+     harness. In Claude Code subagents
      inherit it (checked 2026-12-11: same id and PID as the parent), so accepted limit:
      parallel agent work on claims needs one open harness session per agent; subagents
      of one session share its claim file. This is a harness limit, not a tracker one.
@@ -245,11 +251,12 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
      visibility column in tracker's own query. Lore's public list works differently (a
      public-viewer grant, `api/lore/api/src/lib.rs:205`); the phase plan picks one rule.
   7. First-class `decision` records (recorded by = actor, decided by = asserted project
-     member, when, what, optional verbatim quote, target item; written when closing `needs-decision` or recording an owner decision), listed
+     member, when, what, optional verbatim quote, target item; written when closing `needs-decision` or recording an owner decision; recording needs `write`, closing `needs-decision` needs `decide`), listed
      through step 4's list op. Split out of step 1 to keep each step one mechanism.
 - Invariants and tests: state preconditions (`duplicate` needs a `duplicates` link,
   `blocked` a `blocks` link, closing `needs-decision` needs `decide` on the JWT `actor`,
-  never `on_behalf_of`); stale `expected_version` returns `Conflict`; `model` is
+  never `on_behalf_of`; a `write`-only caller records a decision record but cannot close
+  `needs-decision`); stale `expected_version` returns `Conflict`; `model` is
   length-capped free text; `on_behalf_of` and "decided by" naming a non-member are
   refused; every change in history in the same transaction; automatic
   links idempotent and recorded with their source; claim atomicity, lease expiry takeover
@@ -411,12 +418,15 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   that names another profile on purpose is not stopped, only the server roles bound it.
 - Option for the F6 research (owner 2026-12-11): an asymmetric signing key per agent
   account, SSH style: the public key registered at the account on the server, the
-  private key outside the repo with the CLI or a key agent, requests signed with a
-  timestamp/nonce, and the definition naming the key by its public key or fingerprint.
-  It keeps the secret off the server, the wire, the repo and transcripts; it does not
-  separate agents inside one session (the CLI cannot tell which subagent calls it).
-  Unchecked whether Swarog has signed-request auth; if not, it is a new accounts/apikeys
-  mechanism with its own plan. F6 starts on apikeys keys with CLI profiles and decides
+  private key outside the repo with the CLI or a key agent, and the definition naming
+  the key by its public key or fingerprint. The private key signs only a login
+  assertion at accounts (a one-time challenge or `private_key_jwt`) and gets the
+  standard 15-minute player JWT, so gateway, authz and the tracker keep today's single
+  rail. Signing every request (timestamp/nonce) is rejected: a second auth rail in the
+  gateway plus replay-nonce storage. It keeps the secret off the server, the repo and
+  transcripts; it does not separate agents inside one session (the CLI cannot tell
+  which subagent calls it). Unchecked whether accounts has `private_key_jwt` or a
+  challenge login; if not, it is a new accounts login path with its own plan. F6 starts on apikeys keys with CLI profiles and decides
   on this once the research has priced it.
 - **Blocker:** Lore has no merge from a client yet: `docs/todo/lore.md` "Merge button in
   the portal on Lore v0.15.0" (research done 2026-12-06, plan not written). F6 starts only
