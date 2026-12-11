@@ -11,7 +11,7 @@ fn attention(body: PanelBody) -> Vec<AttentionItem> {
 fn purge_backlog_draws_nothing_at_zero_and_one_warn_item_linking_the_sweep_otherwise() {
     assert!(attention(purge_backlog_body("X purges pending", 0, "", "x.sweep.v1")).is_empty());
     let one = attention(purge_backlog_body("X purges pending", 1, "2026-11-20", "x.sweep.v1"));
-    assert_eq!(one[0].text, "1 player awaiting sweep · oldest 2026-11-20");
+    assert_eq!(one[0].text, "1 user awaiting sweep · oldest 2026-11-20");
     let items = attention(purge_backlog_body("X purges pending", 3, "2026-11-19", "x.sweep.v1"));
     assert_eq!(items.len(), 1, "a backlog is one item");
     assert_eq!(
@@ -19,7 +19,7 @@ fn purge_backlog_draws_nothing_at_zero_and_one_warn_item_linking_the_sweep_other
         AttentionItem {
             severity: Severity::Warn,
             title: "X purges pending".to_string(),
-            text: "3 players awaiting sweep · oldest 2026-11-19".to_string(),
+            text: "3 users awaiting sweep · oldest 2026-11-19".to_string(),
             link: Link::Page {
                 module: EVENT_LOG_PAGE_MODULE.to_string(),
                 page: EVENT_LOG_PAGE.to_string(),
