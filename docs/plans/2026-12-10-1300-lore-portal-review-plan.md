@@ -506,6 +506,20 @@ with the public client token (an anonymous visitor, or a signed-in player with n
   `modules/lore`, `api/lore/events`, `api/lore/api`. 18b `[opus]` core-implementer: review subscription, table,
   worker, `create` split; tests in `modules/review` (opens once, redelivery, default branch, earlier MR, no pusher,
   deleted branch).
+- (e) Errata (2026-12-11, owner live test, approved by the owner): on the real loreserver a branch is made by a
+  separate `BranchCreate` whose event names no user, and a push's `BranchPushed` event reaches the stream before
+  loreserver's `BranchList` shows the pushed revision (measured on Hetzner: event at 06:48:19.63, list still on the old
+  head at 06:48:19.64, new head at 06:48:22). Two changes:
+  - Lore: a held push hint is dropped only when a reconcile used it (its branch's listed head equals its revision) or
+    the listed head moved past it to another revision after it was heard; an unmatched hint stays held (bounded age,
+    e.g. 5 minutes) and its stream asks for one more reconcile after a short delay (about 1 s, a few tries, doubling) so
+    the push is attributed without waiting for the sweep. Today every push on the host lands with `pushed_by` null.
+  - Review: the draft opens on the first push of a new branch, not at its creation. `lore.branch_created` with a
+    pusher queues the `auto_opens` row as today; without one it records the branch as awaiting its first push (a new
+    table keyed by repository and branch id, rows older than 7 days dropped). The existing `lore.branch_pushed`
+    subscription, for a branch awaiting its first push, removes that record and queues the `auto_opens` row when the
+    push names a pusher (D4: no pusher, nothing). D2, D3 and D5 unchanged; a branch that existed before this change and
+    never had a `branch_created` delivery gets no draft.
 
 ### Step 19: Branch switcher on Files and History (added 2026-12-11, approved by the owner 2026-12-11)
 
