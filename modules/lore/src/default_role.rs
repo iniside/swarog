@@ -1,7 +1,7 @@
-//! The default global role: with `LORE_DEFAULT_GLOBAL_ROLE` set, a player who registers with a
+//! The default global role: with `LORE_DEFAULT_GLOBAL_ROLE` set, a user who registers with a
 //! non-guest identity (`user.registered`) and a guest who gains one (`user.promoted`) each
 //! receive that global role on kind `lore`, written by two durable subscriptions through authz's
-//! checked global grant expecting no global role. A player who already holds a global role there,
+//! checked global grant expecting no global role. A user who already holds a global role there,
 //! any one, keeps it, so a redelivery writes nothing. Both subscriptions start `AfterRegistration`:
 //! no existing account is backfilled. Unset, they still run and grant nothing.
 //!
@@ -21,7 +21,7 @@ use opsapi::{Error, Status};
 
 use crate::catalog::{CatalogState, FIRST_BACKOFF, KIND, MAX_BACKOFF};
 
-/// The global role every non-guest player receives on kind `lore`; optional, blank = unset.
+/// The global role every non-guest user receives on kind `lore`; optional, blank = unset.
 pub(crate) const ROLE_VAR: &str = "LORE_DEFAULT_GLOBAL_ROLE";
 /// The `/readyz` check that is red while the configured role is not declared on kind `lore`;
 /// absent when none is configured.
@@ -30,12 +30,12 @@ pub(crate) const READY_CHECK: &str = "lore-default-role";
 /// The subscription on `user.registered`. The id and start position are a durable contract:
 /// changing either is a new subscription.
 pub(crate) const REGISTERED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "lore.player-registered.v1",
+    id: "lore.user-registered.v1",
     start: bus::StartPosition::AfterRegistration,
 };
 /// The subscription on `user.promoted`, the guest who gains a non-guest identity.
 pub(crate) const PROMOTED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "lore.player-promoted.v1",
+    id: "lore.user-promoted.v1",
     start: bus::StartPosition::AfterRegistration,
 };
 
@@ -81,16 +81,16 @@ impl DefaultRole {
         self.grant(&e.user_id).await
     }
 
-    /// Grants the role to `player_id` unless it holds a global role on the kind. Ok also for a
-    /// player deleted since (nothing to grant to), and for a role the kind lacks once lore's roles
+    /// Grants the role to `user_id` unless it holds a global role on the kind. Ok also for a
+    /// user deleted since (nothing to grant to), and for a role the kind lacks once lore's roles
     /// are declared (logged; the readiness check is red). Every other error fails the delivery.
-    async fn grant(&self, player_id: &str) -> Result<(), Error> {
+    async fn grant(&self, user_id: &str) -> Result<(), Error> {
         let Some(role) = &self.role else {
             return Ok(());
         };
-        let principal = Principal { kind: PrincipalKind::User, id: player_id.to_string() };
+        let principal = Principal { kind: PrincipalKind::User, id: user_id.to_string() };
         let Err(e) = self.write.grant_global_checked(KIND.into(), principal, None, role.clone()).await else {
-            tracing::info!(player = %player_id, role = %role, "lore: granted the default global role");
+            tracing::info!(user = %user_id, role = %role, "lore: granted the default global role");
             return Ok(());
         };
         let is = |status: Status, code: &str| e.status == status && e.msg == code;
@@ -98,14 +98,14 @@ impl DefaultRole {
             return Ok(());
         }
         if is(Status::Conflict, authzapi::USER_DELETED) || is(Status::NotFound, authzapi::UNKNOWN_USER) {
-            tracing::info!(player = %player_id, error = %e, "lore: no default global role for a deleted player");
+            tracing::info!(user = %user_id, error = %e, "lore: no default global role for a deleted user");
             return Ok(());
         }
         if is(Status::NotFound, authzapi::UNKNOWN_ROLE) && self.catalog.get().is_ok() {
             tracing::error!(
-                player = %player_id,
+                user = %user_id,
                 role = %role,
-                "lore: {ROLE_VAR} names a role kind lore does not declare; the player gets none"
+                "lore: {ROLE_VAR} names a role kind lore does not declare; the user gets none"
             );
             return Ok(());
         }

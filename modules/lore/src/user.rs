@@ -1,10 +1,10 @@
-//! The player-facing repository ops (`loreapi::User`): list, public_list (the rows lore's
+//! The user-facing repository ops (`loreapi::User`): list, public_list (the rows lore's
 //! anonymous client reads, for a visitor who is not signed in), create, delete, protect and
-//! set_visibility, the member ops of `members.rs`, the lock reads of `locks.rs` and the player names
+//! set_visibility, the member ops of `members.rs`, the lock reads of `locks.rs` and the user names
 //! of `users.rs`. Create and
-//! delete call loreserver with the bridge's service token after writing the player's intent in
+//! delete call loreserver with the bridge's service token after writing the user's intent in
 //! `lore.repository_intents`; loreserver then registers or unregisters the repository with lore,
-//! and that callback acts as the intent's player (`service.rs`).
+//! and that callback acts as the intent's user (`service.rs`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use tonic::Code;
 
 use crate::admin::{
     anonymous_role_on, branch_to_protect, protect_error, public_refusal, write_visibility, PublicRefusal,
-    PUBLIC_NOT_CONFIGURED, UNKNOWN_PLAYER_NAME,
+    PUBLIC_NOT_CONFIGURED, UNKNOWN_USER_NAME,
 };
 use crate::bridge::Bridge;
 use crate::catalog::{KIND, PUBLIC_ROLE};
@@ -36,7 +36,7 @@ use crate::token::is_setup_error;
 
 /// The default branch every created repository starts with.
 pub(crate) const DEFAULT_BRANCH: &str = "main";
-/// Reasons a player op answers, part of the lore contract.
+/// Reasons a user op answers, part of the lore contract.
 pub(crate) use loreapi::reasons::{
     MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_USER, NAME_MISMATCH,
     NAME_TAKEN, VISIBILITY_UNCHANGED,
@@ -45,7 +45,7 @@ pub(crate) use loreapi::reasons::{
 /// the caller.
 pub(crate) const NOT_SETTLED: &str = "its registration is not settled yet";
 
-pub(crate) struct LorePlayer {
+pub(crate) struct LoreUser {
     pub(crate) svc: Arc<Service>,
     pub(crate) store: Store,
     pub(crate) query: Arc<dyn AuthzQuery>,
@@ -54,26 +54,26 @@ pub(crate) struct LorePlayer {
     pub(crate) client: LazyClient,
     /// `LORE_PUBLIC_CLIENT_ID`: the anonymous client a public repository grants [`PUBLIC_ROLE`].
     pub(crate) public_client: Option<String>,
-    /// accounts' player lookups, which name a member by handle.
-    pub(crate) players: Arc<dyn Directory>,
+    /// accounts' user lookups, which name a member by handle.
+    pub(crate) users: Arc<dyn Directory>,
 }
 
-fn player(identity: &Identity) -> Result<Principal, Error> {
+fn user(identity: &Identity) -> Result<Principal, Error> {
     identity
         .user_id()
         .map(|id| Principal { kind: PrincipalKind::User, id: id.to_string() })
         .ok_or_else(|| Error::invalid(MISSING_USER))
 }
 
-/// loreserver's INVALID_ARGUMENT to a protect, for the player op: loreserver's `BranchProtect` and
+/// loreserver's INVALID_ARGUMENT to a protect, for the user op: loreserver's `BranchProtect` and
 /// `BranchUnprotect` refuse as invalid only a repository id they cannot read, so it is Invalid
 /// [`MALFORMED_ID`] and loreserver's text is logged.
-pub(crate) fn protect_invalid_for_player(e: anyhow::Error) -> Error {
+pub(crate) fn protect_invalid_for_user(e: anyhow::Error) -> Error {
     tracing::info!(error = %format!("{e:#}"), "lore: loreserver refused the protect as invalid");
     Error::invalid(MALFORMED_ID)
 }
 
-/// A loreserver refusal of `RepositoryCreate` or `RepositoryDelete` as the player op answers it:
+/// A loreserver refusal of `RepositoryCreate` or `RepositoryDelete` as the user op answers it:
 /// PERMISSION_DENIED is Forbidden `forbidden`, INVALID_ARGUMENT Invalid `invalid` (loreserver's text
 /// is logged).
 fn loreserver_error(e: anyhow::Error, forbidden: &str, invalid: &str) -> Error {
@@ -101,7 +101,7 @@ enum NotPublic {
     Unknown(String),
 }
 
-impl LorePlayer {
+impl LoreUser {
     /// Grants the anonymous client [`PUBLIC_ROLE`] on `id` once `caller`'s registration of it is
     /// granted. The checked grant is not retry-safe, so an Unavailable answer may hide an applied
     /// grant: the anonymous client's role is read back before the answer says private.
@@ -162,7 +162,7 @@ impl LorePlayer {
             .filter_map(|listed| {
                 let row = rows.remove(&listed.id)?;
                 let last_push_handle = row.last_push_by.as_ref().zip(handles.as_ref()).map(|(by, handles)| {
-                    handles.get(by).cloned().unwrap_or_else(|| UNKNOWN_PLAYER_NAME.to_string())
+                    handles.get(by).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string())
                 });
                 Some(Repository {
                     id: to_hex(&listed.id),
@@ -190,9 +190,9 @@ fn list_cursor(cursor: String) -> Result<Option<String>, Error> {
 }
 
 #[async_trait]
-impl loreapi::User for LorePlayer {
+impl loreapi::User for LoreUser {
     async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error> {
-        let caller = player(&identity)?;
+        let caller = user(&identity)?;
         let page = self.svc.list(caller, list_cursor(cursor)?, limit).await?;
         self.rows(page).await
     }
@@ -210,7 +210,7 @@ impl loreapi::User for LorePlayer {
         // An anonymous visitor holds nothing: no row names an action.
         let repositories = ids.into_iter().map(|id| Listed { id, permissions: Vec::new() }).collect();
         let mut page = self.rows(Page { repositories, next }).await?;
-        // A signed-out visitor sees the pusher's handle, never the player id behind it.
+        // A signed-out visitor sees the pusher's handle, never the user id behind it.
         for row in &mut page.repositories {
             row.last_push_by = None;
         }
@@ -218,7 +218,7 @@ impl loreapi::User for LorePlayer {
     }
 
     async fn create(&self, identity: Identity, name: String, description: String, public: bool) -> Result<Created, Error> {
-        let caller = player(&identity)?;
+        let caller = user(&identity)?;
         check_name(&name)?;
         if description.len() > MAX_DESCRIPTION_BYTES || description.contains('\0') {
             return Err(Error::invalid(MALFORMED_DESCRIPTION));
@@ -272,7 +272,7 @@ impl loreapi::User for LorePlayer {
     }
 
     async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error> {
-        let caller = player(&identity)?;
+        let caller = user(&identity)?;
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
         if confirm_name.len() > MAX_NAME_BYTES {
             return Err(Error::invalid(MALFORMED_NAME));
@@ -303,32 +303,32 @@ impl loreapi::User for LorePlayer {
     }
 
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error> {
-        self.list_members(player(&identity)?, repository).await
+        self.list_members(user(&identity)?, repository).await
     }
 
     async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error> {
-        self.add(player(&identity)?, repository, handle, role).await
+        self.add(user(&identity)?, repository, handle, role).await
     }
 
     async fn change_member(
         &self,
         identity: Identity,
         repository: String,
-        player_id: String,
+        user_id: String,
         role: String,
         shown_role: String,
     ) -> Result<Member, Error> {
-        self.change(player(&identity)?, repository, player_id, role, shown_role).await
+        self.change(user(&identity)?, repository, user_id, role, shown_role).await
     }
 
-    async fn remove_member(&self, identity: Identity, repository: String, player_id: String, shown_role: String) -> Result<(), Error> {
-        self.remove(player(&identity)?, repository, player_id, shown_role).await
+    async fn remove_member(&self, identity: Identity, repository: String, user_id: String, shown_role: String) -> Result<(), Error> {
+        self.remove(user(&identity)?, repository, user_id, shown_role).await
     }
 
     /// Mirrors the admin Protection form: the branch is looked up by name in
     /// `lore.branch_heads` and the bridge's client sends the change; lore writes nothing.
     async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error> {
-        let caller = player(&identity)?;
+        let caller = user(&identity)?;
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
         if branch.is_empty() || branch.len() > MAX_BRANCH_NAME_BYTES || branch.contains('\0') {
             return Err(Error::invalid(MALFORMED_BRANCH));
@@ -350,7 +350,7 @@ impl loreapi::User for LorePlayer {
         let target = found.map_err(Error::invalid)?;
         lore.protect(&id, &target, protected)
             .await
-            .map_err(|e| protect_error(e, self.bridge.as_deref(), protect_invalid_for_player))?;
+            .map_err(|e| protect_error(e, self.bridge.as_deref(), protect_invalid_for_user))?;
         tracing::info!(repository = %repository, by = %caller.id, branch = %branch, protected, "lore: branch protection set");
         Ok(())
     }
@@ -360,7 +360,7 @@ impl loreapi::User for LorePlayer {
     /// The read and owner check run in lore and the write in authz, so an operator's role edit
     /// between them is not seen, as for the panel.
     async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error> {
-        let caller = player(&identity)?;
+        let caller = user(&identity)?;
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
         if public == shown_public {
             return Err(Error::invalid(VISIBILITY_UNCHANGED));
@@ -380,7 +380,7 @@ impl loreapi::User for LorePlayer {
         }
         let anonymous = Principal { kind: PrincipalKind::Client, id: client.clone() };
         let (query, write) = (self.query.as_ref(), self.write.as_ref());
-        write_visibility(query, write, &repository, anonymous, public, PublicRefusal::player_error).await?;
+        write_visibility(query, write, &repository, anonymous, public, PublicRefusal::user_error).await?;
         tracing::info!(repository = %repository, by = %caller.id, public, "lore: repository visibility set");
         Ok(())
     }
@@ -393,19 +393,19 @@ impl loreapi::User for LorePlayer {
         cursor: String,
         limit: u32,
     ) -> Result<LockPage, Error> {
-        let caller = player(&identity)?;
+        let caller = user(&identity)?;
         self.repository_locks(Some(caller), repository, branch, cursor, limit).await
     }
 
     async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error> {
-        let caller = player(&identity)?;
+        let caller = user(&identity)?;
         self.caller_locks(caller, cursor, limit).await
     }
 
     async fn public_locks(&self, repository: String, branch: String, cursor: String, limit: u32) -> Result<LockPage, Error> {
         let anonymous = self.public_client.as_ref().map(|id| Principal { kind: PrincipalKind::Client, id: id.clone() });
         let mut page = self.repository_locks(anonymous, repository, branch, cursor, limit).await?;
-        // A signed-out visitor sees the owner's handle, never the player id behind it.
+        // A signed-out visitor sees the owner's handle, never the user id behind it.
         for lock in &mut page.locks {
             lock.owner_id.clear();
         }
@@ -413,7 +413,7 @@ impl loreapi::User for LorePlayer {
     }
 
     async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error> {
-        let caller = player(&identity)?;
+        let caller = user(&identity)?;
         self.repository_users(caller, repository, ids).await
     }
 }

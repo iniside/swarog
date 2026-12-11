@@ -6,10 +6,10 @@
 //! and register answers Ok only for a granted row. Every authz error passes through unchanged, so
 //! an unreachable authz answers Unavailable: nothing is allowed without an authz answer.
 //!
-//! A caller is a player or a service client, each authorized by authz as itself. The row keeps
-//! its inserting caller as [`registrant`], so a player and a client are never the same caller.
+//! A caller is a user or a service client, each authorized by authz as itself. The row keeps
+//! its inserting caller as [`registrant`], so a user and a client are never the same caller.
 //! One exception: the bridge client (`LORE_BRIDGE_CLIENT_ID`) calling with a matching intent in
-//! `lore.repository_intents` acts as that intent's player, who is checked, granted and named as
+//! `lore.repository_intents` acts as that intent's user, who is checked, granted and named as
 //! the actor; an intent grants nothing by itself. The bridge client never deletes as itself: its
 //! unregister without a live delete intent is Forbidden.
 //!
@@ -54,7 +54,7 @@ const ALL_TAG: &str = "a:";
 /// The tag of a cursor paging the repositories authz lists for the caller.
 const ONLY_TAG: &str = "o:";
 
-/// Reasons a player op answers, part of the lore contract.
+/// Reasons a user op answers, part of the lore contract.
 pub(crate) use loreapi::reasons::{
     MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, UNKNOWN_REPOSITORY,
     ZERO_LIMIT,
@@ -119,27 +119,27 @@ impl Service {
         caller.kind == PrincipalKind::Client && self.bridge_client.as_deref() == Some(caller.id.as_str())
     }
 
-    /// The player of the create intent [`Store::create_intent`] finds for `id` under `name` when
+    /// The user of the create intent [`Store::create_intent`] finds for `id` under `name` when
     /// `caller` is the bridge client, else `caller`.
     async fn acting_creator(&self, caller: Principal, id: &RepositoryId, name: &str) -> Result<Principal, Error> {
         if !self.is_bridge(&caller) {
             return Ok(caller);
         }
         Ok(match self.store.create_intent(id, name).await.map_err(internal)? {
-            Some(player) => Principal { kind: PrincipalKind::User, id: player },
+            Some(user) => Principal { kind: PrincipalKind::User, id: user },
             None => caller,
         })
     }
 
-    /// The player of the live delete intent for `id` when `caller` is the bridge client, else
+    /// The user of the live delete intent for `id` when `caller` is the bridge client, else
     /// `caller`. The bridge client without one is Forbidden [`MAY_NOT_UNREGISTER`]: its global
-    /// role holds `owner`, so acting as itself would delete for a player whose intent expired.
+    /// role holds `owner`, so acting as itself would delete for a user whose intent expired.
     async fn acting_deleter(&self, caller: Principal, id: &RepositoryId) -> Result<Principal, Error> {
         if !self.is_bridge(&caller) {
             return Ok(caller);
         }
         match self.store.delete_intent(id).await.map_err(internal)? {
-            Some(player) => Ok(Principal { kind: PrincipalKind::User, id: player }),
+            Some(user) => Ok(Principal { kind: PrincipalKind::User, id: user }),
             None => Err(Error::forbidden(MAY_NOT_UNREGISTER)),
         }
     }
@@ -152,9 +152,9 @@ impl Service {
     /// once the row is granted; before that the inserting caller's repeat grants again (which
     /// repairs a register that stopped before marking; a failed grant other than Unavailable
     /// deletes the row as above) and another caller's is Unavailable [`REGISTRATION_PENDING`].
-    /// The bridge client with a create intent for `id` under `name` is that intent's player in
+    /// The bridge client with a create intent for `id` under `name` is that intent's user in
     /// all of this; the intent goes when the row is marked granted (an undone insert keeps it, so
-    /// a repeat within its expiry still registers as the player) or with the prune once expired.
+    /// a repeat within its expiry still registers as the user) or with the prune once expired.
     pub(crate) async fn register(&self, caller: Principal, id: Vec<u8>, name: String) -> Result<(), Error> {
         let id = repository_id(&id)?;
         check_name(&name)?;
@@ -183,7 +183,7 @@ impl Service {
     /// granted, then drops the resource, which removes a pending row nobody repairs (an in-flight
     /// grant of it then fails or misses its mark). A row granted or gone meanwhile is Unavailable
     /// [`UNREGISTER_RACED`] and drops nothing. The bridge client with a live delete intent for `id`
-    /// is that intent's player in all of this, so the player's own [`OWNER_ACTION`] is checked; the
+    /// is that intent's user in all of this, so the user's own [`OWNER_ACTION`] is checked; the
     /// intent goes with the granted row. The bridge client without a live delete intent for `id`
     /// is Forbidden [`MAY_NOT_UNREGISTER`] before anything is read.
     pub(crate) async fn unregister(&self, caller: Principal, id: Vec<u8>) -> Result<(), Error> {
@@ -371,7 +371,7 @@ async fn insert_and_grant(
 }
 
 /// Deletes the row `caller` inserted while it is not granted, after its grant failed. The id's
-/// create intent stays, so the bridge's repeat within its expiry registers as the player again;
+/// create intent stays, so the bridge's repeat within its expiry registers as the user again;
 /// [`mark_granted`] or the prune removes it.
 async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resource: &str) {
     if let Err(undo) = store.delete_pending(id, &registrant(caller)).await {
@@ -463,8 +463,8 @@ pub(crate) fn internal(e: impl Display) -> Error {
     Error::internal(format!("lore: {e}"))
 }
 
-/// How `registered_by` names `caller`: a player by its id, a client by its id after `client:`. A
-/// player id is a uuid, so the two never meet, whatever ids accounts gives its clients.
+/// How `registered_by` names `caller`: a user by its id, a client by its id after `client:`. A
+/// user id is a uuid, so the two never meet, whatever ids accounts gives its clients.
 pub(crate) fn registrant(caller: &Principal) -> String {
     match caller.kind {
         PrincipalKind::User => caller.id.clone(),
@@ -503,7 +503,7 @@ pub(crate) fn permissions(held: &Actions) -> Vec<String> {
         .collect()
 }
 
-// The player op's cursor bound is authz's plus the tag, so list never refuses its own next cursor.
+// The user op's cursor bound is authz's plus the tag, so list never refuses its own next cursor.
 const _: () = assert!(loreapi::MAX_CURSOR_BYTES == MAX_CURSOR_BYTES + ONLY_TAG.len());
 
 fn parse_cursor(cursor: &str) -> Result<Cursor, Error> {

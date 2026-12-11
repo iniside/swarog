@@ -3,7 +3,7 @@
 //! writes that announce a registration change, [`Store::mark_granted`], [`Store::rename_granted`]
 //! and [`Store::delete_granted`], run on the caller's transaction, which emits
 //! `lore.repository_changed` beside them. It also reads and deletes the `lore.repository_intents`
-//! rows a player op writes before it calls loreserver with the bridge's token.
+//! rows a user op writes before it calls loreserver with the bridge's token.
 
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
@@ -88,7 +88,7 @@ impl Store {
              SELECT $1::bytea, $2::text, $3::text, i.description, i.default_branch
                FROM (VALUES (1)) AS one (x)
                LEFT JOIN lore.repository_intents i
-                      ON i.repository_id = $1 AND i.action = 'create' AND i.name = $2 AND i.player_id = $3
+                      ON i.repository_id = $1 AND i.action = 'create' AND i.name = $2 AND i.user_id = $3
              ON CONFLICT (id) DO NOTHING RETURNING id",
         )
         .bind(&id[..])
@@ -195,15 +195,15 @@ impl Store {
         }
     }
 
-    /// The player of the create intent for `id` under `name`: one not expired, or one of any age
-    /// whose player's row of `id` is pending, so an interrupted grant is settled by a later repeat.
+    /// The user of the create intent for `id` under `name`: one not expired, or one of any age
+    /// whose user's row of `id` is pending, so an interrupted grant is settled by a later repeat.
     pub(crate) async fn create_intent(&self, id: &RepositoryId, name: &str) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT i.player_id FROM lore.repository_intents i
+            "SELECT i.user_id FROM lore.repository_intents i
              WHERE i.repository_id = $1 AND i.action = 'create' AND i.name = $2
                AND (i.expires_at > now() OR EXISTS (
                     SELECT 1 FROM lore.repositories r
-                    WHERE r.id = i.repository_id AND r.registered_by = i.player_id AND NOT r.granted))",
+                    WHERE r.id = i.repository_id AND r.registered_by = i.user_id AND NOT r.granted))",
         )
         .bind(&id[..])
         .bind(name)
@@ -211,11 +211,11 @@ impl Store {
         .await
     }
 
-    /// The player of the delete intent for `id` that has not expired; without one the bridge client
+    /// The user of the delete intent for `id` that has not expired; without one the bridge client
     /// may not unregister `id`.
     pub(crate) async fn delete_intent(&self, id: &RepositoryId) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT player_id FROM lore.repository_intents
+            "SELECT user_id FROM lore.repository_intents
              WHERE repository_id = $1 AND action = 'delete' AND expires_at > now()",
         )
         .bind(&id[..])
@@ -280,27 +280,27 @@ impl Store {
             .collect())
     }
 
-    /// Writes `player`'s `action` intent for `id`, live for ten minutes. A repeat replaces the
-    /// earlier one, so a retry after a lost loreserver answer renews it under the player just checked.
+    /// Writes `user`'s `action` intent for `id`, live for ten minutes. A repeat replaces the
+    /// earlier one, so a retry after a lost loreserver answer renews it under the user just checked.
     /// `created` is what a create intent carries; a delete intent has none.
     pub(crate) async fn write_intent(
         &self,
         id: &RepositoryId,
         action: &str,
-        player: &str,
+        user: &str,
         created: Option<Creating<'_>>,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT INTO lore.repository_intents
-                    (repository_id, action, player_id, name, description, default_branch, expires_at)
+                    (repository_id, action, user_id, name, description, default_branch, expires_at)
              VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')
              ON CONFLICT (repository_id, action) DO UPDATE
-             SET player_id = EXCLUDED.player_id, name = EXCLUDED.name, description = EXCLUDED.description,
+             SET user_id = EXCLUDED.user_id, name = EXCLUDED.name, description = EXCLUDED.description,
                  default_branch = EXCLUDED.default_branch, expires_at = EXCLUDED.expires_at",
         )
         .bind(&id[..])
         .bind(action)
-        .bind(player)
+        .bind(user)
         .bind(created.map(|c| c.name))
         .bind(created.map(|c| c.description))
         .bind(created.map(|c| c.default_branch))

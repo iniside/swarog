@@ -4,7 +4,7 @@
 //! role involved ([`covers`]); every write goes through authz's checked grant or revoke against
 //! the role the caller was shown.
 //! A change or remove passes authz `keep` = `owner`, so authz refuses, under its own lock on the
-//! resource, a write that would leave no player holding `owner` there ([`LAST_OWNER`]). The admin
+//! resource, a write that would leave no user holding `owner` there ([`LAST_OWNER`]). The admin
 //! Access tab's writes are operator actions and keep no last owner.
 
 use std::collections::HashMap;
@@ -14,12 +14,12 @@ use authzapi::{Actions, Principal, PrincipalKind, RoleInfo};
 use loreapi::{Member, Members, MAX_HANDLE_BYTES, MAX_USER_ID_BYTES, MAX_ROLE_BYTES};
 use opsapi::Error;
 
-use crate::admin::{holders_on, is_conflict, offered, UNKNOWN_PLAYER_NAME};
+use crate::admin::{holders_on, is_conflict, offered, UNKNOWN_USER_NAME};
 use crate::catalog::KIND;
-use crate::player::LorePlayer;
+use crate::user::LoreUser;
 use crate::service::{from_hex, holds, internal, ADMIN_ACTION, MALFORMED_ID, OWNER_ACTION, READ, UNKNOWN_REPOSITORY};
 
-/// Reasons a player op answers, part of the lore contract.
+/// Reasons a user op answers, part of the lore contract.
 pub(crate) use loreapi::reasons::{
     ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_USER, MALFORMED_ROLE, MAY_NOT_MANAGE, MEMBER_CHANGED,
     MEMBER_ROLE_NOT_HELD, NOT_A_ROLE, ROLE_NOT_HELD, UNKNOWN_HANDLE,
@@ -41,7 +41,7 @@ fn role_named(roles: &[RoleInfo], name: &str) -> RoleInfo {
     found.cloned().unwrap_or_else(|| RoleInfo { name: name.to_string(), actions: Vec::new() })
 }
 
-impl LorePlayer {
+impl LoreUser {
     /// The caller's actions on `repository` (global ones included) and every role of the kind as
     /// authz stores it, the ones never offered included ([`offered`] picks a role choice).
     /// NotFound unless the caller reads a granted repository; Forbidden without admin or owner.
@@ -62,12 +62,12 @@ impl LorePlayer {
         Ok((held, roles))
     }
 
-    /// The handles of `ids`, in batches accounts takes; a player accounts no longer knows is
+    /// The handles of `ids`, in batches accounts takes; a user accounts no longer knows is
     /// named as deleted.
     pub(crate) async fn handles(&self, ids: Vec<String>) -> Result<HashMap<String, String>, Error> {
         let mut handles = HashMap::new();
         for batch in ids.chunks(MAX_LOOKUP_IDS) {
-            let found = self.players.users_by_id(batch.to_vec()).await?;
+            let found = self.users.users_by_id(batch.to_vec()).await?;
             handles.extend(found.into_iter().map(|p| (p.user_id, p.handle)));
         }
         Ok(handles)
@@ -84,9 +84,9 @@ impl LorePlayer {
         let handles = self.handles(held.iter().map(|(id, _)| id.clone()).collect()).await?;
         let mut members: Vec<Member> = held
             .into_iter()
-            .map(|(player, role)| {
-                let handle = handles.get(&player).cloned().unwrap_or_else(|| UNKNOWN_PLAYER_NAME.to_string());
-                Member { user: player, handle, role }
+            .map(|(user, role)| {
+                let handle = handles.get(&user).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
+                Member { user, handle, role }
             })
             .collect();
         members.sort_by(|a, b| (a.handle.to_lowercase(), &a.user).cmp(&(b.handle.to_lowercase(), &b.user)));
@@ -108,7 +108,7 @@ impl LorePlayer {
         if !covers(&held, &info) {
             return Err(Error::forbidden(ROLE_NOT_HELD));
         }
-        let Some(found) = self.players.find_by_handle(handle).await? else {
+        let Some(found) = self.users.find_by_handle(handle).await? else {
             return Err(Error::invalid(UNKNOWN_HANDLE));
         };
         let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
@@ -119,17 +119,17 @@ impl LorePlayer {
             Err(e) if is_conflict(&e, authzapi::ALREADY_GRANTED) => return Err(Error::conflict(ALREADY_MEMBER)),
             Err(e) => return Err(member_write(e)),
         }
-        tracing::info!(repository = %repository, by = %caller.id, player = %found.user_id, role = %role, "lore: member added");
+        tracing::info!(repository = %repository, by = %caller.id, user = %found.user_id, role = %role, "lore: member added");
         Ok(Member { user: found.user_id, handle: found.handle, role })
     }
 
-    /// The member `player` a change or remove acts on: the caller manages the repository
-    /// ([`Self::managed`]), `player` holds `shown_role` there (else Conflict [`MEMBER_CHANGED`]) and
+    /// The member `user` a change or remove acts on: the caller manages the repository
+    /// ([`Self::managed`]), `user` holds `shown_role` there (else Conflict [`MEMBER_CHANGED`]) and
     /// the caller holds every action of that role as authz stores it, a role never offered included
     /// (else Forbidden [`MEMBER_ROLE_NOT_HELD`]). It holds no transaction: authz's checked write
-    /// refuses a role changed since, and its `keep` the loss of the last player holding `owner`.
-    async fn target(&self, caller: &Principal, repository: &str, player: &str, shown_role: &str) -> Result<Target, Error> {
-        if player.is_empty() || player.len() > MAX_USER_ID_BYTES {
+    /// refuses a role changed since, and its `keep` the loss of the last user holding `owner`.
+    async fn target(&self, caller: &Principal, repository: &str, user: &str, shown_role: &str) -> Result<Target, Error> {
+        if user.is_empty() || user.len() > MAX_USER_ID_BYTES {
             return Err(Error::invalid(MALFORMED_USER));
         }
         if shown_role.len() > MAX_ROLE_BYTES {
@@ -139,7 +139,7 @@ impl LorePlayer {
         let current = holders_on(self.query.as_ref(), repository)
             .await?
             .into_iter()
-            .find(|h| !h.global && h.principal.kind == PrincipalKind::User && h.principal.id == player)
+            .find(|h| !h.global && h.principal.kind == PrincipalKind::User && h.principal.id == user)
             .map(|h| h.role);
         let Some(current) = current.filter(|role| role == shown_role) else {
             return Err(Error::conflict(MEMBER_CHANGED));
@@ -147,7 +147,7 @@ impl LorePlayer {
         if !covers(&held, &role_named(&roles, &current)) {
             return Err(Error::forbidden(MEMBER_ROLE_NOT_HELD));
         }
-        let principal = Principal { kind: PrincipalKind::User, id: player.to_string() };
+        let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
         Ok(Target { held, roles, principal })
     }
 
@@ -155,14 +155,14 @@ impl LorePlayer {
         &self,
         caller: Principal,
         repository: String,
-        player: String,
+        user: String,
         role: String,
         shown_role: String,
     ) -> Result<Member, Error> {
         if role.len() > MAX_ROLE_BYTES {
             return Err(Error::invalid(MALFORMED_ROLE));
         }
-        let target = self.target(&caller, &repository, &player, &shown_role).await?;
+        let target = self.target(&caller, &repository, &user, &shown_role).await?;
         let Some(info) = offered(target.roles).into_iter().find(|r| r.name == role) else {
             return Err(Error::invalid(NOT_A_ROLE));
         };
@@ -179,23 +179,23 @@ impl LorePlayer {
                 Some(OWNER_ACTION.to_string()),
             );
             granted.await.map_err(member_write)?;
-            tracing::info!(repository = %repository, by = %caller.id, player = %player, role = %role, "lore: member role changed");
+            tracing::info!(repository = %repository, by = %caller.id, user = %user, role = %role, "lore: member role changed");
         }
-        let handle = self.handles(vec![player.clone()]).await?.remove(&player);
-        Ok(Member { user: player, handle: handle.unwrap_or_else(|| UNKNOWN_PLAYER_NAME.to_string()), role })
+        let handle = self.handles(vec![user.clone()]).await?.remove(&user);
+        Ok(Member { user, handle: handle.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()), role })
     }
 
-    pub(crate) async fn remove(&self, caller: Principal, repository: String, player: String, shown_role: String) -> Result<(), Error> {
-        let target = self.target(&caller, &repository, &player, &shown_role).await?;
+    pub(crate) async fn remove(&self, caller: Principal, repository: String, user: String, shown_role: String) -> Result<(), Error> {
+        let target = self.target(&caller, &repository, &user, &shown_role).await?;
         let keep = Some(OWNER_ACTION.to_string());
         let removed = self.write.revoke_checked(KIND.to_string(), repository.clone(), target.principal, shown_role, keep);
         removed.await.map_err(member_write)?;
-        tracing::info!(repository = %repository, by = %caller.id, player = %player, "lore: member removed");
+        tracing::info!(repository = %repository, by = %caller.id, user = %user, "lore: member removed");
         Ok(())
     }
 }
 
-/// A member a change or remove acts on, as [`LorePlayer::target`] checked it.
+/// A member a change or remove acts on, as [`LoreUser::target`] checked it.
 struct Target {
     /// The caller's actions on the repository.
     held: Actions,

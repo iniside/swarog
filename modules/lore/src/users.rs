@@ -1,4 +1,4 @@
-//! `loreapi::User::users`: the players a reader of a repository meets in its history, by id,
+//! `loreapi::User::users`: the users a reader of a repository meets in its history, by id,
 //! from one accounts lookup.
 
 use std::collections::BTreeSet;
@@ -9,14 +9,14 @@ use loreapi::{UserProfile, UserProfiles, MAX_USER_ID_BYTES, MAX_USER_IDS};
 use opsapi::Error;
 
 use crate::catalog::KIND;
-use crate::player::LorePlayer;
+use crate::user::LoreUser;
 use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPOSITORY};
 
 const _: () = assert!(MAX_USER_IDS <= accountsapi::MAX_LOOKUP_IDS);
 
-impl LorePlayer {
+impl LoreUser {
     /// `lore.users`: checks every field, then that the caller reads the granted repository (else
-    /// NotFound, as the other player ops), then asks accounts once for the distinct ids.
+    /// NotFound, as the other user ops), then asks accounts once for the distinct ids.
     pub(crate) async fn repository_users(
         &self,
         caller: Principal,
@@ -41,7 +41,7 @@ impl LorePlayer {
         if ids.is_empty() {
             return Ok(UserProfiles::default());
         }
-        let found = self.players.users_by_id(ids).await?;
+        let found = self.users.users_by_id(ids).await?;
         let users = found
             .into_iter()
             .map(|p| UserProfile { id: p.user_id, handle: p.handle, display_name: p.display_name })

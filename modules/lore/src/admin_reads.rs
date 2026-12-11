@@ -174,7 +174,7 @@ pub(crate) async fn repositories(conn: &mut PgConnection, q: &RepoQuery<'_>) -> 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RepoDetail {
     pub(crate) name: String,
-    /// The principal that registered it: a player id or a service client id.
+    /// The principal that registered it: a user id or a service client id.
     pub(crate) registered_by: String,
     /// `registered_at` in UTC, `YYYY-MM-DD HH:MM UTC`.
     pub(crate) registered_at: String,
@@ -420,10 +420,10 @@ pub(crate) struct LockScope<'a> {
     pub(crate) stale: bool,
     /// Text the path contains, case-insensitively.
     pub(crate) search: Option<&'a str>,
-    /// The locks of the branches with this name in `lore.branch_heads`, the player `lore.locks`
+    /// The locks of the branches with this name in `lore.branch_heads`, the user `lore.locks`
     /// filter; a lock whose branch has no row there is never in it.
     pub(crate) branch_name: Option<&'a str>,
-    /// The locks this owner holds, the player `lore.myLocks` page's.
+    /// The locks this owner holds, the user `lore.myLocks` page's.
     pub(crate) owner: Option<&'a str>,
     /// The locks of these repositories only, the repositories the caller of `lore.myLocks` reads.
     pub(crate) repositories: Option<&'a [RepositoryId]>,

@@ -8,7 +8,7 @@ publish = false
 # The lore fortress process. Hosts lore and stands up one shared QUIC edge server, installing
 # whatever lore contributes to `edge::EDGE_SLOT`. It fills lore's `authz` dependency (the
 # catalog, grant writes and queries) with a `remote::Stub` dialing authz-svc, with `authzrpc`
-# glue, and its `accounts` dependency (the token verifier and the player directory) with one
+# glue, and its `accounts` dependency (the token verifier and the user directory) with one
 # dialing accounts-svc, with `accountsrpc` glue. It hosts NO gateway.
 [[bin]]
 name = "lore-svc"

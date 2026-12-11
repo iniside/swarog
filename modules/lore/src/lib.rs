@@ -21,9 +21,9 @@
 //! when it is not UTF-8, blank, has surrounding whitespace or a control character, is an `http` or
 //! `https` audience (a resource server's, never a client's) or is the Swarog audience.
 //!
-//! The registry (`service.rs`) registers, unregisters and lists repositories for a player or a
+//! The registry (`service.rs`) registers, unregisters and lists repositories for a user or a
 //! service client, each checked with authz; an unreachable authz answers Unavailable, never allow.
-//! The bridge client acts as the player of a live `lore.repository_intents` row (`service.rs`).
+//! The bridge client acts as the user of a live `lore.repository_intents` row (`service.rs`).
 //! `grpc.rs` serves it as `lore.user.v1` on the process router, beside the user lookups, and
 //! checks every caller's token with accounts' `TokenVerifier` for the login audience and, when
 //! set, `LORE_AUDIENCE`. Settling a registration and deleting a registered repository each emit
@@ -50,14 +50,14 @@
 //! when that client holds `public-viewer` (lore's role for it, read and presign only) on it, which the
 //! repository's Access tab sets and the Repositories table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
 //! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
-//! The player op `lore.publicList` (`auth = "none"`, the gateway's API key only) pages the granted
+//! The user op `lore.publicList` (`auth = "none"`, the gateway's API key only) pages the granted
 //! rows that client reads, with `lore.list`'s fields but no actions and no pusher id (the handle
 //! stays); unset, it answers an empty page. `lore.publicLocks` (`auth = "none"` too) pages the locks of
-//! one repository that client reads; unset, every repository is NotFound. The player op `lore.users`
-//! names, for a reader of a repository, the players behind at most 256 ids in one accounts lookup.
+//! one repository that client reads; unset, every repository is NotFound. The user op `lore.users`
+//! names, for a reader of a repository, the users behind at most 256 ids in one accounts lookup.
 //! `LORE_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
-//! on kind `lore` a non-guest player receives at registration or at a guest's promotion
-//! (`default_role.rs`); a player who holds a global role there keeps it. Set, `start` checks the kind
+//! on kind `lore` a non-guest user receives at registration or at a guest's promotion
+//! (`default_role.rs`); a user who holds a global role there keeps it. Set, `start` checks the kind
 //! declares it and the `/readyz` check `lore-default-role` is red while it does not.
 //!
 //! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
@@ -65,7 +65,7 @@
 //! `scheduler.fired{lore-events-prune}` deletes the rows older than 90 days and the expired
 //! repository intents that have no pending row (`prune.rs`).
 //! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none; `owner`, indexed
-//! for `lore.myLocks`, is the user id Lore names as the holder (`locks.rs` serves the player reads).
+//! for `lore.myLocks`, is the user id Lore names as the holder (`locks.rs` serves the user reads).
 //! `lore.billing_snapshots` holds the seat counts the billing page reads.
 //!
 //! `lore.repositories.description` and `default_branch` are copied from the create intent by the
@@ -99,7 +99,6 @@ mod grpc;
 mod leader;
 mod locks;
 mod members;
-mod player;
 mod prune;
 mod reconcile;
 mod revisions;
@@ -107,6 +106,7 @@ mod service;
 mod store;
 mod streams;
 mod token;
+mod user;
 mod users;
 
 use std::ffi::OsString;
@@ -143,7 +143,7 @@ CREATE TABLE IF NOT EXISTS lore.repository_intents (
 	repository_id bytea       NOT NULL
 	                          CONSTRAINT repository_intents_repository_id_check CHECK (octet_length(repository_id) = 16),
 	action        text        NOT NULL CONSTRAINT repository_intents_action_check CHECK (action IN ('create', 'delete')),
-	player_id     text        NOT NULL,
+	user_id       text        NOT NULL,
 	name          text,
 	description   text,
 	default_branch text,
@@ -207,7 +207,7 @@ const PUBLIC_CLIENT_VAR: &str = "LORE_PUBLIC_CLIENT_ID";
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
 
-/// The lore module. It serves the `loreapi::User` ops (`player.rs`), mounts `lore.user.v1`
+/// The lore module. It serves the `loreapi::User` ops (`user.rs`), mounts `lore.user.v1`
 /// (`grpc.rs`) and serves `loreapi::Revisions` on the internal edge.
 pub struct Lore {
     env: Env,
@@ -265,7 +265,7 @@ impl Module for Lore {
     }
 
     /// `authz`: the catalog the kind and its resource server are declared in, and the grants on a
-    /// repository. `accounts`: the token verifier, the player directory and the client directory.
+    /// repository. `accounts`: the token verifier, the user directory and the client directory.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "accounts".into()]
     }
@@ -315,8 +315,8 @@ impl Module for Lore {
         let public_client = public_client(&*self.env)?;
         let default_role = default_role::configured(&*self.env)?;
         match &default_role {
-            Some(role) => tracing::info!(role = %role, "lore: non-guest players receive a default global role"),
-            None => tracing::info!("lore: LORE_DEFAULT_GLOBAL_ROLE unset, so players receive no global role"),
+            Some(role) => tracing::info!(role = %role, "lore: non-guest users receive a default global role"),
+            None => tracing::info!("lore: LORE_DEFAULT_GLOBAL_ROLE unset, so users receive no global role"),
         }
         match &public_client {
             Some(id) => tracing::info!(client = %id, "lore: the anonymous client makes repositories public"),
@@ -390,7 +390,7 @@ impl Module for Lore {
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
         let (bridge, lead) = bridge.unzip();
-        let player = Arc::new(player::LorePlayer {
+        let user = Arc::new(user::LoreUser {
             svc,
             store: store::Store::new(pool.clone()),
             query: query.clone(),
@@ -398,20 +398,20 @@ impl Module for Lore {
             bridge: bridge.clone(),
             client: client::LazyClient::default(),
             public_client: public_client.clone(),
-            players: directory.clone(),
+            users: directory.clone(),
         });
-        for op in loreapi::user_rpc::operations(player.clone()) {
+        for op in loreapi::user_rpc::operations(user.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
         }
         ctx.contribute(
             edge::EDGE_SLOT,
-            edge::EdgeReg::new(move |server| lorerpc::user_rpc::register_server(server, player.clone())),
+            edge::EdgeReg::new(move |server| lorerpc::user_rpc::register_server(server, user.clone())),
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, lorerpc::user_rpc::describe());
         let default_role_query = query.clone();
-        let access = admin::AccessDeps { query, write: write.clone(), players: directory, clients };
+        let access = admin::AccessDeps { query, write: write.clone(), users: directory, clients };
         let mut admin = admin::LoreAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);
         if let Some(lead) = lead {
             admin = admin.leading_by(lead);

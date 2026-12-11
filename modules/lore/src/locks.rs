@@ -1,6 +1,6 @@
-//! The player lock reads (`loreapi::User::locks`, `public_locks` and `my_locks`): pages of `lore.locks` as the
+//! The user lock reads (`loreapi::User::locks`, `public_locks` and `my_locks`): pages of `lore.locks` as the
 //! event bridge last saw them, read by the admin Locks table's query (`admin_reads::locks`), so the
-//! player pages and the admin pages share one order, one cursor and one stale rule. Without the
+//! user pages and the admin pages share one order, one cursor and one stale rule. Without the
 //! bridge `lore.locks` stays empty, so each answers Unavailable rather than an empty page.
 
 use authzapi::{Principal, Resources};
@@ -11,7 +11,7 @@ use crate::admin::{lock_cursor_of, parse_lock_cursor};
 use crate::admin_reads::{self, LockAfter, LockRow, LockScope};
 use crate::catalog::KIND;
 use crate::client::NO_LORESERVER;
-use crate::player::{LorePlayer, MALFORMED_BRANCH};
+use crate::user::{LoreUser, MALFORMED_BRANCH};
 use crate::service::{
     from_hex, holds, internal, to_hex, MALFORMED_CURSOR, MALFORMED_ID, MAX_PAGE_LIMIT, READ, UNKNOWN_REPOSITORY,
     ZERO_LIMIT,
@@ -38,9 +38,9 @@ fn page_limit(limit: u32) -> Result<i64, Error> {
     Ok(i64::from(limit.min(MAX_PAGE_LIMIT)))
 }
 
-impl LorePlayer {
+impl LoreUser {
     /// `lore.locks` and `lore.publicLocks`: checks every field, then the bridge, then that the caller
-    /// reads the granted repository (else NotFound, as the other player ops); no caller (no anonymous
+    /// reads the granted repository (else NotFound, as the other user ops); no caller (no anonymous
     /// client configured) reads none, answered before any read.
     pub(crate) async fn repository_locks(
         &self,
