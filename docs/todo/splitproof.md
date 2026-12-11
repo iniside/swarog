@@ -34,7 +34,7 @@ _None._
   append.
   Source: proof-auditor of 7205c18f (oidc-signing-keys step 4, 2026-11-26).
 
-- [ ] **Error-string sniffing in `status_or_err` and `player_burst`**
+- [ ] **Error-string sniffing in `status_or_err` and `client_burst`**
   SPLITPROOF-02. The `Err` arm does `e.to_string().contains(want)` (tools/splitproof/src/main.rs:7109,
   2026-07-11). Typed edge codes (audit-remediation step 16) allow re-pointing it.
   Source: docs/plans/2026-07-13-1415-audit-remediation-plan.md:204.
@@ -152,7 +152,7 @@ _None._
   WL6/WL6m also need a revoke path and a new expected refusal text. Owner 2026-11-21: re-point
   them once the admin panel port is complete, not per step.
 - [ ] **`[LG1]` matches the label loosely and reads the first `data-state`**
-  `player_cell_ok` (`tools/splitproof/src/wallet_ledger_checks.rs`) accepts any cell text ending
+  `user_cell_ok` (`tools/splitproof/src/wallet_ledger_checks.rs`) accepts any cell text ending
   in the handle, so `XLedger#1812` passes; the panel state is the first `data-state` in the
   panel, not the panel root's. Its unit test copies the user-cell markup by hand instead of
   rendering it through core admin, and no live run proves the uuid fallback with accounts-svc down.
