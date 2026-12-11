@@ -14,15 +14,15 @@
 //! - [`EdgeReg`]/[`EDGE_SLOT`] are the topology-blind registration seam: modules
 //!   contribute registrations unconditionally; `app::run` applies them iff this
 //!   process serves an internal edge.
-//! - [`PlayerServer`]/[`PlayerClient`] are the separate PLAYER-facing plane:
+//! - [`ClientPlaneServer`]/[`ClientPlaneClient`] are the separate CLIENT-facing plane:
 //!   server-cert-only TLS (players hold no CA-signed leaf), its own ALPN
-//!   ([`PLAYER_ALPN`]) and envelope ([`PlayerRequest`], bearer `token` instead of a
-//!   trusted `identity`), and a 1 MiB frame cap ([`MAX_PLAYER_FRAME`]).
+//!   ([`CLIENT_PLANE_ALPN`]) and envelope ([`ClientPlaneRequest`], bearer `token` instead of a
+//!   trusted `identity`), and a 1 MiB frame cap ([`MAX_CLIENT_FRAME`]).
 
 mod client;
+mod client_plane;
 mod codec;
 mod frame;
-mod player;
 mod quic_metrics;
 mod quic_rt;
 mod reg;
@@ -35,18 +35,19 @@ pub use quic_metrics::collectors as quic_collectors;
 pub use reg::{EdgeReg, EDGE_SLOT};
 pub use codec::{default_codec, Codec, JsonCodec};
 pub use frame::{frame_bytes, read_frame, read_frame_max, write_frame, MAX_FRAME};
-pub use player::{
-    PlayerClient, PlayerHandler, PlayerRequest, PlayerRequestLimits, PlayerServer, DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
-    DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS, DEFAULT_PLAYER_MAX_CONNS, DEFAULT_PLAYER_MAX_CONNS_PER_IP,
-    DEFAULT_PLAYER_RATE_LIMIT_BURST, DEFAULT_PLAYER_RATE_LIMIT_RPS, MAX_PLAYER_FRAME, PLAYER_CONN_BYTE_BUDGET,
+pub use client_plane::{
+    ClientPlaneClient, ClientPlaneHandler, ClientPlaneRequest, ClientPlaneRequestLimits, ClientPlaneServer,
+    DEFAULT_CLIENT_CONN_RATE_LIMIT_BURST, DEFAULT_CLIENT_CONN_RATE_LIMIT_RPS, DEFAULT_CLIENT_MAX_CONNS,
+    DEFAULT_CLIENT_MAX_CONNS_PER_IP, DEFAULT_CLIENT_RATE_LIMIT_BURST, DEFAULT_CLIENT_RATE_LIMIT_RPS,
+    MAX_CLIENT_FRAME, CLIENT_CONN_BYTE_BUDGET,
 };
 pub use server::{
     ForwardHandler, Handler, HandlerResult, IdentityHandler, InvalidRequestBody, RunningServer,
     Server,
 };
 pub use tls::{
-    dev_ca_from_env, pem_cert_resolver, shared_dev_ca, DevCA, PlayerTlsConfig, TrustAnchor, ALPN,
-    PLAYER_ALPN,
+    dev_ca_from_env, pem_cert_resolver, shared_dev_ca, DevCA, ClientPlaneTlsConfig, TrustAnchor, ALPN,
+    CLIENT_PLANE_ALPN,
 };
 pub use wire::{Response, ResponseCode};
 
@@ -82,7 +83,7 @@ pub enum Error {
     /// field (NOT the error text — see [`UNKNOWN_METHOD_PREFIX`]). Typed apart from
     /// [`Error::Remote`] so consumers never string-sniff, and so the opsapi mapping can classify it as
     /// non-retryable. Carries the peer's full error string (still sentinel-prefixed
-    /// for readability), displayed verbatim. Internal plane only — the player plane
+    /// for readability), displayed verbatim. Internal plane only — the client plane
     /// has no method table and never produces this.
     #[error("{0}")]
     UnknownMethod(String),
@@ -95,7 +96,7 @@ pub enum Error {
     /// invoker returns for the same body, closing the split/monolith parity gap.
     /// A response-encode failure, a handler's own error and a corrupt request
     /// envelope all stay code-less and remain [`Error::Remote`]/5xx. Internal plane
-    /// only — the player plane sets no codes.
+    /// only — the client plane sets no codes.
     #[error("{0}")]
     InvalidRequest(String),
 }
@@ -429,7 +430,7 @@ mod e2e_tests {
 }
 
 #[cfg(test)]
-mod player_e2e_tests {
+mod client_plane_e2e_tests {
     use super::*;
     use futures::future::BoxFuture;
     use std::net::SocketAddr;
@@ -439,7 +440,7 @@ mod player_e2e_tests {
         "127.0.0.1:0".parse().unwrap()
     }
 
-    fn player_handler<F>(f: F) -> PlayerHandler
+    fn client_plane_handler<F>(f: F) -> ClientPlaneHandler
     where
         F: Fn(String, Option<String>, Option<String>, Vec<u8>) -> BoxFuture<'static, HandlerResult>
             + Send
@@ -456,12 +457,12 @@ mod player_e2e_tests {
         Arc::new(f)
     }
 
-    /// A [`PlayerServer`] whose handler reflects (method, token, api_key, payload)
+    /// A [`ClientPlaneServer`] whose handler reflects (method, token, api_key, payload)
     /// back as a JSON object — lets one assertion see everything the transport
     /// threaded through.
-    fn reflecting_server() -> PlayerServer {
-        let srv = PlayerServer::new();
-        srv.set_handler(player_handler(|method, token, api_key, payload| {
+    fn reflecting_server() -> ClientPlaneServer {
+        let srv = ClientPlaneServer::new();
+        srv.set_handler(client_plane_handler(|method, token, api_key, payload| {
             Box::pin(async move {
                 let token = token.unwrap_or("<none>".into());
                 let api_key = api_key.unwrap_or("<none>".into());
@@ -475,16 +476,16 @@ mod player_e2e_tests {
         srv
     }
 
-    // Player-plane roundtrip WITH and WITHOUT a token + api_key: both are threaded
+    // Client-plane roundtrip WITH and WITHOUT a token + api_key: both are threaded
     // through verbatim (unverified claims — verification is the front's job, not the
     // transport's) and omitted fields still dispatch (the serde(default) proof over
     // the live wire, not just the envelope unit test).
     #[tokio::test]
-    async fn player_roundtrip_with_and_without_token_and_api_key() {
+    async fn client_plane_roundtrip_with_and_without_token_and_api_key() {
         let ca = DevCA::generate().unwrap();
         let running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
 
-        let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
 
         let resp = client
             .call("characters.create", Some("dev-alice"), Some("dev-key-client"), br#"{"name":"hero"}"#)
@@ -506,14 +507,14 @@ mod player_e2e_tests {
         running.close();
     }
 
-    // The playercli trust path: the dialer holds ONLY the CA certificate (the key is
+    // The clientcli trust path: the dialer holds ONLY the CA certificate (the key is
     // DELETED before loading — a player never has it) and still verifies + reaches a
-    // live PlayerServer whose CA was independently loaded from the same files.
+    // live ClientPlaneServer whose CA was independently loaded from the same files.
     #[tokio::test]
-    async fn load_cert_only_trust_anchor_dials_a_live_player_server() {
+    async fn load_cert_only_trust_anchor_dials_a_live_client_plane_server() {
         let dir = std::env::temp_dir();
-        let cert = dir.join(format!("edge-player-{}.crt", std::process::id()));
-        let key = dir.join(format!("edge-player-{}.key", std::process::id()));
+        let cert = dir.join(format!("edge-client-{}.crt", std::process::id()));
+        let key = dir.join(format!("edge-client-{}.key", std::process::id()));
         DevCA::generate()
             .unwrap()
             .write_pem(cert.to_str().unwrap(), key.to_str().unwrap())
@@ -522,10 +523,10 @@ mod player_e2e_tests {
         let server_ca = DevCA::load(cert.to_str().unwrap(), key.to_str().unwrap()).unwrap();
         let running = reflecting_server().listen(loopback(), server_ca.server_tls_public().unwrap()).unwrap();
 
-        // The player side: cert only, key gone.
+        // The client side: cert only, key gone.
         std::fs::remove_file(&key).unwrap();
         let anchor = DevCA::load_cert_only(cert.to_str().unwrap()).unwrap();
-        let client = PlayerClient::dial(running.local_addr(), "localhost", &anchor).await.unwrap();
+        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &anchor).await.unwrap();
         let resp = client.call("echo", None, None, br#"{"anchor":true}"#).await.unwrap();
         assert_eq!(
             resp,
@@ -537,41 +538,41 @@ mod player_e2e_tests {
         let _ = std::fs::remove_file(cert);
     }
 
-    // Planes don't cross (direction 1): a PlayerClient — no client cert, player
-    // ALPN — succeeds against the PlayerServer but MUST be rejected by the internal
+    // Planes don't cross (direction 1): a ClientPlaneClient — no client cert, client-plane
+    // ALPN — succeeds against the ClientPlaneServer but MUST be rejected by the internal
     // mTLS Server (ALPN mismatch + missing client cert), even though both chain to
     // the same CA.
     #[tokio::test]
-    async fn player_client_is_rejected_by_the_internal_mtls_server() {
+    async fn client_plane_client_is_rejected_by_the_internal_mtls_server() {
         let ca = DevCA::generate().unwrap();
 
-        // Sanity: the same client shape IS served on the player plane.
-        let player_running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+        // Sanity: the same client shape IS served on the client plane.
+        let client_plane_running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
         let ok_client =
-            PlayerClient::dial(player_running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+            ClientPlaneClient::dial(client_plane_running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
         ok_client.call("echo", None, None, b"null").await.unwrap();
         ok_client.close();
-        player_running.close();
+        client_plane_running.close();
 
         // The internal mTLS plane rejects it.
         let mut srv = Server::new();
         srv.handle("echo", internal_handler(|p| Box::pin(async move { Ok(p) })));
         let running = srv.listen(loopback(), &ca).unwrap();
 
-        match PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await {
+        match ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await {
             Err(_) => { /* rejected at handshake — the expected path */ }
             Ok(client) => {
                 let r = client.call("echo", None, None, b"null").await;
-                assert!(r.is_err(), "a player client must not be served on the mTLS plane, got {r:?}");
+                assert!(r.is_err(), "a client-plane client must not be served on the mTLS plane, got {r:?}");
             }
         }
         running.close();
     }
 
     // Planes don't cross (direction 2): an internal mTLS Client — full client cert
-    // but internal ALPN — must fail against the PlayerServer.
+    // but internal ALPN — must fail against the ClientPlaneServer.
     #[tokio::test]
-    async fn internal_client_is_rejected_by_the_player_server() {
+    async fn internal_client_is_rejected_by_the_client_plane_server() {
         let ca = DevCA::generate().unwrap();
         let running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
         let addr = running.local_addr();
@@ -580,24 +581,24 @@ mod player_e2e_tests {
             Err(_) => { /* rejected at handshake — the expected path */ }
             Ok(client) => {
                 let r = client.call_raw("echo", b"null").await;
-                assert!(r.is_err(), "an internal client must not be served on the player plane, got {r:?}");
+                assert!(r.is_err(), "an internal client must not be served on the client plane, got {r:?}");
             }
         }
         running.close();
     }
 
-    // The player frame cap: a > 1 MiB payload is rejected SERVER-side (the length
+    // The client frame cap: a > 1 MiB payload is rejected SERVER-side (the length
     // prefix is checked before any body allocation, and the receive side is stopped
     // so the blocked sender errors out instead of deadlocking) — and the rejection
     // is per-stream: the same connection serves a normal call right after.
     #[tokio::test]
-    async fn oversize_player_frame_is_rejected_without_killing_the_connection() {
+    async fn oversize_client_frame_is_rejected_without_killing_the_connection() {
         let ca = DevCA::generate().unwrap();
         let running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-        let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
 
-        // A 2 MiB JSON string payload — well over MAX_PLAYER_FRAME but under the
-        // internal MAX_FRAME, so only the player-plane cap can be what rejects it.
+        // A 2 MiB JSON string payload — well over MAX_CLIENT_FRAME but under the
+        // internal MAX_FRAME, so only the client-plane cap can be what rejects it.
         let mut big = Vec::with_capacity((2 << 20) + 2);
         big.push(b'"');
         big.resize((2 << 20) + 1, b'x');
@@ -621,13 +622,13 @@ mod player_e2e_tests {
         running.close();
     }
 
-    // A PlayerServer with no handler installed answers every call with a transport
+    // A ClientPlaneServer with no handler installed answers every call with a transport
     // ok:false (front not wired) instead of hanging or crashing.
     #[tokio::test]
-    async fn unwired_player_server_reports_front_not_wired() {
+    async fn unwired_client_plane_server_reports_front_not_wired() {
         let ca = DevCA::generate().unwrap();
-        let running = PlayerServer::new().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-        let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+        let running = ClientPlaneServer::new().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
 
         let err = client.call("anything", None, None, b"null").await.unwrap_err();
         assert!(matches!(&err, Error::Remote(msg) if msg.contains("not wired")), "{err:?}");

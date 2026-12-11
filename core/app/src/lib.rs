@@ -48,7 +48,7 @@ pub(crate) use config::{
 };
 
 pub use tls::{PemFiles, TlsFront, TlsFronts};
-pub(crate) use tls::{resolve_https_tls, resolve_player_tls};
+pub(crate) use tls::{resolve_client_tls, resolve_https_tls};
 // Reachable at the root only in test builds: `tls_front_tests.rs` names `HttpsTls` through
 // `crate::HttpsTls`.
 #[cfg(test)]

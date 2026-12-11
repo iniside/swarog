@@ -238,7 +238,7 @@ impl Server {
             .map_err(|e| Error::Tls(format!("quic server config: {e}")))?;
         let mut quinn_cfg = quinn::ServerConfig::with_crypto(Arc::new(qsc));
 
-        // Explicit TransportConfig (same template as the player plane): the idle
+        // Explicit TransportConfig (same template as the client plane): the idle
         // timeout pins quinn's current default so a future default change cannot
         // silently unbound the plane, and the stream cap tightens 100 → 16. The
         // internal peer is mTLS-authenticated, so this is auditability, not defense.
@@ -306,7 +306,7 @@ impl Server {
 }
 
 /// Shared drain state for one running QUIC plane — the internal [`Server`] and the
-/// player-facing [`crate::PlayerServer`] each build one and thread it through their
+/// client-facing [`crate::ClientPlaneServer`] each build one and thread it through their
 /// accept loops. `closing` is a `tokio::sync::watch` channel, NOT a `Notify`:
 /// `notify_waiters()` stores no permit, so a loop that is not currently parked would
 /// miss the signal, while a watch receiver observes the flipped value whenever it
@@ -400,7 +400,7 @@ impl ShutdownState {
         self.closing.send_replace(true);
     }
 
-    /// `pub(crate)` so the player plane's reap tests (`player_tests.rs`) can watch
+    /// `pub(crate)` so the client plane's reap tests (`client_plane_tests.rs`) can watch
     /// the same counter the internal plane's tests do.
     pub(crate) fn in_flight_count(&self) -> usize {
         self.in_flight.load(Ordering::Acquire)
@@ -451,7 +451,7 @@ impl Drop for InFlightGuard {
 }
 
 /// A running edge server (either plane — the internal mTLS [`Server`] and the
-/// player-facing [`crate::PlayerServer`] both return one). Stop it gracefully with
+/// client-facing [`crate::ClientPlaneServer`] both return one). Stop it gracefully with
 /// [`RunningServer::shutdown`] (drains in-flight work) or hard with
 /// [`RunningServer::close`] / drop (aborts everything immediately).
 pub struct RunningServer {
@@ -661,7 +661,7 @@ async fn serve_stream(
 
 /// Runs a handler future, containing a panic (or a panicking codec) into an error
 /// result so one bad call cannot take down the stream task silently (Go's `recover`).
-/// Shared with the player plane (`player.rs`).
+/// Shared with the client plane (`client_plane.rs`).
 pub(crate) async fn run_caught(fut: BoxFuture<'static, HandlerResult>) -> HandlerResult {
     match std::panic::AssertUnwindSafe(fut).catch_unwind().await {
         Ok(r) => r,

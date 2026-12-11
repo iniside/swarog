@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Client, DevCA, PlayerServer, Server};
+use crate::{Client, ClientPlaneServer, DevCA, Server};
 
 fn loopback() -> SocketAddr {
     "127.0.0.1:0".parse().unwrap()
@@ -19,15 +19,15 @@ async fn pinned_spawn_runs_on_the_quic_thread() {
 // The endpoint driver is spawned at listen and the connection driver on the accepted
 // dial; both through this server's own PinnedRuntime.
 #[tokio::test]
-async fn player_server_drivers_spawn_on_the_quic_runtime() {
+async fn client_plane_server_drivers_spawn_on_the_quic_runtime() {
     let ca = DevCA::generate().unwrap();
-    let srv = PlayerServer::new();
+    let srv = ClientPlaneServer::new();
     srv.set_handler(Arc::new(|_method, _token, _key, payload| Box::pin(async move { Ok(payload) })));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
     let after_listen = running.quic_rt.spawns();
     assert!(after_listen >= 1, "the endpoint driver must spawn on the quic runtime");
 
-    let client = crate::PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = crate::ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
     let resp = client.call("echo", None, None, br#"{"n":1}"#).await.unwrap();
     assert_eq!(resp, br#"{"n":1}"#);
     assert!(

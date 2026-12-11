@@ -8,21 +8,21 @@ fn loopback() -> SocketAddr {
     "127.0.0.1:0".parse().unwrap()
 }
 
-/// A trivial player server that echoes its payload — enough to keep an admitted
+/// A trivial client-plane server that echoes its payload — enough to keep an admitted
 /// connection live while a test holds it open.
-fn echo_server() -> PlayerServer {
-    let srv = PlayerServer::new();
+fn echo_server() -> ClientPlaneServer {
+    let srv = ClientPlaneServer::new();
     srv.set_handler(Arc::new(|_method, _token, _key, payload| {
         Box::pin(async move { Ok(payload) })
     }));
     srv
 }
 
-/// Dials the player plane, bounding the attempt so a REFUSED connection (which quinn
+/// Dials the client plane, bounding the attempt so a REFUSED connection (which quinn
 /// surfaces as a connection error) can't hang the test. `Ok(Some)` = admitted,
 /// `Ok(None)` = refused/failed, `Err` = the dial didn't resolve within the window.
-async fn try_dial(addr: SocketAddr, trust: &TrustAnchor) -> Result<Option<PlayerClient>, ()> {
-    match tokio::time::timeout(Duration::from_secs(3), PlayerClient::dial(addr, "localhost", trust)).await {
+async fn try_dial(addr: SocketAddr, trust: &TrustAnchor) -> Result<Option<ClientPlaneClient>, ()> {
+    match tokio::time::timeout(Duration::from_secs(3), ClientPlaneClient::dial(addr, "localhost", trust)).await {
         Ok(Ok(client)) => Ok(Some(client)),
         Ok(Err(_)) => Ok(None),
         Err(_) => Err(()),
@@ -34,7 +34,7 @@ async fn try_dial(addr: SocketAddr, trust: &TrustAnchor) -> Result<Option<Player
 // subsequent dial. with_conn_limits(2, 2): two live connections fill the global budget,
 // a third is refused, and after dropping one a fourth is admitted within a bounded window.
 #[tokio::test]
-async fn player_global_conn_cap_refuses_over_limit_and_frees_on_drop() {
+async fn client_plane_global_conn_cap_refuses_over_limit_and_frees_on_drop() {
     let ca = DevCA::generate().unwrap();
     let running = echo_server().with_conn_limits(2, 2).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
     let addr = running.local_addr();
@@ -74,7 +74,7 @@ async fn player_global_conn_cap_refuses_over_limit_and_frees_on_drop() {
 // (10) but a per-IP cap of 1, the SECOND connection from the same loopback IP is refused
 // even though the global budget is nowhere near full.
 #[tokio::test]
-async fn player_per_ip_conn_cap_refuses_second_from_same_ip() {
+async fn client_plane_per_ip_conn_cap_refuses_second_from_same_ip() {
     let ca = DevCA::generate().unwrap();
     let running = echo_server().with_conn_limits(10, 1).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
     let addr = running.local_addr();
@@ -102,7 +102,7 @@ async fn player_per_ip_conn_cap_refuses_second_from_same_ip() {
 // Retry. That negative (spoof flood never consumes budget) rests on quinn's Retry
 // semantics and is deferred to the live split assertions (Step 9a).
 #[tokio::test]
-async fn player_dial_traverses_retry_gate_and_reserves_slot_exactly_once() {
+async fn client_plane_dial_traverses_retry_gate_and_reserves_slot_exactly_once() {
     let ca = DevCA::generate().unwrap();
     let running = echo_server().with_conn_limits(1, 1).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
     let addr = running.local_addr();
@@ -129,7 +129,7 @@ async fn player_dial_traverses_retry_gate_and_reserves_slot_exactly_once() {
 // envelope here).
 #[test]
 fn omitted_token_and_api_key_envelope_parses() {
-    let req: PlayerRequest =
+    let req: ClientPlaneRequest =
         serde_json::from_slice(br#"{"method":"leaderboard.top","payload":{"n":10}}"#).unwrap();
     assert_eq!(req.method, "leaderboard.top");
     assert_eq!(req.token, None);
@@ -139,19 +139,19 @@ fn omitted_token_and_api_key_envelope_parses() {
 
 #[test]
 fn token_and_api_key_roundtrip_and_absent_fields_are_not_serialised() {
-    let with = PlayerRequest {
+    let with = ClientPlaneRequest {
         method: "characters.create".into(),
         token: Some("dev-alice".into()),
         api_key: Some("dev-key-client".into()),
         payload: RawValue::from_string(r#"{"name":"hero"}"#.into()).unwrap(),
     };
     let bytes = serde_json::to_vec(&with).unwrap();
-    let back: PlayerRequest = serde_json::from_slice(&bytes).unwrap();
+    let back: ClientPlaneRequest = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(back.token.as_deref(), Some("dev-alice"));
     assert_eq!(back.api_key.as_deref(), Some("dev-key-client"));
     assert_eq!(back.payload.get(), r#"{"name":"hero"}"#);
 
-    let without = PlayerRequest {
+    let without = ClientPlaneRequest {
         method: "leaderboard.top".into(),
         token: None,
         api_key: None,
@@ -164,14 +164,14 @@ fn token_and_api_key_roundtrip_and_absent_fields_are_not_serialised() {
 
 #[test]
 fn request_limiter_shares_ip_and_isolates_connections() {
-    let limits = PlayerRequestLimits { per_ip_rps: 0.0, per_ip_burst: 2, per_conn_rps: 0.0, per_conn_burst: 1 };
+    let limits = ClientPlaneRequestLimits { per_ip_rps: 0.0, per_ip_burst: 2, per_conn_rps: 0.0, per_conn_burst: 1 };
     let disabled = RequestLimiter::new(limits);
     let ip = "127.0.0.1".parse().unwrap();
     let a = disabled.connect(ip);
     assert!(disabled.allow(ip, a.id));
     assert!(disabled.allow(ip, a.id), "zero rate disables that level even with a burst");
 
-    let limited = RequestLimiter::new(PlayerRequestLimits { per_ip_rps: 1.0, per_ip_burst: 2, per_conn_rps: 1.0, per_conn_burst: 1 });
+    let limited = RequestLimiter::new(ClientPlaneRequestLimits { per_ip_rps: 1.0, per_ip_burst: 2, per_conn_rps: 1.0, per_conn_burst: 1 });
     let a = limited.connect(ip);
     let b = limited.connect(ip);
     assert!(limited.allow(ip, a.id));
@@ -181,7 +181,7 @@ fn request_limiter_shares_ip_and_isolates_connections() {
 
 #[test]
 fn accepted_stream_keeps_connection_bucket_alive_after_loop_exits() {
-    let limiter = RequestLimiter::new(PlayerRequestLimits {
+    let limiter = RequestLimiter::new(ClientPlaneRequestLimits {
         per_ip_rps: 0.0,
         per_ip_burst: 0,
         per_conn_rps: 1.0,
@@ -246,10 +246,10 @@ async fn wait_in_flight(state: &Arc<ShutdownState>, want: usize) {
     }
 }
 
-/// A raw quinn client on the player plane (server-cert-only trust): live keepalive
+/// A raw quinn client on the client plane (server-cert-only trust): live keepalive
 /// (defeats the idle reaper, the attacker's move) + a caller-chosen stream receive
 /// window so a test can withhold flow-control credit for the response.
-async fn raw_player_conn(
+async fn raw_client_plane_conn(
     addr: SocketAddr,
     ca: &DevCA,
     window: u32,
@@ -266,8 +266,8 @@ async fn raw_player_conn(
     (endpoint, conn)
 }
 
-fn player_envelope(method: &str, payload: &str) -> Vec<u8> {
-    let req = PlayerRequest {
+fn client_plane_envelope(method: &str, payload: &str) -> Vec<u8> {
+    let req = ClientPlaneRequest {
         method: method.to_string(),
         token: None,
         api_key: None,
@@ -287,7 +287,7 @@ async fn hung_request_read_is_reaped_after_grace() {
     srv.set_stream_grace(Duration::from_millis(200));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
 
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1024).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1024).await;
     // One connection task in flight.
     wait_in_flight(&running.shutdown, 1).await;
 
@@ -301,9 +301,9 @@ async fn hung_request_read_is_reaped_after_grace() {
 
     // A well-formed call on the SAME connection still works.
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
-    write_frame(&mut send, &player_envelope("echo", r#"{"n":1}"#)).await.unwrap();
+    write_frame(&mut send, &client_plane_envelope("echo", r#"{"n":1}"#)).await.unwrap();
     send.finish().unwrap();
-    let resp_bytes = read_frame_max(&mut recv, MAX_PLAYER_FRAME).await.unwrap();
+    let resp_bytes = read_frame_max(&mut recv, MAX_CLIENT_FRAME).await.unwrap();
     let resp: Response = serde_json::from_slice(&resp_bytes).unwrap();
     assert!(resp.ok, "connection must survive a single reaped stream");
     assert_eq!(resp.payload.unwrap().get(), r#"{"n":1}"#);
@@ -324,7 +324,7 @@ async fn unfinished_request_stream_is_reaped_after_grace() {
     // request_waiting_for_budget_is_reaped_at_grace.
     srv.set_stream_grace(Duration::from_secs(2));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
     wait_in_flight(&running.shutdown, 1).await;
 
     // A whole 8 KiB frame, then no FIN: the stream stays open. 8 KiB is more than the
@@ -357,7 +357,7 @@ async fn undrained_response_is_reaped_after_grace() {
     let ca = DevCA::generate().unwrap();
     // Response far larger than the client's 1 KiB stream receive window below.
     let big = format!("\"{}\"", "a".repeat(256 * 1024)).into_bytes();
-    let mut srv = PlayerServer::new();
+    let mut srv = ClientPlaneServer::new();
     srv.set_handler(Arc::new(move |_method, _token, _key, _payload| {
         let big = big.clone();
         Box::pin(async move { Ok(big) })
@@ -365,11 +365,11 @@ async fn undrained_response_is_reaped_after_grace() {
     srv.set_stream_grace(Duration::from_millis(200));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
 
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1024).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1024).await;
     wait_in_flight(&running.shutdown, 1).await;
 
     let (mut send, _recv) = conn.open_bi().await.unwrap();
-    write_frame(&mut send, &player_envelope("big", "null")).await.unwrap();
+    write_frame(&mut send, &client_plane_envelope("big", "null")).await.unwrap();
     send.finish().unwrap();
 
     // Stream accepted + handler dispatched; the delivery stalls on flow control...
@@ -395,7 +395,7 @@ async fn rate_denied_response_is_reaped_after_grace() {
     let seen = calls.clone();
     // Per-connection budget of ONE request; refill slow enough (0.01/s) that the
     // second request cannot re-earn a token within the test window.
-    let mut srv = PlayerServer::new().with_request_limits(0.0, 0, 0.01, 1);
+    let mut srv = ClientPlaneServer::new().with_request_limits(0.0, 0, 0.01, 1);
     srv.set_handler(Arc::new(move |_method, _token, _key, payload| {
         seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Box::pin(async move { Ok(payload) })
@@ -404,13 +404,13 @@ async fn rate_denied_response_is_reaped_after_grace() {
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
 
     // ZERO receive window: the server cannot write even one response byte.
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 0).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 0).await;
     wait_in_flight(&running.shutdown, 1).await;
 
     // First request: admitted, dispatched, then its response delivery stalls on the
     // zero window — reaped after the grace (the main-response call site).
     let (mut s1, _r1) = conn.open_bi().await.unwrap();
-    write_frame(&mut s1, &player_envelope("echo", r#"{"n":1}"#)).await.unwrap();
+    write_frame(&mut s1, &client_plane_envelope("echo", r#"{"n":1}"#)).await.unwrap();
     s1.finish().unwrap();
     wait_in_flight(&running.shutdown, 2).await;
     wait_in_flight(&running.shutdown, 1).await;
@@ -418,7 +418,7 @@ async fn rate_denied_response_is_reaped_after_grace() {
     // Second request: DENIED by the per-conn bucket; the denial reply also cannot
     // be delivered — the rate-denied call site is reaped after the grace too.
     let (mut s2, _r2) = conn.open_bi().await.unwrap();
-    write_frame(&mut s2, &player_envelope("echo", r#"{"n":2}"#)).await.unwrap();
+    write_frame(&mut s2, &client_plane_envelope("echo", r#"{"n":2}"#)).await.unwrap();
     s2.finish().unwrap();
     wait_in_flight(&running.shutdown, 2).await;
     wait_in_flight(&running.shutdown, 1).await;
@@ -434,22 +434,22 @@ async fn rate_denied_response_is_reaped_after_grace() {
     running.close();
 }
 
-// Pin the player plane's timing/size invariants: the production stream grace stays
+// Pin the client plane's timing/size invariants: the production stream grace stays
 // at the documented 30s (twin of server_tests::edge_timing_invariants — the two
 // planes' consts are deliberately separate, so each plane pins its own).
 #[test]
-fn player_timing_invariants() {
-    assert_eq!(PLAYER_STREAM_GRACE, Duration::from_secs(30));
-    assert_eq!(MAX_PLAYER_BIDI_STREAMS, 128);
-    assert_eq!(PLAYER_CONN_RECEIVE_WINDOW as usize, 16 * MAX_PLAYER_FRAME);
-    assert_eq!(PLAYER_CONN_BYTE_BUDGET, 16 * MAX_PLAYER_FRAME);
-    assert_eq!(PLAYER_STREAM_RECEIVE_WINDOW, 64 * 1024);
+fn client_plane_timing_invariants() {
+    assert_eq!(CLIENT_STREAM_GRACE, Duration::from_secs(30));
+    assert_eq!(MAX_CLIENT_BIDI_STREAMS, 128);
+    assert_eq!(CLIENT_CONN_RECEIVE_WINDOW as usize, 16 * MAX_CLIENT_FRAME);
+    assert_eq!(CLIENT_CONN_BYTE_BUDGET, 16 * MAX_CLIENT_FRAME);
+    assert_eq!(CLIENT_STREAM_RECEIVE_WINDOW, 64 * 1024);
     // The listener's transport carries the caps; the leading space keeps the
     // connection window's match from hitting the stream window's field.
-    let cfg = format!("{:?}", player_transport_config());
+    let cfg = format!("{:?}", client_plane_transport_config());
     assert!(cfg.contains("max_concurrent_bidi_streams: 128,"), "{cfg}");
     assert!(cfg.contains(" stream_receive_window: 65536,"), "{cfg}");
-    assert!(cfg.contains(&format!(" receive_window: {},", 16 * MAX_PLAYER_FRAME)), "{cfg}");
+    assert!(cfg.contains(&format!(" receive_window: {},", 16 * MAX_CLIENT_FRAME)), "{cfg}");
 }
 
 #[tokio::test]
@@ -460,48 +460,48 @@ async fn request_denial_is_exact_and_handler_is_not_called() {
     // per_conn_rps 0.01 (burst 1): the first call spends the one token; refilling a
     // second at 0.01/s would take ~100s, far beyond the two back-to-back calls, so the
     // second is denied deterministically with no dependence on the real gap staying
-    // under a refill window. (0.0 would DISABLE the limiter — see player.rs:372's
+    // under a refill window. (0.0 would DISABLE the limiter — see client_plane.rs:372's
     // `per_conn_rps > 0.0` gate — which is why the sibling test at :360 also uses 0.01.)
-    let srv = PlayerServer::new().with_request_limits(0.0, 0, 0.01, 1);
+    let srv = ClientPlaneServer::new().with_request_limits(0.0, 0, 0.01, 1);
     srv.set_handler(Arc::new(move |_method, _token, _key, payload| {
         seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Box::pin(async move { Ok(payload) })
     }));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
     assert!(client.call("echo", None, None, br#"{}"#).await.is_ok());
     let err = client.call("echo", None, None, br#"{}"#).await.unwrap_err();
-    assert!(err.to_string().contains("player request rate limit exceeded"));
+    assert!(err.to_string().contains("client request rate limit exceeded"));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     running.close();
 }
 
-/// An admitted player connection sits in the player ledger's live set while it serves
+/// An admitted client connection sits in the client ledger's live set while it serves
 /// (so a scrape counts its current stats) and leaves it when the server's connection
 /// task ends. The server's graceful shutdown waits for that task, whose `ConnEnd` drop
 /// does the move, so no clock is raced. The connection is found by the client's own
 /// port, which this test holds bound throughout, so no other test's connection matches.
 #[tokio::test]
-async fn player_connection_is_live_in_the_quic_ledger_until_it_ends() {
+async fn client_plane_connection_is_live_in_the_quic_ledger_until_it_ends() {
     use crate::quic_metrics::{ledger, Role};
     let ca = DevCA::generate().unwrap();
     let running = echo_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
     assert!(client.call("echo", None, None, br#"{}"#).await.is_ok());
     let port = client._endpoint.local_addr().unwrap().port();
-    assert!(ledger(Role::Player).live_remote_ports().contains(&port), "served connection is not live");
+    assert!(ledger(Role::Client).live_remote_ports().contains(&port), "served connection is not live");
 
     client.close();
     running.shutdown(Duration::from_secs(30)).await;
-    assert!(!ledger(Role::Player).live_remote_ports().contains(&port), "ended connection is still live");
+    assert!(!ledger(Role::Client).live_remote_ports().contains(&port), "ended connection is still live");
     drop(client);
 }
 
-/// A player dial to a bound UDP socket that never answers must end in `Error::Connect`
+/// A client-plane dial to a bound UDP socket that never answers must end in `Error::Connect`
 /// once `DIAL_DEADLINE` elapses — not wait out quinn's idle timeout, and not be
 /// reported as a handshake failure.
 #[tokio::test]
-async fn player_dial_to_silent_socket_times_out_as_connect_within_the_deadline() {
+async fn client_plane_dial_to_silent_socket_times_out_as_connect_within_the_deadline() {
     let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let addr = silent.local_addr().unwrap();
     let ca = DevCA::generate().unwrap();
@@ -510,7 +510,7 @@ async fn player_dial_to_silent_socket_times_out_as_connect_within_the_deadline()
     let started = std::time::Instant::now();
     let res = tokio::time::timeout(
         crate::client::DIAL_DEADLINE + headroom,
-        PlayerClient::dial(addr, "localhost", &ca.trust_anchor()),
+        ClientPlaneClient::dial(addr, "localhost", &ca.trust_anchor()),
     )
     .await
     .expect("dial must be bounded by DIAL_DEADLINE, not by the outer hang guard");
@@ -566,10 +566,10 @@ impl Gated {
     }
 }
 
-/// A player server with the [`Gated`] handler and the request rate limits off, so a
+/// A client-plane server with the [`Gated`] handler and the request rate limits off, so a
 /// burst of calls on one connection is limited by the budget alone.
-fn gated_server(g: Arc<Gated>) -> PlayerServer {
-    let srv = PlayerServer::new().with_request_limits(0.0, 0, 0.0, 0);
+fn gated_server(g: Arc<Gated>) -> ClientPlaneServer {
+    let srv = ClientPlaneServer::new().with_request_limits(0.0, 0, 0.0, 0);
     srv.set_handler(Arc::new(move |method, _token, _key, payload| {
         let g = g.clone();
         Box::pin(async move {
@@ -594,16 +594,16 @@ fn gated_server(g: Arc<Gated>) -> PlayerServer {
 
 /// A request envelope of exactly `len` bytes.
 fn sized_envelope(method: &str, len: usize) -> Vec<u8> {
-    let overhead = player_envelope(method, r#""""#).len();
-    let env = player_envelope(method, &format!("\"{}\"", "a".repeat(len - overhead)));
+    let overhead = client_plane_envelope(method, r#""""#).len();
+    let env = client_plane_envelope(method, &format!("\"{}\"", "a".repeat(len - overhead)));
     assert_eq!(env.len(), len);
     env
 }
 
 /// A request just under one max frame: 16 fit the budget at once, 17 do not.
 fn big_envelope(method: &str) -> Vec<u8> {
-    let env = sized_envelope(method, MAX_PLAYER_FRAME - 256);
-    assert!(16 * env.len() <= PLAYER_CONN_BYTE_BUDGET && 17 * env.len() > PLAYER_CONN_BYTE_BUDGET);
+    let env = sized_envelope(method, MAX_CLIENT_FRAME - 256);
+    assert!(16 * env.len() <= CLIENT_CONN_BYTE_BUDGET && 17 * env.len() > CLIENT_CONN_BYTE_BUDGET);
     env
 }
 
@@ -612,7 +612,7 @@ async fn raw_call(conn: quinn::Connection, req: Vec<u8>) -> Option<Response> {
     let (mut send, mut recv) = conn.open_bi().await.ok()?;
     write_frame(&mut send, &req).await.ok()?;
     send.finish().ok()?;
-    let bytes = read_frame_max(&mut recv, MAX_PLAYER_FRAME).await.ok()?;
+    let bytes = read_frame_max(&mut recv, MAX_CLIENT_FRAME).await.ok()?;
     Some(serde_json::from_slice(&bytes).unwrap())
 }
 
@@ -648,7 +648,7 @@ async fn requests_over_the_byte_budget_wait_and_all_succeed() {
     let ca = DevCA::generate().unwrap();
     let g = Gated::new();
     let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
 
     let calls = spawn_calls(&conn, &big_envelope("hold"), 17);
     bounded("16 requests entering the handler", g.wait_entered(16)).await;
@@ -671,7 +671,7 @@ async fn request_waiting_for_budget_is_reaped_at_grace() {
     let mut srv = gated_server(g.clone());
     srv.set_stream_grace(Duration::from_secs(2));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
 
     let holders = spawn_calls(&conn, &big_envelope("hold"), 16);
     bounded("16 requests entering the handler", g.wait_entered(16)).await;
@@ -696,7 +696,7 @@ async fn handler_error_returns_the_budget() {
     let ca = DevCA::generate().unwrap();
     let g = Gated::new();
     let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
 
     for call in spawn_calls(&conn, &big_envelope("fail"), 16) {
         let resp = bounded("a failing call", call).await.unwrap().expect("the call must get a reply");
@@ -709,20 +709,20 @@ async fn handler_error_returns_the_budget() {
     running.close();
 }
 
-// A request of exactly MAX_PLAYER_FRAME bytes still arrives whole through the 64 KiB
+// A request of exactly MAX_CLIENT_FRAME bytes still arrives whole through the 64 KiB
 // stream receive window.
 #[tokio::test]
 async fn max_frame_request_crosses_the_stream_window() {
     let ca = DevCA::generate().unwrap();
     let g = Gated::new();
     let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
 
-    let req = sized_envelope("len", MAX_PLAYER_FRAME);
-    let overhead = player_envelope("len", r#""""#).len();
+    let req = sized_envelope("len", MAX_CLIENT_FRAME);
+    let overhead = client_plane_envelope("len", r#""""#).len();
     let resp = bounded("the max-frame call", raw_call(conn.clone(), req)).await.expect("a reply");
     assert!(resp.ok, "{:?}", resp.error);
-    assert_eq!(resp.payload.unwrap().get(), (MAX_PLAYER_FRAME - overhead + 2).to_string());
+    assert_eq!(resp.payload.unwrap().get(), (MAX_CLIENT_FRAME - overhead + 2).to_string());
 
     conn.close(0u32.into(), b"bye");
     running.close();
@@ -734,10 +734,10 @@ async fn max_frame_request_crosses_the_stream_window() {
 // would be queued when its `recv` drops and goes out ahead of the next request's
 // data, so at least the first N - 1 calls are counted when the loop ends.
 #[tokio::test]
-async fn player_calls_send_no_stop_sending_or_reset() {
+async fn client_plane_calls_send_no_stop_sending_or_reset() {
     let ca = DevCA::generate().unwrap();
     let running = echo_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
     for i in 0..8 {
         let payload = format!("{i}");
         assert_eq!(client.call("echo", None, None, payload.as_bytes()).await.unwrap(), payload.as_bytes());
@@ -758,24 +758,24 @@ async fn request_with_trailing_byte_is_rejected() {
     let ca = DevCA::generate().unwrap();
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let seen = calls.clone();
-    let srv = PlayerServer::new();
+    let srv = ClientPlaneServer::new();
     srv.set_handler(Arc::new(move |_method, _token, _key, payload| {
         seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Box::pin(async move { Ok(payload) })
     }));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let (_endpoint, conn) = raw_player_conn(running.local_addr(), &ca, 1 << 20).await;
+    let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
 
-    let mut req = frame_bytes(&player_envelope("echo", "1")).unwrap();
+    let mut req = frame_bytes(&client_plane_envelope("echo", "1")).unwrap();
     req.push(0);
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
     send.write_all(&req).await.unwrap();
     send.finish().unwrap();
-    let reply = bounded("the rejected request", read_frame_max(&mut recv, MAX_PLAYER_FRAME)).await;
+    let reply = bounded("the rejected request", read_frame_max(&mut recv, MAX_CLIENT_FRAME)).await;
     assert!(reply.is_err(), "a request with a trailing byte got a reply");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
-    let resp = bounded("a well-formed call", raw_call(conn.clone(), player_envelope("echo", "2"))).await;
+    let resp = bounded("a well-formed call", raw_call(conn.clone(), client_plane_envelope("echo", "2"))).await;
     assert!(resp.expect("a reply").ok);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     conn.close(0u32.into(), b"bye");
@@ -783,7 +783,7 @@ async fn request_with_trailing_byte_is_rejected() {
 }
 
 // A response with one byte after its frame is an error at the production client.
-// The server is a bare quinn endpoint with the player TLS that answers one call with
+// The server is a bare quinn endpoint with the client-plane TLS that answers one call with
 // a valid ok envelope plus a trailing byte.
 #[tokio::test]
 async fn response_with_trailing_byte_is_an_error() {
@@ -794,7 +794,7 @@ async fn response_with_trailing_byte_is_an_error() {
     let server = tokio::spawn(async move {
         let conn = endpoint.accept().await.unwrap().await.unwrap();
         let (mut send, mut recv) = conn.accept_bi().await.unwrap();
-        read_frame_max(&mut recv, MAX_PLAYER_FRAME).await.unwrap();
+        read_frame_max(&mut recv, MAX_CLIENT_FRAME).await.unwrap();
         let mut resp = frame_bytes(&serde_json::to_vec(&ok_response(b"1".to_vec())).unwrap()).unwrap();
         resp.push(0);
         send.write_all(&resp).await.unwrap();
@@ -802,7 +802,7 @@ async fn response_with_trailing_byte_is_an_error() {
         let _ = send.stopped().await;
         conn.closed().await;
     });
-    let client = PlayerClient::dial(addr, "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = ClientPlaneClient::dial(addr, "localhost", &ca.trust_anchor()).await.unwrap();
     let err = bounded("the call", client.call("echo", None, None, b"1")).await.unwrap_err();
     assert!(matches!(err, Error::Stream(_)), "{err}");
     client.close();

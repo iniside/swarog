@@ -18,7 +18,7 @@ fn with_tls_sets_the_front_and_default_is_off() {
         cert: std::path::PathBuf::from("c.pem"),
         key: std::path::PathBuf::from("k.pem"),
     };
-    let cfg = cfg.without_db().with_tls(TlsFronts { https: Some(front.clone()), player_files: None });
+    let cfg = cfg.without_db().with_tls(TlsFronts { https: Some(front.clone()), client_files: None });
     assert_eq!(cfg.tls.https, Some(front));
     // The other builder opt-outs survive alongside it.
     assert_eq!(cfg.database_url, None);
@@ -83,7 +83,7 @@ async fn run_with_tls_files_serves_https() {
     let mut cfg =
         Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
     cfg.listen_addr = format!("127.0.0.1:{port}");
-    let cfg = cfg.with_tls(TlsFronts { https: Some(TlsFront::Files { cert, key }), player_files: None });
+    let cfg = cfg.with_tls(TlsFronts { https: Some(TlsFront::Files { cert, key }), client_files: None });
 
     tokio::select! {
         res = run(cfg, Vec::new(), None, None) => panic!("server exited early: {res:?}"),

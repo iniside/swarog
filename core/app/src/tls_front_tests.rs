@@ -149,26 +149,26 @@ fn pem_files(cert: &str, key: &str) -> PemFiles {
 }
 
 #[test]
-fn player_files_are_both_or_neither() {
+fn client_files_are_both_or_neither() {
     assert_eq!(parse_fronts(&[]).unwrap(), TlsFronts::default());
-    let both = parse_fronts(&[("PLAYER_TLS_CERT_PATH", "/p/c.pem"), ("PLAYER_TLS_KEY_PATH", "/p/k.pem")])
+    let both = parse_fronts(&[("CLIENT_TLS_CERT_PATH", "/p/c.pem"), ("CLIENT_TLS_KEY_PATH", "/p/k.pem")])
         .unwrap();
-    assert_eq!(both.player_files, Some(pem_files("/p/c.pem", "/p/k.pem")));
+    assert_eq!(both.client_files, Some(pem_files("/p/c.pem", "/p/k.pem")));
     assert_eq!(both.https, None);
 
-    let err = parse_fronts(&[("PLAYER_TLS_CERT_PATH", "/p/c.pem")]).unwrap_err();
-    assert!(err.to_string().contains("PLAYER_TLS_KEY_PATH"), "{err}");
-    let err = parse_fronts(&[("PLAYER_TLS_KEY_PATH", "/p/k.pem")]).unwrap_err();
-    assert!(err.to_string().contains("PLAYER_TLS_CERT_PATH"), "{err}");
-    let err = parse_fronts(&[("PLAYER_TLS_CERT_PATH", "/p/c.pem"), ("PLAYER_TLS_KEY_PATH", "  ")])
+    let err = parse_fronts(&[("CLIENT_TLS_CERT_PATH", "/p/c.pem")]).unwrap_err();
+    assert!(err.to_string().contains("CLIENT_TLS_KEY_PATH"), "{err}");
+    let err = parse_fronts(&[("CLIENT_TLS_KEY_PATH", "/p/k.pem")]).unwrap_err();
+    assert!(err.to_string().contains("CLIENT_TLS_CERT_PATH"), "{err}");
+    let err = parse_fronts(&[("CLIENT_TLS_CERT_PATH", "/p/c.pem"), ("CLIENT_TLS_KEY_PATH", "  ")])
         .unwrap_err();
-    assert!(err.to_string().contains("PLAYER_TLS_KEY_PATH"), "blank is unset: {err}");
-    let blank = parse_fronts(&[("PLAYER_TLS_CERT_PATH", ""), ("PLAYER_TLS_KEY_PATH", " ")]).unwrap();
+    assert!(err.to_string().contains("CLIENT_TLS_KEY_PATH"), "blank is unset: {err}");
+    let blank = parse_fronts(&[("CLIENT_TLS_CERT_PATH", ""), ("CLIENT_TLS_KEY_PATH", " ")]).unwrap();
     assert_eq!(blank, TlsFronts::default());
 }
 
 #[test]
-fn one_half_of_the_player_files_fails_under_every_tls_mode() {
+fn one_half_of_the_client_files_fails_under_every_tls_mode() {
     let modes: [&[(&str, &str)]; 3] = [
         &[],
         &[("TLS_MODE", "files"), ("TLS_CERT_PATH", "c.pem"), ("TLS_KEY_PATH", "k.pem")],
@@ -176,23 +176,23 @@ fn one_half_of_the_player_files_fails_under_every_tls_mode() {
     ];
     for mode in modes {
         let mut vars = mode.to_vec();
-        vars.push(("PLAYER_TLS_CERT_PATH", "/p/c.pem"));
+        vars.push(("CLIENT_TLS_CERT_PATH", "/p/c.pem"));
         let err = parse_fronts(&vars).unwrap_err();
-        assert!(err.to_string().contains("PLAYER_TLS_KEY_PATH"), "{mode:?}: {err}");
+        assert!(err.to_string().contains("CLIENT_TLS_KEY_PATH"), "{mode:?}: {err}");
     }
 }
 
 #[test]
-fn player_files_ride_alongside_each_https_mode() {
-    let player = [("PLAYER_TLS_CERT_PATH", "/p/c.pem"), ("PLAYER_TLS_KEY_PATH", "/p/k.pem")];
+fn client_files_ride_alongside_each_https_mode() {
+    let client = [("CLIENT_TLS_CERT_PATH", "/p/c.pem"), ("CLIENT_TLS_KEY_PATH", "/p/k.pem")];
     let expected = Some(pem_files("/p/c.pem", "/p/k.pem"));
 
-    let off = parse_fronts(&[player[0], player[1], ("TLS_MODE", "off")]).unwrap();
-    assert_eq!(off, TlsFronts { https: None, player_files: expected.clone() });
+    let off = parse_fronts(&[client[0], client[1], ("TLS_MODE", "off")]).unwrap();
+    assert_eq!(off, TlsFronts { https: None, client_files: expected.clone() });
 
     let files = parse_fronts(&[
-        player[0],
-        player[1],
+        client[0],
+        client[1],
         ("TLS_MODE", "files"),
         ("TLS_CERT_PATH", "c.pem"),
         ("TLS_KEY_PATH", "k.pem"),
@@ -202,11 +202,11 @@ fn player_files_ride_alongside_each_https_mode() {
         files,
         TlsFronts {
             https: Some(TlsFront::Files { cert: PathBuf::from("c.pem"), key: PathBuf::from("k.pem") }),
-            player_files: expected.clone(),
+            client_files: expected.clone(),
         }
     );
 
-    let acme = parse_fronts(&[player[0], player[1], ("TLS_MODE", "acme"), ("ACME_DOMAINS", "example.com")])
+    let acme = parse_fronts(&[client[0], client[1], ("TLS_MODE", "acme"), ("ACME_DOMAINS", "example.com")])
         .unwrap();
     assert_eq!(
         acme,
@@ -216,7 +216,7 @@ fn player_files_ride_alongside_each_https_mode() {
                 cache_dir: PathBuf::from("run/acme-cache"),
                 contact: None,
             }),
-            player_files: expected,
+            client_files: expected,
         }
     );
 }
@@ -248,7 +248,7 @@ fn mint(dir: &std::path::Path, name: &str) -> Minted {
 }
 
 fn fresh_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("app-player-tls-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("app-client-tls-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -259,18 +259,18 @@ fn anchor(ca: &std::path::Path) -> edge::TrustAnchor {
 
 const DIAL_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Binds a player QUIC server on `tls` and dials it as a client trusting `trust` and
+/// Binds a client QUIC server on `tls` and dials it as a client trusting `trust` and
 /// verifying `name`.
-async fn dial(tls: edge::PlayerTlsConfig, name: &str, trust: &edge::TrustAnchor) -> Result<(), edge::Error> {
-    let running = edge::PlayerServer::new().listen("127.0.0.1:0".parse().unwrap(), tls).unwrap();
-    let dial = tokio::time::timeout(DIAL_GUARD, edge::PlayerClient::dial(running.local_addr(), name, trust))
+async fn dial(tls: edge::ClientPlaneTlsConfig, name: &str, trust: &edge::TrustAnchor) -> Result<(), edge::Error> {
+    let running = edge::ClientPlaneServer::new().listen("127.0.0.1:0".parse().unwrap(), tls).unwrap();
+    let dial = tokio::time::timeout(DIAL_GUARD, edge::ClientPlaneClient::dial(running.local_addr(), name, trust))
         .await
         .expect("dial hang-guard");
     running.close();
     dial.map(|_client| ())
 }
 
-async fn handshakes(tls: edge::PlayerTlsConfig, name: &str, trust: &edge::TrustAnchor) -> bool {
+async fn handshakes(tls: edge::ClientPlaneTlsConfig, name: &str, trust: &edge::TrustAnchor) -> bool {
     dial(tls, name, trust).await.is_ok()
 }
 
@@ -291,28 +291,28 @@ fn files_front(m: &Minted) -> TlsFront {
 }
 
 #[tokio::test]
-async fn player_files_beat_the_https_certificate() {
+async fn client_files_beat_the_https_certificate() {
     let https = mint(&fresh_dir("beat-https"), "https.test");
-    let player = mint(&fresh_dir("beat-player"), "player.test");
+    let client = mint(&fresh_dir("beat-client"), "client.test");
     let (_, https_certs) = crate::resolve_https_tls(Some(&files_front(&https))).unwrap();
-    let files = PemFiles { cert: player.cert.clone(), key: player.key.clone() };
+    let files = PemFiles { cert: client.cert.clone(), key: client.key.clone() };
 
-    let tls = crate::resolve_player_tls(Some(&files), https_certs.clone()).unwrap();
-    assert!(handshakes(tls, "player.test", &anchor(&player.ca)).await, "own files must be served");
-    let tls = crate::resolve_player_tls(Some(&files), https_certs).unwrap();
+    let tls = crate::resolve_client_tls(Some(&files), https_certs.clone()).unwrap();
+    assert!(handshakes(tls, "client.test", &anchor(&client.ca)).await, "own files must be served");
+    let tls = crate::resolve_client_tls(Some(&files), https_certs).unwrap();
     assert_certificate_rejected(
         dial(tls, "https.test", &anchor(&https.ca)).await,
-        "the HTTPS certificate served although the player has its own files",
+        "the HTTPS certificate served although the client has its own files",
     );
 }
 
 #[tokio::test]
-async fn files_mode_serves_the_https_certificate_on_the_player_front() {
+async fn files_mode_serves_the_https_certificate_on_the_client_front() {
     let https = mint(&fresh_dir("shared"), "https.test");
     let (_, https_certs) = crate::resolve_https_tls(Some(&files_front(&https))).unwrap();
     assert!(https_certs.is_some());
 
-    let tls = crate::resolve_player_tls(None, https_certs).unwrap();
+    let tls = crate::resolve_client_tls(None, https_certs).unwrap();
     assert!(handshakes(tls, "https.test", &anchor(&https.ca)).await);
 }
 
@@ -322,21 +322,21 @@ async fn off_mode_serves_the_dev_ca_leaf_and_not_a_minted_certificate() {
     assert!(https.is_none() && https_certs.is_none());
     let dev = edge::shared_dev_ca().unwrap();
 
-    let tls = crate::resolve_player_tls(None, None).unwrap();
+    let tls = crate::resolve_client_tls(None, None).unwrap();
     assert!(handshakes(tls, "localhost", &dev.trust_anchor()).await, "off keeps the dev CA leaf");
 }
 
 #[tokio::test]
-async fn bad_player_files_fail_instead_of_falling_back() {
+async fn bad_client_files_fail_instead_of_falling_back() {
     let dir = fresh_dir("bad");
     let https = mint(&dir, "https.test");
     let (_, https_certs) = crate::resolve_https_tls(Some(&files_front(&https))).unwrap();
     let missing = PemFiles { cert: dir.join("missing-cert.pem"), key: https.key.clone() };
 
     for fallback in [https_certs, None] {
-        let err = crate::resolve_player_tls(Some(&missing), fallback).err().expect("must fail");
+        let err = crate::resolve_client_tls(Some(&missing), fallback).err().expect("must fail");
         let msg = format!("{err:#}");
-        assert!(msg.contains("player front certificate"), "{msg}");
+        assert!(msg.contains("client front certificate"), "{msg}");
         assert!(msg.contains("missing-cert.pem"), "{msg}");
     }
 }
@@ -354,7 +354,7 @@ async fn bad_https_files_fail_boot_resolution() {
 }
 
 #[tokio::test]
-async fn acme_mode_player_front_refuses_handshakes_until_a_certificate_exists() {
+async fn acme_mode_client_front_refuses_handshakes_until_a_certificate_exists() {
     let front = TlsFront::Acme {
         domains: vec!["example.com".to_string()],
         cache_dir: fresh_dir("acme-cache"),
@@ -362,8 +362,8 @@ async fn acme_mode_player_front_refuses_handshakes_until_a_certificate_exists() 
     };
     let (https, certs) = crate::resolve_https_tls(Some(&front)).unwrap();
     assert!(matches!(https, Some(crate::HttpsTls::Acme { .. })));
-    let certs = certs.expect("acme exposes its resolver to the player front");
-    let tls = crate::resolve_player_tls(None, Some(certs)).unwrap();
+    let certs = certs.expect("acme exposes its resolver to the client front");
+    let tls = crate::resolve_client_tls(None, Some(certs)).unwrap();
 
     let dev = edge::shared_dev_ca().unwrap();
     let res = dial(tls, "localhost", &dev.trust_anchor()).await;

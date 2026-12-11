@@ -43,8 +43,8 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Result<Vec<u8>, Erro
     read_frame_max(r, MAX_FRAME).await
 }
 
-/// [`read_frame`] with an explicit cap — the seam that lets the PLAYER plane read
-/// with its much tighter [`crate::MAX_PLAYER_FRAME`] while the internal plane keeps
+/// [`read_frame`] with an explicit cap — the seam that lets the CLIENT plane read
+/// with its much tighter [`crate::MAX_CLIENT_FRAME`] while the internal plane keeps
 /// [`MAX_FRAME`]. The length prefix is checked BEFORE any body allocation, so an
 /// attacker-claimed huge length costs nothing.
 pub async fn read_frame_max<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> Result<Vec<u8>, Error> {

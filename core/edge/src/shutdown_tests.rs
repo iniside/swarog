@@ -1,7 +1,7 @@
 //! Graceful-shutdown (drain) tests for both QUIC planes: `RunningServer::shutdown`
 //! must wait for in-flight handlers (up to the grace), stop admitting new work the
 //! moment it begins, and abort stragglers once the grace expires. Live QUIC over
-//! loopback, same style as the `e2e_tests`/`player_e2e_tests` modules in `lib.rs`.
+//! loopback, same style as the `e2e_tests`/`client_plane_e2e_tests` modules in `lib.rs`.
 
 use super::*;
 use futures::future::BoxFuture;
@@ -199,13 +199,13 @@ async fn shutdown_grace_timeout_aborts_stragglers() {
     assert!(r.is_err(), "the aborted straggler must not receive a response, got {r:?}");
 }
 
-// Player-plane smoke test: the tracking struct is shared, so one drain proof
-// suffices — a single in-flight player call survives `shutdown`.
+// Client-plane smoke test: the tracking struct is shared, so one drain proof
+// suffices — a single in-flight client call survives `shutdown`.
 #[tokio::test]
-async fn player_shutdown_drains_inflight_call() {
+async fn client_plane_shutdown_drains_inflight_call() {
     let ca = DevCA::generate().unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
-    let srv = PlayerServer::new();
+    let srv = ClientPlaneServer::new();
     srv.set_handler({
         let entered = entered.clone();
         Arc::new(move |_method, _token, _key, payload| {
@@ -219,16 +219,16 @@ async fn player_shutdown_drains_inflight_call() {
     });
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
     let client =
-        Arc::new(PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap());
+        Arc::new(ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap());
 
     let call = tokio::spawn({
         let client = client.clone();
         async move { client.call("slow", None, None, br#"{"p":1}"#).await }
     });
-    // Happens-before: the player handler has entered (5s hang-guard) before shutdown.
+    // Happens-before: the client-plane handler has entered (5s hang-guard) before shutdown.
     tokio::time::timeout(Duration::from_secs(5), entered.notified())
         .await
-        .expect("player handler never entered");
+        .expect("client-plane handler never entered");
 
     running.shutdown(Duration::from_secs(2)).await;
 
@@ -275,15 +275,15 @@ async fn shutdown_grace_drops_straggler_future_which_never_resumes() {
     let _ = call.await;
 }
 
-// (v) The player-plane analog of (iv): the shared `ShutdownState` tracks the player
-// stream-spawn site too, so a mid-flight player handler's future is dropped at grace.
+// (v) The client-plane analog of (iv): the shared `ShutdownState` tracks the client-plane
+// stream-spawn site too, so a mid-flight client-plane handler's future is dropped at grace.
 // Proven server-side via the same `resumed` seam (CLAUDE.md names BOTH planes).
 #[tokio::test]
-async fn player_shutdown_grace_drops_straggler_future_which_never_resumes() {
+async fn client_plane_shutdown_grace_drops_straggler_future_which_never_resumes() {
     let ca = DevCA::generate().unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
     let resumed = Arc::new(AtomicBool::new(false));
-    let srv = PlayerServer::new();
+    let srv = ClientPlaneServer::new();
     srv.set_handler({
         let entered = entered.clone();
         let resumed = resumed.clone();
@@ -300,7 +300,7 @@ async fn player_shutdown_grace_drops_straggler_future_which_never_resumes() {
     });
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
     let client =
-        Arc::new(PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap());
+        Arc::new(ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap());
 
     let call = tokio::spawn({
         let client = client.clone();
@@ -308,14 +308,14 @@ async fn player_shutdown_grace_drops_straggler_future_which_never_resumes() {
     });
     tokio::time::timeout(Duration::from_secs(5), entered.notified())
         .await
-        .expect("player handler never entered");
+        .expect("client-plane handler never entered");
 
     running.shutdown(Duration::from_millis(200)).await;
 
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert!(
         !resumed.load(Ordering::SeqCst),
-        "player straggler handler future must be dropped mid-sleep, not run to completion after shutdown"
+        "client-plane straggler handler future must be dropped mid-sleep, not run to completion after shutdown"
     );
 
     let _ = call.await;

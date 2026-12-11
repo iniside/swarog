@@ -1,7 +1,7 @@
 //! The two TLS fronts: the certificate settings a process's public fronts parse from
-//! env-shaped values (`TlsFronts`/`TlsFront`, `PemFiles`), and the HTTPS and player
+//! env-shaped values (`TlsFronts`/`TlsFront`, `PemFiles`), and the HTTPS and client
 //! certificate material boot resolves from them (`HttpsTls`, `resolve_https_tls`,
-//! `resolve_player_tls`).
+//! `resolve_client_tls`).
 
 use std::sync::Arc;
 
@@ -10,18 +10,18 @@ use rustls::server::ResolvesServerCert;
 
 use crate::normalize_mailto;
 
-/// The certificate settings of a process's public fronts (HTTPS and player QUIC).
+/// The certificate settings of a process's public fronts (HTTPS and client QUIC).
 /// Every public front main (`cmd/server`, `cmd/gateway-svc`) reads the env, parses it
 /// via [`TlsFronts::from_values`] and hands the result to [`crate::Config::with_tls`]; modules
-/// see nothing. [`crate::run`] resolves the player certificate source from it once at boot.
+/// see nothing. [`crate::run`] resolves the client plane's certificate source from it once at boot.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TlsFronts {
     /// How the HTTP front terminates TLS; `None` = plain HTTP.
     pub https: Option<TlsFront>,
-    /// The player QUIC front's own PEM cert chain + key (`PLAYER_TLS_CERT_PATH`,
-    /// `PLAYER_TLS_KEY_PATH`), for a deployment whose HTTPS terminates elsewhere.
-    /// `None` = the player front follows `https`.
-    pub player_files: Option<PemFiles>,
+    /// The client QUIC front's own PEM cert chain + key (`CLIENT_TLS_CERT_PATH`,
+    /// `CLIENT_TLS_KEY_PATH`), for a deployment whose HTTPS terminates elsewhere.
+    /// `None` = the client front follows `https`.
+    pub client_files: Option<PemFiles>,
 }
 
 /// A PEM certificate chain file (leaf first) and its private key file.
@@ -34,25 +34,25 @@ pub struct PemFiles {
 impl TlsFronts {
     /// Parses both fronts from env-shaped values; unset and blank read the same.
     /// `TLS_MODE` and its keys select the HTTPS front (`off` | `files` | `acme`, see
-    /// [`TlsFront`]); `PLAYER_TLS_CERT_PATH` and `PLAYER_TLS_KEY_PATH` are both set or
+    /// [`TlsFront`]); `CLIENT_TLS_CERT_PATH` and `CLIENT_TLS_KEY_PATH` are both set or
     /// both unset, one alone is an error naming the missing key.
     pub fn from_values(get: impl Fn(&str) -> Option<String>) -> anyhow::Result<TlsFronts> {
         let https = TlsFront::from_values(&get)?;
         let non_blank = |key: &str| get(key).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        let player_files = match (non_blank("PLAYER_TLS_CERT_PATH"), non_blank("PLAYER_TLS_KEY_PATH")) {
+        let client_files = match (non_blank("CLIENT_TLS_CERT_PATH"), non_blank("CLIENT_TLS_KEY_PATH")) {
             (Some(cert), Some(key)) => Some(PemFiles {
                 cert: std::path::PathBuf::from(cert),
                 key: std::path::PathBuf::from(key),
             }),
             (None, None) => None,
             (Some(_), None) => anyhow::bail!(
-                "PLAYER_TLS_CERT_PATH is set but PLAYER_TLS_KEY_PATH is not (set both or neither)"
+                "CLIENT_TLS_CERT_PATH is set but CLIENT_TLS_KEY_PATH is not (set both or neither)"
             ),
             (None, Some(_)) => anyhow::bail!(
-                "PLAYER_TLS_KEY_PATH is set but PLAYER_TLS_CERT_PATH is not (set both or neither)"
+                "CLIENT_TLS_KEY_PATH is set but CLIENT_TLS_CERT_PATH is not (set both or neither)"
             ),
         };
-        Ok(TlsFronts { https, player_files })
+        Ok(TlsFronts { https, client_files })
     }
 }
 
@@ -141,7 +141,7 @@ pub(crate) enum HttpsTls {
         config: axum_server::tls_rustls::RustlsConfig,
         cert: std::path::PathBuf,
     },
-    /// The process's one ACME state: `acceptor` and the player front read its resolver,
+    /// The process's one ACME state: `acceptor` and the client front read its resolver,
     /// and `state` is driven by [`crate::serve_https`].
     Acme {
         acceptor: rustls_acme::axum::AxumAcceptor,
@@ -151,11 +151,11 @@ pub(crate) enum HttpsTls {
     },
 }
 
-/// The HTTPS front and the certificate resolver the player front falls back to.
+/// The HTTPS front and the certificate resolver the client front falls back to.
 type HttpsTlsPair = (Option<HttpsTls>, Option<Arc<dyn ResolvesServerCert>>);
 
-/// Resolves the HTTPS front, returning it with the certificate resolver the player
-/// front falls back to. PEM files go through the same loader as the player front's,
+/// Resolves the HTTPS front, returning it with the certificate resolver the client
+/// front falls back to. PEM files go through the same loader as the client front's,
 /// with the ALPN list axum-server's own PEM loader sets (`h2`, `http/1.1`).
 pub(crate) fn resolve_https_tls(
     front: Option<&TlsFront>,
@@ -197,26 +197,26 @@ pub(crate) fn resolve_https_tls(
     }
 }
 
-/// Resolves the player QUIC front's certificate: its own PEM files, else the HTTPS
+/// Resolves the client QUIC front's certificate: its own PEM files, else the HTTPS
 /// front's certificate (`https_certs`), else a dev CA leaf. A bad file is an error,
 /// never a fallback.
-pub(crate) fn resolve_player_tls(
-    player_files: Option<&PemFiles>,
+pub(crate) fn resolve_client_tls(
+    client_files: Option<&PemFiles>,
     https_certs: Option<Arc<dyn ResolvesServerCert>>,
-) -> anyhow::Result<edge::PlayerTlsConfig> {
-    let certs = match (player_files, https_certs) {
+) -> anyhow::Result<edge::ClientPlaneTlsConfig> {
+    let certs = match (client_files, https_certs) {
         (Some(files), _) => {
-            edge::pem_cert_resolver(&files.cert, &files.key).context("player front certificate")?
+            edge::pem_cert_resolver(&files.cert, &files.key).context("client front certificate")?
         }
         (None, Some(certs)) => certs,
         (None, None) => {
             tracing::warn!(
-                "TLS_MODE=off and no PLAYER_TLS_CERT_PATH/PLAYER_TLS_KEY_PATH: the player QUIC \
+                "TLS_MODE=off and no CLIENT_TLS_CERT_PATH/CLIENT_TLS_KEY_PATH: the client QUIC \
                  front serves a dev certificate that only clients trusting the dev CA accept"
             );
             let ca = edge::shared_dev_ca().context("edge ca")?;
-            return ca.server_tls_public().context("player edge tls");
+            return ca.server_tls_public().context("client edge tls");
         }
     };
-    edge::PlayerTlsConfig::new(certs).context("player edge tls")
+    edge::ClientPlaneTlsConfig::new(certs).context("client edge tls")
 }

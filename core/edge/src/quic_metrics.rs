@@ -2,7 +2,7 @@
 //! drivers from real loss without a profiler. Process-global (every endpoint in the
 //! process feeds one set); `app::run` registers [`collectors`] into the process's
 //! private registry (this crate must not depend on `core/metrics`). Series, all but the
-//! last labeled `{role}` (`player` = the player plane server, `edge` = the internal
+//! last labeled `{role}` (`client` = the client plane server, `edge` = the internal
 //! edge server and client):
 //! - `edge_quic_udp_recv_buffer_bytes` / `edge_quic_udp_send_buffer_bytes`: the
 //!   effective UDP buffer the kernel granted the role's last bound endpoint,
@@ -36,16 +36,16 @@ use prometheus::{IntCounter, IntCounterVec, IntGaugeVec, Opts};
 /// The endpoint role a series is labeled with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
-    Player,
+    Client,
     Edge,
 }
 
 impl Role {
-    const ALL: [Role; 2] = [Role::Player, Role::Edge];
+    const ALL: [Role; 2] = [Role::Client, Role::Edge];
 
     fn label(self) -> &'static str {
         match self {
-            Role::Player => "player",
+            Role::Client => "client",
             Role::Edge => "edge",
         }
     }
@@ -54,7 +54,7 @@ impl Role {
 struct QuicMetrics {
     recv_buffer: IntGaugeVec,
     send_buffer: IntGaugeVec,
-    player_conns: Ledger,
+    client_conns: Ledger,
     edge_conns: Ledger,
 }
 
@@ -77,7 +77,7 @@ impl QuicMetrics {
                 "edge_quic_udp_send_buffer_bytes",
                 "Effective UDP send buffer of the role's last bound QUIC endpoint.",
             ),
-            player_conns: Ledger::new(),
+            client_conns: Ledger::new(),
             edge_conns: Ledger::new(),
         };
         // Every role's series exists from the first scrape, zero until it moves.
@@ -98,7 +98,7 @@ pub fn collectors() -> Vec<Box<dyn Collector>> {
         Box::new(m.recv_buffer.clone()),
         Box::new(m.send_buffer.clone()),
         Box::new(ConnCollector::new(vec![
-            (Role::Player, &m.player_conns),
+            (Role::Client, &m.client_conns),
             (Role::Edge, &m.edge_conns),
         ])),
     ];
@@ -121,7 +121,7 @@ pub(crate) fn record_udp_buffers(role: Role, recv: usize, send: usize) {
 pub(crate) fn ledger(role: Role) -> &'static Ledger {
     let m = quic_metrics();
     match role {
-        Role::Player => &m.player_conns,
+        Role::Client => &m.client_conns,
         Role::Edge => &m.edge_conns,
     }
 }

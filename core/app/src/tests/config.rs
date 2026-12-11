@@ -2,12 +2,12 @@ use super::super::*;
 use super::support::*;
 
 #[test]
-fn player_request_limit_defaults_and_burst_semantics() {
+fn client_request_limit_defaults_and_burst_semantics() {
     let cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None);
-    assert_eq!(cfg.player_rate_limit_rps, 20.0);
-    assert_eq!(cfg.player_rate_limit_burst, 40);
-    assert_eq!(cfg.player_conn_rate_limit_rps, 10.0);
-    assert_eq!(cfg.player_conn_rate_limit_burst, 20);
+    assert_eq!(cfg.client_rate_limit_rps, 20.0);
+    assert_eq!(cfg.client_rate_limit_burst, 40);
+    assert_eq!(cfg.client_conn_rate_limit_rps, 10.0);
+    assert_eq!(cfg.client_conn_rate_limit_burst, 20);
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn rate_resolver_applies_surface_fallbacks_and_zero_policy() {
             },
         ),
         (
-            "player per-ip allows zero",
+            "client per-ip allows zero",
             Some("0"),
             20.0,
             RateZeroPolicy::Allow,
@@ -124,7 +124,7 @@ fn rate_resolver_applies_surface_fallbacks_and_zero_policy() {
             },
         ),
         (
-            "player per-ip invalid uses default",
+            "client per-ip invalid uses default",
             Some("NaN"),
             20.0,
             RateZeroPolicy::Allow,
@@ -134,7 +134,7 @@ fn rate_resolver_applies_surface_fallbacks_and_zero_policy() {
             },
         ),
         (
-            "player per-connection invalid uses default",
+            "client per-connection invalid uses default",
             Some("many"),
             10.0,
             RateZeroPolicy::Allow,
@@ -199,14 +199,14 @@ fn config_defaults_when_env_absent() {
     assert_eq!(cfg.database_url.as_deref(), Some(DEFAULT_DSN));
     assert_eq!(cfg.listen_addr, ":8080");
     assert_eq!(cfg.edge_addr, ":9000");
-    assert_eq!(cfg.player_edge_addr, ":9100");
-    assert_eq!(cfg.player_max_conns, edge::DEFAULT_PLAYER_MAX_CONNS);
-    assert_eq!(cfg.player_max_conns, 100_000);
-    assert_eq!(cfg.player_max_conns_per_ip, edge::DEFAULT_PLAYER_MAX_CONNS_PER_IP);
+    assert_eq!(cfg.client_edge_addr, ":9100");
+    assert_eq!(cfg.client_max_conns, edge::DEFAULT_CLIENT_MAX_CONNS);
+    assert_eq!(cfg.client_max_conns, 100_000);
+    assert_eq!(cfg.client_max_conns_per_ip, edge::DEFAULT_CLIENT_MAX_CONNS_PER_IP);
 }
 
 #[test]
-fn config_player_conn_caps_override_and_fall_back() {
+fn config_client_conn_caps_override_and_fall_back() {
     // Explicit values parse; blank/unparseable falls back to the defaults (the grace-knob
     // shape), and `0` is an accepted explicit opt-out (unlimited).
     let cfg = Config::from_values(
@@ -221,8 +221,8 @@ fn config_player_conn_caps_override_and_fall_back() {
         Some("4096".into()),
         Some("8".into()),
     );
-    assert_eq!(cfg.player_max_conns, 4096);
-    assert_eq!(cfg.player_max_conns_per_ip, 8);
+    assert_eq!(cfg.client_max_conns, 4096);
+    assert_eq!(cfg.client_max_conns_per_ip, 8);
 
     let cfg = Config::from_values(
         None,
@@ -236,8 +236,8 @@ fn config_player_conn_caps_override_and_fall_back() {
         Some("  ".into()),
         Some("not-a-number".into()),
     );
-    assert_eq!(cfg.player_max_conns, edge::DEFAULT_PLAYER_MAX_CONNS);
-    assert_eq!(cfg.player_max_conns_per_ip, edge::DEFAULT_PLAYER_MAX_CONNS_PER_IP);
+    assert_eq!(cfg.client_max_conns, edge::DEFAULT_CLIENT_MAX_CONNS);
+    assert_eq!(cfg.client_max_conns_per_ip, edge::DEFAULT_CLIENT_MAX_CONNS_PER_IP);
 
     let cfg = Config::from_values(
         None,
@@ -251,8 +251,8 @@ fn config_player_conn_caps_override_and_fall_back() {
         Some("0".into()),
         Some("0".into()),
     );
-    assert_eq!(cfg.player_max_conns, 0);
-    assert_eq!(cfg.player_max_conns_per_ip, 0);
+    assert_eq!(cfg.client_max_conns, 0);
+    assert_eq!(cfg.client_max_conns_per_ip, 0);
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn config_defaults_when_env_blank() {
     assert_eq!(cfg.database_url.as_deref(), Some(DEFAULT_DSN));
     assert_eq!(cfg.listen_addr, ":8080");
     assert_eq!(cfg.edge_addr, ":9000");
-    assert_eq!(cfg.player_edge_addr, ":9100");
+    assert_eq!(cfg.client_edge_addr, ":9100");
     assert_eq!(cfg.edge_drain_grace, std::time::Duration::from_millis(5000));
     assert_eq!(cfg.http_drain_grace, std::time::Duration::from_millis(5000));
     assert_eq!(
@@ -299,7 +299,7 @@ fn config_overrides_from_env() {
     // Bare port gets the leading colon (Go's normalizeAddr).
     assert_eq!(cfg.listen_addr, ":9090");
     assert_eq!(cfg.edge_addr, ":9001");
-    assert_eq!(cfg.player_edge_addr, ":9101");
+    assert_eq!(cfg.client_edge_addr, ":9101");
     assert_eq!(cfg.edge_drain_grace, std::time::Duration::from_millis(250));
     assert_eq!(cfg.http_drain_grace, std::time::Duration::from_millis(750));
     assert_eq!(
@@ -405,7 +405,7 @@ fn without_db_clears_dsn_and_keeps_the_rest() {
     // Everything else survives the opt-out.
     assert_eq!(cfg.listen_addr, ":9090");
     assert_eq!(cfg.edge_addr, ":9001");
-    assert_eq!(cfg.player_edge_addr, ":9101");
+    assert_eq!(cfg.client_edge_addr, ":9101");
 }
 
 #[test]

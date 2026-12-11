@@ -40,12 +40,12 @@ use crate::Error;
 /// requires ALPN, and it must match on both sides.
 pub const ALPN: &[u8] = b"edge";
 
-/// The ALPN protocol id for the PLAYER-facing plane. Deliberately DIFFERENT from
+/// The ALPN protocol id for the CLIENT-facing plane. Deliberately DIFFERENT from
 /// [`ALPN`] so the two planes can never cross at the handshake: an internal client
-/// dialing a player port (or a player client dialing an internal port) fails ALPN
+/// dialing a client port (or a client-plane client dialing an internal port) fails ALPN
 /// negotiation before any envelope is read — defence in depth on top of the
 /// client-cert mismatch.
-pub const PLAYER_ALPN: &[u8] = b"edge-player";
+pub const CLIENT_PLANE_ALPN: &[u8] = b"edge-client";
 
 const CA_COMMON_NAME: &str = "gamebackend-edge-dev-ca";
 const LEAF_COMMON_NAME: &str = "gamebackend-edge-leaf";
@@ -223,31 +223,31 @@ impl DevCA {
 }
 
 // ---------------------------------------------------------------------------
-// The PLAYER plane: server-cert-only TLS on the public front door.
+// The CLIENT plane: server-cert-only TLS on the public front door.
 // ---------------------------------------------------------------------------
 
 impl DevCA {
-    /// Builds the PLAYER-facing server config: presents a CA-signed server leaf but
+    /// Builds the CLIENT-facing server config: presents a CA-signed server leaf but
     /// requires NO client certificate — a real player cannot hold a CA-signed leaf,
     /// so the public port authenticates only the SERVER (the client is instead
-    /// authenticated per-call, by the bearer token in the player envelope). ALPN is
-    /// [`PLAYER_ALPN`], never [`ALPN`], so this config can never serve an internal
+    /// authenticated per-call, by the bearer token in the client envelope). ALPN is
+    /// [`CLIENT_PLANE_ALPN`], never [`ALPN`], so this config can never serve an internal
     /// peer by accident. The leaf is a dev certificate (SANs localhost / 127.0.0.1 /
     /// ::1) that only clients trusting this CA accept.
-    pub fn server_tls_public(&self) -> Result<PlayerTlsConfig, Error> {
+    pub fn server_tls_public(&self) -> Result<ClientPlaneTlsConfig, Error> {
         let (chain, key) = self.leaf(true)?;
         let certified = CertifiedKey::from_der(chain, key, &self.provider).map_err(Error::Rustls)?;
-        PlayerTlsConfig::with_provider(Arc::new(SingleCertAndKey::from(certified)), self.provider.clone())
+        ClientPlaneTlsConfig::with_provider(Arc::new(SingleCertAndKey::from(certified)), self.provider.clone())
     }
 
     /// The key-less trust view of this CA — what a player distribution actually
-    /// holds. Handy for in-process tests dialing a [`crate::PlayerServer`] without
+    /// holds. Handy for in-process tests dialing a [`crate::ClientPlaneServer`] without
     /// writing the cert to disk first.
     pub fn trust_anchor(&self) -> TrustAnchor {
         TrustAnchor { roots: Roots::Anchor(self.roots.clone()), provider: self.provider.clone() }
     }
 
-    /// [`TrustAnchor::client_tls_public`] via [`DevCA::trust_anchor`] — the player
+    /// [`TrustAnchor::client_tls_public`] via [`DevCA::trust_anchor`] — the client-plane
     /// CLIENT config for in-process tests that already hold the full CA.
     pub fn client_tls_public(&self) -> Result<ClientConfig, Error> {
         self.trust_anchor().client_tls_public()
@@ -256,7 +256,7 @@ impl DevCA {
     /// Loads ONLY the CA certificate from a PEM file, yielding a [`TrustAnchor`]. A
     /// real player holds the anchor cert and NOTHING else — never the signing key
     /// ([`DevCA::load`] demands both because internal peers must mint leaves; a
-    /// player must not be able to). This is the trust path of `playercli --ca`.
+    /// player must not be able to). This is the trust path of `clientcli --ca`.
     pub fn load_cert_only(cert_path: &str) -> Result<TrustAnchor, Error> {
         let cert_pem = std::fs::read_to_string(cert_path)
             .map_err(|e| Error::Ca(format!("read CA cert {cert_path:?}: {e}")))?;
@@ -304,35 +304,35 @@ pub fn pem_cert_resolver(cert_path: &Path, key_path: &Path) -> Result<Arc<dyn Re
     Ok(Arc::new(SingleCertAndKey::from(certified)))
 }
 
-/// The player plane's server TLS config: TLS 1.3 only, ALPN [`PLAYER_ALPN`], no
+/// The client plane's server TLS config: TLS 1.3 only, ALPN [`CLIENT_PLANE_ALPN`], no
 /// client certificate, early data off. The certificate comes from any
-/// [`ResolvesServerCert`] ([`PlayerTlsConfig::new`]): a resolver that swaps in
+/// [`ResolvesServerCert`] ([`ClientPlaneTlsConfig::new`]): a resolver that swaps in
 /// renewed certificates, a static chain from PEM files ([`pem_cert_resolver`]), or a
 /// dev CA leaf ([`DevCA::server_tls_public`]).
 #[derive(Clone)]
-pub struct PlayerTlsConfig {
+pub struct ClientPlaneTlsConfig {
     config: Arc<ServerConfig>,
 }
 
-impl PlayerTlsConfig {
-    /// Builds the player config around `certs` with the ring crypto provider.
-    pub fn new(certs: Arc<dyn ResolvesServerCert>) -> Result<PlayerTlsConfig, Error> {
+impl ClientPlaneTlsConfig {
+    /// Builds the client config around `certs` with the ring crypto provider.
+    pub fn new(certs: Arc<dyn ResolvesServerCert>) -> Result<ClientPlaneTlsConfig, Error> {
         Self::with_provider(certs, Arc::new(rustls::crypto::ring::default_provider()))
     }
 
     fn with_provider(
         certs: Arc<dyn ResolvesServerCert>,
         provider: Arc<rustls::crypto::CryptoProvider>,
-    ) -> Result<PlayerTlsConfig, Error> {
+    ) -> Result<ClientPlaneTlsConfig, Error> {
         let mut cfg = ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(Error::Rustls)?
             .with_no_client_auth()
             .with_cert_resolver(certs);
-        cfg.alpn_protocols = vec![PLAYER_ALPN.to_vec()];
+        cfg.alpn_protocols = vec![CLIENT_PLANE_ALPN.to_vec()];
         // QUIC needs TLS 1.3 and early data of 0 or u32::MAX; 0 keeps 0-RTT off (quinn-proto 0.11.16 src/crypto/rustls.rs:435-437).
         cfg.max_early_data_size = 0;
-        Ok(PlayerTlsConfig { config: Arc::new(cfg) })
+        Ok(ClientPlaneTlsConfig { config: Arc::new(cfg) })
     }
 
     pub(crate) fn server_config(&self) -> Arc<ServerConfig> {
@@ -340,7 +340,7 @@ impl PlayerTlsConfig {
     }
 }
 
-/// What a player client trusts when it verifies the server; it can never mint or
+/// What a client-plane client trusts when it verifies the server; it can never mint or
 /// present a certificate itself. Either one CA certificate held without its signing
 /// key ([`DevCA::load_cert_only`], [`DevCA::trust_anchor`]), which accepts only a
 /// server whose chain ends at that CA, or the operating system's trust store
@@ -364,9 +364,9 @@ impl TrustAnchor {
         TrustAnchor { roots: Roots::System, provider: Arc::new(rustls::crypto::ring::default_provider()) }
     }
 
-    /// Builds the PLAYER-facing client config: verifies the server against this
+    /// Builds the CLIENT-facing client config: verifies the server against this
     /// trust, presents NO client certificate (a player has none to present), TLS
-    /// 1.3 only, ALPN [`PLAYER_ALPN`]. Against the internal mTLS server this config
+    /// 1.3 only, ALPN [`CLIENT_PLANE_ALPN`]. Against the internal mTLS server this config
     /// MUST fail the handshake (no client cert AND wrong ALPN) — the planes don't
     /// cross.
     pub fn client_tls_public(&self) -> Result<ClientConfig, Error> {
@@ -378,7 +378,7 @@ impl TrustAnchor {
             Roots::System => builder.with_platform_verifier().map_err(Error::Rustls)?,
         };
         let mut cfg = builder.with_no_client_auth();
-        cfg.alpn_protocols = vec![PLAYER_ALPN.to_vec()];
+        cfg.alpn_protocols = vec![CLIENT_PLANE_ALPN.to_vec()];
         Ok(cfg)
     }
 }

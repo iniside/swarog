@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use prometheus::{Encoder, Registry, TextEncoder};
 
-use crate::{Client, DevCA, PlayerClient, PlayerServer, Server};
+use crate::{Client, ClientPlaneClient, ClientPlaneServer, DevCA, Server};
 
 const SNMP: &str = "\
 Ip: Forwarding DefaultTTL InReceives
@@ -43,7 +43,7 @@ fn value(text: &str, name: &str, labels: &[(&str, &str)]) -> Option<u64> {
 #[test]
 fn collectors_render_every_series_for_every_role() {
     let text = render(collectors());
-    for role in ["player", "edge"] {
+    for role in ["client", "edge"] {
         for name in [
             "edge_quic_udp_recv_buffer_bytes",
             "edge_quic_udp_send_buffer_bytes",
@@ -139,21 +139,21 @@ async fn a_live_connection_counts_at_scrape_and_its_end_freezes_it_once() {
     running.close();
 }
 
-// Over a real player connection, `CALLS` calls each send a request and receive a
+// Over a real client connection, `CALLS` calls each send a request and receive a
 // response on a stream of their own, so this side's datagrams and `stream` frames grow
 // by at least `CALLS` each way (an ACK may share a datagram, never replace one), and
 // the values stay once the connection ends. The ledger is this test's own and holds
 // only the client's connection, so no parallel test moves it.
 #[tokio::test]
-async fn player_calls_count_datagrams_and_stream_frames_both_ways() {
+async fn client_plane_calls_count_datagrams_and_stream_frames_both_ways() {
     const CALLS: u64 = 5;
     let ledger: &'static Ledger = Box::leak(Box::new(Ledger::new()));
     let ca = DevCA::generate().unwrap();
-    let srv = PlayerServer::new();
+    let srv = ClientPlaneServer::new();
     srv.set_handler(Arc::new(|_method, _token, _key, payload| Box::pin(async move { Ok(payload) })));
     let loopback: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let running = srv.listen(loopback, ca.server_tls_public().unwrap()).unwrap();
-    let client = PlayerClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
 
     let end = ConnEnd::on(ledger, client.connection());
     let before = scrape(ledger);

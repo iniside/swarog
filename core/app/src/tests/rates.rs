@@ -7,7 +7,7 @@ use super::support::*;
 // alongside an always-on gateway `rps>0` silently mounted a capacity-0 bucket.
 //
 // Each test below sets env vars under UNIQUE names (never the real
-// `RATE_LIMIT_*`/`PLAYER_RATE_LIMIT_*` knobs) so tests can run in parallel with the
+// `RATE_LIMIT_*`/`CLIENT_RATE_LIMIT_*` knobs) so tests can run in parallel with the
 // rest of the suite without a cross-test lock: `env_rate_pair` takes its var NAMES
 // as parameters, so per-test-unique names give isolation by construction — no
 // other test ever reads or writes them, which is exactly why no ENV_LOCK is needed
@@ -109,24 +109,24 @@ fn env_rate_pair_reject_explicit_rps_zero_and_burst_zero_still_fails() {
 
 #[test]
 fn env_rate_pair_allow_zero_burst_passes_through_as_disable() {
-    // The player plane's own semantics: `burst==0` under `Allow` is that plane's
+    // The client plane's own semantics: `burst==0` under `Allow` is that plane's
     // "disable this layer" signal and must pass through unchanged, never rejected.
     with_env_vars(
         [
-            ("T13_PLAYER_RPS_D", Some("10")),
-            ("T13_PLAYER_BURST_D", Some("0")),
+            ("T13_CLIENT_RPS_D", Some("10")),
+            ("T13_CLIENT_BURST_D", Some("0")),
         ],
         || {
             let (rps, burst) = env_rate_pair(
-                "T13_PLAYER_RPS_D",
-                "T13_PLAYER_BURST_D",
+                "T13_CLIENT_RPS_D",
+                "T13_CLIENT_BURST_D",
                 10.0,
                 40,
                 RateZeroPolicy::Allow,
             )
             .expect("Allow policy is infallible by construction");
             assert_eq!(rps, 10.0);
-            assert_eq!(burst, 0, "burst=0 under Allow stays the player plane's disable signal");
+            assert_eq!(burst, 0, "burst=0 under Allow stays the client plane's disable signal");
         },
     );
 }

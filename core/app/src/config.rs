@@ -10,7 +10,7 @@ pub(crate) const DEFAULT_DSN: &str =
     "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 pub(crate) const DEFAULT_LISTEN_ADDR: &str = ":8080";
 const DEFAULT_EDGE_ADDR: &str = ":9000";
-const DEFAULT_PLAYER_EDGE_ADDR: &str = ":9100";
+const DEFAULT_CLIENT_EDGE_ADDR: &str = ":9100";
 const DEFAULT_EDGE_DRAIN_GRACE_MS: u64 = 5000;
 const DEFAULT_HTTP_DRAIN_GRACE_MS: u64 = 5000;
 const DEFAULT_MODULE_STOP_GRACE_MS: u64 = 5000;
@@ -94,9 +94,9 @@ pub struct Config {
     /// QUIC edge listen address, e.g. `:9000` (`EDGE_ADDR`) — only used when an edge
     /// server is passed to [`crate::run`].
     pub edge_addr: String,
-    /// Player-facing QUIC listen address, e.g. `:9100` (`PLAYER_EDGE_ADDR`) — only
-    /// used when a player server is passed to [`crate::run`].
-    pub player_edge_addr: String,
+    /// Client-facing QUIC listen address, e.g. `:9100` (`CLIENT_EDGE_ADDR`) — only
+    /// used when a client-plane server is passed to [`crate::run`].
+    pub client_edge_addr: String,
     /// The DEFAULT per-IP rate limit `(rps, burst)` applied when `RATE_LIMIT_RPS` is
     /// unset. `None` (the [`Config::from_env`] default) means **opt-in/off** — a
     /// module-hosting process (the monolith, each `*-svc`) runs behind the gateway, so
@@ -129,25 +129,25 @@ pub struct Config {
     pub http_request_timeout: Option<std::time::Duration>,
     /// Certificates of the public fronts. `https: None` (the [`Config::from_env`]
     /// default) serves plain HTTP; `Some` switches the serve path to axum-server over
-    /// rustls ([`crate::TlsFront::Files`]) or rustls-acme ([`crate::TlsFront::Acme`]). The player
+    /// rustls ([`crate::TlsFront::Files`]) or rustls-acme ([`crate::TlsFront::Acme`]). The client
     /// QUIC front's certificate is resolved from the same value in [`crate::run`]. Set ONLY
     /// via [`Config::with_tls`] by a public front main that parsed its env with
     /// [`TlsFronts::from_values`] — never read from env here.
     pub tls: TlsFronts,
-    /// Global cap on concurrent player-QUIC connections (`PLAYER_MAX_CONNS`, default
-    /// [`edge::DEFAULT_PLAYER_MAX_CONNS`]) — threaded to the player edge before it listens.
-    /// `0` disables the cap (opt-out). Only used when a player server is passed to
+    /// Global cap on concurrent client-QUIC connections (`CLIENT_MAX_CONNS`, default
+    /// [`edge::DEFAULT_CLIENT_MAX_CONNS`]) — threaded to the client edge before it listens.
+    /// `0` disables the cap (opt-out). Only used when a client-plane server is passed to
     /// [`crate::run`]. A process/topology knob read HERE, never by a module.
-    pub player_max_conns: usize,
-    /// Per-source-IP cap on concurrent player-QUIC connections (`PLAYER_MAX_CONNS_PER_IP`,
-    /// default [`edge::DEFAULT_PLAYER_MAX_CONNS_PER_IP`]). `0` disables it. Only used when a
-    /// player server is passed to [`crate::run`]. A process/topology knob read HERE, never by a
+    pub client_max_conns: usize,
+    /// Per-source-IP cap on concurrent client-QUIC connections (`CLIENT_MAX_CONNS_PER_IP`,
+    /// default [`edge::DEFAULT_CLIENT_MAX_CONNS_PER_IP`]). `0` disables it. Only used when a
+    /// client-plane server is passed to [`crate::run`]. A process/topology knob read HERE, never by a
     /// module.
-    pub player_max_conns_per_ip: usize,
-    pub player_rate_limit_rps: f64,
-    pub player_rate_limit_burst: u32,
-    pub player_conn_rate_limit_rps: f64,
-    pub player_conn_rate_limit_burst: u32,
+    pub client_max_conns_per_ip: usize,
+    pub client_rate_limit_rps: f64,
+    pub client_rate_limit_burst: u32,
+    pub client_conn_rate_limit_rps: f64,
+    pub client_conn_rate_limit_burst: u32,
     /// `PgPool` max_connections for this process (`DATABASE_POOL_MAX_CONNECTIONS`,
     /// default [`DEFAULT_DB_POOL_MAX`]). Unset/blank/unparseable → the default (knob
     /// convention: garbage never fails, it falls back). A validly-parsed value BELOW
@@ -163,7 +163,7 @@ pub struct Config {
 
 impl Config {
     /// Reads the standard process env (`DATABASE_URL`, `PORT`, `EDGE_ADDR`,
-    /// `PLAYER_EDGE_ADDR`) into a [`Config`], applying the same defaults the Go
+    /// `CLIENT_EDGE_ADDR`) into a [`Config`], applying the same defaults the Go
     /// monolith used. `PORT` accepts `8080`, `:8080` (all IPv4 interfaces) or `IP:port`
     /// (e.g. `127.0.0.1:8080`, `[::1]:8080`); a hostname works only for plain HTTP,
     /// since the TLS bind parses a `SocketAddr`. The DSN
@@ -173,16 +173,16 @@ impl Config {
             std::env::var("DATABASE_URL").ok(),
             std::env::var("PORT").ok(),
             std::env::var("EDGE_ADDR").ok(),
-            std::env::var("PLAYER_EDGE_ADDR").ok(),
+            std::env::var("CLIENT_EDGE_ADDR").ok(),
             std::env::var("EDGE_DRAIN_GRACE_MS").ok(),
             std::env::var("HTTP_DRAIN_GRACE_MS").ok(),
             std::env::var("MODULE_STOP_GRACE_MS").ok(),
             std::env::var("HTTP_REQUEST_TIMEOUT_MS").ok(),
-            std::env::var("PLAYER_MAX_CONNS").ok(),
-            std::env::var("PLAYER_MAX_CONNS_PER_IP").ok(),
+            std::env::var("CLIENT_MAX_CONNS").ok(),
+            std::env::var("CLIENT_MAX_CONNS_PER_IP").ok(),
         );
         // Set separately from the positional `from_values` (the same shape as the
-        // player-rate knobs below) so this addition doesn't ripple through every
+        // client-rate knobs below) so this addition doesn't ripple through every
         // `from_values` test call site. Garbage falls back; an explicit sub-floor
         // value is kept for `run` to reject loudly (see [`resolve_pool_max`]).
         cfg.db_pool_max =
@@ -191,19 +191,19 @@ impl Config {
         // `Allow` policy makes `env_rate_pair` infallible by construction (it only ever
         // bails under `Reject`), so unwrapping here is safe and keeps `from_env`
         // infallible — zero signature ripple through every `cmd/*` main that calls it.
-        (cfg.player_rate_limit_rps, cfg.player_rate_limit_burst) = env_rate_pair(
-            "PLAYER_RATE_LIMIT_RPS",
-            "PLAYER_RATE_LIMIT_BURST",
-            edge::DEFAULT_PLAYER_RATE_LIMIT_RPS,
-            edge::DEFAULT_PLAYER_RATE_LIMIT_BURST,
+        (cfg.client_rate_limit_rps, cfg.client_rate_limit_burst) = env_rate_pair(
+            "CLIENT_RATE_LIMIT_RPS",
+            "CLIENT_RATE_LIMIT_BURST",
+            edge::DEFAULT_CLIENT_RATE_LIMIT_RPS,
+            edge::DEFAULT_CLIENT_RATE_LIMIT_BURST,
             RateZeroPolicy::Allow,
         )
         .expect("Allow-policy is infallible by construction");
-        (cfg.player_conn_rate_limit_rps, cfg.player_conn_rate_limit_burst) = env_rate_pair(
-            "PLAYER_CONN_RATE_LIMIT_RPS",
-            "PLAYER_CONN_RATE_LIMIT_BURST",
-            edge::DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS,
-            edge::DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
+        (cfg.client_conn_rate_limit_rps, cfg.client_conn_rate_limit_burst) = env_rate_pair(
+            "CLIENT_CONN_RATE_LIMIT_RPS",
+            "CLIENT_CONN_RATE_LIMIT_BURST",
+            edge::DEFAULT_CLIENT_CONN_RATE_LIMIT_RPS,
+            edge::DEFAULT_CLIENT_CONN_RATE_LIMIT_BURST,
             RateZeroPolicy::Allow,
         )
         .expect("Allow-policy is infallible by construction");
@@ -243,7 +243,7 @@ impl Config {
     }
 
     /// Sets the certificates of the public fronts — the default leaves the plain-HTTP
-    /// path untouched and the player front on the dev CA. Called by every public front
+    /// path untouched and the client front on the dev CA. Called by every public front
     /// main with the result of [`TlsFronts::from_values`]; `core/app` itself never
     /// reads TLS env vars.
     pub fn with_tls(self, tls: TlsFronts) -> Config {
@@ -259,13 +259,13 @@ impl Config {
         dsn: Option<String>,
         port: Option<String>,
         edge: Option<String>,
-        player_edge: Option<String>,
+        client_edge: Option<String>,
         drain_grace_ms: Option<String>,
         http_drain_grace_ms: Option<String>,
         module_stop_grace_ms: Option<String>,
         http_request_timeout_ms: Option<String>,
-        player_max_conns: Option<String>,
-        player_max_conns_per_ip: Option<String>,
+        client_max_conns: Option<String>,
+        client_max_conns_per_ip: Option<String>,
     ) -> Config {
         let database_url = match dsn {
             Some(v) if !v.trim().is_empty() => v,
@@ -275,9 +275,9 @@ impl Config {
             Some(v) if !v.trim().is_empty() => v.trim().to_string(),
             _ => DEFAULT_EDGE_ADDR.to_string(),
         };
-        let player_edge_addr = match player_edge {
+        let client_edge_addr = match client_edge {
             Some(v) if !v.trim().is_empty() => v.trim().to_string(),
-            _ => DEFAULT_PLAYER_EDGE_ADDR.to_string(),
+            _ => DEFAULT_CLIENT_EDGE_ADDR.to_string(),
         };
         // Unset/blank/unparseable falls back to the default (the env_* helpers' shape).
         let edge_drain_grace_ms = drain_grace_ms
@@ -309,35 +309,35 @@ impl Config {
             .unwrap_or(DEFAULT_HTTP_REQUEST_TIMEOUT_MS);
         let http_request_timeout =
             (http_request_timeout_ms > 0).then(|| std::time::Duration::from_millis(http_request_timeout_ms));
-        let player_max_conns = player_max_conns
+        let client_max_conns = client_max_conns
             .as_deref()
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(edge::DEFAULT_PLAYER_MAX_CONNS);
-        let player_max_conns_per_ip = player_max_conns_per_ip
+            .unwrap_or(edge::DEFAULT_CLIENT_MAX_CONNS);
+        let client_max_conns_per_ip = client_max_conns_per_ip
             .as_deref()
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(edge::DEFAULT_PLAYER_MAX_CONNS_PER_IP);
+            .unwrap_or(edge::DEFAULT_CLIENT_MAX_CONNS_PER_IP);
         Config {
             database_url: Some(database_url),
             listen_addr: normalize_addr(port.as_deref().unwrap_or_default()),
             edge_addr,
-            player_edge_addr,
+            client_edge_addr,
             rate_limit_default: None,
             edge_drain_grace: std::time::Duration::from_millis(edge_drain_grace_ms),
             http_drain_grace: std::time::Duration::from_millis(http_drain_grace_ms),
             module_stop_grace: std::time::Duration::from_millis(module_stop_grace_ms),
             http_request_timeout,
             tls: TlsFronts::default(),
-            player_max_conns,
-            player_max_conns_per_ip,
-            player_rate_limit_rps: edge::DEFAULT_PLAYER_RATE_LIMIT_RPS,
-            player_rate_limit_burst: edge::DEFAULT_PLAYER_RATE_LIMIT_BURST,
-            player_conn_rate_limit_rps: edge::DEFAULT_PLAYER_CONN_RATE_LIMIT_RPS,
-            player_conn_rate_limit_burst: edge::DEFAULT_PLAYER_CONN_RATE_LIMIT_BURST,
+            client_max_conns,
+            client_max_conns_per_ip,
+            client_rate_limit_rps: edge::DEFAULT_CLIENT_RATE_LIMIT_RPS,
+            client_rate_limit_burst: edge::DEFAULT_CLIENT_RATE_LIMIT_BURST,
+            client_conn_rate_limit_rps: edge::DEFAULT_CLIENT_CONN_RATE_LIMIT_RPS,
+            client_conn_rate_limit_burst: edge::DEFAULT_CLIENT_CONN_RATE_LIMIT_BURST,
             // `from_values` is the env-independent core; the DB pool cap has no
             // positional slot here (set in `from_env`), so it defaults. A caller
             // wanting a specific cap sets the field or uses `from_env`.
@@ -469,7 +469,7 @@ fn env_rate(name: &str, default: f64, zero_policy: RateZeroPolicy) -> f64 {
 /// [`RateZeroPolicy`] while `burst` was parsed independently and could silently mount
 /// a capacity-0 bucket under `Reject` (a lone `RATE_LIMIT_BURST=0` beside a real `rps`
 /// blocked 100% of traffic on the always-on gateway front door, while the same
-/// `burst==0` on the player plane means "disabled" — two opposite semantics for the
+/// `burst==0` on the client plane means "disabled" — two opposite semantics for the
 /// same value). `rps` keeps today's per-value policy unchanged: a LONE
 /// `rps_var=0` under `Reject` still warns and falls back to `default_rps` (existing
 /// [`env_rate`]/[`RateZeroPolicy::Reject`] behavior, pinned by
@@ -477,7 +477,7 @@ fn env_rate(name: &str, default: f64, zero_policy: RateZeroPolicy) -> f64 {
 /// adds is narrower and pair-specific: under `Reject`, an EFFECTIVE (post-fallback)
 /// `rps > 0.0` combined with an explicit `burst == 0` is rejected outright, because
 /// that combination — not a lone zero — is what silently mounts the capacity-0
-/// bucket. Under `Allow` (the player plane), `burst == 0` always passes through
+/// bucket. Under `Allow` (the client plane), `burst == 0` always passes through
 /// unchanged: it is that plane's own "disable this layer" signal and must not be
 /// touched here.
 pub(crate) fn env_rate_pair(

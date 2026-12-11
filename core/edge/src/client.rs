@@ -145,7 +145,7 @@ impl Client {
             // a handler that propagates an inner peer's unknown-method MESSAGE (which
             // carries the same `UNKNOWN_METHOD_PREFIX` text) leaves the OUTER reply's
             // code `None`, so it stays `Remote` — the false positive the text sniff
-            // used to produce. Internal plane only: `player.rs` never sets the code.
+            // used to produce. Internal plane only: `client_plane.rs` never sets the code.
             return Err(match resp.code {
                 Some(crate::ResponseCode::UnknownMethod) => Error::UnknownMethod(msg),
                 // The peer's handler could not decode the request body (its typed
@@ -233,7 +233,7 @@ fn map_read_error(error: quinn::ReadExactError) -> Error {
 /// empty payload is treated as JSON `null` (a call with no request body). An invalid
 /// payload (non-UTF-8 or non-JSON) is a programmer error surfaced as
 /// [`Error::Codec`] — serde's own parse error, never mislabelled as TLS. Shared with
-/// the player plane (`player.rs`).
+/// the client plane (`client_plane.rs`).
 pub(crate) fn raw_from_bytes(payload: &[u8]) -> Result<Box<RawValue>, Error> {
     if payload.is_empty() {
         return RawValue::from_string("null".to_string()).map_err(Error::Codec);

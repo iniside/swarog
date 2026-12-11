@@ -157,9 +157,9 @@ pub const RESOLVE_PATH: &str = "/resolve";
 /// what catches it (see the module doc), and it is why `lowercase` here is no
 /// longer unfalsifiable. `Edge`/`Http` still render identically under
 /// `lowercase` and `snake_case`, so the spelling only becomes observable at the
-/// first multi-word variant (`ServiceDef` already carries a `player_port`),
-/// where a copied `snake_case` would silently diverge `"playeredge"` from
-/// `"player_edge"`. That stage compares this enum's bytes against weles's
+/// first multi-word variant (`ServiceDef` already carries a `client_port`),
+/// where a copied `snake_case` would silently diverge `"clientedge"` from
+/// `"client_edge"`. That stage compares this enum's bytes against weles's
 /// variant-by-variant, so that day is a FAIL and not an outage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]

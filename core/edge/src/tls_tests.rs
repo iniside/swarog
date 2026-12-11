@@ -1,5 +1,5 @@
 use super::*;
-use crate::player::{PlayerClient, PlayerServer};
+use crate::client_plane::{ClientPlaneClient, ClientPlaneServer};
 use std::time::Duration;
 
 #[test]
@@ -30,14 +30,14 @@ fn write_then_load_roundtrips_and_chains() {
 }
 
 #[test]
-fn public_configs_carry_the_player_alpn() {
+fn public_configs_carry_the_client_plane_alpn() {
     let ca = DevCA::generate().unwrap();
     let s = ca.server_tls_public().unwrap();
-    assert_eq!(s.server_config().alpn_protocols, vec![PLAYER_ALPN.to_vec()]);
+    assert_eq!(s.server_config().alpn_protocols, vec![CLIENT_PLANE_ALPN.to_vec()]);
     let c = ca.client_tls_public().unwrap();
-    assert_eq!(c.alpn_protocols, vec![PLAYER_ALPN.to_vec()]);
+    assert_eq!(c.alpn_protocols, vec![CLIENT_PLANE_ALPN.to_vec()]);
     // The two planes must never share an ALPN id.
-    assert_ne!(ALPN, PLAYER_ALPN);
+    assert_ne!(ALPN, CLIENT_PLANE_ALPN);
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn load_cert_only_builds_a_client_config_without_the_key() {
 
     let anchor = DevCA::load_cert_only(cert.to_str().unwrap()).unwrap();
     let cfg = anchor.client_tls_public().unwrap();
-    assert_eq!(cfg.alpn_protocols, vec![PLAYER_ALPN.to_vec()]);
+    assert_eq!(cfg.alpn_protocols, vec![CLIENT_PLANE_ALPN.to_vec()]);
 
     let _ = std::fs::remove_file(cert);
 }
@@ -82,7 +82,7 @@ fn mint(name: &str) -> Minted {
 }
 
 fn fresh_dir(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("edge-player-tls-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("edge-client-tls-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -100,10 +100,10 @@ fn anchor(ca: &Path) -> TrustAnchor {
     DevCA::load_cert_only(ca.to_str().unwrap()).unwrap()
 }
 
-fn resolver_config(m: &Minted, tag: &str) -> PlayerTlsConfig {
+fn resolver_config(m: &Minted, tag: &str) -> ClientPlaneTlsConfig {
     let dir = fresh_dir(tag);
     let (_, cert, key) = write_all(&dir, m);
-    PlayerTlsConfig::new(pem_cert_resolver(&cert, &key).unwrap()).unwrap()
+    ClientPlaneTlsConfig::new(pem_cert_resolver(&cert, &key).unwrap()).unwrap()
 }
 
 fn transfer(from: &mut rustls::Connection, to: &mut rustls::Connection) -> Result<(), String> {
@@ -144,35 +144,35 @@ fn tls12_only_client(roots: RootCertStore) -> ClientConfig {
         .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
-    cfg.alpn_protocols = vec![PLAYER_ALPN.to_vec()];
+    cfg.alpn_protocols = vec![CLIENT_PLANE_ALPN.to_vec()];
     cfg
 }
 
 /// The same certificate behind a server that also speaks TLS 1.2: the TLS 1.2 client
-/// completes against it, so a failure against the player config is the version alone.
+/// completes against it, so a failure against the client config is the version alone.
 fn tls12_server(certs: Arc<dyn ResolvesServerCert>) -> Arc<ServerConfig> {
     let mut cfg = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_protocol_versions(&[&rustls::version::TLS12])
         .unwrap()
         .with_no_client_auth()
         .with_cert_resolver(certs);
-    cfg.alpn_protocols = vec![PLAYER_ALPN.to_vec()];
+    cfg.alpn_protocols = vec![CLIENT_PLANE_ALPN.to_vec()];
     Arc::new(cfg)
 }
 
-fn assert_player_invariants(
-    cfg: &PlayerTlsConfig,
+fn assert_client_plane_invariants(
+    cfg: &ClientPlaneTlsConfig,
     client: ClientConfig,
     tls12_client: ClientConfig,
     tls12_control: (Arc<ServerConfig>, ClientConfig),
     name: &str,
 ) {
     let server = cfg.server_config();
-    assert_eq!(server.alpn_protocols, vec![PLAYER_ALPN.to_vec()]);
+    assert_eq!(server.alpn_protocols, vec![CLIENT_PLANE_ALPN.to_vec()]);
     assert_eq!(server.max_early_data_size, 0, "0-RTT must stay off");
     let (alpn, version) = handshake(server.clone(), client, name)
         .expect("a TLS 1.3 client presenting no client certificate completes the handshake");
-    assert_eq!(alpn.as_deref(), Some(PLAYER_ALPN));
+    assert_eq!(alpn.as_deref(), Some(CLIENT_PLANE_ALPN));
     assert_eq!(version, Some(rustls::ProtocolVersion::TLSv1_3));
 
     let (control_server, control_client) = tls12_control;
@@ -181,13 +181,13 @@ fn assert_player_invariants(
     assert_eq!(control_version, Some(rustls::ProtocolVersion::TLSv1_2));
     assert!(
         handshake(server, tls12_client, name).is_err(),
-        "a TLS 1.2-only client must not complete a handshake with the player config"
+        "a TLS 1.2-only client must not complete a handshake with the client config"
     );
 }
 
 #[test]
-fn resolver_backed_player_config_enforces_the_player_invariants() {
-    let m = mint("player.test");
+fn resolver_backed_client_plane_config_enforces_the_client_plane_invariants() {
+    let m = mint("client.test");
     let cfg = resolver_config(&m, "invariants-resolver");
     let dir = fresh_dir("invariants-resolver-ca");
     let (ca, _, _) = write_all(&dir, &m);
@@ -198,23 +198,23 @@ fn resolver_backed_player_config_enforces_the_player_invariants() {
         store
     };
     let certs = pem_cert_resolver(&dir.join("cert.pem"), &dir.join("key.pem")).unwrap();
-    assert_player_invariants(
+    assert_client_plane_invariants(
         &cfg,
         client,
         tls12_only_client(roots(&ca)),
         (tls12_server(certs), tls12_only_client(roots(&ca))),
-        "player.test",
+        "client.test",
     );
 }
 
 #[test]
-fn dev_ca_player_config_enforces_the_player_invariants() {
+fn dev_ca_client_plane_config_enforces_the_client_plane_invariants() {
     let ca = DevCA::generate().unwrap();
     let cfg = ca.server_tls_public().unwrap();
     let (chain, key) = ca.leaf(true).unwrap();
     let certified = CertifiedKey::from_der(chain, key, &ca.provider).unwrap();
     let control = tls12_server(Arc::new(SingleCertAndKey::from(certified)));
-    assert_player_invariants(
+    assert_client_plane_invariants(
         &cfg,
         ca.client_tls_public().unwrap(),
         tls12_only_client((*ca.roots).clone()),
@@ -225,7 +225,7 @@ fn dev_ca_player_config_enforces_the_player_invariants() {
 
 #[test]
 fn pem_cert_resolver_loads_a_good_pair() {
-    let m = mint("player.test");
+    let m = mint("client.test");
     let dir = fresh_dir("good-pair");
     let (_, cert, key) = write_all(&dir, &m);
     assert!(pem_cert_resolver(&cert, &key).is_ok());
@@ -233,7 +233,7 @@ fn pem_cert_resolver_loads_a_good_pair() {
 
 #[test]
 fn pem_cert_resolver_errors_name_the_path() {
-    let m = mint("player.test");
+    let m = mint("client.test");
     let other = mint("other.test");
     let dir = fresh_dir("errors");
     let (_, cert, key) = write_all(&dir, &m);
@@ -279,28 +279,28 @@ fn assert_certificate_rejected<T>(res: Result<T, Error>, what: &str, cause: &str
 }
 
 #[tokio::test]
-async fn resolver_backed_player_server_presents_the_resolvers_certificate() {
-    let m = mint("player.test");
+async fn resolver_backed_client_plane_server_presents_the_resolvers_certificate() {
+    let m = mint("client.test");
     let dir = fresh_dir("quic-serves");
     let (ca, _, _) = write_all(&dir, &m);
-    let running = PlayerServer::new()
+    let running = ClientPlaneServer::new()
         .listen("127.0.0.1:0".parse().unwrap(), resolver_config(&m, "quic-serves-cfg"))
         .unwrap();
     let addr = running.local_addr();
     let guard = Duration::from_secs(30);
 
-    tokio::time::timeout(guard, PlayerClient::dial(addr, "player.test", &anchor(&ca)))
+    tokio::time::timeout(guard, ClientPlaneClient::dial(addr, "client.test", &anchor(&ca)))
         .await
         .expect("dial hang-guard")
         .expect("trusting the minted CA and the cert's name must handshake");
 
-    let wrong_name = tokio::time::timeout(guard, PlayerClient::dial(addr, "other.test", &anchor(&ca)))
+    let wrong_name = tokio::time::timeout(guard, ClientPlaneClient::dial(addr, "other.test", &anchor(&ca)))
         .await
         .expect("dial hang-guard");
     assert_certificate_rejected(wrong_name, "a server name outside the cert's SANs", r#"certificate not valid for name "other.test""#);
 
     let dev = DevCA::generate().unwrap().trust_anchor();
-    let wrong_anchor = tokio::time::timeout(guard, PlayerClient::dial(addr, "player.test", &dev))
+    let wrong_anchor = tokio::time::timeout(guard, ClientPlaneClient::dial(addr, "client.test", &dev))
         .await
         .expect("dial hang-guard");
     assert_certificate_rejected(wrong_anchor, "a DevCA anchor accepting the minted certificate", "UnknownIssuer");
@@ -309,21 +309,21 @@ async fn resolver_backed_player_server_presents_the_resolvers_certificate() {
 
 #[tokio::test]
 async fn system_roots_reject_a_self_made_ca_on_the_certificate() {
-    let m = mint("player.test");
+    let m = mint("client.test");
     let dir = fresh_dir("system-roots");
     let (ca, _, _) = write_all(&dir, &m);
-    let running = PlayerServer::new()
+    let running = ClientPlaneServer::new()
         .listen("127.0.0.1:0".parse().unwrap(), resolver_config(&m, "system-roots-cfg"))
         .unwrap();
     let addr = running.local_addr();
     let guard = Duration::from_secs(60);
 
-    tokio::time::timeout(guard, PlayerClient::dial(addr, "player.test", &anchor(&ca)))
+    tokio::time::timeout(guard, ClientPlaneClient::dial(addr, "client.test", &anchor(&ca)))
         .await
         .expect("dial hang-guard")
         .expect("the minted CA's anchor must accept its own leaf");
 
-    let system = tokio::time::timeout(guard, PlayerClient::dial(addr, "player.test", &TrustAnchor::system_roots()))
+    let system = tokio::time::timeout(guard, ClientPlaneClient::dial(addr, "client.test", &TrustAnchor::system_roots()))
         .await
         .expect("dial hang-guard");
     assert_certificate_rejected(system, "the OS trust store accepting a self-made CA's leaf", SYSTEM_ROOTS_REFUSAL);

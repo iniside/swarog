@@ -39,15 +39,15 @@ pub(crate) struct Request {
 /// the WHOLE [`Response`] — the specific peer error degrades into an opaque
 /// `Error::Codec` (503) rather than its intended class. That is acceptable under the
 /// co-deploy stance (and a partially-restaged fleet is already broken), but note that
-/// [`Response`] is PUBLIC and shared with the player plane, so an un-restaged
-/// out-of-tree reader (playercli, the C# client fixture) is affected the same way.
+/// [`Response`] is PUBLIC and shared with the client plane, so an un-restaged
+/// out-of-tree reader (clientcli, the C# client fixture) is affected the same way.
 /// Adding `#[serde(other)] Unknown` would trade that for a silently unclassified
 /// code; if a future variant ever needs to survive skew, make that trade
 /// deliberately, once, here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResponseCode {
     /// The peer's dispatch table has no handler for the requested method. Stamped
-    /// only by the internal [`crate::server`] dispatch; the player plane has no
+    /// only by the internal [`crate::server`] dispatch; the client plane has no
     /// method table and never sets it.
     #[serde(rename = "unknown_method")]
     UnknownMethod,
@@ -58,7 +58,7 @@ pub enum ResponseCode {
     /// [`crate::server`] dispatch, and only for the typed
     /// [`crate::InvalidRequestBody`] marker — never for a response-ENCODE failure
     /// (a SERVER bug) and never for the malformed-ENVELOPE branch (wire corruption),
-    /// both of which stay code-less. The player plane has no method table and never
+    /// both of which stay code-less. The client plane has no method table and never
     /// sets it.
     #[serde(rename = "invalid_request")]
     InvalidRequest,
@@ -66,8 +66,8 @@ pub enum ResponseCode {
 
 /// The on-wire envelope for a single reply. `ok` distinguishes a successful
 /// `payload` from a handler/dispatch `error`. Public (unlike [`Request`]) because
-/// BOTH planes share it: the internal mTLS plane and the player plane reply with the
-/// same shape, and a player-side tool needs to decode it. `ok:false` is reserved for
+/// BOTH planes share it: the internal mTLS plane and the client plane reply with the
+/// same shape, and a client-side tool needs to decode it. `ok:false` is reserved for
 /// TRANSPORT faults (framing, envelope parse, missing handler/method); a completed
 /// operation is always `ok:true` with its domain status riding INSIDE `payload`.
 #[derive(Debug, Serialize, Deserialize)]
@@ -80,7 +80,7 @@ pub struct Response {
     /// Machine-readable classification of an `ok:false` reply (see [`ResponseCode`]).
     /// Absent (`None`) for `ok:true` and for ordinary handler errors; `serde(default)`
     /// keeps a code-less fixture/reply parsing. Only the internal plane ever sets it;
-    /// the player plane always leaves it `None`.
+    /// the client plane always leaves it `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<ResponseCode>,
 }

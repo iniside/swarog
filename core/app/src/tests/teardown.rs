@@ -39,7 +39,7 @@ async fn ordered_teardown_stops_modules_after_a_successful_start() {
 }
 
 // ============================================================================
-// Boot-sequence hardening: the panic-capable, non-I/O finalization (edge/player
+// Boot-sequence hardening: the panic-capable, non-I/O finalization (edge/client
 // registration application + the `/healthz`+`/readyz` router build) runs BEFORE
 // migrate/start, so a duplicate-registration PANIC — the documented loud boot
 // failure (`edge::Server::handle` / axum `route`) — fires with NOTHING started.

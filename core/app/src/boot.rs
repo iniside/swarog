@@ -13,7 +13,7 @@ use lifecycle::{App, Context, Module};
 
 use crate::{
     apply_http_layers, env_rate_pair, pool_options, readyz_response, request_timeout,
-    resolve_https_tls, resolve_player_tls, retention_stall_message, serve_http, serve_https,
+    resolve_client_tls, resolve_https_tls, retention_stall_message, serve_http, serve_https,
     shutdown_signal, snapshot_readiness_checks, to_bind_addr, validate_pool_max, Config,
     RateZeroPolicy, DELIVERY_STALL_MAX, READY_CHECK_TIMEOUT,
 };
@@ -131,7 +131,7 @@ pub(crate) fn register_process_describe(ctx: &Context, server: &mut edge::Server
 ///    below halts the durable plane before the invalidation plane) — do not "fix"
 ///    one order to match the other; they are deliberately asymmetric.
 /// 7. if `edge_server` is `Some`, bind the internal mutual-TLS QUIC listener on the
-///    shared dev CA, and if `player_server` is `Some`, bind the player-facing
+///    shared dev CA, and if `client_plane_server` is `Some`, bind the client-facing
 ///    server-cert-only QUIC listener with the certificate resolved at boot (its own
 ///    PEM files, else the HTTPS front's files or ACME resolver, else a dev CA leaf) —
 ///    both AFTER build (so every handler a module registered during init exists),
@@ -142,7 +142,7 @@ pub(crate) fn register_process_describe(ctx: &Context, server: &mut edge::Server
 ///    ([`serve_https`]),
 ///
 /// 9. block until SIGINT (Ctrl-C — cross-platform),
-/// 10. graceful shutdown: stop accepting HTTP → drain-then-close the player listener
+/// 10. graceful shutdown: stop accepting HTTP → drain-then-close the client listener
 ///     ([`edge::RunningServer::shutdown`]: stop admitting new connections/streams,
 ///     wait up to `EDGE_DRAIN_GRACE_MS` — default 5000ms — for in-flight handlers to
 ///     finish, then abort stragglers) → the same drain for the internal edge listener
@@ -153,7 +153,7 @@ pub(crate) fn register_process_describe(ctx: &Context, server: &mut edge::Server
 ///
 /// `modules` is the WHOLE topology of this process — real modules plus any remote
 /// stubs standing in for peers. `edge_server` is `None` for an all-local process and
-/// `Some` only when this process exposes edge-backed services; `player_server` is
+/// `Some` only when this process exposes edge-backed services; `client_plane_server` is
 /// `Some` only when this process fronts external players over QUIC (the gateway).
 ///
 /// The INTERNAL edge server is wired topology-blind: domain modules contribute
@@ -162,7 +162,7 @@ pub(crate) fn register_process_describe(ctx: &Context, server: &mut edge::Server
 /// entrypoint passed an edge server. In the monolith the contributions are simply
 /// never applied; no module holds an `Option<edge::Server>` or knows the topology.
 ///
-/// The PLAYER server is still passed as an `Arc<Mutex<…>>` — the SAME handle the
+/// The CLIENT server is still passed as an `Arc<Mutex<…>>` — the SAME handle the
 /// hosting module (`gateway::with_player_edge`) was constructed with, so its `init`
 /// can install the dispatch handler onto it during Build. After Build completes,
 /// `run` takes the fully-wired server out of the shared handle (via
@@ -171,7 +171,7 @@ pub async fn run(
     cfg: Config,
     modules: Vec<Box<dyn Module>>,
     edge_server: Option<Arc<Mutex<edge::Server>>>,
-    player_server: Option<Arc<Mutex<edge::PlayerServer>>>,
+    client_plane_server: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
 ) -> anyhow::Result<()> {
     // 1. Open the pool when a DSN is configured; a pure-transport process (no DSN)
     //    skips it. `PgPool::connect` establishes an initial connection, so an
@@ -360,7 +360,7 @@ pub async fn run(
     //    handles land in these outer slots the moment they exist so a LATER failure
     //    still closes them.
     let mut running_edge: Option<edge::RunningServer> = None;
-    let mut running_player: Option<edge::RunningServer> = None;
+    let mut running_client: Option<edge::RunningServer> = None;
     let mut modules_started = false;
 
     // ── Panic-capable, non-I/O finalization — done BEFORE migrate/start ─────────
@@ -371,7 +371,7 @@ pub async fn run(
     // unwinds the stack and NEVER reaches `ordered_teardown` (that runs only on the
     // `outcome` `Err` path below), so a collision applied AFTER modules/planes were
     // started would SKIP graceful teardown. We therefore APPLY every contributed
-    // edge/player registration and BUILD the `/healthz`+`/readyz` router HERE — right
+    // edge/client registration and BUILD the `/healthz`+`/readyz` router HERE — right
     // after `App::build` (module `init`, inside Build, has contributed every edge
     // face, route, and readyz check; none are contributed during migrate/start) and
     // BEFORE any migrate/start — so a collision fires with `modules_started == false`
@@ -411,21 +411,21 @@ pub async fn run(
     // Certificate sources are decided here, once, before anything starts: a bad PEM file
     // fails boot with nothing to tear down, and the one ACME state serves both fronts.
     let (mut https_tls, https_certs) = resolve_https_tls(cfg.tls.https.as_ref())?;
-    let mut player_built: Option<(edge::PlayerServer, edge::PlayerTlsConfig)> = match &player_server {
+    let mut client_built: Option<(edge::ClientPlaneServer, edge::ClientPlaneTlsConfig)> = match &client_plane_server {
         Some(shared) => {
             // The gateway registered its dispatch handler onto this shared handle
             // during Build; `mem::take` hands us the fully-wired server. The limit
             // chain is pure configuration (binds nothing).
-            let player = std::mem::take(&mut *shared.lock().unwrap())
-                .with_conn_limits(cfg.player_max_conns, cfg.player_max_conns_per_ip)
+            let client = std::mem::take(&mut *shared.lock().unwrap())
+                .with_conn_limits(cfg.client_max_conns, cfg.client_max_conns_per_ip)
                 .with_request_limits(
-                    cfg.player_rate_limit_rps,
-                    cfg.player_rate_limit_burst,
-                    cfg.player_conn_rate_limit_rps,
-                    cfg.player_conn_rate_limit_burst,
+                    cfg.client_rate_limit_rps,
+                    cfg.client_rate_limit_burst,
+                    cfg.client_conn_rate_limit_rps,
+                    cfg.client_conn_rate_limit_burst,
                 );
-            let tls = resolve_player_tls(cfg.tls.player_files.as_ref(), https_certs)?;
-            Some((player, tls))
+            let tls = resolve_client_tls(cfg.tls.client_files.as_ref(), https_certs)?;
+            Some((client, tls))
         }
         None => None,
     };
@@ -496,18 +496,18 @@ pub async fn run(
             None => None,
         };
 
-        // 7b. Bind the player-facing QUIC front (first I/O), same lifecycle as the
-        //     internal edge: the fully-wired `PlayerServer` (dispatch handler + conn/
+        // 7b. Bind the client-facing QUIC front (first I/O), same lifecycle as the
+        //     internal edge: the fully-wired `ClientPlaneServer` (dispatch handler + conn/
         //     request limits) and its certificate were resolved pre-start above; only
         //     the socket bind happens here. Server-cert-only TLS (no client cert), so
         //     external players can handshake; per-call auth is the front's job.
-        running_player = match player_built.take() {
-            Some((player, tls)) => {
-                let player_bind: SocketAddr = to_bind_addr(&cfg.player_edge_addr)
+        running_client = match client_built.take() {
+            Some((client, tls)) => {
+                let client_bind: SocketAddr = to_bind_addr(&cfg.client_edge_addr)
                     .parse()
-                    .with_context(|| format!("parse player edge addr {:?}", cfg.player_edge_addr))?;
-                let running = player.listen(player_bind, tls).context("player edge listen")?;
-                tracing::info!(addr = %running.local_addr(), "player edge listening (server-cert-only TLS)");
+                    .with_context(|| format!("parse client edge addr {:?}", cfg.client_edge_addr))?;
+                let running = client.listen(client_bind, tls).context("client edge listen")?;
+                tracing::info!(addr = %running.local_addr(), "client edge listening (server-cert-only TLS)");
                 Some(running)
             }
             None => None,
@@ -637,7 +637,7 @@ pub async fn run(
         Err(err) => tracing::error!(err = %format!("{err:#}"), "startup failed; unwinding"),
     }
     ordered_teardown(
-        running_player.take(),
+        running_client.take(),
         running_edge.take(),
         cfg.edge_drain_grace,
         &mut plane,
@@ -655,7 +655,7 @@ pub async fn run(
 }
 
 /// Ordered teardown shared by graceful shutdown and every startup-failure unwind:
-/// drain-then-close the player front (external players drain first — REAL drain:
+/// drain-then-close the client front (external players drain first — REAL drain:
 /// [`edge::RunningServer::shutdown`] stops admitting new connections/streams, waits
 /// up to `grace` for in-flight handlers to finish, then aborts stragglers) → the
 /// same drain for the internal edge → stop the durable plane (delivery halts before
@@ -672,7 +672,7 @@ pub async fn run(
 /// and running `App::stop` here would call `stop` on never-started modules (outside
 /// the `Module` contract).
 pub(crate) async fn ordered_teardown(
-    running_player: Option<edge::RunningServer>,
+    running_client: Option<edge::RunningServer>,
     running_edge: Option<edge::RunningServer>,
     grace: std::time::Duration,
     plane: &mut Option<asyncevents::Plane>,
@@ -680,7 +680,7 @@ pub(crate) async fn ordered_teardown(
     ctx: &Context,
     app: Option<&App>,
 ) {
-    if let Some(running) = running_player {
+    if let Some(running) = running_client {
         running.shutdown(grace).await;
     }
     if let Some(running) = running_edge {
