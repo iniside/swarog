@@ -142,6 +142,13 @@ async fn no_pusher_or_a_purged_repository_queues_nothing() {
         tx.commit().await.unwrap();
         created(&f, &p, &purged, &source, Some(&pusher)).await;
         assert!(queued(&p, &purged).await.is_empty(), "a purged repository opens nothing");
+
+        let gone = player();
+        let mut tx = p.begin().await.unwrap();
+        f.svc.store.plant_purged_player_tx(&mut tx, &gone).await.unwrap();
+        tx.commit().await.unwrap();
+        created(&f, &p, &repository, &source, Some(&gone)).await;
+        assert!(queued(&p, &repository).await.is_empty(), "a purged pusher opens nothing");
     })
     .await;
 }
@@ -248,6 +255,79 @@ async fn a_lore_outage_backs_off_and_a_later_pass_opens() {
             .unwrap();
         assert_eq!(auto_pass(&f, &repository).await, vec![Outcome::Opened]);
         assert_eq!(rows_in(&p, &repository).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_repository_unregistered_after_queueing_opens_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, default) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = AUTO_PASSES.lock().await;
+        let _purges = PURGES.lock().await;
+        let pusher = setup(&f, &repository, Some(&default));
+        created(&f, &p, &repository, &source, Some(&pusher)).await;
+        assert_eq!(queued(&p, &repository).await.len(), 1);
+        let mut tx = p.begin().await.unwrap();
+        f.svc.store.plant_purged_repository_tx(&mut tx, &repository).await.unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(auto_pass(&f, &repository).await, vec![Outcome::Skipped], "a tombstoned repository is no retry");
+        assert!(queued(&p, &repository).await.is_empty());
+        assert_eq!(rows_in(&p, &repository).await, 0);
+        assert!(opened_events(&p, &repository).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_branch_name_create_would_refuse_as_a_title_opens_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, default) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = AUTO_PASSES.lock().await;
+        let pusher = setup(&f, &repository, Some(&default));
+        f.lore.names.lock().unwrap().insert(source.clone(), "feature\0x".to_string());
+        created(&f, &p, &repository, &source, Some(&pusher)).await;
+
+        assert_eq!(auto_pass(&f, &repository).await, vec![Outcome::Skipped], "a NUL in the name is no retry");
+        assert!(queued(&p, &repository).await.is_empty());
+        assert_eq!(rows_in(&p, &repository).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_row_queued_over_7_days_ago_is_dropped_unrun() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, stale, fresh, default) = (lore_id(), lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = AUTO_PASSES.lock().await;
+        let pusher = setup(&f, &repository, Some(&default));
+        created(&f, &p, &repository, &stale, Some(&pusher)).await;
+        created(&f, &p, &repository, &fresh, Some(&pusher)).await;
+        sqlx::query(
+            "UPDATE review.auto_opens SET created_at = now() - interval '7 days 1 minute' \
+             WHERE repository = $1 AND source_branch = $2",
+        )
+        .bind(&repository)
+        .bind(&stale)
+        .execute(&p)
+        .await
+        .unwrap();
+
+        assert_eq!(auto_pass(&f, &repository).await, vec![Outcome::Opened], "only the fresh row runs");
+        assert!(queued(&p, &repository).await.is_empty(), "the stale row is gone");
+        let opened = requests(&f, &repository).await;
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].source_branch, fresh);
     })
     .await;
 }

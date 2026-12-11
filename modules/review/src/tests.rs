@@ -254,6 +254,8 @@ struct FakeLore {
     /// What `branch_head` answers instead of a head.
     head_failure: Mutex<Option<fn() -> Error>>,
     truncated: Mutex<bool>,
+    /// Branch names that differ from `branch-{id}`.
+    names: Mutex<HashMap<String, String>>,
     /// Each repository's default branch id; a repository not named has none.
     defaults: Mutex<HashMap<String, String>>,
     /// `(head, stop_at, candidates)` of each answered `merged_heads`.
@@ -284,7 +286,8 @@ impl Revisions for FakeLore {
             return Err(Error::not_found(NO_HEAD));
         }
         let head = self.heads.lock().unwrap().get(&branch).cloned().unwrap_or_else(|| head_of(&branch));
-        Ok(BranchHead { name: format!("branch-{branch}"), head })
+        let name = self.names.lock().unwrap().get(&branch).cloned().unwrap_or_else(|| format!("branch-{branch}"));
+        Ok(BranchHead { name, head })
     }
 
     async fn default_branch(&self, repository: String) -> Result<Option<loreapi::DefaultBranch>, Error> {

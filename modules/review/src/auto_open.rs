@@ -15,7 +15,7 @@ use reviewapi::MAX_TITLE_BYTES;
 use sqlx::PgConnection;
 use tokio::sync::watch;
 
-use crate::checks::OPEN_EXISTS;
+use crate::checks::{check_title_description, OPEN_EXISTS};
 use crate::internal;
 use crate::merge_checks::{backoff, CALL_TIMEOUT, LEASE, MAX_AGE, ROWS_PER_PASS};
 use crate::service::Service;
@@ -101,6 +101,12 @@ fn draft_title(name: &str) -> &str {
     &name[..end]
 }
 
+/// Renews the claim's lease after a remote call, so the lease outlasts the next one; false once
+/// another claim took the row.
+async fn renew(svc: &Service, row: &AutoOpen) -> Result<bool, Error> {
+    svc.store.delay_auto_open(&row.id, &row.claim, LEASE).await.map_err(internal)
+}
+
 async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
     let repository = &row.repository;
     let generation = svc.store.registration_generation(&svc.store.pool, repository).await.map_err(internal)?;
@@ -110,32 +116,45 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) => return retry(svc, row, e).await,
     };
+    if !renew(svc, row).await? {
+        return Ok(Outcome::Lost);
+    }
     let source = svc.revisions().branch_head(repository.clone(), row.source_branch.clone());
     let source = match bounded("lore: branch_head", source).await {
         Ok(source) => source,
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) => return retry(svc, row, e).await,
     };
+    if !renew(svc, row).await? {
+        return Ok(Outcome::Lost);
+    }
     let target = match bounded("lore: branch_head", svc.revisions().branch_head(repository.clone(), default.branch.clone())).await {
         Ok(target) => target,
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) => return retry(svc, row, e).await,
     };
+    if !renew(svc, row).await? {
+        return Ok(Outcome::Lost);
+    }
     match bounded("authz: actions", svc.may_read(&row.pushed_by, repository)).await {
         Ok(true) => {}
         Ok(false) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) => return retry(svc, row, e).await,
     }
+    if !renew(svc, row).await? {
+        return Ok(Outcome::Lost);
+    }
     let author_handle = match bounded("accounts: players_by_id", svc.handle_of(&row.pushed_by)).await {
         Ok(handle) => handle,
         Err(e) => return retry(svc, row, e).await,
     };
-    let title = draft_title(&source.name);
-    if title.is_empty() {
-        return finish(svc, row, Outcome::Skipped).await;
-    }
-    if !svc.store.delay_auto_open(&row.id, &row.claim, LEASE).await.map_err(internal)? {
+    if !renew(svc, row).await? {
         return Ok(Outcome::Lost);
+    }
+    // A name `create` would refuse as a title never opens; retrying it could not change that.
+    let title = draft_title(&source.name);
+    if check_title_description(title, "").is_err() {
+        return finish(svc, row, Outcome::Skipped).await;
     }
 
     let mut tx = match svc.begin_open(repository, &row.pushed_by, &[], generation).await {
