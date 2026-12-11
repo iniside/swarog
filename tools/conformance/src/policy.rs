@@ -668,7 +668,7 @@ fn accounts() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("accounts.usersById", "ids")],
-                        probe: Arc::new(accounts::conformance::conformance_players_by_id_rejected),
+                        probe: Arc::new(accounts::conformance::conformance_users_by_id_rejected),
                     },
                     CapCase {
                         name: "accounts refresh token",
@@ -740,7 +740,7 @@ fn accounts() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[],
-                        probe: Arc::new(accounts::conformance::conformance_admin_player_rejected),
+                        probe: Arc::new(accounts::conformance::conformance_admin_user_rejected),
                     },
                     CapCase {
                         name: "accounts admin bound session family",

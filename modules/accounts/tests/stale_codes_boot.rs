@@ -11,7 +11,7 @@ use sqlx::PgPool;
 const OLD_CODES: &str = "CREATE TABLE accounts.oidc_codes (
 	code_digest    bytea PRIMARY KEY,
 	client_id      text        NOT NULL REFERENCES accounts.oidc_clients(client_id) ON DELETE CASCADE,
-	player_id      uuid        NOT NULL REFERENCES accounts.players(id) ON DELETE CASCADE,
+	user_id        uuid        NOT NULL REFERENCES accounts.users(id) ON DELETE CASCADE,
 	redirect_uri   text        NOT NULL,
 	code_challenge text        NOT NULL,
 	scope          text        NOT NULL,
