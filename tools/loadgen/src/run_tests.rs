@@ -6,44 +6,44 @@ fn args(text: &str) -> Vec<String> {
 
 #[test]
 fn parse_sizes_generators_by_players_and_quic_share() {
-    let run = parse(&args("--players 100000 --duration-secs 600")).unwrap();
+    let run = parse(&args("--users 100000 --duration-secs 600")).unwrap();
     assert_eq!(run.generators, 4);
     assert_eq!(run.players_per_generator, 25_000);
     assert_eq!(run.quic_players_per_generator, 7_500);
     assert_eq!(run.ramp_per_sec, 334);
     assert_eq!(run.ramp_per_generator, 84);
     assert_eq!(run.fronts, "40,30,30");
-    let quic_heavy = parse(&args("--players 100000 --duration-secs 600 --fronts 0,1,0")).unwrap();
+    let quic_heavy = parse(&args("--users 100000 --duration-secs 600 --fronts 0,1,0")).unwrap();
     assert_eq!(quic_heavy.generators, 10);
     assert_eq!(quic_heavy.quic_players_per_generator, 10_000);
-    let small = parse(&args("--players 10000 --duration-secs 300 --ramp-per-sec 100")).unwrap();
+    let small = parse(&args("--users 10000 --duration-secs 300 --ramp-per-sec 100")).unwrap();
     assert_eq!((small.generators, small.players_per_generator, small.ramp_per_generator), (1, 10_000, 100));
 }
 
 #[test]
 fn parse_refuses_what_a_generator_cannot_run() {
-    let err = parse(&args("--players 100000 --generators 2 --duration-secs 600 --fronts 0,1,0")).unwrap_err();
+    let err = parse(&args("--users 100000 --generators 2 --duration-secs 600 --fronts 0,1,0")).unwrap_err();
     assert!(err.contains("QUIC players per generator"), "{err}");
-    let err = parse(&args("--players 10000 --duration-secs 10 --ramp-per-sec 10")).unwrap_err();
+    let err = parse(&args("--users 10000 --duration-secs 10 --ramp-per-sec 10")).unwrap_err();
     assert!(err.contains("do not all start"), "{err}");
-    assert!(parse(&args("--duration-secs 10")).unwrap_err().contains("--players is required"));
-    assert!(parse(&args("--players 3 --generators 4 --duration-secs 10")).is_err());
-    assert!(parse(&args("--players 0 --duration-secs 10")).unwrap_err().contains("must be positive"));
-    assert!(parse(&args("--players 10 --duration-secs 10 --fronts 1,2")).is_err());
-    assert!(parse(&args("--players 10 --duration-secs 10 --bogus")).is_err());
-    assert!(parse(&args("--players")).is_err());
+    assert!(parse(&args("--duration-secs 10")).unwrap_err().contains("--users is required"));
+    assert!(parse(&args("--users 3 --generators 4 --duration-secs 10")).is_err());
+    assert!(parse(&args("--users 0 --duration-secs 10")).unwrap_err().contains("must be positive"));
+    assert!(parse(&args("--users 10 --duration-secs 10 --fronts 1,2")).is_err());
+    assert!(parse(&args("--users 10 --duration-secs 10 --bogus")).is_err());
+    assert!(parse(&args("--users")).is_err());
 }
 
 #[test]
 fn parse_defaults_leave_the_cpus_binaries_and_psql_to_the_host() {
-    let run = parse(&args("--players 10 --duration-secs 10")).unwrap();
+    let run = parse(&args("--users 10 --duration-secs 10")).unwrap();
     assert_eq!((run.server_cpu, run.generator_cpus.as_deref(), run.server_bin.as_deref(), run.psql.as_deref()), (None, None, None, None));
     assert_eq!((run.fronts.as_str(), run.api_key.as_str(), run.party_hold_secs, run.smoke_only), ("40,30,30", "dev-key-client", 0, false));
 }
 
 #[test]
 fn parse_takes_the_native_flags() {
-    let run = parse(&args("--players 10 --duration-secs 10 --server-cpu 15 --generator-cpus 0-3,8 --server-bin bin/server --psql /usr/bin/psql")).unwrap();
+    let run = parse(&args("--users 10 --duration-secs 10 --server-cpu 15 --generator-cpus 0-3,8 --server-bin bin/server --psql /usr/bin/psql")).unwrap();
     assert_eq!(run.server_cpu, Some(15));
     assert_eq!(run.generator_cpus.as_deref(), Some("0-3,8"));
     assert_eq!(run.server_bin, Some(PathBuf::from("bin/server")));
@@ -58,7 +58,7 @@ fn parse_takes_the_native_flags() {
 #[test]
 fn removed_docker_and_remote_flags_are_unknown() {
     for flag in ["--remote host", "--remote-dir /opt/x", "--profile-cpu", "--profile-cpu 30", "--fresh", "--down", "--server-cpus 1"] {
-        let err = parse(&args(&format!("--players 10 --duration-secs 10 {flag}"))).unwrap_err();
+        let err = parse(&args(&format!("--users 10 --duration-secs 10 {flag}"))).unwrap_err();
         let name = flag.split_whitespace().next().unwrap();
         assert!(err.contains(&format!("unknown flag {name:?}")), "{flag}: {err}");
     }
@@ -74,7 +74,7 @@ fn smoke_only_needs_no_load_size() {
 
 #[test]
 fn the_api_key_and_party_hold_are_recorded_in_the_args() {
-    let run = parse(&args("--players 30 --duration-secs 600 --api-key other-client --party-hold-secs 300")).unwrap();
+    let run = parse(&args("--users 30 --duration-secs 600 --api-key other-client --party-hold-secs 300")).unwrap();
     let recorded = serde_json::to_value(&run).unwrap();
     assert_eq!((recorded["api_key"].as_str(), recorded["party_hold_secs"].as_u64()), (Some("other-client"), Some(300)));
     assert!(parse(&args("--smoke-only --api-key")).is_err());
@@ -175,7 +175,7 @@ fn pg_settings() -> PgSettings {
 
 #[test]
 fn config_json_records_the_stack_binaries_head_workers_postgres_and_a_redacted_env() {
-    let run = parse(&args("--players 10 --duration-secs 10 --server-cpu 7")).unwrap();
+    let run = parse(&args("--users 10 --duration-secs 10 --server-cpu 7")).unwrap();
     let plan = plan_cpus(&run, &cpus("0-7"), pairs).unwrap();
     let exe = std::env::current_exe().unwrap();
     let ca = std::env::temp_dir().join("loadgen-ca");
@@ -217,7 +217,7 @@ fn config_json_records_the_stack_binaries_head_workers_postgres_and_a_redacted_e
 
 #[test]
 fn the_report_header_reads_the_keys_config_json_writes() {
-    let run = parse(&args("--players 10 --duration-secs 10 --server-cpu 7")).unwrap();
+    let run = parse(&args("--users 10 --duration-secs 10 --server-cpu 7")).unwrap();
     let plan = plan_cpus(&run, &cpus("0-7"), pairs).unwrap();
     let exe = std::env::current_exe().unwrap();
     let pg = pg_settings();

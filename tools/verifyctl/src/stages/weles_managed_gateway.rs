@@ -831,7 +831,7 @@ fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
     .context("start the fake agent")?;
 
     let http_port = dead_port()?;
-    let player_port = dead_udp_port()?;
+    let client_port = dead_udp_port()?;
     let edge_port = dead_udp_port()?;
     let base = format!("http://127.0.0.1:{http_port}");
     let mut environment = input.environment.clone();
@@ -844,7 +844,7 @@ fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
     // EDGE_ADDR must be stated: its default is `:9000`, which characters-svc is holding in
     // the fleet this probe runs alongside.
     environment.insert("PORT".into(), format!("127.0.0.1:{http_port}"));
-    environment.insert("PLAYER_EDGE_ADDR".into(), format!("127.0.0.1:{player_port}"));
+    environment.insert("CLIENT_EDGE_ADDR".into(), format!("127.0.0.1:{client_port}"));
     environment.insert("EDGE_ADDR".into(), format!("127.0.0.1:{edge_port}"));
     environment.insert("TLS_MODE".into(), "off".into());
     // The mTLS material weles minted for this fleet — without it the stubs cannot

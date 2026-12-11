@@ -53,7 +53,7 @@ fn occupied_port_is_detected() {
     let listener = TcpListener::bind(("127.0.0.1", HTTP_PORT)).unwrap();
     assert!(ports_occupied());
     drop(listener);
-    let socket = UdpSocket::bind(("127.0.0.1", PLAYER_PORT)).unwrap();
+    let socket = UdpSocket::bind(("127.0.0.1", CLIENT_PORT)).unwrap();
     assert!(ports_occupied());
     drop(socket);
 }
@@ -147,19 +147,19 @@ async fn minted_chain_reaches_the_root_only_through_the_intermediate() {
     let root = edge::DevCA::load_cert_only(chain.root.to_str().unwrap()).unwrap();
     let guard = Duration::from_secs(30);
 
-    let full = edge::PlayerServer::new()
+    let full = edge::ClientPlaneServer::new()
         .listen(
             "127.0.0.1:0".parse().unwrap(),
-            edge::PlayerTlsConfig::new(edge::pem_cert_resolver(&chain.chain, &chain.key).unwrap()).unwrap(),
+            edge::ClientPlaneTlsConfig::new(edge::pem_cert_resolver(&chain.chain, &chain.key).unwrap()).unwrap(),
         )
         .unwrap();
-    tokio::time::timeout(guard, edge::PlayerClient::dial(full.local_addr(), "localhost", &root))
+    tokio::time::timeout(guard, edge::ClientPlaneClient::dial(full.local_addr(), "localhost", &root))
         .await
         .expect("dial hang-guard")
         .expect("the root accepts the leaf for localhost through the served intermediate");
     assert_ne!(std::fs::read(&chain.stranger_root).unwrap(), std::fs::read(&chain.root).unwrap());
     let stranger = edge::DevCA::load_cert_only(chain.stranger_root.to_str().unwrap()).unwrap();
-    let refused = tokio::time::timeout(guard, edge::PlayerClient::dial(full.local_addr(), "localhost", &stranger))
+    let refused = tokio::time::timeout(guard, edge::ClientPlaneClient::dial(full.local_addr(), "localhost", &stranger))
         .await
         .expect("dial hang-guard");
     match refused {
@@ -171,13 +171,13 @@ async fn minted_chain_reaches_the_root_only_through_the_intermediate() {
     }
     full.close();
 
-    let bare = edge::PlayerServer::new()
+    let bare = edge::ClientPlaneServer::new()
         .listen(
             "127.0.0.1:0".parse().unwrap(),
-            edge::PlayerTlsConfig::new(edge::pem_cert_resolver(&leaf_only, &chain.key).unwrap()).unwrap(),
+            edge::ClientPlaneTlsConfig::new(edge::pem_cert_resolver(&leaf_only, &chain.key).unwrap()).unwrap(),
         )
         .unwrap();
-    let refused = tokio::time::timeout(guard, edge::PlayerClient::dial(bare.local_addr(), "localhost", &root))
+    let refused = tokio::time::timeout(guard, edge::ClientPlaneClient::dial(bare.local_addr(), "localhost", &root))
         .await
         .expect("dial hang-guard");
     match refused {

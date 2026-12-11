@@ -9,7 +9,7 @@ publish = false
 # record per (front, op) latency. A client of the server, not a rollout: `drive` has no database access, and
 # `run` reaches Postgres only through the host `psql`, not a database crate. Like
 # demoseed, its workspace-crate dependencies are the `opscatalog` route table and the `accountsapi`
-# contract, the authority for the `clientId` a guest names, plus `edge` for its QUIC `PlayerClient` and the
+# contract, the authority for the `clientId` a guest names, plus `edge` for its QUIC `ClientPlaneClient` and the
 # `DevCA` that `loadgen run` mints for the load profile.
 [[bin]]
 name = "loadgen"

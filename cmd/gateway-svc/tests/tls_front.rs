@@ -1,5 +1,5 @@
 //! The real gateway-svc binary (the split topology) under `TLS_MODE=files` and
-//! `PLAYER_TLS_*`. Previously-wrong branch: the player QUIC front always served the dev
+//! `CLIENT_TLS_*`. Previously-wrong branch: the player QUIC front always served the dev
 //! CA leaf (SAN `localhost`), so the handshakes below with the minted CA and the minted
 //! name never complete and the dev-CA `localhost` handshake against a minted
 //! certificate succeeds.
@@ -18,7 +18,7 @@ const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
 const EXIT_HANG_GUARD: Duration = Duration::from_secs(30);
 const DIAL_ATTEMPT_GUARD: Duration = Duration::from_secs(5);
 const DIAL_REJECT_GUARD: Duration = Duration::from_secs(30);
-const PLAYER_NAME: &str = "player.test";
+const CLIENT_NAME: &str = "client.test";
 const HTTPS_NAME: &str = "https.test";
 
 struct GatewayProcess {
@@ -99,7 +99,7 @@ async fn dial_once(
     trust: &edge::TrustAnchor,
     guard: Duration,
 ) -> Result<(), edge::Error> {
-    match tokio::time::timeout(guard, edge::PlayerClient::dial(addr, name, trust)).await {
+    match tokio::time::timeout(guard, edge::ClientPlaneClient::dial(addr, name, trust)).await {
         Ok(Ok(_client)) => Ok(()),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(edge::Error::Connect(format!("no answer within {guard:?}"))),
@@ -176,7 +176,7 @@ fn spawn_gateway(
     for (key, _) in std::env::vars_os() {
         let key = key.to_string_lossy().into_owned();
         if key.starts_with("TLS_")
-            || key.starts_with("PLAYER_")
+            || key.starts_with("CLIENT_")
             || key.starts_with("RATE_LIMIT_")
             || key.starts_with("EDGE_CA_")
             || key.starts_with("ACME_")
@@ -188,7 +188,7 @@ fn spawn_gateway(
     cmd.env("TLS_MODE", mode)
         .env("PORT", format!("127.0.0.1:{}", free_tcp_port()))
         .env("EDGE_ADDR", format!("127.0.0.1:{}", free_udp_port()))
-        .env("PLAYER_EDGE_ADDR", format!("127.0.0.1:{quic_port}"))
+        .env("CLIENT_EDGE_ADDR", format!("127.0.0.1:{quic_port}"))
         .env("GATEWAY_DEV_VERIFIER", "1")
         .env("APIKEYS_DEV_ALLOW", "1");
     for (key, path) in tls_env {
@@ -206,7 +206,7 @@ fn spawn_gateway(
 #[tokio::test(flavor = "multi_thread")]
 async fn gateway_svc_player_front_serves_the_tls_mode_files_certificate() {
     let dir = fresh_dir("files");
-    let certs = mint_certs(&dir, "player", PLAYER_NAME);
+    let certs = mint_certs(&dir, "player", CLIENT_NAME);
     let (ca_cert, ca_key, dev_anchor) = write_dev_ca(&dir);
     let quic_port = free_udp_port();
     let mut gateway = spawn_gateway(
@@ -222,7 +222,7 @@ async fn gateway_svc_player_front_serves_the_tls_mode_files_certificate() {
     );
     let addr: SocketAddr = format!("127.0.0.1:{quic_port}").parse().unwrap();
 
-    wait_for_handshake(&mut gateway, addr, PLAYER_NAME, &anchor_of(&certs)).await;
+    wait_for_handshake(&mut gateway, addr, CLIENT_NAME, &anchor_of(&certs)).await;
 
     let rejected = dial_once(addr, "localhost", &dev_anchor, DIAL_REJECT_GUARD).await;
     assert_certificate_rejected(rejected, "a dev CA anchor on the QUIC front under TLS_MODE=files", &gateway.log_text());
@@ -232,7 +232,7 @@ async fn gateway_svc_player_front_serves_the_tls_mode_files_certificate() {
 async fn gateway_svc_player_tls_files_beat_the_https_certificate() {
     let dir = fresh_dir("precedence");
     let https = mint_certs(&dir, "https", HTTPS_NAME);
-    let player = mint_certs(&dir, "player", PLAYER_NAME);
+    let player = mint_certs(&dir, "player", CLIENT_NAME);
     let (ca_cert, ca_key, _) = write_dev_ca(&dir);
     let quic_port = free_udp_port();
     let mut gateway = spawn_gateway(
@@ -241,8 +241,8 @@ async fn gateway_svc_player_tls_files_beat_the_https_certificate() {
         &[
             ("TLS_CERT_PATH", https.cert.as_path()),
             ("TLS_KEY_PATH", https.key.as_path()),
-            ("PLAYER_TLS_CERT_PATH", player.cert.as_path()),
-            ("PLAYER_TLS_KEY_PATH", player.key.as_path()),
+            ("CLIENT_TLS_CERT_PATH", player.cert.as_path()),
+            ("CLIENT_TLS_KEY_PATH", player.key.as_path()),
             ("EDGE_CA_CERT", ca_cert.as_path()),
             ("EDGE_CA_KEY", ca_key.as_path()),
         ],
@@ -250,21 +250,21 @@ async fn gateway_svc_player_tls_files_beat_the_https_certificate() {
     );
     let addr: SocketAddr = format!("127.0.0.1:{quic_port}").parse().unwrap();
 
-    wait_for_handshake(&mut gateway, addr, PLAYER_NAME, &anchor_of(&player)).await;
+    wait_for_handshake(&mut gateway, addr, CLIENT_NAME, &anchor_of(&player)).await;
 
     let rejected = dial_once(addr, HTTPS_NAME, &anchor_of(&https), DIAL_REJECT_GUARD).await;
-    assert_certificate_rejected(rejected, "the HTTPS certificate on the QUIC front although PLAYER_TLS_* is set", &gateway.log_text());
+    assert_certificate_rejected(rejected, "the HTTPS certificate on the QUIC front although CLIENT_TLS_* is set", &gateway.log_text());
 }
 
 #[test]
 fn gateway_svc_with_only_one_player_tls_path_fails_startup() {
     for (set, missing) in [
-        ("PLAYER_TLS_CERT_PATH", "PLAYER_TLS_KEY_PATH"),
-        ("PLAYER_TLS_KEY_PATH", "PLAYER_TLS_CERT_PATH"),
+        ("CLIENT_TLS_CERT_PATH", "CLIENT_TLS_KEY_PATH"),
+        ("CLIENT_TLS_KEY_PATH", "CLIENT_TLS_CERT_PATH"),
     ] {
         let dir = fresh_dir(&format!("half-{set}"));
-        let certs = mint_certs(&dir, "player", PLAYER_NAME);
-        let path = if set == "PLAYER_TLS_CERT_PATH" { &certs.cert } else { &certs.key };
+        let certs = mint_certs(&dir, "player", CLIENT_NAME);
+        let path = if set == "CLIENT_TLS_CERT_PATH" { &certs.cert } else { &certs.key };
         let mut gateway = spawn_gateway(&dir, "off", &[(set, path.as_path())], free_udp_port());
 
         let deadline = Instant::now() + EXIT_HANG_GUARD;

@@ -4,8 +4,8 @@
 //! poll below never succeeds and the test fails there (no HTTPS answer).
 //!
 //! The player QUIC front shares the process, so the same binary is also dialed on
-//! `PLAYER_EDGE_ADDR`. Previously-wrong branch: before the player front chose its
-//! certificate from `TLS_MODE` / `PLAYER_TLS_*` it always served the dev CA leaf
+//! `CLIENT_EDGE_ADDR`. Previously-wrong branch: before the player front chose its
+//! certificate from `TLS_MODE` / `CLIENT_TLS_*` it always served the dev CA leaf
 //! (SAN `localhost`), so the minted-CA handshakes below never complete and the dev-CA
 //! `localhost` handshakes against a minted certificate succeed.
 //!
@@ -21,7 +21,7 @@ const BOOT_HANG_GUARD: Duration = Duration::from_secs(60);
 const EXIT_HANG_GUARD: Duration = Duration::from_secs(30);
 const DIAL_ATTEMPT_GUARD: Duration = Duration::from_secs(5);
 const DIAL_REJECT_GUARD: Duration = Duration::from_secs(30);
-const PLAYER_NAME: &str = "player.test";
+const CLIENT_NAME: &str = "client.test";
 const DEV_CERT_WARNING: &str = "serves a dev certificate";
 
 struct ServerProcess {
@@ -73,7 +73,7 @@ struct PlayerCerts {
     key: PathBuf,
 }
 
-/// A CA-signed leaf whose only SAN is `PLAYER_NAME` — not `localhost`, which is all a
+/// A CA-signed leaf whose only SAN is `CLIENT_NAME` — not `localhost`, which is all a
 /// dev CA leaf names.
 fn mint_player_certs(dir: &Path) -> PlayerCerts {
     use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose};
@@ -84,8 +84,8 @@ fn mint_player_certs(dir: &Path) -> PlayerCerts {
     ca_params.distinguished_name.push(DnType::CommonName, "server tls_front test CA");
     let ca = ca_params.self_signed(&ca_key).expect("ca cert");
     let leaf_key = KeyPair::generate().expect("leaf key");
-    let mut leaf_params = CertificateParams::new(vec![PLAYER_NAME.to_string()]).expect("leaf params");
-    leaf_params.distinguished_name.push(DnType::CommonName, PLAYER_NAME);
+    let mut leaf_params = CertificateParams::new(vec![CLIENT_NAME.to_string()]).expect("leaf params");
+    leaf_params.distinguished_name.push(DnType::CommonName, CLIENT_NAME);
     let leaf = leaf_params.signed_by(&leaf_key, &ca, &ca_key).expect("leaf cert");
     let certs = PlayerCerts {
         ca: dir.join("player-ca.pem"),
@@ -116,7 +116,7 @@ async fn dial_once(
     trust: &edge::TrustAnchor,
     guard: Duration,
 ) -> Result<(), edge::Error> {
-    match tokio::time::timeout(guard, edge::PlayerClient::dial(addr, name, trust)).await {
+    match tokio::time::timeout(guard, edge::ClientPlaneClient::dial(addr, name, trust)).await {
         Ok(Ok(_client)) => Ok(()),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(edge::Error::Connect(format!("no answer within {guard:?}"))),
@@ -204,7 +204,7 @@ fn spawn_server(
     for (key, _) in std::env::vars_os() {
         let key = key.to_string_lossy().into_owned();
         if key.starts_with("TLS_")
-            || key.starts_with("PLAYER_")
+            || key.starts_with("CLIENT_")
             || key.starts_with("RATE_LIMIT_")
             || key.starts_with("EDGE_CA_")
             || key.starts_with("ACME_")
@@ -215,7 +215,7 @@ fn spawn_server(
     }
     cmd.env("TLS_MODE", mode)
         .env("PORT", format!("127.0.0.1:{http_port}"))
-        .env("PLAYER_EDGE_ADDR", format!("127.0.0.1:{quic_port}"))
+        .env("CLIENT_EDGE_ADDR", format!("127.0.0.1:{quic_port}"))
         .env("DATABASE_URL", testdb::dsn())
         .env("ACCOUNTS_SIGNING_KEK", testdb::DEV_ACCOUNTS_SIGNING_KEK)
         // lore's migrate requires it; the value is processctl::PROOF_LORE_LOGIN_AUDIENCE.
@@ -356,7 +356,7 @@ async fn player_front_serves_the_tls_mode_files_certificate_not_the_dev_ca_leaf(
     );
     let addr: SocketAddr = format!("127.0.0.1:{quic_port}").parse().unwrap();
 
-    wait_for_handshake(&mut server, addr, PLAYER_NAME, &minted_anchor(&certs)).await;
+    wait_for_handshake(&mut server, addr, CLIENT_NAME, &minted_anchor(&certs)).await;
 
     let rejected = dial_once(addr, "localhost", &dev_anchor, DIAL_REJECT_GUARD).await;
     assert_certificate_rejected(rejected, "a dev CA anchor on the QUIC front under TLS_MODE=files", &server.log_text());
@@ -378,8 +378,8 @@ async fn player_tls_files_serve_on_quic_even_with_tls_mode_off() {
         &dir,
         "off",
         &[
-            ("PLAYER_TLS_CERT_PATH", certs.cert.as_path()),
-            ("PLAYER_TLS_KEY_PATH", certs.key.as_path()),
+            ("CLIENT_TLS_CERT_PATH", certs.cert.as_path()),
+            ("CLIENT_TLS_KEY_PATH", certs.key.as_path()),
             ("EDGE_CA_CERT", ca_cert.as_path()),
             ("EDGE_CA_KEY", ca_key.as_path()),
         ],
@@ -388,10 +388,10 @@ async fn player_tls_files_serve_on_quic_even_with_tls_mode_off() {
     );
     let addr: SocketAddr = format!("127.0.0.1:{quic_port}").parse().unwrap();
 
-    wait_for_handshake(&mut server, addr, PLAYER_NAME, &minted_anchor(&certs)).await;
+    wait_for_handshake(&mut server, addr, CLIENT_NAME, &minted_anchor(&certs)).await;
 
     let rejected = dial_once(addr, "localhost", &dev_anchor, DIAL_REJECT_GUARD).await;
-    assert_certificate_rejected(rejected, "a dev CA anchor on the QUIC front with PLAYER_TLS_* set", &server.log_text());
+    assert_certificate_rejected(rejected, "a dev CA anchor on the QUIC front with CLIENT_TLS_* set", &server.log_text());
     assert_no_dev_certificate_warning(&server.log_text());
 }
 
@@ -420,7 +420,7 @@ async fn tls_mode_off_without_player_files_keeps_the_dev_ca_leaf() {
     assert_eq!(
         log.matches(DEV_CERT_WARNING).count(),
         1,
-        "TLS_MODE=off with no PLAYER_TLS_* must log the dev-certificate warning exactly once; log:
+        "TLS_MODE=off with no CLIENT_TLS_* must log the dev-certificate warning exactly once; log:
 {log}"
     );
 }
@@ -428,12 +428,12 @@ async fn tls_mode_off_without_player_files_keeps_the_dev_ca_leaf() {
 #[test]
 fn only_one_player_tls_path_fails_startup() {
     for (set, missing) in [
-        ("PLAYER_TLS_CERT_PATH", "PLAYER_TLS_KEY_PATH"),
-        ("PLAYER_TLS_KEY_PATH", "PLAYER_TLS_CERT_PATH"),
+        ("CLIENT_TLS_CERT_PATH", "CLIENT_TLS_KEY_PATH"),
+        ("CLIENT_TLS_KEY_PATH", "CLIENT_TLS_CERT_PATH"),
     ] {
         let dir = fresh_dir(&format!("player-half-{set}"));
         let certs = mint_player_certs(&dir);
-        let path = if set == "PLAYER_TLS_CERT_PATH" { &certs.cert } else { &certs.key };
+        let path = if set == "CLIENT_TLS_CERT_PATH" { &certs.cert } else { &certs.key };
         let mut server =
             spawn_server(&dir, "off", &[(set, path.as_path())], free_tcp_port(), free_udp_port());
 

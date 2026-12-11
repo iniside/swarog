@@ -157,7 +157,7 @@ fn agent_port_findings() -> Vec<String> {
     let agent = weles::manifest::AGENT_PORT;
     [
         (csharp::HTTP_PORT, "the C# fixture server's HTTP port (stages/csharp.rs)"),
-        (csharp::PLAYER_PORT, "the C# fixture server's player-QUIC port (stages/csharp.rs)"),
+        (csharp::CLIENT_PORT, "the C# fixture server's player-QUIC port (stages/csharp.rs)"),
     ]
     .iter()
     .filter(|(port, _)| *port == agent)

@@ -18,7 +18,7 @@
 //!     rule (the rule can't tell "cmd/server's OWN main" from "a tool that merely
 //!     depends on cmd/server's lib" — so the lib itself must never link `webui`).
 //!   - **`player` (the QUIC player-edge socket handle) is accepted, not
-//!     constructed.** `main.rs` owns the `Arc<Mutex<edge::PlayerServer>>` and
+//!     constructed.** `main.rs` owns the `Arc<Mutex<edge::ClientPlaneServer>>` and
 //!     decides whether to install it via `with_player_edge`; a checker passes
 //!     `None` so it never touches a real QUIC listener. Gateway hosts no durable
 //!     subscription either way, so the player-edge presence is invisible to
@@ -35,7 +35,7 @@ use lifecycle::{Module, ProcessWiring};
 /// admission deadline is configured the same way (unset → the module's 5s default).
 pub fn modules(
     wiring: &ProcessWiring,
-    player: Option<Arc<Mutex<edge::PlayerServer>>>,
+    player: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
     // The `/push` WebSocket bounds `main.rs` parsed from env. `None` in the
     // `checkmodules` harness — the module then applies its own defaults, and no checker
     // ever models the developer's ambient shell.

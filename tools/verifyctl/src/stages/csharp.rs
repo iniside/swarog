@@ -25,7 +25,7 @@ use crate::{
 /// cannot see this constant, so the collision check belongs where both are
 /// visible.
 pub(crate) const HTTP_PORT: u16 = 8099;
-pub(crate) const PLAYER_PORT: u16 = 9100;
+pub(crate) const CLIENT_PORT: u16 = 9100;
 const DEFAULT_DSN: &str =
     "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 const SHUTDOWN: ShutdownPolicy = ShutdownPolicy {
@@ -191,8 +191,8 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
         &server,
         "tls-server",
         &[
-            ("PLAYER_TLS_CERT_PATH", tls.chain.display().to_string()),
-            ("PLAYER_TLS_KEY_PATH", tls.key.display().to_string()),
+            ("CLIENT_TLS_CERT_PATH", tls.chain.display().to_string()),
+            ("CLIENT_TLS_KEY_PATH", tls.key.display().to_string()),
         ],
     )?
     else {
@@ -210,7 +210,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
 fn stage_env(database_url: &str) -> Vec<(&'static str, String)> {
     vec![
         ("PORT", format!("127.0.0.1:{HTTP_PORT}")),
-        ("PLAYER_EDGE_ADDR", format!("127.0.0.1:{PLAYER_PORT}")),
+        ("CLIENT_EDGE_ADDR", format!("127.0.0.1:{CLIENT_PORT}")),
         ("DATABASE_URL", database_url.into()),
         ("APIKEYS_DEV_SEED", "1".into()),
         ("ACCOUNTS_DEV_SEED", "1".into()),
@@ -399,7 +399,7 @@ fn predicate(code: i32, output: &str, expected: Expected) -> bool {
 
 fn ports_occupied() -> bool {
     TcpListener::bind(("127.0.0.1", HTTP_PORT)).is_err()
-        || UdpSocket::bind(("127.0.0.1", PLAYER_PORT)).is_err()
+        || UdpSocket::bind(("127.0.0.1", CLIENT_PORT)).is_err()
 }
 
 fn server_executable(ctx: &Context<'_>) -> PathBuf {

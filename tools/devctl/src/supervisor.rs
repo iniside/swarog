@@ -380,7 +380,7 @@ fn build(
         .iter()
         .map(|service| service.executable_package)
         .collect();
-    packages.extend(["adminctl", "playercli", "csharp-client-gen"]);
+    packages.extend(["adminctl", "clientcli", "csharp-client-gen"]);
     packages.sort_unstable();
     packages.dedup();
     let mut args = vec![OsString::from("build")];

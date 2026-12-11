@@ -72,7 +72,7 @@ async fn main() -> anyhow::Result<()> {
     // One shared player-facing QUIC server for this process; `Gateway::with_player_edge`
     // installs the front's dispatch handler onto it during `init`, and `app::run`
     // `listen`s the same handle after Build — the monolith serves players over QUIC too.
-    let player = Arc::new(Mutex::new(edge::PlayerServer::new()));
+    let player = Arc::new(Mutex::new(edge::ClientPlaneServer::new()));
 
     // All modules but `webui`, hosted locally via `server::modules` (Step 10) — see
     // that lib's doc comment for why the demo SPA is pushed here instead of inside the

@@ -7,7 +7,7 @@
 //! `register`/`init` do no I/O, so a dummy peer address is safe.
 //!
 //! `player` is the ONE runtime handle this lib is not allowed to construct itself
-//! (Step 10's gateway-svc carve-out): `main.rs` owns the `Arc<Mutex<edge::PlayerServer>>`
+//! (Step 10's gateway-svc carve-out): `main.rs` owns the `Arc<Mutex<edge::ClientPlaneServer>>`
 //! socket handle and decides whether to install it via `with_player_edge` — a
 //! checker passes `None` so it never touches a real QUIC listener. Gateway hosts no
 //! durable subscription either way, so the player-edge presence is invisible to
@@ -40,7 +40,7 @@ fn edge_peer(
 
 pub fn modules(
     wiring: &ProcessWiring,
-    player: Option<Arc<Mutex<edge::PlayerServer>>>,
+    player: Option<Arc<Mutex<edge::ClientPlaneServer>>>,
     // `Some` only in managed boot (`main.rs` owns `addrs::edge_list_resolver`, bound to the
     // agent URL): each edge stub's capability caller is then a round-robin `remote::Pool`
     // re-resolving the live instance LIST. `None` in standalone and in the `checkmodules`

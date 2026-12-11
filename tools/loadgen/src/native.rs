@@ -656,12 +656,12 @@ pub const DEV_PROFILE: [(&str, &str); 11] = [
 
 /// The load profile: per-IP caps and rate limits raised so the generators' one loopback address is never throttled.
 pub const LOAD_PROFILE: [(&str, &str); 10] = [
-    ("PLAYER_MAX_CONNS_PER_IP", PER_IP_OFF),
+    ("CLIENT_MAX_CONNS_PER_IP", PER_IP_OFF),
     ("PUSH_MAX_CONNECTIONS_PER_IP", PER_IP_OFF),
-    ("PLAYER_RATE_LIMIT_RPS", LIMIT_OFF),
-    ("PLAYER_RATE_LIMIT_BURST", LIMIT_OFF),
-    ("PLAYER_CONN_RATE_LIMIT_RPS", LIMIT_OFF),
-    ("PLAYER_CONN_RATE_LIMIT_BURST", LIMIT_OFF),
+    ("CLIENT_RATE_LIMIT_RPS", LIMIT_OFF),
+    ("CLIENT_RATE_LIMIT_BURST", LIMIT_OFF),
+    ("CLIENT_CONN_RATE_LIMIT_RPS", LIMIT_OFF),
+    ("CLIENT_CONN_RATE_LIMIT_BURST", LIMIT_OFF),
     ("PUSH_INVOKE_IP_RPS", LIMIT_OFF),
     ("PUSH_INVOKE_IP_BURST", LIMIT_OFF),
     ("PUSH_INBOUND_RPS", LIMIT_OFF),
@@ -673,8 +673,8 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
     ("ACME_CACHE_DIR", "read only under TLS_MODE=acme"),
     ("TLS_CERT_PATH", "TLS_MODE=off"),
     ("TLS_KEY_PATH", "TLS_MODE=off"),
-    ("PLAYER_TLS_CERT_PATH", "the player front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
-    ("PLAYER_TLS_KEY_PATH", "the player front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
+    ("CLIENT_TLS_CERT_PATH", "the player front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
+    ("CLIENT_TLS_KEY_PATH", "the player front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
     ("ACME_DOMAINS", "read only under TLS_MODE=acme"),
     ("ACME_CONTACT", "read only under TLS_MODE=acme"),
     ("TRUSTED_PROXY_CIDRS", "no proxy: the generators dial the server on loopback"),
@@ -709,7 +709,7 @@ pub fn server_env(inputs: &ServerEnvInputs) -> Result<Vec<(&'static str, String)
     let mut env: Vec<(&'static str, String)> = vec![
         ("DATABASE_URL", inputs.database_url.to_string()),
         ("PORT", format!("127.0.0.1:{port}")),
-        ("PLAYER_EDGE_ADDR", NATIVE_QUIC_ADDR.to_string()),
+        ("CLIENT_EDGE_ADDR", NATIVE_QUIC_ADDR.to_string()),
         ("DATABASE_POOL_MAX_CONNECTIONS", SERVER_POOL_MAX_CONNECTIONS.to_string()),
         ("TLS_MODE", "off".to_string()),
         ("EDGE_CA_CERT", inputs.ca_cert.display().to_string()),
@@ -1196,7 +1196,7 @@ pub fn generator_command(program: &Path, target: &DriveTarget, load: GeneratorLo
     let mut command = Command::new(program);
     command.args(drive_args(target));
     for (flag, value) in [
-        ("--players", load.players),
+        ("--users", load.players),
         ("--ramp-per-sec", load.ramp_per_sec),
         ("--duration-secs", load.duration_secs),
         ("--party-hold-secs", load.party_hold_secs),

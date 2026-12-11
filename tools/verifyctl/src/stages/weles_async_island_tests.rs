@@ -57,7 +57,7 @@ fn the_agent_port_does_not_collide_with_the_csharp_fixture() {
         agent_port_findings()
     );
     assert_ne!(weles::manifest::AGENT_PORT, csharp::HTTP_PORT);
-    assert_ne!(weles::manifest::AGENT_PORT, csharp::PLAYER_PORT);
+    assert_ne!(weles::manifest::AGENT_PORT, csharp::CLIENT_PORT);
 }
 
 #[test]

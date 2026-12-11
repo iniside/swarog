@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use edge::{DevCA, PlayerClient};
+use edge::{DevCA, ClientPlaneClient};
 use processctl::{
     game_backend_fleet_with_environment, game_backend_monolith, rollout_lock_path, EnvironmentSnapshot, BorrowedLease, FleetFlavor,
     FleetInputs, FleetSpec, OutputDestination, OwnedChild, OwnedLease, ProcessGroupPolicy,
@@ -90,9 +90,9 @@ impl Ctx {
         self.service(name).http_port
     }
 
-    fn player_port(&self) -> u16 {
+    fn client_port(&self) -> u16 {
         self.service("gateway-svc")
-            .player_port
+            .client_port
             .expect("gateway has player port")
     }
 
@@ -6963,8 +6963,8 @@ fn find_str(v: &serde_json::Value, name: &str) -> Option<String> {
 async fn player_session(ctx: &Ctx, calls: &[(&str, String)]) -> Result<Vec<serde_json::Value>> {
     let ca = ctx.ca_cert.to_str().context("CA cert path not UTF-8")?;
     let trust = DevCA::load_cert_only(ca).map_err(|e| anyhow::anyhow!("load CA: {e}"))?;
-    let addr = format!("127.0.0.1:{}", ctx.player_port()).parse().context("player addr")?;
-    let client = PlayerClient::dial(addr, "localhost", &trust)
+    let addr = format!("127.0.0.1:{}", ctx.client_port()).parse().context("player addr")?;
+    let client = ClientPlaneClient::dial(addr, "localhost", &trust)
         .await
         .map_err(|e| anyhow::anyhow!("dial: {e}"))?;
     let mut out = Vec::new();
@@ -7382,8 +7382,8 @@ async fn player_call(
 ) -> Result<serde_json::Value> {
     let ca = ctx.ca_cert.to_str().context("CA cert path not UTF-8")?;
     let trust = DevCA::load_cert_only(ca).map_err(|e| anyhow::anyhow!("load CA: {e}"))?;
-    let addr = format!("127.0.0.1:{}", ctx.player_port()).parse().context("player addr")?;
-    let client = PlayerClient::dial(addr, "localhost", &trust)
+    let addr = format!("127.0.0.1:{}", ctx.client_port()).parse().context("player addr")?;
+    let client = ClientPlaneClient::dial(addr, "localhost", &trust)
         .await
         .map_err(|e| anyhow::anyhow!("dial: {e}"))?;
     let resp = client
@@ -7532,8 +7532,8 @@ fn status_or_err(r: &Result<serde_json::Value>, want: &str) -> bool {
 async fn player_burst(ctx: &Ctx) -> bool {
     let Some(ca) = ctx.ca_cert.to_str() else { return false };
     let Ok(trust) = DevCA::load_cert_only(ca) else { return false };
-    let Ok(addr) = format!("127.0.0.1:{}", ctx.player_port()).parse() else { return false };
-    let Ok(client) = PlayerClient::dial(addr, "localhost", &trust).await else { return false };
+    let Ok(addr) = format!("127.0.0.1:{}", ctx.client_port()).parse() else { return false };
+    let Ok(client) = ClientPlaneClient::dial(addr, "localhost", &trust).await else { return false };
     let client = std::sync::Arc::new(client);
 
     // Fan out 60 concurrent calls on the ONE connection (burst 20, refill 10 rps).

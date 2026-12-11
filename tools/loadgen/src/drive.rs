@@ -18,7 +18,7 @@ use crate::mix::{self, Action};
 use crate::stats::{unix_ms_now, GenReport, Stats};
 
 pub const USAGE: &str = "loadgen drive [--http-base <url>] [--quic-addr <host:port>] [--server-name <name>] [--ca <file>] \
-[--api-key <key>] [--players <n>] [--ramp-per-sec <r>] [--duration-secs <d>] [--think-ms <t>] [--fronts <http,quic,ws>] [--out-dir <dir>] \
+[--api-key <key>] [--users <n>] [--ramp-per-sec <r>] [--duration-secs <d>] [--think-ms <t>] [--fronts <http,quic,ws>] [--out-dir <dir>] \
 [--party-hold-secs <h>] [--smoke]";
 
 const SMOKE_BUDGET: Duration = Duration::from_secs(120);
@@ -114,7 +114,7 @@ pub struct DriveArgs {
     pub party_hold_secs: u64,
 }
 
-/// Parses the arguments after `drive`. `--players`, `--ramp-per-sec`, `--duration-secs` and
+/// Parses the arguments after `drive`. `--users`, `--ramp-per-sec`, `--duration-secs` and
 /// `--party-hold-secs` fall back to `LOADGEN_PLAYERS`, `LOADGEN_RAMP_PER_SEC`, `LOADGEN_DURATION_SECS`
 /// and `LOADGEN_PARTY_HOLD_SECS`, because scaled replicas share one argv; `host` is the generator id: `HOSTNAME` (else `COMPUTERNAME`), the pid and a random nonce.
 pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<DriveArgs, String> {
@@ -148,7 +148,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             "--server-name" => drive.server_name = value,
             "--ca" => drive.ca = Some(PathBuf::from(value)),
             "--api-key" => drive.api_key = value,
-            "--players" => players = Some(value),
+            "--users" => players = Some(value),
             "--ramp-per-sec" => ramp = Some(value),
             "--duration-secs" => duration = Some(value),
             "--party-hold-secs" => hold = Some(value),
@@ -159,7 +159,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
         }
     }
     if let Some(value) = players.or_else(|| env("LOADGEN_PLAYERS")) {
-        drive.players = number("--players", &value)?;
+        drive.players = number("--users", &value)?;
     }
     if let Some(value) = ramp.or_else(|| env("LOADGEN_RAMP_PER_SEC")) {
         drive.ramp_per_sec = number("--ramp-per-sec", &value)?;
@@ -178,7 +178,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             "loadgen: --party-hold-secs needs --think-ms at most {PARTY_HOLD_MAX_THINK_MS}, or a held party's lease can expire between ticks"
         ));
     }
-    for (flag, value) in [("--players", drive.players as u64), ("--ramp-per-sec", drive.ramp_per_sec), ("--duration-secs", drive.duration_secs)] {
+    for (flag, value) in [("--users", drive.players as u64), ("--ramp-per-sec", drive.ramp_per_sec), ("--duration-secs", drive.duration_secs)] {
         if value == 0 {
             return Err(format!("loadgen: {flag} must be positive"));
         }
@@ -186,7 +186,7 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
     if !drive.smoke && drive.players as u128 > u128::from(drive.ramp_per_sec) * u128::from(drive.duration_secs) {
         return Err(format!(
             "loadgen: {} players at --ramp-per-sec {} start their last player after --duration-secs {} ends; \
-raise --ramp-per-sec or --duration-secs, or lower --players",
+raise --ramp-per-sec or --duration-secs, or lower --users",
             drive.players, drive.ramp_per_sec, drive.duration_secs
         ));
     }

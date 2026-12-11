@@ -92,9 +92,9 @@ fn inherited_application_overrides_are_explicit_and_cannot_rewire_topology() {
     assert!(!accounts.env.contains_key("HTTP_PROXY"));
 
     let monolith = game_backend_monolith(&inputs(), FleetFlavor::Development, &environment);
-    assert_eq!((monolith.http_port, monolith.player_port), (8080, Some(9100)));
+    assert_eq!((monolith.http_port, monolith.client_port), (8080, Some(9100)));
     assert_eq!(monolith.env.get("PORT").map(String::as_str), Some("127.0.0.1:8080"));
-    assert_eq!(monolith.env.get("PLAYER_EDGE_ADDR").map(String::as_str), Some("127.0.0.1:9100"));
+    assert_eq!(monolith.env.get("CLIENT_EDGE_ADDR").map(String::as_str), Some("127.0.0.1:9100"));
     assert_eq!(monolith.env.get("EDGE_CA_KEY").map(String::as_str), Some("run/edge-ca.key"));
 }
 
@@ -192,7 +192,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                 service.executable_package,
                 service.http_port,
                 service.edge_port,
-                service.player_port,
+                service.client_port,
                 service.dependencies.clone(),
             )
         })
@@ -630,7 +630,7 @@ fn hard_dependencies_must_appear_earlier_in_startup_order() {
         executable_package: name,
         http_port: 1,
         edge_port: None,
-        player_port: None,
+        client_port: None,
         dependencies,
         env: BTreeMap::new(),
         overrideable_env: &[],
@@ -654,7 +654,7 @@ fn fleet_session_budget_is_enforced() {
         executable_package: name,
         http_port: 1,
         edge_port: None,
-        player_port: None,
+        client_port: None,
         dependencies: vec![],
         env: BTreeMap::new(),
         overrideable_env: &[],

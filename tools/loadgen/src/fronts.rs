@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use edge::{DevCA, PlayerClient, TrustAnchor};
+use edge::{DevCA, ClientPlaneClient, TrustAnchor};
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use opscatalog::{OpInfo, OPERATIONS};
@@ -329,7 +329,7 @@ impl HttpConn {
 
 pub struct QuicConn {
     target: Arc<QuicTarget>,
-    client: Option<PlayerClient>,
+    client: Option<ClientPlaneClient>,
     token: Option<String>,
     stats: Arc<Stats>,
 }
@@ -387,11 +387,11 @@ impl Dial {
     }
 }
 
-async fn dial_quic(target: &QuicTarget, counters: &FrontCounters, dial: Dial) -> Result<PlayerClient, Failure> {
+async fn dial_quic(target: &QuicTarget, counters: &FrontCounters, dial: Dial) -> Result<ClientPlaneClient, Failure> {
     let dialed = async {
         let addrs = tokio::net::lookup_host(target.addr.as_str()).await.ok()?;
         for addr in addrs {
-            if let Ok(client) = PlayerClient::dial(addr, &target.server_name, &target.trust).await {
+            if let Ok(client) = ClientPlaneClient::dial(addr, &target.server_name, &target.trust).await {
                 return Some(client);
             }
         }

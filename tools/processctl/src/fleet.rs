@@ -396,7 +396,7 @@ pub struct ServiceSpec {
     pub executable_package: &'static str,
     pub http_port: u16,
     pub edge_port: Option<u16>,
-    pub player_port: Option<u16>,
+    pub client_port: Option<u16>,
     pub dependencies: Vec<&'static str>,
     pub env: BTreeMap<String, String>,
     /// Application settings that may be overridden from the single inherited
@@ -895,7 +895,7 @@ pub fn game_backend_fleet_with_environment(
             executable_package: name,
             http_port,
             edge_port,
-            player_port: None,
+            client_port: None,
             dependencies,
             env,
             overrideable_env: &[],
@@ -984,7 +984,7 @@ pub fn game_backend_fleet_with_environment(
     // is where every other svc gets its `EDGE_ADDR`. Without it `app::run` falls back to
     // its `:9000` default — characters-svc's port.
     gateway_env.insert("EDGE_ADDR".into(), format!("127.0.0.1:{GATEWAY_EDGE_PORT}"));
-    gateway_env.insert("PLAYER_EDGE_ADDR".into(), "127.0.0.1:9100".into());
+    gateway_env.insert("CLIENT_EDGE_ADDR".into(), "127.0.0.1:9100".into());
     gateway_env.insert("TLS_MODE".into(), "off".into());
     for (name, port) in [
         ("CHARACTERS", 9000),
@@ -1013,7 +1013,7 @@ pub fn game_backend_fleet_with_environment(
         executable_package: "gateway-svc",
         http_port: 8082,
         edge_port: Some(GATEWAY_EDGE_PORT),
-        player_port: Some(9100),
+        client_port: Some(9100),
         dependencies: vec![
             "characters-svc", "inventory-svc", "accounts-svc", "match-svc",
             "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc",
@@ -1187,7 +1187,7 @@ pub fn game_backend_monolith(
     flavor: FleetFlavor,
     environment: &EnvironmentSnapshot,
 ) -> ServiceSpec {
-    let (http_port, player_port) = (8080, 9100);
+    let (http_port, client_port) = (8080, 9100);
     let mut env = environment.runtime_environment();
     for (key, value) in [
         ("PORT", format!("127.0.0.1:{http_port}")),
@@ -1195,7 +1195,7 @@ pub fn game_backend_monolith(
         // One process, all modules + both planes — a larger pool than a split peer, and
         // the same value the const budget assertion above charges for the monolith.
         ("DATABASE_POOL_MAX_CONNECTIONS", MONOLITH_POOL_MAX.to_string()),
-        ("PLAYER_EDGE_ADDR", format!("127.0.0.1:{player_port}")),
+        ("CLIENT_EDGE_ADDR", format!("127.0.0.1:{client_port}")),
         ("EDGE_CA_CERT", inputs.edge_ca_cert.display().to_string()),
         ("EDGE_CA_KEY", inputs.edge_ca_key.display().to_string()),
         ("APIKEYS_DEV_SEED", "1".into()),
@@ -1251,7 +1251,7 @@ pub fn game_backend_monolith(
     }
     ServiceSpec {
         name: "monolith", executable_package: "server", http_port,
-        edge_port: None, player_port: Some(player_port), dependencies: vec![], env,
+        edge_port: None, client_port: Some(client_port), dependencies: vec![], env,
         overrideable_env,
         // One process hosts every module + both planes + pgpipe + the scheduler's fire
         // connection. Fits PG_SESSION_BUDGET by the const assertion in this module.

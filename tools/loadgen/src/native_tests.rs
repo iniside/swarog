@@ -271,7 +271,7 @@ const NATIVE_OVERRIDES: [(&str, &str); 8] = [
     ("DATABASE_URL", "the run database loadgen_native on the host Postgres"),
     ("ACCOUNTS_OIDC_ISSUER", "the run's HTTP port"),
     ("PORT", "loopback bind on the run's HTTP port"),
-    ("PLAYER_EDGE_ADDR", "loopback QUIC bind"),
+    ("CLIENT_EDGE_ADDR", "loopback QUIC bind"),
     ("TLS_MODE", "off: the generators dial loopback"),
     ("EDGE_CA_CERT", "the run CA"),
     ("EDGE_CA_KEY", "the run CA"),
@@ -328,7 +328,7 @@ fn the_native_server_env_is_pinned() {
     let expected: Vec<(&str, String)> = [
         ("DATABASE_URL", "postgres://gamebackend:gamebackend@localhost:5432/loadgen_native?sslmode=disable".to_string()),
         ("PORT", "127.0.0.1:18080".to_string()),
-        ("PLAYER_EDGE_ADDR", "127.0.0.1:19100".to_string()),
+        ("CLIENT_EDGE_ADDR", "127.0.0.1:19100".to_string()),
         ("DATABASE_POOL_MAX_CONNECTIONS", "100".to_string()),
         ("TLS_MODE", "off".to_string()),
         ("EDGE_CA_CERT", ca.join("edge-ca.crt").display().to_string()),
@@ -345,12 +345,12 @@ fn the_native_server_env_is_pinned() {
         ("ADMIN_COOKIE_SECURE", "0".to_string()),
         ("MAIL_PROVIDER", "log".to_string()),
         ("MAIL_FROM", "dev@localhost".to_string()),
-        ("PLAYER_MAX_CONNS_PER_IP", "100000".to_string()),
+        ("CLIENT_MAX_CONNS_PER_IP", "100000".to_string()),
         ("PUSH_MAX_CONNECTIONS_PER_IP", "100000".to_string()),
-        ("PLAYER_RATE_LIMIT_RPS", "1000000".to_string()),
-        ("PLAYER_RATE_LIMIT_BURST", "1000000".to_string()),
-        ("PLAYER_CONN_RATE_LIMIT_RPS", "1000000".to_string()),
-        ("PLAYER_CONN_RATE_LIMIT_BURST", "1000000".to_string()),
+        ("CLIENT_RATE_LIMIT_RPS", "1000000".to_string()),
+        ("CLIENT_RATE_LIMIT_BURST", "1000000".to_string()),
+        ("CLIENT_CONN_RATE_LIMIT_RPS", "1000000".to_string()),
+        ("CLIENT_CONN_RATE_LIMIT_BURST", "1000000".to_string()),
         ("PUSH_INVOKE_IP_RPS", "1000000".to_string()),
         ("PUSH_INVOKE_IP_BURST", "1000000".to_string()),
         ("PUSH_INBOUND_RPS", "1000000".to_string()),
@@ -862,7 +862,7 @@ fn generator_and_smoke_argv_and_env() {
     let generator = generator_command(program, &target, load, out);
     let mut expected: Vec<String> = shared.iter().map(|arg| arg.to_string()).collect();
     expected.extend(
-        ["--players", "2000", "--ramp-per-sec", "50", "--duration-secs", "120", "--party-hold-secs", "30", "--out-dir", "/run/loadgen/current"]
+        ["--users", "2000", "--ramp-per-sec", "50", "--duration-secs", "120", "--party-hold-secs", "30", "--out-dir", "/run/loadgen/current"]
             .map(String::from),
     );
     assert_eq!(args(&generator), expected);

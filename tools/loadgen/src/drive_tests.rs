@@ -21,7 +21,7 @@ fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
 #[test]
 fn flags_parse_and_win_over_env() {
     let parsed = parse(
-        &args("--http-base http://server:8080 --players 7 --think-ms 10 --fronts 100,0,0 --out-dir /out --api-key k1 --smoke"),
+        &args("--http-base http://server:8080 --users 7 --think-ms 10 --fronts 100,0,0 --out-dir /out --api-key k1 --smoke"),
         &env(&[("LOADGEN_PLAYERS", "99"), ("LOADGEN_DURATION_SECS", "30"), ("HOSTNAME", "abc123")]),
     )
     .expect("parse");
@@ -58,8 +58,8 @@ fn defaults_are_the_plan_defaults() {
 
 #[test]
 fn bad_flags_are_refused() {
-    assert!(parse(&args("--players"), &env(&[])).is_err());
-    assert!(parse(&args("--players 0"), &env(&[])).is_err());
+    assert!(parse(&args("--users"), &env(&[])).is_err());
+    assert!(parse(&args("--users 0"), &env(&[])).is_err());
     assert!(parse(&args("--bogus 1"), &env(&[])).is_err());
     assert!(parse(&[], &env(&[("LOADGEN_RAMP_PER_SEC", "fast")])).is_err());
     assert!(FrontRatio::parse("40,30").is_err());
@@ -96,10 +96,10 @@ fn think_time_is_jittered_around_its_mean() {
 
 #[test]
 fn a_ramp_that_cannot_start_every_player_in_the_duration_is_refused() {
-    let err = parse(&args("--players 101 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).expect_err("refused");
+    let err = parse(&args("--users 101 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).expect_err("refused");
     assert!(err.contains("--duration-secs 10"), "{err}");
-    assert!(parse(&args("--players 100 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).is_ok(), "the last player starts at 9.9 s");
-    assert!(parse(&args("--players 101 --ramp-per-sec 10 --duration-secs 10 --smoke"), &env(&[])).is_ok());
+    assert!(parse(&args("--users 100 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).is_ok(), "the last player starts at 9.9 s");
+    assert!(parse(&args("--users 101 --ramp-per-sec 10 --duration-secs 10 --smoke"), &env(&[])).is_ok());
 }
 
 #[test]
@@ -134,7 +134,7 @@ async fn the_report_counts_planned_started_and_set_up_players() {
     drop(closed);
     let out_dir = std::env::temp_dir().join(format!("loadgen-drive-test-{}", std::process::id()));
     let parsed = parse(
-        &args(&format!("--http-base {base} --players 3 --ramp-per-sec 100 --duration-secs 5 --think-ms 0 --fronts 100,0,0 --out-dir {}", out_dir.display())),
+        &args(&format!("--http-base {base} --users 3 --ramp-per-sec 100 --duration-secs 5 --think-ms 0 --fronts 100,0,0 --out-dir {}", out_dir.display())),
         &env(&[("HOSTNAME", "counts")]),
     )
     .expect("parse");

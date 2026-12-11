@@ -20,7 +20,7 @@ use crate::native::{self, CpuSet, DriveTarget, DriveTiming, Fleet, GeneratorLoad
 use crate::report;
 use crate::stats::unix_ms_now;
 
-pub const USAGE: &str = "loadgen run --players <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
+pub const USAGE: &str = "loadgen run --users <n> --duration-secs <d> [--generators <g>] [--ramp-per-sec <r>] \
 [--fronts <http,quic,ws>] [--api-key <key>] [--party-hold-secs <h>] [--smoke-only] [--server-cpu <n>] \
 [--generator-cpus <cpu-list>] [--server-bin <path>] [--psql <path>]";
 
@@ -94,11 +94,11 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--smoke-only" => smoke_only = true,
-            "--players" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--api-key" | "--party-hold-secs"
+            "--users" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--api-key" | "--party-hold-secs"
             | "--server-cpu" | "--generator-cpus" | "--server-bin" | "--psql" => {
                 let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
                 match flag.as_str() {
-                    "--players" => players = Some(number(flag, value)?),
+                    "--users" => players = Some(number(flag, value)?),
                     "--generators" => generators = Some(number(flag, value)?),
                     "--duration-secs" => duration = Some(number(flag, value)?),
                     "--ramp-per-sec" => ramp = Some(number(flag, value)?),
@@ -146,14 +146,14 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         }
         return Ok(run);
     }
-    run.players = positive("--players", players)?;
+    run.players = positive("--users", players)?;
     run.duration_secs = positive("--duration-secs", duration)?;
     run.generators = match generators {
         Some(count) => positive("--generators", Some(count))?,
         None => default_generators(run.players, ratio),
     };
     if run.generators > run.players {
-        return Err(format!("loadgen: --generators {} is more than --players {}", run.generators, run.players));
+        return Err(format!("loadgen: --generators {} is more than --users {}", run.generators, run.players));
     }
     run.ramp_per_sec = match ramp {
         Some(rate) => positive("--ramp-per-sec", Some(rate))?,

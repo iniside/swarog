@@ -320,7 +320,7 @@ fn fake_service(
         executable_package,
         http_port,
         edge_port: None,
-        player_port: None,
+        client_port: None,
         dependencies: vec![],
         env: Default::default(),
         overrideable_env: &[],

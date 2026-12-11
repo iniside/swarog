@@ -19,7 +19,7 @@
 //! `APIKEYS_DEV_ALLOW=1` is explicitly set.
 //!
 //! Two public planes, one shared `FrontDoor`: HTTP (`PORT`, default `:8082`) and the
-//! player-facing QUIC front (`PLAYER_EDGE_ADDR`, default `:9100`) — server-cert-only
+//! player-facing QUIC front (`CLIENT_EDGE_ADDR`, default `:9100`) — server-cert-only
 //! TLS, bearer-in-envelope auth verified once at the front against the matched op's
 //! `AuthReq`, method allow-listed dispatch (never a blind prefix relay). Ports are set
 //! by the run scripts, not here.
@@ -90,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     // One shared player-facing QUIC server for this process; `Gateway::with_player_edge`
     // installs the front's dispatch handler onto it during `init`, and `app::run`
     // `listen`s the same handle after Build — this IS the QUIC player front door.
-    let player = Arc::new(Mutex::new(edge::PlayerServer::new()));
+    let player = Arc::new(Mutex::new(edge::ClientPlaneServer::new()));
 
     // No provider modules: `Stub`s stand in for every fronted provider, so this process
     // hosts no schema and every op dispatches Remote over the edge. `remote` is generic
@@ -115,7 +115,7 @@ async fn main() -> anyhow::Result<()> {
     //
     // The credential-admission budget (`CREDENTIAL_ADMISSION_TIMEOUT_MS`) is likewise
     // resolved here: one deadline bounding the front door's api-key + session verify
-    // on both planes (unset → the gateway module's 5s default). It, `PLAYER_EDGE_ADDR`
+    // on both planes (unset → the gateway module's 5s default). It, `CLIENT_EDGE_ADDR`
     // and the TLS front stay env-sourced in BOTH modes — they are this process's own
     // config, not a peer's address, so the agent has nothing to say about them.
     let source = addrs::addr_source_from_env()?;
