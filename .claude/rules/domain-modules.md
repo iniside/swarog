@@ -160,8 +160,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `branch_head`, `merged_heads` (at most 100 candidates; the walk is `modules/lore/src/ancestry.rs`) and
   `default_branch` (loreserver's `RepositoryGet`; `None` for an unknown repository or one naming no default branch).
   Without a configured loreserver each answers Unavailable. `lore.branch_created` carries `pushed_by` when the stream
-  heard that branch's push before the reconcile that first saw it, and `seeded` when `lore.branch_heads` held no
-  branch of the repository before that reconcile; a branch created unseeded with no pusher waits in
+  heard that branch's push before the reconcile that first saw it, and `seeded` when that reconcile is the
+  repository's first committed one (`lore.reconciled_repositories`, written in its transaction; a first reconcile
+  listing no branch counts, a branch after every branch was deleted is unseeded); a branch created unseeded with no pusher waits in
   `lore.first_pushes`, and its first head change is emitted as `lore.branch_pushed` with `first_push`.
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
   schema `review`; contracts `reviewapi`, `reviewevents`). Fourteen `#[http]` player ops under

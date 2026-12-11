@@ -160,6 +160,11 @@ CREATE TABLE IF NOT EXISTS lore.branch_heads (
 	CONSTRAINT branch_heads_pkey PRIMARY KEY (repository, branch)
 );
 
+CREATE TABLE IF NOT EXISTS lore.reconciled_repositories (
+	repository bytea CONSTRAINT reconciled_repositories_pkey PRIMARY KEY
+	                 REFERENCES lore.repositories (id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS lore.first_pushes (
 	repository bytea NOT NULL,
 	branch     bytea NOT NULL,

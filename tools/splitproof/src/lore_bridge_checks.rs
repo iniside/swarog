@@ -401,7 +401,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     bearers.sort();
     bearers.dedup();
     let tokens: Vec<(bool, String)> = bearers.iter().map(|b| service_token(b, issuer)).collect();
-    let want_created = json!({"repository": repo, "branch": hex(&branch), "branch_name": "main", "head": hex(&h1)});
+    let want_created = json!({"repository": repo, "branch": hex(&branch), "branch_name": "main", "head": hex(&h1), "pushed_by": null, "seeded": true});
     p.check(
         &format!("[LB1{tag}] a granted repository registered by SQL, the fake holding branch main at H1 and no lock -> the bridge's first reconcile emits exactly one lore.branch_created at H1 and no lore.branch_pushed; the fake saw BranchList, Query and Subscribe for the repository, every bearer a service token accounts minted for {PROOF_LORE_BRIDGE_CLIENT_ID} (iss {issuer}, aud {PROOF_LORE_AUDIENCE}, is_service_account)"),
         created.len() == 1
@@ -446,7 +446,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
 
     let want_pushed = json!({
         "repository": repo, "branch": hex(&branch), "branch_name": "main", "previous_head": hex(&h1), "head": hex(&h2),
-        "pushed_by": null, "revision_number": null,
+        "pushed_by": null, "revision_number": null, "first_push": false,
     });
     let audit_pushed = audited(pool, "lore.branch_pushed", pushed.first()).await?;
     p.check(

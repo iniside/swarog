@@ -8,13 +8,14 @@
 //! the only catch for an event dropped while a stream stays open.
 //!
 //! A push event is held per branch, so two pushes on two branches each name their pusher, until a
-//! stream reconcile lists the branch at the pushed revision or the push is older than [`HOLD`]; a
-//! reconcile matches a push by its exact revision, so a held push never names the pusher of another
-//! head. Loreserver's `BranchList` can show a push only after its event arrived, so a stream
+//! committed reconcile, the stream's or the sweep's, lists the branch at the pushed revision, or the
+//! push is older than [`HOLD`]; a reconcile matches a push by its exact revision, so a held push
+//! never names the pusher of another head. Loreserver's `BranchList` can show a push only after its event arrived, so a stream
 //! reconcile that leaves a held push unmatched asks for another one [`FIRST_RECHECK`] later, the
 //! wait doubling with each, after at most [`RECHECKS`] such reconciles per push; the sweep and any
-//! later stream reconcile still match it until it is [`HOLD`] old. The sweep reads a copy of the
-//! held pushes younger than [`HOLD`], so a push the sweep commits first still names its pusher.
+//! later stream reconcile still match it until it is [`HOLD`] old. Every reconcile reads a copy of
+//! the held pushes younger than [`HOLD`] and none takes them, so whichever of a stream reconcile and
+//! the sweep commits the pushed head first names its pusher.
 //!
 //! A push event also names the repository's last pusher: the stream keeps the user of the latest
 //! push it heard, and the repository's apply loop, before its next reconcile, writes it to the row's
@@ -51,7 +52,7 @@ use tokio::time::Instant;
 use crate::catalog::{FIRST_BACKOFF, MAX_BACKOFF};
 use crate::client::LoreClient;
 use crate::leader::Health;
-use crate::reconcile::{reconcile, reconcile_listing, Heads, Hint, CONCURRENT_RECONCILES, READ_DEADLINE};
+use crate::reconcile::{reconcile_listing, Heads, Hint, CONCURRENT_RECONCILES, READ_DEADLINE};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
 use crate::token::is_setup_error;
@@ -107,7 +108,8 @@ pub(crate) struct Activity {
     wake: Notify,
     /// A reconcile is asked for and has not started yet.
     pending: AtomicBool,
-    /// The latest push the stream reported on each branch, by branch id, while it is held.
+    /// The latest push the stream reported on each branch, by branch id, while it is held; the
+    /// stream's reconciles and the sweep read copies, and only [`Activity::settle`] drops one.
     pushes: Mutex<BTreeMap<Vec<u8>, Held>>,
     /// The user of the latest push heard, until the apply loop writes it as the last push.
     last_pusher: Mutex<Option<String>>,
@@ -149,13 +151,26 @@ impl Activity {
         self.lock_pushes().values().filter(|held| held.fresh(hold)).map(|held| held.hint.clone()).collect()
     }
 
-    /// Puts back the pushes a reconcile took; a push heard since the take is newer than the taken
-    /// one of its branch.
-    fn hold_again(&self, taken: impl IntoIterator<Item = Held>) {
-        let mut kept = self.lock_pushes();
-        for held in taken {
-            kept.entry(held.hint.branch.clone()).or_insert(held);
+    /// Drops the held pushes older than `hold` and those a committed reconcile's listing `heads`
+    /// shows at their revision; `None` is a reconcile that listed nothing (the row absent).
+    fn settle(&self, heads: Option<&Heads>, hold: Duration) {
+        self.lock_pushes().retain(|_, held| match heads {
+            Some(heads) => held.unmatched_after(heads, hold),
+            None => held.fresh(hold),
+        });
+    }
+
+    /// Counts one more recheck on each push of `copied` still held with fewer than [`RECHECKS`],
+    /// answering the fewest such count before it, if any.
+    fn recheck(&self, copied: &[Hint]) -> Option<u32> {
+        let mut held = self.lock_pushes();
+        let mut due: Vec<&mut Held> =
+            held.values_mut().filter(|held| held.rechecks < RECHECKS && copied.contains(&held.hint)).collect();
+        let fewest = due.iter().map(|held| held.rechecks).min()?;
+        for held in &mut due {
+            held.rechecks += 1;
         }
+        Some(fewest)
     }
 
     pub(crate) fn hints(&self) -> usize {
@@ -353,9 +368,16 @@ impl Streams {
         let shared = &self.shared;
         let mut failed = 0;
         for repository in &listed {
-            let pushes = self.followers.get(repository).map(|follower| follower.activity.pushes(shared.hold)).unwrap_or_default();
+            let activity = self.followers.get(repository).map(|follower| follower.activity.clone());
+            let pushes = activity.as_ref().map(|activity| activity.pushes(shared.hold)).unwrap_or_default();
             self.swept += 1;
-            if let Err(e) = reconcile(&shared.bound, &shared.pool, &shared.bus, &shared.lore, repository, &pushes).await {
+            let reconciled =
+                reconcile_listing(&shared.bound, &shared.pool, &shared.bus, &shared.lore, repository, &pushes, READ_DEADLINE)
+                    .await;
+            if let (Ok((_, heads)), Some(activity)) = (&reconciled, &activity) {
+                activity.settle(heads.as_ref(), shared.hold);
+            }
+            if let Err(e) = reconciled {
                 if is_setup_error(&e) {
                     return Err(e);
                 }
@@ -488,28 +510,17 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
         if let Some(by) = pusher {
             write_last_push(&shared.pool, repository, &by).await;
         }
-        let taken = std::mem::take(&mut *activity.lock_pushes());
-        let pushes: Vec<Hint> = taken.values().map(|held| held.hint.clone()).collect();
+        let pushes = activity.pushes(shared.hold);
         let reconciled =
             reconcile_listing(&shared.bound, &shared.pool, &shared.bus, &shared.lore, repository, &pushes, READ_DEADLINE)
                 .await;
         match reconciled {
             Ok((_, heads)) => {
                 retry = shared.first_retry;
-                let mut unmatched: Vec<Held> = match heads {
-                    Some(heads) => {
-                        taken.into_values().filter(|held| held.unmatched_after(&heads, shared.hold)).collect()
-                    }
-                    None => taken.into_values().filter(|held| held.fresh(shared.hold)).collect(),
-                };
-                let fewest = unmatched.iter().map(|held| held.rechecks).filter(|n| *n < RECHECKS).min();
-                if let Some(fewest) = fewest {
+                activity.settle(heads.as_ref(), shared.hold);
+                if let Some(fewest) = activity.recheck(&pushes) {
                     recheck = Some(Instant::now() + shared.first_recheck * 2u32.pow(fewest));
-                    for held in unmatched.iter_mut().filter(|held| held.rechecks < RECHECKS) {
-                        held.rechecks += 1;
-                    }
                 }
-                activity.hold_again(unmatched);
                 activity.reconciles.fetch_add(1, Ordering::SeqCst);
             }
             Err(e) => {
@@ -519,7 +530,6 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
                     retry_in = ?retry,
                     "lore bridge: a hinted reconcile failed"
                 );
-                activity.hold_again(taken.into_values());
                 tokio::time::sleep(retry).await;
                 retry = (retry * 2).min(MAX_BACKOFF);
                 activity.ask();

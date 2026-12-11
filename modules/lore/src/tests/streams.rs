@@ -5,7 +5,7 @@
 //! committed, a push listed only after its event (an existing branch, a new one, or one first listed
 //! at its creation head) names its pusher through a later reconcile, rechecks stop after their cap
 //! and a push older than the hold is dropped and hidden from the sweep, the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
-//! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is
+//! off or still reading, opens a new repository's stream and closes an unregistered one's, a complete sweep is
 //! recorded in the readiness, and a refused setup costs one mint and ends the sweep at its first
 //! repository; the board shows each stream's opens and last error, drops a closed stream and
 //! empties when the streams drop. Each test's sweep is scoped to its own repositories. Waits poll for a state with a
@@ -321,7 +321,7 @@ async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
         pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "the sweep committed the push with its pusher");
-    assert_eq!(activity.held_pushes(), 1, "only a stream reconcile drops the push");
+    assert_eq!(activity.held_pushes(), 0, "the sweep's listing matched the push, so it drops it");
     drop(streams);
 }
 
@@ -462,12 +462,44 @@ async fn a_push_older_than_the_hold_is_hidden_from_the_sweep_and_dropped() {
     streams.sweep().await.unwrap();
     let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xbb), None)];
     assert_eq!(events(&rig.pool, &id).await, want, "the sweep is not offered the stale push");
-    assert_eq!(activity.held_pushes(), 1, "the sweep reads a copy");
+    assert_eq!(activity.held_pushes(), 0, "the sweep's committed reconcile drops the stale push");
+    drop(streams);
+}
 
-    rig.set_head(0xcc);
+/// A sweep that commits a pushed head while the stream's reconcile of that push is parked in its
+/// read names the pusher, as the branch's first push: the stream's reconcile reads a copy of the held
+/// push and leaves it for the sweep, and its own commit after the sweep's emits nothing more.
+#[tokio::test]
+async fn a_sweep_committing_a_push_before_the_stream_reconcile_names_its_pusher() {
+    let Some(rig) = rig().await else { return };
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    rig.set_head(0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]);
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+    rig.set_heads(0xaa, 0xbb);
     rig.fake.publish(lock_event(&id));
-    until("a stream reconcile on another head", || activity.reconciles() == 3).await;
-    assert_eq!(activity.held_pushes(), 0, "the stream reconcile drops the stale push");
+    until("a reconcile creating the branch with no pusher", || activity.reconciles() == 2).await;
+
+    let (entered, release) = rig.hold_branch_list();
+    rig.set_heads(0xaa, 0xcc);
+    rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 3));
+    entered.notified().await;
+    streams.sweep().await.unwrap();
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        created_new(&id, &side_at(0xbb), None),
+        first_pushed(&id, &side_at(0xbb), &side_at(0xcc), Some(&push_hint(&SIDE, 0xcc, "bob", 3))),
+    ];
+    assert_eq!(events(&rig.pool, &id).await, want, "the sweep's first push names its pusher");
+    assert_eq!(activity.held_pushes(), 0, "the sweep's listing matched the push");
+
+    release.notify_one();
+    until("the parked stream reconcile", || activity.reconciles() == 3).await;
+    assert_eq!(events(&rig.pool, &id).await, want, "the stream's reconcile adds nothing");
     drop(streams);
 }
 

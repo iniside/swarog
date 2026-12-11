@@ -376,6 +376,40 @@ async fn an_unseeded_branch_without_a_pusher_emits_its_first_push_once() {
     assert_eq!(events(&pool, &id).await, want, "one first push, then plain pushes");
 }
 
+/// `seeded` marks only the branches the repository's first committed reconcile lists: one that
+/// listed no branch still counts as the first, a branch after every branch was deleted is unseeded,
+/// and a rebuilt state (the reconcile record gone with the heads) seeds again.
+#[tokio::test]
+async fn seeded_follows_the_first_committed_reconcile_not_an_empty_state() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    let reads = FakeReads::default();
+    assert_eq!(reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(0));
+
+    let (main, dev) = (branch(MAIN, "main", 0xaa), branch(DEV, "dev", 0xbb));
+    reads.set_branches(vec![main.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    assert_eq!(events(&pool, &id).await, vec![created_new(&id, &main, None)], "the first reconcile listed no branch");
+    assert_eq!(first_pushes(&pool, &id).await, vec![MAIN.to_vec()]);
+
+    reads.set_branches(vec![]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    reads.set_branches(vec![dev.clone()]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    assert_eq!(events(&pool, &id).await.last(), Some(&created_new(&id, &dev, None)), "after every branch was deleted");
+    assert_eq!(first_pushes(&pool, &id).await, vec![DEV.to_vec()]);
+
+    for rebuild in ["DELETE FROM lore.branch_heads WHERE repository = $1", "DELETE FROM lore.reconciled_repositories WHERE repository = $1"] {
+        sqlx::query(rebuild).bind(&id[..]).execute(&pool).await.unwrap();
+    }
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    assert_eq!(events(&pool, &id).await.last(), Some(&created(&id, &dev)), "a rebuilt state seeds again");
+    assert!(first_pushes(&pool, &id).await.is_empty(), "a seeded creation awaits no first push");
+}
+
 /// A deleted branch's first-push record goes with it, and an unregistered repository's too.
 #[tokio::test]
 async fn a_deleted_branch_or_repository_drops_its_first_push_record() {

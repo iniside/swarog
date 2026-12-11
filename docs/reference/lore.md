@@ -150,13 +150,15 @@ reconciles every granted repository each period. Events are state differences, n
 reads is one push A→C, and A→B→A or a lock plus unlock inside one window emit nothing. A branch rename emits no event.
 `lore.branch_pushed` and `lore.branch_created` name the pusher (`pushed_by`) when the stream heard a push of that
 branch at the new head before the reconcile; a branch first seen without one (by the sweep, while the stream was down,
-or after a rebuilt `lore` schema) names none. `lore.branch_created` carries `seeded`: true when `lore.branch_heads`
-held no branch of the repository before that reconcile (its first reconcile, or a rebuilt `lore` schema), so the
-branch may be old. A branch created unseeded with no pusher is recorded in `lore.first_pushes` until the reconcile
+or after a rebuilt `lore` schema) names none. `lore.branch_created` carries `seeded`: true when the reconcile is the
+repository's first committed one, recorded in `lore.reconciled_repositories` in that reconcile's transaction (so
+after a re-registration or a rebuilt `lore` schema too), and the branch may be old; a first reconcile that listed no
+branch still counts, and a branch created after every branch was deleted is unseeded. A branch created unseeded with no pusher is recorded in `lore.first_pushes` until the reconcile
 that first lists it at another head, which deletes the record and emits that `lore.branch_pushed` with
 `first_push` true; a deleted branch's record goes with its `lore.branch_heads` row. loreserver sends a push's event
-before `BranchList` shows it, so the stream holds a push until a listing shows its branch at that revision or the
-push is 5 minutes old; a push matches by exact revision only, so holding it never names the pusher of another head.
+before `BranchList` shows it, so the stream holds a push until the listing of a committed reconcile (the stream's or
+the sweep's) shows its branch at that revision or the push is 5 minutes old; each reconcile reads a copy of the held
+pushes and none takes them, so whichever commits the pushed head first names the pusher; a push matches by exact revision only, so holding it never names the pusher of another head.
 After each of the first 4 stream reconciles that leave a push unmatched the stream reconciles again, waiting 1 s,
 then 2 s, 4 s and 8 s (a reconcile a new event asks for sooner takes the waiting one's place); later stream reconciles
 and the sweep still match the push, and the sweep is offered only held pushes younger than 5 minutes

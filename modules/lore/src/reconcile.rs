@@ -2,6 +2,8 @@
 //! locks, in `lore.branch_heads` and `lore.locks`, and the transaction that diffs a fresh read
 //! of Lore against it and emits one durable `loreevents` event per difference, each with its
 //! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs.
+//! `lore.reconciled_repositories` names each repository a reconcile committed for, so a branch
+//! is created `seeded` only by the first one, whatever it listed.
 //! `lore.first_pushes` holds the branches created with no pusher after the repository's first
 //! reconcile, until the reconcile that emits their first head change with `first_push` set; a
 //! branch's row goes with its `lore.branch_heads` row. The
@@ -99,7 +101,9 @@ type LockRow = (Vec<u8>, Vec<u8>, String, String, Option<i64>);
 /// After [`TRIES`] moved generations it fails, for the caller's backoff. A row gone or not granted
 /// before a read or when the bump misses is [`Reconciled::Absent`], whichever try it is, so a
 /// reconcile whose row an unregister deleted during its read writes nothing and never fails. Any
-/// failure, a read past [`READ_DEADLINE`] included, rolls everything back.
+/// failure, a read past [`READ_DEADLINE`] included, rolls everything back. The bridge calls
+/// [`reconcile_listing`], which also answers the listing; this form is the tests'.
+#[cfg(test)]
 pub(crate) async fn reconcile(
     bound: &Semaphore,
     pool: &PgPool,
@@ -111,6 +115,7 @@ pub(crate) async fn reconcile(
     reconcile_within(bound, pool, bus, reads, repository, hints, READ_DEADLINE).await
 }
 
+#[cfg(test)]
 pub(crate) async fn reconcile_within(
     bound: &Semaphore,
     pool: &PgPool,
@@ -195,7 +200,16 @@ async fn apply_branches(
             .bind(&repository[..])
             .fetch_all(&mut *conn)
             .await?;
-    let seeded = rows.is_empty();
+    // Seeded: this is the repository's first committed reconcile, so every branch it lists is one
+    // the bridge never saw created; a reconcile that listed no branch still counts as the first.
+    let seeded = sqlx::query(
+        "INSERT INTO lore.reconciled_repositories (repository) VALUES ($1) ON CONFLICT (repository) DO NOTHING",
+    )
+    .bind(&repository[..])
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        == 1;
     let mut known: BTreeMap<BranchKey, (String, Vec<u8>)> =
         rows.into_iter().map(|(branch, name, head)| (branch, (name, head))).collect();
     let seen: BTreeMap<BranchKey, Branch> = branches.into_iter().map(|branch| (branch.id.clone(), branch)).collect();

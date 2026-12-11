@@ -156,8 +156,7 @@ CREATE TABLE IF NOT EXISTS review.auto_opens (
     not_before    timestamptz NOT NULL DEFAULT now(),
     created_at    timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT auto_opens_source_key UNIQUE (repository, source_branch)
-);
-DROP TABLE IF EXISTS review.awaiting_pushes;"#;
+);"#;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
     opsapi::Error::internal(e.to_string())
