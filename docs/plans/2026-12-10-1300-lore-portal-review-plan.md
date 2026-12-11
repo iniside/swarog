@@ -520,6 +520,21 @@ with the public client token (an anonymous visitor, or a signed-in player with n
     subscription, for a branch awaiting its first push, removes that record and queues the `auto_opens` row when the
     push names a pusher (D4: no pusher, nothing). D2, D3 and D5 unchanged; a branch that existed before this change and
     never had a `branch_created` delivery gets no draft.
+- (f) Errata (2026-12-11, review of (e), approved by the owner "przerob"): (e)'s review side cannot tell a new branch
+  from one lore saw for the first time after a schema rebuild (both are `branch_created` with no pusher), and its
+  "first push" spans two subscriptions with no order between them. Lore decides both instead:
+  - Lore: `lore.branch_created` gains `seeded: bool` (serde default false): true when `lore.branch_heads` held no row
+    for that repository before this reconcile (a first sighting or a rebuild). A branch created unseeded with no
+    pusher is recorded in a new table `lore.first_pushes` (repository, branch id; a new table, so no drop of the
+    `lore` schema); the reconcile that first lists it at another head removes the record in the same transaction and
+    emits that `lore.branch_pushed` with `first_push: true` (serde default false). A deleted branch drops its record.
+  - Lore hold rule: a held hint is dropped only when a reconcile used it or it is older than 5 minutes; the "listed
+    head moved past it" drop goes (matching is by exact revision, so holding cannot misattribute, and the drop lost the
+    real flow absent → creation head → pushed head). `Activity::pushes()` hands the sweep only hints younger than 5
+    minutes.
+  - Review: the draft is queued from `lore.branch_created` naming a pusher with `seeded` false, or from
+    `lore.branch_pushed` with `first_push` and a pusher; `review.awaiting_pushes` and its purge and 7-day drop go
+    (DROP TABLE in migrate). D2-D5 unchanged. (c)'s promise holds again: a rebuild or first sighting opens nothing.
 
 ### Step 19: Branch switcher on Files and History (added 2026-12-11, approved by the owner 2026-12-11)
 
