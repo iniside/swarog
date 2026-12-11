@@ -214,11 +214,11 @@ impl Reviews {
             if player_id == author_id {
                 return Err((INVALID, "the author cannot be a reviewer"));
             }
-            if reviewers.iter().any(|r| r["player_id"] == player_id.as_str()) {
+            if reviewers.iter().any(|r| r["user_id"] == player_id.as_str()) {
                 return Err((INVALID, "a reviewer is named twice"));
             }
-            let state = before.iter().find(|r| r["player_id"] == player_id.as_str()).map_or("requested".into(), |r| r["state"].clone());
-            reviewers.push(json!({ "player_id": player_id, "handle": handle, "state": state }));
+            let state = before.iter().find(|r| r["user_id"] == player_id.as_str()).map_or("requested".into(), |r| r["state"].clone());
+            reviewers.push(json!({ "user_id": player_id, "handle": handle, "state": state }));
         }
         Ok(reviewers)
     }
@@ -234,7 +234,7 @@ impl Reviews {
             .filter(|m| author.is_empty() || m["author_id"] == author.as_str())
             .filter(|m| {
                 reviewer.is_empty()
-                    || self.reviewers.get(text(m, "id").as_str()).is_some_and(|r| r.iter().any(|r| r["player_id"] == reviewer.as_str()))
+                    || self.reviewers.get(text(m, "id").as_str()).is_some_and(|r| r.iter().any(|r| r["user_id"] == reviewer.as_str()))
             })
             .cloned()
             .collect();
@@ -385,9 +385,9 @@ impl Reviews {
             return Err((INVALID, "the author cannot review their own merge request"));
         }
         self.open(id)?;
-        let reviewer = json!({ "player_id": caller, "handle": self.handle_of(&caller), "state": state });
+        let reviewer = json!({ "user_id": caller, "handle": self.handle_of(&caller), "state": state });
         let reviewers = self.reviewers.entry(id.to_string()).or_default();
-        match reviewers.iter_mut().find(|r| r["player_id"] == caller.as_str()) {
+        match reviewers.iter_mut().find(|r| r["user_id"] == caller.as_str()) {
             Some(held) => *held = reviewer.clone(),
             None => reviewers.push(reviewer.clone()),
         }

@@ -97,7 +97,7 @@ pub(crate) async fn fixture() -> Fixture {
         let mine = id(reviews.add(REPO, &branch_hex(MINE), &main, "Mine open", PLAYER_ID, "open"));
         let theirs = id(reviews.add(REPO, &branch_hex("feature/theirs"), &main, "Theirs open", BOB, "open"));
         let elsewhere = id(reviews.add(OTHER, &branch_hex("feature/else"), &main, "Elsewhere open", BOB, "open"));
-        let reviewer = json!({ "player_id": BOB, "handle": BOB_HANDLE, "state": "approved" });
+        let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved" });
         reviews.reviewers.insert(mine.clone(), vec![reviewer]);
         (mine, theirs, elsewhere)
     };
@@ -661,7 +661,7 @@ async fn a_conflict_hidden_in_linked_content_is_never_clean() {
 #[tokio::test]
 async fn changes_requested_heads_the_box_with_no_merge_commands() {
     let f = fixture().await;
-    let reviewer = json!({ "player_id": BOB, "handle": BOB_HANDLE, "state": "changes_requested" });
+    let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "changes_requested" });
     f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), vec![reviewer]);
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");

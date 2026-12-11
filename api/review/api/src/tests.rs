@@ -1,6 +1,6 @@
 //! `describe()` for `review`: the routed op set, each op's path wildcard and its retry mode.
 
-use crate::{player_rpc, RepositoryCount, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_CURSOR_BYTES};
+use crate::{user_rpc, RepositoryCount, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_VIEWED_CURSOR_BYTES};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
@@ -23,11 +23,11 @@ const MUTATIONS: [&str; 10] = [
 
 #[test]
 fn describe_covers_exactly_the_player_ops() {
-    let described: BTreeSet<String> = player_rpc::describe().ops.into_iter().map(|o| o.method).collect();
+    let described: BTreeSet<String> = user_rpc::describe().ops.into_iter().map(|o| o.method).collect();
     let expected: BTreeSet<String> = READS.iter().chain(MUTATIONS.iter()).map(|m| m.to_string()).collect();
     assert_eq!(described, expected);
     let routed: BTreeSet<String> =
-        player_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
+        user_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
     assert_eq!(routed, expected);
 }
 
@@ -37,7 +37,7 @@ fn only_reads_are_retry_safe() {
     let overlap: Vec<&str> = MUTATIONS.into_iter().filter(|m| reads.contains(m)).collect();
     assert!(overlap.is_empty(), "listed as both a read and a mutation: {overlap:?}");
     let by_method: BTreeMap<String, RetryMode> =
-        player_rpc::describe().ops.into_iter().map(|o| (o.method, o.retry_mode)).collect();
+        user_rpc::describe().ops.into_iter().map(|o| (o.method, o.retry_mode)).collect();
     let expected: BTreeMap<String, RetryMode> = READS
         .iter()
         .map(|m| (m.to_string(), RetryMode::OnceAfterReconnect))
@@ -48,7 +48,7 @@ fn only_reads_are_retry_safe() {
 
 #[test]
 fn every_op_is_a_player_post_and_ids_ride_the_path() {
-    for op in player_rpc::describe().ops {
+    for op in user_rpc::describe().ops {
         assert_eq!(op.auth, AuthReq::User, "{}", op.method);
         assert_eq!(op.verb, "POST", "{}", op.method);
         let path_args: Vec<_> = op
@@ -70,7 +70,7 @@ fn every_op_is_a_player_post_and_ids_ride_the_path() {
 #[test]
 fn every_op_answers_its_success_code() {
     let success: BTreeMap<String, u16> =
-        player_rpc::describe().ops.into_iter().map(|o| (o.method, o.success)).collect();
+        user_rpc::describe().ops.into_iter().map(|o| (o.method, o.success)).collect();
     let expected: BTreeMap<String, u16> = [
         ("review.close", 200),
         ("review.comment", 201),
@@ -105,7 +105,7 @@ fn viewed_cursor_cap_holds_the_cursor_of_a_longest_path() {
 #[test]
 fn the_portal_open_counts_client_is_the_contract() {
     let source = include_str!("../../../../portal/src/gateway/review.rs");
-    let op = player_rpc::describe().ops.into_iter().find(|o| o.method == "review.openCounts").unwrap();
+    let op = user_rpc::describe().ops.into_iter().find(|o| o.method == "review.openCounts").unwrap();
     let path = op.path.trim_start_matches('/');
     assert!(source.contains(&format!("self.call(\"{path}\", ")), "the portal calls {path}");
     let params: Vec<&str> = op.args.iter().map(|a| a.param.as_str()).collect();

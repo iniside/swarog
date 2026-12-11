@@ -4,7 +4,7 @@
 //! sibling `partyrpc`, which expands this crate's metadata-callback macro, so THIS crate
 //! never depends on `edge`.
 //!
-//! One capability: [`Player`], the `#[http]` player face.
+//! One capability: [`User`], the `#[http]` player face.
 //!
 //! **Scalars here are `i64` and `String` only.** `tools/csharp-client-gen`'s type lattice
 //! does not model `bool`, `u32` or `usize`, and every `#[http]`-reachable DTO field is
@@ -18,11 +18,11 @@
 //! [`opsapi::Status::Invalid`].
 //!
 //! **Ordering.** `revision` is drawn from ONE global sequence. The stamping ops are
-//! [`Player::create`], [`Player::accept`], [`Player::leave`], [`Player::kick`],
-//! [`Player::promote`], [`Player::set_ready`], a lease-expiry removal and a
+//! [`User::create`], [`User::accept`], [`User::leave`], [`User::kick`],
+//! [`User::promote`], [`User::set_ready`], a lease-expiry removal and a
 //! `player.deleted` purge removal; each stamps the party and every player whose
 //! membership it changes. Lease renewal never stamps. A purge removal is NOT pushed:
-//! the remaining members learn of it through [`Player::get`].
+//! the remaining members learn of it through [`User::get`].
 //!
 //! A member's view carries the party's revision; a "no party" view carries the caller's
 //! own last membership-change revision, `0` if it never had one. Client rule, for op
@@ -33,8 +33,8 @@
 //! when applying an equal-revision snapshot.
 //!
 //! **Liveness.** Membership is a lease: every op by a member renews it, and a member whose
-//! lease expires is removed as if it had called [`Player::leave`]. A client keeps its
-//! membership with [`Player::heartbeat`]. Renewal changes no `revision` and pushes nothing.
+//! lease expires is removed as if it had called [`User::leave`]. A client keeps its
+//! membership with [`User::heartbeat`]. Renewal changes no `revision` and pushes nothing.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -44,17 +44,17 @@ use serde::{Deserialize, Serialize};
 /// Upper bound on members per party, counted under the party's lock.
 pub const MAX_MEMBERS: i64 = 8;
 
-/// A member's ready state after [`Player::set_ready`] with this value.
+/// A member's ready state after [`User::set_ready`] with this value.
 pub const READY: &str = "ready";
-/// A member's ready state on joining, and after [`Player::set_ready`] with this value.
+/// A member's ready state on joining, and after [`User::set_ready`] with this value.
 pub const NOT_READY: &str = "not_ready";
 
 /// Push topic carrying a [`PartyView`] to every current member after a committed stamping
 /// op (except a purge removal), and a "no party" view to a member just removed.
-/// Best-effort: the authority is [`Player::get`].
+/// Best-effort: the authority is [`User::get`].
 pub const PUSH_STATE_TOPIC: &str = "party.state";
-/// Push topic carrying an [`InviteView`] to the invitee after [`Player::invite`].
-/// Best-effort: the authority is [`Player::invites`].
+/// Push topic carrying an [`InviteView`] to the invitee after [`User::invite`].
+/// Best-effort: the authority is [`User::invites`].
 pub const PUSH_INVITE_TOPIC: &str = "party.invite";
 
 /// Seconds an invite stays acceptable after it is (re)issued.
@@ -67,7 +67,7 @@ pub const INVITE_TTL_SECS: i64 = 120;
 /// committed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberView {
-    pub player_id: String,
+    pub user_id: String,
     pub handle: String,
     /// [`READY`] or [`NOT_READY`].
     pub ready: String,
@@ -106,7 +106,7 @@ pub struct HeartbeatView {
     /// RFC3339; EMPTY when the caller is in no party.
     pub lease_until: String,
     /// The party's revision, or the caller's own last membership-change revision (`0` if
-    /// none) when in no party — the same value [`Player::get`] would answer.
+    /// none) when in no party — the same value [`User::get`] would answer.
     pub revision: i64,
 }
 
@@ -114,10 +114,10 @@ pub struct HeartbeatView {
 /// body.
 ///
 /// Mutations are NOT `#[retry_safe]`: a replay after an ambiguous failure cannot be told
-/// apart from a second, intentional call, so the client re-reads with [`Player::get`].
+/// apart from a second, intentional call, so the client re-reads with [`User::get`].
 #[rpc(prefix = "party")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// Creates a party led by the caller. A caller already in a party is
     /// [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/party/create", auth = "user", success = 201)]
@@ -161,19 +161,19 @@ pub trait Player: Send + Sync {
     #[http(verb = "POST", path = "/party/leave", auth = "user", success = 200)]
     async fn leave(&self, identity: Identity) -> Result<PartyView, Error>;
 
-    /// LEADER ONLY. Removes `player_id` from the caller's party. The caller itself is
-    /// [`opsapi::Status::Invalid`] — use [`Player::leave`] — checked BEFORE the leader
+    /// LEADER ONLY. Removes `user_id` from the caller's party. The caller itself is
+    /// [`opsapi::Status::Invalid`] — use [`User::leave`] — checked BEFORE the leader
     /// check, so a non-leader self-kick is also `Invalid`. Otherwise a non-leader caller or
     /// a target not in the caller's party is [`opsapi::Status::NotFound`].
     #[http(verb = "POST", path = "/party/kick", auth = "user", success = 200)]
-    async fn kick(&self, identity: Identity, player_id: String) -> Result<PartyView, Error>;
+    async fn kick(&self, identity: Identity, user_id: String) -> Result<PartyView, Error>;
 
-    /// LEADER ONLY. Hands leadership to `player_id`. The caller itself is
+    /// LEADER ONLY. Hands leadership to `user_id`. The caller itself is
     /// [`opsapi::Status::Invalid`], checked BEFORE the leader check, so a non-leader
     /// self-promote is also `Invalid`. Otherwise a non-leader caller or a target not in the
     /// caller's party is [`opsapi::Status::NotFound`].
     #[http(verb = "POST", path = "/party/promote", auth = "user", success = 200)]
-    async fn promote(&self, identity: Identity, player_id: String)
+    async fn promote(&self, identity: Identity, user_id: String)
         -> Result<PartyView, Error>;
 
     /// Sets the caller's own ready state to [`READY`] or [`NOT_READY`]; any other value is

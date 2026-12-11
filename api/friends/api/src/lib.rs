@@ -161,7 +161,7 @@ pub trait User: Send + Sync {
     /// Drops the relation named by `edge_id`. EITHER party may remove, in either state,
     /// so this also withdraws a request the caller itself authored. NOT `#[retry_safe]`:
     /// a replay after a successful removal is a [`opsapi::Status::NotFound`] (404),
-    /// exactly like `notificationsapi::Player::delete`. Same directory-outage 503 as
+    /// exactly like `notificationsapi::User::delete`. Same directory-outage 503 as
     /// [`User::accept`], and for the same reason.
     #[http(verb = "DELETE", path = "/friends/{id}", auth = "user",
            success = 204, path_args(edge_id = "id"))]

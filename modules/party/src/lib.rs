@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use accountsapi::Directory;
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
-use partyapi::Player;
+use partyapi::User;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -278,7 +278,7 @@ impl Module for Party {
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("party.register ran twice"))?;
         ctx.registry()
-            .provide::<dyn Player>(partyapi::player_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn User>(partyapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -334,7 +334,7 @@ impl Module for Party {
             },
         );
 
-        for op in partyapi::player_rpc::operations(svc.clone()) {
+        for op in partyapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
@@ -345,11 +345,11 @@ impl Module for Party {
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
-                partyrpc::player_rpc::register_server(server, svc.clone());
+                partyrpc::user_rpc::register_server(server, svc.clone());
             }),
         );
 
-        ctx.contribute(opsapi::DESCRIBE_SLOT, partyrpc::player_rpc::describe());
+        ctx.contribute(opsapi::DESCRIBE_SLOT, partyrpc::user_rpc::describe());
 
         // Dark until `start` seeds the stamp: an unstarted sweep reads ready.
         let liveness = self.liveness.clone();

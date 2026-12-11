@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine;
 use notificationsapi::{
-    Notification, Page, Player, DEFAULT_PAGE_LIMIT, MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES,
+    Notification, Page, User, DEFAULT_PAGE_LIMIT, MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES,
     MAX_CURSOR_BYTES, MAX_FILE_BYTES, MAX_KIND_BYTES, MAX_PAGE_LIMIT, MAX_REPOSITORY_BYTES,
     MAX_SUBJECT_BYTES, MAX_TITLE_BYTES, PUSH_NEW_TOPIC,
 };
@@ -57,7 +57,7 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 /// calendar is checked HERE and the statement has no timestamp arm to map: a digit-SHAPED
 /// but impossible instant (`2026-13-45`, `2026-02-30`, hour 25, year 0000) is `Status::Invalid`
 /// like any other malformed cursor, where letting it through would raise 22008 in Postgres
-/// and answer 500 — contradicting the contract's own promise on `Player::list`.
+/// and answer 500 — contradicting the contract's own promise on `User::list`.
 ///
 /// Accepting a value does NOT mean this module minted it (an attacker can encode any real
 /// instant); it means the keyset is well-formed, which is all a keyset predicate needs.
@@ -286,8 +286,8 @@ pub(crate) fn validate_new(n: &NewNotification<'_>) -> Result<(), Error> {
 /// It carries NO row id, and cannot: the durable half of [`Service::deliver_on`] runs
 /// INSIDE the plane's delivery transaction, which commits after the handler returns, so a
 /// pushed id would name a row that a rollback plus the at-least-once redelivery never
-/// commits — and `Player::mark_read`/`delete` answer `NotFound` for it. An id-free nudge
-/// costs the client one idempotent `Player::list` call against a durable inbox instead.
+/// commits — and `User::mark_read`/`delete` answer `NotFound` for it. An id-free nudge
+/// costs the client one idempotent `User::list` call against a durable inbox instead.
 ///
 /// That list call can also LOSE a race, and the client must tolerate it: on the durable
 /// path this message reaches the sink inside the delivery transaction, so a refetch that
@@ -328,7 +328,7 @@ impl Service {
     /// `NoSink` is silent: it is the normal answer in a process with no front and no
     /// backplane, and `Push` itself logs the first occurrence.
     fn nudge(&self, player_id: &str) {
-        let target = Target::Player(player_id.to_string());
+        let target = Target::User(player_id.to_string());
         let msg = Message::new(PUSH_NEW_TOPIC, PUSH_NEW_PAYLOAD);
         if let Err(e) = self.push.send(&target, &msg) {
             if !matches!(e, push::Error::NoSink) {
@@ -405,7 +405,7 @@ impl Service {
     ///
     /// The key's shape is enforced HERE, not at the form: this is the only operator entry to
     /// the insert authority (neither it nor [`Service::deliver_on`] leaves the crate —
-    /// `Service` escapes only as `dyn Player`), so refusing anything but an operator key is
+    /// `Service` escapes only as `dyn User`), so refusing anything but an operator key is
     /// what stops any caller from claiming a row in the durable half of the shared dedup
     /// column and silently suppressing that event's notification.
     ///
@@ -456,7 +456,7 @@ impl Service {
 }
 
 #[async_trait]
-impl Player for Service {
+impl User for Service {
     /// The player id comes from `identity` (gateway-verified), NEVER from a body field — so
     /// a client cannot page another player's inbox.
     async fn list(

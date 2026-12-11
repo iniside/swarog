@@ -4,7 +4,7 @@
 //! production validators real writes and real requests traverse.
 
 use controlplane::{EntityRef, InvokeCall, Provider as _};
-use notificationsapi::Player as _;
+use notificationsapi::User as _;
 use opsapi::Identity;
 use sqlx::PgPool;
 use std::collections::BTreeMap;
@@ -93,7 +93,7 @@ pub fn conformance_dedup_key_rejected(len: usize) -> bool {
     })
 }
 
-/// The paging cursor's cap, executed through `notificationsapi::Player::list` ITSELF rather
+/// The paging cursor's cap, executed through `notificationsapi::User::list` ITSELF rather
 /// than through the codec below it, so deleting the op's `decode_cursor` call turns this
 /// case red as surely as deleting the cap does.
 ///
@@ -124,7 +124,7 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
-/// `mark_all_read`'s `up_to` cap, executed through `notificationsapi::Player::mark_all_read`
+/// `mark_all_read`'s `up_to` cap, executed through `notificationsapi::User::mark_all_read`
 /// ITSELF on the same verdict discrimination as [`conformance_cursor_rejected`]: at the cap
 /// the value answers `MALFORMED_CURSOR`, one byte over the cap answers first, and neither
 /// reaches the store behind the dead pool.

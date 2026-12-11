@@ -7,7 +7,7 @@
 //! `Invalid` can come only from that field's own check. Deleting the check sends the long value
 //! on to the loreserver call too, and the case goes red.
 //!
-//! Every `loreapi::Player` probe runs the op on a `LorePlayer` with no bridge and an authz that
+//! Every `loreapi::User` probe runs the op on a `LorePlayer` with no bridge and an authz that
 //! answers Unavailable and an anonymous client configured, as a player: within the cap `create`,
 //! `delete`, `protect`, `locks`, `my_locks` and `public_locks` (as the anonymous client) reach the
 //! missing loreserver and `list` and `public_list` (as the
@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use accountsapi::{ClientDirectory, ClientSummary, Directory, UserSummary};
 use authzapi::{Actions, AuthzQuery, AuthzWrite, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use controlplane::{InvokeCall, Provider as _};
-use loreapi::{Player as _, Revisions};
+use loreapi::{User as _, Revisions};
 use opsapi::{Error, Identity};
 
 use crate::admin::{AccessDeps, LoreAdmin, REPOS_CREATE};
@@ -59,7 +59,7 @@ pub const MAX_HANDLE_BYTES: usize = loreapi::MAX_HANDLE_BYTES;
 pub const MAX_ROLE_BYTES: usize = loreapi::MAX_ROLE_BYTES;
 /// A player id `change_member`, `remove_member` and `users` take.
 #[doc(hidden)]
-pub const MAX_PLAYER_ID_BYTES: usize = loreapi::MAX_PLAYER_ID_BYTES;
+pub const MAX_USER_ID_BYTES: usize = loreapi::MAX_USER_ID_BYTES;
 /// The most player ids one `users` call takes.
 #[doc(hidden)]
 pub const MAX_USER_IDS: usize = loreapi::MAX_USER_IDS;

@@ -1,6 +1,6 @@
 //! `lorerpc` — the lore domain's GENERATED transport glue: the edge-dependent half of the
 //! `#[rpc]` codegen, expanded from `loreapi`'s metadata-callback macro through
-//! [`rpc_macro::generate_glue`]. `revisions_rpc` and `player_rpc` carry the `Client`, `register_server`
+//! [`rpc_macro::generate_glue`]. `revisions_rpc` and `user_rpc` carry the `Client`, `register_server`
 //! and `provide_remote`.
 //!
 //! Rule 5: reached ONLY by the `lore` module itself, `remote` and `cmd/*` binaries, never by a
@@ -12,7 +12,7 @@ use loreapi::*;
 use opsapi::{Error, Identity};
 
 loreapi::lore_revisions_meta!(rpc_macro::generate_glue);
-loreapi::lore_player_meta!(rpc_macro::generate_glue);
+loreapi::lore_user_meta!(rpc_macro::generate_glue);
 
 /// The client-registration closures for a process where `lore` lives in a PEER process,
 /// consumed by [`remote::Stub`]: each provides its trait's edge-backed `Client` under the

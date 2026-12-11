@@ -4,7 +4,7 @@
 //! macro, so THIS crate never depends on `edge`.
 //!
 //! The inbox is player-owned state: every op takes its caller `Identity` as the leading
-//! param (injected by the gateway after bearer verification) and never a `player_id` body
+//! param (injected by the gateway after bearer verification) and never a `user_id` body
 //! field, so a client can only ever reach its own rows.
 //!
 //! **Scalars here are `i64` and `String` only.** `tools/csharp-client-gen`'s type lattice
@@ -38,19 +38,19 @@ pub const MAX_SUBJECT_BYTES: usize = 64;
 /// Byte cap on [`Notification::file`].
 pub const MAX_FILE_BYTES: usize = 1024;
 
-/// Byte cap on the opaque paging cursor accepted by [`Player::list`]. A longer cursor is
+/// Byte cap on the opaque paging cursor accepted by [`User::list`]. A longer cursor is
 /// `Status::Invalid` (400) before it is decoded.
 pub const MAX_CURSOR_BYTES: usize = 128;
 
-/// Upper bound on [`Player::list`]'s `limit`; a larger value is clamped to this, not
+/// Upper bound on [`User::list`]'s `limit`; a larger value is clamped to this, not
 /// rejected.
 pub const MAX_PAGE_LIMIT: i64 = 100;
 
-/// The page size [`Player::list`] uses when `limit == 0`.
+/// The page size [`User::list`] uses when `limit == 0`.
 pub const DEFAULT_PAGE_LIMIT: i64 = 25;
 
 /// The `topic` of the server->client push frame this module sends when a row lands in a
-/// player's inbox. Its meaning is exactly "your inbox changed, call [`Player::list`]": the
+/// player's inbox. Its meaning is exactly "your inbox changed, call [`User::list`]": the
 /// frame carries no row id, and a client that receives it may still read an unchanged list
 /// (the durable write path sends before its transaction commits).
 ///
@@ -88,12 +88,12 @@ pub struct Notification {
     pub line: i64,
 }
 
-/// One page of [`Player::list`], newest first.
+/// One page of [`User::list`], newest first.
 ///
 /// `next_cursor` is opaque and EMPTY when the page is the last one — a caller pages until
 /// it is empty, never on a short page. `newest` is the position of `items[0]`, opaque in the
 /// same encoding, and EMPTY when `items` is: a screen hands the `newest` of the first page it
-/// showed to [`Player::mark_all_read`], with the filters it listed that page with.
+/// showed to [`User::mark_all_read`], with the filters it listed that page with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
     pub items: Vec<Notification>,
@@ -108,7 +108,7 @@ pub struct Page {
 /// events instead.
 #[rpc(prefix = "notifications")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// The caller's own notifications, newest first. An empty `cursor` starts at the
     /// newest row; `limit == 0` means [`DEFAULT_PAGE_LIMIT`] and a `limit` above
     /// [`MAX_PAGE_LIMIT`] is clamped to it. A negative `limit`, or a cursor that is
@@ -133,7 +133,7 @@ pub trait Player: Send + Sync {
 
     /// Stamps read every unread row of the caller that matches `repository` and `kind`
     /// and sorts at or below `up_to`. A screen passes the filters it listed with (empty
-    /// filters nothing, as in [`Player::list`]) and the [`Page::newest`] of its first page,
+    /// filters nothing, as in [`User::list`]) and the [`Page::newest`] of its first page,
     /// so a row it did not show — another repository's, or one that arrives later — stays
     /// unread. A player's rows are stamped `created_at` in commit order, so a row committed
     /// after the page was listed sorts above `up_to`, also when a reconnect replays the
@@ -163,7 +163,7 @@ pub trait Player: Send + Sync {
     async fn mark_read(&self, identity: Identity, notification_id: String) -> Result<(), Error>;
 
     /// Removes one of the caller's rows. NOT `#[retry_safe]`: a replay after a successful
-    /// delete is a `Status::NotFound` (404), exactly like `charactersapi::Player::delete`.
+    /// delete is a `Status::NotFound` (404), exactly like `charactersapi::User::delete`.
     #[http(verb = "DELETE", path = "/notifications/{id}", auth = "user",
            success = 204, path_args(notification_id = "id"))]
     async fn delete(&self, identity: Identity, notification_id: String) -> Result<(), Error>;

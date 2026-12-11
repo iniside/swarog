@@ -151,9 +151,9 @@ impl Fixture {
     fn members(&self) {
         self.gateway.state.lock().unwrap().members = Some(serde_json::json!({
             "members": [
-                { "player": PLAYER_ID, "handle": HANDLE, "role": "admin" },
-                { "player": "p-jonas", "handle": "jonas.l", "role": "creator" },
-                { "player": "p-elena", "handle": "elena.p", "role": "lead" },
+                { "user": PLAYER_ID, "handle": HANDLE, "role": "admin" },
+                { "user": "p-jonas", "handle": "jonas.l", "role": "creator" },
+                { "user": "p-elena", "handle": "elena.p", "role": "lead" },
             ],
             "grantable": ["viewer", "developer", "lead", "admin"],
         }));
@@ -436,7 +436,7 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
     assert!(page.contains(elena), "{page}");
     let change = format!(r#"<form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{href}/members/change">"#);
     assert_eq!(page.matches(&change).count(), 2, "{page}");
-    assert!(page.contains(r#"name="player" value="p-elena"><input type="hidden" name="shown_role" value="lead">"#), "{page}");
+    assert!(page.contains(r#"name="user" value="p-elena"><input type="hidden" name="shown_role" value="lead">"#), "{page}");
     assert!(page.contains(&format!(r#"formaction="{href}/members/remove">Remove</button>"#)), "{page}");
     // The add form offers the grantable roles only, developer first chosen.
     assert!(page.contains(&format!(r#"<form class="form" method="post" action="{href}/members">"#)), "{page}");
@@ -457,8 +457,8 @@ async fn the_settings_tab_knows_the_callers_own_row_by_player_id_never_the_handl
     let f = fixture(&["read", "admin"]).await;
     f.gateway.state.lock().unwrap().members = Some(serde_json::json!({
         "members": [
-            { "player": "p-other", "handle": HANDLE, "role": "lead" },
-            { "player": PLAYER_ID, "handle": "aiko.renamed", "role": "admin" },
+            { "user": "p-other", "handle": HANDLE, "role": "lead" },
+            { "user": PLAYER_ID, "handle": "aiko.renamed", "role": "admin" },
         ],
         "grantable": ["viewer"],
     }));
@@ -486,8 +486,8 @@ async fn a_member_write_without_the_csrf_token_is_refused_and_calls_no_op() {
     let f = fixture(&["read", "admin"]).await;
     for (path, form) in [
         ("members", "handle=elena.p&role=developer"),
-        ("members/change", "player=p-jonas&role=lead&shown_role=creator"),
-        ("members/remove", "csrf=wrong&player=p-jonas&shown_role=creator"),
+        ("members/change", "user=p-jonas&role=lead&shown_role=creator"),
+        ("members/remove", "csrf=wrong&user=p-jonas&shown_role=creator"),
     ] {
         let response = f.post(&format!("/r/{REPO}/{path}"), form).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
@@ -499,10 +499,10 @@ async fn a_member_write_without_the_csrf_token_is_refused_and_calls_no_op() {
 async fn each_member_write_calls_its_op_as_the_user_and_goes_back_to_the_settings_tab() {
     let cases = [
         ("members", "handle=elena.p&role=developer", serde_json::json!({ "handle": "elena.p", "role": "developer" })),
-        ("members/change", "player=p-jonas&role=lead&shown_role=creator",
-         serde_json::json!({ "player": "p-jonas", "role": "lead", "shown_role": "creator" })),
-        ("members/remove", "player=p-jonas&role=creator&shown_role=creator",
-         serde_json::json!({ "player": "p-jonas", "shown_role": "creator" })),
+        ("members/change", "user=p-jonas&role=lead&shown_role=creator",
+         serde_json::json!({ "user": "p-jonas", "role": "lead", "shown_role": "creator" })),
+        ("members/remove", "user=p-jonas&role=creator&shown_role=creator",
+         serde_json::json!({ "user": "p-jonas", "shown_role": "creator" })),
     ];
     for (path, form, sent) in cases {
         let f = fixture(&["read", "admin"]).await;
@@ -556,7 +556,7 @@ async fn each_change_or_remove_refusal_is_its_banner_on_the_members() {
         let f = fixture(&["read", "admin"]).await;
         f.members();
         f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
-        let form = f.signed("player=p-jonas&role=lead&shown_role=creator");
+        let form = f.signed("user=p-jonas&role=lead&shown_role=creator");
         let response = f.post(&format!("/r/{REPO}/{path}"), &form).await;
         assert_eq!(response.status(), status, "{path} {reason}");
         let page = body(response).await;
@@ -584,7 +584,7 @@ async fn a_member_write_refused_for_another_reason_is_the_failure_page() {
         let f = fixture(&["read", "admin"]).await;
         f.members();
         f.gateway.state.lock().unwrap().write_status = Some((status, reason.to_string()));
-        let form = f.signed("handle=elena.q&player=p-jonas&role=lead&shown_role=creator");
+        let form = f.signed("handle=elena.q&user=p-jonas&role=lead&shown_role=creator");
         let response = f.post(&format!("/r/{REPO}/{path}"), &form).await;
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR, "{path} {reason}");
         let page = body(response).await;

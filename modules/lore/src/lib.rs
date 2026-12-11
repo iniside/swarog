@@ -207,7 +207,7 @@ const PUBLIC_CLIENT_VAR: &str = "LORE_PUBLIC_CLIENT_ID";
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
 
-/// The lore module. It serves the `loreapi::Player` ops (`player.rs`), mounts `lore.user.v1`
+/// The lore module. It serves the `loreapi::User` ops (`player.rs`), mounts `lore.user.v1`
 /// (`grpc.rs`) and serves `loreapi::Revisions` on the internal edge.
 pub struct Lore {
     env: Env,
@@ -400,16 +400,16 @@ impl Module for Lore {
             public_client: public_client.clone(),
             players: directory.clone(),
         });
-        for op in loreapi::player_rpc::operations(player.clone()) {
+        for op in loreapi::user_rpc::operations(player.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
         }
         ctx.contribute(
             edge::EDGE_SLOT,
-            edge::EdgeReg::new(move |server| lorerpc::player_rpc::register_server(server, player.clone())),
+            edge::EdgeReg::new(move |server| lorerpc::user_rpc::register_server(server, player.clone())),
         );
-        ctx.contribute(opsapi::DESCRIBE_SLOT, lorerpc::player_rpc::describe());
+        ctx.contribute(opsapi::DESCRIBE_SLOT, lorerpc::user_rpc::describe());
         let default_role_query = query.clone();
         let access = admin::AccessDeps { query, write: write.clone(), players: directory, clients };
         let mut admin = admin::LoreAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);

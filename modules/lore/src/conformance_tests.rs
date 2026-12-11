@@ -44,10 +44,10 @@ fn every_player_probe_refuses_one_byte_over_its_cap() {
     capped(conformance_list_cursor_rejected, MAX_CURSOR_BYTES);
     capped(conformance_add_member_handle_rejected, MAX_HANDLE_BYTES);
     capped(conformance_add_member_role_rejected, MAX_ROLE_BYTES);
-    capped(conformance_change_member_player_rejected, MAX_PLAYER_ID_BYTES);
+    capped(conformance_change_member_player_rejected, MAX_USER_ID_BYTES);
     capped(conformance_change_member_role_rejected, MAX_ROLE_BYTES);
     capped(conformance_change_member_shown_role_rejected, MAX_ROLE_BYTES);
-    capped(conformance_remove_member_player_rejected, MAX_PLAYER_ID_BYTES);
+    capped(conformance_remove_member_player_rejected, MAX_USER_ID_BYTES);
     capped(conformance_remove_member_shown_role_rejected, MAX_ROLE_BYTES);
     capped(conformance_protect_branch_rejected, MAX_BRANCH_NAME_BYTES);
     capped(conformance_locks_branch_rejected, MAX_BRANCH_NAME_BYTES);
@@ -55,7 +55,7 @@ fn every_player_probe_refuses_one_byte_over_its_cap() {
     capped(conformance_my_locks_cursor_rejected, MAX_CURSOR_BYTES);
     capped(conformance_public_locks_branch_rejected, MAX_BRANCH_NAME_BYTES);
     capped(conformance_public_locks_cursor_rejected, MAX_CURSOR_BYTES);
-    capped(conformance_users_id_rejected, MAX_PLAYER_ID_BYTES);
+    capped(conformance_users_id_rejected, MAX_USER_ID_BYTES);
     capped(conformance_users_id_count_rejected, MAX_USER_IDS);
     assert!(conformance_users_id_rejected(0), "an empty player id must be refused");
 }

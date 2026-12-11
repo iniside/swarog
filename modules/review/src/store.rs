@@ -357,7 +357,7 @@ impl Store {
         .bind(state)
         .fetch_one(conn)
         .await?;
-        Ok(Reviewer { player_id, handle, state })
+        Ok(Reviewer { user_id: player_id, handle, state })
     }
 
     /// How many files `player_id` marked viewed on the merge request, and whether `file` is one.
@@ -713,7 +713,7 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(player_id, handle, state)| Reviewer { player_id, handle, state })
+            .map(|(player_id, handle, state)| Reviewer { user_id: player_id, handle, state })
             .collect())
     }
 

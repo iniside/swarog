@@ -33,7 +33,7 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
     start: bus::StartPosition::Genesis,
 };
 
-pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::PLAYER_PURGE;
+pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
 
 /// Players one fire claims, and so the player locks its delivery transaction holds.
 pub(crate) const PLAYERS_PER_FIRE: i64 = 64;

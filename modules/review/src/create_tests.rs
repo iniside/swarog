@@ -40,7 +40,7 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
         let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.merge_request, mr);
         assert_eq!(view.reviewers.len(), 1);
-        assert_eq!(view.reviewers[0].player_id, bob);
+        assert_eq!(view.reviewers[0].user_id, bob);
         assert_eq!(view.reviewers[0].handle, "Bob#0002");
         assert_eq!(view.reviewers[0].state, REVIEWER_REQUESTED);
         assert_eq!(view.approvals, 0);

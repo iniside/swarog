@@ -10,7 +10,7 @@ use asyncevents::testing::TestTransport;
 use bus::AnyTx;
 use lifecycle::{Context, Module};
 use opsapi::Status;
-use partyapi::Player as _;
+use partyapi::User as _;
 use sqlx::PgPool;
 
 use crate::tests::*;

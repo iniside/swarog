@@ -7,7 +7,7 @@ use super::*;
 use crate::catalog::{role_decls, PUBLIC_ROLE, REPO_CREATOR_ROLE};
 use crate::client::LazyClient;
 use crate::members::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_PLAYER, MALFORMED_ROLE, MAY_NOT_MANAGE, MEMBER_CHANGED,
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_USER, MALFORMED_ROLE, MAY_NOT_MANAGE, MEMBER_CHANGED,
     MEMBER_ROLE_NOT_HELD, NOT_A_ROLE, ROLE_NOT_HELD, UNKNOWN_HANDLE,
 };
 use crate::player::LorePlayer;
@@ -15,7 +15,7 @@ use crate::service::{Service, READ};
 use crate::store::Store;
 use accountsapi::Directory;
 use authzapi::{AuthzQuery, AuthzWrite, GrantsPage, CREATOR_ROLE};
-use loreapi::{Member, Members, Player, MAX_HANDLE_BYTES, MAX_PLAYER_ID_BYTES, MAX_ROLE_BYTES};
+use loreapi::{Member, Members, User, MAX_HANDLE_BYTES, MAX_USER_ID_BYTES, MAX_ROLE_BYTES};
 use std::sync::Mutex;
 
 /// The anonymous client a public repository grants `public-viewer`.
@@ -363,7 +363,7 @@ async fn members_names_player_holders_by_handle_without_a_bridge_and_leaves_out_
     t.authz.grant_globally("p-lead", "lead");
 
     let members = t.player.members(as_player("p-admin"), to_hex(&id)).await.unwrap();
-    let member = |player: &str, handle: &str, role: &str| Member { player: player.into(), handle: handle.into(), role: role.into() };
+    let member = |player: &str, handle: &str, role: &str| Member { user: player.into(), handle: handle.into(), role: role.into() };
     assert_eq!(
         members.members,
         vec![
@@ -461,7 +461,7 @@ async fn add_member_grants_the_role_to_the_handles_player_through_the_checked_gr
     let id = managed_by(&t, "p-admin", "manager").await;
 
     let added = t.player.add_member(as_player("p-admin"), to_hex(&id), "dee#0004".into(), "developer".into()).await.unwrap();
-    assert_eq!(added, Member { player: "p-new".into(), handle: "Dee#0004".into(), role: "developer".into() });
+    assert_eq!(added, Member { user: "p-new".into(), handle: "Dee#0004".into(), role: "developer".into() });
     assert_eq!(t.authz.checked(), vec![(to_hex(&id), "p-new".to_string(), None, "developer".to_string())]);
 }
 
@@ -547,7 +547,7 @@ async fn change_and_remove_write_through_the_checked_grant_and_revoke_without_a_
     t.authz.grant_on("p-new", &id, "developer");
 
     let changed = change(&t, "p-admin", &id, "p-dev", "developer", "viewer").await.unwrap();
-    assert_eq!(changed, Member { player: "p-dev".into(), handle: "bob#0002".into(), role: "developer".into() });
+    assert_eq!(changed, Member { user: "p-dev".into(), handle: "bob#0002".into(), role: "developer".into() });
     assert_eq!(t.authz.checked(), vec![(to_hex(&id), "p-dev".to_string(), Some("viewer".to_string()), "developer".to_string())]);
     remove(&t, "p-admin", &id, "p-new", "developer").await.unwrap();
     assert_eq!(t.authz.revoked(), vec![(to_hex(&id), "p-new".to_string(), "developer".to_string())]);
@@ -703,11 +703,11 @@ async fn change_and_remove_answer_not_found_forbidden_and_invalid_as_the_other_m
     assert_refused(remove(&t, "p-lead", &read_only, "p-new", "viewer").await, Status::Forbidden, MAY_NOT_MANAGE);
 
     let id = managed_by(&t, "p-admin", "admin").await;
-    let long_player = "p".repeat(MAX_PLAYER_ID_BYTES + 1);
+    let long_player = "p".repeat(MAX_USER_ID_BYTES + 1);
     let long_role = "a".repeat(MAX_ROLE_BYTES + 1);
     for player in ["", long_player.as_str()] {
-        assert_refused(change(&t, "p-admin", &id, player, "viewer", "viewer").await, Status::Invalid, MALFORMED_PLAYER);
-        assert_refused(remove(&t, "p-admin", &id, player, "viewer").await, Status::Invalid, MALFORMED_PLAYER);
+        assert_refused(change(&t, "p-admin", &id, player, "viewer", "viewer").await, Status::Invalid, MALFORMED_USER);
+        assert_refused(remove(&t, "p-admin", &id, player, "viewer").await, Status::Invalid, MALFORMED_USER);
     }
     assert_refused(change(&t, "p-admin", &id, "p-new", &long_role, "viewer").await, Status::Invalid, MALFORMED_ROLE);
     assert_refused(change(&t, "p-admin", &id, "p-new", "viewer", &long_role).await, Status::Invalid, MALFORMED_ROLE);

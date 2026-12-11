@@ -10,7 +10,7 @@ category = "services"
 
 # The review impl module: owns schema `review` (merge requests between two branches of a Lore
 # repository, their reviewers, comments and viewed files) and provides the player-facing
-# `reviewapi::Player` capability. An impl crate: no other module imports it.
+# `reviewapi::User` capability. An impl crate: no other module imports it.
 [dependencies]
 lifecycle = { workspace = true }
 registry = { workspace = true }

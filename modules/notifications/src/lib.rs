@@ -32,7 +32,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
-use notificationsapi::Player;
+use notificationsapi::User;
 
 /// The `notifications.messages` column list of [`SCHEMA_DDL`], held apart so
 /// [`message_columns`] reads it without touching the DDL. It reads it BY HAND, splitting at
@@ -162,7 +162,7 @@ impl Module for NotificationsModule {
             .map_err(|_| anyhow::anyhow!("notifications.register ran twice"))?;
 
         ctx.registry()
-            .provide::<dyn Player>(notificationsapi::player_rpc::REGISTRY_KEY, svc);
+            .provide::<dyn User>(notificationsapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -300,7 +300,7 @@ impl Module for NotificationsModule {
             purge_sweep,
         );
 
-        for op in notificationsapi::player_rpc::operations(svc.clone()) {
+        for op in notificationsapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
@@ -311,13 +311,13 @@ impl Module for NotificationsModule {
         ctx.contribute(
             edge::EDGE_SLOT,
             edge::EdgeReg::new(move |server| {
-                notificationsrpc::player_rpc::register_server(server, svc.clone());
+                notificationsrpc::user_rpc::register_server(server, svc.clone());
             }),
         );
 
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
-            notificationsrpc::player_rpc::describe(),
+            notificationsrpc::user_rpc::describe(),
         );
 
         // Contributed unconditionally: whichever process hosts notifications serves its admin panels.

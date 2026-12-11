@@ -173,7 +173,7 @@ async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
 
         fired(&f, &p, "audit-prune").await;
         assert_eq!(rows_in(&p, &repository).await, 2, "another schedule sweeps nothing");
-        fired(&f, &p, schedulerevents::schedule_names::PLAYER_PURGE).await;
+        fired(&f, &p, schedulerevents::schedule_names::USER_PURGE).await;
         assert_eq!(rows_in(&p, &repository).await, 0);
         assert_eq!(checks_in(&p, &repository).await, 0, "the repository's merge checks go with it");
         let comments = count(&p, "SELECT count(*) FROM review.comments WHERE merge_request_id = $1::uuid", &open.id).await;
@@ -219,7 +219,7 @@ async fn a_player_purge_deletes_their_requests_and_marks_and_clears_their_handle
         let view = f.svc.get(Identity::user(&author), other.id.clone(), String::new(), 0).await.unwrap();
         let comment = view.comments.iter().find(|c| c.id == said.id).expect("their comment stays");
         assert_eq!((comment.author_id.as_str(), comment.author_handle.as_str()), (gone.as_str(), ""));
-        let reviewer = view.reviewers.iter().find(|r| r.player_id == gone).expect("their review stays");
+        let reviewer = view.reviewers.iter().find(|r| r.user_id == gone).expect("their review stays");
         assert_eq!((reviewer.handle.as_str(), reviewer.state.as_str()), ("", REVIEWER_APPROVED));
         assert_eq!(view.approvals, 1);
         assert!(viewed_page(&f, &gone, &other.id, "", 0).await.unwrap().items.is_empty(), "their marks are gone");

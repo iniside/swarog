@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use partyapi::Player as _;
+use partyapi::User as _;
 
 use crate::sweep;
 use crate::tests::*;

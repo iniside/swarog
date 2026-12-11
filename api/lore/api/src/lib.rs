@@ -1,8 +1,8 @@
 //! `loreapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
-//! loreserver for a trusted peer, and the player-facing [`Player`] capability, which lists,
+//! loreserver for a trusted peer, and the player-facing [`User`] capability, which lists,
 //! creates and deletes the caller's repositories, manages their members, protects their branches, sets their visibility, reads their locks and names the players in their history. `#[rpc]` generates their transport-free surface
-//! into the child `revisions_rpc` and `player_rpc` modules; the edge-dependent glue lives in the
+//! into the child `revisions_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorerpc`.
 //!
 //! Every id is lowercase hex, as in `loreevents`: a repository and a branch are 32 characters,
@@ -37,7 +37,7 @@ pub const MAX_NAME_BYTES: usize = 255;
 /// Bytes of a repository description.
 pub const MAX_DESCRIPTION_BYTES: usize = 4096;
 
-/// Bytes of a [`Player::list`] cursor; a longer one is Invalid.
+/// Bytes of a [`User::list`] cursor; a longer one is Invalid.
 pub const MAX_CURSOR_BYTES: usize = 514;
 
 /// Bytes of a player's `Name#1234` handle, as accounts caps it; a longer one is Invalid.
@@ -47,12 +47,12 @@ pub const MAX_HANDLE_BYTES: usize = 133;
 pub const MAX_ROLE_BYTES: usize = 64;
 
 /// Bytes of a player id, as authz caps a principal id; an empty or longer one is Invalid.
-pub const MAX_PLAYER_ID_BYTES: usize = 64;
+pub const MAX_USER_ID_BYTES: usize = 64;
 
 /// Days after which a held [`Lock`] is stale, as the admin Locks pages count it.
 pub const STALE_LOCK_DAYS: u32 = 14;
 
-/// The most ids one [`Player::users`] call takes; more is Invalid [`reasons::TOO_MANY_IDS`].
+/// The most ids one [`User::users`] call takes; more is Invalid [`reasons::TOO_MANY_IDS`].
 pub const MAX_USER_IDS: usize = 256;
 
 /// Bytes of a branch name, as loreserver caps one (`branch::MAX_NAME_LEN` of `lore-revision`); an
@@ -68,17 +68,17 @@ pub struct Repository {
     pub name: String,
     /// The caller's lore actions on the repository, global and on it, in catalog order.
     pub actions: Vec<String>,
-    /// The description given to [`Player::create`]; `None` for a repository created another way
+    /// The description given to [`User::create`]; `None` for a repository created another way
     /// (Lore's CLI, the admin page).
     pub description: Option<String>,
-    /// The default branch's name as [`Player::create`] made it; `None` as for `description`.
+    /// The default branch's name as [`User::create`] made it; `None` as for `description`.
     pub default_branch: Option<String>,
     /// When lore's event bridge last heard a push on Lore's notification stream, RFC3339 in UTC;
     /// `None` before the first push it heard, and always without the bridge. A push made while
     /// the bridge's stream was down is not counted.
     pub last_push_at: Option<String>,
     /// The user id that push event named; `None` when `last_push_at` is, and always in a
-    /// [`Player::public_list`] row.
+    /// [`User::public_list`] row.
     pub last_push_by: Option<String>,
     /// That player's handle as accounts knows it, or the deleted-player name; `None` when
     /// `last_push_at` is, and when the accounts lookup failed.
@@ -87,14 +87,14 @@ pub struct Repository {
     pub locks: Option<u32>,
 }
 
-/// One page of [`Player::list`]. `next` is opaque and EMPTY when the page is the last one.
+/// One page of [`User::list`]. `next` is opaque and EMPTY when the page is the last one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryPage {
     pub repositories: Vec<Repository>,
     pub next: String,
 }
 
-/// The answer of [`Player::create`].
+/// The answer of [`User::create`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Created {
     /// 32 lowercase hex characters.
@@ -103,7 +103,7 @@ pub struct Created {
     pub visibility: Visibility,
 }
 
-/// The visibility a [`Player::create`] left the repository with.
+/// The visibility a [`User::create`] left the repository with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Visibility {
@@ -120,13 +120,13 @@ pub enum Visibility {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
     /// The player's id, which names the member in a later member write.
-    pub player: String,
+    pub user: String,
     /// The player's `Name#1234` handle.
     pub handle: String,
     pub role: String,
 }
 
-/// The answer of [`Player::members`].
+/// The answer of [`User::members`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Members {
     /// Ordered by handle.
@@ -136,9 +136,9 @@ pub struct Members {
     pub grantable: Vec<String>,
 }
 
-/// A player [`Player::users`] found.
+/// A player [`User::users`] found.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct User {
+pub struct UserProfile {
     /// The player id asked for.
     pub id: String,
     /// The player's `Name#1234` handle.
@@ -147,11 +147,11 @@ pub struct User {
     pub display_name: String,
 }
 
-/// The answer of [`Player::users`].
+/// The answer of [`User::users`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Users {
+pub struct UserProfiles {
     /// The players found, in no particular order; an id naming no player is left out.
-    pub users: Vec<User>,
+    pub users: Vec<UserProfile>,
 }
 
 /// A file lock Lore holds, as lore's event bridge last saw it.
@@ -175,7 +175,7 @@ pub struct Lock {
     pub stale: bool,
 }
 
-/// One page of [`Player::locks`] or [`Player::my_locks`], oldest lock first, those with no
+/// One page of [`User::locks`] or [`User::my_locks`], oldest lock first, those with no
 /// `locked_at` last. `next` is opaque and EMPTY when the page is the last one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockPage {
@@ -253,7 +253,7 @@ pub trait Revisions: Send + Sync {
 /// the member ops, `set_visibility` and `users` need none.
 #[rpc(prefix = "lore")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// One page of the granted repositories the caller can read, each with the caller's actions
     /// there and the fields of [`Repository`] lore keeps in its own tables, read in one query; the
     /// last pusher's handle comes from one accounts lookup per page; when that lookup fails the
@@ -266,7 +266,7 @@ pub trait Player: Send + Sync {
 
     /// One page of the granted repositories anyone may read without signing in: those on which
     /// lore's anonymous client (`LORE_PUBLIC_CLIENT_ID`) holds `read`, with the fields and the
-    /// paging of [`Player::list`]; `actions` is empty and `last_push_by` `None` in every row, so a
+    /// paging of [`User::list`]; `actions` is empty and `last_push_by` `None` in every row, so a
     /// visitor sees the pusher's handle, never the player id. Needs no identity, only the gateway's
     /// API key. With no anonymous client configured the page is empty.
     #[http(verb = "POST", path = "/lore/public/repositories/list", auth = "none", success = 200)]
@@ -299,15 +299,15 @@ pub trait Player: Send + Sync {
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error>;
 
     /// Gives the player whose handle is `handle` the role `role` on `repository`, under the
-    /// rules of [`Player::members`]. A role with an action the caller does not hold there is
+    /// rules of [`User::members`]. A role with an action the caller does not hold there is
     /// Forbidden; an unknown handle, or a role that cannot be given on a repository, is Invalid; a
     /// player who already holds a role there is Conflict.
     #[http(verb = "POST", path = "/lore/repositories/{id}/members", auth = "user", success = 201,
            path_args(repository = "id"))]
     async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error>;
 
-    /// Changes the role of `player` (a player id [`Player::members`] answered) on `repository`
-    /// from `shown_role` to `role`, under the rules of [`Player::add_member`] for `role`. The
+    /// Changes the role of `user` (a player id [`User::members`] answered) on `repository`
+    /// from `shown_role` to `role`, under the rules of [`User::add_member`] for `role`. The
     /// caller also needs every action of the member's current role (else Forbidden). A member
     /// whose role is no longer `shown_role`, or a player holding no role there, is Conflict asking
     /// for a reload; taking `owner` from the repository's last player holding it is Conflict
@@ -319,17 +319,17 @@ pub trait Player: Send + Sync {
         &self,
         identity: Identity,
         repository: String,
-        player: String,
+        user: String,
         role: String,
         shown_role: String,
     ) -> Result<Member, Error>;
 
-    /// Takes the role `shown_role` of `player` on `repository` away, under the member rules of
-    /// [`Player::change_member`]; removing the repository's last player holding `owner` is
+    /// Takes the role `shown_role` of `user` on `repository` away, under the member rules of
+    /// [`User::change_member`]; removing the repository's last player holding `owner` is
     /// Conflict (the repository is deleted instead).
     #[http(verb = "POST", path = "/lore/repositories/{id}/members/remove", auth = "user", success = 204,
            path_args(repository = "id"))]
-    async fn remove_member(&self, identity: Identity, repository: String, player: String, shown_role: String) -> Result<(), Error>;
+    async fn remove_member(&self, identity: Identity, repository: String, user: String, shown_role: String) -> Result<(), Error>;
 
     /// Protects (`protected`) or unprotects the branch named `branch` of `repository` on
     /// loreserver; the caller needs `set-protected` there, global actions included (else
@@ -374,12 +374,12 @@ pub trait Player: Send + Sync {
     ) -> Result<LockPage, Error>;
 
     /// One page of the locks the caller holds, in the repositories the caller can read, with the
-    /// fields, order, paging and Unavailable of [`Player::locks`].
+    /// fields, order, paging and Unavailable of [`User::locks`].
     #[http(verb = "POST", path = "/lore/my-locks/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error>;
 
-    /// [`Player::locks`] for anyone who may read `repository` without signing in: lore's anonymous
+    /// [`User::locks`] for anyone who may read `repository` without signing in: lore's anonymous
     /// client (`LORE_PUBLIC_CLIENT_ID`) must hold `read` there, else NotFound, as it is with no
     /// anonymous client configured. Needs no identity, only the gateway's API key. Each lock's
     /// `owner_id` is empty: a signed-out reader gets the owner's handle, never the player id.
@@ -391,12 +391,12 @@ pub trait Player: Send + Sync {
     /// The players `ids` names, from one accounts lookup: a reader of `repository` names the
     /// people in its history. An id naming no player is left out. A repository the caller cannot
     /// read is NotFound; more than [`MAX_USER_IDS`] ids is Invalid [`reasons::TOO_MANY_IDS`], an
-    /// empty id or one over [`MAX_PLAYER_ID_BYTES`] Invalid [`reasons::MALFORMED_PLAYER`]. A failed
+    /// empty id or one over [`MAX_USER_ID_BYTES`] Invalid [`reasons::MALFORMED_USER`]. A failed
     /// accounts lookup is its error (Unavailable for an unreachable accounts). Needs no loreserver.
     #[http(verb = "POST", path = "/lore/repositories/{id}/users", auth = "user", success = 200,
            path_args(repository = "id"))]
     #[retry_safe]
-    async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<Users, Error>;
+    async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error>;
 }
 
 #[cfg(test)]
@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(MAX_CURSOR_BYTES, 514);
         assert_eq!(MAX_HANDLE_BYTES, 133);
         assert_eq!(MAX_ROLE_BYTES, 64);
-        assert_eq!(MAX_PLAYER_ID_BYTES, 64);
+        assert_eq!(MAX_USER_ID_BYTES, 64);
         assert_eq!(MAX_BRANCH_NAME_BYTES, 1000);
         assert_eq!(STALE_LOCK_DAYS, 14);
         assert_eq!(MAX_USER_IDS, 256);

@@ -1,4 +1,4 @@
-//! The player-facing repository ops (`loreapi::Player`): list, public_list (the rows lore's
+//! The player-facing repository ops (`loreapi::User`): list, public_list (the rows lore's
 //! anonymous client reads, for a visitor who is not signed in), create, delete, protect and
 //! set_visibility, the member ops of `members.rs`, the lock reads of `locks.rs` and the player names
 //! of `users.rs`. Create and
@@ -13,7 +13,7 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use loreapi::{
-    Created, LockPage, Member, Members, Repository, RepositoryPage, Users, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES,
+    Created, LockPage, Member, Members, Repository, RepositoryPage, UserProfiles, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES,
     MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
 };
 use opsapi::{Error, Identity, Status};
@@ -38,7 +38,7 @@ use crate::token::is_setup_error;
 pub(crate) const DEFAULT_BRANCH: &str = "main";
 /// Reasons a player op answers, part of the lore contract.
 pub(crate) use loreapi::reasons::{
-    MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_PLAYER, NAME_MISMATCH,
+    MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_USER, NAME_MISMATCH,
     NAME_TAKEN, VISIBILITY_UNCHANGED,
 };
 /// Why a public create stays private: loreserver answered before its registration was granted to
@@ -62,7 +62,7 @@ fn player(identity: &Identity) -> Result<Principal, Error> {
     identity
         .user_id()
         .map(|id| Principal { kind: PrincipalKind::User, id: id.to_string() })
-        .ok_or_else(|| Error::invalid(MISSING_PLAYER))
+        .ok_or_else(|| Error::invalid(MISSING_USER))
 }
 
 /// loreserver's INVALID_ARGUMENT to a protect, for the player op: loreserver's `BranchProtect` and
@@ -190,7 +190,7 @@ fn list_cursor(cursor: String) -> Result<Option<String>, Error> {
 }
 
 #[async_trait]
-impl loreapi::Player for LorePlayer {
+impl loreapi::User for LorePlayer {
     async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error> {
         let caller = player(&identity)?;
         let page = self.svc.list(caller, list_cursor(cursor)?, limit).await?;
@@ -412,7 +412,7 @@ impl loreapi::Player for LorePlayer {
         Ok(page)
     }
 
-    async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<Users, Error> {
+    async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error> {
         let caller = player(&identity)?;
         self.repository_users(caller, repository, ids).await
     }

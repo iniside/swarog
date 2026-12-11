@@ -4,8 +4,8 @@
 use super::player::{as_player, assert_refused, insert_named, ops, Loreserver, NoAccounts, Ops};
 use super::*;
 use crate::service::READ;
-use loreapi::reasons::{MALFORMED_PLAYER, TOO_MANY_IDS};
-use loreapi::{Player, User, Users, MAX_PLAYER_ID_BYTES, MAX_USER_IDS};
+use loreapi::reasons::{MALFORMED_USER, TOO_MANY_IDS};
+use loreapi::{User, UserProfile, UserProfiles, MAX_USER_ID_BYTES, MAX_USER_IDS};
 use std::sync::Mutex;
 
 /// accounts' player lookups over a fixed list, recording the ids of every `users_by_id` call.
@@ -54,7 +54,7 @@ async fn users_ops() -> Option<(Ops, Arc<Counted>, RepositoryId)> {
     Some((t, accounts, id))
 }
 
-fn sorted(mut users: Users) -> Vec<User> {
+fn sorted(mut users: UserProfiles) -> Vec<UserProfile> {
     users.users.sort_by(|a, b| a.id.cmp(&b.id));
     users.users
 }
@@ -69,13 +69,13 @@ async fn users_names_the_known_ids_from_one_lookup_of_the_distinct_ids() {
     let asked = vec!["p2".into(), "p1".into(), "gone".into(), "p2".into()];
     let found = t.player.users(as_player("p1"), to_hex(&id), asked).await.unwrap();
     assert_eq!(sorted(found), vec![
-        User { id: "p1".into(), handle: "Ada#1234".into(), display_name: "Ada".into() },
-        User { id: "p2".into(), handle: "Bob#1234".into(), display_name: "Bob".into() },
+        UserProfile { id: "p1".into(), handle: "Ada#1234".into(), display_name: "Ada".into() },
+        UserProfile { id: "p2".into(), handle: "Bob#1234".into(), display_name: "Bob".into() },
     ], "an unknown id is left out");
     assert_eq!(accounts.calls(), vec![vec!["gone".to_string(), "p1".into(), "p2".into()]], "one lookup, each id once");
 
     let none = t.player.users(as_player("p1"), to_hex(&id), Vec::new()).await.unwrap();
-    assert_eq!(none, Users::default());
+    assert_eq!(none, UserProfiles::default());
     assert_eq!(accounts.calls().len(), 1, "no ids asks accounts nothing");
 
     t.player.users(as_player("p1"), to_hex(&id), ids(MAX_USER_IDS)).await.unwrap();
@@ -87,8 +87,8 @@ async fn users_refuses_too_many_or_malformed_ids_before_any_lookup() {
     let Some((t, accounts, id)) = users_ops().await else { return };
     let ask = |ids: Vec<String>| t.player.users(as_player("p1"), to_hex(&id), ids);
     assert_refused(ask(ids(MAX_USER_IDS + 1)).await, Status::Invalid, TOO_MANY_IDS);
-    assert_refused(ask(vec!["p1".into(), String::new()]).await, Status::Invalid, MALFORMED_PLAYER);
-    assert_refused(ask(vec!["p".repeat(MAX_PLAYER_ID_BYTES + 1)]).await, Status::Invalid, MALFORMED_PLAYER);
+    assert_refused(ask(vec!["p1".into(), String::new()]).await, Status::Invalid, MALFORMED_USER);
+    assert_refused(ask(vec!["p".repeat(MAX_USER_ID_BYTES + 1)]).await, Status::Invalid, MALFORMED_USER);
     let malformed = t.player.users(as_player("p1"), "not-hex".into(), vec!["p1".into()]).await;
     assert_refused(malformed, Status::Invalid, MALFORMED_ID);
     assert!(accounts.calls().is_empty());

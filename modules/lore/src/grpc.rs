@@ -21,7 +21,7 @@ use lore_wire::lore::user::v1::{
     user_find_request::Query,
     user_service_server::{self, UserService, UserServiceServer},
     RepositoryListRequest, RepositoryListResponse, RepositoryRegisterRequest, RepositoryRegisterResponse,
-    RepositoryRenameRequest, RepositoryRenameResponse, RepositoryUnregisterRequest, RepositoryUnregisterResponse, User,
+    RepositoryRenameRequest, RepositoryRenameResponse, RepositoryUnregisterRequest, RepositoryUnregisterResponse,
     UserFindRequest, UserFindResponse, UserGetRequest, UserGetResponse,
 };
 use opsapi::{Error, Status};
@@ -217,8 +217,8 @@ fn bearer(metadata: &MetadataMap) -> Option<&str> {
 }
 
 /// The Lore CLI shows `display_name`, so it carries the unique handle, never the free-form name.
-fn user(summary: UserSummary) -> User {
-    User {
+fn user(summary: UserSummary) -> lore_wire::lore::user::v1::User {
+    lore_wire::lore::user::v1::User {
         id: summary.user_id,
         display_name: summary.handle.clone(),
         username: summary.handle,

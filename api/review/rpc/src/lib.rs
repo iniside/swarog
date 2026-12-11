@@ -1,5 +1,5 @@
 //! `reviewrpc` — the review domain's GENERATED transport glue, expanded from `reviewapi`'s
-//! metadata-callback macro. `player_rpc` carries the `Client`, `register_server` and
+//! metadata-callback macro. `user_rpc` carries the `Client`, `register_server` and
 //! `provide_remote`, and `pub use`s the api crate's pure module.
 //!
 //! Rule 5: reached ONLY by the `review` module itself and `cmd/*` binaries, never by a domain
@@ -10,4 +10,4 @@
 use opsapi::{Error, Identity};
 use reviewapi::*;
 
-reviewapi::review_player_meta!(rpc_macro::generate_glue);
+reviewapi::review_user_meta!(rpc_macro::generate_glue);

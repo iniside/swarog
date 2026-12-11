@@ -1,7 +1,7 @@
 //! `partyrpc` — the party domain's GENERATED transport glue: the edge-dependent half of
 //! the `#[rpc]` codegen, expanded from `partyapi`'s metadata-callback macro. The
-//! `player_rpc` module carries the `Client`, `register_server` and `provide_remote`, and
-//! `pub use`s the api crate's pure module, so `partyrpc::player_rpc::*` is a drop-in
+//! `user_rpc` module carries the `Client`, `register_server` and `provide_remote`, and
+//! `pub use`s the api crate's pure module, so `partyrpc::user_rpc::*` is a drop-in
 //! superset.
 //!
 //! Rule 5: reached ONLY by the `party` module itself (own glue is sanctioned) and `cmd/*`
@@ -13,4 +13,4 @@
 use opsapi::{Error, Identity};
 use partyapi::*;
 
-partyapi::party_player_meta!(rpc_macro::generate_glue);
+partyapi::party_user_meta!(rpc_macro::generate_glue);

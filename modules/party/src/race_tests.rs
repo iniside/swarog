@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use opsapi::Status;
-use partyapi::{Player as _, NOT_READY, READY};
+use partyapi::{User as _, NOT_READY, READY};
 
 use crate::service::{ALREADY_IN_PARTY, INVITE_NOT_FOUND};
 use crate::tests::*;
@@ -341,7 +341,7 @@ async fn a_member_who_changes_party_while_waiting_for_the_lock_is_retried_agains
 
         let view = finish("set_ready", set_ready).await.expect("the retry must apply to the new party");
         assert_eq!(view.party_id, party_y);
-        assert_eq!(view.members.iter().find(|m| m.player_id == player).unwrap().ready, READY);
+        assert_eq!(view.members.iter().find(|m| m.user_id == player).unwrap().ready, READY);
         assert_eq!(members_of(&fx.pool, &party_x).await, vec![leader_x.clone()]);
     }).await;
 }
@@ -413,7 +413,7 @@ async fn a_view_never_pairs_a_revision_with_another_revisions_ready_state() {
                     let view = svc.get(who(&leader)).await.unwrap();
                     assert!(view.revision >= last, "a reader's revision went backwards");
                     last = view.revision;
-                    let ready = view.members.iter().find(|m| m.player_id == subject).unwrap().ready.clone();
+                    let ready = view.members.iter().find(|m| m.user_id == subject).unwrap().ready.clone();
                     observed.lock().unwrap().push((view.revision, ready));
                 }
             }));
@@ -421,7 +421,7 @@ async fn a_view_never_pairs_a_revision_with_another_revisions_ready_state() {
         for i in 0..200 {
             let state = if i % 2 == 0 { READY } else { NOT_READY };
             let view = writer.svc.set_ready(who(&subject), state.into()).await.unwrap();
-            let seen = &view.members.iter().find(|m| m.player_id == subject).unwrap().ready;
+            let seen = &view.members.iter().find(|m| m.user_id == subject).unwrap().ready;
             assert_eq!(seen, state, "the writer reads its own committed state");
             truth.insert(view.revision, state.to_string());
         }

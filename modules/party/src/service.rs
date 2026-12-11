@@ -4,7 +4,7 @@ use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use partyapi::{
-    HeartbeatView, InviteList, InviteView, MemberView, PartyView, Player, INVITE_TTL_SECS,
+    HeartbeatView, InviteList, InviteView, MemberView, PartyView, User, INVITE_TTL_SECS,
     MAX_MEMBERS, NOT_READY, PUSH_INVITE_TOPIC, PUSH_STATE_TOPIC, READY,
 };
 use push::{Message, Push, Target};
@@ -94,7 +94,7 @@ fn view_of(row: &ViewRow, summaries: &[UserSummary]) -> PartyView {
             .iter()
             .zip(row.readies.iter())
             .map(|(id, ready)| MemberView {
-                player_id: id.clone(),
+                user_id: id.clone(),
                 handle: handle_of(summaries, id),
                 ready: ready.clone(),
             })
@@ -205,7 +205,7 @@ impl Service {
                 return;
             }
         };
-        let target = Target::Player(player_id.to_string());
+        let target = Target::User(player_id.to_string());
         if let Err(e) = self.push.send(&target, &Message::new(topic, bytes)) {
             tracing::debug!(reason = %e, topic, "party: push not delivered");
         }
@@ -214,7 +214,7 @@ impl Service {
     fn push_state(&self, party: Option<&PartyView>, removal: Option<&Removal>) {
         if let Some(view) = party {
             for member in &view.members {
-                self.send(&member.player_id, PUSH_STATE_TOPIC, view);
+                self.send(&member.user_id, PUSH_STATE_TOPIC, view);
             }
         }
         if let Some(removal) = removal {
@@ -366,7 +366,7 @@ impl Service {
 }
 
 #[async_trait]
-impl Player for Service {
+impl User for Service {
     async fn create(&self, identity: Identity) -> Result<PartyView, Error> {
         let me = Service::caller(&identity)?;
         let party_id = match self

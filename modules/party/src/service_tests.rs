@@ -3,7 +3,7 @@
 //! Directory behaviour. Each test names the branch that used to be (or could be) wrong.
 
 use opsapi::Status;
-use partyapi::{Player as _, MAX_MEMBERS, NOT_READY, READY};
+use partyapi::{User as _, MAX_MEMBERS, NOT_READY, READY};
 
 use crate::service::{ALREADY_IN_PARTY, INVITE_NOT_FOUND};
 use crate::store::Accepted;
@@ -400,7 +400,7 @@ async fn kick_stamps_pushes_state_to_the_rest_and_no_party_to_the_kicked() {
         let view = fx.svc.kick(who(&leader), a.clone()).await.unwrap();
         assert!(view.revision > before);
         assert_eq!(view.party_id, party);
-        assert_eq!(view.members.iter().map(|m| m.player_id.clone()).collect::<Vec<_>>(), vec![leader.clone(), b.clone()]);
+        assert_eq!(view.members.iter().map(|m| m.user_id.clone()).collect::<Vec<_>>(), vec![leader.clone(), b.clone()]);
         assert_eq!(fx.dir.by_id() - calls, 1, "one batched directory call per op");
         assert_eq!(party_row(&fx.pool, &party).await.unwrap().0, view.revision);
 
@@ -443,9 +443,9 @@ async fn promote_and_set_ready_stamp_a_new_revision_and_push_to_every_member() {
         fx.sink.clear();
         let ready = fx.svc.set_ready(who(&leader), READY.into()).await.unwrap();
         assert!(ready.revision > promoted.revision);
-        let mine = ready.members.iter().find(|m| m.player_id == leader).unwrap();
+        let mine = ready.members.iter().find(|m| m.user_id == leader).unwrap();
         assert_eq!(mine.ready, READY);
-        let theirs = ready.members.iter().find(|m| m.player_id == member).unwrap();
+        let theirs = ready.members.iter().find(|m| m.user_id == member).unwrap();
         assert_eq!(theirs.ready, NOT_READY);
         for p in [&leader, &member] {
             let pushed = fx.sink.states_to(p);

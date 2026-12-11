@@ -243,7 +243,7 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
     start: bus::StartPosition::Genesis,
 };
 
-pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::PLAYER_PURGE;
+pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
 
 pub(crate) const INVENTORY_PLAYERS_PER_FIRE: i64 = 64;
 

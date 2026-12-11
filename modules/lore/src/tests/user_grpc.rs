@@ -7,7 +7,7 @@ use crate::grpc::{NO_QUERY, NO_TOKEN, REFUSED_TOKEN};
 use lore_wire::lore::user::v1::{
     repository_registry_service_client::RepositoryRegistryServiceClient, user_find_request::Query,
     user_service_client::UserServiceClient, RepositoryListRequest, RepositoryRegisterRequest, RepositoryRenameRequest,
-    RepositoryUnregisterRequest, User, UserFindRequest, UserGetRequest,
+    RepositoryUnregisterRequest, UserFindRequest, UserGetRequest,
 };
 use tonic::Code;
 
@@ -391,7 +391,7 @@ async fn user_get_and_user_find_answer_from_the_directory() {
         query,
     };
     // The Lore CLI shows display_name, so it carries the handle, not the directory's "Ada".
-    let ada = User {
+    let ada = lore_wire::lore::user::v1::User {
         id: "p1".into(),
         display_name: "Ada#1234".into(),
         username: "Ada#1234".into(),

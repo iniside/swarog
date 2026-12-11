@@ -38,7 +38,7 @@ use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
 use loreapi::Revisions;
-use reviewapi::Player;
+use reviewapi::User;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -264,7 +264,7 @@ impl Module for Review {
         let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("review requires a DB pool"))?.clone();
         let svc = Arc::new(Service::new(pool, ctx.bus().clone()));
         self.svc.set(svc.clone()).map_err(|_| anyhow::anyhow!("review.register ran twice"))?;
-        ctx.registry().provide::<dyn Player>(reviewapi::player_rpc::REGISTRY_KEY, svc);
+        ctx.registry().provide::<dyn User>(reviewapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -335,16 +335,16 @@ impl Module for Review {
         let _ = svc.revisions.set(registry.require::<dyn Revisions>(loreapi::revisions_rpc::REGISTRY_KEY));
         let _ = svc.directory.set(registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY));
 
-        for op in reviewapi::player_rpc::operations(svc.clone()) {
+        for op in reviewapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
             ctx.contribute(opsapi::LOCAL_SLOT, op.local);
         }
         ctx.contribute(
             edge::EDGE_SLOT,
-            edge::EdgeReg::new(move |server| reviewrpc::player_rpc::register_server(server, svc.clone())),
+            edge::EdgeReg::new(move |server| reviewrpc::user_rpc::register_server(server, svc.clone())),
         );
-        ctx.contribute(opsapi::DESCRIBE_SLOT, reviewrpc::player_rpc::describe());
+        ctx.contribute(opsapi::DESCRIBE_SLOT, reviewrpc::user_rpc::describe());
 
         let pushed_svc = self.svc();
         ctx.bus().on_tx(

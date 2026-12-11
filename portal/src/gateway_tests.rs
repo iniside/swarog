@@ -247,7 +247,7 @@ async fn the_review_list_filters_counts_every_state_and_pages_newest_first() {
         reviews.add("r1", &"c".repeat(32), MAIN, "three", "player-ann", "closed");
         reviews.add("r1", &"d".repeat(32), MAIN, "four", "player-ann", "open");
         reviews.add("r2", &"e".repeat(32), MAIN, "five", "player-ann", "open");
-        let named = json!({ "player_id": "player-bob", "handle": "Bob#5678", "state": "requested" });
+        let named = json!({ "user_id": "player-bob", "handle": "Bob#5678", "state": "requested" });
         reviews.reviewers.insert(one["id"].as_str().unwrap().to_string(), vec![named]);
     }
     let review = gateway.review(BEARER);

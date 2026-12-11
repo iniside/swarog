@@ -61,7 +61,7 @@ pub(crate) struct StateCounts {
 /// A reviewer (`reviewapi::Reviewer`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct Reviewer {
-    pub(crate) player_id: String,
+    pub(crate) user_id: String,
     pub(crate) handle: String,
     /// `requested`, `approved` or `changes_requested`.
     pub(crate) state: String,

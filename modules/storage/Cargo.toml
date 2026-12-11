@@ -24,7 +24,7 @@ storagerpc = { workspace = true }
 # tombstone reacts to durable `user.deleted`.
 accountsevents = { workspace = true }
 # The scheduler EVENT contract only: the purge sweep is a raw sink on `scheduler.fired`,
-# guarding on `schedule_names::PLAYER_PURGE`.
+# guarding on `schedule_names::USER_PURGE`.
 schedulerevents = { workspace = true }
 bus = { workspace = true }
 sqlx = { workspace = true }

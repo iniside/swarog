@@ -220,7 +220,7 @@ impl push::Sink for RecordingSink {
         target: &push::Target,
         msg: &push::Message,
     ) -> Result<push::Delivered, push::Error> {
-        let push::Target::Player(player) = target else {
+        let push::Target::User(player) = target else {
             self.violations
                 .lock()
                 .unwrap()
@@ -913,7 +913,7 @@ async fn module_init_contributes_ops_edge_and_readiness_and_stop_is_controlled()
     module.register(&ctx).unwrap();
     module.init(&ctx).unwrap();
 
-    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 11, "one op per Player method");
+    assert_eq!(ctx.contributions(opsapi::SLOT).len(), 11, "one op per User method");
     assert_eq!(ctx.contributions(edge::EDGE_SLOT).len(), 1, "edge face contributed unconditionally");
     let checks = ctx.contributions(httpmw::READINESS_SLOT);
     let party_check = checks.iter().find(|c| c.name() == "party").expect("party readiness check");
@@ -932,7 +932,7 @@ async fn module_init_contributes_ops_edge_and_readiness_and_stop_is_controlled()
 // Conformance fixtures execute their failing branch
 // ---------------------------------------------------------------------------------------
 
-/// Once-wrong branch: the `target_handle` byte cap in `Player::invite` itself. Over the cap
+/// Once-wrong branch: the `target_handle` byte cap in `User::invite` itself. Over the cap
 /// answers `Invalid`; AT the cap passes the cap and reaches the dead store (`Internal`), so
 /// the fixture cannot be satisfied by rejecting everything.
 #[test]

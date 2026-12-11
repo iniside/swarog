@@ -1607,7 +1607,7 @@ async fn the_inbox_nudge_is_addressed_by_the_rows_canonical_player_id() {
     assert_eq!(recorded.len(), 1, "one appended row is one nudge");
     assert_eq!(
         recorded[0].0,
-        push::Target::Player(canonical.clone()),
+        push::Target::User(canonical.clone()),
         "the nudge must name the id the row holds, not the one the operator typed"
     );
     assert_eq!(recorded[0].1, notificationsapi::PUSH_NEW_TOPIC);
@@ -2786,7 +2786,7 @@ async fn a_mark_all_read_body_without_up_to_is_refused() {
     let pid = unique_player(&pool).await;
     seed_row(&svc, &pool, &pid, "unread").await;
 
-    let op = notificationsapi::player_rpc::operations(svc.clone())
+    let op = notificationsapi::user_rpc::operations(svc.clone())
         .into_iter()
         .find(|op| op.operation.path == "/notifications/read")
         .expect("mark_all_read is an #[http] op");
@@ -3078,7 +3078,7 @@ async fn a_list_body_without_the_filter_fields_lists_everything() {
     seed_row(&svc, &pool, &pid, "unread").await;
     svc.mark_read(Identity::user(pid.as_str()), read).await.unwrap();
 
-    let op = notificationsapi::player_rpc::operations(svc.clone())
+    let op = notificationsapi::user_rpc::operations(svc.clone())
         .into_iter()
         .find(|op| op.operation.path == "/notifications/list")
         .expect("list is an #[http] op");

@@ -27,7 +27,7 @@ controlplane = { workspace = true }
 # edge-backed client under the same registry key.
 accountsapi = { workspace = true }
 # The accounts and scheduler EVENT contracts: the purge tombstone reacts to `user.deleted`,
-# the sweep is a raw sink on `scheduler.fired` guarding on `schedule_names::PLAYER_PURGE`.
+# the sweep is a raw sink on `scheduler.fired` guarding on `schedule_names::USER_PURGE`.
 accountsevents = { workspace = true }
 schedulerevents = { workspace = true }
 sqlx = { workspace = true }

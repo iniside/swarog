@@ -70,7 +70,7 @@ pub(crate) fn on_fired<'a>(
     e: schedulerevents::Fired,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
-        if e.name != schedulerevents::schedule_names::PLAYER_PURGE {
+        if e.name != schedulerevents::schedule_names::USER_PURGE {
             return Ok(());
         }
         let conn = delivery.tx.downcast::<PgConnection>()?;

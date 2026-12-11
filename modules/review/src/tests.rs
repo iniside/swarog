@@ -15,7 +15,7 @@ use lifecycle::{Context, Module};
 use loreapi::{BranchHead, MergedHeads, Revisions, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, Player as _, RepositoryCount, ReviewComment, Reviewer, StateCounts, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_CURSOR_BYTES,
+    MergeRequest, MergeRequestPage, User as _, RepositoryCount, ReviewComment, Reviewer, StateCounts, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_CURSOR_BYTES,
     MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS,
     MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED,
     REVIEWER_REQUESTED, REVISION_LEN, STATE_OPEN,
@@ -649,7 +649,7 @@ async fn set_list(f: &Fixture, caller: &str, merge_request_id: &str, handles: &[
 }
 
 fn ids(reviewers: &[Reviewer]) -> Vec<String> {
-    reviewers.iter().map(|r| r.player_id.clone()).collect()
+    reviewers.iter().map(|r| r.user_id.clone()).collect()
 }
 
 fn files(page: &ViewedFilePage) -> Vec<String> {

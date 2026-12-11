@@ -1,9 +1,9 @@
-//! The reasons a [`crate::Player`] op answers in its error's `msg`, part of the contract: a
+//! The reasons a [`crate::User`] op answers in its error's `msg`, part of the contract: a
 //! caller tells one refusal from another by comparing `msg` with these, exactly. Each op's doc in
-//! [`crate::Player`] names the status a reason comes with.
+//! [`crate::User`] names the status a reason comes with.
 
-/// Invalid: the caller is not a player.
-pub const MISSING_PLAYER: &str = "missing player identity";
+/// Invalid: the caller is not a user.
+pub const MISSING_USER: &str = "missing user identity";
 /// Invalid: the repository id is not 32 lowercase hex characters, or is one loreserver refuses.
 pub const MALFORMED_ID: &str = "lore: malformed repository id";
 /// Invalid: the name is over [`crate::MAX_NAME_BYTES`], breaks Lore's name rule (`/`-separated
@@ -66,8 +66,8 @@ pub const UNKNOWN_HANDLE: &str = "lore: no player has that handle";
 /// Conflict: the player already holds a role on the repository.
 pub const ALREADY_MEMBER: &str =
     "lore: that player already holds a role on this repository; reload the members to change it";
-/// Invalid: the player id is empty or over [`crate::MAX_PLAYER_ID_BYTES`].
-pub const MALFORMED_PLAYER: &str = "lore: malformed player id";
+/// Invalid: the user id is empty or over [`crate::MAX_USER_ID_BYTES`].
+pub const MALFORMED_USER: &str = "lore: malformed user id";
 /// Invalid: more than [`crate::MAX_USER_IDS`] player ids.
 pub const TOO_MANY_IDS: &str = "lore: too many player ids";
 /// Forbidden: the member's current role holds an action the caller does not hold on the repository.

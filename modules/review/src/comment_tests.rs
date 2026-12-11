@@ -351,7 +351,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
             .unwrap();
 
         let approved = f.svc.review(Identity::user(&named), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
-        assert_eq!((approved.player_id.as_str(), approved.handle.as_str(), approved.state.as_str()), (named.as_str(), "Rex#0002", REVIEWER_APPROVED));
+        assert_eq!((approved.user_id.as_str(), approved.handle.as_str(), approved.state.as_str()), (named.as_str(), "Rex#0002", REVIEWER_APPROVED));
         let changes = f
             .svc
             .review(Identity::user(&walk_in), mr.id.clone(), "request_changes".into(), "Needs tests".into())
@@ -383,7 +383,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
         let flipped = f.svc.review(Identity::user(&named), mr.id.clone(), "request_changes".into(), String::new()).await.unwrap();
         assert_eq!(flipped.state, REVIEWER_CHANGES_REQUESTED);
         let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
-        assert_eq!(view.reviewers.iter().map(|r| r.player_id.clone()).collect::<Vec<_>>(), vec![named.clone(), walk_in.clone()]);
+        assert_eq!(view.reviewers.iter().map(|r| r.user_id.clone()).collect::<Vec<_>>(), vec![named.clone(), walk_in.clone()]);
         assert_eq!(view.approvals, 0);
 
         let who = Identity::user(&named);

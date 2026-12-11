@@ -1,6 +1,6 @@
 //! `reviewapi` — the review module's PURE, transport-free contract: merge requests between
 //! two branches of a Lore repository, their comments, reviews and viewed files. `#[rpc]`
-//! generates the transport-free surface into the child `player_rpc` module; the
+//! generates the transport-free surface into the child `user_rpc` module; the
 //! edge-dependent glue lives in the sibling `reviewrpc`.
 //!
 //! Every op takes its caller `Identity` as the leading param and needs `read` on the
@@ -47,10 +47,10 @@ pub const MAX_LABELS: usize = 16;
 /// Byte cap on one label; an empty label is Invalid.
 pub const MAX_LABEL_BYTES: usize = 64;
 
-/// Most reviewers the author names in [`Player::create`] and [`Player::set_reviewers`]; a
+/// Most reviewers the author names in [`User::create`] and [`User::set_reviewers`]; a
 /// repeated handle, one longer than `accountsapi::MAX_HANDLE_BYTES` or one holding a NUL is
 /// Invalid. The cap is on that named list only: a player who adds themselves by
-/// [`Player::review`] is not counted, so a merge request may hold more reviewers than this.
+/// [`User::review`] is not counted, so a merge request may hold more reviewers than this.
 pub const MAX_REVIEWERS: usize = 16;
 
 /// Byte cap on a file path in a comment or a viewed mark.
@@ -61,11 +61,11 @@ pub const MAX_FILE_BYTES: usize = 1_024;
 /// that mark, so it is not Conflict at the cap.
 pub const MAX_VIEWED_FILES: usize = 1_000;
 
-/// Byte cap on the opaque paging cursor of [`Player::list`] and [`Player::get`]; a longer
+/// Byte cap on the opaque paging cursor of [`User::list`] and [`User::get`]; a longer
 /// one is Invalid before it is decoded.
 pub const MAX_CURSOR_BYTES: usize = 256;
 
-/// Byte cap on the [`Player::viewed_files`] cursor, which is the base64url encoding,
+/// Byte cap on the [`User::viewed_files`] cursor, which is the base64url encoding,
 /// without padding, of the last file of the previous page; a longer one is Invalid before
 /// it is decoded. It is the padded length of a [`MAX_FILE_BYTES`] path, so the cursor for
 /// any path a mark can hold fits.
@@ -77,19 +77,19 @@ pub const MAX_PAGE_LIMIT: i64 = 100;
 /// The page size when `limit == 0`; a negative `limit` is Invalid.
 pub const DEFAULT_PAGE_LIMIT: i64 = 50;
 
-/// Most repository ids one [`Player::open_counts`] asks about; more is Invalid.
+/// Most repository ids one [`User::open_counts`] asks about; more is Invalid.
 pub const MAX_COUNTED_REPOSITORIES: usize = 1_000;
 
 /// [`MergeRequest::state`] of a merge request open for review.
 pub const STATE_OPEN: &str = "open";
 
-/// [`MergeRequest::state`] after [`Player::close`].
+/// [`MergeRequest::state`] after [`User::close`].
 pub const STATE_CLOSED: &str = "closed";
 
 /// [`MergeRequest::state`] once the target branch's head contains the source head.
 pub const STATE_MERGED: &str = "merged";
 
-/// The [`Player::list`] `state` of the [`STATE_OPEN`] merge requests that are drafts; never a stored
+/// The [`User::list`] `state` of the [`STATE_OPEN`] merge requests that are drafts; never a stored
 /// [`MergeRequest::state`].
 pub const STATE_DRAFT: &str = "draft";
 
@@ -108,10 +108,10 @@ pub const SIDE_OLD: &str = "old";
 /// [`ReviewComment::side`] of a line comment on the new (source) side of the diff.
 pub const SIDE_NEW: &str = "new";
 
-/// [`Player::review`] verdict that approves.
+/// [`User::review`] verdict that approves.
 pub const VERDICT_APPROVE: &str = "approve";
 
-/// [`Player::review`] verdict that requests changes.
+/// [`User::review`] verdict that requests changes.
 pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
 
 /// A merge request of `source_branch` into `target_branch`.
@@ -153,7 +153,7 @@ pub struct MergeRequest {
     pub comment_count: i64,
 }
 
-/// One page of [`Player::list`], newest first. `next_cursor` is opaque and EMPTY when the
+/// One page of [`User::list`], newest first. `next_cursor` is opaque and EMPTY when the
 /// page is the last one. `counts` apply every filter of the list but `state`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeRequestPage {
@@ -162,7 +162,7 @@ pub struct MergeRequestPage {
     pub counts: StateCounts,
 }
 
-/// How many merge requests [`Player::list`] finds in each state: `open` counts the open ones that are not
+/// How many merge requests [`User::list`] finds in each state: `open` counts the open ones that are not
 /// drafts, `draft` the open drafts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateCounts {
@@ -173,7 +173,7 @@ pub struct StateCounts {
     pub draft: i64,
 }
 
-/// How many open merge requests [`Player::open_counts`] finds in `repository`.
+/// How many open merge requests [`User::open_counts`] finds in `repository`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryCount {
     pub repository: String,
@@ -184,7 +184,7 @@ pub struct RepositoryCount {
 /// deleted.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reviewer {
-    pub player_id: String,
+    pub user_id: String,
     pub handle: String,
     /// [`REVIEWER_REQUESTED`], [`REVIEWER_APPROVED`] or [`REVIEWER_CHANGES_REQUESTED`].
     pub state: String,
@@ -211,9 +211,9 @@ pub struct ReviewComment {
     pub created_at: String,
 }
 
-/// The answer of [`Player::get`]: the merge request, its reviewers, the number of
+/// The answer of [`User::get`]: the merge request, its reviewers, the number of
 /// [`REVIEWER_APPROVED`] reviewers and one page of comments (oldest first; `next_cursor`
-/// is EMPTY on the last page). Viewed files are not in it: [`Player::viewed_files`] reads
+/// is EMPTY on the last page). Viewed files are not in it: [`User::viewed_files`] reads
 /// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeRequestView {
@@ -224,7 +224,7 @@ pub struct MergeRequestView {
     pub next_cursor: String,
 }
 
-/// A file the caller marked viewed by [`Player::viewed`], at the `revision` of its latest
+/// A file the caller marked viewed by [`User::viewed`], at the `revision` of its latest
 /// mark.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewedFile {
@@ -232,7 +232,7 @@ pub struct ViewedFile {
     pub revision: String,
 }
 
-/// One page of [`Player::viewed_files`], ordered by `file`. `next_cursor` is opaque and
+/// One page of [`User::viewed_files`], ordered by `file`. `next_cursor` is opaque and
 /// EMPTY when the page is the last one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewedFilePage {
@@ -246,7 +246,7 @@ pub struct ViewedFilePage {
 #[rpc(prefix = "review")]
 #[async_trait]
 #[allow(clippy::too_many_arguments)]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     /// The merge requests of `repository` in `state` ([`STATE_OPEN`] for the open ones that are not
     /// drafts, [`STATE_DRAFT`] for the open drafts, [`STATE_CLOSED`] or [`STATE_MERGED`]; empty for every
     /// state, anything else Invalid), newest first,
@@ -299,7 +299,7 @@ pub trait Player: Send + Sync {
     /// `reviewers` are handles; an unknown handle, a player without `read` on the
     /// repository, or the caller's own, is Invalid. `draft`
     /// is `0` or `1`, anything else Invalid. Labels are set here and not editable later;
-    /// [`Player::edit`] changes the title and description.
+    /// [`User::edit`] changes the title and description.
     #[http(verb = "POST", path = "/review/merge-requests", auth = "user", success = 201)]
     async fn create(
         &self,
@@ -323,7 +323,7 @@ pub trait Player: Send + Sync {
     async fn ready(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 
     /// AUTHOR ONLY (anyone else gets [`opsapi::Status::Forbidden`] when they can read the
-    /// repository): replaces the title and description, both checked as in [`Player::create`].
+    /// repository): replaces the title and description, both checked as in [`User::create`].
     /// Only an open merge request is edited; a closed or merged one is
     /// [`opsapi::Status::Conflict`]. The same title and description as stored change nothing.
     #[http(verb = "POST", path = "/review/merge-requests/{id}/edit", auth = "user", success = 200,
@@ -334,7 +334,7 @@ pub trait Player: Send + Sync {
     /// AUTHOR ONLY (anyone else gets [`opsapi::Status::Forbidden`] when they can read the
     /// repository; the wire method is `review.setReviewers`): replaces the whole reviewer
     /// list by handle and answers the new list. A reviewer who stays keeps their state,
-    /// including one who added themselves by [`Player::review`]; a reviewer left out loses
+    /// including one who added themselves by [`User::review`]; a reviewer left out loses
     /// their state and approval, so `[]` removes every reviewer. A list naming the same
     /// reviewers as before is Ok, changes nothing and emits no `review.updated`. An unknown
     /// handle, a player without `read` on the repository, the author's own, or a list naming
@@ -381,7 +381,7 @@ pub trait Player: Send + Sync {
     /// a top-level comment in the same transaction; the review then emits only
     /// `review.reviewed`, which carries the body, never `review.commented`. Only an open
     /// merge request is reviewed; a closed or merged one is [`opsapi::Status::Conflict`].
-    /// Mentions in `body` resolve as in [`Player::comment`].
+    /// Mentions in `body` resolve as in [`User::comment`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/review", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String)
@@ -392,7 +392,7 @@ pub trait Player: Send + Sync {
     /// Invalid. An empty `file` is Invalid. `revision` is exactly [`REVISION_LEN`] characters on a mark and an unmark
     /// alike; any other length, empty included, is Invalid. Only an open merge request takes
     /// marks; a closed or merged one is [`opsapi::Status::Conflict`].
-    /// [`Player::viewed_files`] reads the marks back.
+    /// [`User::viewed_files`] reads the marks back.
     #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed", auth = "user", success = 204,
            path_args(merge_request_id = "id"))]
     async fn viewed(

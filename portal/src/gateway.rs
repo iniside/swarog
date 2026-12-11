@@ -102,7 +102,7 @@ pub(crate) struct Created {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Member {
     /// The player's id, which names the member in a change or a remove.
-    pub(crate) player: String,
+    pub(crate) user: String,
     /// The player's `Name#1234` handle.
     pub(crate) handle: String,
     pub(crate) role: String,
@@ -153,7 +153,7 @@ pub(crate) struct LockPage {
     pub(crate) next: String,
 }
 
-/// One account `lore.users` named (`loreapi::User`); its display name is not shown.
+/// One account `lore.users` named (`loreapi::UserProfile`); its display name is not shown.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Account {
     pub(crate) id: String,
@@ -397,12 +397,12 @@ impl Gateway {
         &self,
         bearer: &str,
         id: &RepositoryId,
-        player: &str,
+        user: &str,
         role: &str,
         shown_role: &str,
     ) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/members/change", id.hex());
-        let body = serde_json::json!({ "player": player, "role": role, "shown_role": shown_role });
+        let body = serde_json::json!({ "user": user, "role": role, "shown_role": shown_role });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
@@ -412,11 +412,11 @@ impl Gateway {
         &self,
         bearer: &str,
         id: &RepositoryId,
-        player: &str,
+        user: &str,
         shown_role: &str,
     ) -> Result<(), OpError> {
         let path = format!("lore/repositories/{}/members/remove", id.hex());
-        let body = serde_json::json!({ "player": player, "shown_role": shown_role });
+        let body = serde_json::json!({ "user": user, "shown_role": shown_role });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 

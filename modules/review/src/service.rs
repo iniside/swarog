@@ -8,7 +8,7 @@ use bus::{AnyTx, Bus};
 use loreapi::{Revisions, AUTHZ_KIND, READ_ACTION};
 use opsapi::{Error, Identity};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, MergeRequestView, Player, RepositoryCount, ReviewComment, Reviewer, ViewedFilePage,
+    MergeRequest, MergeRequestPage, MergeRequestView, User, RepositoryCount, ReviewComment, Reviewer, ViewedFilePage,
     MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
     REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE,
     VERDICT_REQUEST_CHANGES,
@@ -324,7 +324,7 @@ impl Service {
 }
 
 #[async_trait]
-impl Player for Service {
+impl User for Service {
     async fn list(
         &self,
         identity: Identity,
@@ -493,7 +493,7 @@ impl Player for Service {
             actor_id: caller,
             actor_handle,
             draft: ready.draft,
-            reviewer_ids: reviewers.into_iter().map(|r| r.player_id).collect(),
+            reviewer_ids: reviewers.into_iter().map(|r| r.user_id).collect(),
             added_reviewer_ids: Vec::new(),
         };
         self.bus
@@ -531,7 +531,7 @@ impl Player for Service {
             actor_id: caller,
             actor_handle,
             draft: edited.draft,
-            reviewer_ids: reviewers.into_iter().map(|r| r.player_id).collect(),
+            reviewer_ids: reviewers.into_iter().map(|r| r.user_id).collect(),
             added_reviewer_ids: Vec::new(),
         };
         self.bus
@@ -557,7 +557,7 @@ impl Player for Service {
         let reviewer_ids: Vec<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
         let mut tx = self.begin_write(&merge_request, Some(&caller), &reviewer_ids).await?;
         let before = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
-        let before_ids: HashSet<&str> = before.iter().map(|r| r.player_id.as_str()).collect();
+        let before_ids: HashSet<&str> = before.iter().map(|r| r.user_id.as_str()).collect();
         let named_ids: HashSet<&str> = named.iter().map(|(player_id, _)| player_id.as_str()).collect();
         if before_ids == named_ids {
             return Ok(before);
@@ -580,7 +580,7 @@ impl Player for Service {
             actor_id: caller,
             actor_handle,
             draft: updated.draft,
-            reviewer_ids: after.iter().map(|r| r.player_id.clone()).collect(),
+            reviewer_ids: after.iter().map(|r| r.user_id.clone()).collect(),
             added_reviewer_ids,
         };
         self.bus

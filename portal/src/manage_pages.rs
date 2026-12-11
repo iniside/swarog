@@ -112,7 +112,7 @@ struct SettingsPage {
 /// One member row of the Settings tab.
 #[derive(Serialize)]
 struct MemberRow {
-    player: String,
+    user: String,
     handle: String,
     role: String,
     /// The badge class of `role`.
@@ -162,7 +162,7 @@ struct AddMemberForm {
 #[serde(default)]
 struct MemberForm {
     csrf: Option<String>,
-    player: String,
+    user: String,
     role: String,
     /// The role the row showed.
     shown_role: String,
@@ -322,11 +322,11 @@ fn member_rows(members: &Members, player_id: &str) -> Vec<MemberRow> {
         .iter()
         .map(|member| {
             MemberRow {
-                player: member.player.clone(),
+                user: member.user.clone(),
                 handle: member.handle.clone(),
                 role: member.role.clone(),
                 badge: badge(&member.role),
-                you: member.player == player_id,
+                you: member.user == player_id,
                 changeable: members.grantable.contains(&member.role),
                 choices: members.grantable.clone(),
             }
@@ -515,7 +515,7 @@ async fn change_member(
         Err(response) => return *response,
     };
     let token = session.login.lock().await.access_token.clone();
-    let changed = portal.gateway.change_member(&token, &repository, &form.player, &form.role, &form.shown_role).await;
+    let changed = portal.gateway.change_member(&token, &repository, &form.user, &form.role, &form.shown_role).await;
     member_answered(&portal, &session, &id, &repository, changed, Some(&form.role)).await
 }
 
@@ -532,7 +532,7 @@ async fn remove_member(
         Err(response) => return *response,
     };
     let token = session.login.lock().await.access_token.clone();
-    let removed = portal.gateway.remove_member(&token, &repository, &form.player, &form.shown_role).await;
+    let removed = portal.gateway.remove_member(&token, &repository, &form.user, &form.shown_role).await;
     member_answered(&portal, &session, &id, &repository, removed, None).await
 }
 

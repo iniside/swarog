@@ -14,14 +14,14 @@ use crate::bridge::Bridge;
 use crate::catalog::{PUBLIC_ACTIONS, PUBLIC_ROLE};
 use crate::client::{answered, LazyClient, NO_LORESERVER};
 use crate::player::{
-    protect_invalid_for_player, LorePlayer, MALFORMED_BRANCH, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_PLAYER,
+    protect_invalid_for_player, LorePlayer, MALFORMED_BRANCH, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_USER,
     NAME_MISMATCH, NAME_TAKEN, VISIBILITY_UNCHANGED,
 };
 use crate::service::{Service, READ, SET_PROTECTED};
 use crate::store::Store;
 use authzapi::{AuthzQuery, AuthzWrite, GrantsPage};
 use crate::token::SetupError;
-use loreapi::{Created, Player, Repository, RepositoryPage, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES};
+use loreapi::{Created, User, Repository, RepositoryPage, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES};
 use opsapi::Identity;
 use std::sync::Mutex;
 
@@ -436,7 +436,7 @@ async fn list_names_each_readable_repository_with_its_actions_and_nobody_elses()
 
     let cursor = "a".repeat(MAX_CURSOR_BYTES + 1);
     assert_refused(t.player.list(as_player("p1"), cursor, 10).await, Status::Invalid, MALFORMED_CURSOR);
-    assert_refused(t.player.list(Identity::none(), String::new(), 10).await, Status::Invalid, MISSING_PLAYER);
+    assert_refused(t.player.list(Identity::none(), String::new(), 10).await, Status::Invalid, MISSING_USER);
 }
 
 /// With the bridge each row carries its description, default branch, last push with the pusher's
@@ -916,7 +916,7 @@ async fn protect_refuses_a_malformed_repository_or_branch_before_anything() {
     assert_refused(t.player.protect(as_player("p1"), id.clone(), String::new(), true).await, Status::Invalid, MALFORMED_BRANCH);
     assert_refused(t.player.protect(as_player("p1"), id.clone(), long, true).await, Status::Invalid, MALFORMED_BRANCH);
     assert_refused(t.player.protect(as_player("p1"), id.clone(), "ma\0in".into(), true).await, Status::Invalid, MALFORMED_BRANCH);
-    assert_refused(t.player.protect(Identity::none(), id, "main".into(), true).await, Status::Invalid, MISSING_PLAYER);
+    assert_refused(t.player.protect(Identity::none(), id, "main".into(), true).await, Status::Invalid, MISSING_USER);
     assert!(protected(&t).is_empty());
 }
 
@@ -1115,7 +1115,7 @@ async fn set_visibility_without_a_public_client_is_invalid_before_any_read() {
     let answer = t.player.set_visibility(as_player("p1"), "zz".into(), true, false).await;
     assert_refused(answer, Status::Invalid, MALFORMED_ID);
     let answer = t.player.set_visibility(Identity::none(), to_hex(&id), true, false).await;
-    assert_refused(answer, Status::Invalid, MISSING_PLAYER);
+    assert_refused(answer, Status::Invalid, MISSING_USER);
     assert!(t.authz.checked.lock().unwrap().is_empty());
 }
 

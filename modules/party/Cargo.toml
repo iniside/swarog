@@ -9,7 +9,7 @@ publish = false
 category = "social"
 
 # The party impl module: owns schema `party` (lease-bound memberships, pending invites, the
-# global revision sequence) and provides the player-facing `Player` capability. It CONSUMES
+# global revision sequence) and provides the player-facing `User` capability. It CONSUMES
 # `accountsapi::Directory` to resolve an invite target and hydrate handles, and reacts to
 # durable `user.deleted`. An impl crate: no other module imports it. `partyrpc` is its OWN
 # glue (sanctioned): the edge register_server face.

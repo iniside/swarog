@@ -9,7 +9,7 @@ publish = false
 category = "services"
 
 # The notifications impl module: owns schema `notifications` (the per-player in-app
-# inbox) and provides the player-facing `Player` capability (list/mark_read/delete).
+# inbox) and provides the player-facing `User` capability (list/mark_read/delete).
 # [`Service::deliver_on`] is the single insert authority — it runs on a CALLER-OWNED
 # connection and never touches transaction control, so operator mail and the durable
 # fan-in share one implementation instead of growing two ways to address a player.

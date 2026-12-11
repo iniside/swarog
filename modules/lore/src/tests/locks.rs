@@ -7,7 +7,7 @@ use crate::catalog::PUBLIC_ACTIONS;
 use crate::player::MALFORMED_BRANCH;
 use crate::service::READ;
 use std::sync::Arc;
-use loreapi::{Lock, LockPage, Player, MAX_BRANCH_NAME_BYTES, STALE_LOCK_DAYS};
+use loreapi::{Lock, LockPage, User, MAX_BRANCH_NAME_BYTES, STALE_LOCK_DAYS};
 
 /// `lore.branch_heads` rows of `repo`: branch id `[n; 16]` named `name`.
 async fn branches(pool: &PgPool, repo: &RepositoryId, named: &[(u8, &str)]) {

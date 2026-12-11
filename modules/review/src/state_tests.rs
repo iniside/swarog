@@ -94,7 +94,7 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
 
         // Max walked in by review and stays with their verdict; Rex is left out; Zed is new.
         let set = set_list(&f, &author, &mr.id, &["Max#0003", "Zed#0004"]).await.unwrap();
-        let states: Vec<(&str, &str)> = set.iter().map(|r| (r.player_id.as_str(), r.state.as_str())).collect();
+        let states: Vec<(&str, &str)> = set.iter().map(|r| (r.user_id.as_str(), r.state.as_str())).collect();
         assert_eq!(states, vec![(max.as_str(), REVIEWER_CHANGES_REQUESTED), (zed.as_str(), REVIEWER_REQUESTED)]);
         let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.reviewers, set, "get answers the list set_reviewers answered");

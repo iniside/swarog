@@ -6,7 +6,7 @@ use std::sync::Arc;
 use accountsapi::{Directory, UserSummary};
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
-use partyapi::Player as _;
+use partyapi::User as _;
 use sqlx::PgPool;
 
 use crate::Service;
@@ -57,7 +57,7 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("current-thread runtime")
 }
 
-/// `accountsapi::MAX_HANDLE_BYTES`, executed through `Player::invite` itself against a pool
+/// `accountsapi::MAX_HANDLE_BYTES`, executed through `User::invite` itself against a pool
 /// that cannot connect. The cap runs before the leadership read, so an at-cap handle reaches
 /// the dead store and answers `Internal`; only the over-cap value answers `Invalid`.
 #[doc(hidden)]
@@ -71,7 +71,7 @@ pub fn conformance_target_handle_rejected(len: usize) -> bool {
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
-/// The directory-outage story: `invite`'s target resolution — the step `Player::invite` takes
+/// The directory-outage story: `invite`'s target resolution — the step `User::invite` takes
 /// once the caller's leadership is confirmed — against a `Directory` that fails every call,
 /// proving it answers `Status::Unavailable` (503). `invite` itself reads leadership from the
 /// database first, so it cannot reach this step without a live store.

@@ -2,7 +2,7 @@
 //! edge-dependent half of the `#[rpc]` codegen, expanded from `notificationsapi`'s
 //! metadata-callback macro. The `<snake>_rpc` module carries the `Client`,
 //! `register_server` and `provide_remote`, and `pub use`s the api crate's pure module, so
-//! `notificationsrpc::player_rpc::*` is a drop-in superset.
+//! `notificationsrpc::user_rpc::*` is a drop-in superset.
 //!
 //! Rule 5: reached ONLY by the `notifications` module itself (own glue is sanctioned) and
 //! `cmd/*` binaries — never by a domain consumer, which imports `notificationsapi` to name
@@ -19,4 +19,4 @@
 use notificationsapi::*;
 use opsapi::{Error, Identity};
 
-notificationsapi::notifications_player_meta!(rpc_macro::generate_glue);
+notificationsapi::notifications_user_meta!(rpc_macro::generate_glue);

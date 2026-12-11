@@ -1,7 +1,7 @@
 //! Minimal factual probes consumed by `tools/conformance`: each answers "does the review op
 //! itself reject this input at this many bytes (or this many entries)?".
 //!
-//! Every probe runs a `reviewapi::Player` op on a `Service` whose pool cannot connect and
+//! Every probe runs a `reviewapi::User` op on a `Service` whose pool cannot connect and
 //! whose authz answers every call Unavailable. Only the field under test varies and every other
 //! input is valid, so within the cap `create`, `list` and `open_counts` pass their checks and answer
 //! Unavailable from authz, a merge request id that is not one of ours answers NotFound, and the
@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use bus::Bus;
 use opsapi::{Error, Identity, Status};
-use reviewapi::{Player as _, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_VIEWED_CURSOR_BYTES};
+use reviewapi::{User as _, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_VIEWED_CURSOR_BYTES};
 use sqlx::PgPool;
 
 use crate::checks::{cursor_over_cap, id_over_cap};

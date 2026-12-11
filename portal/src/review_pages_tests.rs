@@ -87,7 +87,7 @@ async fn fixture_over(fake: FakeLore) -> Fixture {
         for (repository, title, state) in [(OTHER, "Review open", "open"), (REPO, "Review closed", "closed")] {
             let added = reviews.add(repository, &branch_hex("feature/ask"), &branch_hex("main"), title, BOB, state);
             let id = added["id"].as_str().unwrap().to_string();
-            let reviewer = json!({ "player_id": PLAYER_ID, "handle": HANDLE, "state": "pending" });
+            let reviewer = json!({ "user_id": PLAYER_ID, "handle": HANDLE, "state": "pending" });
             reviews.reviewers.insert(id, vec![reviewer]);
         }
     }

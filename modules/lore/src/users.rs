@@ -1,11 +1,11 @@
-//! `loreapi::Player::users`: the players a reader of a repository meets in its history, by id,
+//! `loreapi::User::users`: the players a reader of a repository meets in its history, by id,
 //! from one accounts lookup.
 
 use std::collections::BTreeSet;
 
 use authzapi::Principal;
-use loreapi::reasons::{MALFORMED_PLAYER, TOO_MANY_IDS};
-use loreapi::{User, Users, MAX_PLAYER_ID_BYTES, MAX_USER_IDS};
+use loreapi::reasons::{MALFORMED_USER, TOO_MANY_IDS};
+use loreapi::{UserProfile, UserProfiles, MAX_USER_ID_BYTES, MAX_USER_IDS};
 use opsapi::Error;
 
 use crate::catalog::KIND;
@@ -22,13 +22,13 @@ impl LorePlayer {
         caller: Principal,
         repository: String,
         ids: Vec<String>,
-    ) -> Result<Users, Error> {
+    ) -> Result<UserProfiles, Error> {
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
         if ids.len() > MAX_USER_IDS {
             return Err(Error::invalid(TOO_MANY_IDS));
         }
-        if ids.iter().any(|id| id.is_empty() || id.len() > MAX_PLAYER_ID_BYTES) {
-            return Err(Error::invalid(MALFORMED_PLAYER));
+        if ids.iter().any(|id| id.is_empty() || id.len() > MAX_USER_ID_BYTES) {
+            return Err(Error::invalid(MALFORMED_USER));
         }
         if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
@@ -39,13 +39,13 @@ impl LorePlayer {
         }
         let ids: Vec<String> = ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
         if ids.is_empty() {
-            return Ok(Users::default());
+            return Ok(UserProfiles::default());
         }
         let found = self.players.users_by_id(ids).await?;
         let users = found
             .into_iter()
-            .map(|p| User { id: p.user_id, handle: p.handle, display_name: p.display_name })
+            .map(|p| UserProfile { id: p.user_id, handle: p.handle, display_name: p.display_name })
             .collect();
-        Ok(Users { users })
+        Ok(UserProfiles { users })
     }
 }

@@ -45,11 +45,11 @@ pub struct Opened {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Change {
-    /// The author marked a draft ready (`reviewapi::Player::ready`).
+    /// The author marked a draft ready (`reviewapi::User::ready`).
     Ready,
-    /// The author set the reviewers (`reviewapi::Player::set_reviewers`).
+    /// The author set the reviewers (`reviewapi::User::set_reviewers`).
     Reviewers,
-    /// The author edited the title or description (`reviewapi::Player::edit`).
+    /// The author edited the title or description (`reviewapi::User::edit`).
     Edited,
 }
 
