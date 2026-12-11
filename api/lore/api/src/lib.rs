@@ -1,7 +1,7 @@
 //! `loreapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
-//! loreserver for a trusted peer, and the player-facing [`User`] capability, which lists,
-//! creates and deletes the caller's repositories, manages their members, protects their branches, sets their visibility, reads their locks and names the players in their history. `#[rpc]` generates their transport-free surface
+//! loreserver for a trusted peer, and the client-facing [`User`] capability, which lists,
+//! creates and deletes the caller's repositories, manages their members, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
 //! into the child `revisions_rpc` and `user_rpc` modules; the edge-dependent glue lives in the
 //! sibling `lorerpc`.
 //!
@@ -40,13 +40,13 @@ pub const MAX_DESCRIPTION_BYTES: usize = 4096;
 /// Bytes of a [`User::list`] cursor; a longer one is Invalid.
 pub const MAX_CURSOR_BYTES: usize = 514;
 
-/// Bytes of a player's `Name#1234` handle, as accounts caps it; a longer one is Invalid.
+/// Bytes of a user's `Name#1234` handle, as accounts caps it; a longer one is Invalid.
 pub const MAX_HANDLE_BYTES: usize = 133;
 
 /// Bytes of a role name, as authz caps a name; a longer one is Invalid.
 pub const MAX_ROLE_BYTES: usize = 64;
 
-/// Bytes of a player id, as authz caps a principal id; an empty or longer one is Invalid.
+/// Bytes of a user id, as authz caps a principal id; an empty or longer one is Invalid.
 pub const MAX_USER_ID_BYTES: usize = 64;
 
 /// Days after which a held [`Lock`] is stale, as the admin Locks pages count it.
@@ -80,7 +80,7 @@ pub struct Repository {
     /// The user id that push event named; `None` when `last_push_at` is, and always in a
     /// [`User::public_list`] row.
     pub last_push_by: Option<String>,
-    /// That player's handle as accounts knows it, or the deleted-player name; `None` when
+    /// That user's handle as accounts knows it, or the deleted-user name; `None` when
     /// `last_push_at` is, and when the accounts lookup failed.
     pub last_push_handle: Option<String>,
     /// The locks held in the repository as the bridge last saw them; `None` without the bridge.
@@ -116,12 +116,12 @@ pub enum Visibility {
     Unknown,
 }
 
-/// A player holding a role on a repository.
+/// A user holding a role on a repository.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
-    /// The player's id, which names the member in a later member write.
+    /// The user's id, which names the member in a later member write.
     pub user: String,
-    /// The player's `Name#1234` handle.
+    /// The user's `Name#1234` handle.
     pub handle: String,
     pub role: String,
 }
@@ -136,21 +136,21 @@ pub struct Members {
     pub grantable: Vec<String>,
 }
 
-/// A player [`User::users`] found.
+/// A user [`User::users`] found.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserProfile {
-    /// The player id asked for.
+    /// The user id asked for.
     pub id: String,
-    /// The player's `Name#1234` handle.
+    /// The user's `Name#1234` handle.
     pub handle: String,
-    /// The player's display name, which is not unique.
+    /// The user's display name, which is not unique.
     pub display_name: String,
 }
 
 /// The answer of [`User::users`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserProfiles {
-    /// The players found, in no particular order; an id naming no player is left out.
+    /// The users found, in no particular order; an id naming no user is left out.
     pub users: Vec<UserProfile>,
 }
 
@@ -163,10 +163,10 @@ pub struct Lock {
     /// The locked branch's name; empty when lore knows no live branch of the lock's branch id.
     pub branch: String,
     pub path: String,
-    /// The user id Lore names as the holder: the player id for a lock a player took, any string
+    /// The user id Lore names as the holder: the user id for a lock a user took, any string
     /// for one an operator took through Lore's admin call.
     pub owner_id: String,
-    /// That player's handle as accounts knows it; empty when `owner_id` names no player accounts
+    /// That user's handle as accounts knows it; empty when `owner_id` names no user accounts
     /// knows, and when the accounts lookup failed.
     pub owner_handle: String,
     /// When Lore took the lock, RFC3339 in UTC; `None` when Lore sent no time.
@@ -247,8 +247,8 @@ pub trait Revisions: Send + Sync {
     async fn default_branch(&self, repository: String) -> Result<Option<DefaultBranch>, Error>;
 }
 
-/// The player-facing repository capability. Every op is `POST` with its arguments in the body,
-/// and every op but `public_list` and `public_locks` needs a player identity. Without a configured
+/// The client-facing repository capability. Every op is `POST` with its arguments in the body,
+/// and every op but `public_list` and `public_locks` needs a user identity. Without a configured
 /// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable; `list`, `public_list`,
 /// the member ops, `set_visibility` and `users` need none.
 #[rpc(prefix = "lore")]
@@ -267,7 +267,7 @@ pub trait User: Send + Sync {
     /// One page of the granted repositories anyone may read without signing in: those on which
     /// lore's anonymous client (`LORE_PUBLIC_CLIENT_ID`) holds `read`, with the fields and the
     /// paging of [`User::list`]; `actions` is empty and `last_push_by` `None` in every row, so a
-    /// visitor sees the pusher's handle, never the player id. Needs no identity, only the gateway's
+    /// visitor sees the pusher's handle, never the user id. Needs no identity, only the gateway's
     /// API key. With no anonymous client configured the page is empty.
     #[http(verb = "POST", path = "/lore/public/repositories/list", auth = "none", success = 200)]
     #[retry_safe]
@@ -289,7 +289,7 @@ pub trait User: Send + Sync {
            path_args(repository = "id"))]
     async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error>;
 
-    /// The players holding a role on `repository`, and the roles the caller may give. The caller
+    /// The users holding a role on `repository`, and the roles the caller may give. The caller
     /// needs `admin` or `owner` there (else Forbidden); a repository the caller cannot read is
     /// NotFound. A role is given, changed or removed only by a caller holding every action of it
     /// there, global actions included.
@@ -298,19 +298,19 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error>;
 
-    /// Gives the player whose handle is `handle` the role `role` on `repository`, under the
+    /// Gives the user whose handle is `handle` the role `role` on `repository`, under the
     /// rules of [`User::members`]. A role with an action the caller does not hold there is
     /// Forbidden; an unknown handle, or a role that cannot be given on a repository, is Invalid; a
-    /// player who already holds a role there is Conflict.
+    /// user who already holds a role there is Conflict.
     #[http(verb = "POST", path = "/lore/repositories/{id}/members", auth = "user", success = 201,
            path_args(repository = "id"))]
     async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error>;
 
-    /// Changes the role of `user` (a player id [`User::members`] answered) on `repository`
+    /// Changes the role of `user` (a user id [`User::members`] answered) on `repository`
     /// from `shown_role` to `role`, under the rules of [`User::add_member`] for `role`. The
     /// caller also needs every action of the member's current role (else Forbidden). A member
-    /// whose role is no longer `shown_role`, or a player holding no role there, is Conflict asking
-    /// for a reload; taking `owner` from the repository's last player holding it is Conflict
+    /// whose role is no longer `shown_role`, or a user holding no role there, is Conflict asking
+    /// for a reload; taking `owner` from the repository's last user holding it is Conflict
     /// (service clients holding `owner` do not count). `role` equal to `shown_role` writes
     /// nothing.
     #[http(verb = "POST", path = "/lore/repositories/{id}/members/change", auth = "user", success = 200,
@@ -325,7 +325,7 @@ pub trait User: Send + Sync {
     ) -> Result<Member, Error>;
 
     /// Takes the role `shown_role` of `user` on `repository` away, under the member rules of
-    /// [`User::change_member`]; removing the repository's last player holding `owner` is
+    /// [`User::change_member`]; removing the repository's last user holding `owner` is
     /// Conflict (the repository is deleted instead).
     #[http(verb = "POST", path = "/lore/repositories/{id}/members/remove", auth = "user", success = 204,
            path_args(repository = "id"))]
@@ -382,14 +382,14 @@ pub trait User: Send + Sync {
     /// [`User::locks`] for anyone who may read `repository` without signing in: lore's anonymous
     /// client (`LORE_PUBLIC_CLIENT_ID`) must hold `read` there, else NotFound, as it is with no
     /// anonymous client configured. Needs no identity, only the gateway's API key. Each lock's
-    /// `owner_id` is empty: a signed-out reader gets the owner's handle, never the player id.
+    /// `owner_id` is empty: a signed-out reader gets the owner's handle, never the user id.
     #[http(verb = "POST", path = "/lore/public/repositories/{id}/locks/list", auth = "none", success = 200,
            path_args(repository = "id"))]
     #[retry_safe]
     async fn public_locks(&self, repository: String, branch: String, cursor: String, limit: u32) -> Result<LockPage, Error>;
 
-    /// The players `ids` names, from one accounts lookup: a reader of `repository` names the
-    /// people in its history. An id naming no player is left out. A repository the caller cannot
+    /// The users `ids` names, from one accounts lookup: a reader of `repository` names the
+    /// people in its history. An id naming no user is left out. A repository the caller cannot
     /// read is NotFound; more than [`MAX_USER_IDS`] ids is Invalid [`reasons::TOO_MANY_IDS`], an
     /// empty id or one over [`MAX_USER_ID_BYTES`] Invalid [`reasons::MALFORMED_USER`]. A failed
     /// accounts lookup is its error (Unavailable for an unreachable accounts). Needs no loreserver.

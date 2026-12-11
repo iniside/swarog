@@ -1,6 +1,6 @@
 # Party
 
-Last updated: 2026-12-03
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -9,7 +9,7 @@ _None._
 ## Open
 
 - [ ] **No-party `leave` takes extra round trips and races**
-  A `leave` by a player with no party should start from `player_view` and finish in one round trip, which
+  A `leave` by a user with no party should start from `user_view` and finish in one round trip, which
   also closes the race between the lookup and the call. Structural finding of the db-round-trips step 4 review.
   Source: db-round-trips plan end, owner asked to record it (2026-12-03).
 - [ ] **Fold `party_view` into `party.leave`**
@@ -36,10 +36,10 @@ _None._
   `tools/processctl/src/fleet.rs:126,962,1025`); Grep over `tools/devctl` finds
   no party env (docs/plans/2026-09-28-2212-push-multiplex-invoke-and-party-plan.md:618,
   2026-10-05).
-- [ ] **Purge residue window leaves a player_revisions row**
+- [ ] **Purge residue window leaves a user_revisions row**
   PARTY-03. An op verified before the session revoke can re-insert a member row
   after the purge ran; the lease sweep removes the member row later but nothing
-  deletes that player's `party.player_revisions` row. Taken from the plan
+  deletes that user's `party.user_revisions` row. Taken from the plan
   (docs/plans/2026-09-28-2212-push-multiplex-invoke-and-party-plan.md:683,
   2026-10-05); the race itself was not reproduced at HEAD, only the purge path
   that deletes the row (`modules/party/src/store.rs:593`) was read.

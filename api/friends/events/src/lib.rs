@@ -5,13 +5,13 @@
 //! The topics ride the **durable** plane, emitted INSIDE the transaction that writes the
 //! `friends.edges` row — so the event is durable iff the relation change is.
 //!
-//! **Every payload carries both players' HANDLES, not just their ids**, because the
+//! **Every payload carries both users' HANDLES, not just their ids**, because the
 //! consumer cannot resolve them and must not try. `cmd/notifications-svc` holds no accounts
 //! stub at all, so in the split there is no `accounts.directory` to call; and a consumer
 //! that did call one would be issuing a cross-process RPC while holding the delivery
 //! transaction open, so one accounts blip would pause every inbox rather than delaying one
 //! row. Ids alone would render `"3f2a…-… sent you a friend request"`. The handle is a
-//! SNAPSHOT taken at emit time; the authority for a player's current handle is `accounts`.
+//! SNAPSHOT taken at emit time; the authority for a user's current handle is `accounts`.
 //!
 //! Adding a field later is NOT what would be expensive here — that is an ordinary additive
 //! change (`#[serde(default)]` or `Option`; decode is a plain `serde_json` deserialize and
@@ -38,7 +38,7 @@ pub const REASON_DECLINED: &str = "declined";
 pub const REASON_UNFRIENDED: &str = "unfriended";
 
 /// [`Removed::reason`] when the account-deletion purge removed the relation.
-/// `actor_id`/`actor_handle` name the deleted player, carried from the `player.deleted`
+/// `actor_id`/`actor_handle` name the deleted user, carried from the `user.deleted`
 /// payload; `other_handle` is EMPTY, because resolving it would mean the directory call
 /// inside a delivery transaction this crate's module doc rules out.
 pub const REASON_ACCOUNT_DELETED: &str = "account-deleted";
@@ -52,11 +52,11 @@ pub const REASON_WITHDRAWN: &str = "withdrawn";
 /// [`Removed::reason`] when an operator ended an ACCEPTED friendship from the admin
 /// portal. Neither party acted, so `actor_id`/`actor_handle` are the edge's original
 /// REQUESTER and `other_id`/`other_handle` its ADDRESSEE; the operator is not in the event
-/// (both party slots must name the edge's players), only in the portal's `admin.action`
+/// (both party slots must name the edge's users), only in the portal's `admin.action`
 /// row. Counts as the end of an accepted friendship, like [`REASON_UNFRIENDED`].
 pub const REASON_OPERATOR_REMOVED: &str = "operator-removed";
 
-/// One player asked another to be friends; the relation exists and is unanswered.
+/// One user asked another to be friends; the relation exists and is unanswered.
 ///
 /// `requester_id` authored it and `addressee_id` is the only party who can accept or
 /// decline. `edge_id` names the `friends.edges` row.
@@ -76,7 +76,7 @@ pub struct Requested {
 }
 
 /// The relation became mutual. Emitted once per accepted edge — including on the
-/// auto-accept branch, where a request crossed the other player's own pending one and no
+/// auto-accept branch, where a request crossed the other user's own pending one and no
 /// [`REQUESTED`] event precedes it for that direction.
 ///
 /// The roles are the ORIGINAL ones, preserved from [`Requested`]: `requester_id` authored
@@ -93,7 +93,7 @@ pub struct Accepted {
     pub addressee_handle: String,
 }
 
-/// The relation is gone, whatever state it was in. For a player-initiated reason
+/// The relation is gone, whatever state it was in. For a user-initiated reason
 /// ([`REASON_DECLINED`], [`REASON_WITHDRAWN`], [`REASON_UNFRIENDED`]) `actor_id` is the party
 /// who ended it and `other_id` is the one who did not; neither maps to the original
 /// requester/addressee roles, because either side may remove. [`REASON_ACCOUNT_DELETED`] and
@@ -157,9 +157,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(Requested {
                 edge_id: "edge-1".to_string(),
-                requester_id: "player-1".to_string(),
+                requester_id: "user-1".to_string(),
                 requester_handle: "Alice#1234".to_string(),
-                addressee_id: "player-2".to_string(),
+                addressee_id: "user-2".to_string(),
                 addressee_handle: "Bob#5678".to_string(),
             })
             .expect("Requested serializes to json"),
@@ -169,9 +169,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(Accepted {
                 edge_id: "edge-1".to_string(),
-                requester_id: "player-1".to_string(),
+                requester_id: "user-1".to_string(),
                 requester_handle: "Alice#1234".to_string(),
-                addressee_id: "player-2".to_string(),
+                addressee_id: "user-2".to_string(),
                 addressee_handle: "Bob#5678".to_string(),
             })
             .expect("Accepted serializes to json"),
@@ -181,9 +181,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(Removed {
                 edge_id: "edge-1".to_string(),
-                actor_id: "player-2".to_string(),
+                actor_id: "user-2".to_string(),
                 actor_handle: "Bob#5678".to_string(),
-                other_id: "player-1".to_string(),
+                other_id: "user-1".to_string(),
                 other_handle: "Alice#1234".to_string(),
                 reason: REASON_UNFRIENDED.to_string(),
             })
@@ -194,9 +194,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(Removed {
                 edge_id: "edge-1".to_string(),
-                actor_id: "player-1".to_string(),
+                actor_id: "user-1".to_string(),
                 actor_handle: "Alice#1234".to_string(),
-                other_id: "player-2".to_string(),
+                other_id: "user-2".to_string(),
                 other_handle: "Bob#5678".to_string(),
                 reason: REASON_OPERATOR_REMOVED.to_string(),
             })

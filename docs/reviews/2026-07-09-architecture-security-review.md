@@ -196,7 +196,7 @@ Recommended hardening:
 
 `App::start` fails on the first module error but does not stop modules that already
 started. After modules start, failures in event-plane startup, CA loading, QUIC
-binding, player binding or HTTP binding return early without performing the normal
+binding, user binding or HTTP binding return early without performing the normal
 ordered teardown.
 
 Relevant code:
@@ -370,7 +370,7 @@ The following completed successfully on 2026-07-09:
 
 The split proof built and booted the twelve-process split, exercised real auth,
 API-key policy, cross-process synchronous calls, durable events, admin fan-out,
-metrics, rate limiting and player QUIC, then passed the monolith parity leg.
+metrics, rate limiting and client QUIC, then passed the monolith parity leg.
 
 `cargo audit --ignore RUSTSEC-2023-0071` completed with the one unmaintained-crate
 warning described above.

@@ -1,6 +1,6 @@
 # Notifications
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -26,7 +26,7 @@ _None._
 ### Known limits (review-notifications step 11b)
 
 - [ ] **`created_at DEFAULT now()` invites the old ordering bug back**
-  `Store::insert_tx` stamps `created_at` in commit order under the player lock, but
+  `Store::insert_tx` stamps `created_at` in commit order under the user lock, but
   `MESSAGE_COLUMNS` (modules/notifications/src/lib.rs) keeps `DEFAULT now()` for test
   fixtures. A new insert path that leaves `created_at` out would get the transaction-start
   stamp, and `mark_all_read` and keyset paging would again miss rows committed late.

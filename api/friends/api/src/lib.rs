@@ -3,13 +3,13 @@
 //! in the sibling `friendsrpc`, which expands this crate's metadata-callback macro, so
 //! THIS crate never depends on `edge`.
 //!
-//! A friendship is a two-player object, so every op takes its caller `Identity` as the
+//! A friendship is a two-user object, so every op takes its caller `Identity` as the
 //! leading param (injected by the gateway after bearer verification) and addresses the
-//! relation by its own `edge_id` — never by the other player's id. One addressing scheme
+//! relation by its own `edge_id` — never by the other user's id. One addressing scheme
 //! across all four mutating ops means a caller never has to know which side of the pair
 //! it is on.
 //!
-//! **Another player's edge is [`opsapi::Status::NotFound`], never `Forbidden`**: a 403
+//! **Another user's edge is [`opsapi::Status::NotFound`], never `Forbidden`**: a 403
 //! would confirm that the id names a real relation the caller is not part of, which is an
 //! enumeration oracle. The same answer covers "no such edge" and "not yours".
 //!
@@ -40,31 +40,31 @@ pub const STATE_PENDING: &str = "pending";
 /// [`Friend::state`] for a mutual relation.
 pub const STATE_ACCEPTED: &str = "accepted";
 
-/// [`Friend::direction`] for a relation the OTHER player asked for.
+/// [`Friend::direction`] for a relation the OTHER user asked for.
 pub const DIRECTION_INCOMING: &str = "incoming";
 
 /// [`Friend::direction`] for a relation the CALLER asked for.
 pub const DIRECTION_OUTGOING: &str = "outgoing";
 
-/// How many requests one player may have OUTSTANDING — rows they authored that are still
+/// How many requests one user may have OUTSTANDING — rows they authored that are still
 /// awaiting an answer. A [`User::request`] that would exceed it is
 /// [`opsapi::Status::Conflict`] (409) — the same answer `characters::create` gives when
-/// its per-player cap is reached, and not a 400, because the request itself is
+/// its per-user cap is reached, and not a 400, because the request itself is
 /// well-formed and becomes acceptable again once the caller's queue drains. It bounds the
 /// table's growth, and NOTHING else: the target handle is resolved before the cap is
 /// consulted, so a caller holding the maximum still reads 404-versus-201 for a handle it
 /// guesses. The existence oracle is bounded by the gateway's rate limit alone.
 pub const MAX_PENDING_OUTSTANDING: i64 = 100;
 
-/// One entry of the caller's social graph: the OTHER player, plus the relation itself.
+/// One entry of the caller's social graph: the OTHER user, plus the relation itself.
 ///
 /// `user_id`, `display_name` and `handle` describe the other party. `online_until` is an
-/// RFC3339 timestamp and is EMPTY when the player has no live session — a timestamp rather
+/// RFC3339 timestamp and is EMPTY when the user has no live session — a timestamp rather
 /// than a `bool` because a session outlives a quit by up to its access-token lifetime, and
 /// the client, not this contract, decides what to render from that.
 ///
 /// **An empty `display_name`/`handle` means a directory MISS, never a directory outage.**
-/// A player id the directory does not return keeps its row with those two fields empty, so
+/// A user id the directory does not return keeps its row with those two fields empty, so
 /// a name lost from `accounts` cannot drop a friendship out of the page. A directory
 /// FAILURE is a different outcome entirely: the read propagates it rather than serving
 /// blanks — see [`User::list`].
@@ -79,7 +79,7 @@ pub struct Friend {
     pub edge_id: String,
     /// [`STATE_PENDING`] or [`STATE_ACCEPTED`].
     pub state: String,
-    /// Who ASKED: [`DIRECTION_INCOMING`] (the other player did) or [`DIRECTION_OUTGOING`]
+    /// Who ASKED: [`DIRECTION_INCOMING`] (the other user did) or [`DIRECTION_OUTGOING`]
     /// (the caller did). Populated on every row, in both states — on an accepted one it
     /// records who originally asked, which the admin page reads too. It is what makes a
     /// [`User::pending`] page actionable: only an incoming request can be accepted or
@@ -102,8 +102,8 @@ pub struct FriendPage {
     pub next_cursor: String,
 }
 
-/// The player-facing social-graph capability. No wire-only face exists: nothing else in
-/// the repo reads or writes another player's friend list synchronously — the fan-out to
+/// The client-facing social-graph capability. No wire-only face exists: nothing else in
+/// the repo reads or writes another user's friend list synchronously — the fan-out to
 /// `audit` and `notifications` arrives over the durable topics in `friendsevents`
 /// instead.
 ///
@@ -113,10 +113,10 @@ pub struct FriendPage {
 #[rpc(prefix = "friends")]
 #[async_trait]
 pub trait User: Send + Sync {
-    /// Requests friendship with the player whose `"Name#1234"` handle matches. Returns the
+    /// Requests friendship with the user whose `"Name#1234"` handle matches. Returns the
     /// resulting relation, so a caller learns from [`Friend::state`] whether it is now
     /// [`STATE_PENDING`] or was immediately [`STATE_ACCEPTED`] — which is what a request
-    /// crossing the other player's own pending request produces.
+    /// crossing the other user's own pending request produces.
     ///
     /// **Repeating a request that already succeeded is 201 with the relation's CURRENT
     /// state, never a [`opsapi::Status::Conflict`].** Whether the caller's earlier request

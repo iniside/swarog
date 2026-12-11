@@ -131,7 +131,7 @@ foot count), which header carries the sort arrow, and any state the crawl does n
 the live page in §7. A declared deviation no accept entry can carry is declared in this
 section, and the step report cites it (§6).
 
-The mock harness never runs a page's `meta.after` hook (`mock.rs:40-41`). On players that
+The mock harness never runs a page's `meta.after` hook (`mock.rs:40-41`). On users that
 hook wraps each contributed column's header text in a `span` (`pages-core.js:109-112`), so
 the mock draws a bare `th.num` and the portal `th.num > span`. The diff reports that line;
 the port that contributes such a column accepts it with a kind and reason in the accept

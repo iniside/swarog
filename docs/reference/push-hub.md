@@ -5,7 +5,7 @@ A "hub" is only the topic's prefix before its first `.`, used as a label on
 `message` frames and to pick the connection's outbound lane: there is no per-hub
 subscription, authorization or endpoint. Server→client delivery is best-effort, not
 durable: there is no checkpoint, no redelivery and no message id. Client→server,
-the same socket can call player ops (`invoke`/`result`, below). Audience: someone implementing a
+the same socket can call user ops (`invoke`/`result`, below). Audience: someone implementing a
 `/push` client, or operating this in production. Model: `core/push`
 (`ConnId`/`Target`/`Message`/`Sink`, transport-free). Transport + registry:
 `modules/gateway/src/push_ws.rs`. Backplane: `core/remote/src/push_backplane.rs`.
@@ -68,7 +68,7 @@ reconnecting would evict the next-oldest, and two devices over the cap would
 evict each other forever). The client's contract is `retryable`, not the
 `code` string itself. `capacity` is sent only for unread invoke refusals (below).
 `unauthorized` is also sent on re-verify when the bearer now resolves to a
-different player. `liveness_timeout` is advisory: a half-open peer never
+different user. `liveness_timeout` is advisory: a half-open peer never
 receives it.
 
 Live, an authenticated connection may send:
@@ -84,7 +84,7 @@ speaking a verb this build lacks stays connected); only the handshake frame
 must match this build's grammar exactly. The exception is a frame whose `type`
 is `invoke` and that is malformed (see below), which closes `bad_frame`.
 
-## Invoke — calling a player op over the socket
+## Invoke — calling a user op over the socket
 
 `invoke` carries `id` (an `i64` the client picks), `method` (the op's wire
 method, e.g. `storage.put`) and an optional `payload` JSON value (absent means
@@ -94,21 +94,21 @@ method, e.g. `storage.put`) and an optional `payload` JSON value (absent means
 {"type": "result", "id": 7, "response": {"status": "Ok", "value": {"...": "..."}}}
 ```
 
-`response` is the player-QUIC envelope verbatim (`status`, `err` — omitted when
+`response` is the client-QUIC envelope verbatim (`status`, `err` — omitted when
 empty — and `value` on success). Text and binary frames are both parsed. Up to
 `PUSH_INVOKE_MAX_IN_FLIGHT` invokes run concurrently, so results arrive in
 completion order, not request order — correlate by `id`.
 
-**Which ops.** Exactly the `#[http]`-bound player ops — the same allow-list as
-player-QUIC, matched by exact wire method. Any other method (including a
+**Which ops.** Exactly the `#[http]`-bound user ops — the same allow-list as
+client-QUIC, matched by exact wire method. Any other method (including a
 wire-only op) answers `NotFound` "unknown operation".
 
 **Admission, per invoke.** Each invoke is admitted with the bearer and API key
-the connection bound with, through the same `handle_player` path as player-QUIC:
+the connection bound with, through the same `handle_client_plane` path as client-QUIC:
 the API key's **policy** is checked for that method, then — for an
-`auth = "player"` op — the gateway's verifier checks the bearer JWT against its
+`auth = "user"` op — the gateway's verifier checks the bearer JWT against its
 `accounts.token_state` snapshot, then the op is dispatched Local or Remote. A
-token revoked after the bind is therefore refused on the first player-auth
+token revoked after the bind is therefore refused on the first user-auth
 invoke after the gateway's next pull (every 5 s), without waiting for the
 re-verify tick; an op with no auth requirement (e.g. `leaderboard`, the accounts
 register/login ops) does no bearer check. An absent `payload` is sent as `{}`;
@@ -144,7 +144,7 @@ op that panics gets `Internal` "invoke failed"; the connection stays open.
 **Payload ceiling.** The cap is `PUSH_MAX_FRAME_BYTES` (default 128 KiB) on the
 whole ESCAPED frame, not the logical payload: a JSON string field containing
 quotes or backslashes grows 2x, and up to 6x under `\u` escaping, so a payload
-that fits HTTP or player-QUIC (1 MiB) may not fit here. A frame over the cap
+that fits HTTP or client-QUIC (1 MiB) may not fit here. A frame over the cap
 closes `frame_too_large` (retryable) once the connection is bound (an oversize
 frame during the handshake just drops the socket with no typed close); send
 large requests over HTTP or QUIC.
@@ -186,19 +186,19 @@ re-verify interval (see "What happens to every inbound frame"). Membership dies 
 restored on reconnect, and the client is responsible for rejoining every group
 it cares about after one. **A join is not permission-checked** — any
 authenticated connection may join any group name, so a group addresses an
-audience, never a privilege. Nothing only some players may see may be
+audience, never a privilege. Nothing only some users may see may be
 addressed by group alone.
 
 ## Presence
 
-`PUSH_PRESENCE` (default off) makes a player's first bind and last unbind
-broadcast `push.presence` (`{"player_id": ..., "online": bool}`) to
+`PUSH_PRESENCE` (default off) makes a user's first bind and last unbind
+broadcast `push.presence` (`{"user_id": ..., "online": bool}`) to
 `Target::All`; the connection that just bound receives its own `online` frame. It is front-local only: a multi-gateway fleet gets one
 independent presence view per front, with no shared store (a global view:
 [docs/todo/push.md](../todo/push.md)). The transition itself is decided
 atomically under the same registry guard that performs the bind/unbind, but the
 two announcements (`online`/`offline`) are enqueued independently afterwards, so
-a disconnect racing the same player's reconnect can deliver them to an observer
+a disconnect racing the same user's reconnect can deliver them to an observer
 in either order, and the frames carry no sequence number or timestamp a client
 could use to reorder them (sequencing: [docs/todo/push.md](../todo/push.md)).
 
@@ -256,7 +256,7 @@ credential and reconnect (re-binding, since connection identity and group
 membership do not survive a reconnect anyway). A verifier that cannot answer at all
 (`unavailable`) keeps the connection running rather than closing it, up to
 `PUSH_MAX_STALE_MS` (default 900s / 15 minutes) since the last successful
-check — an accounts outage must not log every player out at once.
+check — an accounts outage must not log every user out at once.
 
 Every inbound frame, including the pong answering the tick's ping, counts as
 liveness. A tick that finds no inbound frame within `PUSH_LIVENESS_TIMEOUT_MS`
@@ -277,7 +277,7 @@ silently falling back to a default.
 |---|---|---|
 | `PUSH_MAX_CONNECTIONS` | 100,000 | Sockets this process serves at once (authenticated or still handshaking). |
 | `PUSH_MAX_CONNECTIONS_PER_IP` | 64 | Sockets one resolved client IP may hold. |
-| `PUSH_MAX_CONNECTIONS_PER_PLAYER` | 8 | Sockets one player may hold across devices; the oldest is evicted (`replaced`) past this. |
+| `PUSH_MAX_CONNECTIONS_PER_USER` | 8 | Sockets one user may hold across devices; the oldest is evicted (`replaced`) past this. |
 | `PUSH_QUEUE_DEPTH` | 64 | Event frames one connection may have pending, total across its hub lanes, before the longest lane's oldest frame is evicted. |
 | `PUSH_MAX_FRAME_BYTES` | 131072 (128 KiB) | Inbound message/frame cap applied to the upgrade itself; over it a bound connection closes `frame_too_large` (during the handshake the socket is dropped untyped). Applies to the escaped frame. |
 | `PUSH_HANDSHAKE_TIMEOUT_MS` | 10000 | How long a socket may stay unauthenticated after the upgrade. |

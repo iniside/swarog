@@ -15,7 +15,7 @@ units are `swarog`, `swarog-portal` and `swarog-caddy`.
       (e.g. `api.example.com`); propagation confirmed (`nslookup`).
 - [ ] Port **443** reachable from the internet on the gateway host (ACME here is
       TLS-ALPN-01 — **no port 80 needed**, no HTTP→HTTPS redirect exists).
-- [ ] Port **9100/udp** (`PLAYER_EDGE_ADDR`) reachable from the internet if players
+- [ ] Port **9100/udp** (`CLIENT_EDGE_ADDR`) reachable from the internet if clients
       connect over QUIC. It is a separate UDP listener: the 443 rule above does not
       cover it.
 - [ ] Postgres provisioned; `DATABASE_URL` set for every backend process.
@@ -33,11 +33,11 @@ units are `swarog`, `swarog-portal` and `swarog-caddy`.
 - [ ] `ACME_CACHE_DIR=<persistent path>` (default `run/acme-cache`; MUST survive
       restarts or you re-issue on every boot and hit LE rate limits)
 - [ ] `PORT=:443`
-- [ ] Player QUIC (:9100) serves the same certificate as HTTPS under `TLS_MODE=acme`
-      (one ACME order; `ACME_DOMAINS` must include the host players dial) and the
-      `TLS_CERT_PATH` pair under `TLS_MODE=files`. `PLAYER_TLS_CERT_PATH` +
-      `PLAYER_TLS_KEY_PATH` (both or neither) override both. With `TLS_MODE=off`
-      and no `PLAYER_TLS_*` it serves a dev certificate and logs a warning.
+- [ ] Client QUIC (:9100) serves the same certificate as HTTPS under `TLS_MODE=acme`
+      (one ACME order; `ACME_DOMAINS` must include the host clients dial) and the
+      `TLS_CERT_PATH` pair under `TLS_MODE=files`. `CLIENT_TLS_CERT_PATH` +
+      `CLIENT_TLS_KEY_PATH` (both or neither) override both. With `TLS_MODE=off`
+      and no `CLIENT_TLS_*` it serves a dev certificate and logs a warning.
 - [ ] `ADMIN_HTTP_ADDR=<admin-svc host:port>` (the `/admin` passthrough origin;
       `cmd/gateway-svc` only — `cmd/server` does not read it)
 - [ ] Dev knobs NOT set: no `APIKEYS_DEV_ALLOW`, no `GATEWAY_DEV_VERIFIER` unless
@@ -71,7 +71,7 @@ units are `swarog`, `swarog-portal` and `swarog-caddy`.
       cert). First request may be slow while the order completes.
 - [ ] `curl -I https://api.example.com/leaderboard -H "X-Api-Key: <real key>"` →
       200, valid LE chain (no `-k`!).
-- [ ] Player QUIC: `cargo run -p playercli -- --addr api.example.com:9100
+- [ ] Client QUIC: `cargo run -p clientcli -- --addr api.example.com:9100
       --system-roots --api-key <real key> leaderboard.topScores` → exit 0 (the
       OS trust store validates the chain and the host name; no `--ca`). Until the
       first ACME certificate exists the QUIC handshake fails, like HTTPS.
@@ -96,7 +96,7 @@ units are `swarog`, `swarog-portal` and `swarog-caddy`.
 
 - No HTTP→HTTPS redirect on :80 (nothing listens there).
 - No TOTP/2FA yet (sessions design accommodates it later).
-- Player QUIC (:9100) is rate-limited both per validated source IP across
+- Client QUIC (:9100) is rate-limited both per validated source IP across
   reconnects and per persistent connection. Stateless Retry happens before a
   connection slot is reserved.
 - TLS environment parsing is `app::TlsFronts::from_values`, called by both public

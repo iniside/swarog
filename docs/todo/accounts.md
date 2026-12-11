@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-12-08
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -8,8 +8,8 @@ _None._
 
 ## Open
 
-- [ ] **Link more identities to one player**
-  A signed-in player can attach further identities (Google, Epic, others) from the hosted page
+- [ ] **Link more identities to one user**
+  A signed-in user can attach further identities (Google, Epic, others) from the hosted page
   whenever they want. Today Google is sign-in only and Link is Epic's JSON flow.
   Source: docs/plans/2026-11-26-1123-google-browser-login-plan.md, owner answer 2 (2026-11-26).
 
@@ -30,7 +30,7 @@ _None._
   modules/accounts/src (Grep, lower bound); the display name is immutable.
   Source: docs/roadmap/feature-tracker.md:146 @ fd797b3a (2026-09-06); see
   docs/plans/2026-09-05-1921-friends-module-plan.md:589.
-- [ ] **`player.promoted` `from_provider` is the constant `guest`**
+- [ ] **`user.promoted` `from_provider` is the constant `guest`**
   ACCOUNTS-14. modules/accounts/src/lib.rs:562 sets `from_provider: GUEST`; only
   guest accounts are promotable today. Source: modules/accounts/src/lib.rs:562
   (2026-08-29); docs/roadmap/feature-tracker.md:150 @ fd797b3a.
@@ -75,9 +75,9 @@ _None._
 
 ### Known limits (one-token-mechanism step 3)
 
-- [ ] **refresh_player_idx may be dead**
+- [ ] **refresh_user_idx may be dead**
   Its last-seen reader moved to `token_families` in db9bda92; check for other readers of
-  `refresh_player_idx` (modules/accounts/src/lib.rs) and drop it if none.
+  `refresh_user_idx` (modules/accounts/src/lib.rs) and drop it if none.
 - [ ] **EPIC_START hard-codes dev-game**
   `tools/splitproof/src/accounts_browser_checks.rs:68` writes `dev-game` literally while every
   other site uses `accountsapi::DEV_GAME_CLIENT_ID`.
@@ -152,9 +152,9 @@ _None._
 - [ ] **The enter-code screen shows a lifetime bound, not the lifetime**
   Each client has its own `device_code_ttl_secs` and screen 1 knows no client yet, so it says a code
   expires at most `MAX_DEVICE_CODE_TTL_SECS` after issue. Source: e86554d8; owner deferred (2026-11-28).
-- [ ] **A player deleted mid-approval gets a login redirect, not the generic error**
+- [ ] **A user deleted mid-approval gets a login redirect, not the generic error**
   `found()` in modules/accounts/src/web/device.rs answers `Refused::SignedOut` (a 303 to a bare login,
-  no `return_to`) when the signed-in player's row is gone after a code was found. Looking the player up
+  no `return_to`) when the signed-in user's row is gone after a code was found. Looking the user up
   before the code removes both. Source: review of e86554d8 (2026-11-28).
 - [ ] **No test pins escaping on the device pages**
   User-Agent and client name are attacker-controlled; only the `.html` template names turn on
@@ -187,7 +187,7 @@ _None._
 ### Known limits (oidc-device-grant step 7)
 
 - [ ] **Docs name the device-code deletion on Reset and Revoke all only by function**
-  docs/reference/accounts-oidc.md says Reset and Revoke all delete the player's device codes, naming the
+  docs/reference/accounts-oidc.md says Reset and Revoke all delete the user's device codes, naming the
   function; the call path was not traced while writing. Source: af773187 (2026-11-28).
 - [ ] **"No consent screen" in the domain-modules rule reads against the device confirm screen**
   .claude/rules/domain-modules.md says the OIDC flow has no consent screen; the device grant has a confirm
@@ -215,7 +215,7 @@ _None._
   (:382); a slow authz and a subject near its `exp` can mint a token already past `exp`. Re-check `exp` against a
   fresh clock before `mint_resource`, keeping `iat = now`. Source: core-reviewer of df93504c (2026-11-29).
 - [ ] **The family half of the subject re-check is not tested alone**
-  Dropping `AND f.id = $2` from `key_share_subject_tx` (modules/accounts/src/store.rs:1057) passes while the player
+  Dropping `AND f.id = $2` from `key_share_subject_tx` (modules/accounts/src/store.rs:1057) passes while the user
   has another family; revoke only the subject's family in a `during` hook. Source: proof-auditor of df93504c
   (2026-11-29).
 - [ ] **The outside-transaction probe sees only held locks**
@@ -223,7 +223,7 @@ _None._
   `authz_is_asked_outside_any_accounts_transaction`; a one-connection pool and `try_acquire` in the hook would see
   it. Source: proof-auditor of df93504c (2026-11-29).
 - [ ] **No test pins the exchange lock order against `delete_client`**
-  Client row first, then player and family FOR KEY SHARE (token.rs:354-370); a race like admin_tests.rs:1531 would
+  Client row first, then user and family FOR KEY SHARE (token.rs:354-370); a race like admin_tests.rs:1531 would
   pin it. The comment at token.rs:338-341 also says Revoke all locks the client row, which it does not.
   Source: core-reviewer and proof-auditor of df93504c (2026-11-29).
 - [ ] **`verify_subject` reads every token revocation on each exchange**
@@ -325,7 +325,7 @@ _None._
   "`verify_subject` reads every token revocation on each exchange". Source: implementer and core-reviewer of 4df32538
   (2026-12-01).
 - [ ] **Token verifier tests miss three branches**
-  modules/accounts/src/tests/token_verifier.rs has no expired service token, no player token refused by a client
+  modules/accounts/src/tests/token_verifier.rs has no expired service token, no user token refused by a client
   cut-off, and no failed row read after a good snapshot; its "over-cap token" row is not a JWT, so it would pass with
   the service-level size check deleted (the conformance case pins that check). Source: proof-auditor of 4df32538
   (2026-12-01).
@@ -363,6 +363,6 @@ _None._
 
 - [ ] **A consent screen on `/authorize`**
   The A3 plan (docs/plans/2026-11-27-1020-oidc-authorization-code-plan.md, owner answer 2) issues a code
-  without asking the player, because every client is made by the operator in the portal. A consent
+  without asking the user, because every client is made by the operator in the portal. A consent
   screen may be needed later, for example for a third-party client or one asking for more than
   `openid profile offline_access`.

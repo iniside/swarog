@@ -77,7 +77,7 @@ Legend: ✅ has it · ⚠️ partial · ❌ absent · — out of scope for that 
 | Account linking / unlinking (cross-platform one account) | ✅ | ✅ | ✅ | ✅ | ⚠️ `POST /accounts/link` ships; no unlink op |
 | Session + refresh-token model | ✅ | ✅ | ✅ | ✅ | ✅ 60-min access + rotating 30-day refresh families, reuse detection |
 | Account self-delete + GDPR export | ✅ | ✅ | ✅ | — | ❌ (only server-side prune) |
-| User metadata / profile fields (display name, avatar, lang) | ✅ | ✅ | ✅ | ✅ | ❌ (only player_id + identities) |
+| User metadata / profile fields (display name, avatar, lang) | ✅ | ✅ | ✅ | ✅ | ❌ (only user_id + identities) |
 | Ban / moderation / trust | ✅ | ✅ | ✅ | — | ❌ |
 
 ### Social
@@ -95,7 +95,7 @@ Legend: ✅ has it · ⚠️ partial · ❌ absent · — out of scope for that 
 | Leaderboards (basic ranking) | ✅ | ✅ | — | ✅ | ⚠️ single cumulative wins board |
 | Leaderboard reset / seasons / rotation / buckets | ✅ | ✅ | — | ✅ | ❌ |
 | Tournaments (start/end, attempts, rewards) | ✅ | ✅ | ⚠️ | ✅ | ❌ |
-| Statistics (versioned per-player numeric stats) | — | ✅ | ✅ | ✅ | ❌ |
+| Statistics (versioned per-user numeric stats) | — | ✅ | ✅ | ✅ | ❌ |
 | Achievements / quests / missions | — | ⚠️ | ✅ | ✅ | ❌ |
 | Battle pass / reward calendar / daily rewards | — | — | ✅ | ✅ | ❌ |
 
@@ -155,7 +155,7 @@ Each item: **what it is · who has it · why it matters · architectural fit (wh
    *Why:* prerequisite for rewards, social invites, LiveOps, moderation messages —
    unlocks half the other features.
    *Fit:* new `notifications` fortress; **durable event bus is the perfect fan-in** —
-   other modules `emit_tx` and the module persists per-player inbox rows; player-facing
+   other modules `emit_tx` and the module persists per-user inbox rows; client-facing
    `GET /notifications` + delete. Push (FCM/APNs) is a later add-on channel.
    *Size:* small–medium.
 
@@ -163,7 +163,7 @@ Each item: **what it is · who has it · why it matters · architectural fit (wh
    All four platforms.
    *Why:* foundation for store, rewards, battle pass, IAP — economy has no floor without
    it. Our "coin" item is a fake stand-in.
-   *Fit:* new `wallet` fortress; per-player balances + auditable ledger in its own schema,
+   *Fit:* new `wallet` fortress; per-user balances + auditable ledger in its own schema,
    mutated only in a delivery/registry tx; `WalletWriter` sync capability for other
    modules; `wallet.changed` durable event. Textbook fit for our transactional model.
    *Size:* small–medium.
@@ -195,7 +195,7 @@ Each item: **what it is · who has it · why it matters · architectural fit (wh
    read/write permission levels, OCC via version).
    Nakama + PlayFab core. *Why:* the universal "let the game store arbitrary JSON" escape
    hatch — studios expect it. *Fit:* new `storage` fortress, its own schema, a permission
-   + version(OCC) model; player-facing CRUD ops. Self-contained. *Size:* medium.
+   + version(OCC) model; client-facing CRUD ops. Self-contained. *Size:* medium.
 
 8. **Guilds / groups** (roles: owner/admin/member, join requests, group metadata).
    Nakama/PlayFab/Beamable. *Fit:* new `groups` fortress + durable membership events;
@@ -211,10 +211,10 @@ Each item: **what it is · who has it · why it matters · architectural fit (wh
     All four. *Why:* the monetization floor; without receipt validation the economy is
     demo-only. *Fit:* extend inventory/wallet with a `catalog`+`store`; a `commerce` module
     doing server-side receipt verification (outbound HTTP to Apple/Google), binding the
-    purchase to the player, `purchase.validated` durable event. *Size:* medium–large.
+    purchase to the user, `purchase.validated` durable event. *Size:* medium–large.
 
 11. **Statistics + achievements / quests.**
-    PlayFab/Pragma/Beamable. *Fit:* a `stats` fortress (versioned numeric per-player) that
+    PlayFab/Pragma/Beamable. *Fit:* a `stats` fortress (versioned numeric per-user) that
     achievements/quests read; durable events drive unlock notifications. *Size:* medium.
 
 12. **Player ban / moderation / trust.**
@@ -231,7 +231,7 @@ Each item: **what it is · who has it · why it matters · architectural fit (wh
 ### P2 — big lifts / architectural questions (decide separately)
 
 14. **Realtime multiplayer** (authoritative match loop / relay / rooms + state-sync).
-    Nakama, Colyseus, Beamable. *Why it's P2:* our player-QUIC plane is **request/response
+    Nakama, Colyseus, Beamable. *Why it's P2:* our client-QUIC plane is **request/response
     op-dispatch**, not a tick-based session/relay. This is a genuine new sub-system (a
     stateful match plane with a loop, presence, and push), not a module wired to existing
     plumbing. Colyseus exists purely for this and treats it as its whole product —
@@ -300,7 +300,7 @@ place.
   rollout.
 - **Line 79** — "Account self-delete + GDPR export | … | ❌ (only server-side prune)"
   is superseded on the self-delete half: `accounts` landed `begin_delete`/
-  `delete_account` and a `player.deleted` purge fan-out (`79cf52d`..`0cc58bf`,
+  `delete_account` and a `user.deleted` purge fan-out (`79cf52d`..`0cc58bf`,
   2026-09-10). GDPR export still does not exist. See
   `docs/roadmap/feature-tracker.md`'s Identity & accounts table for current status
   and the known gaps (no log/ledger redaction, unpurgeable `leaderboard`/`rating`/

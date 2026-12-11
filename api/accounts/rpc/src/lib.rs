@@ -38,7 +38,7 @@ accountsapi::accounts_service_tokens_meta!(rpc_macro::generate_glue);
 ///   - `accounts.auth` — the [`Auth`] client, PLUS the auth ops'
 ///     `route_bindings()` into the gateway slots (no `LOCAL_SLOT` — no in-process
 ///     invoker exists, so the front dispatches every `Auth` op remotely),
-///   - `accounts.directory` — the [`Directory`] client, the wire-only player lookup a
+///   - `accounts.directory` — the [`Directory`] client, the wire-only user lookup a
 ///     social consumer resolves; it contributes no route bindings (no `#[http]` method),
 ///   - `accounts.client_directory` — the [`ClientDirectory`] client, the wire-only OIDC
 ///     client lookup authz checks a client principal through; no route bindings either,

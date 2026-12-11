@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# The friends module's PURE, transport-free contract: the player-facing `User`
+# The friends module's PURE, transport-free contract: the client-facing `User`
 # capability (request/accept/decline/remove/list/pending), the `Friend`/`Page` wire types
 # and the paging + outstanding-request bounds. `#[rpc]` generates the transport-FREE
 # surface (wire envelopes, METHOD_* consts, operations()/route_bindings()) into the child

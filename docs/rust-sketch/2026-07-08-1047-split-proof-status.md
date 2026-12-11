@@ -19,7 +19,7 @@ cd experiments/rust-sketch
 ```
 
 The split proof mints the shared dev CA via `edgeca`, starts A then B (gating each on
-`/healthz`), runs the assertions with a fresh `dev-<uuid>` player bearer (so reruns
+`/healthz`), runs the assertions with a fresh `dev-<uuid>` user bearer (so reruns
 are idempotent), and tears both processes down on exit (even on failure).
 
 ## Bug found and fixed during bring-up (real defect in the ported code)
@@ -56,7 +56,7 @@ a wire-only `find_owner(id) -> Result<Option<String>, Error>` asserting BOTH
 
 ## The proof — observed live output (verify.ps1 split-proof stage)
 
-Player `PID=6d3edb8e-3b19-4a0e-a036-80adc76aa8cc`, other player `1db08eba-06c4-41e5-92e0-8fcb8017d073`.
+User `PID=6d3edb8e-3b19-4a0e-a036-80adc76aa8cc`, other user `1db08eba-06c4-41e5-92e0-8fcb8017d073`.
 
 ### 1. Async event, cross-process A -> B (create -> starter grant)
 `POST http://127.0.0.1:8080/characters` on A with `Authorization: Bearer dev-<PID>` and `{"name":"Aria","class":"mage"}`:
@@ -75,7 +75,7 @@ attempt 1 -> HTTP 200 [{"item_id":"starter_sword","item_name":"Starter Sword","o
 The same `GET /inventory/character/<charId>` forces inventory's `list_character` to
 call `owner_of` via the `remote::Stub` over QUIC to A (`:9000`). The **200 above**
 proves the sync cross-process path AND mutual TLS worked. Negative authz — the same
-GET as a DIFFERENT player:
+GET as a DIFFERENT user:
 ```
 -> HTTP 403  forbidden
 ```

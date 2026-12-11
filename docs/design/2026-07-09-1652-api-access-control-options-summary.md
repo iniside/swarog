@@ -12,18 +12,18 @@ konfigurowalne w runtime, nie tylko w kodzie.
 
 ## Stan obecny (fakty z kodu)
 
-- `opsapi::Identity` = `Option<player_id>` (`core/opsapi/src/lib.rs:59`) — jedyna
+- `opsapi::Identity` = `Option<user_id>` (`core/opsapi/src/lib.rs:59`) — jedyna
   informacja o wołającym w całym stacku.
-- `AuthReq` na operacji ma 2 stany: `None` | `Player` (`core/opsapi/src/lib.rs:224`).
+- `AuthReq` na operacji ma 2 stany: `None` | `User` (`core/opsapi/src/lib.rs:224`).
   Brak pojęcia klasy klienta / roli / scope'a gdziekolwiek.
 - Jeden punkt egzekwowania: gateway `dispatch_matched_op` (HTTP,
-  `modules/gateway/src/lib.rs:572`) i `handle_player` (player-QUIC, `:280`) — oba
+  `modules/gateway/src/lib.rs:572`) i `handle_client_plane` (client-QUIC, `:280`) — oba
   mają w ręku pełną `Operation` + zweryfikowaną `Identity`.
-- HTTP i player-QUIC eksponują identyczny zbiór opów (RouteTable budowany z tych
+- HTTP i client-QUIC eksponują identyczny zbiór opów (RouteTable budowany z tych
   samych slotów `opsapi::SLOT`/`BINDING_SLOT`/`LOCAL_SLOT`/`PEER_SLOT`); nie da
   się wystawić opa tylko na jednym planie.
 - `accountsapi::Sessions::verify_session` zwraca goły `Option<String>`; tabela
-  `accounts.sessions` to token/player/timestamps — sesje z dev-auth i Epic są
+  `accounts.sessions` to token/user/timestamps — sesje z dev-auth i Epic są
   nierozróżnialne (provider ginie przy `issue_session`).
 - Machine credentials nie istnieją: zero API keys/service tokens; wewnętrzny mTLS
   edge to zaufanie binarne (wszystkie certy mają CN `gamebackend-edge-leaf`, każdy
@@ -41,11 +41,11 @@ konfigurowalne w runtime, nie tylko w kodzie.
 
 ## Wspólny fundament (potrzebny w każdej opcji)
 
-1. Poszerzenie `Identity`: `Anonymous | Player(id) | Service(name)` (addytywnie —
-   nic poza `player_id()` dziś nie konsumuje `Identity`, churn mały).
-2. Poszerzenie `AuthReq` ponad `None|Player` (co najmniej `Service`; ew. tiery).
+1. Poszerzenie `Identity`: `Anonymous | User(id) | Service(name)` (addytywnie —
+   nic poza `user_id()` dziś nie konsumuje `Identity`, churn mały).
+2. Poszerzenie `AuthReq` ponad `None|User` (co najmniej `Service`; ew. tiery).
 3. Wzbogacenie zwrotki weryfikatora (`SessionVerifier::verify` /
-   `accountsapi::Sessions`) tak, by niosła klasę wołającego, nie tylko player_id.
+   `accountsapi::Sessions`) tak, by niosła klasę wołającego, nie tylko user_id.
 4. Decyzja: jak uwierzytelnia się „trusted server” (patrz niżej).
 
 ## Opcje — gdzie mieszka polityka
@@ -53,7 +53,7 @@ konfigurowalne w runtime, nie tylko w kodzie.
 ### Opcja 1 — Deklaratywna audiencja (statyczna)
 
 Każdy op deklaruje w `#[http(...)]` minimalną klasę wołającego
-(`Public`/`Player`/`Service`); pole płynie przez `Operation` (nowe pole obok
+(`Public`/`User`/`Service`); pole płynie przez `Operation` (nowe pole obok
 `auth`) do gatewaya, który egzekwuje w dispatchu — automatycznie na obu planach.
 
 - Zakres: `core/opsapi` (pole), `tools/rpc-macro` (atrybut), gateway (check),
@@ -94,7 +94,7 @@ naturalnie bezpieczny, macierz w DB mała.
   syntetycznych kluczy bez walidacji/enumeracji. Kopiujemy wzorzec, nie dane.
 - **`httpmw::LAYER_SLOT` (middleware)** — siedzi poza rozwiązaniem route→op
   (gateway dispatchuje przez fallback handler), nie widzi `Operation` ani
-  `Identity`, i w ogóle nie dotyka player-QUIC.
+  `Identity`, i w ogóle nie dotyka client-QUIC.
 - **Env-gate per op (wzór `INVENTORY_DEV_GRANT`)** — per-proces i statyczne,
   nie per-caller, nie runtime.
 
@@ -127,8 +127,8 @@ RBAC per user — to na razie mija się z celem.
 - Klucz serwerowy = prawdziwy sekret, woła wszystko bez sesji.
 
 Do rozstrzygnięcia przy planowaniu: header na klucz (`X-Api-Key` obok
-bearera?), pole na klucz w player-QUIC envelope (dziś tylko `token`),
-seedowany klucz dev dla localhost/split-proof/playercli, gdzie mieszka
+bearera?), pole na klucz w client-QUIC envelope (dziś tylko `token`),
+seedowany klucz dev dla localhost/split-proof/clientcli, gdzie mieszka
 tabela kluczy (accounts vs osobny moduł), live-rewokacja w splicie
 (per-request DB vs cache z invalidacją — napięcie jak w config).
 
@@ -136,8 +136,8 @@ tabela kluczy (accounts vs osobny moduł), live-rewokacja w splicie
 
 1. Wybór opcji 1/2/3 (rekomendacja: 3).
 2. Credential trusted-serverów: a/b/c (rekomendacja: a, ew. c).
-3. Ile klas wołających? Minimalnie `Anonymous < Player < Service`; czy potrzebny
+3. Ile klas wołających? Minimalnie `Anonymous < User < Service`; czy potrzebny
    dodatkowy tier „trusted client” po stronie graczy?
-4. Czy per-plane visibility (op tylko na HTTP, nie na player-QUIC) wchodzi w
+4. Czy per-plane visibility (op tylko na HTTP, nie na client-QUIC) wchodzi w
    zakres tego ficzera, czy osobno?
 5. `/events` bez auth — domykać w tym ficzerze czy jako osobny task?

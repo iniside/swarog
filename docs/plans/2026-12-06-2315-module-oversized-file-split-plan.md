@@ -4,6 +4,8 @@ Status: proposed 2026-12-06, awaiting owner approval. Parts A and B (gateway) ar
 runnable now. Parts C–F (accounts, lore) are **ordered behind** the approved
 tokio-postgres sweep's Steps 21 and 18 and carry provisional anchors.
 
+Erratum (2026-12-11, Parts C–F): the player → user rename landed before these parts run, so every anchor below predates it — write them with the new names (`user_id` columns, `user` ops and topics, `auth = "user"`, the `user-purge` sweep; `ClientPlane*`/`CLIENT_*` and `tools/clientcli` for the QUIC plane); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
+
 Anchors: `5af61fca`, branch `master`. Every line number is a **physical** line
 (blank lines counted) in that commit. The anchor is the item's keyword line; the
 block to move starts at the first attribute/doc line above it and ends at the

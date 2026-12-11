@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# The review module's PURE, transport-free contract: the player-facing `User`
+# The review module's PURE, transport-free contract: the client-facing `User`
 # capability over merge requests between two branches of a Lore repository, its wire
 # types and bounds. `#[rpc]` generates the transport-FREE surface into `user_rpc`, plus
 # the metadata-callback macro the sibling `reviewrpc` glue crate expands. NO `edge`

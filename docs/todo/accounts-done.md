@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-11-29
+Last updated: 2026-12-11
 
 - [x] **The Swarog-audience refusal is not tested on its own** (2026-11-29, lore-token-exchange step 4c)
   The setup client carries `swarog`, so deleting `audience == SWAROG_AUDIENCE` (token.rs:371) leaves
@@ -31,14 +31,14 @@ Last updated: 2026-11-29
   form refuses an audience over `MAX_AUDIENCE_BYTES` (128) and a client whose worst-case token
   would exceed `MAX_ACCESS_TOKEN_BYTES` (modules/accounts/src/admin.rs `create_client`).
 - [x] **A login within a second of a revocation gets a dead token** (2026-11-26, one-token-mechanism step 6)
-  The player and client cut-offs are rounded up to whole seconds (fail closed, D4), and `verify_against`
+  The user and client cut-offs are rounded up to whole seconds (fail closed, D4), and `verify_against`
   refuses `iat <= revoked_at_unix` (modules/accounts/src/jwt.rs). A login after a password reset or
   Revoke all, in the same second as the rounded-up cut-off, got an access token refused for its whole
   15-minute life. Fixed: `Store::mint_access_tx` stamps `iat` from the database clock, raised one second
-  past every live player and client cut-off, and a later revocation of the same subject is stamped at least
+  past every live user and client cut-off, and a later revocation of the same subject is stamped at least
   one second past the previous one, so a token minted between two revocations stays refused.
-- [x] **Admin Revoke all writes no player row for a token inside the leeway** (2026-11-26, one-token-mechanism step 6)
-  `revoke_player_families_tx` (modules/accounts/src/store.rs) rolled back on `Some(0)` because
+- [x] **Admin Revoke all writes no user row for a token inside the leeway** (2026-11-26, one-token-mechanism step 6)
+  `revoke_user_families_tx` (modules/accounts/src/store.rs) rolled back on `Some(0)` because
   `STALE_FAMILY` and `granting_families` treated `access_expires_at <= now()` as dead with no leeway.
   Fixed: both read `access_verifies!`, which adds `ACCESS_EXP_LEEWAY`, so Revoke all counts the family
   and the prune keeps it while its access token can still verify.

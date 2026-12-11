@@ -3,9 +3,9 @@
 //! lives in the sibling `groupsrpc`, which expands this crate's metadata-callback
 //! macros, so THIS crate never depends on `edge`.
 //!
-//! Two capabilities: [`User`] is the `#[http]` player face, [`Membership`] is a
+//! Two capabilities: [`User`] is the `#[http]` user face, [`Membership`] is a
 //! wire-only server-to-server predicate `chat` will consume to authorize a group
-//! channel — shipped in the same rollout as the player face rather than as a later
+//! channel — shipped in the same rollout as the user face rather than as a later
 //! retrofit (`walletapi::Wallet` beside `walletapi::User` is the shipped precedent).
 //!
 //! **Scalars here are `i64` and `String` only.** `tools/csharp-client-gen`'s type
@@ -111,7 +111,7 @@ pub struct MemberPage {
     pub next_cursor: String,
 }
 
-/// The player-facing group-membership capability.
+/// The client-facing group-membership capability.
 ///
 /// The cursor and the page size ride the REQUEST BODY on every read, which is why they
 /// are `POST`: the `#[http]` grammar sources an argument from a path wildcard or the
@@ -129,7 +129,7 @@ pub trait User: Send + Sync {
 
     /// Every group the caller holds ANY row in — [`STATE_MEMBER`], [`STATE_INVITED`]
     /// and [`STATE_REQUESTED`] alike, each carrying its own state. This is also the
-    /// invitation inbox: without pending rows here an invited player has no way to
+    /// invitation inbox: without pending rows here an invited user has no way to
     /// discover the invitation.
     #[http(verb = "POST", path = "/groups/list", auth = "user", success = 200)]
     #[retry_safe]
@@ -171,7 +171,7 @@ pub trait User: Send + Sync {
            path_args(group_id = "id"))]
     async fn leave(&self, identity: Identity, group_id: String) -> Result<(), Error>;
 
-    /// ADMIN ONLY. Creates a [`STATE_INVITED`] row for the player named by
+    /// ADMIN ONLY. Creates a [`STATE_INVITED`] row for the user named by
     /// `target_handle`. A subject already holding any row is
     /// [`opsapi::Status::Conflict`]. NOT `#[retry_safe]`.
     #[http(verb = "POST", path = "/groups/{id}/invites", auth = "user", success = 201,

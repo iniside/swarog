@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# The groups module's PURE, transport-free contract: the player-facing `User`
+# The groups module's PURE, transport-free contract: the client-facing `User`
 # capability (create/list_mine/members/pending/join/leave/invite/respond/decide), the
 # wire-only `Membership::role_of` capability `chat` will consume, and the shared vocab
 # consts + DTOs. `#[rpc]` generates the transport-FREE surface (wire envelopes,

@@ -13,10 +13,10 @@ Setup notes for a stock loreserver (v0.15.0) using Swarog as its identity provid
 - Permissions live in authz, never in lore: lore declares the `lore` kind, its actions and preset roles, and keeps
   no permission table. Review state lives in the `review` schema and repository metadata (description, default
   branch, last push) in `lore.repositories`, since a list page cannot ask loreserver per repository.
-- A player's create or delete writes an intent row in `lore.repository_intents` before loreserver is called with
-  the bridge token. The bridge client acts only as that intent's player, so the creator is always the player.
+- A user's create or delete writes an intent row in `lore.repository_intents` before loreserver is called with
+  the bridge token. The bridge client acts only as that intent's user, so the creator is always the user.
 - Roles carry no ranking. A caller grants, changes or removes a role only when it holds every action of each role
-  involved, and the last player holding `owner` cannot be removed or demoted; service clients do not count.
+  involved, and the last user holding `owner` cannot be removed or demoted; service clients do not count.
 - The admin UI grants access per repository (Add User, Add Repository) and shows names, so no operator types an
   id. The one global switch is "Can create repositories", the global `repo-creator`.
 
@@ -55,11 +55,11 @@ from the agent). The route is a gRPC passthrough:
 
 | Variable | Meaning |
 |---|---|
-| `LORE_LOGIN_AUDIENCE` | **Required**: unset fails `migrate`. The `aud` of the login tokens of the Lore CLI's client (the [Lore portal](lore-portal.md)'s login client uses `swarog` instead: it calls the gateway's lore player ops). Refused: blank, surrounding whitespace or control character, an `http(s)` URL, `swarog`. |
+| `LORE_LOGIN_AUDIENCE` | **Required**: unset fails `migrate`. The `aud` of the login tokens of the Lore CLI's client (the [Lore portal](lore-portal.md)'s login client uses `swarog` instead: it calls the gateway's lore user ops). Refused: blank, surrounding whitespace or control character, an `http(s)` URL, `swarog`. |
 | `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE` | Both or neither. The resource server's token audience (an `http` or `https` URL) and a repository's URL with `{id}`. Declared with authz. |
 | `LORE_CLONE_HOST` | Optional. The host of a repository's clone URL `lore://<host>/<name>` on its admin page; unset, the Clone fact shows "—". Refused at `init`: blank, non-UTF-8, whitespace, a control character, `/`, `@`, `?` or `#`. |
 | `LORE_PUBLIC_CLIENT_ID` | Optional, blank = unset. The anonymous client: a repository is public while that client holds `public-viewer` on it. `init` checks only the format (refused: non-UTF-8, surrounding whitespace, a control character, over the client id cap), since it cannot reach accounts in the split; a client accounts no longer knows shows as "anonymous client missing" on the Visibility panel and lore still boots. Unset, the panel says anonymous browsing is not configured and offers no toggle. |
-| `LORE_DEFAULT_GLOBAL_ROLE` | Optional, blank = unset. The global role on kind `lore` every player who registers with a non-guest identity, or a guest who gains one, receives (`modules/lore/src/default_role.rs`); a player already holding a global role there keeps it, and no existing account is backfilled. `init` checks the format (an authz role name); a role the kind lacks turns the `/readyz` check `lore-default-role` red. `scripts/lore-install.sh` asks for it (default `repo-creator`). |
+| `LORE_DEFAULT_GLOBAL_ROLE` | Optional, blank = unset. The global role on kind `lore` every user who registers with a non-guest identity, or a guest who gains one, receives (`modules/lore/src/default_role.rs`); a user already holding a global role there keeps it, and no existing account is backfilled. `init` checks the format (an authz role name); a role the kind lacks turns the `/readyz` check `lore-default-role` red. `scripts/lore-install.sh` asks for it (default `repo-creator`). |
 | `LORE_ROOT_DOMAINS` | Comma list, needs the pair above. Copied into every token for the server, so the Lore client sends it to hosts under them: they must cover the host `user_url` and the server are dialed at. |
 
 The accepted audiences are `LORE_LOGIN_AUDIENCE` plus `LORE_AUDIENCE` when set. The gateway-side variable is
@@ -193,18 +193,18 @@ repository made by New repository is registered under the service client, so the
 not to the operator. Operators grant per-repository access on the repository's Access tab (Add User… / Change
 role… / Remove, with the preset roles viewer, developer, lead and admin, authz's
 creator and any other role on the kind; `repo-creator` acts only globally and `public-viewer` belongs to the
-anonymous client, so neither is offered on a repository); the authz page remains for clients and global roles. Add User refuses a player who already
+anonymous client, so neither is offered on a repository); the authz page remains for clients and global roles. Add User refuses a user who already
 holds a role on the repository (the role asked for included), and Change role and Remove act only while the holder's
 role is the one the tab showed (a holder already removed, or already at the new role, included); otherwise nothing is
 written and the operator reloads the tab. The checked writes are not retried: a lost answer shows as authz unavailable,
-and a reload shows whether it landed. A player's page has a Repositories tab listing the
-player's grants on kind `lore` by repository name; a grant on the `urc-*` wildcard, or on an id
+and a reload shows whether it landed. A user's page has a Repositories tab listing the
+user's grants on kind `lore` by repository name; a grant on the `urc-*` wildcard, or on an id
 no granted repository row names, shows as "unknown repository" with its short id. Its Add Repository… picks a
-repository from lore's own table and a role, and refuses a repository on which the player already holds a role; its
-Change role… and Remove act as the Access tab's. Above the table, "Can create repositories" shows the player's global
+repository from lore's own table and a role, and refuses a repository on which the user already holds a role; its
+Change role… and Remove act as the Access tab's. Above the table, "Can create repositories" shows the user's global
 role on `lore`: yes for `repo-creator`, no for none, and another global role (set on the authz page) by its name.
 Its Can create repositories… switch grants or revokes the global `repo-creator` through authz's checked global
-grant and revoke, against the state the form showed: a player holding another global role is refused and the
+grant and revoke, against the state the form showed: a user holding another global role is refused and the
 role is never replaced, a role changed since the form was drawn makes the operator reload, and leaving the
 switch as shown writes nothing. Both tabs write through authz alone, so they work with no loreserver configured.
 
@@ -218,14 +218,14 @@ public and names why (the extra actions), and a Make public written anyway is re
 replaced, and offers neither action. The anonymous client is never listed or counted as a holder. The Repositories
 table has a Visibility column (Public, Private, or Public with another role's name) read from every page of the
 anonymous client's grants. Deleting the anonymous client in accounts makes every public repository private: its
-`client.deleted` purges its grants on the next `player-purge` fire. No `lore.*` event records a visibility change; the operator's `admin.action` is
+`client.deleted` purges its grants on the next `user-purge` fire. No `lore.*` event records a visibility change; the operator's `admin.action` is
 the record.
 
-The other player ops (`loreapi::Player`, `api/lore/api/src/lib.rs`) take a player token: `lore.list`, `lore.create`
+The other user ops (`loreapi::User`, `api/lore/api/src/lib.rs`) take a user token: `lore.list`, `lore.create`
 and `lore.delete` (the last two each write a `lore.repository_intents` row first), the member ops, `lore.protect` (needs
-`set-protected`) and `lore.setVisibility` (needs `owner`), `lore.locks`, `lore.myLocks` and `lore.users` (`POST /lore/repositories/{id}/users`, a reader of the repository gets the players behind at most 256 ids from one accounts lookup, an id naming no player left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the review player ops and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
+`set-protected`) and `lore.setVisibility` (needs `owner`), `lore.locks`, `lore.myLocks` and `lore.users` (`POST /lore/repositories/{id}/users`, a reader of the repository gets the users behind at most 256 ids from one accounts lookup, an id naming no user left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the review user ops and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
 
-The player op `lore.publicList` (`POST /lore/public/repositories/list`, `auth = "none"`: no player token, but the
+The user op `lore.publicList` (`POST /lore/public/repositories/list`, `auth = "none"`: no user token, but the
 gateway still requires an API key whose policy names it) lists the public repositories for a visitor who is not
 signed in: the granted rows on which the anonymous client holds `read`, paged and filled as `lore.list` (description,
 default branch, last push with the pusher's handle, lock count), each with no actions and no pusher id
@@ -233,7 +233,7 @@ default branch, last push with the pusher's handle, lock count), each with no ac
 `LORE_PUBLIC_CLIENT_ID` it answers an empty page.
 `lore.publicLocks` (`POST /lore/public/repositories/{id}/locks/list`, `auth = "none"` too) answers `lore.locks`' page
 for a repository the anonymous client reads, each lock with the owner's handle and no owner id (`owner_id` is empty:
-a signed-out reader gets the handle, never the player id); any other repository, and every one without
+a signed-out reader gets the handle, never the user id); any other repository, and every one without
 `LORE_PUBLIC_CLIENT_ID`, is NotFound (without a configured loreserver every repository is Unavailable first).
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
@@ -294,5 +294,5 @@ The bridge: split proof `[LB1]`-`[LB3]` (monolith twins `[LB1m]`-`[LB3m]`) again
 Split proof `[LU1]`-`[LU8]` (monolith twins `[LU1m]`-`[LU8m]`) call both services with the vendored client over
 h2c through the front, with login, exchanged and service tokens (`tools/splitproof/src/lore_user_checks.rs`).
 
-The player ops: split proof `[LP*]` with monolith twins, through gateway-svc in the split
+The user ops: split proof `[LP*]` with monolith twins, through gateway-svc in the split
 (`tools/splitproof/src/lore_player_checks.rs`).

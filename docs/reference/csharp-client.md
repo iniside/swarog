@@ -1,36 +1,36 @@
-# External C# player client + generator
+# External C# client + generator
 
 ## What it is / why
 
 `clients/csharp/` (`gbclient`) is an **external, non-Rust** driver of the
-player-QUIC front. Every other test in this repo (232+ unit/integration/proptests,
-`tools/playercli`) runs inside or alongside the Rust process tree; none proves that
+client-QUIC front. Every other test in this repo (232+ unit/integration/proptests,
+`tools/clientcli`) runs inside or alongside the Rust process tree; none proves that
 a client with **no access to Rust types** can actually speak the wire contract. This
 client fills that gap: it is generated from the same contract source the server
 compiles (`api/*/api` crates), then driven over a real QUIC connection against a
 live `cmd/server` monolith.
 
 **QUIC is the hard gate.** If .NET's `System.Net.Quic` can't complete the ALPN/TLS
-1.3 handshake against `core/edge`'s player plane, nothing downstream matters — that
+1.3 handshake against `core/edge`'s client plane, nothing downstream matters — that
 risk was de-risked first (a standalone spike) before any codegen was built.
 
 The generator, `tools/csharp-client-gen`, is a normal Rust workspace member. It
-scrapes the player-reachable surface and emits `clients/csharp/Generated/*.cs`;
+scrapes the client-reachable surface and emits `clients/csharp/Generated/*.cs`;
 everything else in `clients/csharp/` is hand-written and committed once.
 
 ## The wire contract
 
-The client speaks the player-edge plane implemented in `core/edge/`:
+The client speaks the client-edge plane implemented in `core/edge/`:
 
-- **Address:** `:9100` by default (`PLAYER_EDGE_ADDR`).
+- **Address:** `:9100` by default (`CLIENT_EDGE_ADDR`).
 - **ALPN:** `edge-player`, **TLS 1.3** only.
 - **Trust:** server-cert-only — the client presents no client certificate; it
   verifies the server by one of three modes: the OS trust store (`--system-roots`),
   a pin to exactly one CA file (`--ca`), or trust-any (`--insecure`).
 - **Server name (SNI):** `--server-name`; default is the host of `--addr` when it
   is a DNS name, else `localhost`. The server's dev-CA leaf (`TLS_MODE=off`, no
-  `PLAYER_TLS_*`) carries a `localhost` SAN + loopback IPs; a production certificate
-  must carry the name players dial.
+  `CLIENT_TLS_*`) carries a `localhost` SAN + loopback IPs; a production certificate
+  must carry the name clients dial.
 - **Framing:** one bidirectional QUIC stream per call. Each side writes a **4-byte
   big-endian length prefix + JSON body**, single contiguous write, `completeWrites`
   on the request to signal EOF.
@@ -59,7 +59,7 @@ always pass `{}` for no-arg calls).
 - **Phase A — runtime `route_bindings()`.** Each provider's generated
   `<name>_rpc::route_bindings()` (impl-free, no DB/lifecycle/tokio) returns the
   *authoritative reachable set*: `Operation{method, verb, path, auth, success}` for
-  every `#[http]`-bound op. This is ground truth for "is a player allowed to call
+  every `#[http]`-bound op. This is ground truth for "is a client allowed to call
   this" — but it carries no argument names, argument types, or return type
   (`OpBinding.decode/encode` are opaque closures).
 - **Phase B — `syn` source parse.** The same `api/*/api/src/lib.rs` crates (plus
@@ -77,7 +77,7 @@ always pass `{}` for no-arg calls).
 
 Neither phase alone suffices: Phase A has no types, Phase B has no notion of
 *reachability* (it would happily parse a wire-only trait like `characters::Ownership`
-that is never player-facing). The **provider list is the one conscious edit point**
+that is never client-facing). The **provider list is the one conscious edit point**
 in the whole generator — everything else is derived.
 
 `--emit-manifest [path]` dumps the internal typed model (`model::Manifest`) as
@@ -89,7 +89,7 @@ pretty JSON for debugging/golden tests without touching the C# output.
   generator edit.** `route_bindings()` and the `syn` parse both pick it up
   automatically the next time the generator runs; just regenerate and commit the
   diff.
-- **Adding a NEW player-facing provider module** (a new `api/<name>/api` crate
+- **Adding a NEW client-facing provider module** (a new `api/<name>/api` crate
   exposing `#[http]` methods) requires exactly one edit: add its prefix to
   `PROVIDERS` in `tools/csharp-client-gen/src/scrape.rs`. Forgetting this is not a
   silent gap — the provider-completeness gate turns it into a hard build failure
@@ -142,13 +142,13 @@ connects).
 - **`raw`** — drives the untyped `IPlayerTransport` directly with any method
   string (including wire-only ones like `characters.ownerOf`, which the generated
   typed client deliberately omits because it has no `#[http]` binding). Mirrors
-  `tools/playercli`'s exit grammar. Prints the response payload to stdout, status
+  `tools/clientcli`'s exit grammar. Prints the response payload to stdout, status
   info to stderr.
 - **`flow`** — drives the **generated typed client** (`Generated/Client.cs`)
   end-to-end: register → create character → list characters, asserting the created
   character appears in the list.
 - **`--api-key KEY`** — the connection-scoped API key (gateway's per-key method
-  policy, `X-Api-Key` on HTTP / `api_key` in the player envelope). Bound once at
+  policy, `X-Api-Key` on HTTP / `api_key` in the client envelope). Bound once at
   `QuicPlayerClient.ConnectAsync` connect time (like the trust mode), then stamped into every call's envelope automatically — both `raw` and
   `flow` honor it. Omit it (or point at a key whose policy forbids the method) to
   exercise the 401/403 paths.
@@ -176,7 +176,7 @@ Two independent `verifyctl` stages are deliberately split by runtime dependency:
   then boots a self-contained monolith
   (the preceding blocking workspace build produces the `server` binary; the stage
   does not run a nested Cargo build, sets `PORT=:8099` and
-  `PLAYER_EDGE_ADDR=:9100`, uses an ephemeral CA with
+  `CLIENT_EDGE_ADDR=:9100`, uses an ephemeral CA with
   `--insecure`, `APIKEYS_DEV_SEED=1` so the two well-known dev keys exist and
   `ACCOUNTS_DEV_SEED=1` so the `dev-game` client exists), and runs
   six named scenarios through `gbclient`, all carrying `--api-key dev-key-client`
@@ -189,7 +189,7 @@ Two independent `verifyctl` stages are deliberately split by runtime dependency:
   key's policy deliberately omits `match.report`), and `match.report` with
   `dev-key-server` (C6, `full` policy, expect exit 0 — the key-policy proof on the
   external C# client). The stage then stops that server and boots a second one with
-  `PLAYER_TLS_CERT_PATH`/`PLAYER_TLS_KEY_PATH` set to a leaf (CN/SAN `localhost`,
+  `CLIENT_TLS_CERT_PATH`/`CLIENT_TLS_KEY_PATH` set to a leaf (CN/SAN `localhost`,
   serverAuth) issued by an intermediate under a root the stage mints (it also mints a
   stranger root with the same subject but its own key), and runs four more scenarios
   against `127.0.0.1:9100`: `--ca <root>` with no `--server-name` passes (t1);

@@ -1,6 +1,6 @@
 # Storage
 
-Last updated: 2026-12-05
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -39,7 +39,7 @@ _None._
 - [ ] **The owner-lock ordering tests assume their owner is in the sweep's first batch**
   `create_behind_the_sweeps_owner_lock_reads_the_tombstone_and_inserts_nothing` and
   `sweep_behind_a_creates_owner_lock_deletes_the_created_row` (`modules/storage/src/store_tests.rs`) need the test
-  owner among the first `STORAGE_OWNERS_PER_FIRE` unswept tombstones ordered by `player_id`. Tombstones left by an
+  owner among the first `STORAGE_OWNERS_PER_FIRE` unswept tombstones ordered by `user_id`. Tombstones left by an
   aborted run of another test can push it out; the sweep then never blocks and the test fails on its 10 s guard.
   Source: core-reviewer of b0deb1e4; owner, 2026-12-05.
 

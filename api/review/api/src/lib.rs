@@ -49,15 +49,15 @@ pub const MAX_LABEL_BYTES: usize = 64;
 
 /// Most reviewers the author names in [`User::create`] and [`User::set_reviewers`]; a
 /// repeated handle, one longer than `accountsapi::MAX_HANDLE_BYTES` or one holding a NUL is
-/// Invalid. The cap is on that named list only: a player who adds themselves by
+/// Invalid. The cap is on that named list only: a user who adds themselves by
 /// [`User::review`] is not counted, so a merge request may hold more reviewers than this.
 pub const MAX_REVIEWERS: usize = 16;
 
 /// Byte cap on a file path in a comment or a viewed mark.
 pub const MAX_FILE_BYTES: usize = 1_024;
 
-/// Most files one player marks viewed on one merge request; a new mark past it is
-/// [`opsapi::Status::Conflict`]. Re-marking a file the player already marked replaces
+/// Most files one user marks viewed on one merge request; a new mark past it is
+/// [`opsapi::Status::Conflict`]. Re-marking a file the user already marked replaces
 /// that mark, so it is not Conflict at the cap.
 pub const MAX_VIEWED_FILES: usize = 1_000;
 
@@ -123,7 +123,7 @@ pub const VERDICT_REQUEST_CHANGES: &str = "request_changes";
 /// for a draft, else `0`. `author_handle` is a snapshot taken at create and is empty once
 /// the author's account is deleted. Timestamps are RFC3339; `merged_at` is empty unless
 /// [`STATE_MERGED`]. `closed_by_handle` and `closed_at` name who closed it and when, empty unless
-/// [`STATE_CLOSED`] (a reopen clears them). `merged_by_handle` is the handle of the player whose push
+/// [`STATE_CLOSED`] (a reopen clears them). `merged_by_handle` is the handle of the user whose push
 /// of the target branch merged it, empty when the merge was found otherwise or the pusher is unknown.
 /// The handles are snapshots, empty once the account is deleted. `comment_count` counts every
 /// comment of the merge request, replies included.
@@ -240,7 +240,7 @@ pub struct ViewedFilePage {
     pub next_cursor: String,
 }
 
-/// The player-facing review capability. Reads carry their cursor in the REQUEST BODY, so
+/// The client-facing review capability. Reads carry their cursor in the REQUEST BODY, so
 /// they are `POST`: the `#[http]` grammar has no query-parameter source. Reads are
 /// `#[retry_safe]`; no write is, since a replayed `edit` could undo a newer one.
 #[rpc(prefix = "review")]
@@ -252,8 +252,8 @@ pub trait User: Send + Sync {
     /// state, anything else Invalid), newest first,
     /// keyset-paged by `cursor`. An empty `repository` lists every repository the caller may
     /// read; a set one the caller cannot read is NotFound. `author_id` keeps the merge requests
-    /// that player opened, `reviewer_id` those naming that player as a reviewer in any state;
-    /// each is a player id, empty for any, at most [`MAX_ID_BYTES`].
+    /// that user opened, `reviewer_id` those naming that user as a reviewer in any state;
+    /// each is a user id, empty for any, at most [`MAX_ID_BYTES`].
     #[http(verb = "POST", path = "/review/merge-requests/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(
@@ -296,7 +296,7 @@ pub trait User: Send + Sync {
     /// it was unregistered after the read check.
     /// `source_branch == target_branch` is Invalid; a second open merge request
     /// for the same repository, source and target is [`opsapi::Status::Conflict`].
-    /// `reviewers` are handles; an unknown handle, a player without `read` on the
+    /// `reviewers` are handles; an unknown handle, a user without `read` on the
     /// repository, or the caller's own, is Invalid. `draft`
     /// is `0` or `1`, anything else Invalid. Labels are set here and not editable later;
     /// [`User::edit`] changes the title and description.
@@ -337,7 +337,7 @@ pub trait User: Send + Sync {
     /// including one who added themselves by [`User::review`]; a reviewer left out loses
     /// their state and approval, so `[]` removes every reviewer. A list naming the same
     /// reviewers as before is Ok, changes nothing and emits no `review.updated`. An unknown
-    /// handle, a player without `read` on the repository, the author's own, or a list naming
+    /// handle, a user without `read` on the repository, the author's own, or a list naming
     /// one handle twice is Invalid. Only an open
     /// merge request takes reviewers; a closed or merged one is [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/reviewers", auth = "user", success = 200,
@@ -404,7 +404,7 @@ pub trait User: Send + Sync {
         viewed: i64,
     ) -> Result<(), Error>;
 
-    /// The caller's own viewed marks on one merge request (never another player's), ordered
+    /// The caller's own viewed marks on one merge request (never another user's), ordered
     /// by `file` ascending in byte order and keyset-paged by `cursor`; readable in every
     /// state. `cursor` is opaque: the base64url encoding, without padding, of the last
     /// file of the previous page; empty starts at the first file. `limit == 0` means

@@ -10,7 +10,7 @@
 //! `characters_user_meta!`) — so THIS crate never depends on `edge`.
 //!
 //! The identity convention (see `rpc_macro`): a method needing the caller's VERIFIED
-//! player identity declares a leading `opsapi::Identity` parameter — the macro strips
+//! user identity declares a leading `opsapi::Identity` parameter — the macro strips
 //! it from the wire body and reconstructs it from the mutually-authenticated envelope
 //! on the server side. `Ownership::owner_of` is wire-only (no identity, no `#[http]`);
 //! `User`'s create/list/delete are identity-bearing and HTTP-bound.
@@ -23,7 +23,7 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
-/// A player-owned character. `user_id` is a plain reference to accounts.players —
+/// A user-owned character. `user_id` is a plain reference to accounts.users —
 /// no cross-module foreign key (logical isolation). It lives here (not in the impl
 /// crate) because it is a return type of the `User` capability, so the generated
 /// glue must be able to name it; the `characters` module re-exports it.
@@ -40,7 +40,7 @@ pub struct Character {
     pub created_at: String,
 }
 
-/// Resolves a character's owning player. `owner_of` is the sync capability a peer's
+/// Resolves a character's owning user. `owner_of` is the sync capability a peer's
 /// inventory resolves over the QUIC edge to authorize a character's inventory. It is
 /// WIRE-ONLY: no leading `Identity` (unauthenticated) and no `#[http]` (not a
 /// gateway route). Returns `Ok(None)` for a genuine "no such character" so a
@@ -53,10 +53,10 @@ pub trait Ownership: Send + Sync {
     async fn owner_of(&self, character_id: String) -> Result<Option<String>, Error>;
 }
 
-/// The characters module's player-facing capability: the three operations a player
+/// The characters module's client-facing capability: the three operations a user
 /// performs on their OWN characters. Each takes its caller identity as the leading
 /// `Identity` param (injected by the gateway after bearer verification), NEVER a
-/// body field — so a client cannot act as another player. The `#[http]` bindings are
+/// body field — so a client cannot act as another user. The `#[http]` bindings are
 /// the single source the gateway route table + both backends read.
 #[rpc(prefix = "characters")]
 #[async_trait]

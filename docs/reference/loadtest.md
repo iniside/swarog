@@ -1,7 +1,7 @@
 # Local load test (`loadgen run`)
 
-`tools/loadgen` drives the monolith on every player front at once: HTTP ops,
-QUIC (`127.0.0.1:19100`) and WebSocket `/push`. Each virtual player is pinned to one
+`tools/loadgen` drives the monolith on every client front at once: HTTP ops,
+QUIC (`127.0.0.1:19100`) and WebSocket `/push`. Each virtual user is pinned to one
 front and loops over an op mix with think time (default 2000 ms, jittered),
 so reads and writes run together. There are no retries; every call is timed
 from send to the parsed response, failures included.
@@ -43,7 +43,7 @@ database that every run drops and creates on the host Postgres. The dev
 - Loadgen's CPUs are its own process affinity mask. On Windows a CPU index
   above 63 is an error (one processor group), and a loadgen that spans
   processor groups has an empty mask, which is an error too.
-- A failure at high player counts is a finding about the setup, not
+- A failure at high user counts is a finding about the setup, not
   necessarily a server limit.
 - Target: server alone on one core, 4000 ops/s success, 8000 very good, 10000
   win; Postgres is a separate target, optimised only when it slows the server.
@@ -51,7 +51,7 @@ database that every run drops and creates on the host Postgres. The dev
   server CPU is kernel I/O); measured facts are in `docs/todo/performance.md`.
 - On Windows set `loopbackexecutionmode=worker` for both families (`netsh int
   ipv4 show global`, `netsh int ipv6 show global`; Postgres is reached on
-  `::1`, players on IPv4). Inline mode runs the peer's receive on the server's
+  `::1`, users on IPv4). Inline mode runs the peer's receive on the server's
   core. Loadgen only reads it; note the mode next to any throughput number.
 - Profile `server.exe` with xperf sampling (`xperf -on PROC_THREAD+LOADER+PROFILE
   -stackwalk Profile`, elevated, then `-a stack -butterfly 10 -process
@@ -94,18 +94,18 @@ Run from the repo root with no cargo, rustc, devctl or verifyctl process alive
 
 ```sh
 cargo build --release -p server -p loadgen
-target/release/loadgen run --players 1000 --generators 2 --duration-secs 600
+target/release/loadgen run --users 1000 --generators 2 --duration-secs 600
 ```
 
 | Flag | Meaning |
 | --- | --- |
-| `--players <n>` | total virtual players; required unless `--smoke-only` |
+| `--users <n>` | total virtual users; required unless `--smoke-only` |
 | `--duration-secs <d>` | run length; required unless `--smoke-only` |
-| `--generators <g>` | generator processes; default is derived from `n` and the front ratio (at most 25,000 players and 10,000 QUIC players per generator) |
-| `--ramp-per-sec <r>` | player starts per second across all generators; default `2n / duration`, at least 1 |
-| `--fronts <http,quic,ws>` | player ratio, default `40,30,30` |
+| `--generators <g>` | generator processes; default is derived from `n` and the front ratio (at most 25,000 users and 10,000 QUIC users per generator) |
+| `--ramp-per-sec <r>` | user starts per second across all generators; default `2n / duration`, at least 1 |
+| `--fronts <http,quic,ws>` | user ratio, default `40,30,30` |
 | `--api-key <key>` | client API key every generator sends (`X-Api-Key` on HTTP and the WS upgrade, the QUIC call's key), default `dev-key-client`; recorded in `config.json` |
-| `--party-hold-secs <h>` | with `h` above 0 every player holds a party for `h` seconds instead of the mix's create-heartbeat-leave cycle; see "Party hold" below; default 0; recorded in `config.json`; rejected with `--smoke-only` |
+| `--party-hold-secs <h>` | with `h` above 0 every user holds a party for `h` seconds instead of the mix's create-heartbeat-leave cycle; see "Party hold" below; default 0; recorded in `config.json`; rejected with `--smoke-only` |
 | `--smoke-only` | start the server, run the smoke generator, take snapshots, write the report; no load |
 | `--server-cpu <n>` | the one CPU the server is pinned to; default the highest logical CPU |
 | `--generator-cpus <list>` | CPUs every generator and the smoke run are pinned to (a list such as `0-5,8`); default every logical CPU off the server's core; must not include the server CPU |
@@ -116,8 +116,8 @@ target/release/loadgen run --players 1000 --generators 2 --duration-secs 600
 is fixed at 19100. The old container flags (`--remote`, `--profile-cpu`,
 `--fresh`, `--down`, `--server-cpus`) are unknown flags.
 
-The runner rejects a run whose QUIC players per generator exceed 20,000 (each
-holds its own UDP socket), more generators than players, or players that cannot
+The runner rejects a run whose QUIC users per generator exceed 20,000 (each
+holds its own UDP socket), more generators than users, or users that cannot
 all start within the duration at the ramp rate.
 
 Run steps, in order:
@@ -131,7 +131,7 @@ Run steps, in order:
 3. Start the server pinned to its CPU; wait for `/readyz`
    (`127.0.0.1:<http port>`, 300 s at most). A server that exits meanwhile
    stops the run.
-4. Write `config.json`, run the smoke generator (two players per front, one
+4. Write `config.json`, run the smoke generator (two users per front, one
    session refresh, every op once); a failure stops the run and keeps its
    files in `run/loadgen/<ts>-smoke-failed/`.
 5. `pg_stat_statements_reset()`, then the before-snapshots. The order is
@@ -162,23 +162,23 @@ dev profile of `compose.yaml` + `compose.dev.yaml` (dev seeds, guest
 registration, `MAIL_PROVIDER=log`; a test fails when a compose `server` key
 is neither in the list nor named in `NATIVE_ENV_SKIPPED` with a reason), the
 load profile below, and the run's own values: `DATABASE_URL` on
-`loadgen_native`, `PORT=127.0.0.1:<http port>`, `PLAYER_EDGE_ADDR=127.0.0.1:19100`,
+`loadgen_native`, `PORT=127.0.0.1:<http port>`, `CLIENT_EDGE_ADDR=127.0.0.1:19100`,
 `TLS_MODE=off`, `EDGE_CA_CERT`/`EDGE_CA_KEY` of `run/loadgen-ca/`,
 `ACCOUNTS_OIDC_ISSUER` and `TOKIO_WORKER_THREADS`.
 
 | Setting | Value | Why |
 | --- | --- | --- |
 | `DATABASE_POOL_MAX_CONNECTIONS` | 100 | default 10 (20 in compose) would queue before the CPU does |
-| `PLAYER_MAX_CONNS_PER_IP`, `PUSH_MAX_CONNECTIONS_PER_IP` | 100000 | defaults are 32 / 64; all players share one address |
-| `PLAYER_RATE_LIMIT_RPS/BURST`, `PLAYER_CONN_RATE_LIMIT_RPS/BURST`, `PUSH_INVOKE_IP_RPS/BURST`, `PUSH_INBOUND_RPS/BURST` | 1000000 | per-IP and per-connection limiters would throttle the generators. Large, not 0: `PUSH_*=0` is rejected, and `PLAYER_*=0` removes the limiter, so a huge rate keeps the bucket on the hot path |
+| `CLIENT_MAX_CONNS_PER_IP`, `PUSH_MAX_CONNECTIONS_PER_IP` | 100000 | defaults are 32 / 64; all users share one address |
+| `CLIENT_RATE_LIMIT_RPS/BURST`, `CLIENT_CONN_RATE_LIMIT_RPS/BURST`, `PUSH_INVOKE_IP_RPS/BURST`, `PUSH_INBOUND_RPS/BURST` | 1000000 | per-IP and per-connection limiters would throttle the generators. Large, not 0: `PUSH_*=0` is rejected, and `CLIENT_*=0` removes the limiter, so a huge rate keeps the bucket on the hot path |
 
-The global connection caps are not set: `PLAYER_MAX_CONNS` and the push
-`max_connections` default to 100,000 in the code (`DEFAULT_PLAYER_MAX_CONNS`
-in `core/edge/src/player.rs`). `config.json` records the list as
+The global connection caps are not set: `CLIENT_MAX_CONNS` and the push
+`max_connections` default to 100,000 in the code (`DEFAULT_CLIENT_MAX_CONNS`
+in `core/edge/src/client_plane.rs`). `config.json` records the list as
 `server_environment` with secrets redacted.
 
 `/metrics` is read from the server's HTTP port; the accounts dev seeds
-(`compose.dev.yaml`'s values, carried in the list) let players be created as guests.
+(`compose.dev.yaml`'s values, carried in the list) let users be created as guests.
 
 ## Party hold (`--party-hold-secs <h>`)
 
@@ -186,24 +186,24 @@ With `h` above 0 the party tables hold live rows for the whole run instead of
 emptying after each create-heartbeat-leave cycle. Each loop iteration runs a
 party tick after the session check, making at most one party call:
 
-- Friends pairs (players 2k and 2k+1) become two-member parties. The even
-  player creates a party and invites its partner's handle, and invites again
-  10 s after an invite that was not joined. The odd player lists its invites
+- Friends pairs (users 2k and 2k+1) become two-member parties. The even
+  user creates a party and invites its partner's handle, and invites again
+  10 s after an invite that was not joined. The odd user lists its invites
   and accepts the first, once the pair's in-process state says it was invited.
   The pair shares that state in place of the `party.invite` and `party.state`
-  pushes, because pairs mix fronts and only WS players receive pushes.
-- Both members leave at the party's create + `h`; the even player then
+  pushes, because pairs mix fronts and only WS users receive pushes.
+- Both members leave at the party's create + `h`; the even user then
   creates the next party.
-- A player whose pairing exchanged no handle, an odd player whose partner
+- A user whose pairing exchanged no handle, an odd user whose partner
   never got to invite (its setup failed or it got no handle), and the odd last
-  player, hold a one-member party.
+  user, hold a one-member party.
 - A Conflict or NotFound on a party call is followed by `party.get`, and the
-  player takes its state from the view.
+  user takes its state from the view.
 - The mix's party slot is a plain `party.get`, at the same weight.
 - `party.invite`, `party.invites` and `party.accept` are report cells only in
   this mode. The smoke always runs without a hold.
 
-A player in a party heartbeats 20 s after its last party op. That interval
+A user in a party heartbeats 20 s after its last party op. That interval
 assumes the party module's default 60 s lease (the native server env does not
 set `PARTY_LEASE_SECS`). The tick runs at most 1.5 x the think time apart, so
 `drive` refuses `--party-hold-secs` with `--think-ms` above 20000. At the
@@ -212,20 +212,20 @@ their lease.
 
 ## Sessions
 
-Each player refreshes its access token at 80% of its lifetime and replaces
+Each user refreshes its access token at 80% of its lifetime and replaces
 the refresh token at once; a used refresh token is never replayed. A failed
 refresh is retried once only when the outcome proves the token was not
 consumed (`rate_limited`, `connect_failed`). Refresh calls are counted apart
 from ops. A WS socket closed by the server for an expired session or a
-retryable close reconnects with the current token on the player's next call,
+retryable close reconnects with the current token on the user's next call,
 and so does a socket that dropped without a close frame (`1006`: a network
 drop, a server restart); the call in flight fails as `ws_closed_1006`. Both
 count as `reconnects after close`. There is no reconnect loop outside calls:
 the think time paces the redials. A typed non-retryable close, or a protocol
-close frame without a typed close, is final and stops that player
-(`players_stopped_by_close`).
+close frame without a typed close, is final and stops that user
+(`users_stopped_by_close`).
 
-A WS player creates its guest over HTTP, because `/push` needs a bearer at the
+A WS user creates its guest over HTTP, because `/push` needs a bearer at the
 handshake. That call is recorded as the `setup.createGuest` op, not in the
 HTTP `accounts.createGuest` cell. The one-op-mix rule holds for the loop, not
 for setup.
@@ -254,7 +254,7 @@ for setup.
 
 `report.md` is rendered from `report.json` (`tools/loadgen/src/report.rs`).
 
-- **Header:** generators, players planned / started / set up, then `Server:
+- **Header:** generators, users planned / started / set up, then `Server:
   pinned to CPU n (its core's CPUs: ...); generators on CPUs ...; OS ....
   Postgres and other host processes are not kept off CPU n.`, the HTTP and
   QUIC ports and the UDP buffer caps.
@@ -262,7 +262,7 @@ for setup.
   exit code.
 - **Fronts:** per front, `connections`, `connect failures outside calls`,
   `reconnects after close`, `redials`, `session rebinds`, `push messages`,
-  `players stopped by close` by close code.
+  `users stopped by close` by close code.
 - **Ops (client-side ms):** per (front, op), `count`, the outcome tally,
   p50 / p90 / p95 / p99 / max. Success is the op's declared success (HTTP:
   its success status; QUIC and WS: transport ok and payload `status ==
@@ -276,7 +276,7 @@ for setup.
   front, calls, calls/s, failure % and mean latency. Each generator counts a
   call in the window it ended in; windows are aligned to wall-clock time
   (start shown as UTC `hh:mm:ss`), so the runner sums the same window of
-  every generator. Only loop calls count: a player's setup calls (including
+  every generator. Only loop calls count: a user's setup calls (including
   `setup.createGuest`) and its session refreshes do not. A rate is calls over
   the full 5 s, so the first and last windows, cut by the ramp and the
   deadline, read low. No percentiles per window.
@@ -289,7 +289,7 @@ for setup.
   processes, samples, CPU mean % and CPU max % in percent of one CPU (above
   100 on several CPUs). A generators sample is the sum of every generator's
   reading at that tick. The numbers cover the steady window: from the end of
-  the ramp, `ceil(players per generator / ramp per generator)` s after the
+  the ramp, `ceil(users per generator / ramp per generator)` s after the
   drive started, to `--duration-secs`, counting only samples whose whole
   interval lies inside it. When no sample does (a short run), the table covers
   the whole drive and its title says so. The generators' ramp clock starts

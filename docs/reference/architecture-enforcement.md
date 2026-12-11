@@ -36,7 +36,7 @@ logs, and reports one authoritative result table.
   is third-party code kept byte for byte unless a `SWAROG-PATCH.md` in the crate names
   the one patch; `vendor/sqlx-core` is such a crate, wired through `[patch.crates-io]`
   and excluded from the members.
-- **routecheck** compares the declared HTTP/player route surface with the process
+- **routecheck** compares the declared HTTP/client route surface with the process
   profiles that host it, catching missing, duplicate, or wrongly exposed routes.
 - **codegen-freshness** regenerates the committed external C# client output in a
   temporary location and fails on drift.
@@ -68,7 +68,7 @@ is reported as SKIP rather than PASS.
 - **topiccheck**, which validates durable topic versions, subscription identifiers,
   allowed sinkless topics, and exactly one subscription host per deployment
   profile;
-- **csharp-client**, an external generated-client and live player-QUIC proof; and
+- **csharp-client**, an external generated-client and live client-QUIC proof; and
 - **fuzz**, where supported by the current platform.
 
 Intentional baseline changes are explicit actions:

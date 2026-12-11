@@ -26,7 +26,7 @@ Walk the hops in order; the failure is at the first broken one:
    capability contributing to `opsapi::PEER_SLOT`? (Peer addresses come from
    `cmd/gateway-svc` env → `ProcessWiring`; the gateway module never reads env.)
 2. **API key / auth layer?** 401 = missing/invalid `X-Api-Key` (or `api_key`
-   envelope field on player-QUIC); 403 = key policy denies the wire method.
+   envelope field on client-QUIC); 403 = key policy denies the wire method.
    Split-proof uses `dev-key-client`/`dev-key-server` (require
    `APIKEYS_DEV_SEED=1`). Session verifier needs the accounts capability (or
    `GATEWAY_DEV_VERIFIER=1`).
@@ -47,7 +47,7 @@ Walk the hops in order; the failure is at the first broken one:
    `tools/processctl/src/fleet.rs`; `tools/splitproof` fails its fleet-drift
    preflight when that set disagrees with `cmd/*-svc`. Convention:
    characters :8080/:9000 … apikeys :8091/:9009, gateway HTTP :8082 +
-   player-QUIC :9100 — trust the fleet source over this summary.
+   client-QUIC :9100 — trust the fleet source over this summary.
 
 ## §B — Durable event trace (producer tx → shared log → consumer checkpoint)
 

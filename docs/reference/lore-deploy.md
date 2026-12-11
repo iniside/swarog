@@ -28,7 +28,7 @@ and closes them, or when another process holds either port.
 | `--database-url` | The existing database's DSN. |
 | `--acme-email` | The account email Caddy gives Let's Encrypt. Optional. |
 | `--admin <name>` | Creates one admin login; the password is prompted before the build (needs a terminal) and never echoed. |
-| `--default-global-role <r>` | `LORE_DEFAULT_GLOBAL_ROLE`, the global role on kind `lore` every new non-guest player gets ([lore](lore.md)); `''` gives none. Without it, asked on a terminal (Enter takes `repo-creator`, `none` gives none), else `repo-creator`. Only while `swarog.env` holds no `LORE_DEFAULT_GLOBAL_ROLE`: once written it is kept, and a flag that differs is refused. |
+| `--default-global-role <r>` | `LORE_DEFAULT_GLOBAL_ROLE`, the global role on kind `lore` every new non-guest user gets ([lore](lore.md)); `''` gives none. Without it, asked on a terminal (Enter takes `repo-creator`, `none` gives none), else `repo-creator`. Only while `swarog.env` holds no `LORE_DEFAULT_GLOBAL_ROLE`: once written it is kept, and a flag that differs is refused. |
 
 The two domains, the gRPC URL and, on a first install, the database URL are required: a missing one is asked on a
 terminal (the database URL silently, so its password stays off argv), else refused. Secrets are never put on argv or
@@ -40,7 +40,7 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    `accountsctl`, `authzctl`, `apikeysctl`, before touching the system, and installs them into `/opt/swarog/bin`.
 2. Checks the database is PostgreSQL 14 or newer (the lore bridge's leader lock needs it).
 3. Writes `/etc/swarog/swarog.env` once (mode 600; never rewritten). Beside the database URL and a generated
-   `ACCOUNTS_SIGNING_KEK` it holds the behind-a-proxy layout: `PORT=127.0.0.1:8080`, `PLAYER_EDGE_ADDR=127.0.0.1:9100`,
+   `ACCOUNTS_SIGNING_KEK` it holds the behind-a-proxy layout: `PORT=127.0.0.1:8080`, `CLIENT_EDGE_ADDR=127.0.0.1:9100`,
    `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`, no `TLS_*`, and the Lore keys `ACCOUNTS_OIDC_ISSUER`,
    `LORE_LOGIN_AUDIENCE=lore-cli`, `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE`, `LORE_ROOT_DOMAINS` (the Swarog domain and
    the gRPC host), `LORE_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lore`. The answer for
@@ -48,7 +48,7 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    no key it holds is rewritten.
 4. Starts `swarog.service`, then creates four OIDC clients with `accountsctl create-client` and records them in
    `/etc/swarog/clients.conf` (mode 600): the Lore CLI (public, device code, audience `lore-cli`), the portal
-   (confidential, redirect `https://<lore-domain>/callback`, audience `swarog`: it calls the gateway's lore player
+   (confidential, redirect `https://<lore-domain>/callback`, audience `swarog`: it calls the gateway's lore user
    ops with its login token), the bridge (confidential, `client_credentials`) and the anonymous browsing client (confidential,
    `client_credentials`, default audience `LORE_AUDIENCE`, no global role: lore's admin visibility toggle grants it
    per repository). A client is created only when
@@ -59,8 +59,8 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    minutes while lore has not declared the kind yet, writes `/etc/swarog/bridge.env` (`LORE_GRPC_URL`, the bridge
    client's id and secret, `LORE_GRPC_CA_FILE` when a CA was given, and `LORE_PUBLIC_CLIENT_ID`, the anonymous client's id,
    kept here because `swarog.env` is never rewritten) and restarts Swarog.
-6. Creates the API key role `lore-portal` with `apikeysctl create-role`, its policy every lore and review player op plus
-   `notifications.list`, `markRead` and `markAllRead` (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, checked against `loreapi::Player`, `reviewapi::Player` and `notificationsapi::Player` by `apikeysctl`'s tests).
+6. Creates the API key role `lore-portal` with `apikeysctl create-role`, its policy every lore and review user op plus
+   `notifications.list`, `markRead` and `markAllRead` (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, checked against `loreapi::User`, `reviewapi::User` and `notificationsapi::User` by `apikeysctl`'s tests).
    A role that exists with another policy (an install from before an op was added) is set to the portal's with
    `apikeysctl set-policy --from <the stored policy>`, the old one printed; a role edited between the two calls is
    refused and the run stops. Then, only when `portal.env` holds no

@@ -1,6 +1,6 @@
 # Admin
 
-Last updated: 2026-12-03
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -8,7 +8,7 @@ _None._
 
 ## Owner checks
 
-- **The popover swap in a browser:** open a row menu on `/admin/players` in a live fleet and
+- **The popover swap in a browser:** open a row menu on `/admin/users` in a live fleet and
   check that `admin.js` replaces the popover body; no test runs it in a browser.
 
 ## Open
@@ -121,7 +121,7 @@ _None._
   `cargo test -p admindiff --lib` fails 5 tests (`the_real_mockup_draws_only_declared_menus`,
   `_modals`, `_tabs`, `the_real_mockup_defines_only_declared_menus`,
   `a_real_mockup_tab_entry_needs_its_menu_entries`) and `admindiff crawl` stops on page-map
-  drift: the redesign mockup (2026-11-23) draws a `character` row menu on the player
+  drift: the redesign mockup (2026-11-23) draws a `character` row menu on the user
   Characters tab and a `group` row menu on the Groups tab, both compared, and the portal draws
   neither; `validate_menus` (`tools/admindiff/src/pages.rs`) refuses to exclude a drawn
   menu by design. The new screens themselves are declared Pending (fdc97507). Options: port
@@ -196,20 +196,20 @@ _None._
 
 ### Known limits (admin-control-plane-redesign step 20)
 
-- [ ] **The admindiff tab follower picks the newest player, so tab accept entries pin one seed**
-  `tools/admindiff/src/crawl.rs:221-244` follows the first qualifying row of the players
+- [ ] **The admindiff tab follower picks the newest user, so tab accept entries pin one seed**
+  `tools/admindiff/src/crawl.rs:221-244` follows the first qualifying row of the users
   list, ordered `created_at DESC` (`modules/accounts/src/store.rs:1077`), and demoseed
-  creates players in parallel (`tools/demoseed/src/lib.rs:513-517`), so every fresh seed
-  follows another player. The `player.friends` entry `tr#dd6dc9` and the four
-  `player.inbox` data-difference entries describe one seed and go STALE on the next (the
+  creates users in parallel (`tools/demoseed/src/lib.rs:513-517`), so every fresh seed
+  follows another user. The `user.friends` entry `tr#dd6dc9` and the four
+  `user.inbox` data-difference entries describe one seed and go STALE on the next (the
   split crawl of 4572f506 already holds 3 inbox rows against the monolith's 1); their reasons
-  ("only accepted friendships", "one friend.accepted message per player") are false. Fix:
-  follow a fixed seeded player, then rewrite those entries (proof audit of 4572f506).
+  ("only accepted friendships", "one friend.accepted message per user") are false. Fix:
+  follow a fixed seeded user, then rewrite those entries (proof audit of 4572f506).
   Owner 2026-11-23: deferred.
 - [ ] **The Inbox tab qualifier never matches**
   `lists_rows` (`tools/admindiff/src/crawl.rs:497-499`) looks for `tbody > tr`; the Inbox
   timeline draws none, so the inbox follower always falls back to the first row. The
-  `player.inbox` entry `b` is also a template fact (every message has a title,
+  `user.inbox` entry `b` is also a template fact (every message has a title,
   `modules/notifications/src/admin.rs:240-252`), not a data difference.
 - [ ] **EXCLUDED_MODALS rows of an unfetched host are skipped silently**
   `tools/admindiff/src/crawl.rs:657-663` drops the rows whose host was not crawled with no
@@ -229,8 +229,8 @@ _None._
   gate fails when a module's `admin.rs` writes a number instead of the constant; the 13f2
   snapshot catches a wrong value, not a literal of the right value. Owner 2026-11-22: each
   port's review checks it; a source scan or a typed order argument is deferred.
-- [ ] **Two player tab orders tie across modules**
-  `player_tab::ACCOUNTS_IDENTITIES` = `WALLET` = 30 and `ACCOUNTS_SESSIONS` = `INVENTORY` =
+- [ ] **Two user tab orders tie across modules**
+  `user_tab::ACCOUNTS_IDENTITIES` = `WALLET` = 30 and `ACCOUNTS_SESSIONS` = `INVENTORY` =
   40, so the order between them comes from the module-name tie-break, not a decision.
   Distinct values move goldens and accept files; owner 2026-11-22: do it in a port that
   already moves them.
@@ -269,7 +269,7 @@ _None._
 
 - [ ] **The wallet no-opener reason is repeated per user-menu host**
   `EXCLUDED_MODALS` (`tools/admindiff/src/pages.rs`) repeats the wallet row-menu reason for
-  each user-menu host, and each new player tab needs 2 more rows. The crawl demands them
+  each user-menu host, and each new user tab needs 2 more rows. The crawl demands them
   loudly.
 - [ ] **A landed module's `Absent` entries and the wallet outage group go unchecked**
   An `EXCLUDED_MOCK_MODALS` `PortalModal::Absent(module)` entry is never reported once that
@@ -277,8 +277,8 @@ _None._
   mockup's outage drawing.
 - [ ] **Only one user-menu host runs the wallet claims in a unit test**
   `the_wallet_claims_hold_on_the_drawn_user_menu` (`tools/admindiff/src/tests.rs:874-918`)
-  checks `players.menu.user` only; `player.menu.user`, `player.characters.menu.user` and
-  `player.wallet.menu.user` carry the same lists and rest on the live crawl.
+  checks `users.menu.user` only; `user.menu.user`, `user.characters.menu.user` and
+  `user.wallet.menu.user` carry the same lists and rest on the live crawl.
 - [ ] **The stand-in site draws a per-host menu URL on tab entries**
   `Site::with_map` (`tools/admindiff/src/crawl_tests.rs`, `menu_buttons_in`) draws
   `/admin/_menu/{kind}/{page}` for tab entries, while the portal opens one
@@ -329,7 +329,7 @@ _None._
   and wallet's item) takes the first 10 chars of `min(created_at)::text` (DateStyle and time-zone dependent) and prints the count without
   thousands separators.
 - [ ] **No database test reads the purges-pending item back**
-  Nothing plants a `characters.purged_players` row and reads the item; such a test must be
+  Nothing plants a `characters.purged_users` row and reads the item; such a test must be
   serialised with the purge tests sharing that table.
 
 ### Known limits (admin-control-plane-redesign step 14)
@@ -342,7 +342,7 @@ _None._
 - [ ] **Two crawl comments still say a FirstRow host always lists a row**
   `tools/admindiff/src/crawl.rs:274` and `:569`; with the fallback (no row's tab lists a row)
   the followed tab can be empty.
-- [ ] **`counts_by_player` has no test for duplicate or differently spelled refs**
+- [ ] **`counts_by_user` has no test for duplicate or differently spelled refs**
   `modules/characters/src/admin_tests.rs`: the duplicated ref has 0 characters, so a GROUP BY
   double count would pass, and every ref is a lowercase uuid. The engine dedupes refs today
   (`core/admin/src/engine/columns.rs:30-34`). One malformed ref fails the whole batch as Invalid.
@@ -462,7 +462,7 @@ _None._
   `tools/admindiff/src/pages.rs:512`; the rustdoc link at `pages.rs:178` resolves only
   inside the crate.
 - [ ] **Force candidates not yet forced**
-  The index wallet KPI, the player page's Personal data (the mockup draws `undefined`) and
+  The index wallet KPI, the user page's Personal data (the mockup draws `undefined`) and
   the hard-coded banners have states admindiff never forces, so their other shapes are not
   compared.
 
@@ -478,13 +478,13 @@ _None._
 
 ### Known limits (one-token-mechanism step 2)
 
-- [ ] **Players without a refresh token lose "Last seen" after the daily prune**
+- [ ] **Users without a refresh token lose "Last seen" after the daily prune**
   Since c51265c0 a login through a client without the `refresh_token` grant writes a token
-  family but no refresh row. Last seen (`PLAYER_LIST_SELECT`) and the dashboard's active-24h
-  count (`active_players_24h_tx`) read `accounts.token_families` (db9bda92), but the daily
+  family but no refresh row. Last seen (`USER_LIST_SELECT`) and the dashboard's active-24h
+  count (`active_users_24h_tx`) read `accounts.token_families` (db9bda92), but the daily
   `prune_expired_token_rows` deletes such a family once its access token expires, so after that
-  run the player shows "Last seen —" and drops out of the 24h count. Fix options: keep stale
-  families 24h before pruning them, or stamp a `players.last_seen_at` column on every mint
+  run the user shows "Last seen —" and drops out of the 24h count. Fix options: keep stale
+  families 24h before pruning them, or stamp a `users.last_seen_at` column on every mint
   (modules/accounts/src/store.rs).
 
 ### Known limits (lore-admin-pages step 9f)
@@ -508,7 +508,7 @@ _None._
   in a text value. Step 10d1d refuses NUL only in the apikeys, lore repository, lore branch and inventory cursor
   parsers. Filters and searches that bind text, such as the apikeys `role` filter (modules/apikeys/src/admin.rs:93, length-checked only) and lore's `search`
   through `contains_pattern`, probably answer Internal for `%00`; also the apikeys search box (admin.rs:81) and
-  lore's `PARAM_REPO`/`PARAM_TYPE` (modules/lore/src/admin.rs:506, :534), and inventory's panel `player_id`
+  lore's `PARAM_REPO`/`PARAM_TYPE` (modules/lore/src/admin.rs:506, :534), and inventory's panel `user_id`
   (modules/inventory/src/admin.rs:310, cast `$1::uuid` at store.rs:246, 22021 is not mapped). Not verified. One fix point would be
   refusing NUL in the portal's query decode instead of per parameter. Source: core-reviewer of 99020148 (2026-12-02).
 

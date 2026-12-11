@@ -7,7 +7,7 @@ This is the honest close-out: what the program actually delivered, the gate evid
 — what is **not** yet unified. It deliberately does not claim "full parity."
 
 > **UPDATE 2026-07-07 21:45 — the "HONEST remaining gap" below (the `cmd/gateway-svc` double-layer) is
-> now CLOSED.** gateway-svc dispatches every player op over the mTLS edge as a single hop
+> now CLOSED.** gateway-svc dispatches every user op over the mTLS edge as a single hop
 > (`gateway.RemoteBackend`); the HTTP-proxy → backend front-handler double-layer is gone. See
 > `docs/2026-07-07-2145-gateway-svc-single-front-door-status.md`. The section below is retained as the
 > historical record of the gap at F1.
@@ -16,10 +16,10 @@ This is the honest close-out: what the program actually delivered, the gate evid
 
 ## What the program delivered
 
-1. **One internal operation surface.** The 12 player operations (characters ×3, inventory ×3,
+1. **One internal operation surface.** The 12 user operations (characters ×3, inventory ×3,
    accounts ×4, leaderboard, match/report) are declared once as typed `opsapi.Operation`s and
    served through a single gateway front-handler → `OperationBackend` → provider path. A module no
-   longer hand-writes a player HTTP handler *and* a QUIC edge handler *and* an admin-data handler for
+   longer hand-writes a user HTTP handler *and* a QUIC edge handler *and* an admin-data handler for
    the same capability.
 
 2. **Generated glue killed the hand-copy debt.** `tools/rpcgen` synthesizes each `<module>rpc`
@@ -106,13 +106,13 @@ Phase E is not re-flagged.)
 
 ## The HONEST remaining gap — do not overclaim
 
-**`cmd/gateway-svc` (:8082) still double-layers.** Today, in the split, the dedicated player front-door
+**`cmd/gateway-svc` (:8082) still double-layers.** Today, in the split, the dedicated client front-door
 process HTTP-reverse-proxies `/characters`, `/inventory`, `/admin` to the backends' HTTP ports
 (`cmd/gateway-svc/main.go:113-117`). Those backends then serve the op through their OWN gateway
-front-handler (the leaf-slot front from B1). So an external player request travels:
+front-handler (the leaf-slot front from B1). So an external user request travels:
 
 ```
-player → gateway-svc HTTP proxy → backend:port → backend's front-handler → op (LocalBackend)
+user → gateway-svc HTTP proxy → backend:port → backend's front-handler → op (LocalBackend)
 ```
 
 This **works and is behavior-preserving** (proven by `smoke-split-operations.sh` end-to-end via :8082),
@@ -130,7 +130,7 @@ Precisely what is and isn't unified:
   `gateway.go:140-161`) is the remaining work to collapse the double-layer into one gateway.
 - **Also remaining (future):** `/accounts/*` is NOT in gateway-svc's proxy map, so accounts is
   reachable only on backend A's own port (confirmed: `POST :8082/accounts/register` → 404). The
-  player-facing `:9100` QUIC front (native-client auth) is future scope.
+  client-facing `:9100` QUIC front (native-client auth) is future scope.
 
 ### The remaining unification, stated concretely
 

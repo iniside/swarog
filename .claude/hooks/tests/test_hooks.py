@@ -214,7 +214,7 @@ BASE_CASES = [
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Do not read the whole plan; the step text is below."}}, "silent"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-reviewer", "prompt": "Read the whole plan first."}}, "silent"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Precedents to copy: characters dd789cc2 + 94a3ae58. Read them before writing."}}, "deny"),
-    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Precedent: dd789cc2, copy lock_player_tx in store.rs; read git show --stat dd789cc2 and that hunk."}}, "silent"),
+    ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Precedent: dd789cc2, copy lock_user_tx in store.rs; read git show --stat dd789cc2 and that hunk."}}, "silent"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Fix the review findings on a228ccbd."}}, "silent"),
     ("explicit_model_guard", {"tool_name": "Agent", "tool_input": {"model": "opus", "subagent_type": "core-implementer", "prompt": "Implement step 4. Its text is below."}}, "silent"),
     ("grep_sweep_guard", sh("grep -r foo target/"), "deny"),

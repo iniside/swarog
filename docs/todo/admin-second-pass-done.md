@@ -1,6 +1,6 @@
 # Admin second pass — done
 
-Last updated: 2026-11-24
+Last updated: 2026-12-11
 
 - [x] **Copy payload** (2026-11-24, admin-second-pass step 18)
   ADMIN2-16. `POISON_COPY` is an implemented `Then::Copy` tool on the poison panel
@@ -8,7 +8,7 @@ Last updated: 2026-11-24
   and `admin.js` copies the panel body's `[data-copy-source]` code block, with no request.
 
 - [x] **Friends remove friend** (2026-11-24, admin-second-pass step 17b)
-  The player's Friends tab row-menu "Remove friend…" on an accepted `friendship` row is
+  The user's Friends tab row-menu "Remove friend…" on an accepted `friendship` row is
   implemented (FRIENDS-08, `docs/todo/friends-done.md`); pending rows show no menu.
 
 - [x] **Park and cancel parked** (2026-11-24, admin-second-pass step 16)
@@ -47,17 +47,17 @@ Last updated: 2026-11-24
   CapCase covers its input guard; the mockup's row menu now draws Fire now.
 
 - [x] **Inventory grant and revoke** (2026-11-24, admin-second-pass step 14)
-  INVENTORY-05. The player's Inventory tab "Grant item" tool, the row-menu "Grant item…" and the
+  INVENTORY-05. The user's Inventory tab "Grant item" tool, the row-menu "Grant item…" and the
   holding "Revoke item…" are implemented in inventory (`item.grant`, `holding.revoke`). The
   mockup's character Items tab drew the same tools disabled with the now-false "not exposed"
   title; it now enables them.
 - [x] **Revoke sessions** (2026-11-24, admin-second-pass step 13)
   ADMIN2-31. Mockup: the Active sessions "Revoke all" tool and each row's "Revoke". Both are
   implemented and `accounts` declares `writes: true`. Revoke ends the row's refresh family
-  (`Store::kill_family_tx`) under the player row lock; a family holding nothing, or not this
-  player's, is NoOp "That session is no longer active". Revoke all is a prepared danger
-  Confirm naming the player and counting its live sessions; it deletes every refresh token
-  and session of the player in one transaction (`Store::kill_player_families_tx`, which
+  (`Store::kill_family_tx`) under the user row lock; a family holding nothing, or not this
+  user's, is NoOp "That session is no longer active". Revoke all is a prepared danger
+  Confirm naming the user and counting its live sessions; it deletes every refresh token
+  and session of the user in one transaction (`Store::kill_user_families_tx`, which
   self-delete now shares). No event. The mockup's Revoke all opens the same Confirm and
   Revoke toasts "Session revoked".
 - [x] **Identity last used** (2026-11-24, admin-second-pass step 12)
@@ -95,7 +95,7 @@ Last updated: 2026-11-24
 - [x] **Download one cloud save** (2026-11-24, admin-second-pass step 8b)
   ADMIN2-54. Removed: `DOWNLOAD`, the row action, `Row.item` and the mockup's row download
   button and empty action column.
-- [x] **Download cloud saves from the player row menu** (2026-11-24, admin-second-pass step 8b)
+- [x] **Download cloud saves from the user row menu** (2026-11-24, admin-second-pass step 8b)
   ADMIN2-55. Removed: `DOWNLOAD_PLAYER`, `order::player_row_action::STORAGE`, its drawn_orders.txt
   line and the mockup's registry.js row-menu item.
 - [x] **Delete cloud saves** (2026-11-24, admin-second-pass step 8b)
@@ -111,12 +111,12 @@ Last updated: 2026-11-24
   ADMIN2-50. Mockup: the Characters tab's Last played column. Removed: `NO_LAST_PLAYED`, the "—"
   cell and column. The tab now draws Name, Class, Created (UTC day-time from SQL) and Character id.
 - [x] **Export CSV** (2026-11-24, admin-second-pass step 7b)
-  ADMIN2-25. Mockup: the Users & players "Export CSV" head action. Removed: `EXPORT_CSV`, its
+  ADMIN2-25. Mockup: the Users "Export CSV" head action. Removed: `EXPORT_CSV`, its
   forbidden arm and the mockup button. No download carrier exists in the control plane (D1).
 
 - [x] **Create account** (2026-11-24, admin-second-pass step 7b)
   ADMIN2-26. Mockup: the "Create account" head action. Removed: `CREATE_ACCOUNT`, its
-  forbidden arm and the mockup button. An account is created only by the player's registration.
+  forbidden arm and the mockup button. An account is created only by the user's registration.
 
 - [x] **Edit profile** (2026-11-24, admin-second-pass step 7b)
   ADMIN2-29. Mockup: the Profile panel's "Edit". Removed: `EDIT_PROFILE`, its forbidden arm
@@ -127,7 +127,7 @@ Last updated: 2026-11-24
   `LINK_IDENTITY`, `UNLINK_IDENTITY`, their forbidden arms, the identity row's action and item,
   and the mockup tool, button and empty action column.
 
-- [x] **Players list column chooser** (2026-11-24, admin-second-pass step 7b)
+- [x] **Users list column chooser** (2026-11-24, admin-second-pass step 7b)
   ADMIN2-33. Mockup: the "Columns: 9 of 12" toolbar control. Removed from the mockup; no
   column chooser exists and `DataTable` has no toolbar-right carrier.
 
@@ -135,14 +135,14 @@ Last updated: 2026-11-24
   ADMIN2-34. Mockup: the denied "Personal data" panel (`accounts.pii.read`). Removed from the
   mockup; no PII store exists and accounts contributes no such panel.
 
-- [x] **Player country** (2026-11-24, admin-second-pass step 7a)
+- [x] **User country** (2026-11-24, admin-second-pass step 7a)
   ADMIN2-21. Mockup: the Profile panel's Country. Removed: `fake_country`, the profile row,
   its test and the mockup row and sample `country` values. No country is stored for an account.
 
-- [x] **Active players delta and sparkline** (2026-11-24, admin-second-pass step 7a)
-  ADMIN2-24. Mockup: the "Active players (24 h)" tile's "▲ 6.1% vs prev. day" and its
+- [x] **Active users delta and sparkline** (2026-11-24, admin-second-pass step 7a)
+  ADMIN2-24. Mockup: the "Active users (24 h)" tile's "▲ 6.1% vs prev. day" and its
   sparkline. Removed: the tile has no delta and no series, and the mockup, catalog and
-  design-system tiles no delta and no spark. No daily history of active players is kept.
+  design-system tiles no delta and no spark. No daily history of active users is kept.
 
 - [x] **Define mail "retrying" so a healthy first send is not one** (2026-11-24, admin-second-pass step 6)
   ADMIN2-19. Plan D6: retrying is `state = 'pending' AND last_error IS NOT NULL` and pending is

@@ -22,7 +22,7 @@ modules it names). The plan it landed under:
   live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
   `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
   `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility` and `/r/{id}/delete`,
-  each a lore player op through the gateway (`portal/src/manage_pages.rs`).
+  each a lore user op through the gateway (`portal/src/manage_pages.rs`).
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
@@ -53,8 +53,8 @@ fails startup. A blank value counts as unset.
 | `PORTAL_TRUSTED_PROXIES` | Optional. Comma-separated CIDRs or IPs of the proxies whose `X-Forwarded-For` names the client. Unset: none. |
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
-| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore and review player ops (`POST /lore/...`, `api/lore/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore player ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review player op (`review.list` through `review.reopen`, thirteen) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
+| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore and review user ops (`POST /lore/...`, `api/lore/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore user ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review user op (`review.list` through `review.reopen`, thirteen) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
 
 ## Client registration
 
@@ -62,7 +62,7 @@ Create the portal's client in the admin's Clients page ([accounts-oidc](accounts
 
 - confidential (it gets a secret);
 - grants `authorization_code`, `refresh_token` and `token-exchange`;
-- audience `swarog` (the default), so the gateway accepts the login token on the lore player ops; not
+- audience `swarog` (the default), so the gateway accepts the login token on the lore user ops; not
   `LORE_LOGIN_AUDIENCE`, which the gateway refuses;
 - redirect URI = `PORTAL_OIDC_REDIRECT_URI`;
 - scope `openid` (the only scope the portal asks for).
@@ -134,14 +134,14 @@ expires.
 - A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from
   the fork point and labelled "since fork".
 - Lock state is shown read-only: from `lore.publicLocks` (the API key alone) when the page was opened with the
-  anonymous token (a visitor, or a signed-in player with no grant on a public repository), else from `lore.locks`.
-  The owner is shown by handle only (a signed-out read gets the handle, never the player id); a lock whose owner has no
+  anonymous token (a visitor, or a signed-in user with no grant on a public repository), else from `lore.locks`.
+  The owner is shown by handle only (a signed-out read gets the handle, never the user id); a lock whose owner has no
   handle shows a bare "Locked".
   Lock and release and per-line attribution are not built.
 - Revision authors (history, revision, branches, folder and file pages, a merge request's Revisions tab, the compare
   page) and, on the locks page, a lock owner lore sent no handle for are shown by handle: one `lore.users` call per
-  page for its distinct player ids, with the signed-in user's token. An id it does not name, a failed call, or a
-  page opened with the anonymous token (no call: the op takes a player's token) shows the id's first 8 characters;
+  page for its distinct user ids, with the signed-in user's token. An id it does not name, a failed call, or a
+  page opened with the anonymous token (no call: the op takes a user's token) shows the id's first 8 characters;
   the page never fails on it.
 
 Open work: [docs/todo/lore.md](../todo/lore.md).

@@ -24,8 +24,8 @@ _None._
   The auto-open pass shares the merge-checks worker and its readiness check (modules/review/src/merge_checks.rs:385-390); when merge checks stall, no drafts open. Give it its own worker.
 - [ ] **Branch deleted mid-run still gets a draft**
   A branch deleted between the worker's read and its commit still gets a draft merge request (the same race exists in create).
-- [ ] **Player purge lifts the one-draft-per-branch rule**
-  A player purge deletes the merge requests they authored, so a branch whose only merge request was purged can get an automatic draft again.
+- [ ] **User purge lifts the one-draft-per-branch rule**
+  A user purge deletes the merge requests they authored, so a branch whose only merge request was purged can get an automatic draft again.
 - [ ] **Admin branches list shows the actor only for pushes**
   `BRANCHES_SQL` (modules/lore/src/admin_reads.rs:286-288) shows an actor only for branch_pushed rows, though created rows now carry one too.
 - [ ] **Auto-open lost-claim paths untested**
@@ -36,7 +36,7 @@ _None._
 ### Known limits (lore-portal-review step 17)
 
 - [ ] **Account names hidden from visitors**
-  Pages opened with the anonymous token (visitors, and signed-in players with no grant on a public repository) make no lore.users call and show 8-character id prefixes; names there need a public op.
+  Pages opened with the anonymous token (visitors, and signed-in users with no grant on a public repository) make no lore.users call and show 8-character id prefixes; names there need a public op.
 - [ ] **My locks shows the viewer's own id prefix**
   A lock with no handle on My locks shows the viewer's id prefix (portal/src/locks_pages.rs:322) though the session knows their handle.
 - [ ] **Lock owner name lookup almost never finds a name**
@@ -105,16 +105,16 @@ _None._
   `reviewer_ids` and `mentioned_ids` held `read` when review named them. A reviewer whose access is revoked
   later stays in `reviewer_ids` and keeps getting `review.commented` rows (title and comment text) of that
   merge request until `set_reviewers` replaces them.
-- [ ] **Naming a reviewer tells the author whether the player can read the repository**
-  `create` and `set_reviewers` answer Invalid for an unknown handle and for a player without `read` alike, but a
-  call that succeeds shows every named player holds `read`, so an author can probe who may read a repository.
+- [ ] **Naming a reviewer tells the author whether the user can read the repository**
+  `create` and `set_reviewers` answer Invalid for an unknown handle and for a user without `read` alike, but a
+  call that succeeds shows every named user holds `read`, so an author can probe who may read a repository.
 - [ ] **A display name with whitespace cannot be mentioned**
   A mention is `@`, then a whitespace-free run ending in `#` and four digits, so `@Some Name#1234` is not one.
 
 ### Known limits (review-module step 10d2)
 
 - [ ] **Walk-in reviewers are not capped**
-  `MAX_REVIEWERS` (16) bounds only the list the author names in `create` and `set_reviewers`. A player with
+  `MAX_REVIEWERS` (16) bounds only the list the author names in `create` and `set_reviewers`. A user with
   `read` who sends `review` is added as a reviewer without a cap, so `get` can return more than 16 reviewers,
   unpaged. Their number is bounded by the repository's readers. Owner decision (2026-12-02): no Conflict on
   `review`; page the reviewer list in `get` if it ever matters.
@@ -173,7 +173,7 @@ _None._
   2026-12-10: leave it.
 - [ ] **The readable-repository set is not capped**
   An empty `repository` in `list` pages `resources_for` to the end and binds the whole set as one
-  `repository = ANY($1)` array (`modules/review/src/service.rs`, `readable_repositories`), so a player with grants
+  `repository = ANY($1)` array (`modules/review/src/service.rs`, `readable_repositories`), so a user with grants
   on very many repositories (no global `read`) gets a slower list. A cap needs a decision on what to answer past
   it. Owner, 2026-12-10: leave it.
 
@@ -198,7 +198,7 @@ _None._
   2026-12-10: wanted later, not in the lore-portal-review plan. Research findings: Notes, Merging from the portal.
 - [ ] **Unsubscribe from a merge request**
   The portal mockup (`UILayout/portal/merge-request.html`, sidebar) has an Unsubscribe control; review has no op for
-  it, so a reviewer, author or mentioned player keeps getting `review.*` inbox rows until the request closes. Owner,
+  it, so a reviewer, author or mentioned user keeps getting `review.*` inbox rows until the request closes. Owner,
   2026-12-10: left out of the portal review screens (roadmap Step 13), to be added later.
 - [ ] **Required approvals per target branch**
   The mockups show "Main needs 2 approvals" (`new-merge-request.html`, `merge-box-states.html`); review stores no

@@ -16,11 +16,11 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `KNOWN_PROVIDERS` means *buildable*, so an unknown name is 400 and a
   known-but-unconfigured one is 503. Provider name constants are the contract's
   (`accountsevents::providers`), re-exported by the impl. Refresh reuse outside the
-  30s grace window kills that family only, never the player's other devices. A guest
-  gaining its first non-guest identity emits durable `player.promoted`. Access tokens
+  30s grace window kills that family only, never the user's other devices. A guest
+  gaining its first non-guest identity emits durable `user.promoted`. Access tokens
   are 15-minute ES256 `at+jwt` JWTs (`accountsapi::ACCESS_TTL_MINUTES`). The gateway
   verifies them locally against a snapshot of `accounts.token_state`
-  (`accountsapi::TokenState`: signing keys plus family, player and client
+  (`accountsapi::TokenState`: signing keys plus family, user and client
   revocations), pulled every `accountsapi::TOKEN_STATE_PULL_INTERVAL` (5 s); with no
   snapshot pulled in the last 60 s every bearer is unavailable (503) and the `/readyz`
   `token-state` check is red. A process hosting a gateway without that capability
@@ -51,20 +51,20 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `Unauthorized`, a client without access to the audience `Forbidden`. The ID token is `typ=JWT`, which the
   verifiers refuse as an access token. Endpoints, errors and the Lore relying-party advice:
   `docs/reference/accounts-oidc.md`. `wallet` grants starter
-  currency on `player.promoted` (and non-guest `player.registered`) when configured.
+  currency on `user.promoted` (and non-guest `user.registered`) when configured.
   Self-delete: `begin` mints/upserts a confirmation ticket (a repeat returns the same
-  live one); `delete` consumes it and in one tx writes a player revocation and deletes
-  the player's token families, reserves the handle
+  live one); `delete` consumes it and in one tx writes a user revocation and deletes
+  the user's token families, reserves the handle
   PERMANENTLY (closing impersonation-by-recycling), writes a permanent receipt,
-  deletes the player row and emits durable `player.deleted` (`MinRetention{90d}`). An
+  deletes the user row and emits durable `user.deleted` (`MinRetention{90d}`). An
   unknown/expired/foreign ticket is `NotFound`, never `Forbidden`. `#[retry_safe]` on
   `delete_account` covers only the gateway→accounts internal-edge replay (the receipt
   answers it); a client re-POST is a 401 only once the gateway's next `token_state` pull
-  carries the player revocation. Ten modules
+  carries the user revocation. Ten modules
   (`characters`, `inventory`, `friends`, `groups`, `notifications`, `wallet`,
-  `storage`, `authz`, `review`, `party`) subscribe to `player.deleted` (`audit` logs it as an eleventh
-  subscriber, a sink), nine of them tombstone the player in a per-module
-  table and drain it via a five-minute `player-purge` sweep (`party`
+  `storage`, `authz`, `review`, `party`) subscribe to `user.deleted` (`audit` logs it as an eleventh
+  subscriber, a sink), nine of them tombstone the user in a per-module
+  table and drain it via a five-minute `user-purge` sweep (`party`
   purges in the delivery tx and keeps a permanent tombstone). Tracker row and open gaps:
   `docs/roadmap/feature-tracker.md` (`accounts` self-delete),
   `docs/todo/account-deletion.md`, `docs/todo/accounts.md`.
@@ -76,20 +76,20 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   on a kind, creator grant/drop resource; the checked ops refuse strictly, a held role equal to the
   one asked for or an already absent grant included, and are not `#[retry_safe]`, so a lost answer
   is Unavailable; given `keep`, the checked grant and revoke on a resource refuse with `LAST_HOLDER` a write that
-  would leave no player holding that action there where one did, counted under the resource's lock) and `AuthzQuery` (actions, resources, holders, a kind's roles, a principal's grants
+  would leave no user holding that action there where one did, counted under the resource's lock) and `AuthzQuery` (actions, resources, holders, a kind's roles, a principal's grants
   on a kind, a principal's global role on a kind) over `authz-svc`'s internal edge; editing or
   deleting a role, and an unchecked set or clear of a global role, are `Service` methods, not on the
-  wire. A principal is a player or a service client (a client
-  write is checked through `accountsapi::ClientDirectory`). A deleted player's grants and global roles are
-  purged on the `player-purge` schedule, a deleted client's (`client.deleted`) on the same fire
+  wire. A principal is a user or a service client (a client
+  write is checked through `accountsapi::ClientDirectory`). A deleted user's grants and global roles are
+  purged on the `user-purge` schedule, a deleted client's (`client.deleted`) on the same fire
   (`modules/authz/src/lib.rs` header). Operators use the
   `Access control` page (`modules/authz/src/admin.rs`, a `controlplane::Provider` served
   over `cp.*` in both topologies): a kinds table and, per kind, Roles, Global, Grants and
   Effective tabs. Viewers read; Operators create, edit and delete roles, set the creator
   role, and set, change or clear global roles and grants. Role and creator-role edits are
   compare-and-set on the revision the form showed, and the Effective tab answers what a
-  player may do on a kind or resource.
-- **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); the player ops below; an
+  user may do on a kind or resource.
+- **lore** — the Swarog side of a Lore server (`modules/lore`, `cmd/lore-svc`, schema `lore`); the user ops below; an
   admin provider in `PROVIDER_SLOT`; it serves the registry and user lookups as `lore.user.v1` gRPC on its router
   (`modules/lore/src/grpc.rs`), each caller's bearer token checked by accounts' `TokenVerifier`. `start` declares kind
   `lore` (ten actions, `set-protected` among them, `modules/lore/src/catalog.rs`) plus the four preset roles (viewer/developer/lead/admin),
@@ -111,30 +111,30 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   create), the last push the bridge's stream wrote from loreserver's push event (the latest event's user, written
   with now() before the stream's next reconcile, the last write wins; never the reconcile, so a first sighting or a push made while the stream was down leaves it; the
   admin page reads the same columns), with the pusher's handle from one accounts lookup per page (a failed lookup leaves the handles `None`, the
-  list still answers), and the lock count (`None` without the bridge). The player ops (`loreapi::Player`, through the
-  gateway with a player token; `modules/lore/src/player.rs`, `members.rs`) are `list`, `create`, `delete`, `members`,
+  list still answers), and the lock count (`None` without the bridge). The user ops (`loreapi::User`, through the
+  gateway with a user token; `modules/lore/src/user.rs`, `members.rs`) are `list`, `create`, `delete`, `members`,
   `addMember`, `changeMember`, `removeMember` (these four need `admin` or `owner`; without `read` NotFound), `protect` (`set-protected`),
-  `setVisibility` (`owner`), `users` (`read`; at most 256 player ids to `{id, handle, display_name}` from one accounts lookup, unknown ids left out) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
+  `setVisibility` (`owner`), `users` (`read`; at most 256 user ids to `{id, handle, display_name}` from one accounts lookup, unknown ids left out) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
   when unset), with `publicLocks` beside it (a repository that client reads, else NotFound). `create` (global `create-repo`) and `delete` (`owner`) write a `lore.repository_intents` row, then call
   loreserver with the bridge's service token; the bridge client's register or unregister then acts as that intent's
-  player. The admin Access tab shows a repository's holders by name
+  user. The admin Access tab shows a repository's holders by name
   with their role and its actions, never a global role; Add User… / Change role… / Remove write the grant through
-  `AuthzWrite`'s checked grant and revoke and work with no loreserver: Add refuses a player who already holds a role
+  `AuthzWrite`'s checked grant and revoke and work with no loreserver: Add refuses a user who already holds a role
   there (the role asked for too), and Change role and Remove act only while the holder's role is the one the row showed
-  (else, a holder already gone or already at the new role included, the operator is asked to reload); and lore also resolves accounts' `ClientDirectory` to name client holders. A player's page has a
-  Repositories tab listing the player's lore grants by repository name (`urc-*` or an id with no granted row shows as
+  (else, a holder already gone or already at the new role included, the operator is asked to reload); and lore also resolves accounts' `ClientDirectory` to name client holders. A user's page has a
+  Repositories tab listing the user's lore grants by repository name (`urc-*` or an id with no granted row shows as
   an unknown repository), with Add Repository… / Change role… / Remove through the same checked writes, and a
-  "Can create repositories" switch showing the player's global role on `lore` (yes for `repo-creator`, no for none,
+  "Can create repositories" switch showing the user's global role on `lore` (yes for `repo-creator`, no for none,
   another global role by name, never replaced) that grants or revokes the global `repo-creator` through `AuthzWrite`'s
   checked global grant and revoke against the state the form showed (else the operator reloads). The Access tab's
   Visibility panel makes a repository public or private by granting or revoking `public-viewer` of the anonymous client
   `LORE_PUBLIC_CLIENT_ID` (optional, format-only check at `init`) through the same checked writes, refusing Make public
   while that role is missing or holds an action beyond read and presign; that client is
   never shown as a holder, and the Repositories table shows each repository's visibility.
-  `LORE_DEFAULT_GLOBAL_ROLE` (optional) is the global role on `lore` a player gets at a non-guest registration or a
+  `LORE_DEFAULT_GLOBAL_ROLE` (optional) is the global role on `lore` a user gets at a non-guest registration or a
   guest's promotion unless they hold one there (`default_role.rs`); `/readyz` `lore-default-role` is red while the
   kind lacks it.
-  Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a player
+  Every authz error passes through (an unreachable authz is Unavailable, never allow); a caller is a user
   or a service client, each authorized as itself. `LORE_LOGIN_AUDIENCE` (the token audience of the Lore CLI's
   login client; the portal's uses `swarog`) is required: unset fails `migrate`; blank, malformed, web or `swarog` fails `init`
   (setup: `docs/reference/lore.md`). lore
@@ -165,7 +165,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   listing no branch counts, a branch after every branch was deleted is unseeded); a branch created unseeded with no pusher waits in
   `lore.first_pushes`, and its first head change is emitted as `lore.branch_pushed` with `first_push`.
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
-  schema `review`; contracts `reviewapi`, `reviewevents`). Fourteen `#[http]` player ops under
+  schema `review`; contracts `reviewapi`, `reviewevents`). Fourteen `#[http]` user ops under
   `/review/merge-requests` (`api/review/api/src/lib.rs`): list, open_counts, get, create, ready, edit, set_reviewers,
   comment, resolve, review, viewed, viewed_files, close, reopen. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or
   empty, and its `counts` carry `draft` beside `open`. `open_counts` answers the open merge requests, drafts included, of up to
@@ -186,7 +186,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   for a purged repository or a branch that ever had a merge request); the same worker opens a draft from it into the default branch
   (`Revisions::default_branch`), titled with the branch name and authored by the pusher if they read the repository,
   and drops it for no default branch, the default branch itself or a deleted branch. Purge:
-  `player.deleted` and `lore.repository_changed` plant tombstones, the `player-purge` fire drains them (64 merge
+  `user.deleted` and `lore.repository_changed` plant tombstones, the `user-purge` fire drains them (64 merge
   requests per fire). Limits: `docs/todo/review.md`, detection: `docs/reference/lore.md`.
 - **characters / inventory** — the modularity reference case: plain-id relations,
   sync `Ownership` authz over the wire, starter-grant/wipe via durable
@@ -230,8 +230,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `controlplane::PROVIDER_SLOT`). admin-svc has a DB (schema `admin` + the
   durable plane).
 - **audit** — zero-coupling raw durable sinks for the 28 ledger topics
-  (`character.created/deleted`, `player.registered`, `player.promoted`,
-  `player.deleted`, `config.changed`, `match.finished`, `admin.action`,
+  (`character.created/deleted`, `user.registered`, `user.promoted`,
+  `user.deleted`, `config.changed`, `match.finished`, `admin.action`,
   `wallet.changed`, `friend.requested/accepted/removed`,
   `group.created/member_joined/member_left/role_changed`,
   `lore.branch_pushed/branch_created/branch_deleted/lock_changed/repository_changed`,
@@ -252,7 +252,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **apikeys** — A key references a role; editing a role's policy re-scopes every key
   pointing at it. Secrets are stored ONLY as a SHA-256 digest plus display prefix;
   plaintext is shown once on create. The gateway REQUIRES `X-Api-Key` (HTTP) /
-  `api_key` (player-QUIC) on every op-dispatched request: 401 missing/invalid, 403
+  `api_key` (client-QUIC) on every op-dispatched request: 401 missing/invalid, 403
   denied, 503 (distinct from 401) when the verifier itself is load-shedding, so an
   uncached-but-valid key is never reported as invalid; 5s TTL cache never caches infra
   errors. `/healthz`, `/metrics` and passthroughs stay keyless. Dev keys
@@ -262,12 +262,12 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   is a `controlplane::Provider` in `PROVIDER_SLOT`, remotely reachable via the
   `cp.*` face in both topologies.
 - **wallet** — `credit`/`debit` are wire-only (no `#[http]`, no `Identity`): a client
-  can never move its own money. A movement's idempotency identity is `(player_id,
+  can never move its own money. A movement's idempotency identity is `(user_id,
   currency, signed delta, reason)` under a REQUIRED, ledger-`UNIQUE`
   `idempotency_key`, licensing `#[retry_safe]` on `credit`/`debit` the way
   `match.report` licenses it on `ReportId`. The optional starter grant reacts to
-  `player.promoted` and non-guest `player.registered` (`AfterRegistration`, topics
-  retain 7 days) through two subscriptions sharing one `starter:{player_id}` key, so
+  `user.promoted` and non-guest `user.registered` (`AfterRegistration`, topics
+  retain 7 days) through two subscriptions sharing one `starter:{user_id}` key, so
   a guest who registers then promotes is granted exactly once and one who never
   promotes never. Dev currencies `gold`/`gems` seed ONLY when `WALLET_DEV_SEED` is
   explicitly truthy; the seed is insert-if-absent so an operator's catalog edit
@@ -275,38 +275,38 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **notifications** — the first module whose job is to *consume* other modules'
   durable events. Content subscriptions are `AfterRegistration` (`Genesis` would
   replay retained history into every existing inbox): `wallet.changed` (only
-  `delta > 0`) and `player.promoted` (welcome row), `friend.requested/accepted`, the seven `review.*` topics
+  `delta > 0`) and `user.promoted` (welcome row), `friend.requested/accepted`, the seven `review.*` topics
   (`notifications.review-<topic>.v1`), plus a prune reacting to
   `scheduler.fired{notifications-prune}`. A review event writes one row per recipient review named in the
-  payload (actor never; sorted ids; dedup key `{event_id}:{player_id}`; kinds `review.requested/mentioned/commented/
-  approved/changes_requested/merged/closed/reopened`; a player in several roles gets the first kind of the table in
+  payload (actor never; sorted ids; dedup key `{event_id}:{user_id}`; kinds `review.requested/mentioned/commented/
+  approved/changes_requested/merged/closed/reopened`; a user in several roles gets the first kind of the table in
   `modules/notifications/src/review.rs`), carrying `actor_handle`, `repository`, `subject` (the merge request id),
   `number` (its `!number`, `0` on a row of another kind), `file` and `line`; `profile-lore` hosts the module. `list` filters by `unread_only`, `repository` and `kind` and
   returns the unread count; `mark_all_read` stamps only unread rows at or older than the page's `newest` that
   match the list's `repository` and `kind` filters. List cursor is opaque keyset in the request BODY (the `#[http]` grammar has no query-parameter source); `DELETE` is not
-  `#[retry_safe]` (a replay is 404). Another player's row is `NotFound`, never
+  `#[retry_safe]` (a replay is 404). Another user's row is `NotFound`, never
   `Forbidden` — a 403 is an enumeration oracle. Operator mail's idempotency key
   shares the `source_event_id` column with event dedup, disjoint by an
   `admin-send-mail-` prefix; a resubmit with an edited body is 409.
   `NOTIFICATIONS_RETENTION_DAYS` unset takes the default, present-but-unusable FAILS
   STARTUP. Known gap: `match.finished` produces no inbox row — its `winner`/`loser`
-  are opaque contestant strings, not `player_id`s.
+  are opaque contestant strings, not `user_id`s.
 - **mail** — ingress is the durable `mail.send_requested` topic, which `mail` both
   defines and subscribes to — a deliberate deviation from "publisher owns the event,
   consumer owns the subscription": the topic is a *command*, not a fact about another
   domain. `MAIL_PROVIDER`/`MAIL_FROM` are required together; an unconfigured channel
   still enqueues while its `/readyz` reports permanently not-ready. Enqueue is
   exactly-once per `idempotency_key`; delivery is at-least-once. `mail` stores no
-  address, so nothing resolves a `player_id` to a recipient, and `cancel` cannot
+  address, so nothing resolves a `user_id` to a recipient, and `cancel` cannot
   recall a message the relay already accepted. Open gaps: `docs/todo/mail.md`.
 - **friends** — `request` resolves a target by handle (`Name#1234`) via the wire-only
-  `accountsapi::Directory`. Another player's edge is `NotFound`, never `Forbidden`.
+  `accountsapi::Directory`. Another user's edge is `NotFound`, never `Forbidden`.
   Three durable topics (`friend.requested/accepted/removed`, `Removed.reason`
   folding decline/unfriend/withdraw/operator-removed), each denormalizing both parties' handles
   because `notifications`' handler runs inside the delivery transaction with no
   accounts stub available. Presence is session-derived `online_until` (RFC3339,
   empty = no live session), a timestamp rather than an `online` bool, since a quit
-  player reads a future value for up to 15 minutes (the access-token TTL); socket
+  user reads a future value for up to 15 minutes (the access-token TTL); socket
   presence did not ship
   (gateway has no DB, presence is per-process RAM, the offline transition runs in a
   `Drop` that cannot `await`, no fan-in primitive). Open gaps: `docs/todo/friends.md`.
@@ -323,20 +323,20 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   is not preserved. The owner object cap and the purge sweep share an owner advisory
   lock. Publishes no events and has no synchronous domain dependencies. Known limits
   and acceptance status: the storage section of `docs/roadmap/feature-tracker.md`.
-- **party** — Another player's party or invite is `NotFound`, never `Forbidden`;
+- **party** — Another user's party or invite is `NotFound`, never `Forbidden`;
   `invite` resolves the handle through `accountsapi::Directory` (outage = 503). Every
   change to an EXISTING party takes a per-party `pg_advisory_xact_lock`; `create`
-  relies on the `members.player_id` primary key alone. `PARTY_LEASE_SECS`: only an
+  relies on the `members.user_id` primary key alone. `PARTY_LEASE_SECS`: only an
   UNSET variable takes the default, a blank one fails startup; a stalled or dead
   sweep turns the `"party"` readiness check red. `revision` comes from ONE global
-  sequence and a "no party" view carries that player's own last
-  `party.player_revisions` value (`0` if none). Client rule: apply a snapshot only
+  sequence and a "no party" view carries that user's own last
+  `party.user_revisions` value (`0` if none). Client rule: apply a snapshot only
   when `revision >= hw`, then `hw = revision` (`hw` resets per connection). Pushes
   (`party.state`, `party.invite`) are best-effort via `ctx.push()`, so in the split
   `party-svc` holds a `remote::PushSender` to gateway-svc; a purge removal is not
-  pushed. `party.player-deleted.v1` applies the leave rule in the delivery tx and
-  plants a permanent `party.purged_players` tombstone; `create` and `accept` check it
-  under a per-player advisory lock and answer `NotFound` for a purged player. No
+  pushed. `party.user-deleted.v1` applies the leave rule in the delivery tx and
+  plants a permanent `party.purged_users` tombstone; `create` and `accept` check it
+  under a per-user advisory lock and answer `NotFound` for a purged user. No
   durable topics, no admin page. Known gaps: the Parties
   row of `docs/roadmap/feature-tracker.md`.
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
@@ -349,7 +349,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `HTTP_REQUEST_TIMEOUT_MS` of `core/app` on an `application/grpc` request, answers a trailers-only
   `grpc-status: 14`, never 502 or 408 (`modules/gateway/src/proxy.rs`). A `/push` hub is
   just a topic-prefix label (no per-hub subscription or authz); a client may `invoke`
-  any `#[http]`-bound player op over the socket under the same API-key policy and
+  any `#[http]`-bound user op over the socket under the same API-key policy and
   session check. It contributes the inbound `push.deliver` face to `edge::EDGE_SLOT`
   so a producer elsewhere in the split can reach its sockets
   (`docs/reference/push-hub.md`). The FrontDoor is hosted ONLY by `cmd/gateway-svc`
@@ -358,8 +358,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   is `core/app` (`Config::with_tls(TlsFronts)`); env is read in each public front
   main and parsed by `app::TlsFronts::from_values` (`TLS_MODE=off|files|acme`,
   default off); rustls-acme is ring-pinned — `aws-lc-rs` must never enter the tree.
-  The player QUIC front's certificate is chosen once at boot by `resolve_player_tls`:
-  `PLAYER_TLS_CERT_PATH`+`PLAYER_TLS_KEY_PATH` (both or neither) > the HTTPS front's
+  The client QUIC front's certificate is chosen once at boot by `resolve_client_tls`:
+  `CLIENT_TLS_CERT_PATH`+`CLIENT_TLS_KEY_PATH` (both or neither) > the HTTPS front's
   cert > a dev-CA leaf with a boot `warn!` when `TLS_MODE=off`. Admission is gated
   on a validated source address: an unvalidated `Incoming` gets a stateless QUIC
   Retry and reserves no slot, so a spoofed-source flood can't exhaust the admission

@@ -1,7 +1,7 @@
 //! `describe()` for `characters` — the PATH-WILDCARD case and the wire-only-exclusion
 //! case (D1). `User::delete` binds `/characters/{id}` with the `{id}` wildcard riding
 //! into the wire field `character_id`; `Ownership::owner_of` is wire-only (no `#[http]`)
-//! and must NOT appear in any describe manifest — only player-facing HTTP ops are
+//! and must NOT appear in any describe manifest — only client-facing HTTP ops are
 //! gateway-routed.
 
 use crate::{ownership_rpc, user_rpc};

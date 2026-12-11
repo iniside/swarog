@@ -6,8 +6,7 @@
 //! expands this crate's metadata-callback macro (`rating_mmr_reader_meta!`) — so THIS
 //! crate never depends on `edge`.
 //!
-//! `MmrReader::mmr` is WIRE-ONLY: no leading `Identity` (an internal peer call, not a
-//! player-authenticated one) and no `#[http]` (not a gateway route) — the exact twin of
+//! `MmrReader::mmr` is WIRE-ONLY: no leading `Identity` (an internal peer call, not a) and no `#[http]` (not a gateway route) — the exact twin of
 //! `charactersapi::Ownership`. The match module resolves it over the QUIC edge (the
 //! `rating.mmr_reader` registry key) to read the players' MMR before recording a match.
 //!

@@ -55,7 +55,7 @@ pub enum Change {
 
 /// The author marked a draft ready, set the reviewers or edited the title or description;
 /// `change` says which. `title` is the one after the change. `reviewer_ids` is the whole
-/// current set, `added_reviewer_ids` the players in it who were not reviewers before (always
+/// current set, `added_reviewer_ids` the users in it who were not reviewers before (always
 /// empty on [`Change::Ready`] and [`Change::Edited`]). A `set_reviewers` naming the same reviewers as
 /// before, or an `edit` with the stored title and description, changes nothing and emits no
 /// `Updated`.
@@ -80,7 +80,7 @@ pub struct Updated {
 /// a line comment, empty otherwise (and on an event written before it existed); `revision` is the
 /// signature the comment was written against, empty for none. A review's body is not a comment event: it rides
 /// [`Reviewed`]. `draft` and `reviewer_ids` are the merge request's at the comment's commit;
-/// `mentioned_ids` are the players the body mentions by handle who may read the repository,
+/// `mentioned_ids` are the users the body mentions by handle who may read the repository,
 /// never the actor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commented {
@@ -130,7 +130,7 @@ pub struct Reviewed {
     pub mentioned_ids: Vec<String>,
 }
 
-/// A player closed an open merge request.
+/// A user closed an open merge request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Closed {
     pub merge_request_id: String,
@@ -143,7 +143,7 @@ pub struct Closed {
     pub actor_handle: String,
 }
 
-/// A player reopened a closed merge request.
+/// A user reopened a closed merge request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reopened {
     pub merge_request_id: String,
@@ -157,7 +157,7 @@ pub struct Reopened {
 }
 
 /// The target branch's head `target_head` contains the merge request's `source_head`. No
-/// player acted, so there is no actor; `merged_by_id` is the player whose push of the target
+/// user acted, so there is no actor; `merged_by_id` is the user whose push of the target
 /// branch the merge was found in and `merged_by_handle` their handle snapshot, `None` and empty
 /// when the merge was found otherwise, the push named no pusher or the event predates them (the
 /// handle is also empty when the directory lookup failed).
@@ -211,7 +211,7 @@ pub static MERGED: LazyLock<EventType<Merged>> =
 const MR: &str = "mr-1";
 const REPO: &str = "0123456789abcdef0123456789abcdef";
 const TITLE: &str = "Add the forest level";
-const AUTHOR: &str = "player-1";
+const AUTHOR: &str = "user-1";
 
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so serde's
 /// actual JSON keys land in the golden. [`Merged`] has a second sample with no merger
@@ -234,7 +234,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 author_id: AUTHOR.to_string(),
                 author_handle: "Alice#1234".to_string(),
                 draft: 1,
-                reviewer_ids: vec!["player-2".to_string()],
+                reviewer_ids: vec!["user-2".to_string()],
             })
             .expect("Opened serializes to json"),
         ),
@@ -251,8 +251,8 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 actor_id: AUTHOR.to_string(),
                 actor_handle: "Alice#1234".to_string(),
                 draft: 0,
-                reviewer_ids: vec!["player-2".to_string(), "player-3".to_string()],
-                added_reviewer_ids: vec!["player-3".to_string()],
+                reviewer_ids: vec!["user-2".to_string(), "user-3".to_string()],
+                added_reviewer_ids: vec!["user-3".to_string()],
             })
             .expect("Updated serializes to json"),
         ),
@@ -267,15 +267,15 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 author_id: AUTHOR.to_string(),
                 comment_id: "comment-2".to_string(),
                 thread_root: "comment-1".to_string(),
-                actor_id: "player-2".to_string(),
+                actor_id: "user-2".to_string(),
                 actor_handle: "Bob#5678".to_string(),
                 body: "This spawns twice.".to_string(),
                 file: "levels/forest.lvl".to_string(),
                 line: 42,
                 revision: "c".repeat(64),
                 draft: 0,
-                reviewer_ids: vec!["player-2".to_string(), "player-3".to_string()],
-                mentioned_ids: vec!["player-4".to_string()],
+                reviewer_ids: vec!["user-2".to_string(), "user-3".to_string()],
+                mentioned_ids: vec!["user-4".to_string()],
                 side: "new".to_string(),
             })
             .expect("Commented serializes to json"),
@@ -289,12 +289,12 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
-                actor_id: "player-2".to_string(),
+                actor_id: "user-2".to_string(),
                 actor_handle: "Bob#5678".to_string(),
                 verdict: "request_changes".to_string(),
                 body: "Please fix the spawn.".to_string(),
                 comment_id: "comment-3".to_string(),
-                mentioned_ids: vec!["player-1".to_string()],
+                mentioned_ids: vec!["user-1".to_string()],
             })
             .expect("Reviewed serializes to json"),
         ),
@@ -307,7 +307,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 number: 7,
                 title: TITLE.to_string(),
                 author_id: AUTHOR.to_string(),
-                actor_id: "player-2".to_string(),
+                actor_id: "user-2".to_string(),
                 actor_handle: "Bob#5678".to_string(),
             })
             .expect("Closed serializes to json"),
@@ -338,7 +338,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 target_branch: "22222222222222222222222222222222".to_string(),
                 source_head: "a".repeat(64),
                 target_head: "b".repeat(64),
-                merged_by_id: Some("player-2".to_string()),
+                merged_by_id: Some("user-2".to_string()),
                 merged_by_handle: "Bob#5678".to_string(),
             })
             .expect("Merged serializes to json"),

@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use bus::{define, EventType, HistoryPolicy};
 use serde::{Deserialize, Serialize};
 
-/// Fires when a player creates a character. Evolve additively (constraint #6): add
+/// Fires when a user creates a character. Evolve additively (constraint #6): add
 /// fields / a `CreatedV2`, never reshape.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Created {
@@ -37,7 +37,7 @@ pub struct Deleted {
 /// that inserts the character row, so the event is durable iff the character is.
 ///
 /// Kept forever: a `StartPosition::Genesis` consumer added later (inventory's
-/// `inventory.character-owner.v1` character → player record) must replay every
+/// `inventory.character-owner.v1` character → user record) must replay every
 /// character ever created, and only `KeepForever` promises that history.
 ///
 /// `bus::define` is not `const`, so the descriptor is a `LazyLock` static; callers
@@ -65,7 +65,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(Created {
                 character_id: "char-1".to_string(),
-                user_id: "player-1".to_string(),
+                user_id: "user-1".to_string(),
                 name: "Aria".to_string(),
                 class: "mage".to_string(),
             })
@@ -76,7 +76,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(Deleted {
                 character_id: "char-1".to_string(),
-                user_id: "player-1".to_string(),
+                user_id: "user-1".to_string(),
             })
             .expect("Deleted serializes to json"),
         ),

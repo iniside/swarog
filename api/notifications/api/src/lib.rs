@@ -3,7 +3,7 @@
 //! lives in the sibling `notificationsrpc`, which expands this crate's metadata-callback
 //! macro, so THIS crate never depends on `edge`.
 //!
-//! The inbox is player-owned state: every op takes its caller `Identity` as the leading
+//! The inbox is user-owned state: every op takes its caller `Identity` as the leading
 //! param (injected by the gateway after bearer verification) and never a `user_id` body
 //! field, so a client can only ever reach its own rows.
 //!
@@ -50,7 +50,7 @@ pub const MAX_PAGE_LIMIT: i64 = 100;
 pub const DEFAULT_PAGE_LIMIT: i64 = 25;
 
 /// The `topic` of the server->client push frame this module sends when a row lands in a
-/// player's inbox. Its meaning is exactly "your inbox changed, call [`User::list`]": the
+/// user's inbox. Its meaning is exactly "your inbox changed, call [`User::list`]": the
 /// frame carries no row id, and a client that receives it may still read an unchanged list
 /// (the durable write path sends before its transaction commits).
 ///
@@ -59,13 +59,13 @@ pub const DEFAULT_PAGE_LIMIT: i64 = 25;
 /// is simply ignored — so both sides spell it from here.
 pub const PUSH_NEW_TOPIC: &str = "notifications.new";
 
-/// One inbox row, addressed to exactly one player.
+/// One inbox row, addressed to exactly one user.
 ///
 /// `kind` is the classifier the client renders on (`"wallet.credit"`,
 /// `"account.promoted"`, `"review.mentioned"`, operator mail); `created_at` is RFC3339.
 /// `title` is the one-line summary; `body` is the quoted text, empty when the kind has none.
 /// The structured fields are EMPTY (or `line` 0) when the kind has no such value:
-/// `actor_handle` is the acting player's handle as it was when the event happened,
+/// `actor_handle` is the acting user's handle as it was when the event happened,
 /// `repository` an opaque repository id, `subject` the id of the thing acted on (a merge
 /// request id for `review.*`), `number` its short number in the repository (a merge request's
 /// `!number` for `review.*`), `file` and `line` the commented location.
@@ -77,7 +77,7 @@ pub struct Notification {
     pub body: String,
     pub created_at: String,
     /// RFC3339 read timestamp; the EMPTY STRING means unread. Not a `bool`:
-    /// `csharp-client-gen`'s type lattice does not model `bool` on a player-facing
+    /// `csharp-client-gen`'s type lattice does not model `bool` on a client-facing
     /// surface, and the column is a nullable timestamp anyway.
     pub read_at: String,
     pub actor_handle: String,
@@ -103,8 +103,8 @@ pub struct Page {
     pub unread: i64,
 }
 
-/// The player-facing inbox capability. No wire-only face exists: nothing else in the repo
-/// reads or writes another player's inbox synchronously — the fan-in arrives over durable
+/// The client-facing inbox capability. No wire-only face exists: nothing else in the repo
+/// reads or writes another user's inbox synchronously — the fan-in arrives over durable
 /// events instead.
 #[rpc(prefix = "notifications")]
 #[async_trait]
@@ -135,7 +135,7 @@ pub trait User: Send + Sync {
     /// and sorts at or below `up_to`. A screen passes the filters it listed with (empty
     /// filters nothing, as in [`User::list`]) and the [`Page::newest`] of its first page,
     /// so a row it did not show — another repository's, or one that arrives later — stays
-    /// unread. A player's rows are stamped `created_at` in commit order, so a row committed
+    /// unread. A user's rows are stamped `created_at` in commit order, so a row committed
     /// after the page was listed sorts above `up_to`, also when a reconnect replays the
     /// request later. A row already read keeps its FIRST read timestamp, so a replay with the
     /// same arguments changes nothing — which licenses `#[retry_safe]`.
@@ -155,7 +155,7 @@ pub trait User: Send + Sync {
     ) -> Result<(), Error>;
 
     /// Stamps the row read, keeping the FIRST read timestamp, so a replay returns the same
-    /// state — which is what licenses `#[retry_safe]`. A row belonging to another player is
+    /// state — which is what licenses `#[retry_safe]`. A row belonging to another user is
     /// `Status::NotFound` (404), indistinguishable from an absent one.
     #[http(verb = "POST", path = "/notifications/{id}/read", auth = "user",
            success = 204, path_args(notification_id = "id"))]

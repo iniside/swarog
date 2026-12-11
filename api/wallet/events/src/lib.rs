@@ -44,7 +44,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
         "wallet.changed",
         1,
         serde_json::to_value(Changed {
-            user_id: "player-1".to_string(),
+            user_id: "user-1".to_string(),
             currency: "gold".to_string(),
             delta: -25,
             balance_after: 75,

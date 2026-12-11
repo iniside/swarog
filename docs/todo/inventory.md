@@ -1,6 +1,6 @@
 # Inventory
 
-Last updated: 2026-11-27
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -30,7 +30,7 @@ _None._
   `character_owner_follows_created_and_deleted_via_on_tx` (`modules/inventory/src/tests.rs`)
   registers the real `inventory.character-owner.v1` from `Genesis`, so it writes
   `character_owners` rows for other tests' retained events and cleans only its own.
-  Assertions filter by a unique player id, so results are unaffected (review of ccf29df3).
+  Assertions filter by a unique user id, so results are unaffected (review of ccf29df3).
 - [ ] **An unknown Type in the Inventory tab draws an error block**
   A `type` value outside the item catalog is `Invalid` (`modules/inventory/src/admin.rs`),
   so a stale or hand-edited URL draws the panel's error block instead of an empty list

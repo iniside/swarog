@@ -1,6 +1,6 @@
 # Admin second pass
 
-Last updated: 2026-12-01
+Last updated: 2026-12-11
 
 The admin redesign ships mockup elements the backend cannot back as deterministic fakes
 (`// FAKE: <why>`, plan R1) and not-yet-possible actions as `implemented: false`, rendered
@@ -68,18 +68,18 @@ modules/accounts/src/admin.rs, as committed in admin-control-plane-redesign step
   refresh family id, never the token: a refresh family stores neither. Replaced by: the
   client and address recorded when a family is born.
 - [ ] **Suspend account**
-  ADMIN2-27. Mockup: the row menu's "Suspend account…" and the player header's "Suspend".
+  ADMIN2-27. Mockup: the row menu's "Suspend account…" and the user header's "Suspend".
   Actions `SUSPEND` and `SUSPEND_HEADER`, `implemented: false`:
   modules/accounts/src/admin.rs:410 and :413-421; no suspension exists, so every account's
   status is the constant `active`. Replaced by: a suspension state the session checks honour.
 - [ ] **Delete account by an operator**
   ADMIN2-28. Mockup: the row menu's "Delete account…". Action `DELETE_ACCOUNT`,
-  `implemented: false`: modules/accounts/src/admin.rs:412; deletion is the player's own
+  `implemented: false`: modules/accounts/src/admin.rs:412; deletion is the user's own
   two-step flow. Replaced by: an operator path into the same deletion.
-- [ ] **Players total at scale**
-  ADMIN2-32. The players page total and the nav counter run an exact `count(*)` over
-  `accounts.players` on every load (`Store::player_count`, modules/accounts/src/store.rs),
-  and each list page sorts every player, with no index on `created_at` (plan R1). Owner
+- [ ] **Users total at scale**
+  ADMIN2-32. The users page total and the nav counter run an exact `count(*)` over
+  `accounts.users` on every load (`Store::user_count`, modules/accounts/src/store.rs),
+  and each list page sorts every user, with no index on `created_at` (plan R1). Owner
   decision 2026-11-17 (step 13 G6): exact for now. Replaced by: a `pg_class.reltuples`
   estimate past a size threshold, and an index if the keyset paging needs one.
 
@@ -128,7 +128,7 @@ modules/audit/src/admin.rs, as committed in admin-control-plane-redesign step 24
   The mockup has `UILayout/redesign/characters.html` and `character.html` (drawn by
   `pages-core.js`, with `charLink` and the "character" row menu at `:208`, `:221`, `:262`),
   but the portal has no character page: `modules/characters` declares the `character` kind
-  with a label only, and inventory draws a character owner as a label. The player page no
+  with a label only, and inventory draws a character owner as a label. The user page no
   longer links to them (admin-second-pass steps 8a and 6). Owner 2026-11-24: port these pages
   after the admin-second-pass leftovers are fixed.
   The mockup character page's Items tab carries the inventory grant and revoke
@@ -163,10 +163,10 @@ modules/audit/src/admin.rs, as committed in admin-control-plane-redesign step 24
   for the reader's current UTC day in the portal's timeline renderer.
 
 - [ ] **Per-page toolbar search width** (low priority, owner 2026-11-17)
-  ADMIN2-35. Mockup: `searchWidth: 280` for players (UILayout/redesign/assets/pages-core.js:98),
+  ADMIN2-35. Mockup: `searchWidth: 280` for users (UILayout/redesign/assets/pages-core.js:98),
   260 for the mail outbox (pages-platform.js:120) and the audit log (ADMIN2-71), 220 elsewhere. The portal's `table_toolbar`
   hard-codes `style="width:220px"` (core/admin/src/templates/primitives.html.tmpl:216), so the
-  players box is 60 px and the outbox box 40 px narrower than the mockup. admindiff compares
+  users box is 60 px and the outbox box 40 px narrower than the mockup. admindiff compares
   no attributes, so no accept entry covers it. Found in step 13 part b. Closed by: a
   `DataTable` search-width field in `core/controlplane` that the template reads, set by
   accounts and mail.

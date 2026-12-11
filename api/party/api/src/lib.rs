@@ -1,10 +1,10 @@
-//! `partyapi` — the party module's PURE, transport-free contract for short-lived player
-//! parties: at most [`MAX_MEMBERS`] players, one leader, one party per player. The
+//! `partyapi` — the party module's PURE, transport-free contract for short-lived user
+//! parties: at most [`MAX_MEMBERS`] users, one leader, one party per user. The
 //! edge-dependent glue (`Client`, `register_server`, `provide_remote`) lives in the
 //! sibling `partyrpc`, which expands this crate's metadata-callback macro, so THIS crate
 //! never depends on `edge`.
 //!
-//! One capability: [`User`], the `#[http]` player face.
+//! One capability: [`User`], the `#[http]` user face.
 //!
 //! **Scalars here are `i64` and `String` only.** `tools/csharp-client-gen`'s type lattice
 //! does not model `bool`, `u32` or `usize`, and every `#[http]`-reachable DTO field is
@@ -20,7 +20,7 @@
 //! **Ordering.** `revision` is drawn from ONE global sequence. The stamping ops are
 //! [`User::create`], [`User::accept`], [`User::leave`], [`User::kick`],
 //! [`User::promote`], [`User::set_ready`], a lease-expiry removal and a
-//! `player.deleted` purge removal; each stamps the party and every player whose
+//! `user.deleted` purge removal; each stamps the party and every user whose
 //! membership it changes. Lease renewal never stamps. A purge removal is NOT pushed:
 //! the remaining members learn of it through [`User::get`].
 //!
@@ -110,7 +110,7 @@ pub struct HeartbeatView {
     pub revision: i64,
 }
 
-/// The player-facing party capability. Every op is `POST` with its arguments in the JSON
+/// The client-facing party capability. Every op is `POST` with its arguments in the JSON
 /// body.
 ///
 /// Mutations are NOT `#[retry_safe]`: a replay after an ambiguous failure cannot be told
@@ -128,7 +128,7 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn get(&self, identity: Identity) -> Result<PartyView, Error>;
 
-    /// LEADER ONLY — any other caller is [`opsapi::Status::NotFound`]. Invites the player
+    /// LEADER ONLY — any other caller is [`opsapi::Status::NotFound`]. Invites the user
     /// named by `target_handle` (`"Name#1234"`), or reissues the existing invite with a
     /// fresh [`INVITE_TTL_SECS`]. A handle over `accountsapi::MAX_HANDLE_BYTES` or the
     /// caller's own is [`opsapi::Status::Invalid`]; an unknown handle is

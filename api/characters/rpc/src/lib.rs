@@ -31,7 +31,7 @@ charactersapi::characters_user_meta!(rpc_macro::generate_glue);
 /// applies these closures); this glue names it as a dependency:
 ///
 ///   - `characters.ownership` — the [`Ownership`] client (inventory's authz dep),
-///   - `characters.user` — the [`User`] client, PLUS the player ops'
+///   - `characters.user` — the [`User`] client, PLUS the user ops'
 ///     `route_bindings()` into the gateway slots (no `LOCAL_SLOT` — no in-process
 ///     invoker exists, so the gateway dispatches these ops remotely).
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {

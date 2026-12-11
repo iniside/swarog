@@ -52,7 +52,7 @@ are genuinely running alongside it:
 
 - **Over-count**: a foreign crate's test appends to a topic this crate also
   subscribes to, and that foreign event gets drained and counted inside the
-  window (observed: `modules/accounts` emitting `player.registered` while
+  window (observed: `modules/accounts` emitting `user.registered` while
   wallet's `AfterRegistration` subscription was draining).
 - **Under-count**: eligibility is frontier-bounded — the worker's query gates
   current-generation rows on `producer_xid < pg_snapshot_xmin(pg_current_snapshot())`
@@ -99,7 +99,7 @@ first.
 `inventory`'s grants prune (`modules/inventory/src/projection.rs`,
 `scheduler.fired{inventory-grants-prune}`) deletes `inventory.operator_grants` request
 ids past `OPERATOR_GRANT_RETENTION_DAYS` in the same `FOR UPDATE SKIP LOCKED` batches
-and takes no player or character lock. A resubmit of a request id the prune has locked
+and takes no user or character lock. A resubmit of a request id the prune has locked
 blocks in its `INSERT … ON CONFLICT DO NOTHING` claim until the prune's transaction
 commits (about `SWEEP_BUDGET`, 5s, plus the last batch), then inserts and grants again,
 the same outcome as a resubmit after the prune. The claim is the grant's first statement,
@@ -114,8 +114,8 @@ concurrent fire repeats the same delete and finds nothing left to remove.
 
 ## A paused purge subscription: what an operator sees, and why `/readyz` stays green
 
-The account-deletion purge (ten `player.deleted` purge consumers: nine with `player-purge` sweeps, plus `party`) can
-strand a player half-deleted if one of those consumer subscriptions pauses. `/readyz`
+The account-deletion purge (ten `user.deleted` purge consumers: nine with `user-purge` sweeps, plus `party`) can
+strand a user half-deleted if one of those consumer subscriptions pauses. `/readyz`
 deliberately does **not** flip on a paused subscription: it is a boot/restart gate
 (`weles`'s supervisor kills a `NotReady` process past its health deadline), and a
 paused subscription is durable state in `asyncevents.subscriptions` — the verdict

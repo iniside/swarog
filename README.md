@@ -3,7 +3,7 @@
 Swarog is an open, self-hostable backend platform written in Rust — the same
 category of system as Firebase or Supabase: accounts and sessions, configuration,
 an admin portal, audit, scheduling, API keys, notifications, email, social
-features, and player cloud saves (JSON documents), behind one public front
+features, and user cloud saves (JSON documents), behind one public front
 door. A game backend is the first module set built on it: characters,
 inventory, matches, rating, leaderboards, and parties are modules compiled in
 alongside the platform ones.
@@ -27,8 +27,8 @@ models, access rules, and functions, and clients call the APIs they expose
 compile time from Rust modules that own their database schemas and typed
 operations, and each module runs either inside the shared process or as its
 own. It is not a drop-in replacement for either. Its vocabulary also shows its
-origin in games — identities resolve to a `player_id`, and the front door
-includes a player QUIC plane.
+origin in games — identities resolve to a `user_id`, and the front door
+includes a client QUIC plane.
 
 It runs as native processes on one machine with one PostgreSQL database; no
 container orchestrator or cloud-provider service is required. The monolith also
@@ -46,8 +46,7 @@ cost figures have been measured yet.
 - Durable cross-module events: at-least-once delivery with a stable event id;
   effects are exactly-once for handlers that write their effect through the
   delivery transaction, which also commits the subscription checkpoint.
-- A single public front door (HTTP, a WebSocket push hub, and a QUIC player
-  plane), with an internal mTLS QUIC edge between services.
+- A single public front door (HTTP, a WebSocket push hub, and a QUIC client, with an internal mTLS QUIC edge between services.
 - Architecture rules enforced by tooling where they can be checked: dependency
   checks, per-process boot checks, wire-contract snapshots, and a
   split-versus-monolith parity proof, with advisory public-API snapshots.
@@ -133,11 +132,11 @@ the game modules is defined or tested today.
 
 ### Platform modules
 
-- **accounts** — player identity: one player id, many provider identities; opaque
+- **accounts** — user identity: one user id, many provider identities; opaque
   sessions with short-lived access tokens and rotating refresh-token families;
   federated login (Epic, Google, guest), account linking, and self-service account
-  deletion. Deletion emits durable `player.deleted`; nine modules purge the
-  player's data on a five-minute sweep, `party` removes the player directly, and `audit`
+  deletion. Deletion emits durable `user.deleted`; nine modules purge the
+  user's data on a five-minute sweep, `party` removes the user directly, and `audit`
   records it. `leaderboard`, `rating`, `match`, and `mail` cannot purge yet; the
   open gaps are in [docs/todo/account-deletion.md](docs/todo/account-deletion.md).
 - **authz** — who may do what on whose resources: modules declare resource kinds and
@@ -159,16 +158,16 @@ the game modules is defined or tested today.
   coalesce into a single fire.
 - **apikeys** — per-key API access policy; the gateway requires an API key on
   every operation and enforces its role's policy.
-- **wallet** — virtual currency: an operator-owned catalog, per-player balances,
+- **wallet** — virtual currency: an operator-owned catalog, per-user balances,
   and an append-only ledger; credits and debits are internal-only and idempotent.
-- **notifications** — a per-player inbox built from other modules' durable events,
+- **notifications** — a per-user inbox built from other modules' durable events,
   with operator messages and scheduled pruning.
 - **mail** — outbound email through a durable outbox and a retrying worker, with a
   development log sink and an SMTP provider.
-- **friends** — the social graph: friend requests by player handle, with symmetry
+- **friends** — the social graph: friend requests by user handle, with symmetry
   and pair uniqueness enforced by the database schema.
 - **groups** — social groups with roles and invitation/request membership states.
-- **storage** — player cloud saves with owner-only writes, public or private
+- **storage** — user cloud saves with owner-only writes, public or private
   reads, and compare-and-swap versioning.
 
 ### Game modules
@@ -179,13 +178,13 @@ the game modules is defined or tested today.
 - **match / rating / leaderboard** — idempotent match reports, a persistent MMR
   projection, and a persistent leaderboard, connected by the durable
   `match.finished` event.
-- **party** — short-lived player parties with lease-based membership and real-time
+- **party** — short-lived user parties with lease-based membership and real-time
   state pushed to members.
 
 ### Front door
 
 - **gateway** — the single public front door: HTTP operation routing (local or
-  remote, decided by slot presence), a WebSocket push hub, the player QUIC plane,
+  remote, decided by slot presence), a WebSocket push hub, the client QUIC plane,
   HTTP passthroughs, rate limiting, and native TLS termination. Domain services
   never host it; they serve operations only over the internal mTLS edge.
 
@@ -331,15 +330,13 @@ and `SWAROG_HTTP_PORT`. For TLS, either:
 - `TLS_MODE=acme` with `ACME_DOMAINS`, which needs `SWAROG_BIND=0.0.0.0`,
   `SWAROG_HTTP_PORT=443` and public DNS.
 - Or terminate TLS in a reverse proxy and set `TRUSTED_PROXY_CIDRS` to its
-  address range. The proxy does not carry QUIC: set `PLAYER_TLS_CERT_PATH` and
-  `PLAYER_TLS_KEY_PATH` (both or neither; PEM files under `/tls`) to give the
-  player port its own certificate.
+  address range. The proxy does not carry QUIC: set `CLIENT_TLS_CERT_PATH` and
+  `CLIENT_TLS_KEY_PATH` (both or neither; PEM files under `/tls`) to give the.
 
-The player QUIC port `9100/udp` is published too. It presents the certificate of
+The client QUIC port `9100/udp` is published too. It presents the certificate of
 the TLS front: the `TLS_CERT_PATH` pair under `TLS_MODE=files`, or the same ACME
-certificate as HTTPS under `TLS_MODE=acme` (`ACME_DOMAINS` must include the host
-players dial). `PLAYER_TLS_CERT_PATH` and `PLAYER_TLS_KEY_PATH`, when set, win
-over both. With `TLS_MODE=off` and no `PLAYER_TLS_*` it serves a development
+certificate as HTTPS under `TLS_MODE=acme` (`ACME_DOMAINS` must include the host. `CLIENT_TLS_CERT_PATH` and `CLIENT_TLS_KEY_PATH`, when set, win
+over both. With `TLS_MODE=off` and no `CLIENT_TLS_*` it serves a development
 certificate and logs a warning; only clients that trust the dev CA accept it.
 
 Development variant: the overlay seeds the `admin` / `admin` login, enables the
@@ -405,8 +402,7 @@ service and the gateway as separate processes, drives real traffic through the
 gateway (registration and login, authorisation negatives, cross-process event
 flows, live config reload, scheduler exactly-once, API-key policy, the social and
 storage modules, parties over the push socket, account-deletion purge) and
-asserts database state directly. It then boots the monolith on the same player
-front for parity checks and proves its graceful shutdown.
+asserts database state directly. It then boots the monolith on the same client checks and proves its graceful shutdown.
 
 All rollout-bearing tools (`devctl`, `verifyctl`, `weles`) share one lease at
 `run/rollout.lock`, so only one fleet or verification run can use the shared

@@ -14,7 +14,7 @@ database. Everything else has an owner:
   time** and the `safe-verification` skill
   (`.agents/skills/safe-verification/SKILL.md`).
 
-Load testing the monolith on all player fronts (`loadgen run`) is not a test
+Load testing the monolith on all client fronts (`loadgen run`) is not a test
 stage: see `docs/reference/loadtest.md`.
 
 ## Dev prerequisites
@@ -53,8 +53,8 @@ stage: see `docs/reference/loadtest.md`.
   once per test; module DDL is create-only and takes its own advisory lock
   (`lifecycle::Ddl`), so there is no "migrate once" cache. Where a crate has a migrate
   guard, its test migrate helper takes `.read()` around the migrate (asyncevents
-  `PLANE_META_MIGRATE_GUARD`; accounts `GHOST_PLAYER`).
-- Tests in one crate that plant or sweep `purged_players` rows share one crate-level
+  `PLANE_META_MIGRATE_GUARD`; accounts `GHOST_USER`).
+- Tests in one crate that plant or sweep `purged_users` rows share one crate-level
   `DB_LOCK`: the sweep is a whole-table `FOR UPDATE SKIP LOCKED` batch, so it skips rows
   a sibling's open sweep holds (`modules/friends/src/tests.rs`,
   `modules/characters/src/tests/purge.rs`).
@@ -68,7 +68,7 @@ stage: see `docs/reference/loadtest.md`.
 - Never let an assertion race a real clock. To pass a backoff, TTL or interval
   window, set the persisted state (`next_attempt_at = now()+'1h'`,
   `expires_at = now()-'1m'`) instead of sleeping toward it. Deplete a rate
-  limiter by concurrent fan-out with wide margin, not call speed (the edge player
+  limiter by concurrent fan-out with wide margin, not call speed (the edge client
   limiter treats rps 0.0 as disabled). Prove in-process latency with
   `#[tokio::test(start_paused = true)]` and `tokio::time::Instant`. Delete or
   convert upper-bound latency asserts to hang-guards.

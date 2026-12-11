@@ -61,7 +61,7 @@ DB rollout: `DROP SCHEMA inventory CASCADE` + `DROP SCHEMA scheduler CASCADE`
 ## Known gaps (jawne, przeniesione z planu + nowe z recenzji)
 
 1. Domain-op unbounded awaity (inventory owner_of, match mmr×2, admin fan-out) —
-   objęte HTTP_REQUEST_TIMEOUT_MS; spójne z celowym unbounded player-dispatch.
+   objęte HTTP_REQUEST_TIMEOUT_MS; spójne z celowym unbounded user-dispatch.
 2. ALLOW_UNSUBSCRIBED/ALLOW_INPROCESS_DEFINED kluczują po topicu (puste dziś).
 3. Edge QUIC drain = close-and-hope dla nie-transportowych hangów (kandydat na
    osobny rollout — sibling kroku 8).

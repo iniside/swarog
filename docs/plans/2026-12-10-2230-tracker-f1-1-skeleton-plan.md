@@ -2,6 +2,8 @@
 
 Status: approved 2026-12-11 (owner: "ok, moze tak byc"); not dispatched until the owner says so
 
+Erratum (2026-12-11, before dispatch): the player → user rename landed first, so write this plan with the new vocabulary — the account is a `user` (`user_id`, `auth = "user"`), the durable topic is `tracker.user-deleted.v1` and its sweep is `user-purge`; see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
+
 ## Context
 
 Phase F1.1 of the [agent tracker roadmap](2026-12-10-1436-agent-tracker-roadmap-plan.md)

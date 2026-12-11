@@ -6,9 +6,9 @@
 //! **Both traits share the `wallet` prefix, so their method names must be globally
 //! distinct**: a wire method is `format!("{prefix}.{lowerCamel}")` and
 //! `edge::Server::handle*` PANICS on a duplicate registration — hence `my_balances` /
-//! `list_currencies` on the player face rather than a second `balances`.
+//! `list_currencies` on the user face rather than a second `balances`.
 //!
-//! **Money never moves at a player's own request.** `credit`/`debit` carry no `#[http]`
+//! **Money never moves at a user's own request.** `credit`/`debit` carry no `#[http]`
 //! binding and no caller `Identity`, so they are reachable only by a TRUSTED CALLER —
 //! in-process through `registry::require`, or from a peer over the internal mTLS edge in a
 //! split. `User` is reads only.
@@ -21,7 +21,7 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
-/// One player's holding of one currency, in MINOR units.
+/// One user's holding of one currency, in MINOR units.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Balance {
     pub currency: String,
@@ -52,16 +52,16 @@ pub struct Currency {
 /// carries a byte-identical payload and still collapses to the no-op.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Movement {
-    /// **The key namespace is the WHOLE wallet, not one player** — `UNIQUE
+    /// **The key namespace is the WHOLE wallet, not one user** — `UNIQUE
     /// (idempotency_key)` carries no `user_id`, deliberately, so a key reused across two
-    /// players is a loud `Status::Conflict` rather than a silently absorbed caller bug. One
-    /// key per BUSINESS EVENT credited to 200 players is therefore 1 movement and 199
-    /// unpaid: mint per `(player, business event)`,
+    /// users is a loud `Status::Conflict` rather than a silently absorbed caller bug. One
+    /// key per BUSINESS EVENT credited to 200 users is therefore 1 movement and 199
+    /// unpaid: mint per `(user, business event)`,
     /// e.g. `"season-3-payout-batch-7:{user_id}"`.
     ///
     /// **`starter:` is RESERVED.** The module's durable starter grant mints
     /// `starter:{user_id}`, and because the namespace is the whole wallet, a caller
-    /// sending that key first permanently pre-empts that player's grant — the grant then
+    /// sending that key first permanently pre-empts that user's grant — the grant then
     /// sees a key recording a different movement and, deliberately, skips rather than
     /// poisons its subscription. Never mint a key under this prefix.
     pub idempotency_key: String,
@@ -93,10 +93,10 @@ pub const MAX_REASON_BYTES: usize = 256;
 /// **One deliberate exception: the durable starter-grant path.** Its amount is an
 /// operator-editable `config` knob rather than caller input, so an out-of-range value warns
 /// and grants nothing instead of returning `Err` — which would back off and pause the
-/// subscription for every subsequent player.
+/// subscription for every subsequent user.
 pub const MAX_MOVEMENT_AMOUNT: i64 = 1_000_000_000_000;
 
-/// The wallet module's SERVER-side capability: reading any player's balances and moving
+/// The wallet module's SERVER-side capability: reading any user's balances and moving
 /// money. WIRE-ONLY — no leading `Identity` and no `#[http]`; it rides the internal mTLS
 /// edge like `accounts.token_state`.
 ///
@@ -106,8 +106,8 @@ pub const MAX_MOVEMENT_AMOUNT: i64 = 1_000_000_000_000;
 #[rpc(prefix = "wallet")]
 #[async_trait]
 pub trait Wallet: Send + Sync {
-    /// EVERY balance row the player holds, including a currency debited back to zero. An
-    /// unknown player is an empty `Vec`, not an error.
+    /// EVERY balance row the user holds, including a currency debited back to zero. An
+    /// unknown user is an empty `Vec`, not an error.
     #[retry_safe]
     async fn balances(&self, user_id: String) -> Result<Vec<Balance>, Error>;
 
@@ -115,7 +115,7 @@ pub trait Wallet: Send + Sync {
     #[retry_safe]
     async fn currencies(&self) -> Result<Vec<Currency>, Error>;
 
-    /// Adds `movement.amount` to the player's balance and appends the ledger row in one
+    /// Adds `movement.amount` to the user's balance and appends the ledger row in one
     /// transaction, returning the resulting balance.
     ///
     /// A duplicate `idempotency_key` whose `(user_id, currency, signed delta, reason)`
@@ -136,10 +136,10 @@ pub trait Wallet: Send + Sync {
     async fn debit(&self, movement: Movement) -> Result<i64, Error>;
 }
 
-/// The player-facing capability: READS only — a client can never move its own money. Each
+/// The client-facing capability: READS only — a client can never move its own money. Each
 /// method takes its caller identity as the leading `Identity` param (injected by the
 /// gateway after bearer verification), NEVER a body field, so a client cannot read another
-/// player's balances.
+/// user's balances.
 #[rpc(prefix = "wallet")]
 #[async_trait]
 pub trait User: Send + Sync {

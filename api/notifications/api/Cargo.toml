@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# The notifications module's PURE, transport-free contract: the player-facing `User`
+# The notifications module's PURE, transport-free contract: the client-facing `User`
 # capability (list/mark_read/delete), the `Notification`/`Page` wire types and the input
 # byte caps. `#[rpc]` generates the transport-FREE surface (wire envelopes, METHOD_*
 # consts, operations()/route_bindings()) into child `*_rpc` modules, plus the

@@ -18,7 +18,7 @@ included.
 | `GET /accounts/oidc/authorize` | Authorization endpoint (code flow, PKCE S256) |
 | `POST /accounts/oidc/token` | Token endpoint: `authorization_code`, `refresh_token`, the device grant and `client_credentials` |
 | `POST /accounts/oidc/device_authorization` | Device authorization (RFC 8628): issues a device code and a user code |
-| `GET /accounts/oidc/device` | Approval page where a signed-in player enters or confirms a user code |
+| `GET /accounts/oidc/device` | Approval page where a signed-in user enters or confirms a user code |
 | `POST /accounts/oidc/device/approve`, `POST /accounts/oidc/device/deny` | The two buttons of the confirm screen |
 | `POST /accounts/oidc/revoke` | Token revocation (RFC 7009) |
 | `GET/POST /accounts/oidc/login`, `POST /accounts/oidc/logout` | Hosted sign-in page and sign-out |
@@ -85,7 +85,7 @@ device grant.
    the issuer, never from the request's `Host`.
 2. The device shows the user code (`XXXX-XXXX`, letters from `BCDFGHJKLMNPQRSTVWXZ`) and the URI. The
    page also takes the code with the dash or spaces left out, in any case.
-3. In a browser the player opens `/device`. A signed-out browser goes to the hosted sign-in page and
+3. In a browser the user opens `/device`. A signed-out browser goes to the hosted sign-in page and
    comes back. The enter-code screen shows the longest lifetime a code can have. A code that is
    unknown, expired or already decided gets one generic error. Lookups and both buttons share the
    sign-in limiter (429 when it refuses), so the page is no way to guess codes.
@@ -108,13 +108,13 @@ Poll errors are 400 JSON, checked in this order:
 - `slow_down`: polled sooner than `interval`. The stored interval grows by 5 s. A poll that loses a
   race twice in a row also gets it.
 - `authorization_pending`: not approved or denied yet.
-- `access_denied`: the player denied it.
+- `access_denied`: the user denied it.
 
 `/device_authorization` errors: `invalid_client` (unknown client, 401), `unauthorized_client` (a
 confidential client, or one without the device grant), `invalid_scope` (a scope the client does not
 list), `invalid_request` (a body that is not a form). Each request first prunes expired codes.
 
-The admin Revoke all and `Store::kill_player_families_tx` also delete the player's device codes, so a
+The admin Revoke all and `Store::kill_user_families_tx` also delete the user's device codes, so a
 code approved before them cannot be redeemed afterwards.
 
 **Lore client.** Create a public client with the device grant. Its scopes must include
@@ -130,7 +130,7 @@ gets an access token for itself (RFC 6749 §4.4), minted by `client_credentials_
 (`modules/accounts/src/web/token.rs`). What the token may do comes from authz, not from the client row:
 authz is asked about a client principal (`Principal { kind: Client, id: client_id }`), and the grants it
 answers with are the grants held by that client (the Access control page's Grants and Global tabs, a
-`client` field beside `player`).
+`client` field beside `user`).
 
 The request names its target in one of three ways:
 
@@ -192,8 +192,8 @@ family. An unknown token, or another client's, also gets 200 and revokes nothing
 ## Tokens
 
 **Access token:** ES256 JWT, header `typ=at+jwt`, 15 minutes (`accountsapi::ACCESS_TTL_MINUTES`).
-Claims: `iss`, `sub` (player id), `aud` (the client's audience), `client_id`, `sid` (token
-family), `iat`, `exp`, `jti`, `preferred_username` (the player's handle, always present), and
+Claims: `iss`, `sub` (user id), `aud` (the client's audience), `client_id`, `sid` (token
+family), `iat`, `exp`, `jti`, `preferred_username` (the user's handle, always present), and
 `root_domains` when the client has any.
 
 **Exchanged token** (token exchange for a resource): the claims of the subject token with `aud`,
@@ -214,9 +214,9 @@ family), `iat`, `exp`, `jti`, `preferred_username` (the player's handle, always 
 
 The gateway verifies only `swarog`-audience tokens. A module that serves another audience (lore) asks
 accounts' wire-only `accountsapi::TokenVerifier` (`verify_access_token(token, audiences)`). The caller names
-1 to `MAX_VERIFY_AUDIENCES` (8) audiences, never `swarog` (`Invalid`). The answer is the subject, a player or
+1 to `MAX_VERIFY_AUDIENCES` (8) audiences, never `swarog` (`Invalid`). The answer is the subject, a user or
 a client (a token with `is_service_account` is a client's), or no subject for any failed check: signature,
-`typ`, issuer, audience, expiry, revocation, or a player or client that no longer exists. Keys, revocations
+`typ`, issuer, audience, expiry, revocation, or a user or client that no longer exists. Keys, revocations
 and the row are read from the store on every call, not from the gateway's 5 s pull; an unreadable store is
 `Unavailable`.
 
@@ -230,5 +230,5 @@ loreserver verifies access tokens itself against the JWKS.
   until its `exp`, at most 15 minutes. The same holds for a service token after its client is deleted: the
   delete purges the client's grants and stops new tokens, but loreserver honours a token already minted
   until its `exp`. Inside Swarog lore asks `TokenVerifier` on every call, which sees a revocation or a
-  deleted player or client on the next call; the gateway's 5 s `token_state` pull covers only
+  deleted user or client on the next call; the gateway's 5 s `token_state` pull covers only
   `swarog`-audience tokens. Setup: [lore.md](lore.md).

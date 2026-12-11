@@ -10,8 +10,8 @@ if it moved, the surrounding symbol name still finds it.
 
 `characters` is the BASIC reference: a provider (a sync capability over the
 registry) plus a durable-event emitter. It is honestly a minimal core wrapped in
-advanced extras — a per-player advisory-lock cap gate, a dynamic config read on
-every create, a player-deletion purge sweep — in one module, not a toy. It is split
+advanced extras — a per-user advisory-lock cap gate, a dynamic config read on
+every create, a user-deletion purge sweep — in one module, not a toy. It is split
 across files so the reading order maps to files: module wiring
 (`lib.rs`), SQL (`store.rs`), domain logic + capability impls (`service.rs`),
 the purge sweep (`projection.rs`). `inventory` is the ADVANCED reference: it CONSUMES another
@@ -26,13 +26,13 @@ usually breaks a modular monolith once you have more than three modules
 | What | Anchor |
 |---|---|
 | Capability contract, wire-only sync trait | `api/characters/api/src/lib.rs:49-54` (`#[rpc]` `Ownership`, `owner_of` `#[retry_safe]`, no `Identity`, no `#[http]`) |
-| Player-facing capability, HTTP-bound | `api/characters/api/src/lib.rs:61-79` (`Player`: create POST 201, list GET 200 `#[retry_safe]`, delete DELETE 204; each takes a leading `Identity`) |
+| User-facing capability, HTTP-bound | `api/characters/api/src/lib.rs:61-79` (`User`: create POST 201, list GET 200 `#[retry_safe]`, delete DELETE 204; each takes a leading `Identity`) |
 | Event payloads | `api/characters/events/src/lib.rs:20-26` (`Created`), `:30-34` (`Deleted`) |
 | Event descriptors | `api/characters/events/src/lib.rs:46-52` (`define("character.created", 1, HistoryPolicy::KeepForever)`, `define("character.deleted", 1, HistoryPolicy::MinRetention{days:7})`) |
 | `requires()` names capabilities only | `modules/characters/src/lib.rs:110-112` (`config`, a real sync dep — infra is never declared) |
-| `register`: provide under EVERY key a consumer uses | `modules/characters/src/lib.rs:118-137` (offers the one `Service` under BOTH `characters.ownership` and `characters.player` in phase 1, no I/O) |
-| `migrate`: own schema only, through `lifecycle::Ddl` | `modules/characters/src/lib.rs:46-60` (SCHEMA_DDL, plain `player_id` id column, no cross-module FK) + `:140-158` (`sql` for tables, `index(...)` without `IF NOT EXISTS`, `run()`). Copy the `Ddl` shape: DDL text in `*_DDL` consts (trigger SQL too, e.g. config's `SETTINGS_NOTIFY_TRIGGER_DDL`) or `index(...)`/`trigger(...)` args. Do NOT write `CREATE INDEX IF NOT EXISTS`, `ALTER TABLE` or `raw_sql` DDL, or pass a `*_DDL` anywhere but `Ddl`. Archcheck rule 22 is a textual tripwire that catches the common violations (see its banner in `tools/archcheck/src/main.rs`) |
-| `init`: wire only, contribute unconditionally | `modules/characters/src/lib.rs:165-254` — player ops to the opsapi slots `:178-182`, edge faces to `EDGE_SLOT` `:189-195` (topology-blind: `app::run` applies them iff this process serves an edge) |
+| `register`: provide under EVERY key a consumer uses | `modules/characters/src/lib.rs:118-137` (offers the one `Service` under BOTH `characters.ownership` and `characters.user` in phase 1, no I/O) |
+| `migrate`: own schema only, through `lifecycle::Ddl` | `modules/characters/src/lib.rs:46-60` (SCHEMA_DDL, plain `user_id` id column, no cross-module FK) + `:140-158` (`sql` for tables, `index(...)` without `IF NOT EXISTS`, `run()`). Copy the `Ddl` shape: DDL text in `*_DDL` consts (trigger SQL too, e.g. config's `SETTINGS_NOTIFY_TRIGGER_DDL`) or `index(...)`/`trigger(...)` args. Do NOT write `CREATE INDEX IF NOT EXISTS`, `ALTER TABLE` or `raw_sql` DDL, or pass a `*_DDL` anywhere but `Ddl`. Archcheck rule 22 is a textual tripwire that catches the common violations (see its banner in `tools/archcheck/src/main.rs`) |
+| `init`: wire only, contribute unconditionally | `modules/characters/src/lib.rs:165-254` — user ops to the opsapi slots `:178-182`, edge faces to `EDGE_SLOT` `:189-195` (topology-blind: `app::run` applies them iff this process serves an edge) |
 
 ### The atomic pattern every later module copies
 
@@ -47,7 +47,7 @@ SAME `&mut *tx` — the event is durable iff the row is:
   `modules/characters/src/service.rs:203-241` (rollback arm `:216-223`, DELETE
   `:210-214`, emit `:231-238`).
 
-Note the `emit_tx` uses the DB-canonical `RETURNING` id/player_id, not the
+Note the `emit_tx` uses the DB-canonical `RETURNING` id/user_id, not the
 client-echoed argument, so `created` and `deleted` match on both fields.
 
 ### The SQL layer worth studying
@@ -58,7 +58,7 @@ use the pool:
 - writes: `create_tx` `modules/characters/src/store.rs:44-61`, `delete_owned_tx`
   `:97-117`, `count_owned_tx` `:130-141` (counts UNDER the create tx's advisory
   lock — the cap gate is only race-safe inside one serialized tx).
-- reads: `list_by_player` `:63-72`, `get` `:76-88`.
+- reads: `list_by_user` `:63-72`, `get` `:76-88`.
 
 ### Split composition root
 
@@ -116,12 +116,12 @@ must be recognisable. The pattern, all in `modules/party/src/`:
 - **Push after commit, never inside the transaction.** Mutating ops commit, then
   load the snapshot and call `Push::send` per member (`service.rs` `respond`,
   `fan_out`). A rolled-back mutation pushes nothing. The one in-transaction caller
-  is the `player.deleted` purge, which does not push at all.
+  is the `user.deleted` purge, which does not push at all.
 - **One global `revision` sequence** (`party.revision_seq`), drawn only after the
-  transaction's `members` writes, and written to the party and to every player
-  whose membership changed (`party.player_revisions`), so a "no party" view still
+  transaction's `members` writes, and written to the party and to every user
+  whose membership changed (`party.user_revisions`), so a "no party" view still
   carries a revision (`party.create`, `party.accept` and `party.settle_removal` in `modules/party/src/lib.rs`; `next_revision_tx` in `store.rs` for `stamp_tx`).
-- **One-statement snapshots** (`store.rs` `player_view`/`party_view`/`party_view_tx`),
+- **One-statement snapshots** (`store.rs` `user_view`/`party_view`/`party_view_tx`),
   so an equal revision means equal membership and ready state.
 - **The client applies a snapshot only when `revision >= hw`**, then sets
   `hw = revision`, for op responses and pushes alike; the pushed payload is the
@@ -175,7 +175,7 @@ Post-split, numbered, maps to files:
 3. `modules/characters/src/lib.rs` — Module wiring (register/migrate/init, SCHEMA_DDL, edge/ops contributions).
 4. `modules/characters/src/store.rs` — SQL layer (`&mut PgConnection` writes vs pool reads).
 5. `modules/characters/src/service.rs` — Service, the atomic `create`/`delete`, the cap gate.
-6. `modules/characters/src/projection.rs` — the player-deletion purge sweep handler.
+6. `modules/characters/src/projection.rs` — the user-deletion purge sweep handler.
 7. `cmd/characters-svc/src/lib.rs` — the split composition root (module list + stubs).
 8. `api/inventory/` (`inventoryapi`) — the consumer's own contracts.
 9. `modules/inventory/src/lib.rs` — `init` / the two durable subscriptions.
@@ -199,7 +199,7 @@ Split-proof assertions (`tools/splitproof/src/main.rs`):
 | `[5]` DB-verified wipe via `character.deleted` | `:4610-4618` |
 | `[5t]` tombstone planted in the delivery tx | `:4619-4628` |
 | `[4ca]`-`[4cc]` and `[4c]` canonical-id emitted despite non-canonical URL spelling | `:4634-4662` |
-| `[P1-P3]` player-QUIC create/list/authz | `:4912-4921` |
+| `[P1-P3]` client-QUIC create/list/authz | `:4912-4921` |
 | `[RDY-BASE]`/`[RDY-ALIVE]`/`[RDY-DEAD]`/`[RDY-BACK]` characters-svc kill → `/readyz` flip → recover | `:6342-6562` |
 | `[I-GATE]` dev-grant guard survives a restart WITHOUT the env | `:6260-6340` |
 

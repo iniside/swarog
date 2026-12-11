@@ -195,7 +195,7 @@ pub struct Session {
     pub access_expires_in_secs: i64,
 }
 
-/// What [`Auth::create_guest`] returns: a provisioned player, its session, and the
+/// What [`Auth::create_guest`] returns: a provisioned user, its session, and the
 /// device ticket — the ONLY time the guest secret is ever readable. Nothing can
 /// re-derive it afterwards: only its digest is stored.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,9 +224,9 @@ pub struct DeleteTicket {
     pub expires_at: String,
 }
 
-/// The record of a completed deletion: the player that no longer exists, the handle now
+/// The record of a completed deletion: the user that no longer exists, the handle now
 /// permanently reserved against it, and when it happened (RFC3339). It outlives the
-/// player row — it is what an internal-edge replay is answered from, and what an
+/// user row — it is what an internal-edge replay is answered from, and what an
 /// operator reads afterwards.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeleteReceipt {
@@ -235,7 +235,7 @@ pub struct DeleteReceipt {
     pub deleted_at: String,
 }
 
-/// One credential mapping `(provider, subject) → player`. Go named this `Identity`;
+/// One credential mapping `(provider, subject) → user`. Go named this `Identity`;
 /// renamed here so it can never be confused with the macro's leading
 /// `opsapi::Identity` caller-identity convention. Serde field names are Go's JSON
 /// tags, unchanged.
@@ -245,9 +245,9 @@ pub struct IdentityRef {
     pub subject: String,
 }
 
-/// The single return of [`Auth::me`]: the caller's own player plus the identities
+/// The single return of [`Auth::me`]: the caller's own user plus the identities
 /// list. `handle` is the ONLY front-door read of the caller's own `"Name#1234"` —
-/// [`Directory`] is wire-only, so without this field a player could be resolved by a
+/// [`Directory`] is wire-only, so without this field a user could be resolved by a
 /// handle it had no way to learn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeView {
@@ -257,9 +257,9 @@ pub struct MeView {
     pub identities: Vec<IdentityRef>,
 }
 
-/// One player as the rest of the backend sees it: the product-scoped `user_id`, the
+/// One user as the rest of the backend sees it: the product-scoped `user_id`, the
 /// chosen `display_name`, the globally unique `handle` (`"Name#1234"` — a display name
-/// alone is NOT unique) and, as an RFC3339 instant, when the player's longest-lived
+/// alone is NOT unique) and, as an RFC3339 instant, when the user's longest-lived
 /// live session expires. `online_until` is EMPTY when no session is live; it is a
 /// session fact, not socket presence — nothing here observes a connected client.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,15 +270,15 @@ pub struct UserSummary {
     pub online_until: String,
 }
 
-/// Resolves players for a consumer that holds ids or a handle — the capability a
+/// Resolves users for a consumer that holds ids or a handle — the capability a
 /// social feature renders its lists and validates an invite target through. WIRE-ONLY
-/// on purpose: no `#[http]` on either method, so a player can never walk the directory
+/// on purpose: no `#[http]` on either method, so a user can never walk the directory
 /// through the front door; a consuming module decides what its own caller may ask for.
 /// Both methods are pure reads, hence `#[retry_safe]`.
 #[rpc(prefix = "accounts")]
 #[async_trait]
 pub trait Directory: Send + Sync {
-    /// The summaries for `ids`, in ONE batched lookup. An id that names no player —
+    /// The summaries for `ids`, in ONE batched lookup. An id that names no user —
     /// including one that is not a canonical uuid — is OMITTED from the result: the
     /// answer is a short vector, never an error, so a caller holding a stale id still
     /// renders the rest of its list. Order does not follow `ids`. More than
@@ -286,7 +286,7 @@ pub trait Directory: Send + Sync {
     #[retry_safe]
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error>;
 
-    /// The player whose `"Name#1234"` handle matches, case-insensitively on the name
+    /// The user whose `"Name#1234"` handle matches, case-insensitively on the name
     /// half. `Ok(None)` is a genuine miss — an unknown handle and a malformed one are
     /// the same answer, so the method is not a grammar oracle. Over
     /// [`MAX_HANDLE_BYTES`] is `Invalid` (400).
@@ -330,7 +330,7 @@ pub struct PublicJwk {
     pub alg: String,
 }
 
-/// A player or client cut-off: it refuses that subject's access tokens whose `iat` is at
+/// A user or client cut-off: it refuses that subject's access tokens whose `iat` is at
 /// or before `revoked_at_unix`, the revocation time in Unix seconds rounded up.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revoked {
@@ -338,7 +338,7 @@ pub struct Revoked {
     pub revoked_at_unix: i64,
 }
 
-/// What a verifier needs to check a player access token without calling accounts per
+/// What a verifier needs to check a user access token without calling accounts per
 /// request. Every list holds only revocations that can still refuse an unexpired token.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenStateSnapshot {
@@ -376,10 +376,10 @@ pub struct VerifiedSubject {
 #[async_trait]
 pub trait TokenVerifier: Send + Sync {
     /// The subject of `token` when it is an ES256 `at+jwt` of this issuer, signed by a live
-    /// key, for one of `audiences`, not expired and not revoked, and its player or client
+    /// key, for one of `audiences`, not expired and not revoked, and its user or client
     /// still exists. A token with `is_service_account` set is a [`SubjectKind::Client`]
     /// token, refused by its client's cut-off; any other is a [`SubjectKind::User`] token,
-    /// refused by its family's, player's or client's. Every failed check is `Ok(None)`;
+    /// refused by its family's, user's or client's. Every failed check is `Ok(None)`;
     /// `audiences` empty, over [`MAX_VERIFY_AUDIENCES`] or holding [`SWAROG_AUDIENCE`] is
     /// `Invalid`; keys, revocations or rows that cannot be read are `Unavailable`.
     #[retry_safe]
@@ -428,7 +428,7 @@ pub trait ServiceTokens: Send + Sync {
     ) -> Result<ServiceToken, Error>;
 }
 
-/// The verification state of player access tokens, which a verifier pulls and refreshes.
+/// The verification state of user access tokens, which a verifier pulls and refreshes.
 /// WIRE-ONLY: no leading `Identity` and no `#[http]`; it rides the internal mTLS edge.
 #[rpc(prefix = "accounts")]
 #[async_trait]
@@ -437,8 +437,8 @@ pub trait TokenState: Send + Sync {
     async fn token_state(&self) -> Result<TokenStateSnapshot, Error>;
 }
 
-/// The accounts module's player-facing capability: the operations that establish or
-/// read a player identity. `register`/`login`/`login_federated`/`create_guest`/`refresh`
+/// The accounts module's client-facing capability: the operations that establish or
+/// read a user identity. `register`/`login`/`login_federated`/`create_guest`/`refresh`
 /// are `auth = "none"` (they CREATE or RENEW the session, so they take no caller
 /// identity — `refresh` authenticates by the refresh token in its body); `me` and
 /// `link` are
@@ -455,7 +455,7 @@ pub trait TokenState: Send + Sync {
 #[rpc(prefix = "accounts")]
 #[async_trait]
 pub trait Auth: Send + Sync {
-    /// Password self-registration: creates a player + `password` identity, emits
+    /// Password self-registration: creates a user + `password` identity, emits
     /// `user.registered` (durably, inside the store tx), mints a session. `NotFound`
     /// (404) unless the deployment opened registration; missing email/password →
     /// `Invalid` (400); an email already registered, compared trimmed and
@@ -477,7 +477,7 @@ pub trait Auth: Send + Sync {
     async fn login(&self, email: String, password: String, client_id: String) -> Result<Session, Error>;
 
     /// Federated (external identity provider) login: verifies `credential` with the
-    /// named `provider` and logs the player in, provisioning on first sight (implicit
+    /// named `provider` and logs the user in, provisioning on first sight (implicit
     /// registration, emitting `user.registered` then). An over-long provider name
     /// (checked first, before the name is ever used as a lookup key), a provider name
     /// this build cannot verify, an empty or over-long credential → `Invalid` (400); a
@@ -487,7 +487,7 @@ pub trait Auth: Send + Sync {
     #[http(verb = "POST", path = "/accounts/login/federated", auth = "none", success = 200, body_names(client_id = "clientId"))]
     async fn login_federated(&self, provider: String, credential: String, client_id: String) -> Result<Session, Error>;
 
-    /// Mints a brand-new guest player: provisions the player + its `guest` identity,
+    /// Mints a brand-new guest user: provisions the user + its `guest` identity,
     /// emits `user.registered` durably in the same transaction, mints a session and
     /// reveals the device ticket EXACTLY ONCE (only its SHA-256 digest is stored, so
     /// no later read can return it). Takes only the client — a guest has nothing to
@@ -505,18 +505,18 @@ pub trait Auth: Send + Sync {
     #[http(verb = "POST", path = "/accounts/refresh", auth = "none", success = 200)]
     async fn refresh(&self, refresh_token: String) -> Result<Session, Error>;
 
-    /// The caller's own player + identities (identity injected by the gateway after
+    /// The caller's own user + identities (identity injected by the gateway after
     /// bearer verification — the AuthUser trust boundary). 200.
     #[http(verb = "GET", path = "/accounts/me", auth = "user", success = 200)]
     #[retry_safe]
     async fn me(&self, identity: Identity) -> Result<MeView, Error>;
 
-    /// Attaches a second credential to the CALLING player (identity injected by the
+    /// Attaches a second credential to the CALLING user (identity injected by the
     /// gateway after bearer verification): the credential is verified through the same
     /// provider registry, guard order and per-provider byte caps as
     /// [`Auth::login_federated`], so the same 400/401/503 answers apply. Re-linking an
     /// identity the caller already owns is an idempotent success; an identity owned by
-    /// ANOTHER player is `Conflict` (409) — accounts are never merged. A guest player
+    /// ANOTHER user is `Conflict` (409) — accounts are never merged. A guest user
     /// gaining its first non-guest identity emits `user.promoted` durably, in the
     /// transaction that writes the identity. Answers with the caller's refreshed
     /// view. 200.
@@ -524,8 +524,8 @@ pub trait Auth: Send + Sync {
     async fn link(&self, identity: Identity, provider: String, credential: String) -> Result<MeView, Error>;
 
     /// Mints the confirmation ticket [`Auth::delete_account`] requires — the second
-    /// step that keeps a single stray POST from erasing a player. The ticket is
-    /// server-minted, short-lived, and UPSERTED: a player that already holds a live
+    /// step that keeps a single stray POST from erasing a user. The ticket is
+    /// server-minted, short-lived, and UPSERTED: a user that already holds a live
     /// ticket gets that SAME ticket back instead of a second one, so a client repeating
     /// this call can never invalidate the ticket it already showed its user. Not
     /// `#[retry_safe]` — minting is a mutation; the upsert is what makes a repeat safe.
@@ -533,17 +533,17 @@ pub trait Auth: Send + Sync {
     #[http(verb = "POST", path = "/accounts/delete/begin", auth = "user", success = 200)]
     async fn begin_delete(&self, identity: Identity) -> Result<DeleteTicket, Error>;
 
-    /// Erases the CALLING player: the ticket is consumed, its handle is reserved
-    /// permanently (it can never be minted again), a receipt is written, a player revocation
-    /// is written and its token families deleted, the player row is deleted — cascading its
+    /// Erases the CALLING user: the ticket is consumed, its handle is reserved
+    /// permanently (it can never be minted again), a receipt is written, a user revocation
+    /// is written and its token families deleted, the user row is deleted — cascading its
     /// identities — and `user.deleted` is appended, ALL in one transaction. An unknown
-    /// ticket, an expired one, and one belonging to another player are the same `NotFound` (404),
+    /// ticket, an expired one, and one belonging to another user are the same `NotFound` (404),
     /// never `Forbidden` — a 403 would confirm the ticket exists.
     ///
     /// `#[retry_safe]` covers exactly one replay: the gateway→accounts **internal-edge**
     /// replay after a reconnect (`opsapi::RetryMode::OnceAfterReconnect`), which the
     /// receipt answers with the original success instead of re-executing. It does NOT
-    /// cover a client re-POST: once the gateway's next `token_state` pull carries the player
+    /// cover a client re-POST: once the gateway's next `token_state` pull carries the user
     /// revocation, its verifier answers 401 before the request reaches this method. A client
     /// learns the outcome from the first response or not at all. 200.
     #[http(verb = "POST", path = "/accounts/delete", auth = "user", success = 200)]

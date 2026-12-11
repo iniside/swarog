@@ -36,8 +36,8 @@ _None._
 
 ### Known limits (lore-portal-review step 5)
 
-- [ ] **Player lock reads live in admin-named files**
-  `modules/lore/src/locks.rs` (player `locks`/`myLocks`) imports the shared lock query from `admin_reads.rs` and
+- [ ] **User lock reads live in admin-named files**
+  `modules/lore/src/locks.rs` (user `locks`/`myLocks`) imports the shared lock query from `admin_reads.rs` and
   the cursor codec from `admin.rs`. Move `LockScope`, `locks`, `lock_count` and the cursor codec into a neutral
   lock-reads file both import; while there, build the SQL `STALE` interval from `loreapi::STALE_LOCK_DAYS` instead of
   pinning the two by a test.
@@ -76,13 +76,13 @@ _None._
 ### Known limits (lore-my-repositories step 4)
 
 - [ ] **A branch that vanishes during protect answers Unavailable**
-  The player op `lore.protect` (`modules/lore/src/player.rs`) looks the branch up, then calls loreserver; when
+  The user op `lore.protect` (`modules/lore/src/user.rs`) looks the branch up, then calls loreserver; when
   loreserver answers NOT_FOUND because the branch was removed in between, lore answers Unavailable instead of Invalid
   `NO_SUCH_BRANCH`, so the portal shows "Protection is unavailable right now" for a missing branch. Owner 2026-12-10:
   leave it for now.
 
-- [ ] **Page the player members list**
-  The `lore.members` player op returns every player holder of a repository in one answer. Owner deferred paging
+- [ ] **Page the user members list**
+  The `lore.members` user op returns every user holder of a repository in one answer. Owner deferred paging
   (2026-12-09); add a cursor when repositories grow large member lists.
 - [ ] **A separate catalog action for managing members**
   Today adding, changing and removing a repository's members needs the `admin` or `owner` action
@@ -107,12 +107,12 @@ _None._
   [Lore v0.15.0 merge building blocks](../research/2026-12-06-0732-lore-v0-15-merge-building-blocks-summary.md),
   [server-side merge research](../research/2026-11-23-2325-lore-server-side-merge-summary.md).
 
-### Player profile
+### User profile
 
-- [ ] **Show a player's repositories, roles and commits on their profile**
-  The player entity page in the portal has no Lore tab: the Lore tabs sit on the repository page only
-  (`modules/lore/src/admin.rs:1278`), and the authz Grants tab filters a kind's grants, not one player's. Wanted on the
-  player's profile: the repositories they can reach, with the role they hold on each (direct grant or global role), and
+- [ ] **Show a user's repositories, roles and commits on their profile**
+  The user entity page in the portal has no Lore tab: the Lore tabs sit on the repository page only
+  (`modules/lore/src/admin.rs:1278`), and the authz Grants tab filters a kind's grants, not one user's. Wanted on the
+  user's profile: the repositories they can reach, with the role they hold on each (direct grant or global role), and
   a list of their commits to each repository. Swarog records only pushes (`BranchPushed` carries the old and new head,
   see "No commit count, message or size in the push summary" below), so a commit list needs commit data from loreserver
   or a richer push event; that is a design decision.
@@ -167,10 +167,10 @@ _None._
   Owner 2026-12-10 (Step 13 live check): typing part of a name in Add member shows no suggestions or drop-down.
   accounts has no search, only an exact-handle lookup, and the backend avoids handle enumeration on purpose (friends
   also resolve exact handles only). A suggestion list needs a new accounts lookup by name prefix with a bound on who
-  can be listed, such as players who already share a repository with the caller.
+  can be listed, such as users who already share a repository with the caller.
 - [ ] **Installer choice of the default repository-creation policy for existing accounts**
   `scripts/lore-install.sh` asks for `LORE_DEFAULT_GLOBAL_ROLE` (`--default-global-role`, Enter takes
-  `repo-creator`), but that role reaches only players registered or promoted after the deploy
+  `repo-creator`), but that role reaches only users registered or promoted after the deploy
   (`modules/lore/src/default_role.rs`, `AfterRegistration`, no backfill). Seen 2026-12-10 at the lore-my-repositories
   Step 13 deploy: the existing test accounts got 403 "You are not allowed to create repositories." from the portal.
   Owner 2026-12-10: the installer should offer the default policy as a choice, such as who may create repositories
@@ -260,7 +260,7 @@ _None._
   draws a release with no actor and "held by <owner>" (step 9i checklist G3).
 - [ ] **The events actor has no principal kind**
   `lore.events.actor` stores an id without a kind, so a service client (`client:<id>`) is drawn as a
-  player cell with its raw id. A fix is an actor-kind column (DROP + boot fresh) or a lookup per row
+  user cell with its raw id. A fix is an actor-kind column (DROP + boot fresh) or a lookup per row
   (step 9i checklist G5).
 - [ ] **No "live" badge and no "since" foot on the Events timeline**
   The page does not stream, so the mockup's "live" badge is not drawn, and the foot says "Showing N
@@ -437,7 +437,7 @@ _None._
 
 - [ ] **"Held by others on my files" in My locks**
   Owner decision 2026-12-10 (lore-portal-review): the tab of `UILayout/portal/my-locks.html` listing locks other
-  players hold on files the caller's open merge requests change is left out of Step 13. Composing it in the portal
+  users hold on files the caller's open merge requests change is left out of Step 13. Composing it in the portal
   costs one loreserver diff per open merge request on every page load (a large one cut at 1000 files); it waits for
   a backend link between locks and merge requests.
 

@@ -1,6 +1,6 @@
 # Authz
 
-Last updated: 2026-11-30
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -16,8 +16,8 @@ _None._
   `Lock::Update` removed, because the FK answers the same `ROLE_IN_USE`. The behaviour holds; the tests
   do not pin the path their doc comments describe. Source: review of 3791b7c6 (2026-11-28).
 - [ ] **Three loose asserts in the Step 2 tests**
-  `grant_checks_its_principal`'s oversized id asserts only "not MALFORMED_PLAYER_ID" (should match the
-  `principal.id:` prefix); `a_deleted_player_is_refused` tries uppercase but not the 32-hex spelling;
+  `grant_checks_its_principal`'s oversized id asserts only "not MALFORMED_USER_ID" (should match the
+  `principal.id:` prefix); `a_deleted_user_is_refused` tries uppercase but not the 32-hex spelling;
   `delete_role_refuses_a_held_or_creator_role` does not check the `keeper` row is gone.
   Source: review of 3791b7c6 (2026-11-28).
 
@@ -27,8 +27,8 @@ _None._
   `store.rs:holders_of_kind_page` (and `holders_page`, `resources_page`) order with `COLLATE "C"`, which no
   index serves, so each page costs O(rows in the kind). Needs indexes declared with `COLLATE "C"` once a
   kind is large. Source: review of dadb02c7 (2026-11-28).
-- [ ] **`NOT_PURGED` cannot use the `purged_players` key**
-  It compares `p.player_id::text = h.principal_id`; comparing `p.player_id = h.principal_id::uuid` for user
+- [ ] **`NOT_PURGED` cannot use the `purged_users` key**
+  It compares `p.user_id::text = h.principal_id`; comparing `p.user_id = h.principal_id::uuid` for user
   rows would let the primary key serve it. Source: review of dadb02c7 (2026-11-28).
 - [ ] **The page-limit rule sits in the cursor rows' basis text**
   `tools/conformance/src/policy.rs`: "(a limit of 0 is Invalid, one over MAX_PAGE_LIMIT is clamped)" is on
@@ -42,11 +42,11 @@ _None._
 ### Known limits (authz-module step 4)
 
 - [ ] **A live fleet sweeps the tests' fixed-id tombstones**
-  A devctl fleet on the same database fires `player-purge` and can sweep the fixed-id tombstones the
+  A devctl fleet on the same database fires `user-purge` and can sweep the fixed-id tombstones the
   `modules/authz` purge tests plant while they run. Source: review of 3e575991 (2026-11-28).
-- [ ] **A malformed `player.deleted` id pauses the tombstone subscription**
-  `plant_purged_player_tx` casts the event's id with `::uuid`; a non-uuid id fails on every redelivery and
-  pauses `authz.player-deleted.v1`. accounts emits only canonical uuids. Source: review of 3e575991 (2026-11-28).
+- [ ] **A malformed `user.deleted` id pauses the tombstone subscription**
+  `plant_purged_user_tx` casts the event's id with `::uuid`; a non-uuid id fails on every redelivery and
+  pauses `authz.user-deleted.v1`. accounts emits only canonical uuids. Source: review of 3e575991 (2026-11-28).
 
 ### Known limits (authz-module step 5)
 
@@ -62,7 +62,7 @@ _None._
 
 - [ ] **The operator pages sort and filter like the holder pages**
   `store.rs:global_holders_page` and `grants_page` order with `COLLATE "C"` and filter with
-  `NOT_PURGED`, so they share the two step 3 items above (whole-kind sort, no `purged_players` key).
+  `NOT_PURGED`, so they share the two step 3 items above (whole-kind sort, no `purged_users` key).
   Source: review of b608607b (2026-11-28).
 - [ ] **Fixed test ids 0x70 and 0x71**
   The step 1 tests plant tombstones at fixed ids, the same exposure as "A live fleet sweeps the tests'
@@ -89,18 +89,18 @@ _None._
 - [ ] **Roles and Effective read the catalog and the data in two steps**
   `AuthzAdmin::roles` and `effective` read `kind_now` and then the roles or the answer; a redeclare
   between the two draws one render from two catalogs. Fixes itself on reload. Source: review of 0b22f7ab (2026-11-28).
-- [ ] **A player id in the filter is not looked up**
-  A mistyped uuid draws an all-dash Effective table and an empty Grants table instead of the unknown-player
+- [ ] **A user id in the filter is not looked up**
+  A mistyped uuid draws an all-dash Effective table and an empty Grants table instead of the unknown-user
   answer; that answer names a handle even for a malformed id; an undeclared kind with an unknown handle
-  answers unknown-player rather than not-found. Source: review of 0b22f7ab (2026-11-28).
-- [ ] **Grants and Effective disagree on a purge-pending player**
-  Grants leaves the deleted player out (P3) while Effective shows its roles with the banner; the page does
+  answers unknown-user rather than not-found. Source: review of 0b22f7ab (2026-11-28).
+- [ ] **Grants and Effective disagree on a purge-pending user**
+  Grants leaves the deleted user out (P3) while Effective shows its roles with the banner; the page does
   not say why. Source: review of 0b22f7ab (2026-11-28).
 
 ### Known limits (authz-admin-page step 3b)
 
 - [ ] **The Effective hint is hidden at tablet width**
-  The narrowed answers' message ("Set the player filter…", the unknown-player text) lives in the panel-head
+  The narrowed answers' message ("Set the user filter…", the unknown-user text) lives in the panel-head
   note, which is `hide-tablet`; on a tablet the empty Effective tab shows only "Nothing here yet".
   Source: review of the step 3b commits (2026-11-28).
 - [ ] **Each Text filter is its own form**
@@ -151,8 +151,8 @@ _None._
   `role.delete`, `global.change`, `global.clear`, `creator.set` and the `ROW_CHANGED` conflict are driven
   only by `modules/authz/src/admin_tests.rs`; a split check for a stale `global.clear` would prove the
   conflict crossing `cp.*`. Source: proof audit of the Step 5 checks (2026-11-28).
-- [ ] **The player-label pass has no break run**
-  AZA4/AZA5 depend on admin-svc's `accounts` peer to label player cells, shown only positively; a break
+- [ ] **The user-label pass has no break run**
+  AZA4/AZA5 depend on admin-svc's `accounts` peer to label user cells, shown only positively; a break
   run without that peer would make the dependency an observed red. Source: proof audit of the Step 5
   checks (2026-11-28).
 - [ ] **AZA2's `offered` match is loose**
@@ -269,18 +269,18 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `Service::find_client` (`modules/authz/src/service.rs:398`), which `require_client` and the admin page
   share, maps every directory error to Unavailable; only the length cap is pinned equal by the `const _` assert
   (`service.rs:129`). A future format check in `find_client` would reach
-  callers as a retryable 503. Fix: pass Invalid through, as `find_player_by_handle` does. Source: review of
+  callers as a retryable 503. Fix: pass Invalid through, as `find_user_by_handle` does. Source: review of
   7ca0147d (2026-11-30).
 - [ ] **Client write tests do not pin the id as given, the check order, or the lock key space**
   `client_writes_bind_the_client_principal` uses lowercase `svc-` ids (`modules/authz/src/tests.rs:97`), so a
   lowercasing branch passes; no test grants an unknown `Client` on an undeclared kind (the doc says
   `UNKNOWN_CLIENT` wins); `a_client_write_waits_on_the_client_lock` gates with the production `client_lock_key`,
-  so reusing the player prefix passes. Fix: a mixed-case id, an undeclared-kind case, and
-  `client_lock_key(x) != player_lock_key(x)`. Source: proof-auditor of 7ca0147d (2026-11-30).
+  so reusing the user prefix passes. Fix: a mixed-case id, an undeclared-kind case, and
+  `client_lock_key(x) != user_lock_key(x)`. Source: proof-auditor of 7ca0147d (2026-11-30).
 - [ ] **Conformance directory stand-ins accept any id length**
-  `EveryClient` and `EveryPlayer` (`modules/authz/src/conformance.rs`) answer for an id over the cap, so moving
+  `EveryClient` and `EveryUser` (`modules/authz/src/conformance.rs`) answer for an id over the cap, so moving
   the cap check after the directory call keeps the probes green. Low impact while the caps are equal. Fix: have the
-  stand-ins return a distinct error over the cap. Source: proof-auditor of 7ca0147d (2026-11-30); `EveryPlayer`
+  stand-ins return a distinct error over the cap. Source: proof-auditor of 7ca0147d (2026-11-30); `EveryUser`
   part predates the step.
 
 ### Known limits (service-client-credentials step 4b)
@@ -292,8 +292,8 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   `CLIENT_DELETED`. Dev-only: every other client id is store-assigned and never
   reissued. Workaround: delete its `authz.purged_clients` row. Source: plan D11 (2026-11-29).
 - [ ] **The purge-race tests do not prove the tombstone check runs after the lock**
-  `a_client_grant_behind_an_open_sweep_is_client_deleted` (and the player twin
-  `a_grant_behind_an_open_sweep_is_player_deleted`) commit the tombstone before the write starts, so a
+  `a_client_grant_behind_an_open_sweep_is_client_deleted` (and the user twin
+  `a_grant_behind_an_open_sweep_is_user_deleted`) commit the tombstone before the write starts, so a
   `refuse_purged` moved before `lock_tx` still passes. Fix: hold the principal lock in a gate, wait until the
   write is blocked, then plant and commit the tombstone, release, expect the Conflict and no row. Source:
   proof-auditor of a7a467dd (2026-11-30).
@@ -303,25 +303,25 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   Source: proof-auditor of a7a467dd (2026-11-30).
 - [ ] **The Effective preview never marks a deleted client**
   `explain` reads the tombstone only for users (`modules/authz/src/service.rs:822-828`), so a tombstoned,
-  unswept client shows `purged: false`. Unreachable while the Effective tab takes only a player
+  unswept client shows `purged: false`. Unreachable while the Effective tab takes only a user
   (`modules/authz/src/admin.rs:161-169`). Source: review of a7a467dd (2026-11-30).
 - [ ] **No test drives the real `client.deleted` handler or the shared sweep budget**
   The redelivery test calls `plant_purged_client_tx` directly, and every sweep test passes `Duration::MAX`, so the
-  budget cut-off (`modules/authz/src/projection.rs:112-122`) and a client backlog delaying players are untested.
+  budget cut-off (`modules/authz/src/projection.rs:112-122`) and a client backlog delaying users are untested.
   Source: review and proof-auditor of a7a467dd (2026-11-30).
-- [ ] **Holder-query comments still say "deleted players"**
-  `modules/authz/src/store.rs:800, 828, 902, 927` ("without deleted players") and `:607-608` ("the purge
-  sweep's player order") understate the client purge. Source: review of a7a467dd (2026-11-30).
+- [ ] **Holder-query comments still say "deleted users"**
+  `modules/authz/src/store.rs:800, 828, 902, 927` ("without deleted users") and `:607-608` ("the purge
+  sweep's user order") understate the client purge. Source: review of a7a467dd (2026-11-30).
 
 
 ### Known limits (service-client-credentials step 5)
 
-- [ ] **The admin player and client fields are not trimmed**
-  A player field holding only a space beside a filled client field gets "Set a player or a client, not both." on
-  both fields. The player field was untrimmed before the step too. Source: review of 1f15d997 (2026-11-30).
+- [ ] **The admin user and client fields are not trimmed**
+  A user field holding only a space beside a filled client field gets "Set a user or a client, not both." on
+  both fields. The user field was untrimmed before the step too. Source: review of 1f15d997 (2026-11-30).
 - [ ] **The Grants tab cannot filter by client**
-  Its filters take a player handle or id and a resource only (`modules/authz/src/admin.rs:750`), so an operator
-  cannot narrow the grants to one client. Fix: a `client` filter beside `player`, with a test. Source: implementer
+  Its filters take a user handle or id and a resource only (`modules/authz/src/admin.rs:750`), so an operator
+  cannot narrow the grants to one client. Fix: a `client` filter beside `user`, with a test. Source: implementer
   of 1f15d997; owner chose to defer (2026-11-30).
 
 - [ ] **The empty-holder texts are not asserted**

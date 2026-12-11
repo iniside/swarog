@@ -2,6 +2,8 @@
 
 Status: waiting for approval (revision 4; revision 1 approved 2026-12-10, owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"; revision 4 additions agreed 2026-12-11); no implementation scheduled
 
+Erratum (2026-12-11, before implementation): the player → user rename landed first, so every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
+
 ## Context
 
 **Requested outcome (owner, 2026-12-10):** "mozemy zaczac robic plan i roadmape" for the

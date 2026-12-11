@@ -1,6 +1,6 @@
 # Gateway
 
-Last updated: 2026-12-08
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -8,7 +8,7 @@ _None._
 
 ## Open
 
-- [ ] **`DevSessionVerifier` mints non-uuid player ids**
+- [ ] **`DevSessionVerifier` mints non-uuid user ids**
   GATEWAY-03. modules/gateway/src/verifier.rs:46-48 returns the `dev-` token suffix
   verbatim. Nine store sites fold a non-uuid id into a green empty result:
   modules/wallet/src/store.rs:403, modules/notifications/src/store.rs:98,287,

@@ -3,9 +3,9 @@
 **Date:** 2026-07-07 21:45 · **Plan:** `docs/plans/2026-07-07-1815-unified-operation-transport-plan.md` (F1 gateway-svc note)
 **Supersedes the "HONEST remaining gap" of** `docs/2026-07-07-2015-unified-operation-transport-status.md`.
 
-The single documented gap from the F1 close-out — `cmd/gateway-svc` HTTP-reverse-proxying player
+The single documented gap from the F1 close-out — `cmd/gateway-svc` HTTP-reverse-proxying user
 routes to the backends' own gateway front-handlers (a functional double-layer) — is now **closed**.
-`gateway-svc` is the SINGLE gateway: it dispatches each player operation to the owning backend over
+`gateway-svc` is the SINGLE gateway: it dispatches each user operation to the owning backend over
 the mutually-authenticated QUIC edge via `gateway.RemoteBackend`, one hop. The G1 step (RemoteBackend
 round-trips every op shape, proven by the parity tests) made this possible; G2 wires gateway-svc onto it.
 
@@ -55,7 +55,7 @@ Not operations (HTTP-shaped: HTML, browser redirects), so they stay reverse-prox
 - `/accounts/epic/*` → characters-svc HTTP (Epic OAuth start/callback).
 
 `/characters` and `/inventory` are **removed** from the proxy map — they are edge ops now. gateway-svc
-keeps its own `/healthz`+`/readyz`, per-IP rate limiting, and the player-facing `:9100` QUIC prefix
+keeps its own `/healthz`+`/readyz`, per-IP rate limiting, and the client-facing `:9100` QUIC prefix
 front (native-client scope; the RoutedBackends are shared with it).
 
 ### 4. Env + arch-lint
@@ -71,7 +71,7 @@ front (native-client scope; the RoutedBackends are shared with it).
 ## The single-hop proof (`scripts/smoke-split-operations.sh`, rewritten, committed)
 
 Boots the full split (A characters-svc, B inventory-svc, scheduler-svc, C gateway-svc) and drives the
-player flow entirely through `:8082`, asserting every op is an edge single-hop:
+user flow entirely through `:8082`, asserting every op is an edge single-hop:
 
 1. **REGISTER over the edge** — `POST :8082/accounts/register` → **201**. `/accounts` is NOT in
    gateway-svc's proxy map (only `/admin`, `/accounts/epic`), so the only way this returns 201 is the op
@@ -104,12 +104,12 @@ funcs are purely additive.
 
 - **Unified:** the internal operation surface, the generated glue, auth-once-over-mTLS, admin fan-out,
   the gateway front inside each `app.Run` process (monolith + each backend), **and now `cmd/gateway-svc`
-  → backend dispatch**: player ops enter the single gateway and cross to the owning peer as one edge hop.
+  → backend dispatch**: user ops enter the single gateway and cross to the owning peer as one edge hop.
   The double-layer (gateway-svc HTTP proxy → backend front-handler) is removed.
 - **Legitimately still HTTP passthrough (by design):** admin HTML (`/admin*`) and Epic OAuth
   (`/accounts/epic/*`) — HTTP-native, cannot be edge ops.
-- **Still future scope (unchanged, honest):** the player-facing `:9100` **QUIC** front is a prefix
-  relay for native clients and does **not** yet authenticate player-facing QUIC calls (no bearer→
+- **Still future scope (unchanged, honest):** the client-facing `:9100` **QUIC** front is a prefix
+  relay for native clients and does **not** yet authenticate client-facing QUIC calls (no bearer→
   identity at the QUIC edge). The HTTP front door (:8082) is the authenticated single gateway; native-
   client QUIC auth remains to be designed.
 

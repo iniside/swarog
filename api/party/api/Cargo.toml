@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# The party module's PURE, transport-free contract: the player-facing `User`
+# The party module's PURE, transport-free contract: the client-facing `User`
 # capability (create/get/invite/invites/accept/decline/leave/kick/promote/set_ready/
 # heartbeat), the push topic names and the DTOs. `#[rpc]` generates the transport-FREE
 # surface (wire envelopes, METHOD_* consts, operations()/route_bindings()) into the

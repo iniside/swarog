@@ -37,7 +37,7 @@ dotknięty.**
   `inbox=1` (dedup), `A char_outbox unsent=0/2` (zdrenowane).
 - **Sync po QUIC:** `GET /inventory/character/{id}` na B → **200 `starter_sword`** — wymagało `ownerOf` **i**
   `verifySession` po QUIC B→A.
-- **Admin fan-out:** `/admin` na B → 200, składa Inventory (local) + Characters + Players/Identity (remote HTTP→A).
+- **Admin fan-out:** `/admin` na B → 200, składa Inventory (local) + Characters + Users/Identity (remote HTTP→A).
 - **Awaria→503 (B2):** kill A → grant na B (verifySession po QUIC→martwe A) → *„auth service unavailable"* **503**
   (nie fałszywe 404); log B: *„session verify failed: timeout"*.
 

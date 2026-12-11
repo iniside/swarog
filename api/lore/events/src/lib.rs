@@ -93,7 +93,7 @@ pub struct LockChanged {
 
 /// A repository named `name` was registered, unregistered or renamed (`change` is
 /// [`CHANGE_REGISTERED`]/[`CHANGE_UNREGISTERED`]/[`CHANGE_RENAMED`]; for a rename `name` is the new
-/// name). `by` is the caller: a player by its id, a service client as `client:<id>`. For
+/// name). `by` is the caller: a user by its id, a service client as `client:<id>`. For
 /// `registered` it is the caller whose insert created the row, which is the one that settles the
 /// grant. A consumer must accept a `change` it does not know: the set grows additively.
 ///
@@ -147,7 +147,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 branch_name: "main".to_string(),
                 previous_head: "aa".repeat(32),
                 head: "bb".repeat(32),
-                pushed_by: Some("player-1".to_string()),
+                pushed_by: Some("user-1".to_string()),
                 revision_number: Some(7),
                 first_push: true,
             })
@@ -176,7 +176,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 branch: BRANCH.to_string(),
                 branch_name: "main".to_string(),
                 head: "aa".repeat(32),
-                pushed_by: Some("player-1".to_string()),
+                pushed_by: Some("user-1".to_string()),
                 seeded: true,
             })
             .expect("BranchCreated serializes to json"),
@@ -213,7 +213,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 branch: BRANCH.to_string(),
                 path: "Content/Maps/Level1.umap".to_string(),
                 hash: "dd".repeat(32),
-                owner: "player-1".to_string(),
+                owner: "user-1".to_string(),
                 locked: true,
             })
             .expect("LockChanged serializes to json"),
@@ -225,7 +225,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 repository: REPOSITORY.to_string(),
                 name: "game".to_string(),
                 change: CHANGE_REGISTERED.to_string(),
-                by: "player-1".to_string(),
+                by: "user-1".to_string(),
             })
             .expect("RepositoryChanged serializes to json"),
         ),
@@ -243,11 +243,11 @@ mod tests {
             branch: "fedcba9876543210fedcba9876543210".into(),
             branch_name: "feature".into(),
             head: "aa".repeat(32),
-            pushed_by: Some("player-1".into()),
+            pushed_by: Some("user-1".into()),
             seeded: true,
         };
         let json = serde_json::to_value(&created).unwrap();
-        assert_eq!(json["pushed_by"], "player-1");
+        assert_eq!(json["pushed_by"], "user-1");
         assert_eq!(serde_json::from_value::<BranchCreated>(json).unwrap(), created);
 
         let mut older = serde_json::to_value(&created).unwrap();
@@ -266,7 +266,7 @@ mod tests {
             branch_name: "feature".into(),
             previous_head: "aa".repeat(32),
             head: "bb".repeat(32),
-            pushed_by: Some("player-1".into()),
+            pushed_by: Some("user-1".into()),
             revision_number: Some(3),
             first_push: true,
         };

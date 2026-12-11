@@ -1,6 +1,6 @@
 # Push
 
-Last updated: 2026-10-23
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -8,12 +8,12 @@ _None._
 
 ## Open
 
-- [ ] **Target::Players for multi-recipient pushes**
-  PUSH-01. Party pushes one `Target::Player` per member
-  (`modules/party/src/service.rs:208`); a multi-player target changes the
+- [ ] **Target::User for multi-recipient pushes**
+  PUSH-01. Party pushes one `Target::User` per member
+  (`modules/party/src/service.rs:208`); a multi-target changes the
   backplane `Envelope`, which needs a fronts-before-producers rollout
   (docs/plans/2026-09-28-2212-push-multiplex-invoke-and-party-plan.md:613,
-  2026-10-05; Grep lower bound found no `Target::Players`).
+  2026-10-05; Grep lower bound found no `Target::User`).
 - [ ] **Gateway-global presence view**
   PUSH-02. Presence is front-local and default off (`PUSH_PRESENCE`); a shared
   view needs a friends graph for the audience and persistence

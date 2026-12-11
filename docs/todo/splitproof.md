@@ -1,6 +1,6 @@
 # Splitproof
 
-Last updated: 2026-12-01
+Last updated: 2026-12-11
 
 ## In progress
 
@@ -23,7 +23,7 @@ _None._
   so a missing port ends the remaining split assertions behind one error instead of one red `[AZ0e]`.
   Resolve it inside `edge_assertions`. Source: proof audit of 83f69df8 (2026-11-28).
 - [ ] **The deletion section's consumer arrays are a hand list**
-  The tombstone and sweep schema arrays and subscription ids are literals; a ninth `player.deleted`
+  The tombstone and sweep schema arrays and subscription ids are literals; a ninth `user.deleted`
   purge module would not be noticed. Source: proof audit of 83f69df8 (2026-11-28).
 
 - [ ] **A respawn erases the restarted service's earlier log**
@@ -114,7 +114,7 @@ _None._
   action only; the `send` row action and the `inbox.send` panel tool are covered by unit
   tests alone. One post per action closes it.
 - [ ] **No check for notification purges after an account delete**
-  NA4 (the purge of a deleted player's inbox, both topologies) was not written.
+  NA4 (the purge of a deleted user's inbox, both topologies) was not written.
 - [ ] **NA2 releases the form claim by SQL**
   The idempotent re-POST check deletes the `admin.forms` claim instead of waiting out a
   real claim timeout.
@@ -147,7 +147,7 @@ _None._
 
 - [ ] **The wallet, notification and push checks still post to the retired `/admin/wallet` page**
   WL3, WL4, WL5, WL6, WL6m, NT4, NT4m, PH3, PH6, PH11 and PY7/PY7m grant through `/admin/wallet`,
-  which now answers 404, so they stay red although G20 gave them real (guest) players.
+  which now answers 404, so they stay red although G20 gave them real (guest) users.
   `panel_grant` (`tools/splitproof/src/wallet_ledger_checks.rs`) grants through the panel action;
   WL6/WL6m also need a revoke path and a new expected refusal text. Owner 2026-11-21: re-point
   them once the admin panel port is complete, not per step.
@@ -163,4 +163,4 @@ _None._
   `wallet_ledger_checks.rs` uses `attr`, `text`, `table` and `cut` from
   `characters_admin_checks.rs`; a neutral helper module would keep each panel check
   independent. The `[PH6]` comment (`tools/splitproof/src/main.rs`) still says the guest is a
-  player "nobody ever authenticated as"; it now holds a session, never a socket.
+  user "nobody ever authenticated as"; it now holds a session, never a socket.

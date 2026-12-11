@@ -1,4 +1,4 @@
-//! `storageapi` — the storage module's PURE, transport-free contract for player
+//! `storageapi` — the storage module's PURE, transport-free contract for user
 //! cloud-save: caller-authored JSON documents addressed by
 //! `(owner_id, collection, key)` and written under optimistic concurrency control. The
 //! server never interprets the document, but it is not byte-opaque: the value is stored
@@ -10,7 +10,7 @@
 //! sibling `storagerpc`, which expands this crate's metadata-callback macro, so THIS
 //! crate never depends on `edge`.
 //!
-//! One capability: [`User`], the `#[http]` player face. The server never interprets a
+//! One capability: [`User`], the `#[http]` user face. The server never interprets a
 //! stored value, so nothing here is wire-only and nothing downstream can project it.
 //!
 //! **Scalars here are `i64` and `String` only.** `tools/csharp-client-gen`'s type lattice
@@ -73,7 +73,7 @@ pub const ACL_PUBLIC_READ: &str = "public_read";
 /// are the first caller-authored path wildcards in the tree, and the gateway router
 /// matches raw, undecoded segments with an exact segment count, so a `/` in a key is
 /// unaddressable over HTTP and a `%` stores whatever the client happened to encode. The
-/// player-QUIC plane has no such restriction, so without this check in the SERVICE the
+/// client-QUIC plane has no such restriction, so without this check in the SERVICE the
 /// two topologies would accept different key sets.
 ///
 /// Length is NOT checked here — that is [`MAX_COLLECTION_BYTES`]/[`MAX_KEY_BYTES`], whose
@@ -134,7 +134,7 @@ pub struct ObjectPage {
     pub next_cursor: String,
 }
 
-/// The player-facing cloud-save capability.
+/// The client-facing cloud-save capability.
 ///
 /// `get` and `list` are `POST` because the cursor, the page size and the object's owner
 /// ride the REQUEST BODY: the `#[http]` grammar sources an argument from a path wildcard

@@ -1,6 +1,6 @@
 # Admin
 
-Last updated: 2026-11-24
+Last updated: 2026-12-11
 
 - [x] **`invoke_refuses_fire_now_and_knows_no_other_action` needs a DB pool it never uses** (2026-11-24, admin-second-pass step 15)
   Replaced by `invoke_guards_answer_before_any_io`, which builds `SchedulerAdmin` on a lazy pool
@@ -10,7 +10,7 @@ Last updated: 2026-11-24
   Obsolete: the scheduler no longer declares an attention contribution, and SH3 now asserts
   that the dashboard slots no panel under `/admin/_panel/scheduler/`.
 
-- [x] **Keep `?player=` after a successful wallet grant** (2026-11-22, admin-control-plane-redesign step 17)
+- [x] **Keep `?user=` after a successful wallet grant** (2026-11-22, admin-control-plane-redesign step 17)
   WALLET-06. Obsolete: `modules/admin` is gone; every portal POST carries the current page as
   `_return` (`core/admin/src/admin.js:456-460`) and a settled submit redirects there
   (`core/admin/src/engine/actions.rs:717-725`), so the query survives.
@@ -30,14 +30,14 @@ Last updated: 2026-11-24
 - [x] **Seed the avatar palette from the canonical lowercase id** (2026-11-22, admin-control-plane-redesign step 17)
   ADMIN-03. Obsolete: no module's `src` holds an avatar seed (Grep in apikeys, friends,
   groups, mail, notifications, storage and wallet, lower bound); friends' tab renders
-  the other player as a link cell (`modules/friends/src/admin.rs:146`, `user_cell`).
+  the other user as a link cell (`modules/friends/src/admin.rs:146`, `user_cell`).
 - [x] **Derive `PARAM_PLAYER` and `PLAYER_REF_PREFIX` instead of redeclaring them** (2026-11-22, admin-control-plane-redesign step 17)
   ADMIN-04. Obsolete: neither name, nor `PLAYERS_ROW_MENU`, appears in `modules/{apikeys,friends,groups,mail,notifications,storage,wallet}/src`
-  or `core/admin/src` (Grep, lower bound); the providers read the player from the panel
-  query (`modules/friends/src/admin.rs:76`, `player_id`).
+  or `core/admin/src` (Grep, lower bound); the providers read the user from the panel
+  query (`modules/friends/src/admin.rs:76`, `user_id`).
 - [x] **admindiff tests name a real excluded tab and hand-list crawled hosts** (2026-11-22, admin-control-plane-redesign step 17)
-  The tests take their example tab from the first player tab in `EXCLUDED_TABS`
-  (`tests::excluded_player_tab`) and read the crawled player hosts from `PAGE_MAP`
+  The tests take their example tab from the first user tab in `EXCLUDED_TABS`
+  (`tests::excluded_player_tab`) and read the crawled user hosts from `PAGE_MAP`
   (`crawl_tests::player_hosts`), so a tab port edits only `pages.rs`.
 - [x] **One accept line covers any number of same-shaped unmatched openers** (2026-11-22, admin-control-plane-redesign step 16)
   Same-label leftovers under one parent are one counted line, `portal-only ×2
@@ -45,11 +45,11 @@ Last updated: 2026-11-24
 - [x] **Every purges-pending link copies core admin's Events page address** (2026-11-21, admin-control-plane-redesign step 14a3)
   `controlplane::EVENTS_PAGE_MODULE`/`EVENTS_PAGE` name the address; core admin's Events
   provider and the characters purges item and its test use them.
-- [x] **The crawl follows the newest player, who may have no characters** (2026-11-21, 56126e2a)
+- [x] **The crawl follows the newest user, who may have no characters** (2026-11-21, 56126e2a)
   A tab follower now crawls the first list row whose tab page lists a row; with none, it keeps
   the first row and says so.
 - [x] **Menu and modal diffs without an accept section stay red** (2026-11-21, admin-control-plane-redesign step 14)
-  Accept files for `players.menu.user`, `player.menu.user`, `player.characters.menu.user` and
+  Accept files for `users.menu.user`, `user.menu.user`, `user.characters.menu.user` and
   `events.modal.skip-poison`; the refused item's `span.hint` went in 84fc8662. Monolith and
   split crawls diff clean on all four.
 - [x] **Pin `PLAYERS_ROW_MENU` ordering across topologies** (2026-11-21, b8435c9a)

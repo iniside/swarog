@@ -24,7 +24,7 @@ pub const REASON_DECLINED: &str = "declined";
 /// [`MemberLeft::reason`] for a pending row the retention sweep removed after
 /// `GROUPS_RETENTION_DAYS`. No party ended it, so [`MemberLeft::actor_id`] is empty.
 pub const REASON_EXPIRED: &str = "expired";
-/// [`MemberLeft::reason`] for the row of a player whose account was deleted, removed by the
+/// [`MemberLeft::reason`] for the row of a user whose account was deleted, removed by the
 /// purge sweep. [`MemberLeft::actor_id`] is that user.
 pub const REASON_ACCOUNT_DELETED: &str = "account-deleted";
 /// [`MemberLeft::reason`] for a row the group's DISSOLUTION removed: the last member left,
@@ -57,7 +57,7 @@ pub struct Created {
     pub join_policy: String,
 }
 
-/// A player's row became `groupsapi::STATE_MEMBER`. `role` is
+/// A user's row became `groupsapi::STATE_MEMBER`. `role` is
 /// `groupsapi::ROLE_ADMIN`/`ROLE_MEMBER`.
 ///
 /// Evolve additively — see [`Created`].
@@ -68,7 +68,7 @@ pub struct MemberJoined {
     pub role: String,
 }
 
-/// A player's row was removed from the group, whatever state it was in.
+/// A user's row was removed from the group, whatever state it was in.
 ///
 /// `actor_id` is the party who ended it (the subject itself for [`REASON_LEFT`] and
 /// [`REASON_ACCOUNT_DELETED`], an admin for [`REASON_KICKED`], and for [`REASON_DECLINED`]
@@ -138,7 +138,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             serde_json::to_value(Created {
                 group_id: "group-1".to_string(),
                 name: "Guild of Foo".to_string(),
-                creator_id: "player-1".to_string(),
+                creator_id: "user-1".to_string(),
                 join_policy: "open".to_string(),
             })
             .expect("Created serializes to json"),
@@ -148,7 +148,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(MemberJoined {
                 group_id: "group-1".to_string(),
-                user_id: "player-1".to_string(),
+                user_id: "user-1".to_string(),
                 role: "admin".to_string(),
             })
             .expect("MemberJoined serializes to json"),
@@ -158,8 +158,8 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(MemberLeft {
                 group_id: "group-1".to_string(),
-                user_id: "player-2".to_string(),
-                actor_id: "player-1".to_string(),
+                user_id: "user-2".to_string(),
+                actor_id: "user-1".to_string(),
                 reason: REASON_KICKED.to_string(),
             })
             .expect("MemberLeft serializes to json"),
@@ -169,7 +169,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             1,
             serde_json::to_value(RoleChanged {
                 group_id: "group-1".to_string(),
-                user_id: "player-2".to_string(),
+                user_id: "user-2".to_string(),
                 role: "admin".to_string(),
                 actor_kind: ACTOR_OPERATOR.to_string(),
                 actor_id: String::new(),

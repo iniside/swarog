@@ -186,7 +186,7 @@ target/debug/demoseed                 # with the monolith up, run by hand; `--he
 ```
 
 `demoseed` seeds through the gateway's public API, reads every seeded kind back, then runs
-throwaway client scenarios. Flags: `--base-url`, `--players` (default 30, at least 2),
+throwaway client scenarios. Flags: `--base-url`, `--users` (default 30, at least 2),
 `--matches` (100, 0 allowed), `--concurrency` (16, at least 1), `--clients` (8, at least 1),
 `--event-timeout <secs>` (10, at least 1). Exit 1 when any call failed (unexpected status,
 transport, shape or timeout) or an op of `opscatalog::OPERATIONS`

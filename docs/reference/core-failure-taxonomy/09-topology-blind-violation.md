@@ -7,7 +7,7 @@ A gate/conditional that is correct in the monolith but bypassed in the split, be
   `RouteTable` lock-across-await is dormant in monolith (no remote dials) and manifests ONLY
   under split (`5be0d0f`).
 - **Attack:** for any env-gated capability, trace the gate through **every** exposure path —
-  HTTP op contribution, player-QUIC allow-list, internal mTLS edge registration — not just the
+  HTTP op contribution, client-QUIC allow-list, internal mTLS edge registration — not just the
   monolith branch. **These bugs are invisible to a review that reads only `modules/<name>` or
   runs only the monolith.** Prove on the split (routecheck / splitproof), not a monolith unit
   test.
