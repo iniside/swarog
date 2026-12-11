@@ -270,6 +270,10 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   link or a "linked to X" search never reveals an item the caller cannot read; the far
   end is filtered out (test with a private project linked from a public one). No durable
   events published in F1.
+- Trigram use (from the F1.1 step 2 review): `pg_trgm` lives in schema `tracker`, so F1.2
+  names `tracker.gin_trgm_ops`, `OPERATOR(tracker.%)` and `tracker.similarity()` in full and
+  never changes `search_path`; `migrate` refuses to boot when the extension already sits in
+  another schema (today `IF NOT EXISTS` passes silently and the first trigram query fails).
 - Lane: core-implementer, top tier, one per step.
 
 ### F1.3 Vocabulary admin page
