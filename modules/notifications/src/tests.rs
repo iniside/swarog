@@ -227,7 +227,7 @@ async fn set_insert_barrier(pool: &PgPool, on: bool) {
 async fn emit_changed(ctx: &Context, pool: &PgPool, player_id: &str, delta: i64) {
     let mut tx = pool.begin().await.unwrap();
     let changed = walletevents::Changed {
-        player_id: player_id.into(),
+        user_id: player_id.into(),
         currency: "gold".into(),
         delta,
         balance_after: 100,
@@ -1043,7 +1043,7 @@ async fn an_over_long_payload_is_rejected_without_pausing_the_subscription() {
 
     let mut tx = pool.begin().await.unwrap();
     let changed = walletevents::Changed {
-        player_id: pid.clone(),
+        user_id: pid.clone(),
         currency: "gold".into(),
         delta: 120,
         balance_after: 100,
@@ -1880,7 +1880,7 @@ async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
 
 fn credit_of(player_id: &str) -> walletevents::Changed {
     walletevents::Changed {
-        player_id: player_id.to_string(),
+        user_id: player_id.to_string(),
         currency: "gold".into(),
         delta: 10,
         balance_after: 10,
@@ -2001,7 +2001,7 @@ async fn deliver_or_skip_answers_ok_for_a_purged_recipient_without_pausing_the_s
     let mut tx = pool.begin().await.unwrap();
     let delivery = bus::Delivery { event_id: "notifications:test-purged", tx: AnyTx::new(&mut *tx) };
     let purged_evt = walletevents::Changed {
-        player_id: purged.clone(),
+        user_id: purged.clone(),
         currency: "gold".into(),
         delta: 100,
         balance_after: 100,
@@ -2020,7 +2020,7 @@ async fn deliver_or_skip_answers_ok_for_a_purged_recipient_without_pausing_the_s
     let mut tx2 = pool.begin().await.unwrap();
     let delivery2 = bus::Delivery { event_id: "notifications:test-other", tx: AnyTx::new(&mut *tx2) };
     let other_evt = walletevents::Changed {
-        player_id: other.clone(),
+        user_id: other.clone(),
         currency: "gold".into(),
         delta: 50,
         balance_after: 50,

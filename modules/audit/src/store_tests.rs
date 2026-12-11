@@ -27,7 +27,7 @@ fn admin(actor: &str, action: &str, target: &str, detail: &str) -> Value {
 
 fn wallet(player_id: &str, currency: &str, delta: i64, balance_after: i64, reason: &str, ledger_id: &str) -> Value {
     payload(walletevents::Changed {
-        player_id: player_id.into(),
+        user_id: player_id.into(),
         currency: currency.into(),
         delta,
         balance_after,
@@ -129,7 +129,7 @@ async fn derives_every_logged_topic() {
             "character.created",
             payload(charactersevents::Created {
                 character_id: format!("c-{m}"),
-                player_id: p.clone(),
+                user_id: p.clone(),
                 name: "Aria".into(),
                 class: "mage".into(),
             }),
@@ -137,7 +137,7 @@ async fn derives_every_logged_topic() {
         ),
         (
             "character.deleted",
-            payload(charactersevents::Deleted { character_id: format!("c-{m}"), player_id: p.clone() }),
+            payload(charactersevents::Deleted { character_id: format!("c-{m}"), user_id: p.clone() }),
             [SYSTEM_ACTOR.into(), "deleted".into(), format!("character:c-{m}"), format!("player:{p}")],
         ),
         (
@@ -230,14 +230,14 @@ async fn derives_every_logged_topic() {
         ),
         (
             "group.member_joined",
-            payload(groupsevents::MemberJoined { group_id: format!("g-{m}"), player_id: p.clone(), role: "member".into() }),
+            payload(groupsevents::MemberJoined { group_id: format!("g-{m}"), user_id: p.clone(), role: "member".into() }),
             [SYSTEM_ACTOR.into(), "member_joined".into(), format!("group:g-{m}"), format!("player:{p} · member")],
         ),
         (
             "group.member_left",
             payload(groupsevents::MemberLeft {
                 group_id: format!("g-{m}"),
-                player_id: p.clone(),
+                user_id: p.clone(),
                 actor_id: p.clone(),
                 reason: "left".into(),
             }),
@@ -247,7 +247,7 @@ async fn derives_every_logged_topic() {
             "group.role_changed",
             payload(groupsevents::RoleChanged {
                 group_id: format!("g-{m}"),
-                player_id: p.clone(),
+                user_id: p.clone(),
                 role: "officer".into(),
                 actor_kind: "operator".into(),
                 actor_id: "op".into(),

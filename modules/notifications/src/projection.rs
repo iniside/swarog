@@ -201,7 +201,7 @@ pub(crate) fn on_wallet_changed<'a>(
             &svc,
             conn,
             &NewNotification {
-                player_id: &e.player_id,
+                player_id: &e.user_id,
                 kind: KIND_WALLET_CREDIT,
                 title: "Currency received",
                 body: &wallet_credit_body(&e),

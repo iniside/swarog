@@ -44,16 +44,16 @@ const PROVIDERS: &[&str] = &[
 /// which would flag any divergence between what we call here and what we parse).
 fn phase_a() -> Vec<(&'static str, Vec<opsapi::RouteBinding>)> {
     vec![
-        ("characters", charactersapi::player_rpc::route_bindings()),
+        ("characters", charactersapi::user_rpc::route_bindings()),
         ("inventory", inventoryapi::holdings_rpc::route_bindings()),
         ("accounts", accountsapi::auth_rpc::route_bindings()),
         ("match", matchapi::match_rpc::route_bindings()),
         ("leaderboard", leaderboardapi::leaderboard_rpc::route_bindings()),
-        ("wallet", walletapi::player_rpc::route_bindings()),
+        ("wallet", walletapi::user_rpc::route_bindings()),
         ("notifications", notificationsapi::player_rpc::route_bindings()),
-        ("friends", friendsapi::player_rpc::route_bindings()),
-        ("groups", groupsapi::player_rpc::route_bindings()),
-        ("storage", storageapi::player_rpc::route_bindings()),
+        ("friends", friendsapi::user_rpc::route_bindings()),
+        ("groups", groupsapi::user_rpc::route_bindings()),
+        ("storage", storageapi::user_rpc::route_bindings()),
         ("party", partyapi::player_rpc::route_bindings()),
     ]
 }
