@@ -45,10 +45,16 @@ fn unescaped(body: &str) -> String {
     body.replace("&#x2f;", "/").replace("&quot;", "\"").replace("&#x27;", "'").replace("&amp;", "&")
 }
 
-/// The branch switcher's menu of `body`.
+/// The branch switcher's menu of `body`: the last `branch-menu`, as the page's `<style>` names the class first.
 fn menu(body: &str) -> &str {
-    let start = body.find("branch-menu").expect("a branch switcher");
+    let start = body.rfind("branch-menu").expect("a branch switcher");
     &body[start..start + body[start..].find("</details>").unwrap()]
+}
+
+/// Whether `body`, its branch switcher left out, still links the repository root without the branch.
+fn links_the_bare_root(body: &str, r: &str) -> bool {
+    let menu = menu(body);
+    body.replacen(menu, "", 1).contains(&format!("href=\"{r}\""))
 }
 
 fn trees(fake: &FakeLore) -> Vec<Option<TreeAt>> {
@@ -88,6 +94,7 @@ async fn the_files_pages_of_a_named_branch_read_its_head_and_every_link_keeps_it
         let main = menu.find(&format!("href=\"{r}{route}\">main<span class=\"hint\">default</span>"));
         let feature = menu.find(&format!("href=\"{r}{route}{ON}\" aria-current=\"page\">{FEATURE}<"));
         assert!(main.zip(feature).is_some_and(|(main, feature)| main < feature), "{route}: {menu}");
+        assert!(!links_the_bare_root(&body, &r), "{route}: {body}");
     }
     let asked = trees(&fake);
     assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("feature-tip")))), "{asked:?}");
@@ -208,6 +215,7 @@ async fn the_history_of_a_named_branch_lists_that_branch_and_its_pager_keeps_it(
     let menu = menu(&body);
     assert!(menu.contains(&format!("href=\"{r}/history\">main<span class=\"hint\">default</span>")), "{menu}");
     assert!(menu.contains(&format!("href=\"{r}/history{ON}\" aria-current=\"page\">{FEATURE}<")), "{menu}");
+    assert!(!links_the_bare_root(&body, &r), "{body}");
 
     let (status, body) = page(&app, &older, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
