@@ -18,7 +18,7 @@ pub trait Holdings: Send + Sync {
     #[http(
         verb = "GET",
         path = "/inventory/character/{id}",
-        auth = "player",
+        auth = "user",
         success = 200,
         path_args(character_id = "id")
     )]
@@ -31,7 +31,7 @@ pub trait Holdings: Send + Sync {
     #[http(
         verb = "POST",
         path = "/inventory/me/grant",
-        auth = "player",
+        auth = "user",
         success = 200,
         body_names(item_id = "sku")
     )]

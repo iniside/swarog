@@ -113,7 +113,7 @@ struct Row {
 fn auth_str(a: opsapi::AuthReq) -> &'static str {
     match a {
         opsapi::AuthReq::None => "none",
-        opsapi::AuthReq::Player => "player",
+        opsapi::AuthReq::User => "user",
     }
 }
 

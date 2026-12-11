@@ -55,15 +55,15 @@
 //! # THE IDENTITY CONVENTION (set here; Steps 8–10 depend on it — do not change)
 //!
 //! Rust has no ambient `context.Context`, so a method that needs the caller's
-//! VERIFIED player identity declares it as an **explicit leading parameter of type
+//! VERIFIED user identity declares it as an **explicit leading parameter of type
 //! `opsapi::Identity`** (the first parameter after `&self`). The macro recognises it
 //! by the parameter type's final path segment being `Identity` and:
 //!
 //!   - **strips it from the wire request struct** (it never travels in the body);
-//!   - on the **client**, threads `identity.player_id()` into
+//!   - on the **client**, threads `identity.user_id()` into
 //!     `Caller::call(method, identity, payload)`;
 //!   - on the **server** adapter, reconstructs it from the edge envelope's identity
-//!     string via `opsapi::Identity::player(envelope_identity)` and passes it as the
+//!     string via `opsapi::Identity::user(envelope_identity)` and passes it as the
 //!     leading argument to the impl;
 //!   - in the **local invoker**, passes the `opsapi::Identity` the gateway supplies
 //!     as the leading argument.
@@ -77,12 +77,12 @@
 //! # `#[http(...)]` attribute
 //!
 //! ```ignore
-//! #[http(verb = "POST", path = "/inventory/character/{id}", auth = "player",
+//! #[http(verb = "POST", path = "/inventory/character/{id}", auth = "user",
 //!        success = 200, path_args(character_id = "id"), body_names(item_id = "sku"))]
 //! ```
 //!
 //!   - `verb`/`path`/`success` — the HTTP route + success status.
-//!   - `auth` — `"none"` → `AuthReq::None`, `"player"` → `AuthReq::Player`.
+//!   - `auth` — `"none"` → `AuthReq::None`, `"user"` → `AuthReq::User`.
 //!   - `path_args(param = "wildcard")` — that method param is sourced from the path
 //!     wildcard `{wildcard}`, not the JSON body.
 //!   - `body_names(param = "json_key")` — override a body arg's external JSON key.
@@ -566,7 +566,7 @@ fn gen_client_method(m: &MethodModel, qual: &TokenStream2) -> TokenStream2 {
     let build_req = quote! { #qual #req_name { #(#field_idents: #field_idents),* } };
 
     let identity_expr = match &m.id_ident {
-        Some(id) => quote! { #id.player_id() },
+        Some(id) => quote! { #id.user_id() },
         None => quote! { ::core::option::Option::None },
     };
     let retry_mode = if m.retry_safe {
@@ -681,7 +681,7 @@ fn gen_server_adapter(m: &MethodModel, qual: &TokenStream2) -> TokenStream2 {
                         // (=> unavailable/5xx).
                         let __req: #qual #req_name = ::serde_json::from_slice(&__payload)
                             .map_err(::edge::InvalidRequestBody)?;
-                        let __id = ::opsapi::Identity::player(__identity.unwrap_or_default());
+                        let __id = ::opsapi::Identity::user(__identity.unwrap_or_default());
                         let __result = #call;
                         let __resp = match __result { #arms };
                         ::core::result::Result::Ok(::serde_json::to_vec(&__resp)?)

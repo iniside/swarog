@@ -576,7 +576,7 @@ fn parse_status_variants(root: &Path) -> Result<Vec<String>> {
 fn auth_str(a: opsapi::AuthReq) -> String {
     match a {
         opsapi::AuthReq::None => "none".to_string(),
-        opsapi::AuthReq::Player => "player".to_string(),
+        opsapi::AuthReq::User => "player".to_string(),
     }
 }
 

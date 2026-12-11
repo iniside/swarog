@@ -1,11 +1,11 @@
 use super::*;
 
 #[test]
-fn identity_maps_with_player_id_and_player_id() {
-    assert_eq!(Identity::none().player_id(), None);
-    assert_eq!(Identity::player("p1").player_id(), Some("p1"));
+fn identity_maps_with_user_id() {
+    assert_eq!(Identity::none().user_id(), None);
+    assert_eq!(Identity::user("p1").user_id(), Some("p1"));
     // Empty string is treated as no identity (Go's `pid != ""` guard).
-    assert_eq!(Identity::player("").player_id(), None);
+    assert_eq!(Identity::user("").user_id(), None);
 }
 
 #[test]
@@ -48,7 +48,7 @@ async fn opset_closures_compose() {
         Box::pin(async move {
             // Requires an identity, mirroring an AuthPlayer op.
             let pid = ident
-                .player_id()
+                .user_id()
                 .ok_or_else(|| Error::invalid("no identity"))?;
             Ok(format!(r#"{{"status":"ok","pid":"{pid}","echo":{}}}"#, String::from_utf8(req).unwrap())
                 .into_bytes())
@@ -61,7 +61,7 @@ async fn opset_closures_compose() {
             method: "demo.echo".into(),
             verb: "POST".into(),
             path: "/demo/{id}".into(),
-            auth: AuthReq::Player,
+            auth: AuthReq::User,
             success: 200,
             retry_mode: RetryMode::Never,
         },
@@ -79,7 +79,7 @@ async fn opset_closures_compose() {
     let mut path = PathArgs::new();
     path.insert("id".into(), "42".into());
     let wire_req = (op.binding.decode)(Some(b"123"), &path).unwrap();
-    let wire_resp = (op.local.invoke)(Identity::player("alice"), wire_req)
+    let wire_resp = (op.local.invoke)(Identity::user("alice"), wire_req)
         .await
         .unwrap();
     let (body, status) = (op.binding.encode)(&wire_resp).unwrap();
@@ -132,7 +132,7 @@ fn describe_manifest_json_round_trips_both_arg_sources() {
                 method: "characters.delete".into(),
                 verb: "DELETE".into(),
                 path: "/characters/{id}".into(),
-                auth: AuthReq::Player,
+                auth: AuthReq::User,
                 success: 204,
                 retry_mode: RetryMode::Never,
                 args: vec![ArgMapping {
@@ -157,7 +157,7 @@ fn describe_manifest_concat_unions_ops_in_order() {
             method: "characters.create".into(),
             verb: "POST".into(),
             path: "/characters".into(),
-            auth: AuthReq::Player,
+            auth: AuthReq::User,
             success: 201,
             retry_mode: RetryMode::Never,
             args: vec![],
@@ -168,7 +168,7 @@ fn describe_manifest_concat_unions_ops_in_order() {
             method: "characters.list".into(),
             verb: "GET".into(),
             path: "/characters".into(),
-            auth: AuthReq::Player,
+            auth: AuthReq::User,
             success: 200,
             retry_mode: RetryMode::OnceAfterReconnect,
             args: vec![],

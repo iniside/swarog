@@ -25,7 +25,7 @@
 //! **threaded through the call** — set at exactly two trusted seams (the gateway
 //! front-handler after bearer verification; the generated edge server adapter, from
 //! the mTLS-authenticated request envelope's identity field) and read back by a
-//! domain operation via [`Identity::player_id`]. It is NEVER derived from a
+//! domain operation via [`Identity::user_id`]. It is NEVER derived from a
 //! client-supplied field mid-stack; that is the whole trust boundary.
 //!
 //! ## Bytes, not `any`
@@ -56,8 +56,8 @@ pub mod databind;
 /// in place of Go's ambient `context.Context` player_id.
 ///
 /// `Identity::none()` (Go: no value in ctx) is the `AuthNone` path; a
-/// `Identity::player(pid)` (Go: `WithPlayerID`) is set at exactly two trusted
-/// seams and read back with [`Identity::player_id`] (Go: `PlayerID`). A domain
+/// `Identity::user(pid)` (Go: `WithPlayerID`) is set at exactly two trusted
+/// seams and read back with [`Identity::user_id`] (Go: `PlayerID`). A domain
 /// operation MUST take its caller identity ONLY from here — never from an HTTP
 /// header, query param, or body field, which are attacker-controlled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,9 +69,9 @@ impl Identity {
         Identity(None)
     }
 
-    /// Carries `pid` as the caller's verified player identity (Go: `WithPlayerID`).
+    /// Carries `pid` as the caller's verified user identity (Go: `WithPlayerID`).
     /// An empty string is treated as no identity, mirroring Go's `pid != ""` guard.
-    pub fn player(pid: impl Into<String>) -> Self {
+    pub fn user(pid: impl Into<String>) -> Self {
         let pid = pid.into();
         if pid.is_empty() {
             Identity(None)
@@ -80,11 +80,11 @@ impl Identity {
         }
     }
 
-    /// The verified player_id, or `None` when no identity was established (Go:
+    /// The verified user_id, or `None` when no identity was established (Go:
     /// `PlayerID`, whose `ok` maps to `Some`/`None` here). An operation that
     /// requires one should return [`Error::invalid`] on `None`, never proceed with
-    /// an empty player_id.
-    pub fn player_id(&self) -> Option<&str> {
+    /// an empty user_id.
+    pub fn user_id(&self) -> Option<&str> {
         self.0.as_deref()
     }
 }
@@ -276,9 +276,9 @@ pub enum AuthReq {
     /// The operation is public; the gateway dispatches without a bearer (e.g.
     /// `match/report`, login/register, leaderboard).
     None,
-    /// The gateway verifies the bearer token and injects the resolved player_id, so
+    /// The gateway verifies the bearer token and injects the resolved user_id, so
     /// the backend never reads a client-supplied identity.
-    Player,
+    User,
 }
 
 /// One internal capability a module exposes, declared as a contribution the gateway

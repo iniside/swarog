@@ -713,7 +713,7 @@ async fn describe_round_trips_over_a_live_edge_returning_every_op() {
         method: "characters.create".into(),
         verb: "POST".into(),
         path: "/characters".into(),
-        auth: opsapi::AuthReq::Player,
+        auth: opsapi::AuthReq::User,
         success: 201,
         retry_mode: opsapi::RetryMode::Never,
         args: Vec::new(),

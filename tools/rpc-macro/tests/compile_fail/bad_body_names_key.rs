@@ -12,7 +12,7 @@ pub trait Holdings: Send + Sync {
     #[http(
         verb = "POST",
         path = "/inventory/me/grant",
-        auth = "player",
+        auth = "user",
         success = 200,
         body_names(item = "sku")
     )]

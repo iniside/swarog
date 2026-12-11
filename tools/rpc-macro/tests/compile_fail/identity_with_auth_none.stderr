@@ -1,4 +1,4 @@
-error: HTTP method with a leading Identity parameter must declare auth = "player"
+error: HTTP method with a leading Identity parameter must declare auth = "user"
   --> tests/compile_fail/identity_with_auth_none.rs:11:5
    |
 11 |     async fn get(&self, identity: Identity) -> Result<(), Error>;

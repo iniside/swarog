@@ -63,7 +63,7 @@ impl Sample for SampleImpl {
         qty: i64,
     ) -> Result<Vec<Holding>, Error> {
         let pid = caller
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("no identity"))?;
         Ok(vec![Holding {
             item_id,
@@ -81,7 +81,7 @@ impl Sample for SampleImpl {
             return Err(Error::forbidden("not your character"));
         }
         let pid = caller
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("no identity"))?;
         Ok(vec![Holding {
             item_id: "starter".into(),
@@ -97,7 +97,7 @@ impl Sample for SampleImpl {
         _note_text: String,
     ) -> Result<(), Error> {
         caller
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("no identity"))?;
         Ok(())
     }
@@ -144,7 +144,7 @@ async fn client_server_roundtrip_over_edge() {
 
     // Identity threads through: grant sees the player_id the client stamped.
     let holdings = client
-        .grant(Identity::player("alice"), "sword".into(), 3)
+        .grant(Identity::user("alice"), "sword".into(), 3)
         .await
         .unwrap();
     assert_eq!(
@@ -175,7 +175,7 @@ async fn client_server_roundtrip_over_edge() {
 
     // A Forbidden from an HTTP-bound method round-trips identically.
     let err = client
-        .list_character(Identity::player("bob"), "forbidden".into())
+        .list_character(Identity::user("bob"), "forbidden".into())
         .await
         .unwrap_err();
     assert_eq!(err.status, Status::Forbidden);
@@ -287,7 +287,7 @@ fn operations_expose_only_http_methods() {
         .expect("grant operation present");
     assert_eq!(grant.operation.verb, "POST");
     assert_eq!(grant.operation.path, "/sample/grant");
-    assert_eq!(grant.operation.auth, AuthReq::Player);
+    assert_eq!(grant.operation.auth, AuthReq::User);
     assert_eq!(grant.operation.success, 200);
     assert_eq!(grant.operation.retry_mode, RetryMode::Never);
 
@@ -343,7 +343,7 @@ fn describe_surfaces_orthogonal_path_and_renamed_body_args() {
         .expect("annotate op present");
     assert_eq!(annotate.verb, "POST");
     assert_eq!(annotate.path, "/sample/character/{id}/note");
-    assert_eq!(annotate.auth, AuthReq::Player);
+    assert_eq!(annotate.auth, AuthReq::User);
     assert_eq!(annotate.success, 200);
 
     // The leading Identity param is stripped from the wire request, so exactly two arg
@@ -368,7 +368,7 @@ async fn retry_marker_reaches_generated_client_and_missing_marker_defaults_never
 
     client.owner_of("c1".into()).await.unwrap();
     client
-        .grant(Identity::player("alice"), "sword".into(), 1)
+        .grant(Identity::user("alice"), "sword".into(), 1)
         .await
         .unwrap();
 
@@ -392,7 +392,7 @@ async fn gateway_glue_decode_invoke_encode() {
     let mut path = PathArgs::new();
     path.insert("id".into(), "c7".into());
     let wire_req = (op.binding.decode)(None, &path).unwrap();
-    let wire_resp = (op.local.invoke)(Identity::player("carol"), wire_req)
+    let wire_resp = (op.local.invoke)(Identity::user("carol"), wire_req)
         .await
         .unwrap();
     let (body, status) = (op.binding.encode)(&wire_resp).unwrap();
@@ -404,7 +404,7 @@ async fn gateway_glue_decode_invoke_encode() {
     let mut bad = PathArgs::new();
     bad.insert("id".into(), "forbidden".into());
     let wire_req = (op.binding.decode)(None, &bad).unwrap();
-    let wire_resp = (op.local.invoke)(Identity::player("carol"), wire_req)
+    let wire_resp = (op.local.invoke)(Identity::user("carol"), wire_req)
         .await
         .unwrap();
     let err = (op.binding.encode)(&wire_resp).unwrap_err();

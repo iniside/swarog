@@ -51,7 +51,7 @@ impl Serialize for FailingValue {
 #[async_trait]
 pub trait Sample: Send + Sync {
     /// HTTP-bound, needs identity, returns a Vec (a body arg + identity).
-    #[http(verb = "POST", path = "/sample/grant", auth = "player", success = 200)]
+    #[http(verb = "POST", path = "/sample/grant", auth = "user", success = 200)]
     async fn grant(&self, caller: Identity, item_id: String, qty: i64)
         -> Result<Vec<Holding>, Error>;
 
@@ -59,7 +59,7 @@ pub trait Sample: Send + Sync {
     #[http(
         verb = "GET",
         path = "/sample/character/{id}",
-        auth = "player",
+        auth = "user",
         success = 200,
         path_args(character_id = "id")
     )]
@@ -78,7 +78,7 @@ pub trait Sample: Send + Sync {
     #[http(
         verb = "POST",
         path = "/sample/character/{id}/note",
-        auth = "player",
+        auth = "user",
         success = 200,
         path_args(character_id = "id"),
         body_names(note_text = "Note")

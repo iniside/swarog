@@ -13,7 +13,7 @@ pub trait Player: Send + Sync {
     #[http(
         verb = "DELETE",
         path = "/characters/{id}",
-        auth = "player",
+        auth = "user",
         success = 204,
         path_args(character_id = "cid")
     )]

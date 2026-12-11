@@ -275,7 +275,7 @@ impl Parse for RpcArgs {
 pub struct HttpBind {
     pub verb: String,
     pub path: String,
-    /// `opsapi::AuthReq` variant name: `None` or `Player`.
+    /// `opsapi::AuthReq` variant name: `None` or `User`.
     pub auth: String,
     pub success: u16,
     pub path_args: BTreeMap<String, String>,
@@ -412,16 +412,16 @@ pub fn build_method(method: &mut syn::TraitItemFn) -> syn::Result<MethodModel> {
     if let Some(binding) = &http {
         validate_http_mappings(&sig, &name, &args, binding)?;
         match (binding.auth.as_str(), has_identity) {
-            ("Player", false) => {
+            ("User", false) => {
                 return Err(syn::Error::new(
                     sig.span(),
-                    "HTTP method with auth = \"player\" must take a leading Identity parameter",
+                    "HTTP method with auth = \"user\" must take a leading Identity parameter",
                 ));
             }
             ("None", true) => {
                 return Err(syn::Error::new(
                     sig.span(),
-                    "HTTP method with a leading Identity parameter must declare auth = \"player\"",
+                    "HTTP method with a leading Identity parameter must declare auth = \"user\"",
                 ));
             }
             _ => {}
@@ -462,10 +462,10 @@ fn parse_http(attr: &syn::Attribute) -> syn::Result<HttpBind> {
             let value = meta.value()?.parse::<LitStr>()?.value();
             binding.auth = match value.as_str() {
                 "none" => "None".to_owned(),
-                "player" => "Player".to_owned(),
+                "user" => "User".to_owned(),
                 other => {
                     return Err(meta.error(format!(
-                        "auth must be \"none\" or \"player\", got {other:?}"
+                        "auth must be \"none\" or \"user\", got {other:?}"
                     )));
                 }
             };

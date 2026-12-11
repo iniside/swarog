@@ -42,13 +42,13 @@ fn match_report_manifest() -> OpManifest {
 }
 
 /// `characters.delete` — one PATH arg lifted from `/characters/{id}` into the wire request
-/// under its `wire_key`, `AuthReq::Player`, success 204, not retry-safe.
+/// under its `wire_key`, `AuthReq::User`, success 204, not retry-safe.
 fn characters_delete_manifest() -> OpManifest {
     OpManifest {
         method: "characters.delete".to_string(),
         verb: "DELETE".to_string(),
         path: "/characters/{id}".to_string(),
-        auth: AuthReq::Player,
+        auth: AuthReq::User,
         success: 204,
         retry_mode: RetryMode::Never,
         args: vec![ArgMapping {
@@ -78,7 +78,7 @@ fn operation_carries_verb_path_auth_success_and_retry_mode() {
     let del = databind::operation(&characters_delete_manifest());
     assert_eq!(del.verb, "DELETE");
     assert_eq!(del.path, "/characters/{id}");
-    assert_eq!(del.auth, AuthReq::Player);
+    assert_eq!(del.auth, AuthReq::User);
     assert_eq!(del.success, 204);
     assert_eq!(del.retry_mode, RetryMode::Never);
 }
@@ -146,7 +146,7 @@ fn widgets_make_manifest() -> OpManifest {
         method: "widgets.make".to_string(),
         verb: "POST".to_string(),
         path: "/widgets/{id}/make".to_string(),
-        auth: AuthReq::Player,
+        auth: AuthReq::User,
         success: 201,
         retry_mode: RetryMode::Never,
         args: vec![
