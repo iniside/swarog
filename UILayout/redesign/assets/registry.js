@@ -6,7 +6,7 @@ window.REG = (() => {
   // nav.section — sections are declared once (by any module) and ordered by `order`.
   const sections = [
     { id: "overview", label: "Overview", order: 0, owner: "portal" },
-    { id: "players", label: "Players", order: 10, owner: "accounts" },
+    { id: "users", label: "Users", order: 10, owner: "accounts" },
     { id: "lore", label: "Lore", order: 20, owner: "lore" },
     { id: "economy", label: "Economy", order: 30, owner: "wallet" },
     { id: "platform", label: "Platform", order: 40, owner: "portal" },
@@ -15,9 +15,9 @@ window.REG = (() => {
   // nav.entry
   const nav = [
     { module: "portal", section: "overview", id: "dashboard", label: "Dashboard", icon: "home", href: "index.html" },
-    { module: "accounts", section: "players", id: "players", label: "Users & players", icon: "users", href: "players.html", count: "214,903" },
-    { module: "characters", section: "players", id: "characters", label: "Characters", icon: "swords", href: "characters.html", count: String(D.characters.length) },
-    { module: "groups", section: "players", id: "groups", label: "Groups", icon: "group", href: "groups.html", count: String(D.groups.length) },
+    { module: "accounts", section: "users", id: "users", label: "Users", icon: "users", href: "players.html", count: "214,903" },
+    { module: "characters", section: "users", id: "characters", label: "Characters", icon: "swords", href: "characters.html", count: String(D.characters.length) },
+    { module: "groups", section: "users", id: "groups", label: "Groups", icon: "group", href: "groups.html", count: String(D.groups.length) },
     { module: "lore", section: "lore", id: "lore.repos", label: "Repositories", icon: "repo", href: "lore-repos.html", count: "6" },
     { module: "lore", section: "lore", id: "lore.permissions", label: "Permissions", icon: "shield", href: "lore-permissions.html" },
     { module: "lore", section: "lore", id: "lore.locks", label: "Locks", icon: "lock", href: "lore-locks.html", count: "26", countTone: "warn" },
@@ -39,7 +39,7 @@ window.REG = (() => {
 
   // search.provider — each provider answers independently; one may time out.
   const search = [
-    { module: "accounts", kind: "user", label: "Users & players", icon: "user", results: q => D.users.filter(u => !q || u.handle.toLowerCase().includes(q) || u.name.toLowerCase().includes(q)).slice(0, 5).map(u => ({ title: u.handle, sub: `${u.kind} · ${u.id.slice(0, 8)}`, right: u.status, href: `player.html?u=${u.handle}` })) },
+    { module: "accounts", kind: "user", label: "Users", icon: "user", results: q => D.users.filter(u => !q || u.handle.toLowerCase().includes(q) || u.name.toLowerCase().includes(q)).slice(0, 5).map(u => ({ title: u.handle, sub: `${u.kind} · ${u.id.slice(0, 8)}`, right: u.status, href: `player.html?u=${u.handle}` })) },
     { module: "lore", kind: "repository", label: "Lore repositories", icon: "repo", results: q => D.repos.filter(r => !q || r.name.includes(q)).slice(0, 4).map(r => ({ title: r.name, sub: `${r.branches} branches · default ${r.branch}`, right: `${r.locks} locks`, href: `lore-repo.html?r=${r.name}` })) },
     { module: "apikeys", kind: "apikey", label: "API keys", icon: "key", results: q => D.apiKeys.filter(k => !q || k.name.includes(q) || k.id.includes(q)).slice(0, 3).map(k => ({ title: k.name, sub: `${k.id} · role ${k.role}`, right: k.status, href: "apikeys.html" })) },
     { module: "wallet", kind: "transaction", label: "Wallet transactions", icon: "coins", timeout: true },
@@ -47,8 +47,8 @@ window.REG = (() => {
 
   // dashboard.tile
   const tiles = [
-    { module: "accounts", label: "Active players (24 h)", value: "38,412", href: "players.html" },
-    { module: "storage", label: "Cloud saves used", value: "1.82", unit: "TB", delta: "10,000 slots / player" },
+    { module: "accounts", label: "Active users (24 h)", value: "38,412", href: "players.html" },
+    { module: "storage", label: "Cloud saves used", value: "1.82", unit: "TB", delta: "10,000 slots / user" },
     { module: "mail", label: "Mail queue", value: "312", href: "mail.html" },
     { module: "core.events", label: "Paused subscriptions", value: "1", unit: "/ 7", delta: '<span class="down">inventory.character-created.v1</span>', href: "events.html" },
     { module: "wallet", label: "Embers spent (24 h)", value: "1.94 M", state: "error" },
@@ -63,11 +63,11 @@ window.REG = (() => {
   // entity.user.tab — the entity detail for kind "user" is built from these.
   const userTabs = [
     { module: "accounts", id: "profile", label: "Profile & identities", prim: "PropertyList + DataTable" },
-    { module: "characters", id: "characters", label: "Characters", prim: "DataTable", count: u => D.characters.filter(c => c.player_id === u.id).length },
+    { module: "characters", id: "characters", label: "Characters", prim: "DataTable", count: u => D.characters.filter(c => c.user_id === u.id).length },
     { module: "wallet", id: "wallet", label: "Wallet", prim: "KpiTile + DataTable", state: "error" },
-    { module: "inventory", id: "inventory", label: "Inventory", prim: "DataTable", count: u => D.holdings.filter(h => h.owner_type === "player" ? h.owner_id === u.id : D.characters.some(c => c.id === h.owner_id && c.player_id === u.id)).length },
+    { module: "inventory", id: "inventory", label: "Inventory", prim: "DataTable", count: u => D.holdings.filter(h => h.owner_type === "user" ? h.owner_id === u.id : D.characters.some(c => c.id === h.owner_id && c.user_id === u.id)).length },
     { module: "friends", id: "friends", label: "Friends", prim: "DataTable", count: () => 12 },
-    { module: "groups", id: "groups", label: "Groups", prim: "DataTable", count: u => D.memberships.filter(m => m.player_id === u.id).length },
+    { module: "groups", id: "groups", label: "Groups", prim: "DataTable", count: u => D.memberships.filter(m => m.user_id === u.id).length },
     { module: "storage", id: "saves", label: "Cloud saves", prim: "DataTable", readonly: true },
     { module: "notifications", id: "inbox", label: "Inbox", prim: "Timeline", count: () => 4 },
     { module: "lore", id: "repositories", label: "Repositories", prim: "PropertyList + DataTable", when: u => !!u.loreRole },
@@ -77,7 +77,7 @@ window.REG = (() => {
   const userFacts = [
     { module: "accounts", render: u => `${icon("hash")} <span class="mono">${u.id.slice(0, 8)}</span>` },
     { module: "accounts", render: u => `${icon("clock")} joined ${u.created}` },
-    { module: "characters", render: u => `${icon("swords")} ${D.characters.filter(c => c.player_id === u.id).length} characters` },
+    { module: "characters", render: u => `${icon("swords")} ${D.characters.filter(c => c.user_id === u.id).length} characters` },
     { module: "wallet", render: () => `<span style="color:var(--err)">${icon("alert")} wallet unavailable</span>` },
   ];
 
@@ -89,7 +89,7 @@ window.REG = (() => {
   // entity.character.summary_field
   const characterFacts = [
     { module: "characters", render: c => `${icon("hash")} <span class="mono">${c.id}</span>` },
-    { module: "characters", render: c => `${icon("user")} owner ${UI.userCell(D.byId[c.player_id].handle)}` },
+    { module: "characters", render: c => `${icon("user")} owner ${UI.userCell(D.byId[c.user_id].handle)}` },
     { module: "characters", render: c => `${icon("clock")} created ${c.created_at}` },
   ];
   // entity.group.tab

@@ -177,7 +177,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         "tile_error_last_value",
         PanelCase {
             error: Some("connection refused"),
-            last_value: Some(LastValue { value: "12,408 players".to_string(), age_s: 420 }),
+            last_value: Some(LastValue { value: "12,408 users".to_string(), age_s: 420 }),
             ..PanelCase::tile(PanelState::Error, None)
         },
     );
@@ -376,7 +376,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
                 (
                     "User",
                     Cell {
-                        link: Some(Link::Entity(entity("player", "p-1001"))),
+                        link: Some(Link::Entity(entity("user", "p-1001"))),
                         ..cell(CellKind::User, "anna.kowalska")
                     },
                 ),
@@ -409,13 +409,13 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         "table_highlight_row_menu",
         PanelCase {
             query: posted(&[("status", "active"), ("cursor", "c1")]),
-            row_menu_kinds: strings(&["player"]),
+            row_menu_kinds: strings(&["user"]),
             ..PanelCase::new(
                 PanelState::Ok,
-                Some(body(players_table(
+                Some(body(users_table(
                     vec![
-                        player_row("p-1001", "12", "active", false),
-                        player_row("p-1002", "40", "banned", true),
+                        user_row("p-1001", "12", "active", false),
+                        user_row("p-1002", "40", "banned", true),
                         Row {
                             entity: None,
                             cells: vec![
@@ -439,14 +439,14 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         PanelCase {
             query: posted(&[("q", "zed")]),
             search: Some("zed"),
-            ..PanelCase::new(PanelState::Empty, Some(body(players_table(Vec::new(), Some(0), None))))
+            ..PanelCase::new(PanelState::Empty, Some(body(users_table(Vec::new(), Some(0), None))))
         },
     );
     panel!("table_first_page_label", table_first_page_case());
     panel!("table_list_columns", table_list_columns_case());
     panel!("table_labelled", table_labelled_case());
     panel!("table_filter_kinds", table_filter_kinds_case());
-    let owners = props(vec![("Owner", player_cell("p-1001")), ("Buyer", player_cell("p-1002"))]);
+    let owners = props(vec![("Owner", user_cell("p-1001")), ("Buyer", user_cell("p-1002"))]);
     panel!("labelled_props", labelled_case("panel", Primitive::PropertyList(owners)));
     let gifted = TimelineEntry {
         at: "2026-10-21T09:12:00Z".to_string(),
@@ -455,7 +455,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         verb: "gifted".to_string(),
         target: None,
         summary: "a sword".to_string(),
-        badges: vec![player_cell("p-1001"), player_cell("p-1002")],
+        badges: vec![user_cell("p-1001"), user_cell("p-1002")],
         detail: None,
         icon: String::new(),
         tone: None,
@@ -466,8 +466,8 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         title: "Sword".to_string(),
         crumb: None,
         subtitle: "item".to_string(),
-        status: Some(player_cell("p-1001")),
-        badges: vec![player_cell("p-1002")],
+        status: Some(user_cell("p-1001")),
+        badges: vec![user_cell("p-1002")],
         avatar_seed: "sword-7".to_string(),
     };
     panel!("labelled_header", labelled_case("header", Primitive::EntityHeader(owned)));
@@ -480,7 +480,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         sorted: None,
         wrap: false,
     };
-    let owned_by = |id: &str, owner: &str| QueueItem { cells: vec![player_cell(owner)], ..queue_item(id, "failed", 1, 5, &[]) };
+    let owned_by = |id: &str, owner: &str| QueueItem { cells: vec![user_cell(owner)], ..queue_item(id, "failed", 1, 5, &[]) };
     let queue = WorkQueue {
         columns: vec![owner],
         ..work_queue("failed", vec![owned_by("job-1", "p-1001"), owned_by("job-2", "p-1002")])
@@ -500,9 +500,9 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     );
     panel!("table_noun_no_total", PanelCase::new(PanelState::Ok, Some(body(noun_table(None)))));
     panel!("table_sorted_ascending", PanelCase::new(PanelState::Ok, Some(body(sorted_ascending_table()))));
-    let one_player = || vec![player_row("p-1001", "12", "active", false)];
-    panel!("table_noun_one", PanelCase::new(PanelState::Ok, Some(body(noun_table_of(one_player(), Some(1), None)))));
-    panel!("table_wrap_columns", PanelCase::new(PanelState::Ok, Some(body(wrap_table(one_player())))));
+    let one_user = || vec![user_row("p-1001", "12", "active", false)];
+    panel!("table_noun_one", PanelCase::new(PanelState::Ok, Some(body(noun_table_of(one_user(), Some(1), None)))));
+    panel!("table_wrap_columns", PanelCase::new(PanelState::Ok, Some(body(wrap_table(one_user())))));
     panel!("panel_untitled", PanelCase { title: "", ..PanelCase::new(PanelState::Ok, Some(body(summary()))) });
     panel!(
         "panel_foot_tag",
@@ -533,7 +533,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         icon: String::new(),
         tone: None,
     };
-    let (user, svc) = (Some(actor(CellKind::User, "player", "p-1001")), Some(actor(CellKind::Ref, "svc", "billing")));
+    let (user, svc) = (Some(actor(CellKind::User, "user", "p-1001")), Some(actor(CellKind::Ref, "svc", "billing")));
     panel!(
         "timeline_two_days_older",
         PanelCase::new(
@@ -673,7 +673,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     let header = EntityHeader {
         title: "Anna Kowalska".to_string(),
         crumb: None,
-        subtitle: "player since 2024".to_string(),
+        subtitle: "user since 2024".to_string(),
         status: Some(cell(CellKind::Badge, "active")),
         badges: Vec::new(),
         avatar_seed: "p-1001".to_string(),
@@ -814,9 +814,9 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         foot: None,
         tag: None,
     };
-    let player = entity("player", "p-1001");
+    let user = entity("user", "p-1001");
     let frame_path = format!("/admin/_panel/{MODULE}/{CONTRIBUTION}");
-    let frame_query = vec![("entity".to_string(), render::entity_param(&player))];
+    let frame_query = vec![("entity".to_string(), render::entity_param(&user))];
     let frame_tools = vec![tool(&decl("copy", "Copy", "copy", Then::Invoke))];
     let frame = FormFrame {
         module: MODULE,
@@ -824,7 +824,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         mode: "panel",
         path: &frame_path,
         query: &frame_query,
-        entity: Some(&player),
+        entity: Some(&user),
         actions: &frame_tools,
         csrf: CSRF,
     };
@@ -868,8 +868,8 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     // A form with modes shown again draws the mode its body posted picked, with that mode's
     // submit label.
     let moded_spec = moded_form();
-    let moded_body = posted(&[("_mode", "revoke"), ("player", ""), ("reason", "")]);
-    let moded_errors = BTreeMap::from([("player".to_string(), "is required".to_string())]);
+    let moded_body = posted(&[("_mode", "revoke"), ("user", ""), ("reason", "")]);
+    let moded_errors = BTreeMap::from([("user".to_string(), "is required".to_string())]);
     let moded = FormInstance {
         post_url: format!("/admin/_action/{MODULE}/grant"),
         form_id: FORM_ID.to_string(),
@@ -912,7 +912,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     };
     let ban_spec = ConfirmSpec {
         title: "Ban p-1001?".to_string(),
-        body: "The player is signed out and cannot sign in.".to_string(),
+        body: "The user is signed out and cannot sign in.".to_string(),
         tone: ConfirmTone::Danger,
         impact: vec![
             ("Sessions".to_string(), cell(CellKind::Number, "3")),
@@ -924,7 +924,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         type_to_confirm: Some("p-1001".to_string()),
         confirm_label: "Ban".to_string(),
     };
-    let ban = ActionDecl { danger: true, ..decl("ban", "Ban player", "", Then::Confirm(ban_spec.clone())) };
+    let ban = ActionDecl { danger: true, ..decl("ban", "Ban user", "", Then::Confirm(ban_spec.clone())) };
     push!(plain("modal_confirm_danger_impact_reason", modal(&ban, ModalSpec::Confirm(&ban_spec))));
     let pause_spec = ConfirmSpec {
         body: "Deliveries stop until resumed.".to_string(),
@@ -935,7 +935,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     let pause = decl("pause", "Pause queue", "pause", Then::Confirm(pause_spec.clone()));
     push!(plain("modal_confirm_warn_optional_reason", modal(&pause, ModalSpec::Confirm(&pause_spec))));
     let notice_spec = ConfirmSpec {
-        body: "Players see the notice on their next sign-in.".to_string(),
+        body: "Users see the notice on their next sign-in.".to_string(),
         confirm_label: "Send".to_string(),
         ..confirm("Send the notice?", ConfirmTone::Info)
     };
@@ -974,8 +974,8 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
                 ..field("why", "Why", FieldKind::Text, None)
             },
             Field {
-                placeholder: Some("handle or player id".to_string()),
-                ..field("owner", "Owner", FieldKind::Ref("player".to_string()), None)
+                placeholder: Some("handle or user id".to_string()),
+                ..field("owner", "Owner", FieldKind::Ref("user".to_string()), None)
             },
         ],
         hidden: BTreeMap::new(),
@@ -1087,19 +1087,19 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     push!(plain("reveal_secret_extra", render::fragment(env, "modal.html", "reveal", &extra_flash)));
 
     // ---- row menu and search palette ----
-    let row_entity = entity("player", "p-1001");
+    let row_entity = entity("user", "p-1001");
     let profile = decl("profile", "Open profile", "", Then::Link(Link::Entity(row_entity.clone())));
     // The same row menu with each module up, with economy down, and with a manifest source
     // that has never answered.
     let row_menu = |down: &dyn Fn(&str) -> bool, complete: bool| {
         let row_item = |module: &str, d: &ActionDecl, role: Role| {
-            let d = ActionDecl { point: ActionPoint::RowAction("player".to_string()), ..d.clone() };
+            let d = ActionDecl { point: ActionPoint::RowAction("user".to_string()), ..d.clone() };
             routes::action_item(&operator(role), CSRF, module, &declaring(&d, true), &d, Some(&row_entity))
         };
         let menu_items = vec![
-            row_item("players", &decl("kick", "Kick", "x", Then::Invoke), Role::Admin),
-            row_item("players", &ban, Role::Admin),
-            row_item("players", &profile, Role::Admin),
+            row_item("users", &decl("kick", "Kick", "x", Then::Invoke), Role::Admin),
+            row_item("users", &ban, Role::Admin),
+            row_item("users", &profile, Role::Admin),
             row_item("economy", &grant, Role::Admin),
             row_item("economy", &ActionDecl { min_role: Role::Admin, ..grant.clone() }, Role::Viewer),
         ];
@@ -1111,7 +1111,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
     push!(plain("menu_row_actions_incomplete", row_menu(&|_| false, false)));
     let hit = |title: &str, subtitle: &str, badge: Option<&str>| {
         render::search_hit(&SearchHit {
-            link: Link::Entity(entity("player", subtitle)),
+            link: Link::Entity(entity("user", subtitle)),
             title: title.to_string(),
             subtitle: subtitle.to_string(),
             badge: badge.map(str::to_string),
@@ -1122,8 +1122,8 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         String::new(),
         vec![
             SearchGroupView {
-                module: "players".to_string(),
-                label: "Players".to_string(),
+                module: "users".to_string(),
+                label: "Users".to_string(),
                 icon: "user".to_string(),
                 hits: vec![hit("Anna Kowalska", "p-1001", Some("active")), hit("Annette", "p-2040", None)],
                 error: None,
@@ -1142,8 +1142,8 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         "zzz".to_string(),
         String::new(),
         vec![SearchGroupView {
-            module: "players".to_string(),
-            label: "Players".to_string(),
+            module: "users".to_string(),
+            label: "Users".to_string(),
             icon: "user".to_string(),
             hits: Vec::new(),
             error: None,
@@ -1153,7 +1153,7 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
 
     // ---- each Point's slot through routes::slot; the dashboard, page and entity screens ----
     let tab = || Point::EntityTab {
-        kind: "player".to_string(),
+        kind: "user".to_string(),
         tab: "items".to_string(),
         tab_label: "Items".to_string(),
         columns: 1,
@@ -1166,10 +1166,10 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
             Point::DashboardAttention,
             Point::DashboardPanel,
             Point::DashboardWide,
-            Point::EntityHeader("player".to_string()),
+            Point::EntityHeader("user".to_string()),
             tab(),
-            Point::EntityTabCount { kind: "player".to_string(), tab: "items".to_string() },
-            Point::EntitySummary("player".to_string()),
+            Point::EntityTabCount { kind: "user".to_string(), tab: "items".to_string() },
+            Point::EntitySummary("user".to_string()),
             Point::NavCounter,
         ];
         let roles = [Role::Viewer, Role::Operator, Role::Admin];
@@ -1262,36 +1262,36 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         }));
     }
     push!(plain("screen_entity", {
-        let player = entity("player", "p-1001");
+        let user = entity("user", "p-1001");
         let at = |id: &str, point: Point| {
-            routes::slot(&operator(Role::Viewer), MODULE, &contribution(id, point, Role::Viewer), Some(&player), false)
+            routes::slot(&operator(Role::Viewer), MODULE, &contribution(id, point, Role::Viewer), Some(&user), false)
         };
         let kick = ActionDecl {
-            point: ActionPoint::HeaderAction("player".to_string()),
+            point: ActionPoint::HeaderAction("user".to_string()),
             ..decl("kick", "Kick", "x", Then::Invoke)
         };
         let view = EntityView {
             shell: shell_view("p-1001"),
-            kind_label: "Player".to_string(),
+            kind_label: "User".to_string(),
             entity_id: "p-1001".to_string(),
             avatar_color: render::avatar_color("p-1001"),
             avatar_initials: render::initials("p-1001"),
-            menu_url: Some("/admin/_menu/player/p-1001".to_string()),
-            headers: vec![at("header", Point::EntityHeader("player".to_string()))],
-            summaries: vec![at("summary", Point::EntitySummary("player".to_string()))],
+            menu_url: Some("/admin/_menu/user/p-1001".to_string()),
+            headers: vec![at("header", Point::EntityHeader("user".to_string()))],
+            summaries: vec![at("summary", Point::EntitySummary("user".to_string()))],
             header_actions: vec![routes::action_item(
                 &operator(Role::Viewer),
                 CSRF,
                 MODULE,
                 &declaring(&kick, true),
                 &kick,
-                Some(&player),
+                Some(&user),
             )],
             tabs: vec![TabView {
                 id: "items".to_string(),
                 label: "Items".to_string(),
-                url: "/admin/e/player/p-1001?tab=items".to_string(),
-                counts: vec![at("count", Point::EntityTabCount { kind: "player".to_string(), tab: "items".to_string() })],
+                url: "/admin/e/user/p-1001?tab=items".to_string(),
+                counts: vec![at("count", Point::EntityTabCount { kind: "user".to_string(), tab: "items".to_string() })],
                 down: false,
                 readonly: false,
             }],
@@ -1303,22 +1303,22 @@ pub(super) fn cases(env: &Environment<'_>) -> Vec<Case> {
         screen(env, "entity", &view)
     }));
     push!(plain("screen_entity_tab_tiles", {
-        let player = entity("player", "p-1001");
+        let user = entity("user", "p-1001");
         let at = |id: &str, point: Point| {
-            routes::slot(&operator(Role::Viewer), MODULE, &contribution(id, point, Role::Viewer), Some(&player), false)
+            routes::slot(&operator(Role::Viewer), MODULE, &contribution(id, point, Role::Viewer), Some(&user), false)
         };
-        let tab_tile = || Point::EntityTabTile { kind: "player".to_string(), tab: "items".to_string() };
+        let tab_tile = || Point::EntityTabTile { kind: "user".to_string(), tab: "items".to_string() };
         let tab_view = |id: &str, label: &str, down: bool, readonly: bool| TabView {
             id: id.to_string(),
             label: label.to_string(),
-            url: format!("/admin/e/player/p-1001?tab={id}"),
+            url: format!("/admin/e/user/p-1001?tab={id}"),
             counts: Vec::new(),
             down,
             readonly,
         };
         let view = EntityView {
             shell: shell_view("p-1001"),
-            kind_label: "Player".to_string(),
+            kind_label: "User".to_string(),
             entity_id: "p-1001".to_string(),
             avatar_color: render::avatar_color("p-1001"),
             avatar_initials: render::initials("p-1001"),

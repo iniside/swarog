@@ -10,24 +10,24 @@ async fn a_search_hit_opens_its_entity_or_its_page() {
     let user = uniq("t-search-link");
     let cookie = operator_cookie(&pool, &user).await;
     let decl = SearchDecl {
-        kind: "player".to_string(),
-        label: "Players".to_string(),
+        kind: "user".to_string(),
+        label: "Users".to_string(),
         icon: "user".to_string(),
         deadline_ms: 0,
     };
-    let manifest = Manifest { search: vec![decl], ..module("players", Vec::new(), Vec::new(), false) };
+    let manifest = Manifest { search: vec![decl], ..module("users", Vec::new(), Vec::new(), false) };
     let recording = Recording::new(manifest, &[]);
     let hit = |title: &str, link: Link| SearchHit { link, title: title.to_string(), subtitle: String::new(), badge: None };
     let params = BTreeMap::from([("state".to_string(), "open".to_string())]);
     recording.hits(vec![
-        hit("Anna", Link::Entity(EntityRef { kind: "player".to_string(), id: "p-1".to_string() })),
+        hit("Anna", Link::Entity(EntityRef { kind: "user".to_string(), id: "p-1".to_string() })),
         hit("Open tickets", Link::Page { module: "support".to_string(), page: "queue".to_string(), params }),
     ]);
     let engine = Arc::new(sourced(vec![recording as Arc<dyn controlplane::Provider>]).await);
 
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_search?q=ann").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
-    assert!(raw.contains(r#"href="&#x2f;admin&#x2f;e&#x2f;player&#x2f;p-1""#), "the entity hit opens the entity: {raw}");
+    assert!(raw.contains(r#"href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-1""#), "the entity hit opens the entity: {raw}");
     let page = r#"href="&#x2f;admin&#x2f;p&#x2f;support&#x2f;queue?state=open""#;
     assert!(raw.contains(page), "the page hit opens the page: {raw}");
     assert_eq!(raw.matches(r#"<a class="palette-item"#).count(), 2, "{raw}");
@@ -45,12 +45,12 @@ async fn a_pick_search_answers_the_entities_of_its_kind() {
     let user = uniq("t-search-pick");
     let cookie = operator_cookie(&pool, &user).await;
     let decl = SearchDecl {
-        kind: "player".to_string(),
-        label: "Players".to_string(),
+        kind: "user".to_string(),
+        label: "Users".to_string(),
         icon: "user".to_string(),
         deadline_ms: 0,
     };
-    let manifest = Manifest { search: vec![decl], ..module("players", Vec::new(), Vec::new(), false) };
+    let manifest = Manifest { search: vec![decl], ..module("users", Vec::new(), Vec::new(), false) };
     let recording = Recording::new(manifest, &[]);
     let entity = |kind: &str, id: &str| EntityRef { kind: kind.to_string(), id: id.to_string() };
     let hit = |title: &str, subtitle: &str, link: Link| SearchHit {
@@ -60,15 +60,15 @@ async fn a_pick_search_answers_the_entities_of_its_kind() {
         badge: None,
     };
     recording.hits(vec![
-        hit("Anna#1001", "p-1", Link::Entity(entity("player", "p-1"))),
+        hit("Anna#1001", "p-1", Link::Entity(entity("user", "p-1"))),
         hit("Open tickets", "", Link::Page { module: "support".to_string(), page: "queue".to_string(), params: BTreeMap::new() }),
         hit("Sword", "", Link::Entity(entity("item", "i-1"))),
-        hit("Anna again", "", Link::EntityTab { entity: entity("player", "p-1"), tab: "t".to_string(), params: BTreeMap::new() }),
-        hit("Bob#2002", "p-2", Link::EntityTab { entity: entity("player", "p-2"), tab: "t".to_string(), params: BTreeMap::new() }),
+        hit("Anna again", "", Link::EntityTab { entity: entity("user", "p-1"), tab: "t".to_string(), params: BTreeMap::new() }),
+        hit("Bob#2002", "p-2", Link::EntityTab { entity: entity("user", "p-2"), tab: "t".to_string(), params: BTreeMap::new() }),
     ]);
     let engine = Arc::new(sourced(vec![recording as Arc<dyn controlplane::Provider>]).await);
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_search?pick=1&kind=player&q=a").await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_search?pick=1&kind=user&q=a").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let picks: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}: {raw}"));
     let expected = serde_json::json!({
@@ -176,7 +176,7 @@ async fn a_text_filter_draws_an_input_bound_to_the_panel_url() {
     };
 
     for (rows, state) in [(vec![table_row(None, "Anna")], "ok"), (Vec::new(), "empty")] {
-        let engine = owner_text_engine(players_table(rows)).await;
+        let engine = owner_text_engine(users_table(rows)).await;
         let uri = "/admin/_panel/support/list?region=eu&owner=anna&cursor=c";
         let (status, raw) = portal_get(&engine, &st, &cookie, uri).await;
         assert_eq!(status, StatusCode::OK, "{raw}");
@@ -226,7 +226,7 @@ async fn only_declared_page_params_reach_the_panel_query() {
     let list = contribution("list", Point::Page("queue".to_string()), Role::Viewer);
     let load = contribution("load", Point::DashboardTile, Role::Viewer);
     let manifest = Manifest { pages: vec![page, ops], ..module("support", vec![list, load], Vec::new(), false) };
-    let mut table = players_table(vec![table_row(None, "Anna")]);
+    let mut table = users_table(vec![table_row(None, "Anna")]);
     if let Primitive::DataTable(t) = &mut table {
         let kind = controlplane::FilterKind::Select(vec!["eu".to_string(), "us".to_string()]);
         let tier = controlplane::FilterKind::Enum(vec!["gold".to_string()]);
@@ -306,17 +306,17 @@ async fn only_an_entity_tabs_declared_params_reach_its_panel_query() {
     let user = uniq("t-tab-params");
     let cookie = operator_cookie(&pool, &user).await;
     let tab = |id: &str, params: &[&str]| {
-        let (kind, tab, tab_label) = ("player".to_string(), id.to_string(), id.to_string());
+        let (kind, tab, tab_label) = ("user".to_string(), id.to_string(), id.to_string());
         let params = params.iter().map(|k| k.to_string()).collect();
         contribution(id, Point::EntityTab { kind, tab, tab_label, columns: 1, params }, Role::Viewer)
     };
     let contributions = vec![tab("items", &["owner"]), tab("plain", &[])];
     let manifest = module("inventory", contributions, Vec::new(), false);
-    let table = || answer(players_table(vec![table_row(None, "Anna")]));
+    let table = || answer(users_table(vec![table_row(None, "Anna")]));
     let recording = Recording::new(manifest, &[("items", table()), ("plain", table())]);
     let engine = Arc::new(sourced(vec![recording.clone() as Arc<dyn controlplane::Provider>]).await);
 
-    let uri = "/admin/_panel/inventory/items?entity=player%3Ap1&owner=c1&type=sword&q=ann";
+    let uri = "/admin/_panel/inventory/items?entity=user%3Ap1&owner=c1&type=sword&q=ann";
     let (status, raw) = portal_get(&engine, &st, &cookie, uri).await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let calls = recording.calls();
@@ -327,7 +327,7 @@ async fn only_an_entity_tabs_declared_params_reach_its_panel_query() {
     assert_eq!(req.search.as_deref(), Some("ann"), "the typed keys keep their fields");
     assert!(!raw.contains("sword"), "an undeclared key stays out of the panel's URLs: {raw}");
 
-    let uri = "/admin/_panel/inventory/plain?entity=player%3Ap1&owner=c1";
+    let uri = "/admin/_panel/inventory/plain?entity=user%3Ap1&owner=c1";
     let (status, raw) = portal_get(&engine, &st, &cookie, uri).await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let calls = recording.calls();
@@ -348,33 +348,33 @@ async fn an_entity_pages_query_reaches_the_selected_tabs_panel_through_its_decla
     let user = uniq("t-tab-link");
     let cookie = operator_cookie(&pool, &user).await;
     let tab = |id: &str, params: &[&str]| {
-        let (kind, tab, tab_label) = ("player".to_string(), id.to_string(), id.to_string());
+        let (kind, tab, tab_label) = ("user".to_string(), id.to_string(), id.to_string());
         let params = params.iter().map(|k| k.to_string()).collect();
         contribution(id, Point::EntityTab { kind, tab, tab_label, columns: 1, params }, Role::Viewer)
     };
-    let kind = EntityKindDecl { kind: "player".to_string(), label: "Player".to_string(), icon: String::new() };
+    let kind = EntityKindDecl { kind: "user".to_string(), label: "User".to_string(), icon: String::new() };
     let manifest = Manifest {
         entity_kinds: vec![kind],
-        ..module("players", vec![tab("items", &["owner"]), tab("notes", &["note"])], Vec::new(), false)
+        ..module("users", vec![tab("items", &["owner"]), tab("notes", &["note"])], Vec::new(), false)
     };
-    let table = || answer(players_table(vec![table_row(None, "Anna")]));
+    let table = || answer(users_table(vec![table_row(None, "Anna")]));
     let recording = Recording::new(manifest, &[("items", table()), ("notes", table())]);
     let engine = Arc::new(sourced(vec![recording.clone() as Arc<dyn controlplane::Provider>]).await);
 
     let mut params = BTreeMap::from([("owner".to_string(), "c1".to_string())]);
     params.insert("type".to_string(), "sword".to_string());
     params.insert("note".to_string(), "nzq".to_string());
-    let entity = EntityRef { kind: "player".to_string(), id: "p-1".to_string() };
+    let entity = EntityRef { kind: "user".to_string(), id: "p-1".to_string() };
     let link = controlplane::Link::EntityTab { entity, tab: "items".to_string(), params };
     let uri = crate::render::link_url(&link);
-    assert_eq!(uri, "/admin/e/player/p-1?tab=items&note=nzq&owner=c1&type=sword");
+    assert_eq!(uri, "/admin/e/user/p-1?tab=items&note=nzq&owner=c1&type=sword");
     let (status, raw) = portal_get(&engine, &st, &cookie, &uri).await;
     assert_eq!(status, StatusCode::OK, "{raw}");
-    let panel = "&#x2f;admin&#x2f;_panel&#x2f;players&#x2f;items?entity=player%3Ap-1&amp;owner=c1";
+    let panel = "&#x2f;admin&#x2f;_panel&#x2f;users&#x2f;items?entity=user%3Ap-1&amp;owner=c1";
     assert!(raw.contains(panel), "the tab's declared key reaches its panel URL: {raw}");
     assert!(!raw.contains("sword") && !raw.contains("nzq"), "an undeclared key reaches no panel URL: {raw}");
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/players/items?entity=player%3Ap-1&owner=c1").await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/users/items?entity=user%3Ap-1&owner=c1").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let calls = recording.calls();
     let req = calls.last().expect("the tab panel reaches its provider");

@@ -5,10 +5,10 @@ fn preserves_registration_order() {
     let slots = Slots::new();
     const NAV: Slot<String> = Slot::new("nav");
     slots.contribute(NAV, "home".to_string());
-    slots.contribute(NAV, "players".to_string());
+    slots.contribute(NAV, "users".to_string());
     slots.contribute(NAV, "matches".to_string());
     let got = slots.contributions(NAV);
-    assert_eq!(got, vec!["home", "players", "matches"]);
+    assert_eq!(got, vec!["home", "users", "matches"]);
 }
 
 #[test]

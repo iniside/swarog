@@ -228,7 +228,7 @@ impl DevCA {
 
 impl DevCA {
     /// Builds the CLIENT-facing server config: presents a CA-signed server leaf but
-    /// requires NO client certificate — a real player cannot hold a CA-signed leaf,
+    /// requires NO client certificate — a real client cannot hold a CA-signed leaf,
     /// so the public port authenticates only the SERVER (the client is instead
     /// authenticated per-call, by the bearer token in the client envelope). ALPN is
     /// [`CLIENT_PLANE_ALPN`], never [`ALPN`], so this config can never serve an internal
@@ -240,7 +240,7 @@ impl DevCA {
         ClientPlaneTlsConfig::with_provider(Arc::new(SingleCertAndKey::from(certified)), self.provider.clone())
     }
 
-    /// The key-less trust view of this CA — what a player distribution actually
+    /// The key-less trust view of this CA — what a client distribution actually
     /// holds. Handy for in-process tests dialing a [`crate::ClientPlaneServer`] without
     /// writing the cert to disk first.
     pub fn trust_anchor(&self) -> TrustAnchor {
@@ -254,9 +254,9 @@ impl DevCA {
     }
 
     /// Loads ONLY the CA certificate from a PEM file, yielding a [`TrustAnchor`]. A
-    /// real player holds the anchor cert and NOTHING else — never the signing key
+    /// real client holds the anchor cert and NOTHING else — never the signing key
     /// ([`DevCA::load`] demands both because internal peers must mint leaves; a
-    /// player must not be able to). This is the trust path of `clientcli --ca`.
+    /// client must not be able to). This is the trust path of `clientcli --ca`.
     pub fn load_cert_only(cert_path: &str) -> Result<TrustAnchor, Error> {
         let cert_pem = std::fs::read_to_string(cert_path)
             .map_err(|e| Error::Ca(format!("read CA cert {cert_path:?}: {e}")))?;
@@ -365,7 +365,7 @@ impl TrustAnchor {
     }
 
     /// Builds the CLIENT-facing client config: verifies the server against this
-    /// trust, presents NO client certificate (a player has none to present), TLS
+    /// trust, presents NO client certificate (a client has none to present), TLS
     /// 1.3 only, ALPN [`CLIENT_PLANE_ALPN`]. Against the internal mTLS server this config
     /// MUST fail the handshake (no client cert AND wrong ALPN) — the planes don't
     /// cross.

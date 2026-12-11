@@ -115,7 +115,7 @@
   P.audit = {
     meta: { nav: "audit", crumbs: [plat, ["Audit log"]] },
     render: () => {
-      const topics = ["character.created", "character.deleted", "player.registered", "player.promoted", "player.deleted", "config.changed", "match.finished", "admin.action", "wallet.changed", "friend.requested", "friend.accepted", "friend.removed", "group.created", "group.member_joined", "group.member_left", "group.role_changed"];
+      const topics = ["character.created", "character.deleted", "user.registered", "user.promoted", "user.deleted", "config.changed", "match.finished", "admin.action", "wallet.changed", "friend.requested", "friend.accepted", "friend.removed", "group.created", "group.member_joined", "group.member_left", "group.role_changed"];
       const actors = [...[...new Set(D.audit.filter(a => a.topic === "admin.action").map(a => a.actor))].sort(), "system"];
       const tf = P.auditTopic;
       const list = D.audit.filter(a => !tf || a.topic === tf);
@@ -136,7 +136,7 @@
     render: () => {
       const tiles = [
         { label: "Subscriptions", value: String(D.subs.length), delta: ["active", "paused", "retired"].map(st => `${D.subs.filter(x => x.state === st).length} ${st}`).join(" · ") },
-        { label: "Max lag", value: "273", delta: '<span class="bad-up">wallet.player-promoted.v1 (active)</span>' },
+        { label: "Max lag", value: "273", delta: '<span class="bad-up">wallet.user-promoted.v1 (active)</span>' },
       ].map(t => kpi({ ...t, c: pg("core.events", "KpiTile") })).join("");
       const subsTbl = panel({ c: pg("core.events", "DataTable"), title: "Subscriptions", flush: true,
         body: table({ pager: false, filters: [{ k: "State", v: "any" }], searchPlaceholder: "Subscription id or topic",
@@ -144,13 +144,13 @@
           rows: D.subs.map(s => ({ sel: s.state === "paused", cells: [`<span class="mono" style="font-weight:500">${s.id}</span>`, `<span class="tag">${s.topic}</span>`, s.module, `<span class="mono">${s.cursor}</span>`, lagBar(s), status(s.state)] })),
           rowMenu: () => `<button class="btn sm icon ghost" onclick="UI.toast('Pause · Resume · Retry now','info')">${icon("more")}</button>` }) });
       const s = D.subs.find(x => x.poison);
-      const ch = D.characters.find(c => c.player_id === D.byHandle.kestrel.id && c.name === "Talon");
+      const ch = D.characters.find(c => c.user_id === D.byHandle.kestrel.id && c.name === "Talon");
       const poison = panel({ c: pg("core.events", "PoisonEventResolver"), title: `Paused: <span class="mono">${s.id}</span>`, meta: `since ${s.poison.at}`,
         banner: `<div class="banner err">${icon("alert")} Consumer failed 5× on the same event and stopped to preserve ordering. ${s.lag} events are waiting behind it.</div>`,
         body: `${props([["Event", `<span class="mono">character.created #${s.poison.id}</span>`], ["Consumer", s.module], ["Error", `<span class="mono" style="color:var(--err)">${esc(s.poison.err)}</span>`]])}<div class="code" style="margin-top:10px">{
   "character_id": "${ch.id}",
   "name": "${ch.name}",
-  "player_id": "${ch.player_id}"
+  "user_id": "${ch.user_id}"
 }</div><div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn primary" onclick="UI.toast('Resumed inventory.character-created.v1; its failing event is retried')">${icon("play")} Resume (retry event)</button><button class="btn" onclick="PAGES.skipPoison()">${icon("skip")} Skip event…</button><button class="btn ghost">${icon("download")} Copy payload</button><span class="muted" style="font-size:12px">Fix the consumer first, then Resume. Skip advances the checkpoint past this event.</span></div>` });
       return P.head("Event plane", "Durable topics, subscription checkpoints and lag.", "") + `<div class="grid g-tiles" style="margin-bottom:12px">${tiles}</div><div class="stack">${poison}${subsTbl}</div>`;
     },
@@ -170,14 +170,14 @@
       const grant = panel({ c: pg("wallet", "Form"), title: "Grant or revoke", state: "ok",
         banner: `<div class="banner err">${icon("alert")} Submissions are disabled while wallet-svc is unavailable. Writes are never queued by the portal.</div>`,
         body: () => `<div class="seg" style="margin-bottom:12px"><button class="on">Grant</button><button>Revoke</button></div>` + UI.form({ submit: "Grant", note: "Idempotent per request id.", fields: [
-          { label: "Player", type: "user", typeName: "ref user", value: "MiraVoss", disabled: true },
+          { label: "User", type: "user", typeName: "ref user", value: "MiraVoss", disabled: true },
           { label: "Amount", type: "money", typeName: "i64 + CurrencyCode", value: "500", options: ["EMB", "GLD", "TOK"], disabled: true },
           { label: "Reason", value: "CS ticket #4482", required: true, disabled: true, help: "Shown in the ledger and audit log." },
           { label: "Request id", value: "grant-7c1e0a", mono: true, disabled: true, typeName: "idempotency key" },
         ] }, true) });
       const led = panel({ c: pg("wallet", "DataTable"), title: "Ledger", flush: true, state: "stale", staleText: stale,
-        body: table({ filters: [{ k: "Currency", v: "any" }, { k: "Reason", v: "any" }], searchPlaceholder: "Player or tx id",
-          cols: [{ label: "Time" }, { label: "Player" }, { label: "Currency" }, { label: "Amount", num: true }, { label: "Balance", num: true }, { label: "Reason", wrap: true }, { label: "Tx" }],
+        body: table({ filters: [{ k: "Currency", v: "any" }, { k: "Reason", v: "any" }], searchPlaceholder: "User or tx id",
+          cols: [{ label: "Time" }, { label: "User" }, { label: "Currency" }, { label: "Amount", num: true }, { label: "Balance", num: true }, { label: "Reason", wrap: true }, { label: "Tx" }],
           rows: D.ledger.map(l => [`<span class="mono" style="font-size:11.5px">${l.t}</span>`, userCell(l.who), `<span class="tag">${l.cur}</span>`, `<span class="mono" style="color:${l.amt < 0 ? "var(--err)" : "var(--ok)"}">${l.amt > 0 ? "+" : ""}${l.amt.toLocaleString("en-US")}</span>`, `<span class="mono">${l.bal.toLocaleString("en-US")}</span>`, `<span class="dim">${esc(l.reason)}</span>`, `<span class="mono muted">${l.ref}</span>`]),
           total: "7 of 2.4 M transactions", page: "1 / 98,112" }) });
       return P.head("Currencies & ledger", "wallet module", "") + `<div class="grid g-21" style="margin-bottom:12px">${cur}${grant}</div>${led}`;
@@ -204,13 +204,13 @@
 
   // ---------- access control (authz) ----------
   const az = k => D.authz.find(x => x.kind === k) || D.authz[0];
-  const azPlayer = p => p.client ? `<span class="mono">${p.client}</span>` : userCell(p.player);
+  const azUser = p => p.client ? `<span class="mono">${p.client}</span>` : userCell(p.user);
   const azPoint = (tab) => ({ module: "authz", point: "entity.authzkind.tab", prim: "DataTable", tab });
   const azForm = (title, fields, submit, note, toast) => UI.modal(`${frag({ module: "authz", point: "entity.authzkind.tab", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("shield")}</div><div><h2>${title}</h2>${note ? `<div class="muted" style="font-size:12px">${note}</div>` : ""}</div></div><div class="modal-body">${UI.form({ actions: false, fields })}</div>`, { left: true })}<div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.closeModal();UI.toast('${toast || submit}')">${submit}</button></div>`);
   const azRole = (k, v) => ({ label: "Role", type: "select", typeName: "ref Role", options: az(k).roles.map(r => r.name), value: v || az(k).roles[0].name, required: true });
-  const azHolderFields = [{ label: "Player", help: "A handle (Name#1234) or a player id." }, { label: "Client", mono: true, help: "A client id (dev-game, c_...)." }];
-  const azKey = g => g.client ? `client:${g.client}` : g.player;
-  const azHolder = p => p.startsWith("client:") ? `Client ${p.slice(7)}` : `Player ${p}`;
+  const azHolderFields = [{ label: "User", help: "A handle (Name#1234) or a user id." }, { label: "Client", mono: true, help: "A client id (dev-game, c_...)." }];
+  const azKey = g => g.client ? `client:${g.client}` : g.user;
+  const azHolder = p => p.startsWith("client:") ? `Client ${p.slice(7)}` : `User ${p}`;
   const azMenu = (id, items) => [{ c: { module: "authz", point: "entity.authzkind.row_action", prim: "MenuAction" }, label: "authz", items }];
   UI.defineMenu("authzrole", id => { const [k, r] = id.split("/"); return azMenu(id, [
     { label: "Edit…", icon: "edit", run: `PAGES.azRoleForm('${k}','${r}')` },
@@ -229,8 +229,8 @@
       { label: "Actions", type: "select", typeName: "multi", options: az(k).actions, value: r ? r.actions.join(", ") : "" },
     ], r ? "Save role" : "Create role"); };
   P.azCreator = k => azForm("Creator role", [azRole(k, az(k).creator)], "Set creator role", "The role a module's creator grant gives on a new resource.");
-  P.azGlobalSet = k => azForm("Set a global role", [...azHolderFields, azRole(k)], "Set role", "Replaces the player's or client's global role on this kind.", "Global role set");
-  P.azGrantSet = k => azForm("Grant a role", [{ label: "Resource", required: true, mono: true }, ...azHolderFields, azRole(k)], "Grant", "Replaces the player's or client's role on this resource.", "Role granted");
+  P.azGlobalSet = k => azForm("Set a global role", [...azHolderFields, azRole(k)], "Set role", "Replaces the user's or client's global role on this kind.", "Global role set");
+  P.azGrantSet = k => azForm("Grant a role", [{ label: "Resource", required: true, mono: true }, ...azHolderFields, azRole(k)], "Grant", "Replaces the user's or client's role on this resource.", "Role granted");
   P.azChange = (k, p, r) => azForm(`Change the global role of ${azHolder(p)}`, [azRole(k, r)], "Change role", "", "Global role changed");
   const azC = (title, body, confirm, done) => UI.confirm({ c: { module: "authz", point: "entity.authzkind.row_action", prim: "ConfirmAction" }, title, body, confirm, done });
   P.azDelete = (k, r) => azC(`Delete role ${r}?`, "A role a grant or a global role holds, or the creator role, cannot be deleted.", "Delete role", "Role deleted");
@@ -260,20 +260,20 @@
         rows: k.roles.map(r => [`<span style="font-weight:500">${r.name}</span>${r.full ? ` <span class="tag">full catalog</span>` : ""}`, ...k.actions.map(a => `<span class="toggle ${r.actions.includes(a) ? "on" : ""}" style="cursor:default"></span>`), r.holders]),
         rowMenu: (row, i) => k.roles[i].full ? "" : rowMenuBtn("authzrole", `${k.kind}/${k.roles[i].name}`) }) }),
     global: k => panel({ c: azPoint("global"), title: "Global roles", meta: `${k.global.length}`, flush: true, tools: azTools(["Global role", `PAGES.azGlobalSet('${k.kind}')`, "plus"]),
-      body: table({ pager: false, cols: [{ label: "Holder" }, { label: "Role" }], rows: k.global.map(g => [azPlayer(g), `<span class="mono">${g.role}</span>`]),
+      body: table({ pager: false, cols: [{ label: "Holder" }, { label: "Role" }], rows: k.global.map(g => [azUser(g), `<span class="mono">${g.role}</span>`]),
         rowMenu: (row, i) => rowMenuBtn("authzglobal", `${k.kind}/${azKey(k.global[i])}/${k.global[i].role}`), total: `${k.global.length} holders` }) }),
     grants: k => panel({ c: azPoint("grants"), title: "Grants", meta: `${k.grants.length}`, flush: true, tools: azTools(["Grant", `PAGES.azGrantSet('${k.kind}')`, "plus"]),
-      body: table({ filters: [{ k: "Resource", v: "any" }, { k: "Player", v: "any" }], cols: [{ label: "Resource" }, { label: "Holder" }, { label: "Role" }],
-        rows: k.grants.map(g => [`<span class="mono">${g.resource}</span>`, azPlayer(g), `<span class="mono">${g.role}</span>`]),
+      body: table({ filters: [{ k: "Resource", v: "any" }, { k: "User", v: "any" }], cols: [{ label: "Resource" }, { label: "Holder" }, { label: "Role" }],
+        rows: k.grants.map(g => [`<span class="mono">${g.resource}</span>`, azUser(g), `<span class="mono">${g.role}</span>`]),
         rowMenu: (row, i) => { const g = k.grants[i]; return rowMenuBtn("authzgrant", `${k.kind}/${g.resource}/${azKey(g)}/${g.role}`); }, total: `${k.grants.length} grants` }) }),
     effective: k => {
       const g0 = k.global[0], gr = k.grants[0];
       const gRole = k.roles.find(r => r.name === g0.role), rRole = k.roles.find(r => r.name === gr.role);
       const allows = a => gRole.actions.includes(a) || rRole.actions.includes(a);
       const n = k.actions.filter(allows).length;
-      return panel({ c: azPoint("effective"), title: `Effective access · <span class="mono">${g0.player}</span>`, meta: `${n} of ${k.actions.length}`, flush: true,
+      return panel({ c: azPoint("effective"), title: `Effective access · <span class="mono">${g0.user}</span>`, meta: `${n} of ${k.actions.length}`, flush: true,
         body: `<div class="dim" style="padding:10px 14px;font-size:12.5px">Global role: ${g0.role} · Resource role: ${gr.role} on ${gr.resource}</div>` +
-          table({ pager: false, filters: [{ k: "Player", v: g0.player }, { k: "Resource", v: gr.resource }], cols: [{ label: "Action" }, { label: "Allowed" }, { label: "Global role" }, { label: "Resource role" }],
+          table({ pager: false, filters: [{ k: "User", v: g0.user }, { k: "Resource", v: gr.resource }], cols: [{ label: "Action" }, { label: "Allowed" }, { label: "Global role" }, { label: "Resource role" }],
             rows: k.actions.map(a => [`<span class="mono">${a}</span>`, `<span class="toggle ${allows(a) ? "on" : ""}" style="cursor:default"></span>`,
               gRole.actions.includes(a) ? `<span class="mono">${gRole.name}</span>` : `<span class="muted">—</span>`, rRole.actions.includes(a) ? `<span class="mono">${rRole.name}</span>` : `<span class="muted">—</span>`]) }) });
     },

@@ -87,7 +87,7 @@
     { module: "lore", id: "access", label: "Access", prim: "DataTable" },
     { module: "lore", id: "events", label: "Events", prim: "Timeline" },
   ];
-  // header facts: id (32 hex), registered at, registered by (player handle Name#1234)
+  // header facts: id (32 hex), registered at, registered by (user handle Name#1234)
   const repoMeta = r => {
     let h = 0; for (const ch of r.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     const hex = n => (n >>> 0).toString(16).padStart(8, "0");

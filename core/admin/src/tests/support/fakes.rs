@@ -135,10 +135,10 @@ impl controlplane::Provider for Hung {
     }
 }
 
-/// A `player` list column, the only contribution of module `name`, that never answers
+/// A `user` list column, the only contribution of module `name`, that never answers
 /// within its 50 ms deadline.
 pub(in crate::tests) fn hung_column(name: &str, order: i32) -> Arc<dyn controlplane::Provider> {
-    let decl = ContributionDecl { deadline_ms: 50, ..list_column(name, "player", name, Role::Viewer, order) };
+    let decl = ContributionDecl { deadline_ms: 50, ..list_column(name, "user", name, Role::Viewer, order) };
     Arc::new(Hung { manifest: module(name, vec![decl], Vec::new(), false) })
 }
 
@@ -149,7 +149,7 @@ pub(in crate::tests) enum ChunkAnswer {
     Wrong,
 }
 
-/// A provider whose one `player` list column, under a 100 ms deadline, answers each call
+/// A provider whose one `user` list column, under a 100 ms deadline, answers each call
 /// after the delay and with the answer planned for the call's first ref (none and a cell per
 /// ref by default); it records each call's refs and the instant it started.
 pub(in crate::tests) struct Chunked {
@@ -163,7 +163,7 @@ pub(in crate::tests) const CHUNKED_DEADLINE: Duration = Duration::from_millis(10
 
 impl Chunked {
     pub(in crate::tests) fn new(plan: &[(&str, Duration, ChunkAnswer)]) -> Arc<Chunked> {
-        let decl = ContributionDecl { deadline_ms: 100, ..list_column("level", "player", "Level", Role::Viewer, 0) };
+        let decl = ContributionDecl { deadline_ms: 100, ..list_column("level", "user", "Level", Role::Viewer, 0) };
         Chunked::serving(module("levels", vec![decl], Vec::new(), false), plan)
     }
 

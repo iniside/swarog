@@ -269,7 +269,7 @@ async fn every_method_round_trips_over_a_loopback_edge() {
 
     assert_eq!(face.panel(panel_query()).await.expect("panel"), fixture_panel());
 
-    let search = SearchQuery { module: MODULE.into(), kind: "player".into(), q: "ali".into(), limit: 5 };
+    let search = SearchQuery { module: MODULE.into(), kind: "user".into(), q: "ali".into(), limit: 5 };
     let hits = face.search(search.clone()).await.expect("search");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].link, fixture_link());

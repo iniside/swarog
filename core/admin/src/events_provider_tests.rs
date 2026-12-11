@@ -163,7 +163,7 @@ async fn skip_without_a_previewed_event_is_invalid_without_calling_skip() {
 
 #[test]
 fn consumer_is_the_subscription_id_prefix() {
-    assert_eq!(consumer("audit.player-deleted.v1"), "audit");
+    assert_eq!(consumer("audit.user-deleted.v1"), "audit");
     assert_eq!(consumer("solo"), "solo");
 }
 

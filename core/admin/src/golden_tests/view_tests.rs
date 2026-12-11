@@ -84,9 +84,9 @@ fn queue_and_table_views_carry_the_work_queue_table_contract() {
         page_label(PanelCase { query: posted(&[("cursor", "c2")]), ..table_first_page_case() }),
         serde_json::Value::Null
     );
-    let rows = || vec![player_row("p-1001", "12", "active", false)];
+    let rows = || vec![user_row("p-1001", "12", "active", false)];
     let table = |total: Option<u64>, next: Option<&str>| {
-        PanelCase::new(PanelState::Ok, Some(body(players_table(rows(), total, next))))
+        PanelCase::new(PanelState::Ok, Some(body(users_table(rows(), total, next))))
     };
     assert_eq!(page_label(table(None, Some("c2"))), serde_json::Value::Null, "an unknown total with more pages");
     assert_eq!(page_label(table(None, None)), "1 / 1");
@@ -163,9 +163,9 @@ fn table_list_columns_draw_cells_markers_and_one_banner_per_failed_column() {
     let env = render::env().expect("templates compile");
     let raw = table_list_columns_case().render(&env).expect("renders");
     let (heads, rows) = table_grid(&raw);
-    assert_eq!(heads, ["Player", "<span>Rank</span>", "<span>Guild</span>", "Level <span>↓</span>", "Status"]);
+    assert_eq!(heads, ["User", "<span>Rank</span>", "<span>Guild</span>", "Level <span>↓</span>", "Status"]);
     assert_eq!(rows.len(), 4);
-    assert!(rows[0][1].contains("gold"), "the answered player's cell: {:?}", rows[0]);
+    assert!(rows[0][1].contains("gold"), "the answered user's cell: {:?}", rows[0]);
     for (i, row) in rows.iter().enumerate().skip(1) {
         assert_eq!(row[1], "", "row {i} was not answered: {row:?}");
     }
@@ -175,19 +175,19 @@ fn table_list_columns_draw_cells_markers_and_one_banner_per_failed_column() {
     }
     assert_eq!(raw.matches(r#"<div class="banner warn">"#).count(), 1, "{raw}");
     assert!(raw.contains("Guild column unavailable — guilds module did not answer. Other columns are live."));
-    assert!(raw.contains("1,234 players · showing 1–4"), "the foot counts in the noun: {raw}");
+    assert!(raw.contains("1,234 users · showing 1–4"), "the foot counts in the noun: {raw}");
     let user = &rows[0][0];
     assert!(!user.starts_with("<a "), "a row that opens an entity links the name inside: {user}");
-    assert!(user.contains(r#"<a href="&#x2f;admin&#x2f;e&#x2f;player&#x2f;p-1001""#), "{user}");
+    assert!(user.contains(r#"<a href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-1001""#), "{user}");
 }
 
 /// The labelled draw: `p-1` has a label, `p-2` none.
-fn player_labels() -> Labels {
-    Labels::from([(("player".to_string(), "p-1".to_string()), "Anna#1".to_string())])
+fn user_labels() -> Labels {
+    Labels::from([(("user".to_string(), "p-1".to_string()), "Anna#1".to_string())])
 }
 
-fn player_link(id: &str, text: &str) -> Cell {
-    Cell { link: Some(Link::Entity(entity("player", id))), ..cell(CellKind::User, text) }
+fn user_link(id: &str, text: &str) -> Cell {
+    Cell { link: Some(Link::Entity(entity("user", id))), ..cell(CellKind::User, text) }
 }
 
 /// A table cell drawing its entity as its raw id draws the label where one is held and the
@@ -200,10 +200,10 @@ fn a_table_cell_draws_its_entitys_label_or_its_plain_id() {
     assert_eq!(value(1), "p-1002");
 
     let row = |c: Cell| Row { entity: None, cells: vec![c], highlight: false, item: None, actions: Vec::new() };
-    let rows = vec![row(player_link("p-1", "p-1")), row(player_link("p-2", "p-2")), row(player_link("p-1", "Anna K"))];
+    let rows = vec![row(user_link("p-1", "p-1")), row(user_link("p-2", "p-2")), row(user_link("p-1", "Anna K"))];
     let case = PanelCase {
-        labels: player_labels(),
-        ..PanelCase::new(PanelState::Ok, Some(body(players_table(rows, None, None))))
+        labels: user_labels(),
+        ..PanelCase::new(PanelState::Ok, Some(body(users_table(rows, None, None))))
     };
     let view = case.view();
     let drawn: Vec<&serde_json::Value> =
@@ -217,10 +217,10 @@ fn a_table_cell_draws_its_entitys_label_or_its_plain_id() {
 fn a_timeline_actor_and_target_and_a_queue_entity_draw_the_label_or_the_plain_id() {
     let entry = |id: &str| TimelineEntry {
         at: "2026-11-19T10:00:00Z".to_string(),
-        actor: Some(player_link(id, id)),
+        actor: Some(user_link(id, id)),
         title: None,
         verb: "gifted".to_string(),
-        target: Some(entity("player", id)),
+        target: Some(entity("user", id)),
         summary: String::new(),
         badges: Vec::new(),
         detail: None,
@@ -229,15 +229,15 @@ fn a_timeline_actor_and_target_and_a_queue_entity_draw_the_label_or_the_plain_id
     };
     let timeline =
         Timeline { entries: vec![entry("p-1"), entry("p-2")], cursor_before: None, live: false, days: false, date_only: false };
-    let labelled = |p: Primitive| PanelCase { labels: player_labels(), ..PanelCase::new(PanelState::Ok, Some(body(p))) };
+    let labelled = |p: Primitive| PanelCase { labels: user_labels(), ..PanelCase::new(PanelState::Ok, Some(body(p))) };
     let view = labelled(Primitive::Timeline(timeline)).view();
     let item = |i: usize, part: &str| view["body"]["days"][0]["items"][i][part]["value"].clone();
     assert_eq!([item(0, "actor"), item(0, "target")], ["Anna#1", "Anna#1"]);
-    assert_eq!([item(1, "actor"), item(1, "target")], ["p-2", "player:p-2"]);
+    assert_eq!([item(1, "actor"), item(1, "target")], ["p-2", "user:p-2"]);
 
-    let queued = |id: &str| QueueItem { entity: Some(entity("player", id)), ..queue_item(id, "failed", 1, 5, &[]) };
+    let queued = |id: &str| QueueItem { entity: Some(entity("user", id)), ..queue_item(id, "failed", 1, 5, &[]) };
     let queue = Primitive::WorkQueue(work_queue("failed", vec![queued("p-1"), queued("p-2")]));
-    let both = BTreeMap::from([("player".to_string(), vec!["p-1".to_string(), "p-2".to_string()])]);
+    let both = BTreeMap::from([("user".to_string(), vec!["p-1".to_string(), "p-2".to_string()])]);
     assert_eq!(crate::engine::labels::refs(&queue), both, "each queue item's entity is drawn");
     let view = labelled(queue).view();
     let value = |i: usize| view["body"]["items"][i]["entity"]["value"].clone();
@@ -248,15 +248,15 @@ fn a_timeline_actor_and_target_and_a_queue_entity_draw_the_label_or_the_plain_id
 /// the id, though the body's own `p-1` cell draws the label.
 #[test]
 fn a_list_column_cell_draws_no_label() {
-    let table = match players_table(vec![player_row("p-1", "12", "active", false)], None, None) {
-        Primitive::DataTable(t) => DataTable { list_columns_for: Some("player".to_string()), list_columns_at: 1, ..t },
-        _ => unreachable!("players_table is a DataTable"),
+    let table = match users_table(vec![user_row("p-1", "12", "active", false)], None, None) {
+        Primitive::DataTable(t) => DataTable { list_columns_for: Some("user".to_string()), list_columns_at: 1, ..t },
+        _ => unreachable!("users_table is a DataTable"),
     };
-    let answered = ColumnOutcome::Cells(BTreeMap::from([("p-1".to_string(), player_link("p-1", "p-1"))]));
+    let answered = ColumnOutcome::Cells(BTreeMap::from([("p-1".to_string(), user_link("p-1", "p-1"))]));
     let column =
         ListColumn { module: "friends".to_string(), label: "Friend".to_string(), align: Align::Left, outcome: answered };
     let case = PanelCase {
-        labels: player_labels(),
+        labels: user_labels(),
         list_columns: vec![column],
         ..PanelCase::new(PanelState::Ok, Some(body(Primitive::DataTable(table))))
     };
@@ -269,10 +269,10 @@ fn a_list_column_cell_draws_no_label() {
 /// list, timeline badges, queue item cells and an entity header's status and badges.
 #[test]
 fn labels_refs_collects_every_carrier_arm() {
-    let only = |id: &str| BTreeMap::from([("player".to_string(), vec![id.to_string()])]);
+    let only = |id: &str| BTreeMap::from([("user".to_string(), vec![id.to_string()])]);
     let refs = crate::engine::labels::refs;
 
-    let items = vec![("Owner", player_link("p-1", "p-1")), ("Name", player_link("p-9", "Anna"))];
+    let items = vec![("Owner", user_link("p-1", "p-1")), ("Name", user_link("p-9", "Anna"))];
     let list = Primitive::PropertyList(props(items));
     assert_eq!(refs(&list), only("p-1"), "a property list");
 
@@ -283,7 +283,7 @@ fn labels_refs_collects_every_carrier_arm() {
         verb: "gifted".to_string(),
         target: None,
         summary: String::new(),
-        badges: vec![player_link("p-2", "p-2")],
+        badges: vec![user_link("p-2", "p-2")],
         detail: None,
         icon: String::new(),
         tone: None,
@@ -291,7 +291,7 @@ fn labels_refs_collects_every_carrier_arm() {
     let timeline = Timeline { entries: vec![entry], cursor_before: None, live: false, days: false, date_only: false };
     assert_eq!(refs(&Primitive::Timeline(timeline)), only("p-2"), "timeline badges");
 
-    let item = QueueItem { cells: vec![player_link("p-3", "p-3")], ..queue_item("job-1", "failed", 1, 5, &[]) };
+    let item = QueueItem { cells: vec![user_link("p-3", "p-3")], ..queue_item("job-1", "failed", 1, 5, &[]) };
     assert_eq!(refs(&Primitive::WorkQueue(work_queue("failed", vec![item]))), only("p-3"), "queue item cells");
 
     let header = |status: Option<Cell>, badges: Vec<Cell>| {
@@ -304,8 +304,8 @@ fn labels_refs_collects_every_carrier_arm() {
             avatar_seed: String::new(),
         })
     };
-    assert_eq!(refs(&header(Some(player_link("p-4", "p-4")), Vec::new())), only("p-4"), "a header status");
-    assert_eq!(refs(&header(None, vec![player_link("p-5", "p-5")])), only("p-5"), "a header badge");
+    assert_eq!(refs(&header(Some(user_link("p-4", "p-4")), Vec::new())), only("p-4"), "a header status");
+    assert_eq!(refs(&header(None, vec![user_link("p-5", "p-5")])), only("p-5"), "a header badge");
 }
 
 /// The carrier set has one source: in every golden case, the refs the draw looked a label up
@@ -330,8 +330,8 @@ fn every_golden_draw_asks_a_label_for_exactly_the_refs_its_body_collects() {
 /// `mode_of` records no list column or label: only their draws do.
 #[test]
 fn mode_of_records_neither_a_list_column_nor_a_label() {
-    let column = Point::EntityListColumn { kind: "player".to_string(), label: "Guild".to_string(), align: Align::Left };
-    let label = Point::EntityLabel { kind: "player".to_string() };
+    let column = Point::EntityListColumn { kind: "user".to_string(), label: "Guild".to_string(), align: Align::Left };
+    let label = Point::EntityLabel { kind: "user".to_string() };
     let ((), record) = render::seen::collect(|| {
         render::mode_of(&column, false);
         render::mode_of(&label, false);
@@ -374,13 +374,13 @@ fn table_row_actions_bind_the_row_entity_else_the_panel_entity() {
     let rows = row_bindings(&on_tab);
     let first: Vec<_> = ["inspect", "revoke", "open", "wipe"]
         .iter()
-        .map(|id| (id.to_string(), some("player:p-1001"), some("sess-1")))
+        .map(|id| (id.to_string(), some("user:p-1001"), some("sess-1")))
         .collect();
     assert_eq!(rows[0], first, "an entity-less row binds the panel's entity");
     assert_eq!(rows[1], [("inspect".to_string(), some("device:d-9"), some("sess-2"))], "a row's own entity wins");
     assert!(rows[2].is_empty());
     let url = on_tab["body"]["rows"][0]["actions"][0]["url"].as_str().expect("a url");
-    assert_eq!(url, "/admin/_action/golden/inspect?entity=player%3Ap-1001&item=sess-1");
+    assert_eq!(url, "/admin/_action/golden/inspect?entity=user%3Ap-1001&item=sess-1");
     assert_eq!(action_ids(&on_tab["tools"]), ["export"], "a TableRow action is never a panel tool");
     assert_eq!(on_tab["body"]["row_actions"], true);
 

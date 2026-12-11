@@ -10,7 +10,7 @@ use std::collections::HashMap;
 ///
 /// Deliberately NOT the 2202 plan's `ProcessSpec{protocol,…}` — there is no
 /// protocol fencing to encode, only the plain data a composition root already read
-/// from env before this refactor. QUIC/player-edge runtime HANDLES (`Arc<Mutex<…>>`)
+/// from env before this refactor. QUIC/client-edge runtime HANDLES (`Arc<Mutex<…>>`)
 /// are never carried here — those stay constructed in `main.rs` and are threaded
 /// into a lib's `modules()` as an explicit parameter where needed (`cmd/gateway-svc`,
 /// `cmd/server`), so a checker never allocates a real socket.

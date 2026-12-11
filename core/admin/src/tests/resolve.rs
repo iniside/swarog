@@ -8,12 +8,12 @@ use super::support::*;
 /// leaves it ok.
 #[tokio::test]
 async fn an_unimplemented_row_or_tool_action_is_no_write_affordance() {
-    let decl = contribution("list", Point::Page("players".to_string()), Role::Viewer);
+    let decl = contribution("list", Point::Page("users".to_string()), Role::Viewer);
     let points = [ActionPoint::TableRow("list".to_string()), ActionPoint::PanelTool("list".to_string())];
     for point in points {
         for (implemented, want) in [(false, PanelState::Ok), (true, PanelState::Readonly)] {
             let action = action_decl("ban", point.clone(), implemented);
-            let table = answer(players_table(mixed_rows()));
+            let table = answer(users_table(mixed_rows()));
             let (engine, _) = single(decl.clone(), vec![action], false, table).await;
             let view = resolve(&engine, &decl).await;
             assert_eq!(view.state, want, "{point:?} implemented: {implemented}");
@@ -26,7 +26,7 @@ async fn an_unimplemented_row_or_tool_action_is_no_write_affordance() {
 #[tokio::test]
 async fn a_page_panel_answering_column_cells_is_an_error_or_stale_on_its_cache() {
     let cells = || answer(Primitive::ColumnCells(BTreeMap::from([("p-1".to_string(), text("12"))])));
-    let cold = contribution("summary", Point::Page("players".to_string()), Role::Viewer);
+    let cold = contribution("summary", Point::Page("users".to_string()), Role::Viewer);
     let (engine, rec) = single(cold.clone(), Vec::new(), true, cells()).await;
     let view = resolve(&engine, &cold).await;
     assert_eq!(view.state, PanelState::Error);
@@ -61,7 +61,7 @@ async fn a_panel_filter_on_an_undeclared_key_is_an_error() {
         kind: controlplane::FilterKind::Text,
     };
     let table = |keys: &[&str]| {
-        let mut table = players_table(vec![table_row(None, "Anna")]);
+        let mut table = users_table(vec![table_row(None, "Anna")]);
         if let Primitive::DataTable(t) = &mut table {
             t.filters = keys.iter().map(|k| filter(k)).collect();
         }
@@ -81,7 +81,7 @@ async fn a_panel_filter_on_an_undeclared_key_is_an_error() {
             selectable: false,
         }))
     };
-    let (kind, tab, tab_label) = ("player".to_string(), "items".to_string(), "Items".to_string());
+    let (kind, tab, tab_label) = ("user".to_string(), "items".to_string(), "Items".to_string());
     let point = Point::EntityTab { kind, tab, tab_label, columns: 1, params: vec!["owner".to_string()] };
     let decl = contribution("items", point, Role::Viewer);
     let (engine, rec) = single(decl.clone(), Vec::new(), false, table(&["owner"])).await;
@@ -102,8 +102,8 @@ async fn a_panel_filter_on_an_undeclared_key_is_an_error() {
 /// cell's `more`, is an error with no body.
 #[tokio::test]
 async fn a_panel_answering_a_linked_and_labelled_cell_is_an_error() {
-    let decl = contribution("summary", Point::Page("players".to_string()), Role::Viewer);
-    let both = Cell { label: Some(player_ref("p-1")), ..player_link("p-1", "p-1") };
+    let decl = contribution("summary", Point::Page("users".to_string()), Role::Viewer);
+    let both = Cell { label: Some(user_ref("p-1")), ..user_link("p-1", "p-1") };
     let nested = Cell { more: vec![both.clone()], ..text("Level 12") };
     for (c, at) in [(both, "top"), (nested, "more")] {
         let props = Primitive::PropertyList(PropertyList {
@@ -127,7 +127,7 @@ async fn a_panel_answering_a_linked_and_labelled_cell_is_an_error() {
 async fn panel_queries_differing_only_in_refs_cache_apart() {
     let decl = ContributionDecl {
         cache_ttl_s: Some(3600),
-        ..contribution("summary", Point::Page("players".to_string()), Role::Viewer)
+        ..contribution("summary", Point::Page("users".to_string()), Role::Viewer)
     };
     let props = Primitive::PropertyList(PropertyList {
         items: vec![("Level".to_string(), text("12"))],
@@ -178,22 +178,22 @@ async fn a_two_column_entity_tab_draws_a_grid() {
     let user = uniq("t-tab-grid");
     let cookie = operator_cookie(&pool, &user).await;
     let tab = |id: &str, columns: u8| {
-        let (kind, tab, tab_label, params) = ("player".to_string(), id.to_string(), id.to_string(), Vec::new());
+        let (kind, tab, tab_label, params) = ("user".to_string(), id.to_string(), id.to_string(), Vec::new());
         let point = Point::EntityTab { kind, tab, tab_label, columns, params };
         contribution(id, point, Role::Viewer)
     };
-    let kind = EntityKindDecl { kind: "player".to_string(), label: "Player".to_string(), icon: String::new() };
+    let kind = EntityKindDecl { kind: "user".to_string(), label: "User".to_string(), icon: String::new() };
     let manifest = Manifest {
         entity_kinds: vec![kind],
-        ..module("players", vec![tab("stats", 2), tab("notes", 1)], Vec::new(), false)
+        ..module("users", vec![tab("stats", 2), tab("notes", 1)], Vec::new(), false)
     };
     let provider: Arc<dyn controlplane::Provider> = Recording::new(manifest, &[]);
     let engine = Arc::new(sourced(vec![provider]).await);
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/player/p-1?tab=stats").await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/user/p-1?tab=stats").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     assert!(raw.contains(r#"<div class="grid g-2">"#), "{raw}");
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/player/p-1?tab=notes").await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/user/p-1?tab=notes").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     assert!(!raw.contains(r#"<div class="grid g-2">"#), "{raw}");
 
@@ -208,20 +208,20 @@ async fn a_row_is_clickable_only_when_its_kind_has_an_entity_header() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-row-link");
     let cookie = operator_cookie(&pool, &user).await;
-    let page = contribution("list", Point::Page("players".to_string()), Role::Viewer);
-    let header = contribution("header", Point::EntityHeader("player".to_string()), Role::Viewer);
+    let page = contribution("list", Point::Page("users".to_string()), Role::Viewer);
+    let header = contribution("header", Point::EntityHeader("user".to_string()), Role::Viewer);
     let inspect = action_decl("guild.inspect", ActionPoint::RowAction("guild".to_string()), true);
     let provider: Arc<dyn controlplane::Provider> = Recording::new(
-        module("players", vec![page, header], vec![inspect], true),
-        &[("list", answer(players_table(mixed_rows())))],
+        module("users", vec![page, header], vec![inspect], true),
+        &[("list", answer(users_table(mixed_rows())))],
     );
     let engine = Arc::new(sourced(vec![provider]).await);
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, PLAYERS_PANEL).await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, USERS_PANEL).await;
     assert_eq!(status, StatusCode::OK, "{raw}");
-    assert!(raw.contains(r#"<tr class="clickable" data-href="&#x2f;admin&#x2f;e&#x2f;player&#x2f;p-1">"#), "{raw}");
-    assert!(raw.contains(r#"<tr class="clickable" data-href="&#x2f;admin&#x2f;e&#x2f;player&#x2f;p-2">"#), "{raw}");
-    assert_eq!(raw.matches(r#"<tr class="clickable""#).count(), 2, "only the player rows open a page: {raw}");
+    assert!(raw.contains(r#"<tr class="clickable" data-href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-1">"#), "{raw}");
+    assert!(raw.contains(r#"<tr class="clickable" data-href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-2">"#), "{raw}");
+    assert_eq!(raw.matches(r#"<tr class="clickable""#).count(), 2, "only the user rows open a page: {raw}");
     assert!(!raw.contains("&#x2f;e&#x2f;guild"), "a kind with no EntityHeader has no entity page: {raw}");
     let menu = r#"data-menu-url="&#x2f;admin&#x2f;_menu&#x2f;guild&#x2f;g-7""#;
     assert!(raw.contains(menu), "the guild row keeps its menu: {raw}");
@@ -239,7 +239,7 @@ async fn a_row_menu_group_of_a_down_module_is_unavailable_and_disabled() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-menu-down");
     let cookie = operator_cookie(&pool, &user).await;
-    let row_action = |id: &str| action_decl(id, ActionPoint::RowAction("player".to_string()), true);
+    let row_action = |id: &str| action_decl(id, ActionPoint::RowAction("user".to_string()), true);
     let face = |name: &str, action: &str| {
         let provider: Arc<dyn controlplane::Provider> =
             Recording::new(module(name, Vec::new(), vec![row_action(action)], true), &[]);
@@ -261,7 +261,7 @@ async fn a_row_menu_group_of_a_down_module_is_unavailable_and_disabled() {
     assert!(engine.snapshot().module_ok("accounts"));
     assert!(!engine.snapshot().module_ok("wallet"), "wallet keeps its last-good manifest, unhealthy");
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_menu/player/p-1").await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_menu/user/p-1").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     assert!(raw.starts_with(r#"<div class="menu" data-menu-popup="" data-state="ok">"#), "{raw}");
     let unavailable = r#"<span style="color:var(--err)">unavailable</span>"#;
@@ -293,7 +293,7 @@ async fn a_source_that_never_answered_marks_the_page_and_menu_root_error() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-root-incomplete");
     let cookie = operator_cookie(&pool, &user).await;
-    let row_action = |id: &str| action_decl(id, ActionPoint::RowAction("player".to_string()), true);
+    let row_action = |id: &str| action_decl(id, ActionPoint::RowAction("user".to_string()), true);
     let face = |name: &str, action: &str| flaky(vec![Recording::new(module(name, Vec::new(), vec![row_action(action)], true), &[])]);
     let (accounts, wallet) = (face("accounts", "suspend"), face("wallet", "grant"));
     wallet.down.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -313,7 +313,7 @@ async fn a_source_that_never_answered_marks_the_page_and_menu_root_error() {
     let (status, page) = portal_get(&engine, &st, &cookie, "/admin").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(&page_root("error")), "{page}");
-    let (status, menu) = portal_get(&engine, &st, &cookie, "/admin/_menu/player/p-1").await;
+    let (status, menu) = portal_get(&engine, &st, &cookie, "/admin/_menu/user/p-1").await;
     assert_eq!(status, StatusCode::OK, "{menu}");
     assert!(menu.starts_with(&menu_root("error")), "{menu}");
     assert!(menu.contains(r#"<div class="menu-group" data-state="ok"><span>accounts</span>"#), "{menu}");
@@ -325,7 +325,7 @@ async fn a_source_that_never_answered_marks_the_page_and_menu_root_error() {
     let (status, page) = portal_get(&engine, &st, &cookie, "/admin").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(&page_root("ok")), "{page}");
-    let (status, menu) = portal_get(&engine, &st, &cookie, "/admin/_menu/player/p-1").await;
+    let (status, menu) = portal_get(&engine, &st, &cookie, "/admin/_menu/user/p-1").await;
     assert_eq!(status, StatusCode::OK, "{menu}");
     assert!(menu.starts_with(&menu_root("ok")) && menu.contains("<span>wallet</span>"), "{menu}");
 
@@ -340,10 +340,10 @@ async fn a_tab_of_a_down_module_draws_the_error_dot() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-tab-down");
     let cookie = operator_cookie(&pool, &user).await;
-    let accounts = player_owner(module("accounts", vec![player_tab("profile", "profile")], Vec::new(), true));
+    let accounts = user_owner(module("accounts", vec![user_tab("profile", "profile")], Vec::new(), true));
     let accounts = flaky(vec![Recording::new(accounts, &[])]);
-    let count = Point::EntityTabCount { kind: "player".to_string(), tab: "wallet".to_string() };
-    let wallet_tab = vec![player_tab("balances", "wallet"), contribution("balance-count", count, Role::Viewer)];
+    let count = Point::EntityTabCount { kind: "user".to_string(), tab: "wallet".to_string() };
+    let wallet_tab = vec![user_tab("balances", "wallet"), contribution("balance-count", count, Role::Viewer)];
     let wallet = module("wallet", wallet_tab, Vec::new(), true);
     let wallet = flaky(vec![Recording::new(wallet, &[])]);
     let engine = Arc::new(Engine::new());
@@ -357,7 +357,7 @@ async fn a_tab_of_a_down_module_draws_the_error_dot() {
     refresh_once(&engine).await;
     assert!(!engine.snapshot().module_ok("wallet"));
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/player/p-1").await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/user/p-1").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let dot = r#"<span class="dot err" title="module unavailable"></span>"#;
     let again = "a down tab loads no count that would dot it again";
@@ -377,8 +377,8 @@ async fn a_readonly_decl_forces_the_readonly_state_with_its_text() {
     let user = uniq("t-readonly-decl");
     let cookie = operator_cookie(&pool, &user).await;
     let reason = "Read-only: storage exposes saves for inspection only.";
-    let saves = ContributionDecl { readonly: Some(reason.to_string()), ..player_tab("saves", "saves") };
-    let storage = player_owner(module("storage", vec![saves, player_tab("quota", "quota")], Vec::new(), true));
+    let saves = ContributionDecl { readonly: Some(reason.to_string()), ..user_tab("saves", "saves") };
+    let storage = user_owner(module("storage", vec![saves, user_tab("quota", "quota")], Vec::new(), true));
     let props = || {
         let items = vec![("Slots".to_string(), text("3"))];
         Primitive::PropertyList(PropertyList { items, columns: 1, item: None, code: None })
@@ -386,17 +386,17 @@ async fn a_readonly_decl_forces_the_readonly_state_with_its_text() {
     let storage = Recording::new(storage, &[("saves", answer(props())), ("quota", answer(props()))]);
     let engine = Arc::new(sourced(vec![storage as Arc<dyn controlplane::Provider>]).await);
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/player/p-1").await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/user/p-1").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let lock = r#"<span class="muted" title="read-only">"#;
     assert!(tab_button(&raw, "saves").contains(lock), "{raw}");
     assert!(!tab_button(&raw, "quota").contains(lock), "{raw}");
 
-    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/storage/saves?entity=player:p-1").await;
+    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/storage/saves?entity=user:p-1").await;
     assert!(raw.contains(r#"data-state="readonly""#), "{raw}");
     assert!(raw.contains(&format!("{reason}</div>")), "the declared text is the banner: {raw}");
     assert!(!raw.contains("does not accept remote edits"), "{raw}");
-    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/storage/quota?entity=player:p-1").await;
+    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/storage/quota?entity=user:p-1").await;
     assert!(raw.contains(r#"data-state="ok""#), "{raw}");
 
     cleanup_user(&pool, &user).await;
@@ -414,16 +414,16 @@ async fn only_the_selected_tabs_tiles_draw_above_its_panels() {
         contribution(id, Point::EntityTabTile { kind: kind.to_string(), tab: tab.to_string() }, Role::Viewer)
     };
     let contributions = vec![
-        player_tab("items", "items"),
-        player_tab("history", "history"),
-        tile("items-tile", "player", "items"),
-        tile("history-tile", "player", "history"),
+        user_tab("items", "items"),
+        user_tab("history", "history"),
+        tile("items-tile", "user", "items"),
+        tile("history-tile", "user", "history"),
         tile("guild-tile", "guild", "items"),
     ];
-    let inventory = player_owner(module("inventory", contributions, Vec::new(), false));
+    let inventory = user_owner(module("inventory", contributions, Vec::new(), false));
     let engine = Arc::new(sourced(vec![Recording::new(inventory, &[]) as Arc<dyn controlplane::Provider>]).await);
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/player/p-1?tab=items").await;
+    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/user/p-1?tab=items").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let url = |id: &str| format!("&#x2f;admin&#x2f;_panel&#x2f;inventory&#x2f;{id}?");
     let at = raw.find(r#"<div class="grid g-tiles""#).unwrap_or_else(|| panic!("a tiles row in {raw}"));
@@ -445,15 +445,15 @@ async fn a_tool_on_a_readonly_contribution_is_disabled_and_its_post_refused() {
     let user = uniq("t-readonly-tool");
     let cookie = operator_cookie(&pool, &user).await;
     let reason = "Read-only: storage exposes saves for inspection only.";
-    let saves = ContributionDecl { readonly: Some(reason.to_string()), ..player_tab("saves", "saves") };
+    let saves = ContributionDecl { readonly: Some(reason.to_string()), ..user_tab("saves", "saves") };
     let wipe = action_decl("wipe", ActionPoint::PanelTool("saves".to_string()), true);
-    let storage = player_owner(module("storage", vec![saves], vec![wipe], true));
+    let storage = user_owner(module("storage", vec![saves], vec![wipe], true));
     let items = vec![("Slots".to_string(), text("3"))];
     let props = Primitive::PropertyList(PropertyList { items, columns: 1, item: None, code: None });
     let storage = Recording::new(storage, &[("saves", answer(props))]);
     let engine = Arc::new(sourced(vec![storage.clone() as Arc<dyn controlplane::Provider>]).await);
 
-    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/storage/saves?entity=player:p-1").await;
+    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/storage/saves?entity=user:p-1").await;
     assert!(raw.contains(&format!(r#"disabled title="{reason}""#)), "{raw}");
     let (status, raw) = portal_post(&engine, &st, &cookie, "/admin/_action/storage/wipe", "_csrf=csrf").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{raw}");

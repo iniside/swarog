@@ -59,8 +59,8 @@ pub(in crate::tests) fn table_row(entity: Option<(&str, &str)>, name: &str) -> R
     }
 }
 
-/// A two-column table whose `player` list columns go after its first column.
-pub(in crate::tests) fn players_table(rows: Vec<Row>) -> Primitive {
+/// A two-column table whose `user` list columns go after its first column.
+pub(in crate::tests) fn users_table(rows: Vec<Row>) -> Primitive {
     let column = |key: &str, label: &str| controlplane::Column {
         key: key.to_string(),
         label: label.to_string(),
@@ -77,45 +77,45 @@ pub(in crate::tests) fn players_table(rows: Vec<Row>) -> Primitive {
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
-        list_columns_for: Some("player".to_string()),
+        list_columns_for: Some("user".to_string()),
         list_columns_at: 1,
         item_noun: None,
     })
 }
 
-/// Two players, a guild and a row with no entity, in that order around the guild.
+/// Two users, a guild and a row with no entity, in that order around the guild.
 pub(in crate::tests) fn mixed_rows() -> Vec<Row> {
     vec![
-        table_row(Some(("player", "p-1")), "Anna"),
+        table_row(Some(("user", "p-1")), "Anna"),
         table_row(Some(("guild", "g-7")), "Night Owls"),
         table_row(None, "system"),
-        table_row(Some(("player", "p-2")), "Bjorn"),
+        table_row(Some(("user", "p-2")), "Bjorn"),
     ]
 }
 
-/// `count` distinct player ids, `p-0000` upwards.
-pub(in crate::tests) fn player_ids(count: usize) -> Vec<String> {
+/// `count` distinct user ids, `p-0000` upwards.
+pub(in crate::tests) fn user_ids(count: usize) -> Vec<String> {
     (0..count).map(|i| format!("p-{i:04}")).collect()
 }
 
-/// A `player` label, `handle`, under a 100 ms deadline.
-pub(in crate::tests) fn player_label(min_role: Role) -> ContributionDecl {
-    let point = Point::EntityLabel { kind: "player".to_string() };
+/// A `user` label, `handle`, under a 100 ms deadline.
+pub(in crate::tests) fn user_label(min_role: Role) -> ContributionDecl {
+    let point = Point::EntityLabel { kind: "user".to_string() };
     ContributionDecl { deadline_ms: 100, ..contribution("handle", point, min_role) }
 }
 
-/// Module `accounts` declaring the `player` kind, with `label` as its one contribution.
+/// Module `accounts` declaring the `user` kind, with `label` as its one contribution.
 pub(in crate::tests) fn label_owner(label: ContributionDecl) -> Manifest {
-    player_owner(module("accounts", vec![label], Vec::new(), false))
+    user_owner(module("accounts", vec![label], Vec::new(), false))
 }
 
-pub(in crate::tests) fn player_ref(id: &str) -> EntityRef {
-    EntityRef { kind: "player".to_string(), id: id.to_string() }
+pub(in crate::tests) fn user_ref(id: &str) -> EntityRef {
+    EntityRef { kind: "user".to_string(), id: id.to_string() }
 }
 
-/// A cell linking player `id` that draws `value`.
-pub(in crate::tests) fn player_link(id: &str, value: &str) -> Cell {
-    Cell { link: Some(controlplane::Link::Entity(player_ref(id))), ..text(value) }
+/// A cell linking user `id` that draws `value`.
+pub(in crate::tests) fn user_link(id: &str, value: &str) -> Cell {
+    Cell { link: Some(controlplane::Link::Entity(user_ref(id))), ..text(value) }
 }
 
 /// `mixed_rows` with each entity row's name cell drawing its entity as its raw id.
@@ -132,7 +132,7 @@ pub(in crate::tests) fn drawn_rows() -> Vec<Row> {
 }
 
 pub(in crate::tests) fn labelled(pairs: &[(&str, &str)]) -> labels::Labels {
-    pairs.iter().map(|(id, text)| (("player".to_string(), id.to_string()), text.to_string())).collect()
+    pairs.iter().map(|(id, text)| (("user".to_string(), id.to_string()), text.to_string())).collect()
 }
 
 /// An entity tab declared with `columns: 2` lays its panels out in a two-column grid; a
@@ -150,16 +150,16 @@ pub(in crate::tests) fn kpi_tile(series: Vec<f64>, capacity: Option<(f64, f64)>)
     }
 }
 
-pub(in crate::tests) fn player_tab(id: &str, tab: &str) -> ContributionDecl {
-    let (kind, tab, tab_label) = ("player".to_string(), tab.to_string(), tab.to_string());
+pub(in crate::tests) fn user_tab(id: &str, tab: &str) -> ContributionDecl {
+    let (kind, tab, tab_label) = ("user".to_string(), tab.to_string(), tab.to_string());
     contribution(id, Point::EntityTab { kind, tab, tab_label, columns: 1, params: Vec::new() }, Role::Viewer)
 }
 
-/// `module` declaring the `player` entity kind.
-pub(in crate::tests) fn player_owner(module: Manifest) -> Manifest {
-    let player =
-        controlplane::EntityKindDecl { kind: "player".to_string(), label: "Player".to_string(), icon: String::new() };
-    Manifest { entity_kinds: vec![player], ..module }
+/// `module` declaring the `user` entity kind.
+pub(in crate::tests) fn user_owner(module: Manifest) -> Manifest {
+    let user =
+        controlplane::EntityKindDecl { kind: "user".to_string(), label: "User".to_string(), icon: String::new() };
+    Manifest { entity_kinds: vec![user], ..module }
 }
 
 /// A form of no fields switching between `modes`.
@@ -213,7 +213,7 @@ pub(in crate::tests) fn reason_spec(reason: controlplane::ReasonReq) -> controlp
 
 /// A modal `Then::Form` row action of no fields.
 pub(in crate::tests) fn modal_form(id: &str) -> ActionDecl {
-    let point = ActionPoint::RowAction("player".to_string());
+    let point = ActionPoint::RowAction("user".to_string());
     ActionDecl { then: Then::Form(moded_spec(Vec::new())), ..action_decl(id, point, true) }
 }
 
@@ -247,7 +247,7 @@ pub(in crate::tests) fn plain_field(key: &str, kind: controlplane::FieldKind, de
 /// A modal `Then::Form` row action of `fields`.
 pub(in crate::tests) fn modal_form_of(id: &str, fields: Vec<controlplane::Field>) -> ActionDecl {
     let spec = controlplane::FormSpec { fields, ..moded_spec(Vec::new()) };
-    let point = ActionPoint::RowAction("player".to_string());
+    let point = ActionPoint::RowAction("user".to_string());
     ActionDecl { then: Then::Form(spec), ..action_decl(id, point, true) }
 }
 

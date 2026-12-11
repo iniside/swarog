@@ -120,7 +120,7 @@ fn props() -> Primitive {
 
 fn tile(unit: Option<&str>) -> Primitive {
     Primitive::KpiTile(KpiTile {
-        label: "Players".to_string(),
+        label: "Users".to_string(),
         value: "12".to_string(),
         unit: unit.map(str::to_string),
         delta: None,
@@ -266,7 +266,7 @@ async fn a_writes_false_panel_is_readonly_only_with_a_write_affordance() {
 /// is an error showing the copy's value and unit; a non-tile expired copy shows no value.
 #[tokio::test]
 async fn a_failed_kpi_tile_is_stale_on_a_fresh_copy_and_an_error_with_an_expired_value() {
-    let fresh = ContributionDecl { cache_ttl_s: Some(3600), ..panel("players", Role::Viewer) };
+    let fresh = ContributionDecl { cache_ttl_s: Some(3600), ..panel("users", Role::Viewer) };
     let (engine, scripted) = single(fresh.clone(), Vec::new(), true, body(tile(Some("k")))).await;
     assert_eq!(resolve_admin(&engine, &fresh).await.state, PanelState::Ok);
     scripted.reply(Reply::Fail(opsapi::Error::internal("boom")));

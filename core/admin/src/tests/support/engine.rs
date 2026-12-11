@@ -2,13 +2,13 @@
 
 use super::*;
 
-/// Each module behind its own source: `players` serves the table page, `levels` (Level),
-/// `guilds` (Guild) and `secrets` (Secret, admin only) are `player` list columns, and
+/// Each module behind its own source: `users` serves the table page, `levels` (Level),
+/// `guilds` (Guild) and `secrets` (Secret, admin only) are `user` list columns, and
 /// `members` (Members) is a `guild` list column. Level answers `p-1`, and `g-7` too, which
-/// no `player` row may draw.
+/// no `user` row may draw.
 pub(in crate::tests) struct Fleet {
     engine: Arc<Engine>,
-    pub(in crate::tests) players: Arc<Recording>,
+    pub(in crate::tests) users: Arc<Recording>,
     pub(in crate::tests) levels: Arc<Recording>,
     pub(in crate::tests) guilds: Arc<Recording>,
     secrets: Arc<Recording>,
@@ -16,34 +16,34 @@ pub(in crate::tests) struct Fleet {
 }
 
 impl Fleet {
-    pub(in crate::tests) async fn new(table: Primitive, guild: Answer, players_write: bool, players_actions: Vec<ActionDecl>) -> Fleet {
-        let page = contribution("list", Point::Page("players".to_string()), Role::Viewer);
-        Fleet::serving(page, table, guild, players_write, players_actions).await
+    pub(in crate::tests) async fn new(table: Primitive, guild: Answer, users_write: bool, users_actions: Vec<ActionDecl>) -> Fleet {
+        let page = contribution("list", Point::Page("users".to_string()), Role::Viewer);
+        Fleet::serving(page, table, guild, users_write, users_actions).await
     }
 
-    /// The fleet with `page` as the players page's declaration.
+    /// The fleet with `page` as the users page's declaration.
     pub(in crate::tests) async fn serving(
         page: ContributionDecl,
         table: Primitive,
         guild: Answer,
-        players_write: bool,
-        players_actions: Vec<ActionDecl>,
+        users_write: bool,
+        users_actions: Vec<ActionDecl>,
     ) -> Fleet {
-        let players = Recording::new(
-            module("players", vec![page], players_actions, players_write),
+        let users = Recording::new(
+            module("users", vec![page], users_actions, users_write),
             &[("list", answer(table))],
         );
         let levels_cells = BTreeMap::from([("p-1".to_string(), text("12")), ("g-7".to_string(), text("99"))]);
         let levels = Recording::new(
-            module("levels", vec![list_column("level", "player", "Level", Role::Viewer, 0)], Vec::new(), false),
+            module("levels", vec![list_column("level", "user", "Level", Role::Viewer, 0)], Vec::new(), false),
             &[("level", answer(Primitive::ColumnCells(levels_cells)))],
         );
         let guilds = Recording::new(
-            module("guilds", vec![list_column("guild", "player", "Guild", Role::Viewer, 1)], Vec::new(), false),
+            module("guilds", vec![list_column("guild", "user", "Guild", Role::Viewer, 1)], Vec::new(), false),
             &[("guild", guild)],
         );
         let secrets = Recording::new(
-            module("secrets", vec![list_column("secret", "player", "Secret", Role::Admin, 2)], Vec::new(), false),
+            module("secrets", vec![list_column("secret", "user", "Secret", Role::Admin, 2)], Vec::new(), false),
             &[("secret", answer(Primitive::ColumnCells(BTreeMap::new())))],
         );
         let members = Recording::new(
@@ -51,10 +51,10 @@ impl Fleet {
             &[("members", answer(Primitive::ColumnCells(BTreeMap::new())))],
         );
         let providers: Vec<Arc<dyn controlplane::Provider>> =
-            vec![players.clone(), levels.clone(), guilds.clone(), secrets.clone(), members.clone()];
+            vec![users.clone(), levels.clone(), guilds.clone(), secrets.clone(), members.clone()];
         let engine = Arc::new(sourced(providers).await);
         assert_eq!(engine.snapshot().modules.len(), 5, "every source's manifest is routed");
-        Fleet { engine, players, levels, guilds, secrets, members }
+        Fleet { engine, users, levels, guilds, secrets, members }
     }
 
     pub(in crate::tests) async fn get(&self, st: &Arc<AdminState>, cookie: &str, uri: &str) -> (StatusCode, String) {
@@ -77,12 +77,12 @@ pub(in crate::tests) async fn sourced(providers: Vec<Arc<dyn controlplane::Provi
     engine
 }
 
-pub(in crate::tests) const PLAYERS_PANEL: &str = "/admin/_panel/players/list";
+pub(in crate::tests) const USERS_PANEL: &str = "/admin/_panel/users/list";
 
 pub(in crate::tests) const GUILD_MARKER: &str = r#"<span class="muted" title="guilds module unavailable">"#;
 
 /// The page as an operator sees it with Guild failing as `guild`: one call per allowed
-/// `player` column with the page's player ids in row order, none for the admin-only or the
+/// `user` column with the page's user ids in row order, none for the admin-only or the
 /// `guild` column, Level's cell at `list_columns_at` for the row it answered and empty
 /// elsewhere, and Guild's marker in every row with exactly one warn banner.
 pub(in crate::tests) async fn assert_one_fan_out_with_guild_failing(guild: Answer, why: &str) {
@@ -90,22 +90,22 @@ pub(in crate::tests) async fn assert_one_fan_out_with_guild_failing(guild: Answe
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-cols");
     let cookie = operator_cookie(&pool, &user).await;
-    let fleet = Fleet::new(players_table(mixed_rows()), guild, true, Vec::new()).await;
+    let fleet = Fleet::new(users_table(mixed_rows()), guild, true, Vec::new()).await;
 
-    let (status, raw) = fleet.get(&st, &cookie, PLAYERS_PANEL).await;
+    let (status, raw) = fleet.get(&st, &cookie, USERS_PANEL).await;
     assert_eq!(status, StatusCode::OK, "{why}: {raw}");
     assert!(raw.contains(r#"data-state="ok""#), "{why}: {raw}");
     let refs = vec!["p-1".to_string(), "p-2".to_string()];
     for (name, column) in [("levels", &fleet.levels), ("guilds", &fleet.guilds)] {
         let calls = column.calls();
         assert_eq!(calls.len(), 1, "{why}: {name} is called once per page: {calls:?}");
-        assert_eq!(calls[0].refs, refs, "{why}: {name} gets the player ids in row order");
+        assert_eq!(calls[0].refs, refs, "{why}: {name} gets the user ids in row order");
         assert_eq!(calls[0].entity, None, "{why}: {name}");
     }
     assert!(fleet.secrets.calls().is_empty(), "{why}: a column above the operator's role is never called");
     assert!(fleet.members.calls().is_empty(), "{why}: a column of another kind is never called");
-    assert_eq!(fleet.players.calls().len(), 1, "{why}");
-    assert!(fleet.players.calls()[0].refs.is_empty(), "{why}: a page panel's own query carries no refs");
+    assert_eq!(fleet.users.calls().len(), 1, "{why}");
+    assert!(fleet.users.calls()[0].refs.is_empty(), "{why}: a page panel's own query carries no refs");
 
     let (heads, rows) = table_grid(&raw);
     assert_eq!(heads, ["Name", "<span>Level</span>", "<span>Guild</span>", "Status"], "{why}");
@@ -127,17 +127,17 @@ pub(in crate::tests) async fn assert_one_fan_out_with_guild_failing(guild: Answe
 /// Far past every deadline below, so a fan-out that never returns fails instead of hanging.
 pub(in crate::tests) const HANG_GUARD: Duration = Duration::from_secs(3600);
 
-/// The `player` fan-out of `p-1` and `p-2` for an admin, and the virtual time it took.
+/// The `user` fan-out of `p-1` and `p-2` for an admin, and the virtual time it took.
 pub(in crate::tests) async fn fan_out_guarded(engine: &Engine) -> (Vec<columns::ListColumn>, Duration) {
     fan_out_refs(engine, vec!["p-1".to_string(), "p-2".to_string()]).await
 }
 
-/// The `player` fan-out of `refs` for an admin, and the virtual time it took.
+/// The `user` fan-out of `refs` for an admin, and the virtual time it took.
 pub(in crate::tests) async fn fan_out_refs(engine: &Engine, refs: Vec<String>) -> (Vec<columns::ListColumn>, Duration) {
     let operator = Operator { login: "ops".to_string(), role: Role::Admin };
     let snapshot = engine.snapshot();
     let start = tokio::time::Instant::now();
-    let fanned = tokio::time::timeout(HANG_GUARD, columns::fan_out(&snapshot, &operator, "player", refs))
+    let fanned = tokio::time::timeout(HANG_GUARD, columns::fan_out(&snapshot, &operator, "user", refs))
         .await
         .expect("the fan-out returns once its deadlines elapse");
     (fanned, start.elapsed())
@@ -203,7 +203,7 @@ pub(in crate::tests) async fn region_select_engine() -> Arc<Engine> {
     };
     let list = contribution("list", Point::Page("queue".to_string()), Role::Viewer);
     let manifest = Manifest { pages: vec![page], ..module("support", vec![list], Vec::new(), false) };
-    let mut table = players_table(vec![table_row(None, "Anna")]);
+    let mut table = users_table(vec![table_row(None, "Anna")]);
     if let Primitive::DataTable(t) = &mut table {
         let kind = controlplane::FilterKind::Select(vec!["eu".to_string(), "us".to_string()]);
         t.filters = vec![controlplane::FilterDef { key: "region".to_string(), label: "Region".to_string(), kind }];

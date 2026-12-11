@@ -15,7 +15,7 @@
 //!   contribute registrations unconditionally; `app::run` applies them iff this
 //!   process serves an internal edge.
 //! - [`ClientPlaneServer`]/[`ClientPlaneClient`] are the separate CLIENT-facing plane:
-//!   server-cert-only TLS (players hold no CA-signed leaf), its own ALPN
+//!   server-cert-only TLS (clients hold no CA-signed leaf), its own ALPN
 //!   ([`CLIENT_PLANE_ALPN`]) and envelope ([`ClientPlaneRequest`], bearer `token` instead of a
 //!   trusted `identity`), and a 1 MiB frame cap ([`MAX_CLIENT_FRAME`]).
 
@@ -213,13 +213,13 @@ mod e2e_tests {
         let resp = client.call_raw("echo", br#"{"n":1}"#).await.unwrap();
         assert_eq!(resp, br#"{"n":1}"#);
 
-        // Identity threads through: the server sees the exact player_id the client
+        // Identity threads through: the server sees the exact user_id the client
         // stamped — the crux of the auth trust boundary.
         let resp = client
-            .call_raw_id("whoami", Some("player-42"), b"null")
+            .call_raw_id("whoami", Some("user-42"), b"null")
             .await
             .unwrap();
-        assert_eq!(resp, br#""player-42""#);
+        assert_eq!(resp, br#""user-42""#);
 
         // No identity → the adapter sees none.
         let resp = client.call_raw_id("whoami", None, b"null").await.unwrap();
@@ -508,7 +508,7 @@ mod client_plane_e2e_tests {
     }
 
     // The clientcli trust path: the dialer holds ONLY the CA certificate (the key is
-    // DELETED before loading — a player never has it) and still verifies + reaches a
+    // DELETED before loading — a client never has it) and still verifies + reaches a
     // live ClientPlaneServer whose CA was independently loaded from the same files.
     #[tokio::test]
     async fn load_cert_only_trust_anchor_dials_a_live_client_plane_server() {

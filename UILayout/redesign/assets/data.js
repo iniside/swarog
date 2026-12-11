@@ -9,12 +9,12 @@ window.DATA = (() => {
     { id: "5a7c19d2", handle: "tomasz.w", seatSince: "2026-06-03", name: "Tomasz Wrona", email: "tomasz@emberline.gg", kind: "staff", status: "active", providers: ["google"], created: "2025-05-06", lastSeen: "yesterday", loreRole: "Developer", color: "#2563eb", wallet: { EMB: 90, GLD: 0, TOK: 0 } },
     { id: "e8d24c61", handle: "elena.p", seatSince: "2026-09-01", name: "Elena Petrova", email: "elena@contractor.io", kind: "staff", status: "active", providers: ["google"], created: "2026-08-19", lastSeen: "3 d ago", loreRole: "Viewer", color: "#be123c", wallet: { EMB: 0, GLD: 0, TOK: 0 } },
     { id: "b39f7e10", handle: "sam.o", seatSince: "2026-08-11", name: "Sam Okafor", email: "sam@emberline.gg", kind: "staff", status: "suspended", providers: ["google"], created: "2025-07-30", lastSeen: "21 d ago", loreRole: "Developer", color: "#65a30d", wallet: { EMB: 0, GLD: 0, TOK: 0 } },
-    { id: "3c90e5ab", handle: "NightOwl_77", name: "NightOwl_77", email: "—", kind: "player", status: "active", providers: ["epic"], created: "2026-02-08", lastSeen: "12 min ago", loreRole: null, color: "#0891b2", wallet: { EMB: 48210, GLD: 3120, TOK: 44 } },
-    { id: "d71b2f86", handle: "kestrel", name: "kestrel", email: "—", kind: "player", status: "active", providers: ["google"], created: "2026-04-17", lastSeen: "1 h ago", loreRole: null, color: "#9333ea", wallet: { EMB: 6100, GLD: 410, TOK: 2 } },
-    { id: "0a5e8c33", handle: "ash_and_ember", name: "ash_and_ember", email: "—", kind: "player", status: "banned", providers: ["epic"], created: "2026-01-29", lastSeen: "9 d ago", loreRole: null, color: "#dc2626", wallet: { EMB: 0, GLD: 0, TOK: 0 } },
-    { id: "f6c4d097", handle: "MiraVoss", name: "MiraVoss", email: "—", kind: "player", status: "active", providers: ["epic", "google"], created: "2025-12-02", lastSeen: "now", loreRole: null, color: "#059669", wallet: { EMB: 91300, GLD: 7720, TOK: 130 } },
-    { id: "28be71f5", handle: "guest-28be71f5", name: "guest-28be71f5", email: "—", kind: "player", status: "active", providers: ["guest"], created: "2026-10-22", lastSeen: "6 min ago", loreRole: null, color: "#64748b", wallet: { EMB: 500, GLD: 0, TOK: 0 } },
-    { id: "a419d3c0", handle: "Volkhv", name: "Volkhv", email: "—", kind: "player", status: "active", providers: ["epic"], created: "2025-10-14", lastSeen: "3 h ago", loreRole: null, color: "#ca8a04", wallet: { EMB: 22040, GLD: 1310, TOK: 9 } },
+    { id: "3c90e5ab", handle: "NightOwl_77", name: "NightOwl_77", email: "—", kind: "user", status: "active", providers: ["epic"], created: "2026-02-08", lastSeen: "12 min ago", loreRole: null, color: "#0891b2", wallet: { EMB: 48210, GLD: 3120, TOK: 44 } },
+    { id: "d71b2f86", handle: "kestrel", name: "kestrel", email: "—", kind: "user", status: "active", providers: ["google"], created: "2026-04-17", lastSeen: "1 h ago", loreRole: null, color: "#9333ea", wallet: { EMB: 6100, GLD: 410, TOK: 2 } },
+    { id: "0a5e8c33", handle: "ash_and_ember", name: "ash_and_ember", email: "—", kind: "user", status: "banned", providers: ["epic"], created: "2026-01-29", lastSeen: "9 d ago", loreRole: null, color: "#dc2626", wallet: { EMB: 0, GLD: 0, TOK: 0 } },
+    { id: "f6c4d097", handle: "MiraVoss", name: "MiraVoss", email: "—", kind: "user", status: "active", providers: ["epic", "google"], created: "2025-12-02", lastSeen: "now", loreRole: null, color: "#059669", wallet: { EMB: 91300, GLD: 7720, TOK: 130 } },
+    { id: "28be71f5", handle: "guest-28be71f5", name: "guest-28be71f5", email: "—", kind: "user", status: "active", providers: ["guest"], created: "2026-10-22", lastSeen: "6 min ago", loreRole: null, color: "#64748b", wallet: { EMB: 500, GLD: 0, TOK: 0 } },
+    { id: "a419d3c0", handle: "Volkhv", name: "Volkhv", email: "—", kind: "user", status: "active", providers: ["epic"], created: "2025-10-14", lastSeen: "3 h ago", loreRole: null, color: "#ca8a04", wallet: { EMB: 22040, GLD: 1310, TOK: 9 } },
   ];
   const uuid = seed => {
     let h = 2166136261;
@@ -149,18 +149,18 @@ window.DATA = (() => {
   const subs = [
     { id: "audit.lore-branch-pushed.v1", topic: "lore.branch.pushed", module: "audit", cursor: "1/18442/0", lag: "0", state: "active" },
     { id: "notifications.lore-resource-locked.v1", topic: "lore.resource.locked", module: "notifications", cursor: "1/9204/0", lag: "6", state: "active" },
-    { id: "wallet.player-promoted.v1", topic: "player.promoted", module: "wallet", cursor: "1/40118/0", lag: "273", state: "active" },
+    { id: "wallet.user-promoted.v1", topic: "user.promoted", module: "wallet", cursor: "1/40118/0", lag: "273", state: "active" },
     { id: "notifications.wallet-changed.v1", topic: "wallet.changed", module: "notifications", cursor: "1/88160/0", lag: "6", state: "active" },
     { id: "inventory.character-created.v1", topic: "character.created", module: "inventory", cursor: "1/12904/0", lag: "118", state: "paused", poison: { id: "a3f9c2d1", err: "bus: JSON codec error: missing field `class` at line 1 column 126", at: "Oct 22 09:41" } },
     { id: "leaderboard.match-finished.v1", topic: "match.finished", module: "leaderboard", cursor: "1/220418/0", lag: "0", state: "active" },
-    { id: "storage.player-deleted.v1", topic: "player.deleted", module: "storage", cursor: "1/311/0", lag: "0", state: "active" },
+    { id: "storage.user-deleted.v1", topic: "user.deleted", module: "storage", cursor: "1/311/0", lag: "0", state: "active" },
   ];
 
   const audit = [
-    { t: "12:40:02", actor: "system", topic: "player.registered", action: "registered", target: "player:28be71f5", detail: "guest-28be71f5 · guest" },
+    { t: "12:40:02", actor: "system", topic: "user.registered", action: "registered", target: "user:28be71f5", detail: "guest-28be71f5 · guest" },
     { t: "11:15:20", actor: "marta.k", topic: "admin.action", action: "core.events.sub.pause", target: "subscription:inventory.character-created.v1", detail: "ok" },
-    { t: "10:02:13", actor: "system", topic: "wallet.changed", action: "changed", target: "player:f6c4d097", detail: "+500 EMB · CS ticket #4471" },
-    { t: "10:02:13", actor: "jonas.l", topic: "admin.action", action: "wallet.currency.grant", target: "player:f6c4d097", detail: "ok" },
+    { t: "10:02:13", actor: "system", topic: "wallet.changed", action: "changed", target: "user:f6c4d097", detail: "+500 EMB · CS ticket #4471" },
+    { t: "10:02:13", actor: "jonas.l", topic: "admin.action", action: "wallet.currency.grant", target: "user:f6c4d097", detail: "ok" },
     { t: "09:30:00", actor: "system", topic: "config.changed", action: "changed", target: "season4/enabled", detail: "update · rev 41" },
     { t: "09:30:00", actor: "jonas.l", topic: "admin.action", action: "config.setting.edit", target: "—", detail: "ok" },
     { t: "08:51:36", actor: "marta.k", topic: "admin.action", action: "apikeys.key.create", target: "—", detail: "ok" },
@@ -180,7 +180,7 @@ window.DATA = (() => {
   const currencies = [
     { code: "EMB", name: "Embers", kind: "premium", decimals: 0, supply: "41.8 M", holders: "182 k", cap: "—" },
     { code: "GLD", name: "Gold", kind: "soft", decimals: 0, supply: "903 M", holders: "211 k", cap: "—" },
-    { code: "TOK", name: "Reroll tokens", kind: "event", decimals: 0, supply: "2.1 M", holders: "64 k", cap: "999 / player" },
+    { code: "TOK", name: "Reroll tokens", kind: "event", decimals: 0, supply: "2.1 M", holders: "64 k", cap: "999 / user" },
   ];
 
   const schedules = [
@@ -240,7 +240,7 @@ window.DATA = (() => {
   const characters = [];
   users.forEach(u => (characterNames[u.handle] || []).forEach(([name, cls], k) => {
     const i = characters.length;
-    characters.push({ id: uuid("character:" + u.handle + ":" + name), player_id: u.id, name, class: cls, created_at: stamp(addDays(u.created, (k + 1) * 9) < now ? addDays(u.created, (k + 1) * 9) : now, i) });
+    characters.push({ id: uuid("character:" + u.handle + ":" + name), user_id: u.id, name, class: cls, created_at: stamp(addDays(u.created, (k + 1) * 9) < now ? addDays(u.created, (k + 1) * 9) : now, i) });
   }));
 
   const items = [
@@ -269,9 +269,9 @@ window.DATA = (() => {
     if (i % 2) hold("character", c.id, extras[(i + 3) % 6], extras[(i + 3) % 6].endsWith("_ore") || extras[(i + 3) % 6] === "ember_shard" ? 1 + i * 7 % 250 : 1);
   });
   users.forEach((u, i) => {
-    if (u.kind === "staff") hold("player", u.id, "warden_banner", 1);
-    if (i % 3 === 0) hold("player", u.id, "frost_warden_skin", 1);
-    hold("player", u.id, "reroll_token", i * 5 % 4);
+    if (u.kind === "staff") hold("user", u.id, "warden_banner", 1);
+    if (i % 3 === 0) hold("user", u.id, "frost_warden_skin", 1);
+    hold("user", u.id, "reroll_token", i * 5 % 4);
   });
 
   const groupSeed = [
@@ -290,7 +290,7 @@ window.DATA = (() => {
   groupSeed.forEach(([name, join_policy, creator, day, members], gi) => {
     const id = uuid("group:" + name);
     groups.push({ id, name, join_policy, creator_id: byHandle[creator].id, created_at: stamp(day, gi) });
-    members.forEach(([h, state, role, d], mi) => memberships.push({ group_id: id, player_id: byHandle[h].id, state, role, created_at: h === creator ? stamp(day, gi) : stamp(d, gi + mi + 1) }));
+    members.forEach(([h, state, role, d], mi) => memberships.push({ group_id: id, user_id: byHandle[h].id, state, role, created_at: h === creator ? stamp(day, gi) : stamp(d, gi + mi + 1) }));
   });
 
   // authz: resource kinds modules declare, their roles, global roles and grants (the built Access control page).
@@ -301,11 +301,11 @@ window.DATA = (() => {
         { name: "admin", actions: ["view", "invite", "kick", "edit"], holders: 3 },
         { name: "member", actions: ["view"], holders: 5 },
       ],
-      global: [{ player: "aiko.tanaka", role: "owner" }, { player: "marta.k", role: "admin" }, { client: "svc-moderation", role: "admin" }],
+      global: [{ user: "aiko.tanaka", role: "owner" }, { user: "marta.k", role: "admin" }, { client: "svc-moderation", role: "admin" }],
       grants: [
-        { resource: "2c9e41d0-weekend-raiders", player: "diego.r", role: "admin" },
-        { resource: "2c9e41d0-weekend-raiders", player: "kestrel", role: "member" },
-        { resource: "8a07b6f3-polish-players", player: "tomasz.w", role: "admin" },
+        { resource: "2c9e41d0-weekend-raiders", user: "diego.r", role: "admin" },
+        { resource: "2c9e41d0-weekend-raiders", user: "kestrel", role: "member" },
+        { resource: "8a07b6f3-polish-players", user: "tomasz.w", role: "admin" },
         { resource: "8a07b6f3-polish-players", client: "svc-moderation", role: "member" },
       ] },
     { kind: "repo", owner: "lore", creator: "maintainer", revision: 1, actions: ["read", "write", "lock", "admin"],
@@ -314,10 +314,10 @@ window.DATA = (() => {
         { name: "writer", actions: ["read", "write", "lock"], holders: 4 },
         { name: "reader", actions: ["read"], holders: 6 },
       ],
-      global: [{ player: "aiko.tanaka", role: "maintainer" }],
+      global: [{ user: "aiko.tanaka", role: "maintainer" }],
       grants: [
-        { resource: "emberline-main", player: "diego.r", role: "writer" },
-        { resource: "emberline-main", player: "marta.k", role: "reader" },
+        { resource: "emberline-main", user: "diego.r", role: "writer" },
+        { resource: "emberline-main", user: "marta.k", role: "reader" },
       ] },
   ];
 

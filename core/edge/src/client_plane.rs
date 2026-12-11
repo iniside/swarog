@@ -3,7 +3,7 @@
 //! envelopes) but a DIFFERENT trust model, and therefore a different envelope:
 //!
 //! - TLS is server-cert-only ([`crate::ClientPlaneTlsConfig`], whose certificate comes
-//!   from PEM files, an ACME-style resolver or a dev CA leaf): a real player cannot
+//!   from PEM files, an ACME-style resolver or a dev CA leaf): a real client cannot
 //!   hold a CA-signed client leaf, so the transport authenticates only the server.
 //!   The CLIENT is authenticated per-call by the bearer `token` in
 //!   [`ClientPlaneRequest`] — verified by the front (gateway), never trusted here.
@@ -151,7 +151,7 @@ pub struct ClientPlaneRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
     /// The caller's API key — the CLIENT-CLASS credential the front checks against a
-    /// key policy, orthogonal to `token` (which identifies the *player*). Like the
+    /// key policy, orthogonal to `token` (which identifies the *user*). Like the
     /// token it is an attacker-controlled CLAIM the front verifies; `#[serde(default)]`
     /// keeps a pre-key envelope parsing (it then fails the front's key check as a
     /// clean domain 401, never a malformed-envelope transport error).
@@ -264,7 +264,7 @@ impl ClientPlaneServer {
     /// an unvalidated `Incoming` is answered with a stateless Retry
     /// ([`quinn::Incoming::retry`]) and NO slot is reserved — the source IP of a raw
     /// UDP datagram is spoofable, so counting it before validation would let an
-    /// off-path flood of forged sources exhaust the budget and deny real players. Only
+    /// off-path flood of forged sources exhaust the budget and deny real clients. Only
     /// when the dial re-arrives validated (it echoed the Retry token, proving it owns
     /// the address) is the IP counted; over either limit ⇒ [`quinn::Incoming::refuse`]
     /// (still before the TLS handshake — no crypto spent, no task spawned). An admitted

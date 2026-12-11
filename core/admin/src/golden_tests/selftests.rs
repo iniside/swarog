@@ -200,30 +200,30 @@ fn a_noun_table_foot_counts_past_the_first_page_and_without_a_total() {
         ..PanelCase::new(PanelState::Ok, Some(body(noun_table(Some(1234)))))
     };
     let raw = later.render(&env).expect("renders");
-    assert!(raw.contains("<span>1,234 players</span>"), "{raw}");
+    assert!(raw.contains("<span>1,234 users</span>"), "{raw}");
     let raw = PanelCase::new(PanelState::Ok, Some(body(noun_table(None)))).render(&env).expect("renders");
-    assert!(raw.contains("<span>2 players</span>"), "{raw}");
+    assert!(raw.contains("<span>2 users</span>"), "{raw}");
 }
 
 /// A foot count of exactly one takes the noun's singular, every other count its plural, and
 /// a table with no noun counts "row" or "rows" the same way.
 #[test]
 fn a_foot_count_of_one_takes_the_singular() {
-    let one = vec![player_row("p-1001", "12", "active", false)];
-    let two = vec![player_row("p-1001", "12", "active", false), player_row("p-1002", "40", "banned", false)];
-    let counted = |rows: Vec<Row>, total: Option<u64>, noun: Option<Noun>| match players_table(rows, total, None) {
+    let one = vec![user_row("p-1001", "12", "active", false)];
+    let two = vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)];
+    let counted = |rows: Vec<Row>, total: Option<u64>, noun: Option<Noun>| match users_table(rows, total, None) {
         Primitive::DataTable(t) => Primitive::DataTable(DataTable { item_noun: noun, ..t }),
-        _ => unreachable!("players_table is a DataTable"),
+        _ => unreachable!("users_table is a DataTable"),
     };
-    let noun = || Some(Noun::new("player", "players"));
+    let noun = || Some(Noun::new("user", "users"));
     let total = |p: Primitive| {
         let view = PanelCase::new(PanelState::Ok, Some(body(p))).view().to_string();
         let at = view.find(r#""total":""#).expect("a foot total") + 9;
         view[at..].split('"').next().unwrap_or_default().to_string()
     };
-    assert_eq!(total(counted(one.clone(), Some(1), noun())), "1 player · showing 1–1");
-    assert_eq!(total(counted(two.clone(), Some(2), noun())), "2 players · showing 1–2");
-    assert_eq!(total(counted(one.clone(), None, noun())), "1 player");
+    assert_eq!(total(counted(one.clone(), Some(1), noun())), "1 user · showing 1–1");
+    assert_eq!(total(counted(two.clone(), Some(2), noun())), "2 users · showing 1–2");
+    assert_eq!(total(counted(one.clone(), None, noun())), "1 user");
     assert_eq!(total(counted(one.clone(), None, None)), "1 row");
     assert_eq!(total(counted(two, None, None)), "2 rows");
     let queue = |total: Option<u64>| {

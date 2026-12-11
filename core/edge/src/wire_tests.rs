@@ -5,13 +5,13 @@ fn request_envelope_roundtrips_with_identity() {
     let raw = RawValue::from_string(r#"{"name":"alice"}"#.to_string()).unwrap();
     let req = Request {
         method: "characters.create".into(),
-        identity: Some("player-1".into()),
+        identity: Some("user-1".into()),
         payload: raw,
     };
     let bytes = serde_json::to_vec(&req).unwrap();
     let back: Request = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(back.method, "characters.create");
-    assert_eq!(back.identity.as_deref(), Some("player-1"));
+    assert_eq!(back.identity.as_deref(), Some("user-1"));
     assert_eq!(back.payload.get(), r#"{"name":"alice"}"#);
 }
 

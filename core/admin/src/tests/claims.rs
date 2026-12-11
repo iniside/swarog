@@ -16,9 +16,9 @@ async fn one_form_instance_posted_twice_invokes_once() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-form-claim");
     let cookie = operator_cookie(&pool, &user).await;
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![modal_form("adjust")], true)), &user);
+    let ledger = Held::new(user_owner(module("ledger", Vec::new(), vec![modal_form("adjust")], true)), &user);
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
-    let modal = "/admin/_action/ledger/adjust?entity=player:p-1";
+    let modal = "/admin/_action/ledger/adjust?entity=user:p-1";
     let post = "/admin/_action/ledger/adjust";
 
     let (_, raw) = portal_get(&engine, &st, &cookie, modal).await;
@@ -61,7 +61,7 @@ async fn a_multi_submit_invokes_on_the_stored_set_and_never_the_posted_one() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-multi-set");
     let cookie = operator_cookie(&pool, &user).await;
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![multi_confirm("unlock")], true)), &user);
+    let ledger = Held::new(user_owner(module("ledger", Vec::new(), vec![multi_confirm("unlock")], true)), &user);
     *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
     let post = "/admin/_action/ledger/unlock";
@@ -94,7 +94,7 @@ async fn a_multi_modal_refuses_an_empty_or_over_cap_set_before_the_provider() {
     let user = uniq("t-multi-cap");
     let cookie = operator_cookie(&pool, &user).await;
     let unlock = ActionDecl { prepare: true, ..multi_confirm("unlock") };
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![unlock], true)), &user);
+    let ledger = Held::new(user_owner(module("ledger", Vec::new(), vec![unlock], true)), &user);
     *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
     let ids: Vec<String> = (0..=controlplane::MAX_SELECTED).map(|i| format!("l-{i}")).collect();
@@ -129,10 +129,10 @@ async fn an_item_set_on_a_non_multi_action_is_a_400_without_a_provider_call() {
     let user = uniq("t-multi-admit");
     let cookie = operator_cookie(&pool, &user).await;
     let single = || ActionDecl { multi: false, prepare: true, ..multi_confirm("unlock") };
-    let plain = Held::new(player_owner(module("ledger", Vec::new(), vec![single()], true)), &user);
+    let plain = Held::new(user_owner(module("ledger", Vec::new(), vec![single()], true)), &user);
     *plain.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let plain_engine = Arc::new(sourced(vec![plain.clone() as Arc<dyn controlplane::Provider>]).await);
-    let multi = Held::new(player_owner(module("ledger", Vec::new(), vec![multi_confirm("unlock")], true)), &user);
+    let multi = Held::new(user_owner(module("ledger", Vec::new(), vec![multi_confirm("unlock")], true)), &user);
     *multi.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let multi_engine = Arc::new(sourced(vec![multi.clone() as Arc<dyn controlplane::Provider>]).await);
 
@@ -162,13 +162,13 @@ async fn an_invalid_multi_decl_opens_no_modal() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-multi-decl");
     let cookie = operator_cookie(&pool, &user).await;
-    let row = ActionPoint::RowAction("player".to_string());
+    let row = ActionPoint::RowAction("user".to_string());
     let off_table = ActionDecl { point: row, ..multi_confirm("wipe") };
     let invoke = ActionDecl { then: Then::Invoke, ..multi_confirm("unlock") };
     let unprepared = ActionDecl { prepare: false, ..multi_confirm("bare") };
     let moded = ActionDecl { then: Then::Form(moded_spec(vec![form_mode("tag", "Tag")])), ..multi_confirm("tag") };
     let actions = vec![off_table, invoke, unprepared, moded];
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), actions, true)), &user);
+    let ledger = Held::new(user_owner(module("ledger", Vec::new(), actions, true)), &user);
     *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
 
@@ -187,14 +187,14 @@ async fn an_invalid_multi_decl_opens_no_modal() {
     assert!(ledger.calls().is_empty());
 
     let pick = ActionDecl { then: Then::Form(moded_spec(Vec::new())), ..multi_confirm("pick") };
-    let picked = Held::new(player_owner(module("ledger", Vec::new(), vec![pick], true)), &user);
+    let picked = Held::new(user_owner(module("ledger", Vec::new(), vec![pick], true)), &user);
     *picked.prepared.lock().unwrap() = Ok(Then::Form(moded_spec(vec![form_mode("pick", "Pick")])));
     let picked_engine = Arc::new(sourced(vec![picked.clone() as Arc<dyn controlplane::Provider>]).await);
     let (status, raw) = portal_get(&picked_engine, &st, &cookie, &items_url("pick", &["l-1"])).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{raw}");
     assert!(raw.contains("prepared a form with modes for selected rows"), "{raw}");
 
-    let valid = Held::new(player_owner(module("ledger", Vec::new(), vec![multi_confirm("bare")], true)), &user);
+    let valid = Held::new(user_owner(module("ledger", Vec::new(), vec![multi_confirm("bare")], true)), &user);
     *valid.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let valid_engine = Arc::new(sourced(vec![valid.clone() as Arc<dyn controlplane::Provider>]).await);
     let (status, raw) = portal_get(&valid_engine, &st, &cookie, &items_url("bare", &["l-1", "l-2"])).await;
@@ -218,7 +218,7 @@ async fn a_multi_invoke_records_one_audit_row_with_the_count_and_message() {
     let cookie = operator_cookie(&pool, &user).await;
     let single = ActionDecl { multi: false, ..multi_confirm("wipe") };
     let actions = vec![multi_confirm("unlock"), single];
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), actions, true)), &user);
+    let ledger = Held::new(user_owner(module("ledger", Vec::new(), actions, true)), &user);
     *ledger.prepared.lock().unwrap() = Ok(Then::Confirm(confirm_spec(None)));
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
 
@@ -290,16 +290,16 @@ async fn a_click_claim_invokes_once_per_burst_and_keys_its_request_id() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-click-claim");
     let cookie = operator_cookie(&pool, &user).await;
-    let kick = vec![action_decl("kick", ActionPoint::RowAction("player".to_string()), true)];
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), kick, true)), &user);
+    let kick = vec![action_decl("kick", ActionPoint::RowAction("user".to_string()), true)];
+    let ledger = Held::new(user_owner(module("ledger", Vec::new(), kick, true)), &user);
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
-    let (post, body) = ("/admin/_action/ledger/kick", "_csrf=csrf&_entity=player:p-1");
+    let (post, body) = ("/admin/_action/ledger/kick", "_csrf=csrf&_entity=user:p-1");
     let who = crate::engine::actions::Claimant {
         login: user.clone(),
         module: "ledger".to_string(),
         action: "kick".to_string(),
     };
-    let id = crate::engine::actions::click_row_id(&who, Some(&player_ref("p-1")), None);
+    let id = crate::engine::actions::click_row_id(&who, Some(&user_ref("p-1")), None);
 
     ledger.hold.store(true, Ordering::SeqCst);
     let first = spawn_post(&engine, &st, &cookie, post, body);
@@ -361,8 +361,8 @@ async fn a_retry_that_fails_again_answers_repeated_without_a_third_attempt() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-retry-again");
     let cookie = operator_cookie(&pool, &user).await;
-    let kick = action_decl("kick", ActionPoint::RowAction("player".to_string()), true);
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), vec![modal_form("adjust"), kick], true)), &user);
+    let kick = action_decl("kick", ActionPoint::RowAction("user".to_string()), true);
+    let ledger = Held::new(user_owner(module("ledger", Vec::new(), vec![modal_form("adjust"), kick], true)), &user);
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
     let tally = actions::Claimant { login: user.clone(), module: "ledger".to_string(), action: "tally".to_string() };
     let claimant = |action: &str| actions::Claimant {
@@ -371,13 +371,13 @@ async fn a_retry_that_fails_again_answers_repeated_without_a_third_attempt() {
         action: action.to_string(),
     };
 
-    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_action/ledger/adjust?entity=player:p-1").await;
+    let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_action/ledger/adjust?entity=user:p-1").await;
     let form_id = form_id_of(&raw);
-    let entity = player_ref("p-1");
+    let entity = user_ref("p-1");
     let click_id = actions::click_row_id(&claimant("kick"), Some(&entity), None);
     let paths = [
         ("adjust", form_id.clone(), format!("_csrf=csrf&_form={form_id}"), "the form path"),
-        ("kick", click_id, "_csrf=csrf&_entity=player:p-1".to_string(), "the click path"),
+        ("kick", click_id, "_csrf=csrf&_entity=user:p-1".to_string(), "the click path"),
     ];
     for (action, id, body, why) in paths {
         let counter = actions::click_row_id(&tally, None, Some(action));
@@ -404,11 +404,11 @@ async fn a_form_id_classified_as_reject_is_a_400_with_no_call() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let (user, other) = (uniq("t-form-reject"), uniq("t-form-reject-other"));
     let (cookie, other_cookie) = (operator_cookie(&pool, &user).await, operator_cookie(&pool, &other).await);
-    let kick = action_decl("kick", ActionPoint::RowAction("player".to_string()), true);
+    let kick = action_decl("kick", ActionPoint::RowAction("user".to_string()), true);
     let actions_ = vec![modal_form("adjust"), modal_form("credit"), kick];
-    let ledger = Held::new(player_owner(module("ledger", Vec::new(), actions_, true)), &user);
+    let ledger = Held::new(user_owner(module("ledger", Vec::new(), actions_, true)), &user);
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
-    let modal = "/admin/_action/ledger/adjust?entity=player:p-1";
+    let modal = "/admin/_action/ledger/adjust?entity=user:p-1";
 
     let (_, raw) = portal_get(&engine, &st, &cookie, modal).await;
     let expired = form_id_of(&raw);
@@ -432,7 +432,7 @@ async fn a_form_id_classified_as_reject_is_a_400_with_no_call() {
     }
 
     let who = actions::Claimant { login: user.clone(), module: "ledger".to_string(), action: "kick".to_string() };
-    let entity = player_ref("p-1");
+    let entity = user_ref("p-1");
     let click_id = actions::click_row_id(&who, Some(&entity), None);
     let as_form = format!("_csrf=csrf&_form={click_id}");
     forms::upsert_click(&pool, &click_id, &who, Some(&entity), None).await.unwrap();
@@ -480,12 +480,12 @@ async fn a_form_s_invoke_call_is_built_from_its_row() {
         revision: Some(7),
         ..moded_spec(Vec::new())
     };
-    let point = ActionPoint::RowAction("player".to_string());
+    let point = ActionPoint::RowAction("user".to_string());
     let adjust = ActionDecl { then: Then::Form(spec), ..action_decl("adjust", point, true) };
-    let ledger = Recording::new(player_owner(module("ledger", Vec::new(), vec![adjust], true)), &[]);
+    let ledger = Recording::new(user_owner(module("ledger", Vec::new(), vec![adjust], true)), &[]);
     let engine = Arc::new(sourced(vec![ledger.clone() as Arc<dyn controlplane::Provider>]).await);
 
-    let modal = "/admin/_action/ledger/adjust?entity=player:p-1&item=slot-3";
+    let modal = "/admin/_action/ledger/adjust?entity=user:p-1&item=slot-3";
     let (status, raw) = portal_get(&engine, &st, &cookie, modal).await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let form_id = form_id_of(&raw);
@@ -495,7 +495,7 @@ async fn a_form_s_invoke_call_is_built_from_its_row() {
     assert_eq!(calls.len(), 1, "one invoke");
     assert_eq!(calls[0].item.as_deref(), Some("slot-3"), "the item is the row's");
     assert_eq!(calls[0].expected_revision, Some(7), "the expected revision is the stored spec's");
-    assert_eq!(calls[0].entity, Some(player_ref("p-1")), "the entity is the row's");
+    assert_eq!(calls[0].entity, Some(user_ref("p-1")), "the entity is the row's");
     let want = BTreeMap::from([("note".to_string(), "hi".to_string()), ("lock".to_string(), "kept".to_string())]);
     assert_eq!(calls[0].input, want, "a readonly field takes its stored default");
 

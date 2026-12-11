@@ -104,7 +104,7 @@ KpiTile {
       actions: ["Click → link"],
       states: ["ok", "loading", "empty", "stale", "error", "denied"],
       points: ["dashboard.tile", "page"],
-      demo: () => `<div class="grid g-2">${kpi({ c: C("accounts", "dashboard.tile", "KpiTile"), label: "Active players (24 h)", value: "38,412", noForce: true })}${kpi({ c: C("wallet", "dashboard.tile", "KpiTile"), label: "Embers spent (24 h)", value: "1.94 M", state: "error", noForce: true })}</div>`,
+      demo: () => `<div class="grid g-2">${kpi({ c: C("accounts", "dashboard.tile", "KpiTile"), label: "Active users (24 h)", value: "38,412", noForce: true })}${kpi({ c: C("wallet", "dashboard.tile", "KpiTile"), label: "Embers spent (24 h)", value: "1.94 M", state: "error", noForce: true })}</div>`,
     },
     {
       id: "Timeline", name: "Event timeline / log", used: ["lore-events.html", "index.html", "scheduler.html", "config.html", "player.html?tab=inbox"],
@@ -321,7 +321,7 @@ Ctx = { operator, entity?: EntityRef, time_range? }`) })}${panel({ title: "State
       const qs = [
         ["Fetch needs a Ctx, not only Params.", "<span class='mono'>AdminData::admin_data(params)</span> already carries the query params over the wire, and every provider must tolerate foreign params. It carries no operator identity and no entity context, so a module cannot check <code>requires</code> per operator or know which entity tab it is rendering except by parsing params."],
         ["One Content per item → a Panel list.", "<span class='mono'>Content</span> holds kpis, one table, one form, one card grid, a context header, a modal point and context. Screens here need N independently fetched panels per page, each with its own state, deadline and cache."],
-        ["EntityRef is owned centrally.", "<code>kind:id</code>. Today the precedent is <code>player:&lt;uuid&gt;</code> in row/card <span class='mono'>context</span>; these mockups write <code>user:</code> on the assumption of the planned player_id → user_id rename. Kinds are declared by their owning module; links, actions and tabs key on them."],
+        ["EntityRef is owned centrally.", "<code>kind:id</code>. Today the precedent is <code>user:&lt;uuid&gt;</code> in row/card <span class='mono'>context</span>. Kinds are declared by their owning module; links, actions and tabs key on them."],
         ["Ordering exists for menus only.", "<span class='mono'>ExtensionEntry.priority</span> already sorts menu entries (ties on label). Nav groups and items still follow first-seen registration order (<span class='mono'>build_groups</span>). Sections, nav entries, tabs and tiles need an explicit <code>order</code>."],
         ["Per-panel deadline + last-good cache.", "Needed to tell stale from error. Decide where the cache lives; portal memory is enough because the portal serves one deployment."],
         ["Write capability: explicit or inferred?", "A remote provider that does not register <span class='mono'>AdminSubmit</span> already degrades to read-only through <span class='mono'>UnknownMethod</span>. The envelope's <code>capabilities.write</code> would make that explicit per panel, so the shell can say why (as on Cloud saves) without probing."],

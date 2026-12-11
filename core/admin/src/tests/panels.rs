@@ -24,7 +24,7 @@ async fn a_list_column_answering_another_primitive_fails_like_an_error() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_column_answering_not_found_fails_like_an_error() {
-    let missing = Answer::Fail(opsapi::Error::not_found("no guild for these players"));
+    let missing = Answer::Fail(opsapi::Error::not_found("no guild for these users"));
     assert_one_fan_out_with_guild_failing(missing, "a column answering NotFound").await;
 }
 
@@ -38,21 +38,21 @@ async fn a_stale_table_draws_no_list_columns_and_calls_none() {
     let cookie = operator_cookie(&pool, &user).await;
     let page = ContributionDecl {
         cache_ttl_s: Some(3600),
-        ..contribution("list", Point::Page("players".to_string()), Role::Viewer)
+        ..contribution("list", Point::Page("users".to_string()), Role::Viewer)
     };
     let guild_ok = answer(Primitive::ColumnCells(BTreeMap::new()));
-    let fleet = Fleet::serving(page, players_table(mixed_rows()), guild_ok, true, Vec::new()).await;
+    let fleet = Fleet::serving(page, users_table(mixed_rows()), guild_ok, true, Vec::new()).await;
 
-    let (_, raw) = fleet.get(&st, &cookie, PLAYERS_PANEL).await;
+    let (_, raw) = fleet.get(&st, &cookie, USERS_PANEL).await;
     assert!(raw.contains(r#"data-state="ok""#), "{raw}");
     assert_eq!(table_grid(&raw).0, ["Name", "<span>Level</span>", "<span>Guild</span>", "Status"]);
     assert_eq!((fleet.levels.calls().len(), fleet.guilds.calls().len()), (1, 1));
 
-    fleet.players.answer("list", Answer::Fail(opsapi::Error::unavailable("player store down")));
-    let (status, raw) = fleet.get(&st, &cookie, PLAYERS_PANEL).await;
+    fleet.users.answer("list", Answer::Fail(opsapi::Error::unavailable("user store down")));
+    let (status, raw) = fleet.get(&st, &cookie, USERS_PANEL).await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     assert!(raw.contains(r#"data-state="stale""#), "{raw}");
-    assert_eq!(fleet.players.calls().len(), 2);
+    assert_eq!(fleet.users.calls().len(), 2);
     let calls = (fleet.levels.calls().len(), fleet.guilds.calls().len());
     assert_eq!(calls, (1, 1), "a stale table calls no list column");
     let (heads, rows) = table_grid(&raw);
@@ -73,24 +73,24 @@ async fn list_columns_fan_out_on_a_readonly_page_and_not_without_refs() {
     let guild_ok = || answer(Primitive::ColumnCells(BTreeMap::new()));
 
     let ban = action_decl("ban", ActionPoint::TableRow("list".to_string()), true);
-    let readonly = Fleet::new(players_table(mixed_rows()), guild_ok(), false, vec![ban]).await;
-    let (_, raw) = readonly.get(&st, &cookie, PLAYERS_PANEL).await;
+    let readonly = Fleet::new(users_table(mixed_rows()), guild_ok(), false, vec![ban]).await;
+    let (_, raw) = readonly.get(&st, &cookie, USERS_PANEL).await;
     assert!(raw.contains(r#"data-state="readonly""#), "{raw}");
     assert_eq!(readonly.levels.calls().len(), 1, "a readonly table still draws its list columns");
     assert_eq!(readonly.guilds.calls().len(), 1);
     assert_eq!(table_grid(&raw).0, ["Name", "<span>Level</span>", "<span>Guild</span>", "Status"]);
 
-    let empty = Fleet::new(players_table(Vec::new()), guild_ok(), true, Vec::new()).await;
-    let (_, raw) = empty.get(&st, &cookie, PLAYERS_PANEL).await;
+    let empty = Fleet::new(users_table(Vec::new()), guild_ok(), true, Vec::new()).await;
+    let (_, raw) = empty.get(&st, &cookie, USERS_PANEL).await;
     assert!(raw.contains(r#"data-state="empty""#), "{raw}");
     assert!(empty.levels.calls().is_empty() && empty.guilds.calls().is_empty(), "an empty table calls no column");
 
-    let no_players = vec![table_row(Some(("guild", "g-7")), "Night Owls"), table_row(None, "system")];
-    let unrelated = Fleet::new(players_table(no_players), guild_ok(), true, Vec::new()).await;
-    let (_, raw) = unrelated.get(&st, &cookie, PLAYERS_PANEL).await;
+    let no_users = vec![table_row(Some(("guild", "g-7")), "Night Owls"), table_row(None, "system")];
+    let unrelated = Fleet::new(users_table(no_users), guild_ok(), true, Vec::new()).await;
+    let (_, raw) = unrelated.get(&st, &cookie, USERS_PANEL).await;
     assert!(raw.contains(r#"data-state="ok""#), "{raw}");
-    assert!(unrelated.levels.calls().is_empty() && unrelated.guilds.calls().is_empty(), "no player row, no call");
-    assert!(unrelated.members.calls().is_empty(), "a guild row does not call the guild column of a player table");
+    assert!(unrelated.levels.calls().is_empty() && unrelated.guilds.calls().is_empty(), "no user row, no call");
+    assert!(unrelated.members.calls().is_empty(), "a guild row does not call the guild column of a user table");
 
     cleanup_user(&pool, &user).await;
 }
@@ -104,7 +104,7 @@ async fn a_list_columns_own_panel_url_is_not_found_and_never_called() {
     let user = uniq("t-cols-404");
     let cookie = operator_cookie(&pool, &user).await;
     let guild_ok = answer(Primitive::ColumnCells(BTreeMap::new()));
-    let fleet = Fleet::new(players_table(mixed_rows()), guild_ok, true, Vec::new()).await;
+    let fleet = Fleet::new(users_table(mixed_rows()), guild_ok, true, Vec::new()).await;
 
     let (status, raw) = fleet.get(&st, &cookie, "/admin/_panel/levels/level").await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{raw}");
@@ -144,7 +144,7 @@ fn panel_query_json_keeps_refs() {
 async fn a_hung_list_column_fails_at_its_deadline_beside_one_that_answers() {
     let cells = BTreeMap::from([("p-1".to_string(), text("Night Owls"))]);
     let guilds = Recording::new(
-        module("guilds", vec![list_column("guild", "player", "Guild", Role::Viewer, 1)], Vec::new(), false),
+        module("guilds", vec![list_column("guild", "user", "Guild", Role::Viewer, 1)], Vec::new(), false),
         &[("guild", answer(Primitive::ColumnCells(cells.clone())))],
     );
     let engine = sourced(vec![hung_column("levels", 0), guilds.clone()]).await;
@@ -184,15 +184,15 @@ async fn hung_list_columns_wait_out_their_deadlines_concurrently() {
 #[test]
 fn list_column_refs_are_distinct_per_kind() {
     let rows = vec![
-        table_row(Some(("player", "p-2")), "Ann"),
+        table_row(Some(("user", "p-2")), "Ann"),
         table_row(Some(("character", "c-1")), "Mage"),
-        table_row(Some(("player", "p-1")), "Bo"),
+        table_row(Some(("user", "p-1")), "Bo"),
         table_row(None, "nobody"),
-        table_row(Some(("player", "p-2")), "Ann again"),
+        table_row(Some(("user", "p-2")), "Ann again"),
         table_row(Some(("character", "c-1")), "Mage again"),
     ];
-    let Primitive::DataTable(table) = players_table(rows) else { unreachable!() };
-    assert_eq!(columns::refs(&table, "player"), ["p-2", "p-1"]);
+    let Primitive::DataTable(table) = users_table(rows) else { unreachable!() };
+    assert_eq!(columns::refs(&table, "user"), ["p-2", "p-1"]);
     assert_eq!(columns::refs(&table, "character"), ["c-1"]);
     assert!(columns::refs(&table, "guild").is_empty());
 }
@@ -203,7 +203,7 @@ fn list_column_refs_are_distinct_per_kind() {
 async fn refs_over_the_cap_split_into_chunks_that_all_fill_the_column() {
     let chunked = Chunked::new(&[]);
     let engine = sourced(vec![chunked.clone()]).await;
-    let ids = player_ids(2 * controlplane::MAX_PANEL_REFS + 1);
+    let ids = user_ids(2 * controlplane::MAX_PANEL_REFS + 1);
 
     let (fanned, _) = fan_out_refs(&engine, ids.clone()).await;
     let calls = chunked.calls();
@@ -225,7 +225,7 @@ async fn refs_over_the_cap_split_into_chunks_that_all_fill_the_column() {
 /// elapsed, which a sequential run (1.8x) or two at a time (1.2x) cannot.
 #[tokio::test(start_paused = true)]
 async fn the_chunks_of_one_column_run_concurrently_under_its_one_deadline() {
-    let ids = player_ids(2 * controlplane::MAX_PANEL_REFS + 1);
+    let ids = user_ids(2 * controlplane::MAX_PANEL_REFS + 1);
     let late = CHUNKED_DEADLINE * 6 / 10;
     let plan: Vec<_> =
         ids.iter().step_by(controlplane::MAX_PANEL_REFS).map(|id| (id.as_str(), late, ChunkAnswer::Cells)).collect();
@@ -250,7 +250,7 @@ async fn the_chunks_of_one_column_run_concurrently_under_its_one_deadline() {
 /// deadline.
 #[tokio::test(start_paused = true)]
 async fn a_chunk_past_the_column_deadline_fails_the_column() {
-    let ids = player_ids(2 * controlplane::MAX_PANEL_REFS);
+    let ids = user_ids(2 * controlplane::MAX_PANEL_REFS);
     let second = ids[controlplane::MAX_PANEL_REFS].as_str();
     let plan = [(second, CHUNKED_DEADLINE * 11 / 10, ChunkAnswer::Cells)];
     let engine = sourced(vec![Chunked::new(&plan)]).await;
@@ -268,7 +268,7 @@ async fn a_chunk_past_the_column_deadline_fails_the_column() {
 /// column, though the other chunk filled its cells.
 #[tokio::test(start_paused = true)]
 async fn one_failing_chunk_fails_the_whole_column() {
-    let ids = player_ids(controlplane::MAX_PANEL_REFS + 1);
+    let ids = user_ids(controlplane::MAX_PANEL_REFS + 1);
     let last = ids[controlplane::MAX_PANEL_REFS].as_str();
     let cases = [
         (ChunkAnswer::Fail, format!("chunk at {last} failed")),
@@ -293,7 +293,7 @@ async fn one_failing_chunk_fails_the_whole_column() {
 async fn the_local_face_refuses_refs_over_the_cap_before_the_provider_runs() {
     use controlplane::ControlPlane as _;
     let rec = Recording::new(
-        module("levels", vec![list_column("level", "player", "Level", Role::Viewer, 0)], Vec::new(), false),
+        module("levels", vec![list_column("level", "user", "Level", Role::Viewer, 0)], Vec::new(), false),
         &[("level", answer(Primitive::ColumnCells(BTreeMap::new())))],
     );
     let provider: Arc<dyn controlplane::Provider> = rec.clone();
@@ -308,7 +308,7 @@ async fn the_local_face_refuses_refs_over_the_cap_before_the_provider_runs() {
         queue_state: None,
         range: None,
         params: BTreeMap::new(),
-        refs: player_ids(count),
+        refs: user_ids(count),
     };
 
     let refused = face.panel(query(controlplane::MAX_PANEL_REFS + 1)).await.expect_err("over the cap");

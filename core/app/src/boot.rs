@@ -154,7 +154,7 @@ pub(crate) fn register_process_describe(ctx: &Context, server: &mut edge::Server
 /// `modules` is the WHOLE topology of this process — real modules plus any remote
 /// stubs standing in for peers. `edge_server` is `None` for an all-local process and
 /// `Some` only when this process exposes edge-backed services; `client_plane_server` is
-/// `Some` only when this process fronts external players over QUIC (the gateway).
+/// `Some` only when this process fronts external clients over QUIC (the gateway).
 ///
 /// The INTERNAL edge server is wired topology-blind: domain modules contribute
 /// [`edge::EdgeReg`] registrations to [`edge::EDGE_SLOT`] unconditionally during
@@ -163,7 +163,7 @@ pub(crate) fn register_process_describe(ctx: &Context, server: &mut edge::Server
 /// never applied; no module holds an `Option<edge::Server>` or knows the topology.
 ///
 /// The CLIENT server is still passed as an `Arc<Mutex<…>>` — the SAME handle the
-/// hosting module (`gateway::with_player_edge`) was constructed with, so its `init`
+/// hosting module (`gateway::with_client_plane`) was constructed with, so its `init`
 /// can install the dispatch handler onto it during Build. After Build completes,
 /// `run` takes the fully-wired server out of the shared handle (via
 /// `std::mem::take`, the module never touches it again) and `listen`s it.
@@ -500,7 +500,7 @@ pub async fn run(
         //     internal edge: the fully-wired `ClientPlaneServer` (dispatch handler + conn/
         //     request limits) and its certificate were resolved pre-start above; only
         //     the socket bind happens here. Server-cert-only TLS (no client cert), so
-        //     external players can handshake; per-call auth is the front's job.
+        //     external clients can handshake; per-call auth is the front's job.
         running_client = match client_built.take() {
             Some((client, tls)) => {
                 let client_bind: SocketAddr = to_bind_addr(&cfg.client_edge_addr)
@@ -655,7 +655,7 @@ pub async fn run(
 }
 
 /// Ordered teardown shared by graceful shutdown and every startup-failure unwind:
-/// drain-then-close the client front (external players drain first — REAL drain:
+/// drain-then-close the client front (external clients drain first — REAL drain:
 /// [`edge::RunningServer::shutdown`] stops admitting new connections/streams, waits
 /// up to `grace` for in-flight handlers to finish, then aborts stragglers) → the
 /// same drain for the internal edge → stop the durable plane (delivery halts before

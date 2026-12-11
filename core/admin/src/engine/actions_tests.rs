@@ -67,7 +67,7 @@ fn admit_checks_role_then_implemented_then_writes() {
         (
             "a link on a read-only module",
             Role::Viewer,
-            decl("open", Then::Link(Link::Entity(EntityRef { kind: "player".to_string(), id: "p-1".to_string() }))),
+            decl("open", Then::Link(Link::Entity(EntityRef { kind: "user".to_string(), id: "p-1".to_string() }))),
             false,
             None,
             Ok(()),
@@ -118,7 +118,7 @@ fn blank_typed_fields_are_left_out_when_optional_and_required_otherwise() {
         ("ratio", FieldKind::Float),
         ("blob", FieldKind::Json),
         ("wait", FieldKind::Duration),
-        ("owner", FieldKind::Ref("player".to_string())),
+        ("owner", FieldKind::Ref("user".to_string())),
         ("price", FieldKind::Money(vec!["gold".to_string()])),
         ("regions", FieldKind::Multi(vec!["a".to_string()])),
     ];

@@ -89,7 +89,7 @@ pub(in crate::tests) async fn portal_get(engine: &Arc<Engine>, st: &Arc<AdminSta
 
 /// The `<button class="tab ..">` of tab `id` in an entity page.
 pub(in crate::tests) fn tab_button<'a>(raw: &'a str, id: &str) -> &'a str {
-    let href = format!(r#"data-href="&#x2f;admin&#x2f;e&#x2f;player&#x2f;p-1?tab={id}""#);
+    let href = format!(r#"data-href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-1?tab={id}""#);
     let at = raw.find(&href).unwrap_or_else(|| panic!("tab {id} in {raw}"));
     &raw[at..at + raw[at..].find("</button>").expect("the tab closes")]
 }

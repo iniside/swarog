@@ -100,7 +100,7 @@ pub type Handler = Arc<dyn Fn(Vec<u8>) -> BoxFuture<'static, HandlerResult> + Se
 /// Like [`Handler`] but also receives the caller identity the sender stamped into
 /// the request envelope (`None` when none was set). The generated RPC server
 /// adapters (Step 5) register through this so a remote operation's impl can see the
-/// gateway-verified player_id — edge forwards the raw string; the adapter turns it
+/// gateway-verified user_id — edge forwards the raw string; the adapter turns it
 /// into an [`opsapi::Identity`].
 pub type IdentityHandler =
     Arc<dyn Fn(Option<String>, Vec<u8>) -> BoxFuture<'static, HandlerResult> + Send + Sync>;

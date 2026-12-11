@@ -114,7 +114,7 @@ impl Client {
 
     /// [`Client::call_raw`] plus a caller identity stamped into the request
     /// envelope's identity field. The gateway's RemoteBackend uses this to carry the
-    /// verified player_id to a backend over the (mutually authenticated) edge, so the
+    /// verified user_id to a backend over the (mutually authenticated) edge, so the
     /// peer's generated adapter can read it from the envelope instead of re-verifying.
     pub async fn call_raw_id(
         &self,

@@ -25,12 +25,12 @@ window.PAGES = window.PAGES || {};
   });
   P.revokeAllSessions = h => UI.confirm({
     c: { module: "accounts", point: "entity.user.tab", prim: "ConfirmAction" },
-    title: `Revoke all sessions of ${h}?`, body: "The player is signed out on every device and must log in again.",
+    title: `Revoke all sessions of ${h}?`, body: "The user is signed out on every device and must log in again.",
     impact: [["Active sessions", `${sessions.length}`]], confirm: "Revoke all", done: "All sessions revoked",
   });
   P.grantItem = (h = P.currentUser?.handle) => {
     const u = D.byHandle[h];
-    const chars = D.characters.filter(c => c.player_id === u.id).map(c => c.id);
+    const chars = D.characters.filter(c => c.user_id === u.id).map(c => c.id);
     UI.modal(`${frag({ module: "inventory", point: "entity.user.header_action", prim: "Form" }, `<div class="modal-head"><div class="modal-icon ok">${icon("gift")}</div><div><h2>Grant item</h2></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
       { label: "Character", type: "select", typeName: "ref Character", options: chars, value: chars[0] },
       { label: "Item", type: "select", typeName: "ref Item", options: D.items.map(it => it.id), value: D.items[0].id },
@@ -44,7 +44,7 @@ window.PAGES = window.PAGES || {};
     UI.confirm({
       c: { module: "inventory", point: "entity.user.row_action", prim: "ConfirmAction" },
       title: `Revoke ${h.item_name}?`, body: "The whole stack is removed from its owner.",
-      impact: [["Item", `<span class="mono">${esc(iid)}</span>`], ["Quantity", h.quantity.toLocaleString("en-US")], ["Owner", ot === "player" ? "player" : esc(P.charById[oid].name)]],
+      impact: [["Item", `<span class="mono">${esc(iid)}</span>`], ["Quantity", h.quantity.toLocaleString("en-US")], ["Owner", ot === "user" ? "user" : esc(P.charById[oid].name)]],
       confirm: "Revoke", done: "Item revoked",
     });
   };
@@ -52,7 +52,7 @@ window.PAGES = window.PAGES || {};
     { label: "Revoke item…", icon: "trash", run: `PAGES.revokeItem('${key}')` },
   ] }]);
   P.removeFriend = friend => {
-    const me = P.currentUser?.handle || "this player";
+    const me = P.currentUser?.handle || "this user";
     UI.confirm({
       c: { module: "friends", point: "entity.user.row_action", prim: "ConfirmAction" },
       title: "Remove friend", icon: "trash",
@@ -102,7 +102,7 @@ window.PAGES = window.PAGES || {};
     },
   };
 
-  // ---------- players list ----------
+  // ---------- users list ----------
   const listCols = [
     { label: "User" }, { label: "Kind" }, { label: "Status" }, { label: "Identities" },
     { label: "Characters", num: true, c: { module: "characters", point: "entity.user.list_column", prim: "Column" } },
@@ -110,8 +110,8 @@ window.PAGES = window.PAGES || {};
     { label: "Embers", num: true, c: { module: "wallet", point: "entity.user.list_column", prim: "Column" } },
     { label: "Last seen", sorted: "desc" }, { label: "Created" },
   ];
-  P.players = {
-    meta: { nav: "players", crumbs: [["Players", "players.html"], ["Users & players"]] },
+  P.users = {
+    meta: { nav: "users", crumbs: [["Users", "players.html"], ["Users"]] },
     render: () => {
       const cols = listCols.map(c => c.c ? { ...c, label: c.label } : c);
       const rows = D.users.map(u => ({
@@ -121,7 +121,7 @@ window.PAGES = window.PAGES || {};
           badge(u.kind, u.kind === "staff" ? "accent" : "", true),
           status(u.status),
           u.providers.map(p => `<span class="tag">${p}</span>`).join(" "),
-          D.characters.filter(c => c.player_id === u.id).length,
+          D.characters.filter(c => c.user_id === u.id).length,
           u.loreRole ? badge(u.loreRole, "", true) : `<span class="muted">—</span>`,
           `<span class="muted" title="wallet module unavailable">${icon("alert")}</span>`,
           `<span class="dim">${u.lastSeen}</span>`,
@@ -134,17 +134,17 @@ window.PAGES = window.PAGES || {};
         rowMenu: r => rowMenuBtn("user", r.href.split("=")[1]),
         total: "214,903 accounts · showing 1–14", page: "1 / 15,351",
       });
-      return head("Users & players", "Staff and players share one account space; Lore access is a role on the account.") +
-        panel({ c: { module: "accounts", point: "page", prim: "DataTable" }, flush: true, body: tbl, cls: "players-table",
+      return head("Users", "Staff and users share one account space; Lore access is a role on the account.") +
+        panel({ c: { module: "accounts", point: "page", prim: "DataTable" }, flush: true, body: tbl, cls: "users-table",
           banner: `<div class="banner warn" data-module="wallet">${icon("alert")} Embers column unavailable — wallet module did not answer. Other columns are live.<button class="btn sm" onclick="UI.retry(this)">${icon("refresh")} Retry</button></div>` });
     },
   };
-  P.players.meta.after = () => {
-    const ths = document.querySelectorAll(".players-table thead th");
+  P.users.meta.after = () => {
+    const ths = document.querySelectorAll(".users-table thead th");
     listCols.forEach((c, i) => { if (c.c) { const th = ths[i + 1]; th.innerHTML = frag(c.c, `<span>${th.innerHTML}</span>`, { inline: true }); } });
   };
 
-  // ---------- player detail ----------
+  // ---------- user detail ----------
   const tabRender = {};
   const sessions = [["Windows · Ashfall client 0.9.214", "83.4.112.9", "today 08:12", "in 6 h"], ["Admin portal · Chrome", "83.4.112.9", "today 08:12", "in 11 h"]];
 
@@ -156,23 +156,23 @@ window.PAGES = window.PAGES || {};
       body: table({ pager: false, cols: [{ label: "Client" }, { label: "IP" }, { label: "Started" }, { label: "Expires" }, { label: "" }], rows: sessions.map(s => [...s.map(x => esc(x)), `<button class="btn sm ghost" onclick="UI.toast('Session revoked')">Revoke</button>`]) }) })}
   </div>`;
   tabRender.characters = u => {
-    const list = D.characters.filter(c => c.player_id === u.id);
+    const list = D.characters.filter(c => c.user_id === u.id);
     return panel({ c: { module: "characters", point: "entity.user.tab", prim: "DataTable" }, title: "Characters", meta: P.plural(list.length, "character", "characters"), flush: true,
-      emptyTitle: "No characters", emptyDetail: "This player has not created a character.",
+      emptyTitle: "No characters", emptyDetail: "This user has not created a character.",
       body: table({ pager: false, cols: [{ label: "Name" }, { label: "Class" }, { label: "Created" }, { label: "Character id" }],
         rows: list.map(c => ({ id: c.id, cells: [esc(c.name), P.classTag(c.class), P.when(c.created_at), `<span class="mono muted">${c.id}</span>`] })) }) });
   };
   tabRender.wallet = () => `<div class="grid g-tiles" style="margin-bottom:12px">${["Embers (EMB)", "Gold (GLD)", "Reroll tokens (TOK)"].map(l => kpi({ c: { module: "wallet", point: "entity.user.tab", prim: "KpiTile" }, label: l, value: "—", state: "error" })).join("")}</div>` +
     panel({ c: { module: "wallet", point: "entity.user.tab", prim: "DataTable" }, title: "Transactions", state: "error" });
   tabRender.inventory = u => {
-    const mine = D.characters.filter(c => c.player_id === u.id).map(c => c.id);
-    const all = D.holdings.filter(h => (h.owner_type === "player" && h.owner_id === u.id) || (h.owner_type === "character" && mine.includes(h.owner_id)));
+    const mine = D.characters.filter(c => c.user_id === u.id).map(c => c.id);
+    const all = D.holdings.filter(h => (h.owner_type === "user" && h.owner_id === u.id) || (h.owner_type === "character" && mine.includes(h.owner_id)));
     const kinds = [...new Set(all.map(h => P.itemById[h.item_id].kind))].sort();
     const list = all.filter(h => !P.holdKind || P.itemById[h.item_id].kind === P.holdKind);
-    const owner = h => h.owner_type === "player" ? `<span class="mono">player</span>` : `<span class="mono">${esc(P.charById[h.owner_id].name)}</span>`;
-    return panel({ c: { module: "inventory", point: "entity.user.tab", prim: "DataTable" }, title: "Inventory", meta: `player ${u.id.slice(0, 8)} and ${P.plural(mine.length, "character", "characters")}`, flush: true,
+    const owner = h => h.owner_type === "user" ? `<span class="mono">user</span>` : `<span class="mono">${esc(P.charById[h.owner_id].name)}</span>`;
+    return panel({ c: { module: "inventory", point: "entity.user.tab", prim: "DataTable" }, title: "Inventory", meta: `user ${u.id.slice(0, 8)} and ${P.plural(mine.length, "character", "characters")}`, flush: true,
       tools: `<button class="btn sm" onclick="PAGES.grantItem('${esc(u.handle)}')">${icon("gift")} Grant item</button>`,
-      emptyTitle: "No items", emptyDetail: "Neither the player nor their characters hold anything.",
+      emptyTitle: "No items", emptyDetail: "Neither the user nor their characters hold anything.",
       body: table({ searchPlaceholder: "Item id or name", filters: [P.pick("holdKind", "Kind", kinds, P.holdKind)],
         cols: [{ label: "Owner" }, { label: "Item id" }, { label: "Name" }, { label: "Kind" }, { label: "Quantity", num: true }],
         rows: list.map(h => [owner(h), `<span class="mono">${h.item_id}</span>`, esc(h.item_name), P.classTag(P.itemById[h.item_id].kind), h.quantity.toLocaleString("en-US")]),
@@ -183,9 +183,9 @@ window.PAGES = window.PAGES || {};
   tabRender.friends = () => panel({ c: { module: "friends", point: "entity.user.tab", prim: "DataTable" }, title: "Friends", meta: "12 · 1 pending", flush: true,
     body: table({ cols: [{ label: "User" }, { label: "State" }, { label: "Since" }], rows: P.friendRows.map(r => [userCell(r[0]), r[1].startsWith("pending") ? badge(r[1], "info") : badge(r[1], "ok"), r[2]]), rowMenu: (r, i) => P.friendRows[i][1].startsWith("pending") ? "" : rowMenuBtn("friendship", P.friendRows[i][0]), total: "12 friends", page: "1 / 1" }) });
   tabRender.groups = u => {
-    const list = D.memberships.filter(m => m.player_id === u.id);
+    const list = D.memberships.filter(m => m.user_id === u.id);
     return panel({ c: { module: "groups", point: "entity.user.tab", prim: "DataTable" }, title: "Groups", meta: P.plural(list.length, "group", "groups"), flush: true,
-      emptyTitle: "No groups", emptyDetail: "This player is not in any group and has no pending invitation or request.",
+      emptyTitle: "No groups", emptyDetail: "This user is not in any group and has no pending invitation or request.",
       body: table({ pager: false, cols: [{ label: "Group" }, { label: "Join policy" }, { label: "Role" }, { label: "Members", num: true }, { label: "Since" }],
         rows: list.map(m => { const g = P.groupById[m.group_id]; return { id: g.id, href: `group.html?g=${g.id}`, cells: [P.groupLink(g), P.policyBadge(g.join_policy), m.state === "member" ? P.roleBadge(m.role) : P.stateBadge(m.state), D.memberships.filter(x => x.group_id === g.id && x.state === "member").length, P.when(m.created_at)] }; }),
         rowMenu: r => rowMenuBtn("group", r.id) }) });
@@ -210,15 +210,15 @@ window.PAGES = window.PAGES || {};
         body: table({ pager: false, cols: [{ label: "Repository" }, { label: "Role" }], rows, rowMenu: () => `<button class="btn sm ghost" onclick="UI.toast('Change role…','info')">Change role…</button><button class="btn sm danger-ghost" onclick="UI.toast('Remove','info')">Remove</button>` }) })}</div>`;
   };
 
-  P.player = {
-    meta: { nav: "players", crumbs: [] },
+  P.user = {
+    meta: { nav: "users", crumbs: [] },
     render: () => {
       const q = new URLSearchParams(location.search);
       const u = D.byHandle[q.get("u")] || D.byHandle["aiko.tanaka"];
       P.currentUser = u;
       const tabs = REG.userTabs.filter(t => !t.when || t.when(u));
       const active = tabs.find(t => t.id === (P.tab || q.get("tab"))) ? (P.tab || q.get("tab")) : "profile";
-      P.player.meta.crumbs = [["Players", "players.html"], ["Users & players", "players.html"], [esc(u.handle)]];
+      P.user.meta.crumbs = [["Users", "players.html"], ["Users", "players.html"], [esc(u.handle)]];
       const facts = REG.userFacts.map(f => { const h = f.render(u); return h ? frag({ module: f.module, point: "entity.user.summary_field", prim: "SummaryFact" }, `<span>${h}</span>`, { inline: true, tag: "span" }) : ""; }).join("");
       const actions = REG.userHeaderActions.filter(a => !a.when || a.when(u)).map(a => frag({ module: a.module, point: "entity.user.header_action", prim: "MenuAction" }, `<button class="btn ${a.danger ? "danger-ghost" : ""}" onclick="${a.run}">${icon(a.icon)} ${esc(a.label)}</button>`, { inline: true, tag: "span" })).join("");
       const tabBar = tabs.map(t => frag({ module: t.module, point: "entity.user.tab", prim: t.prim }, `<button class="tab ${t.id === active ? "on" : ""}" onclick="PAGES.tab='${t.id}';REG.render()">${esc(t.label)}${t.count ? ` <span class="count">${t.count(u)}</span>` : ""}${t.state === "error" ? `<span class="dot err" title="module unavailable"></span>` : ""}${t.readonly ? `<span class="muted" title="read-only">${icon("lock")}</span>` : ""}</button>`, { inline: true, tag: "span" })).join("");
@@ -241,7 +241,7 @@ window.PAGES = window.PAGES || {};
   const policyBadge = p => badge(p, p === "open" ? "ok" : p === "request" ? "info" : "accent", true);
   const roleBadge = r => badge(r, r === "admin" ? "accent" : "", true);
   const stateBadge = s => badge(s, s === "invited" ? "info" : "warn");
-  const charAvatar = (c, lg) => UI.avatar({ name: c.name, color: D.byId[c.player_id].color }, lg);
+  const charAvatar = (c, lg) => UI.avatar({ name: c.name, color: D.byId[c.user_id].color }, lg);
   const charLink = c => `<a href="character.html?c=${c.id}" style="color:var(--text);font-weight:500">${esc(c.name)}</a>`;
   const groupLink = g => `<a href="group.html?g=${g.id}" style="color:var(--text);font-weight:500">${esc(g.name)}</a>`;
   const when = s => `<span class="muted mono" style="font-size:11.5px">${s}</span>`;
@@ -256,7 +256,7 @@ window.PAGES = window.PAGES || {};
     const c = charById[id];
     return [{ c: { module: "characters", point: "entity.character.row_action", prim: "MenuAction" }, label: "characters", items: [
       { label: "Open", icon: "external", run: `location.href='character.html?c=${id}'` },
-      { label: "Open owner", icon: "user", run: `location.href='player.html?u=${handleOf(c.player_id)}'` },
+      { label: "Open owner", icon: "user", run: `location.href='player.html?u=${handleOf(c.user_id)}'` },
       { label: "Copy id", icon: "copy", run: copyId(id) },
     ] }];
   });
@@ -266,9 +266,9 @@ window.PAGES = window.PAGES || {};
   ] }]);
   UI.defineMenu("groupMember", key => {
     const [gid, pid] = key.split("|");
-    const m = D.memberships.find(x => x.group_id === gid && x.player_id === pid);
+    const m = D.memberships.find(x => x.group_id === gid && x.user_id === pid);
     return [{ c: { module: "groups", point: "entity.group.member_action", prim: "MenuAction" }, label: "groups", items: [
-      { label: "Open player", icon: "user", run: `location.href='player.html?u=${handleOf(pid)}'` },
+      { label: "Open user", icon: "user", run: `location.href='player.html?u=${handleOf(pid)}'` },
       { label: "Promote to admin…", icon: "shield", run: `PAGES.promote('${key}')`, disabled: m.role === "admin" ? "Already an admin of this group" : undefined },
     ] }];
   });
@@ -276,17 +276,17 @@ window.PAGES = window.PAGES || {};
     const [gid, pid] = key.split("|");
     UI.confirm({
       c: { module: "groups", point: "entity.group.member_action", prim: "ConfirmAction" },
-      title: "Promote this player to admin of this group?", tone: "warn", icon: "shield",
-      body: "A group admin can invite players and accept or reject join requests.",
+      title: "Promote this user to admin of this group?", tone: "warn", icon: "shield",
+      body: "A group admin can invite users and accept or reject join requests.",
       reason: "Optional",
-      impact: [["Player", userCell(handleOf(pid))], ["Group", esc(groupById[gid].name)], ["Role", `${roleBadge("member")} → ${roleBadge("admin")}`]],
+      impact: [["User", userCell(handleOf(pid))], ["Group", esc(groupById[gid].name)], ["Role", `${roleBadge("member")} → ${roleBadge("admin")}`]],
       confirm: "Promote", done: `${handleOf(pid)} is now an admin of ${groupById[gid].name}`,
     });
   };
 
   // ---------- characters list ----------
   P.characters = {
-    meta: { nav: "characters", crumbs: [["Players", "players.html"], ["Characters"]] },
+    meta: { nav: "characters", crumbs: [["Users", "players.html"], ["Characters"]] },
     render: () => {
       const classes = [...new Set(D.characters.map(c => c.class))].sort();
       const list = D.characters.filter(c => !P.charClass || c.class === P.charClass).sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -297,22 +297,22 @@ window.PAGES = window.PAGES || {};
         cols: [{ label: "Name" }, { label: "Class" }, { label: "Owner" }, { label: "Items", num: true }, { label: "Created", sorted: "desc" }],
         rows: list.map(c => ({ id: c.id, href: `character.html?c=${c.id}`, cells: [
           `<span class="user-cell">${charAvatar(c)}${charLink(c)}</span>`,
-          classTag(c.class), userCell(handleOf(c.player_id)),
+          classTag(c.class), userCell(handleOf(c.user_id)),
           frag(colItems, `<span>${charHoldings(c).length}</span>`, { inline: true, tag: "span" }),
           when(c.created_at),
         ] })),
         rowMenu: r => rowMenuBtn("character", r.id),
         total: plural(list.length, "character", "characters"), page: "1 / 1",
       });
-      return head("Characters", "Every character across all accounts. A character belongs to exactly one player.") +
-        panel({ c: { module: "characters", point: "page", prim: "DataTable" }, flush: true, body: tbl, emptyTitle: "No characters", emptyDetail: "No player has created a character yet." });
+      return head("Characters", "Every character across all accounts. A character belongs to exactly one user.") +
+        panel({ c: { module: "characters", point: "page", prim: "DataTable" }, flush: true, body: tbl, emptyTitle: "No characters", emptyDetail: "No user has created a character yet." });
     },
   };
 
   // ---------- character detail ----------
   const charTab = {};
   charTab.overview = c => `<div class="grid g-2">
-    ${panel({ c: { module: "characters", point: "entity.character.tab", prim: "PropertyList" }, title: "Character", body: props([["Character id", `<span class="mono">${c.id}</span>`], ["Name", esc(c.name)], ["Class", classTag(c.class)], ["Owner", userCell(handleOf(c.player_id))], ["Owner id", `<span class="mono">${c.player_id}</span>`], ["Created", `<span class="mono">${c.created_at}</span>`]]) })}
+    ${panel({ c: { module: "characters", point: "entity.character.tab", prim: "PropertyList" }, title: "Character", body: props([["Character id", `<span class="mono">${c.id}</span>`], ["Name", esc(c.name)], ["Class", classTag(c.class)], ["Owner", userCell(handleOf(c.user_id))], ["Owner id", `<span class="mono">${c.user_id}</span>`], ["Created", `<span class="mono">${c.created_at}</span>`]]) })}
     ${panel({ c: { module: "characters", point: "entity.character.tab", prim: "RawRecord" }, title: "Raw record", meta: "characters.characters", tools: UI.rawCopyBtn(), body: UI.rawJson(c) })}
   </div>`;
   charTab.items = c => {
@@ -320,7 +320,7 @@ window.PAGES = window.PAGES || {};
     const kinds = [...new Set(all.map(h => itemById[h.item_id].kind))].sort();
     const list = all.filter(h => !P.holdKind || itemById[h.item_id].kind === P.holdKind);
     return panel({ c: { module: "inventory", point: "entity.character.tab", prim: "DataTable" }, title: "Items", meta: `owner character:${c.id}`, flush: true,
-      tools: `<button class="btn sm" onclick="PAGES.grantItem('${esc(handleOf(c.player_id))}')">${icon("gift")} Grant item</button>`,
+      tools: `<button class="btn sm" onclick="PAGES.grantItem('${esc(handleOf(c.user_id))}')">${icon("gift")} Grant item</button>`,
       emptyTitle: "No items", emptyDetail: "This character holds nothing.",
       body: table({ searchPlaceholder: "Item id or name", filters: [pick("holdKind", "Kind", kinds, P.holdKind)],
         cols: [{ label: "Item id" }, { label: "Name" }, { label: "Kind" }, { label: "Quantity", num: true }],
@@ -335,16 +335,16 @@ window.PAGES = window.PAGES || {};
       const c = charById[q.get("c")] || D.characters[0];
       const tabs = REG.characterTabs;
       const active = activeTab(tabs, q, "overview");
-      P.character.meta.crumbs = [["Players", "players.html"], ["Characters", "characters.html"], [esc(c.name)]];
+      P.character.meta.crumbs = [["Users", "players.html"], ["Characters", "characters.html"], [esc(c.name)]];
       const tabBar = tabs.map(t => tabButton("entity.character.tab", t, active, t.count && t.count(c))).join("");
-      const actions = frag({ module: "characters", point: "entity.character.header_action", prim: "MenuAction" }, `<a class="btn" href="player.html?u=${handleOf(c.player_id)}">${icon("user")} Open owner</a>`, { inline: true, tag: "span" }) + `<button class="btn icon" aria-label="More actions" onclick="UI.openMenu(event,'character','${c.id}')">${icon("more")}</button>`;
+      const actions = frag({ module: "characters", point: "entity.character.header_action", prim: "MenuAction" }, `<a class="btn" href="player.html?u=${handleOf(c.user_id)}">${icon("user")} Open owner</a>`, { inline: true, tag: "span" }) + `<button class="btn icon" aria-label="More actions" onclick="UI.openMenu(event,'character','${c.id}')">${icon("more")}</button>`;
       return entityHeader("entity.character (host)", charAvatar(c, true), `<h1>${esc(c.name)}</h1>${badge(c.class, "", true)}`, factsOf(REG.characterFacts, "entity.character.summary_field", c), actions, tabBar) + charTab[active](c);
     },
   };
 
   // ---------- groups list ----------
   P.groups = {
-    meta: { nav: "groups", crumbs: [["Players", "players.html"], ["Groups"]] },
+    meta: { nav: "groups", crumbs: [["Users", "players.html"], ["Groups"]] },
     render: () => {
       const list = D.groups.filter(g => !P.groupPolicy || g.join_policy === P.groupPolicy).sort((a, b) => b.created_at.localeCompare(a.created_at));
       const tbl = table({
@@ -363,8 +363,8 @@ window.PAGES = window.PAGES || {};
         rowMenu: r => rowMenuBtn("group", r.id),
         total: plural(list.length, "group", "groups"), page: "1 / 1",
       });
-      return head("Groups", "Player-created groups. The join policy decides whether players join directly, ask to join, or need an invitation.") +
-        panel({ c: { module: "groups", point: "page", prim: "DataTable" }, flush: true, body: tbl, emptyTitle: "No groups", emptyDetail: "No player has created a group yet." });
+      return head("Groups", "User-created groups. The join policy decides whether users join directly, ask to join, or need an invitation.") +
+        panel({ c: { module: "groups", point: "page", prim: "DataTable" }, flush: true, body: tbl, emptyTitle: "No groups", emptyDetail: "No user has created a group yet." });
     },
   };
 
@@ -374,16 +374,16 @@ window.PAGES = window.PAGES || {};
     const list = D.memberships.filter(m => m.group_id === g.id && m.state === "member");
     return panel({ c: { module: "groups", point: "entity.group.tab", prim: "DataTable" }, title: "Members", meta: plural(list.length, "member", "members"), flush: true,
       emptyTitle: "No members", emptyDetail: "Nobody has joined this group.",
-      body: table({ searchPlaceholder: "Player handle", filters: [], cols: [{ label: "Player" }, { label: "Role" }, { label: "Since", sorted: "asc" }],
-        rows: list.map(m => ({ key: `${g.id}|${m.player_id}`, cells: [userCell(handleOf(m.player_id)), roleBadge(m.role), when(m.created_at)] })),
+      body: table({ searchPlaceholder: "User handle", filters: [], cols: [{ label: "User" }, { label: "Role" }, { label: "Since", sorted: "asc" }],
+        rows: list.map(m => ({ key: `${g.id}|${m.user_id}`, cells: [userCell(handleOf(m.user_id)), roleBadge(m.role), when(m.created_at)] })),
         rowMenu: r => rowMenuBtn("groupMember", r.key), total: plural(list.length, "member", "members"), page: "1 / 1" }) });
   };
   groupTab.pending = g => {
     const list = D.memberships.filter(m => m.group_id === g.id && m.state !== "member");
     return panel({ c: { module: "groups", point: "entity.group.tab", prim: "DataTable" }, title: "Pending", meta: `${list.filter(m => m.state === "invited").length} invited · ${list.filter(m => m.state === "requested").length} requested`, flush: true,
       emptyTitle: "Nothing pending", emptyDetail: "No open invitations or join requests.",
-      body: table({ pager: false, cols: [{ label: "Player" }, { label: "State" }, { label: "Since", sorted: "asc" }],
-        rows: list.map(m => [userCell(handleOf(m.player_id)), stateBadge(m.state), when(m.created_at)]) }) });
+      body: table({ pager: false, cols: [{ label: "User" }, { label: "State" }, { label: "Since", sorted: "asc" }],
+        rows: list.map(m => [userCell(handleOf(m.user_id)), stateBadge(m.state), when(m.created_at)]) }) });
   };
   groupTab.overview = g => panel({ c: { module: "groups", point: "entity.group.tab", prim: "RawRecord" }, title: "Raw record", meta: "groups.groups", tools: UI.rawCopyBtn(), body: UI.rawJson(g) });
   P.group = {
@@ -393,7 +393,7 @@ window.PAGES = window.PAGES || {};
       const g = groupById[q.get("g")] || D.groups[0];
       const tabs = REG.groupTabs;
       const active = activeTab(tabs, q, "members");
-      P.group.meta.crumbs = [["Players", "players.html"], ["Groups", "groups.html"], [esc(g.name)]];
+      P.group.meta.crumbs = [["Users", "players.html"], ["Groups", "groups.html"], [esc(g.name)]];
       const tabBar = tabs.map(t => tabButton("entity.group.tab", t, active, t.count && t.count(g))).join("");
       const actions = `<button class="btn icon" aria-label="More actions" onclick="UI.openMenu(event,'group','${g.id}')">${icon("more")}</button>`;
       return entityHeader("entity.group (host)", UI.avatar({ name: g.name, color: "var(--accent)" }, true), `<h1>${esc(g.name)}</h1>${policyBadge(g.join_policy)}`, factsOf(REG.groupFacts, "entity.group.summary_field", g), actions, tabBar) + groupTab[active](g);
@@ -416,7 +416,7 @@ window.PAGES = window.PAGES || {};
       ];
       const tableCards = st.map(([k, d, o]) => `<div><div class="cat-state-label">${k}</div>${panel({ c: { module: "lore", point: "page", prim: "DataTable" }, title: "Open locks", meta: "ashfall-audio", flush: true, noForce: true, tools: ({ readonly }) => `<button class="btn sm danger-ghost" ${readonly ? "disabled" : ""}>Force unlock</button>`, body: table(sample), ...o })}<div class="muted" style="font-size:12px;margin-top:6px">${d}</div></div>`).join("");
       const rawCards = st.map(([k, , o]) => `<div><div class="cat-state-label">${k}</div>${panel({ c: { module: "characters", point: "entity.character.tab", prim: "RawRecord" }, title: "Raw record", meta: "characters.characters", noForce: true, tools: UI.rawCopyBtn(), body: UI.rawJson(D.characters[0]), ...o, emptyTitle: "No record", emptyDetail: "The characters module returned no row for this id.", emptyIcon: "box", staleText: "Showing cached data from 3 min ago — characters-svc is lagging.", errorDetail: "characters-svc: connection refused. Last good response 3 min ago.", perm: "characters.read" })}</div>`).join("");
-      const kpis = ["ok", "loading", "empty", "stale", "error", "denied"].map(k => `<div><div class="cat-state-label">${k}</div>${kpi({ c: { module: "storage", point: "dashboard.tile", prim: "KpiTile" }, label: "Cloud saves used", value: "1.82", unit: "TB", delta: "10,000 slots / player", state: k, noForce: true })}</div>`).join("");
+      const kpis = ["ok", "loading", "empty", "stale", "error", "denied"].map(k => `<div><div class="cat-state-label">${k}</div>${kpi({ c: { module: "storage", point: "dashboard.tile", prim: "KpiTile" }, label: "Cloud saves used", value: "1.82", unit: "TB", delta: "10,000 slots / user", state: k, noForce: true })}</div>`).join("");
       return head("Panel states", "Every primitive renders inside the same panel chrome, which owns these states. Modules return data or a typed failure; they never draw their own error UI.") +
         `<h2 style="font-size:14px;margin:4px 0 10px">DataTable in a panel</h2><div class="cat-states" style="margin-bottom:24px">${tableCards}</div><h2 style="font-size:14px;margin:4px 0 10px">RawRecord in a panel</h2><div class="cat-states" style="margin-bottom:24px">${rawCards}</div><h2 style="font-size:14px;margin:4px 0 10px">KpiTile</h2><div class="cat-states">${kpis}</div>`;
     },

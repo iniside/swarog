@@ -17,7 +17,7 @@
   var S = window.Swarog;
   var vals = ["running", "active", "sent", "pending", "retrying", "lagging", "degraded", "suspended", "parked", "revoked", "failed", "paused", "down", "banned"];
   document.getElementById("root").innerHTML = '<div class="row" style="flex-wrap:wrap;gap:6px">' + vals.map(function (v) { return S.status(v); }).join("") + '</div>' +
-    '<div class="row" style="flex-wrap:wrap;gap:6px">' + S.badge("Lead", "accent", true) + S.badge("Developer", "", true) + S.badge("staff", "accent", true) + S.badge("player", "", true) + '<span class="tag">main</span><span class="tag">repository:ashfall-game</span></div>';
+    '<div class="row" style="flex-wrap:wrap;gap:6px">' + S.badge("Lead", "accent", true) + S.badge("Developer", "", true) + S.badge("staff", "accent", true) + S.badge("user", "", true) + '<span class="tag">main</span><span class="tag">repository:ashfall-game</span></div>';
 </script>
 </body>
 </html>

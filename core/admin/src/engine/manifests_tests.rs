@@ -23,10 +23,10 @@ fn entry(id: &str, section: &str) -> NavEntry {
 
 #[test]
 fn resolve_section_keeps_a_known_id_and_falls_back_to_platform() {
-    let sections = [section("players"), section("live")];
+    let sections = [section("users"), section("live")];
     assert_eq!(resolve_section(&sections, "live"), "live");
-    assert_eq!(resolve_section(&sections, "players"), "players");
-    for unknown in ["nope", "", "Players"] {
+    assert_eq!(resolve_section(&sections, "users"), "users");
+    for unknown in ["nope", "", "Users"] {
         assert_eq!(resolve_section(&sections, unknown), FALLBACK_SECTION, "{unknown:?}");
     }
     assert_eq!(FALLBACK_SECTION, "platform");

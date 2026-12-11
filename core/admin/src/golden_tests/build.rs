@@ -154,13 +154,13 @@ impl PanelCase {
             list_columns: Vec::new(),
             labels: Labels::new(),
             row_menu_kinds: Vec::new(),
-            header_kinds: strings(&["player"]),
+            header_kinds: strings(&["user"]),
             form: false,
         }
     }
 
     pub(super) fn tile(state: PanelState, body: Option<PanelBody>) -> PanelCase {
-        PanelCase { title: "Players online", icon: "users", mode: "tile", ..PanelCase::new(state, body) }
+        PanelCase { title: "Users online", icon: "users", mode: "tile", ..PanelCase::new(state, body) }
     }
 
     pub(super) fn render(&self, env: &Environment<'_>) -> Result<String, minijinja::Error> {
@@ -290,7 +290,7 @@ pub(super) fn screen(env: &Environment<'_>, name: &str, view: &impl serde::Seria
 
 pub(super) fn kpi(delta: Option<Delta>) -> KpiTile {
     KpiTile {
-        label: "Players online".to_string(),
+        label: "Users online".to_string(),
         value: "12,408".to_string(),
         unit: None,
         delta,
@@ -361,7 +361,7 @@ pub(super) fn profile_form() -> FormSpec {
         fields: vec![
             Field {
                 required: true,
-                help: Some("Shown to other players.".to_string()),
+                help: Some("Shown to other users.".to_string()),
                 ..field("display_name", "Display name", FieldKind::String, Some("Anna"))
             },
             field("bio", "Bio", FieldKind::Text, None),
@@ -371,7 +371,7 @@ pub(super) fn profile_form() -> FormSpec {
             field("tier", "Tier", FieldKind::Enum(strings(&["free", "plus", "pro"])), Some("plus")),
             field("regions", "Regions", FieldKind::Multi(strings(&["eu", "us", "asia"])), Some(r#"["eu","asia"]"#)),
             Field { readonly: true, ..field("meta", "Meta", FieldKind::Json, Some(r#"{"v":1}"#)) },
-            field("owner", "Owner", FieldKind::Ref("player".to_string()), Some("p-1001")),
+            field("owner", "Owner", FieldKind::Ref("user".to_string()), Some("p-1001")),
             field(
                 "credit",
                 "Credit",
@@ -404,7 +404,7 @@ pub(super) fn moded_form() -> FormSpec {
     };
     FormSpec {
         fields: vec![
-            Field { required: true, ..field("player", "Player", FieldKind::Ref("user".to_string()), None) },
+            Field { required: true, ..field("user", "User", FieldKind::Ref("user".to_string()), None) },
             field("amount", "Amount", FieldKind::Money(strings(&["EMB", "GLD"])), None),
             Field { required: true, ..field("reason", "Reason", FieldKind::String, None) },
             field("request_id", "Request id", FieldKind::RequestId, None),
@@ -425,15 +425,15 @@ pub(super) fn posted(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
-pub(super) fn player_cell(id: &str) -> Cell {
-    Cell { link: Some(Link::Entity(entity("player", id))), ..cell(CellKind::User, id) }
+pub(super) fn user_cell(id: &str) -> Cell {
+    Cell { link: Some(Link::Entity(entity("user", id))), ..cell(CellKind::User, id) }
 }
 
-/// The players `DataTable` of the `table_*` cases.
-pub(super) fn players_table(rows: Vec<Row>, total: Option<u64>, next: Option<&str>) -> Primitive {
+/// The users `DataTable` of the `table_*` cases.
+pub(super) fn users_table(rows: Vec<Row>, total: Option<u64>, next: Option<&str>) -> Primitive {
     Primitive::DataTable(DataTable {
         columns: vec![
-            column("player", "Player", Align::Left),
+            column("user", "User", Align::Left),
             column("level", "Level", Align::Right),
             column("status", "Status", Align::Left),
         ],
@@ -444,7 +444,7 @@ pub(super) fn players_table(rows: Vec<Row>, total: Option<u64>, next: Option<&st
             label: "Status".to_string(),
             kind: FilterKind::Enum(strings(&["active", "banned"])),
         }],
-        search_placeholder: Some("Search players".to_string()),
+        search_placeholder: Some("Search users".to_string()),
         selectable: true,
         list_columns_for: None,
         list_columns_at: 0,
@@ -452,10 +452,10 @@ pub(super) fn players_table(rows: Vec<Row>, total: Option<u64>, next: Option<&st
     })
 }
 
-pub(super) fn player_row(id: &str, level: &str, status: &str, highlight: bool) -> Row {
+pub(super) fn user_row(id: &str, level: &str, status: &str, highlight: bool) -> Row {
     Row {
-        entity: Some(entity("player", id)),
-        cells: vec![player_cell(id), cell(CellKind::Number, level), cell(CellKind::Badge, status)],
+        entity: Some(entity("user", id)),
+        cells: vec![user_cell(id), cell(CellKind::Number, level), cell(CellKind::Badge, status)],
         highlight,
         item: None,
         actions: Vec::new(),
@@ -466,9 +466,9 @@ fn list_column(module: &str, label: &str, align: Align, outcome: ColumnOutcome) 
     ListColumn { module: module.to_string(), label: label.to_string(), align, outcome }
 }
 
-/// The players list page: sorted by level, its list columns inserted after the player
-/// column, counted in players. Rows: two players, a guild and one with no entity. Two
-/// `EntityListColumn`s for `player`: Rank answers p-1001 only, Guild failed.
+/// The users list page: sorted by level, its list columns inserted after the user
+/// column, counted in users. Rows: two users, a guild and one with no entity. Two
+/// `EntityListColumn`s for `user`: Rank answers p-1001 only, Guild failed.
 pub(super) fn table_list_columns_case() -> PanelCase {
     let status = |value: &str, more: Vec<Cell>| Cell { more, ..cell(CellKind::Label, value) };
     let row = |entity: Option<EntityRef>, cells: Vec<Cell>| Row {
@@ -480,24 +480,24 @@ pub(super) fn table_list_columns_case() -> PanelCase {
     };
     let table = DataTable {
         columns: vec![
-            column("player", "Player", Align::Left),
+            column("user", "User", Align::Left),
             Column { sorted: Some(SortDir::Desc), ..column("level", "Level", Align::Right) },
             column("status", "Status", Align::Left),
         ],
-        list_columns_for: Some("player".to_string()),
+        list_columns_for: Some("user".to_string()),
         list_columns_at: 1,
-        item_noun: Some(Noun::new("player", "players")),
+        item_noun: Some(Noun::new("user", "users")),
         selectable: false,
-        ..match players_table(Vec::new(), Some(1234), Some("c2")) {
+        ..match users_table(Vec::new(), Some(1234), Some("c2")) {
             Primitive::DataTable(t) => t,
-            _ => unreachable!("players_table is a DataTable"),
+            _ => unreachable!("users_table is a DataTable"),
         }
     };
     let rows = vec![
         row(
-            Some(entity("player", "p-1001")),
+            Some(entity("user", "p-1001")),
             vec![
-                player_cell("p-1001"),
+                user_cell("p-1001"),
                 cell(CellKind::Number, "12"),
                 status("active", vec![cell(CellKind::Muted, "since 2024")]),
             ],
@@ -508,8 +508,8 @@ pub(super) fn table_list_columns_case() -> PanelCase {
         ),
         row(None, vec![cell(CellKind::Text, "system"), cell(CellKind::Number, "0"), status("ok", Vec::new())]),
         row(
-            Some(entity("player", "p-1002")),
-            vec![player_cell("p-1002"), cell(CellKind::Number, "40"), status("banned", Vec::new())],
+            Some(entity("user", "p-1002")),
+            vec![user_cell("p-1002"), cell(CellKind::Number, "40"), status("banned", Vec::new())],
         ),
     ];
     PanelCase {
@@ -529,7 +529,7 @@ pub(super) fn table_list_columns_case() -> PanelCase {
     }
 }
 
-/// A players table filtered by a Select with `us` chosen, a Bool set to `true`, and a Range,
+/// A users table filtered by a Select with `us` chosen, a Bool set to `true`, and a Range,
 /// a Ref and a second Select left unset.
 pub(super) fn table_filter_kinds_case() -> PanelCase {
     let filter = |key: &str, label: &str, kind: FilterKind| FilterDef { key: key.to_string(), label: label.to_string(), kind };
@@ -541,9 +541,9 @@ pub(super) fn table_filter_kinds_case() -> PanelCase {
             filter("guild", "Guild", FilterKind::Ref("guild".to_string())),
             filter("status", "Status", FilterKind::Select(strings(&["active", "banned"]))),
         ],
-        ..match players_table(vec![player_row("p-1001", "12", "active", false)], Some(1), None) {
+        ..match users_table(vec![user_row("p-1001", "12", "active", false)], Some(1), None) {
             Primitive::DataTable(t) => t,
-            _ => unreachable!("players_table is a DataTable"),
+            _ => unreachable!("users_table is a DataTable"),
         }
     };
     PanelCase {
@@ -556,54 +556,54 @@ pub(super) fn table_filter_kinds_case() -> PanelCase {
 pub(super) fn labelled_case(mode: &'static str, primitive: Primitive) -> PanelCase {
     PanelCase {
         mode,
-        labels: Labels::from([(("player".to_string(), "p-1001".to_string()), "Anna#1001".to_string())]),
+        labels: Labels::from([(("user".to_string(), "p-1001".to_string()), "Anna#1001".to_string())]),
         ..PanelCase::new(PanelState::Ok, Some(body(primitive)))
     }
 }
 
-/// A players table whose `p-1001` cell draws its label and whose `p-1002` cell, with no
+/// A users table whose `p-1001` cell draws its label and whose `p-1002` cell, with no
 /// label, draws its id.
 pub(super) fn table_labelled_case() -> PanelCase {
-    let rows = vec![player_row("p-1001", "12", "active", false), player_row("p-1002", "40", "banned", false)];
+    let rows = vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)];
     PanelCase {
-        labels: Labels::from([(("player".to_string(), "p-1001".to_string()), "Anna#1001".to_string())]),
-        ..PanelCase::new(PanelState::Ok, Some(body(players_table(rows, Some(2), None))))
+        labels: Labels::from([(("user".to_string(), "p-1001".to_string()), "Anna#1001".to_string())]),
+        ..PanelCase::new(PanelState::Ok, Some(body(users_table(rows, Some(2), None))))
     }
 }
 
-/// Two players of a table counted in players, with a next page.
+/// Two users of a table counted in users, with a next page.
 pub(super) fn noun_table(total: Option<u64>) -> Primitive {
-    let rows = vec![player_row("p-1001", "12", "active", false), player_row("p-1002", "40", "banned", false)];
+    let rows = vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)];
     noun_table_of(rows, total, Some("c3"))
 }
 
 pub(super) fn noun_table_of(rows: Vec<Row>, total: Option<u64>, next: Option<&str>) -> Primitive {
-    match players_table(rows, total, next) {
-        Primitive::DataTable(t) => Primitive::DataTable(DataTable { item_noun: Some(Noun::new("player", "players")), ..t }),
-        _ => unreachable!("players_table is a DataTable"),
+    match users_table(rows, total, next) {
+        Primitive::DataTable(t) => Primitive::DataTable(DataTable { item_noun: Some(Noun::new("user", "users")), ..t }),
+        _ => unreachable!("users_table is a DataTable"),
     }
 }
 
 pub(super) fn wrap_table(rows: Vec<Row>) -> Primitive {
-    match players_table(rows, Some(1), None) {
+    match users_table(rows, Some(1), None) {
         Primitive::DataTable(mut t) => {
             t.columns[1].wrap = true;
             t.columns[2].wrap = true;
             Primitive::DataTable(t)
         }
-        _ => unreachable!("players_table is a DataTable"),
+        _ => unreachable!("users_table is a DataTable"),
     }
 }
 
-/// The players table ordered by level, lowest first.
+/// The users table ordered by level, lowest first.
 pub(super) fn sorted_ascending_table() -> Primitive {
-    let rows = vec![player_row("p-1001", "12", "active", false), player_row("p-1002", "40", "banned", false)];
-    match players_table(rows, Some(2), None) {
+    let rows = vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)];
+    match users_table(rows, Some(2), None) {
         Primitive::DataTable(mut t) => {
             t.columns[1].sorted = Some(SortDir::Asc);
             Primitive::DataTable(t)
         }
-        _ => unreachable!("players_table is a DataTable"),
+        _ => unreachable!("users_table is a DataTable"),
     }
 }
 
@@ -612,7 +612,7 @@ fn table_row(d: ActionDecl) -> ActionDecl {
     ActionDecl { point: ActionPoint::TableRow(CONTRIBUTION.to_string()), ..d }
 }
 
-/// A player's sessions tab: a detail table on the entity page of `player:p-1001` whose rows
+/// A user's sessions tab: a detail table on the entity page of `user:p-1001` whose rows
 /// carry `TableRow` actions. The first row has no entity, so its actions bind the panel's;
 /// the second opens a device, so they bind the device. A `PanelTool` beside them draws in
 /// the head only.
@@ -649,7 +649,7 @@ pub(super) fn table_row_actions_case() -> PanelCase {
         item_noun: None,
     };
     PanelCase {
-        entity: Some(entity("player", "p-1001")),
+        entity: Some(entity("user", "p-1001")),
         actions: vec![
             tool(&inspect),
             tool(&revoke),
@@ -687,7 +687,7 @@ pub(super) fn table_row_icon_only_case() -> PanelCase {
         item_noun: None,
     };
     PanelCase {
-        entity: Some(entity("player", "p-1001")),
+        entity: Some(entity("user", "p-1001")),
         actions: vec![tool(&download), tool(&fetch)],
         ..PanelCase::new(PanelState::Ok, Some(body(Primitive::DataTable(table))))
     }
@@ -738,12 +738,12 @@ pub(super) fn table_multi_bulk_case(role: Role, selectable: bool) -> PanelCase {
     }
 }
 
-/// A first page of 1,234 players, 25 a page: the pager reads `"1 / 50"`.
+/// A first page of 1,234 users, 25 a page: the pager reads `"1 / 50"`.
 pub(super) fn table_first_page_case() -> PanelCase {
     PanelCase::new(
         PanelState::Ok,
-        Some(body(players_table(
-            vec![player_row("p-1001", "12", "active", false), player_row("p-1002", "40", "banned", false)],
+        Some(body(users_table(
+            vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)],
             Some(1234),
             Some("c2"),
         ))),
@@ -820,7 +820,7 @@ pub(super) fn queue_items_actions_case() -> PanelCase {
                 "failed",
                 vec![
                     QueueItem {
-                        entity: Some(entity("player", "p-1001")),
+                        entity: Some(entity("user", "p-1001")),
                         last_error: Some("timeout after 30s".to_string()),
                         payload_preview: Some(r#"{"amount":5}"#.to_string()),
                         ..queue_item("job-81", "failed", 3, 5, &["drop", "retry"])
