@@ -45,8 +45,8 @@ pub mod dashboard_wide {
     pub const PORTAL_HEALTH: i32 = 100;
 }
 
-/// `Point::EntityTab` on the `player` kind.
-pub mod player_tab {
+/// `Point::EntityTab` on the `user` kind.
+pub mod user_tab {
     pub const ACCOUNTS_PROFILE: i32 = 10;
     pub const CHARACTERS: i32 = 20;
     pub const ACCOUNTS_IDENTITIES: i32 = 30;
@@ -59,28 +59,28 @@ pub mod player_tab {
     pub const NOTIFICATIONS: i32 = 80;
 }
 
-/// `Point::EntitySummary` (the header facts) on the `player` kind.
-pub mod player_fact {
+/// `Point::EntitySummary` (the header facts) on the `user` kind.
+pub mod user_fact {
     pub const ACCOUNTS_ID: i32 = 10;
     pub const ACCOUNTS_JOINED: i32 = 20;
     pub const CHARACTERS: i32 = 30;
     pub const WALLET: i32 = 50;
 }
 
-/// `Point::EntityListColumn` on the `player` kind.
-pub mod player_column {
+/// `Point::EntityListColumn` on the `user` kind.
+pub mod user_column {
     pub const CHARACTERS: i32 = 10;
     pub const WALLET: i32 = 30;
 }
 
-/// `ActionPoint::HeaderAction` on the `player` kind.
-pub mod player_header_action {
+/// `ActionPoint::HeaderAction` on the `user` kind.
+pub mod user_header_action {
     pub const NOTIFICATIONS_NOTIFY: i32 = 20;
     pub const ACCOUNTS_SUSPEND: i32 = 30;
 }
 
-/// `ActionPoint::RowAction` on the `player` kind: one group per module.
-pub mod player_row_action {
+/// `ActionPoint::RowAction` on the `user` kind: one group per module.
+pub mod user_row_action {
     pub const ACCOUNTS_RESET_PASSWORD: i32 = 10;
     pub const ACCOUNTS_SUSPEND: i32 = 20;
     pub const ACCOUNTS_DELETE: i32 = 30;

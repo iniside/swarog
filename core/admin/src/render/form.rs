@@ -136,7 +136,7 @@ fn field(f: &Field, posted: Option<&[(String, String)]>, errors: &BTreeMap<Strin
         currency_name,
         value,
         options,
-        ref_icon: if matches!(ref_kind.as_str(), "player" | "user") { "user" } else { "hash" },
+        ref_icon: if matches!(ref_kind.as_str(), "user") { "user" } else { "hash" },
         ref_search: if ref_kind.is_empty() {
             String::new()
         } else {

@@ -100,7 +100,7 @@ fn one_cell(c: &controlplane::Cell, labels: Option<&Labels>) -> CellView {
 }
 
 pub(super) fn ref_cell(e: &EntityRef, labels: &Labels) -> CellView {
-    let user = matches!(e.kind.as_str(), "player" | "user");
+    let user = matches!(e.kind.as_str(), "user");
     let value = match label_of(labels, e) {
         Some(label) => label.to_string(),
         None if user => e.id.clone(),

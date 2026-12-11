@@ -213,7 +213,7 @@ fn write_refusal_is_the_module_writes_and_the_contributions_readonly() {
 #[test]
 fn an_entity_tabs_params_survive_the_manifest_wire() {
     let point = Point::EntityTab {
-        kind: "player".into(),
+        kind: "user".into(),
         tab: "inventory".into(),
         tab_label: "Inventory".into(),
         columns: 1,
@@ -337,7 +337,7 @@ fn panel_query(module: &str) -> PanelQuery {
 }
 
 fn search_query(module: &str) -> SearchQuery {
-    SearchQuery { module: module.into(), kind: "player".into(), q: "x".into(), limit: 5 }
+    SearchQuery { module: module.into(), kind: "user".into(), q: "x".into(), limit: 5 }
 }
 
 fn invoke_call(module: &str, action: &str) -> InvokeCall {
@@ -558,7 +558,7 @@ fn merge_sections_keeps_a_fixed_id_and_gives_a_shared_id_to_the_smallest_module(
         |module: &str, sections: Vec<NavSection>| Manifest { module: module.into(), sections, ..Manifest::default() };
     // Passed out of name order: the merge sorts by module, not by argument position.
     let manifests = [
-        with("zeta", vec![section("players", "Zeta players", 1), section("ops", "Ops", 50)]),
+        with("zeta", vec![section("users", "Zeta users", 1), section("ops", "Ops", 50)]),
         with("beta", vec![section("social", "Beta social", 20)]),
         with("alpha", vec![section("social", "Alpha social", 25), section("social", "Alpha again", 5)]),
     ];
@@ -572,7 +572,7 @@ fn merge_sections_keeps_a_fixed_id_and_gives_a_shared_id_to_the_smallest_module(
         drawn,
         [
             ("overview", "Overview", 0, None),
-            ("players", "Players", 10, None),
+            ("users", "Users", 10, None),
             ("social", "Alpha social", 25, Some("alpha")),
             ("economy", "Economy", 30, None),
             ("platform", "Platform", 40, None),
@@ -580,7 +580,7 @@ fn merge_sections_keeps_a_fixed_id_and_gives_a_shared_id_to_the_smallest_module(
         ]
     );
     let lost: Vec<(&str, &str)> = merged.lost.iter().map(|l| (l.module, l.declared.label.as_str())).collect();
-    assert_eq!(lost, [("alpha", "Alpha again"), ("beta", "Beta social"), ("zeta", "Zeta players")]);
+    assert_eq!(lost, [("alpha", "Alpha again"), ("beta", "Beta social"), ("zeta", "Zeta users")]);
 }
 
 // ---------------------------------------------------------------------------
@@ -633,7 +633,7 @@ fn codec_table() -> Vec<CodecRow> {
             vec![(r#"{"a":[1]}"#, text(r#"{"a":[1]}"#)), ("null", text("null"))],
             vec!["", "{", "{a:1}"],
         ),
-        (FieldKind::Ref("player".into()), vec![("p-1", text("p-1"))], vec![""]),
+        (FieldKind::Ref("user".into()), vec![("p-1", text("p-1"))], vec![""]),
         (
             FieldKind::Money(opts(&["gold"])),
             vec![

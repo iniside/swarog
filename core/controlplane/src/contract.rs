@@ -44,7 +44,7 @@ pub const SOURCE_SLOT: contrib::Slot<Source> = contrib::Slot::new("controlplane.
 /// The fixed sidebar sections as `(id, label, order)`.
 pub const SECTIONS: &[(&str, &str, i32)] = &[
     ("overview", "Overview", 0),
-    ("players", "Players", 10),
+    ("users", "Users", 10),
     ("economy", "Economy", 30),
     ("platform", "Platform", 40),
 ];
