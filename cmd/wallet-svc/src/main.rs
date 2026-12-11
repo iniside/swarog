@@ -1,12 +1,12 @@
 //! `wallet-svc` — the wallet fortress process. It hosts ONLY wallet and stands up one
 //! shared QUIC edge server; the durable-events plane is app-owned (DB ⇒ plane), not a
-//! listed module. `wallet` contributes its `wallet.*` + player-op faces to
+//! listed module. `wallet` contributes its `wallet.*` + user-op faces to
 //! `edge::EDGE_SLOT` (topology-blind), and `app::run` installs them on this server, so
-//! gateway-svc can dispatch the player reads Remote and admin-svc can pull its
+//! gateway-svc can dispatch the user reads Remote and admin-svc can pull its
 //! control-plane page over the `cp.*` face. `wallet.changed` is appended onto the shared
 //! durable log inside the movement tx; consumers (audit-svc) pull it with their own
-//! workers, and wallet's own `wallet.player-registered.v1` worker pulls accounts-svc's
-//! `player.registered` for the config-driven starter grant.
+//! workers, and wallet's own `wallet.user-registered.v1` worker pulls accounts-svc's
+//! `user.registered` for the config-driven starter grant.
 //!
 //! It dials config-svc for wallet's `dyn Config` capability (the starter-grant knobs).
 //! That peer is mandatory, not decorative: `CachedConfig` is boot-fill-or-fail-startup,
@@ -14,7 +14,7 @@
 //! `config-svc` as a hard dependency.
 //!
 //! It dials accounts-svc for wallet's `dyn Directory` capability: a portal grant or revoke
-//! refuses a player id that names no player. The fleet declares `accounts-svc` as a
+//! refuses a user id that names no user. The fleet declares `accounts-svc` as a
 //! dependency too.
 //!
 //! It hosts NO gateway (FrontDoor) module: the single public front door lives only in
@@ -48,13 +48,13 @@ async fn main() -> anyhow::Result<()> {
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
 
     // Dials config-svc for wallet's `dyn Config` capability (the starter-grant knobs) and
-    // accounts-svc for its `dyn Directory` (the portal grant's player check). It hosts no
+    // accounts-svc for its `dyn Directory` (the portal grant's user check). It hosts no
     // gateway (FrontDoor), so no bearer verifier is fed.
     let wiring = ProcessWiring::new()
         .with_peer("config", env_addr("CONFIG_EDGE_ADDR", "127.0.0.1:9002"))
         .with_peer("accounts", env_addr("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"));
     let mods = wallet_svc::modules(&wiring);
 
-    // No player front: wallet-svc is fronted by gateway-svc, never directly by players.
+    // No user front: wallet-svc is fronted by gateway-svc, never directly by users.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

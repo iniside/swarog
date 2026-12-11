@@ -8,8 +8,8 @@ publish = false
 [package.metadata.swarog]
 category = "economy"
 
-# The wallet impl module: owns schema `wallet` (currency catalog, per-player balances,
-# append-only ledger), provides the wire-only `Wallet` + player-facing `Player`
+# The wallet impl module: owns schema `wallet` (currency catalog, per-user balances,
+# append-only ledger), provides the wire-only `Wallet` + user-facing `User`
 # capabilities, and emits `wallet.changed` on the DURABLE plane atomic with the
 # movement. An impl crate — no OTHER module imports it; consumers use `walletapi`
 # (traits) + `walletevents` (events). `walletrpc` is its OWN glue (sanctioned): the
@@ -23,7 +23,7 @@ edge = { workspace = true }
 walletapi = { workspace = true }
 walletrpc = { workspace = true }
 walletevents = { workspace = true }
-# The control-plane contract: `admin.rs` provides the player's Wallet tab and fact.
+# The control-plane contract: `admin.rs` provides the user's Wallet tab and fact.
 controlplane = { workspace = true }
 # The config CONTRACT trait only (never `configrpc` glue — archcheck forbids a module
 # importing a foreign rpc crate). Backs the config-driven starter grant; in the split a
@@ -33,7 +33,7 @@ configapi = { workspace = true }
 # optional starter grant reacts to durable `user.registered`.
 accountsevents = { workspace = true }
 # The accounts CONTRACT trait only (never `accountsrpc` glue): a portal grant or revoke asks
-# `Directory` whether its player exists. In the split a `remote::Stub` provides an
+# `Directory` whether its user exists. In the split a `remote::Stub` provides an
 # edge-backed client under the same registry key.
 accountsapi = { workspace = true }
 # The scheduler EVENT contract only: the purge sweep is a raw sink on `scheduler.fired`,

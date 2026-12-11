@@ -17,14 +17,14 @@ use super::{
     balance_cells, create_form, currencies_body, fact_text, group_digits, grouped, headline_label, ledger_body, manifest,
     movement_field_error, panel_form, parse_amount, parse_cursor, parse_reason, purges_body, reason_filter, row_form, signed,
     spent_body, tiles_body, transactions_body, parse_new_currency, Direction, NewCurrency, WalletAdmin, ADMIN_KEY_PREFIX,
-    CODE_TAKEN, NO_SUCH_PLAYER, REASON_ADMIN,
+    CODE_TAKEN, NO_SUCH_USER, REASON_ADMIN,
 };
 use crate::service::{
-    IDEMPOTENCY_CONFLICT, MALFORMED_PLAYER_ID, MAX_CURRENCY_DISPLAY_NAME_BYTES, MAX_CURRENCY_KIND_BYTES, OUT_OF_RANGE,
-    PLAYER_DELETED, UNKNOWN_CURRENCY,
+    IDEMPOTENCY_CONFLICT, MALFORMED_USER_ID, MAX_CURRENCY_DISPLAY_NAME_BYTES, MAX_CURRENCY_KIND_BYTES, OUT_OF_RANGE,
+    USER_DELETED, UNKNOWN_CURRENCY,
 };
 use crate::store::{CurrencyStats, LedgerEntry, LedgerPage, LEDGER_PAGE_SIZE};
-use crate::tests::{cleanup, unique_currency, unique_player, wired, with_directory, DB_LOCK};
+use crate::tests::{cleanup, unique_currency, unique_user, wired, with_directory, DB_LOCK};
 use crate::WalletModule;
 
 fn balance(currency: &str, amount: i64) -> Balance {
@@ -39,7 +39,7 @@ fn entry(seq: i64, delta: i64, balance_after: i64) -> LedgerEntry {
     LedgerEntry {
         seq,
         id: format!("00000000-0000-4000-8000-{seq:012}"),
-        player_id: "11111111-1111-4111-8111-111111111111".to_string(),
+        user_id: "11111111-1111-4111-8111-111111111111".to_string(),
         at: "2026-11-21 16:45".to_string(),
         currency: "gems".to_string(),
         delta,
@@ -62,11 +62,11 @@ fn tiles(body: &PanelBody) -> Vec<(String, String)> {
     }
 }
 
-fn query(contribution: &str, player: &str, cursor: Option<&str>) -> PanelQuery {
+fn query(contribution: &str, user: &str, cursor: Option<&str>) -> PanelQuery {
     PanelQuery {
         module: "wallet".to_string(),
         contribution: contribution.to_string(),
-        entity: Some(EntityRef { kind: "user".to_string(), id: player.to_string() }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: user.to_string() }),
         search: None,
         cursor: cursor.map(str::to_string),
         before: None,
@@ -195,7 +195,7 @@ fn transactions_map_each_movement_to_the_six_cells_and_the_cursor_to_the_last_se
 }
 
 #[test]
-fn ledger_adds_a_linked_player_cell_the_selects_the_search_and_the_counted_foot() {
+fn ledger_adds_a_linked_user_cell_the_selects_the_search_and_the_counted_foot() {
     let page = LedgerPage { rows: vec![entry(9, -1_200, 91_300), entry(4, 500, 92_500)], next_after: Some(4) };
     let codes = ["gems".to_string(), "gold".to_string()];
     let body = ledger_body(&page, 2_400_000, &codes);
@@ -205,7 +205,7 @@ fn ledger_adds_a_linked_player_cell_the_selects_the_search_and_the_counted_foot(
         heads,
         [
             ("Time", CellKind::Mono),
-            ("Player", CellKind::User),
+            ("User", CellKind::User),
             ("Currency", CellKind::Ref),
             ("Amount", CellKind::Mono),
             ("Balance", CellKind::Mono),
@@ -214,14 +214,14 @@ fn ledger_adds_a_linked_player_cell_the_selects_the_search_and_the_counted_foot(
         ]
     );
     assert!(t.columns[3].align == Align::Right && t.columns[4].align == Align::Right && t.columns[5].wrap);
-    let player = &t.rows[0].cells[1];
+    let user = &t.rows[0].cells[1];
     let pid = "11111111-1111-4111-8111-111111111111";
-    assert_eq!(player.value, pid, "the value is the id, so the portal draws accounts' label for it");
+    assert_eq!(user.value, pid, "the value is the id, so the portal draws accounts' label for it");
     assert_eq!(
-        player.link,
+        user.link,
         Some(Link::Entity(EntityRef { kind: "user".to_string(), id: pid.to_string() }))
     );
-    assert!(player.label.is_none(), "a cell holds a link or a label, never both");
+    assert!(user.label.is_none(), "a cell holds a link or a label, never both");
     let values: Vec<&str> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();
     assert_eq!(
         values,
@@ -236,7 +236,7 @@ fn ledger_adds_a_linked_player_cell_the_selects_the_search_and_the_counted_foot(
         filters,
         [("currency", "Currency", &FilterKind::Select(codes.to_vec())), ("reason", "Reason", &reasons)]
     );
-    assert_eq!(t.search_placeholder.as_deref(), Some("Player or tx id"));
+    assert_eq!(t.search_placeholder.as_deref(), Some("User or tx id"));
     assert_eq!(t.page.next_cursor.as_deref(), Some("4"));
     assert_eq!((t.page.size, t.page.total), (LEDGER_PAGE_SIZE as u32, Some(2_400_000)));
     let noun = t.item_noun.as_ref().expect("the foot counts transactions");
@@ -407,11 +407,11 @@ fn row_forms_ask_amount_reason_and_request_id_with_no_modes() {
 }
 
 #[test]
-fn the_panel_form_asks_the_player_first_and_switches_grant_and_revoke() {
+fn the_panel_form_asks_the_user_first_and_switches_grant_and_revoke() {
     let codes = ["gems".to_string()];
     let spec = panel_form(&codes);
     let fields = shape(&spec);
-    assert_eq!(fields[0], ("player", "Player", FieldKind::Ref("user".to_string()), true, false, false));
+    assert_eq!(fields[0], ("user", "User", FieldKind::Ref("user".to_string()), true, false, false));
     assert_eq!(fields[1..], shape(&row_form(Direction::Grant, &codes))[..]);
     assert!(spec.title.is_none(), "a panel form has no title");
     assert_eq!(spec.note.as_deref(), Some("Idempotent per request id."));
@@ -457,9 +457,9 @@ fn service_refusals_map_to_their_field_and_the_rest_pass_through() {
     let amount = |e: Error| movement_field_error(&e).map(|(k, _)| k);
     assert_eq!(amount(Error::conflict(OUT_OF_RANGE)), Some("amount"));
     assert_eq!(amount(Error::invalid(UNKNOWN_CURRENCY)), Some("amount"));
-    assert_eq!(amount(Error::invalid(MALFORMED_PLAYER_ID)), Some("player"));
+    assert_eq!(amount(Error::invalid(MALFORMED_USER_ID)), Some("user"));
     assert_eq!(amount(Error::conflict(IDEMPOTENCY_CONFLICT)), None, "the portal redraws the form locked");
-    assert_eq!(amount(Error::conflict(PLAYER_DELETED)), Some("player"), "not the changed-since banner");
+    assert_eq!(amount(Error::conflict(USER_DELETED)), Some("user"), "not the changed-since banner");
     assert_eq!(amount(Error::invalid(OUT_OF_RANGE)), None, "the status is part of the match");
 }
 
@@ -473,21 +473,21 @@ fn an_empty_or_over_cap_headline_currency_fails_register() {
 }
 
 /// The panels against the live database: the fact headlines the configured currency, the
-/// tiles carry the player's balance, and the Transactions pager walks the keyset.
+/// tiles carry the user's balance, and the Transactions pager walks the keyset.
 #[tokio::test]
-async fn panels_read_the_players_balances_and_ledger() {
+async fn panels_read_the_users_balances_and_ledger() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let code = unique_currency(&pool).await;
-    sqlx::query("INSERT INTO wallet.balances (player_id, currency, amount) VALUES ($1::uuid, $2, 12500)")
+    sqlx::query("INSERT INTO wallet.balances (user_id, currency, amount) VALUES ($1::uuid, $2, 12500)")
         .bind(&pid)
         .bind(&code)
         .execute(&pool)
         .await
         .unwrap();
     sqlx::query(
-        "INSERT INTO wallet.ledger (idempotency_key, player_id, currency, delta, balance_after, reason) \
+        "INSERT INTO wallet.ledger (idempotency_key, user_id, currency, delta, balance_after, reason) \
          SELECT 'admin-tests-' || $1 || '-' || g::text, $1::uuid, $2, 500, 500 * g, 'admin.grant' \
            FROM generate_series(1, $3) AS g",
     )
@@ -524,14 +524,14 @@ async fn panels_read_the_players_balances_and_ledger() {
     cleanup(&pool, &[&pid], &[&code]).await;
 }
 
-/// The Ledger reads every player's movements: the search narrows to a player or one tx, the
+/// The Ledger reads every user's movements: the search narrows to a user or one tx, the
 /// Reason select to a system reason or to the `admin:` key prefix, the Currency select to one
 /// code, and the foot counts what they select.
 #[tokio::test]
 async fn the_ledger_narrows_by_search_reason_and_currency_and_counts_the_selection() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let (a, b) = (unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b) = (unique_user(&pool).await, unique_user(&pool).await);
     let (one, two) = (unique_currency(&pool).await, unique_currency(&pool).await);
     // a: two admin grants in `one`, a starter grant in `two`, a key-less-prefix movement whose
     // reason merely reads like an admin one; b: one admin grant.
@@ -544,7 +544,7 @@ async fn the_ledger_narrows_by_search_reason_and_currency_and_counts_the_selecti
     ];
     for (pid, key, code, reason) in &rows {
         sqlx::query(
-            "INSERT INTO wallet.ledger (idempotency_key, player_id, currency, delta, balance_after, reason) \
+            "INSERT INTO wallet.ledger (idempotency_key, user_id, currency, delta, balance_after, reason) \
              VALUES ($1, $2::uuid, $3, 10, 10, $4)",
         )
         .bind(key)
@@ -574,7 +574,7 @@ async fn the_ledger_narrows_by_search_reason_and_currency_and_counts_the_selecti
         "newest first"
     );
     assert_eq!(t.page.total, Some(4));
-    assert!(t.rows.iter().all(|r| r.cells[1].value == a), "the search narrows to the player");
+    assert!(t.rows.iter().all(|r| r.cells[1].value == a), "the search narrows to the user");
 
     let admins = read(Some(&a), &[("reason", REASON_ADMIN)]).await.unwrap();
     assert_eq!(reasons(&admins), ["CS ticket 2", "CS ticket 1"], "admin is the key prefix, not the reason text");
@@ -596,8 +596,8 @@ async fn the_ledger_narrows_by_search_reason_and_currency_and_counts_the_selecti
     assert!(table(&unknown).rows.is_empty() && table(&unknown).page.total == Some(0), "a malformed id is a miss");
 
     let everyone = read(None, &[("currency", one.as_str())]).await.unwrap();
-    let players: Vec<&str> = table(&everyone).rows.iter().map(|r| r.cells[1].value.as_str()).collect();
-    assert_eq!(players, [b.as_str(), a.as_str(), a.as_str(), a.as_str()], "no search reads every player");
+    let users: Vec<&str> = table(&everyone).rows.iter().map(|r| r.cells[1].value.as_str()).collect();
+    assert_eq!(users, [b.as_str(), a.as_str(), a.as_str(), a.as_str()], "no search reads every user");
     assert_eq!(table(&everyone).page.total, Some(4));
 
     assert_eq!(read(None, &[("reason", "bogus")]).await.unwrap_err().status, Status::Invalid);
@@ -609,7 +609,7 @@ async fn the_ledger_narrows_by_search_reason_and_currency_and_counts_the_selecti
 async fn currencies_sum_every_balance_and_count_only_positive_holders() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let (a, b, c) = (unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await);
+    let (a, b, c) = (unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await);
     let held = unique_currency(&pool).await;
     let unheld = unique_currency(&pool).await;
     sqlx::query("UPDATE wallet.currencies SET kind = 'hard' WHERE code = $1")
@@ -620,7 +620,7 @@ async fn currencies_sum_every_balance_and_count_only_positive_holders() {
     // Two balances at the per-row ceiling and one at zero: a zero balance adds no supply and
     // is no holder.
     for (pid, amount) in [(&a, 1_000_000_000_000_000_i64), (&b, 1_000_000_000_000_000), (&c, 0)] {
-        sqlx::query("INSERT INTO wallet.balances (player_id, currency, amount) VALUES ($1::uuid, $2, $3)")
+        sqlx::query("INSERT INTO wallet.balances (user_id, currency, amount) VALUES ($1::uuid, $2, $3)")
             .bind(pid)
             .bind(&held)
             .bind(amount)
@@ -672,9 +672,9 @@ fn field_errors(outcome: InvokeOutcome) -> BTreeMap<String, String> {
     }
 }
 
-/// The player's ledger as (idempotency key, delta, reason), oldest first.
+/// The user's ledger as (idempotency key, delta, reason), oldest first.
 async fn ledger_of(pool: &sqlx::PgPool, pid: &str) -> Vec<(String, i64, String)> {
-    sqlx::query_as("SELECT idempotency_key, delta, reason FROM wallet.ledger WHERE player_id = $1::uuid ORDER BY seq")
+    sqlx::query_as("SELECT idempotency_key, delta, reason FROM wallet.ledger WHERE user_id = $1::uuid ORDER BY seq")
         .bind(pid)
         .fetch_all(pool)
         .await
@@ -688,9 +688,9 @@ async fn ledger_of(pool: &sqlx::PgPool, pid: &str) -> Vec<(String, i64, String)>
 async fn row_grant_and_revoke_move_currency_once_per_request_id() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let code = unique_currency(&pool).await;
-    let rid = format!("currency.grant:{}", unique_player(&pool).await);
+    let rid = format!("currency.grant:{}", unique_user(&pool).await);
     with_directory(&svc, Some(&[pid.as_str()]));
     let admin = WalletAdmin::new(svc, code.clone());
     let amount = money(1_500, &code);
@@ -710,7 +710,7 @@ async fn row_grant_and_revoke_move_currency_once_per_request_id() {
     let err = admin.invoke(changed).await.unwrap_err();
     assert_eq!((err.status, err.msg.as_str()), (Status::Conflict, IDEMPOTENCY_CONFLICT));
 
-    let rid2 = format!("currency.revoke:{}", unique_player(&pool).await);
+    let rid2 = format!("currency.revoke:{}", unique_user(&pool).await);
     let too_much = money(1_501, &code);
     let revoke = call("currency.revoke", Some(&pid), Some(&rid2), &[("amount", &too_much), ("reason", "Chargeback")]);
     assert!(field_errors(admin.invoke(revoke).await.unwrap()).contains_key("amount"));
@@ -720,7 +720,7 @@ async fn row_grant_and_revoke_move_currency_once_per_request_id() {
     assert!(matches!(admin.invoke(revoke).await.unwrap(), InvokeOutcome::Ok { .. }));
     let rid2_key = format!("{ADMIN_KEY_PREFIX}{rid2}");
     assert_eq!(ledger_of(&pool, &pid).await.iter().filter(|(k, _, _)| *k == rid2_key).count(), 1);
-    let rid3 = format!("currency.revoke:{}", unique_player(&pool).await);
+    let rid3 = format!("currency.revoke:{}", unique_user(&pool).await);
     let some = money(500, &code);
     let revoke = call("currency.revoke", Some(&pid), Some(&rid3), &[("amount", &some), ("reason", "Chargeback")]);
     match admin.invoke(revoke).await.unwrap() {
@@ -734,12 +734,12 @@ async fn row_grant_and_revoke_move_currency_once_per_request_id() {
 
 /// The refusals that come before a write: an unknown currency and a bad amount are Amount
 /// errors, a missing request id or reason refuses, an over-cap input value is Invalid, and
-/// a row action needs its player entity. None writes a ledger row.
+/// a row action needs its user entity. None writes a ledger row.
 #[tokio::test]
 async fn grant_refusals_write_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let code = unique_currency(&pool).await;
     with_directory(&svc, Some(&[pid.as_str()]));
     let admin = WalletAdmin::new(svc, code.clone());
@@ -766,7 +766,7 @@ async fn grant_refusals_write_nothing() {
 
     let outcome = admin.invoke(call("currency.grant", None, Some(&rid("none")), &[("amount", &ok), reason]));
     let err = outcome.await.unwrap_err();
-    assert_eq!(err.status, Status::Invalid, "a row action needs its player");
+    assert_eq!(err.status, Status::Invalid, "a row action needs its user");
 
     let err = admin.invoke(call("currency.burn", Some(&pid), Some(&rid("x")), &[])).await.unwrap_err();
     assert_eq!(err.status, Status::NotFound);
@@ -775,27 +775,27 @@ async fn grant_refusals_write_nothing() {
     cleanup(&pool, &[&pid], &[&code]).await;
 }
 
-/// The Economy form names its player in the input, its mode picks the direction, and its
+/// The Economy form names its user in the input, its mode picks the direction, and its
 /// Money options are the live catalog; the row modal is prepared with the same options.
 #[tokio::test]
-async fn the_panel_form_takes_its_player_from_the_input_and_lists_the_catalog() {
+async fn the_panel_form_takes_its_user_from_the_input_and_lists_the_catalog() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let code = unique_currency(&pool).await;
     with_directory(&svc, Some(&[pid.as_str()]));
     let admin = WalletAdmin::new(svc, code.clone());
     let amount = money(40, &code);
 
     let rid = format!("grant:{pid}");
-    let input = [("player", pid.as_str()), ("amount", amount.as_str()), ("reason", "Event prize")];
+    let input = [("user", pid.as_str()), ("amount", amount.as_str()), ("reason", "Event prize")];
     let outcome = admin.invoke(call("ledger.grant", None, Some(&rid), &input)).await.unwrap();
     assert!(matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}");
     assert_eq!(ledger_of(&pool, &pid).await, [(format!("{ADMIN_KEY_PREFIX}{rid}"), 40, "Event prize".to_string())]);
 
     let rid2 = format!("grant:revoke:{pid}");
     let outcome = admin
-        .invoke(call("ledger.revoke", None, Some(&rid2), &[("player", &pid), ("amount", &amount), ("reason", "Undo")]))
+        .invoke(call("ledger.revoke", None, Some(&rid2), &[("user", &pid), ("amount", &amount), ("reason", "Undo")]))
         .await
         .unwrap();
     assert!(matches!(outcome, InvokeOutcome::Ok { .. }), "{outcome:?}");
@@ -803,10 +803,10 @@ async fn the_panel_form_takes_its_player_from_the_input_and_lists_the_catalog() 
 
     let rid3 = format!("grant:bad:{pid}");
     let outcome = admin.invoke(call("ledger.grant", None, Some(&rid3), &[("amount", &amount), ("reason", "x")]));
-    assert_eq!(field_errors(outcome.await.unwrap())["player"], "Player is required");
-    let input = [("player", "not-a-uuid"), ("amount", amount.as_str()), ("reason", "x")];
+    assert_eq!(field_errors(outcome.await.unwrap())["user"], "User is required");
+    let input = [("user", "not-a-uuid"), ("amount", amount.as_str()), ("reason", "x")];
     let outcome = admin.invoke(call("ledger.grant", None, Some(&rid3), &input));
-    assert_eq!(field_errors(outcome.await.unwrap())["player"], "Player is not a valid player id");
+    assert_eq!(field_errors(outcome.await.unwrap())["user"], "User is not a valid user id");
 
     let mut q = query("grant", &pid, None);
     q.entity = None;
@@ -824,98 +824,98 @@ async fn the_panel_form_takes_its_player_from_the_input_and_lists_the_catalog() 
         items: Vec::new(),
         operator: "ops-tester".to_string(),
     };
-    let player = || Some(EntityRef { kind: "user".to_string(), id: pid.clone() });
-    let spec = form_of(admin.prepare(prepare("currency.revoke", player())).await.unwrap());
+    let user = || Some(EntityRef { kind: "user".to_string(), id: pid.clone() });
+    let spec = form_of(admin.prepare(prepare("currency.revoke", user())).await.unwrap());
     assert_eq!(spec.title.as_deref(), Some("Revoke currency"));
     let FieldKind::Money(options) = &spec.fields[0].kind else { panic!("Amount is Money") };
     assert!(options.contains(&code), "{options:?}");
     assert_eq!(admin.prepare(prepare("currency.grant", None)).await.unwrap_err().status, Status::Invalid);
-    assert_eq!(admin.prepare(prepare("ledger.grant", player())).await.unwrap_err().status, Status::NotFound);
+    assert_eq!(admin.prepare(prepare("ledger.grant", user())).await.unwrap_err().status, Status::NotFound);
 
     cleanup(&pool, &[&pid], &[&code]).await;
 }
 
-/// The owner's ruling: a grant or revoke to a uuid no player holds is refused before the
-/// write — the Player field's error on the panel form, `NotFound` on a row action — and an
-/// accounts outage is `Unavailable`, never "no such player". None writes a ledger row.
+/// The owner's ruling: a grant or revoke to a uuid no user holds is refused before the
+/// write — the User field's error on the panel form, `NotFound` on a row action — and an
+/// accounts outage is `Unavailable`, never "no such user". None writes a ledger row.
 #[tokio::test]
-async fn a_move_to_a_player_that_does_not_exist_writes_nothing() {
+async fn a_move_to_a_user_that_does_not_exist_writes_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let ghost = unique_player(&pool).await;
+    let ghost = unique_user(&pool).await;
     let code = unique_currency(&pool).await;
     with_directory(&svc, Some(&[]));
     let admin = WalletAdmin::new(svc, code.clone());
     let amount = money(10, &code);
 
-    let input = [("player", ghost.as_str()), ("amount", amount.as_str()), ("reason", "Typo")];
+    let input = [("user", ghost.as_str()), ("amount", amount.as_str()), ("reason", "Typo")];
     let outcome = admin.invoke(call("ledger.grant", None, Some(&format!("grant:{ghost}")), &input));
-    assert_eq!(field_errors(outcome.await.unwrap())["player"], NO_SUCH_PLAYER);
+    assert_eq!(field_errors(outcome.await.unwrap())["user"], NO_SUCH_USER);
 
     let row = call("currency.grant", Some(&ghost), Some(&format!("row:{ghost}")), &[("amount", &amount), ("reason", "Typo")]);
     let err = admin.invoke(row).await.unwrap_err();
-    assert_eq!((err.status, err.msg.as_str()), (Status::NotFound, NO_SUCH_PLAYER));
+    assert_eq!((err.status, err.msg.as_str()), (Status::NotFound, NO_SUCH_USER));
 
     let (_ctx, down) = wired(&pool).await;
     with_directory(&down, None);
     let down = WalletAdmin::new(down, code.clone());
     let outcome = down.invoke(call("ledger.grant", None, Some(&format!("down:{ghost}")), &input));
-    assert_eq!(outcome.await.unwrap_err().status, Status::Unavailable, "an outage is not a missing player");
+    assert_eq!(outcome.await.unwrap_err().status, Status::Unavailable, "an outage is not a missing user");
 
     assert!(ledger_of(&pool, &ghost).await.is_empty());
     cleanup(&pool, &[&ghost], &[&code]).await;
 }
 
-/// A player deleted between the directory check and the write is refused as that player:
-/// the Player field's error on the panel form, `NotFound` on a row action — never the 409 the
+/// A user deleted between the directory check and the write is refused as that user:
+/// the User field's error on the panel form, `NotFound` on a row action — never the 409 the
 /// portal draws as "changed since you opened it".
 #[tokio::test]
-async fn a_move_to_a_deleted_player_is_the_players_refusal() {
+async fn a_move_to_a_deleted_user_is_the_users_refusal() {
     let Some(pool) = test_pool().await else { return };
     let _lock = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let code = unique_currency(&pool).await;
     with_directory(&svc, Some(&[pid.as_str()]));
     let admin = WalletAdmin::new(svc, code.clone());
-    sqlx::query("INSERT INTO wallet.purged_players (player_id) VALUES ($1::uuid)")
+    sqlx::query("INSERT INTO wallet.purged_users (user_id) VALUES ($1::uuid)")
         .bind(&pid)
         .execute(&pool)
         .await
         .unwrap();
     let amount = money(10, &code);
 
-    let input = [("player", pid.as_str()), ("amount", amount.as_str()), ("reason", "Gift")];
+    let input = [("user", pid.as_str()), ("amount", amount.as_str()), ("reason", "Gift")];
     let outcome = admin.invoke(call("ledger.grant", None, Some(&format!("grant:{pid}")), &input));
-    assert_eq!(field_errors(outcome.await.unwrap())["player"], "Player has been deleted.");
+    assert_eq!(field_errors(outcome.await.unwrap())["user"], "User has been deleted.");
     let row = call("currency.grant", Some(&pid), Some(&format!("row:{pid}")), &[("amount", &amount), ("reason", "Gift")]);
     let err = admin.invoke(row).await.unwrap_err();
-    assert_eq!((err.status, err.msg.as_str()), (Status::NotFound, "Player has been deleted."));
+    assert_eq!((err.status, err.msg.as_str()), (Status::NotFound, "User has been deleted."));
 
     assert!(ledger_of(&pool, &pid).await.is_empty());
-    let _ = sqlx::query("DELETE FROM wallet.purged_players WHERE player_id = $1::uuid").bind(&pid).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM wallet.purged_users WHERE user_id = $1::uuid").bind(&pid).execute(&pool).await;
     cleanup(&pool, &[&pid], &[&code]).await;
 }
 
-/// The panel form trims its Player input: a padded uuid moves the same balance as the bare one.
+/// The panel form trims its User input: a padded uuid moves the same balance as the bare one.
 #[tokio::test]
-async fn a_padded_player_uuid_moves_the_same_balance_as_the_bare_one() {
+async fn a_padded_user_uuid_moves_the_same_balance_as_the_bare_one() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let code = unique_currency(&pool).await;
     with_directory(&svc, Some(&[pid.as_str()]));
     let admin = WalletAdmin::new(svc.clone(), code.clone());
     let amount = money(25, &code);
 
     let padded = format!("  {pid}\t");
-    for (tag, player) in [("bare", pid.as_str()), ("padded", padded.as_str())] {
-        let input = [("player", player), ("amount", amount.as_str()), ("reason", "Gift")];
+    for (tag, user) in [("bare", pid.as_str()), ("padded", padded.as_str())] {
+        let input = [("user", user), ("amount", amount.as_str()), ("reason", "Gift")];
         let outcome = admin.invoke(call("ledger.grant", None, Some(&format!("{tag}:{pid}")), &input)).await.unwrap();
         assert!(matches!(outcome, InvokeOutcome::Ok { .. }), "{tag}: {outcome:?}");
     }
     let held: Vec<(String, i64)> =
-        sqlx::query_as("SELECT player_id::text, amount FROM wallet.balances WHERE currency = $1")
+        sqlx::query_as("SELECT user_id::text, amount FROM wallet.balances WHERE currency = $1")
             .bind(&code)
             .fetch_all(&pool)
             .await
@@ -1007,7 +1007,7 @@ async fn catalog_row(pool: &sqlx::PgPool, code: &str) -> Option<(String, String,
 async fn create_adds_a_currency_and_refuses_an_existing_code() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let code = format!("n{}", &unique_player(&pool).await[..12]);
+    let code = format!("n{}", &unique_user(&pool).await[..12]);
     let other = format!("{code}x");
     let admin = WalletAdmin::new(svc, code.clone());
     let create = |code: &str, name: &str, kind: &str, decimals: &str| {
@@ -1086,10 +1086,10 @@ async fn the_column_and_tile_read_the_headline_currency_and_the_attention_the_ba
     let Some(pool) = test_pool().await else { return };
     let _guard = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let (held, empty, purged) = (unique_player(&pool).await, unique_player(&pool).await, unique_player(&pool).await);
+    let (held, empty, purged) = (unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await);
     let (code, other) = (unique_currency(&pool).await, unique_currency(&pool).await);
     for (pid, currency, amount) in [(&held, &code, 91_300_i64), (&held, &other, 5), (&empty, &other, 7)] {
-        sqlx::query("INSERT INTO wallet.balances (player_id, currency, amount) VALUES ($1::uuid, $2, $3)")
+        sqlx::query("INSERT INTO wallet.balances (user_id, currency, amount) VALUES ($1::uuid, $2, $3)")
             .bind(pid)
             .bind(currency)
             .bind(amount)
@@ -1103,7 +1103,7 @@ async fn the_column_and_tile_read_the_headline_currency_and_the_attention_the_ba
         [(&code, -300, 0), (&code, -200, 1), (&code, 1000, 0), (&code, -50, 25), (&other, -7, 0)].into_iter().enumerate()
     {
         sqlx::query(
-            "INSERT INTO wallet.ledger (idempotency_key, player_id, currency, delta, balance_after, reason, at) \
+            "INSERT INTO wallet.ledger (idempotency_key, user_id, currency, delta, balance_after, reason, at) \
              VALUES ('admin-tests-spent-' || $1 || '-' || $2, $1::uuid, $3, $4, 0, 'admin.revoke', \
                      now() - make_interval(hours => $5))",
         )
@@ -1136,25 +1136,25 @@ async fn the_column_and_tile_read_the_headline_currency_and_the_attention_the_ba
     assert!(err.msg.contains("over the cap"), "{}", err.msg);
     column.refs = vec![held.clone(), "nope".to_string()];
     let err = admin.panel(column.clone()).await.unwrap_err();
-    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, MALFORMED_PLAYER_ID));
+    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, MALFORMED_USER_ID));
     // Refused even when no balance row holds the headline currency, so no join casts a ref.
     let unheld_code = unique_currency(&pool).await;
     let unheld = WalletAdmin::new(svc, unheld_code.clone());
     let err = unheld.panel(column).await.unwrap_err();
-    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, MALFORMED_PLAYER_ID));
+    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, MALFORMED_USER_ID));
 
     let Primitive::KpiTile(tile) = admin.panel(query("tile.spent", &held, None)).await.unwrap().primitive else {
         panic!("the tile answers a KpiTile")
     };
     assert_eq!((tile.label, tile.value), (format!("{} spent (24 h)", headline_label(&code)), "500".to_string()));
 
-    sqlx::query("INSERT INTO wallet.purged_players (player_id, handle) VALUES ($1::uuid, 'admin-tests')")
+    sqlx::query("INSERT INTO wallet.purged_users (user_id, handle) VALUES ($1::uuid, 'admin-tests')")
         .bind(&purged)
         .execute(&pool)
         .await
         .unwrap();
     let items = attention(admin.panel(query("attention.purges", &held, None)).await.unwrap());
-    sqlx::query("DELETE FROM wallet.purged_players WHERE player_id = $1::uuid")
+    sqlx::query("DELETE FROM wallet.purged_users WHERE user_id = $1::uuid")
         .bind(&purged)
         .execute(&pool)
         .await

@@ -1,13 +1,13 @@
-//! The `wallet` control-plane provider: the player entity's Wallet tab (a tile per catalog
-//! currency over the Transactions table), the player's summary fact (the balance of the
-//! headline currency), and the operator's grant and revoke: the player row's "Grant
+//! The `wallet` control-plane provider: the user entity's Wallet tab (a tile per catalog
+//! currency over the Transactions table), the user's summary fact (the balance of the
+//! headline currency), and the operator's grant and revoke: the user row's "Grant
 //! currency…" / "Revoke currency…" modals and the Economy page's Grant-or-revoke form. The
 //! Economy page also lists the catalog with each currency's supply and holders (Currencies)
 //! and every movement (Ledger), reached from its entry in the fixed Economy nav section. Both grant and revoke
 //! paths are one credit or debit through [`Service`] under the key
 //! [`ADMIN_KEY_PREFIX`] + the form instance's request id, so `writes: true`. An empty
 //! catalog draws the Currencies panel's "New currency" tool, one catalog insert that refuses
-//! a code the catalog already holds. The headline currency also names the players list's
+//! a code the catalog already holds. The headline currency also names the users list's
 //! balance column and the dashboard's 24 h spent tile; the dashboard's attention list carries
 //! the purge backlog.
 
@@ -28,8 +28,8 @@ use walletapi::{
 };
 
 use crate::service::{
-    CURRENCY_EXISTS, MALFORMED_PLAYER_ID, MAX_CURRENCY_DECIMALS, MAX_CURRENCY_DISPLAY_NAME_BYTES, MAX_CURRENCY_KIND_BYTES,
-    OUT_OF_RANGE, PLAYER_DELETED, UNKNOWN_CURRENCY,
+    CURRENCY_EXISTS, MALFORMED_USER_ID, MAX_CURRENCY_DECIMALS, MAX_CURRENCY_DISPLAY_NAME_BYTES, MAX_CURRENCY_KIND_BYTES,
+    OUT_OF_RANGE, USER_DELETED, UNKNOWN_CURRENCY,
 };
 use crate::store::{CurrencyStats, LedgerEntry, LedgerFilter, LedgerPage, LEDGER_PAGE_SIZE};
 use crate::Service;
@@ -42,7 +42,7 @@ const TAB: &str = "wallet";
 const TRANSACTIONS: &str = "wallet";
 const TILES: &str = "wallet.tiles";
 const FACT_BALANCE: &str = "fact.balance";
-/// The players list's headline-currency column.
+/// The users list's headline-currency column.
 const COLUMN_BALANCE: &str = "column.balance";
 /// The dashboard's headline-currency-spent tile.
 const TILE_SPENT: &str = "tile.spent";
@@ -64,7 +64,7 @@ const PARAM_REASON: &str = "reason";
 /// it matches the movement's idempotency key prefix [`ADMIN_KEY_PREFIX`].
 pub(crate) const REASON_ADMIN: &str = "admin";
 
-/// The player row's modals (`Then::Form`, prepared with the live catalog codes).
+/// The user row's modals (`Then::Form`, prepared with the live catalog codes).
 const CURRENCY_GRANT: &str = "currency.grant";
 const CURRENCY_REVOKE: &str = "currency.revoke";
 /// The modes of the Grant-or-revoke form.
@@ -77,7 +77,7 @@ pub(crate) const CURRENCY_CREATE: &str = "currency.create";
 /// the reserved `starter:` (`walletapi::Movement::idempotency_key`).
 pub(crate) const ADMIN_KEY_PREFIX: &str = "admin:";
 
-pub(crate) const FIELD_PLAYER: &str = "player";
+pub(crate) const FIELD_USER: &str = "user";
 pub(crate) const FIELD_AMOUNT: &str = "amount";
 pub(crate) const FIELD_REASON: &str = "reason";
 const FIELD_REQUEST_ID: &str = "request_id";
@@ -90,12 +90,12 @@ pub(crate) const FIELD_DECIMALS: &str = "decimals";
 pub(crate) const CODE_TAKEN: &str = "A currency with this code already exists";
 const KIND_HELP: &str = "soft or hard";
 
-/// A grant or revoke naming a uuid no player holds: no ghost balance from a typo.
-pub(crate) const NO_SUCH_PLAYER: &str = "No such player.";
+/// A grant or revoke naming a uuid no user holds: no ghost balance from a typo.
+pub(crate) const NO_SUCH_USER: &str = "No such user.";
 
 const FORM_NOTE: &str = "Idempotent per request id.";
 /// The reason is the ledger row's text and rides `wallet.changed`, which audit sinks; the
-/// operator's login stays in the audit's `admin.action` only (it reaches no player inbox).
+/// operator's login stays in the audit's `admin.action` only (it reaches no user inbox).
 const REASON_HELP: &str = "Shown in the ledger and audit log.";
 
 /// Which way an operator moves currency: a grant is a credit, a revoke a debit.
@@ -133,14 +133,14 @@ impl WalletAdmin {
     }
 
     async fn fact(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let balances = self.svc.store.list_balances(player_id(req)?).await.map_err(crate::internal)?;
+        let balances = self.svc.store.list_balances(user_id(req)?).await.map_err(crate::internal)?;
         Ok(PanelBody::new(Primitive::Cell(text(
             CellKind::Text,
             fact_text(&self.headline, &balances),
         ))))
     }
 
-    /// The players list's balance column for one table page: every ref in `req.refs`, read
+    /// The users list's balance column for one table page: every ref in `req.refs`, read
     /// in one statement. More than [`MAX_PANEL_REFS`] refs, or a ref that is not a uuid, is
     /// refused before any SQL: the join need not cast a ref when no balance row matches, so
     /// the database alone would draw a malformed ref as 0 on some plans.
@@ -152,10 +152,10 @@ impl WalletAdmin {
             )));
         }
         if !req.refs.iter().all(|r| crate::service::is_uuid_text(r)) {
-            return Err(Error::invalid(MALFORMED_PLAYER_ID));
+            return Err(Error::invalid(MALFORMED_USER_ID));
         }
         let balances =
-            self.svc.store.balances_by_player(&req.refs, &self.headline).await.map_err(crate::internal)?;
+            self.svc.store.balances_by_user(&req.refs, &self.headline).await.map_err(crate::internal)?;
         Ok(balance_cells(&req.refs, &balances))
     }
 
@@ -171,7 +171,7 @@ impl WalletAdmin {
     }
 
     async fn tiles(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let (currencies, balances) =
             tokio::try_join!(self.svc.store.list_currencies(), self.svc.store.list_balances(id))
                 .map_err(crate::internal)?;
@@ -179,22 +179,22 @@ impl WalletAdmin {
     }
 
     async fn transactions(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
-        let filter = LedgerFilter { player: Some(id), ..LedgerFilter::default() };
+        let filter = LedgerFilter { user: Some(id), ..LedgerFilter::default() };
         let page = self.svc.store.ledger(&filter, after).await.map_err(crate::internal)?;
         Ok(transactions_body(&page))
     }
 
-    /// The Economy Ledger: every player's movements, narrowed by the search (a player or tx
+    /// The Economy Ledger: every user's movements, narrowed by the search (a user or tx
     /// id) and the Currency and Reason selects, counted for the foot.
     async fn ledger(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
         let param = |key: &str| req.params.get(key).map(String::as_str);
         let (reason, key_prefix) = reason_filter(param(PARAM_REASON))?;
         let filter = LedgerFilter {
-            player: None,
-            player_or_tx: req.search.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            user: None,
+            user_or_tx: req.search.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             currency: param(PARAM_CURRENCY),
             reason,
             key_prefix,
@@ -214,14 +214,14 @@ impl WalletAdmin {
     }
 
     /// The one move path of both the row modals and the panel form: validate the fields,
-    /// check with the accounts directory that the player exists, then credit or debit under `admin:<request id>`, so a repeat of one submit finds
+    /// check with the accounts directory that the user exists, then credit or debit under `admin:<request id>`, so a repeat of one submit finds
     /// its own ledger row and a resubmit of it with a changed field is the service's 409.
-    /// `from_row` is a row action, whose modal has no Player field: a refusal of its player
+    /// `from_row` is a row action, whose modal has no User field: a refusal of its user
     /// is `NotFound` rather than a field error.
     async fn move_currency(
         &self,
         dir: Direction,
-        player: &str,
+        user: &str,
         from_row: bool,
         req: &InvokeCall,
     ) -> Result<InvokeOutcome, Error> {
@@ -245,16 +245,16 @@ impl WalletAdmin {
                 return Ok(InvokeOutcome::FieldErrors(errors));
             }
         };
-        // Asked BEFORE the write, so a uuid naming no player writes nothing. A directory
-        // outage is the service's `Unavailable`, passed through, never "no such player".
-        match self.svc.player_exists(player).await {
+        // Asked BEFORE the write, so a uuid naming no user writes nothing. A directory
+        // outage is the service's `Unavailable`, passed through, never "no such user".
+        match self.svc.user_exists(user).await {
             Ok(true) => {}
-            Ok(false) => return player_refusal(from_row, NO_SUCH_PLAYER.to_string()),
+            Ok(false) => return user_refusal(from_row, NO_SUCH_USER.to_string()),
             Err(e) => return refusal(e, from_row),
         }
         let movement = Movement {
             idempotency_key: format!("{ADMIN_KEY_PREFIX}{request_id}"),
-            user_id: player.to_string(),
+            user_id: user.to_string(),
             currency: currency.clone(),
             amount,
             reason,
@@ -294,21 +294,21 @@ impl WalletAdmin {
     }
 }
 
-/// A service refusal as the operator sees it: its field's error, a player refusal on a row
+/// A service refusal as the operator sees it: its field's error, a user refusal on a row
 /// action as `NotFound`, and anything else passed through.
 fn refusal(e: Error, from_row: bool) -> Result<InvokeOutcome, Error> {
     match movement_field_error(&e) {
-        Some((FIELD_PLAYER, msg)) => player_refusal(from_row, msg),
+        Some((FIELD_USER, msg)) => user_refusal(from_row, msg),
         Some((key, msg)) => Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(key.to_string(), msg)]))),
         None => Err(e),
     }
 }
 
-fn player_refusal(from_row: bool, msg: String) -> Result<InvokeOutcome, Error> {
+fn user_refusal(from_row: bool, msg: String) -> Result<InvokeOutcome, Error> {
     if from_row {
         Err(Error::not_found(msg))
     } else {
-        Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(FIELD_PLAYER.to_string(), msg)])))
+        Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(FIELD_USER.to_string(), msg)])))
     }
 }
 
@@ -358,10 +358,10 @@ pub(crate) fn movement_field_error(e: &Error) -> Option<(&'static str, String)> 
             Some((FIELD_AMOUNT, "Amount would take the balance below zero or past its ceiling".to_string()))
         }
         (Status::Invalid, UNKNOWN_CURRENCY) => Some((FIELD_AMOUNT, "Currency is not in the catalog".to_string())),
-        (Status::Invalid, MALFORMED_PLAYER_ID) => Some((FIELD_PLAYER, "Player is not a valid player id".to_string())),
-        // The tombstone landed between the directory check and the write: the player's own
+        (Status::Invalid, MALFORMED_USER_ID) => Some((FIELD_USER, "User is not a valid user id".to_string())),
+        // The tombstone landed between the directory check and the write: the user's own
         // refusal, not the portal's "changed since you opened it" banner a 409 draws.
-        (Status::Conflict, PLAYER_DELETED) => Some((FIELD_PLAYER, "Player has been deleted.".to_string())),
+        (Status::Conflict, USER_DELETED) => Some((FIELD_USER, "User has been deleted.".to_string())),
         _ => None,
     }
 }
@@ -451,7 +451,7 @@ fn movement_fields(codes: &[String]) -> Vec<Field> {
     ]
 }
 
-/// A player row's modal: the player is the row, so no Player field and no modes.
+/// A user row's modal: the user is the row, so no User field and no modes.
 pub(crate) fn row_form(dir: Direction, codes: &[String]) -> FormSpec {
     let title = match dir {
         Direction::Grant => "Grant currency",
@@ -484,10 +484,10 @@ fn mode(dir: Direction, action: &str) -> FormMode {
     }
 }
 
-/// The Economy page's Grant-or-revoke form: a Player field first, then the shared fields;
+/// The Economy page's Grant-or-revoke form: a User field first, then the shared fields;
 /// its modes run `ledger.grant` and `ledger.revoke`, Grant first.
 pub(crate) fn panel_form(codes: &[String]) -> FormSpec {
-    let mut fields = vec![field(FIELD_PLAYER, "Player", FieldKind::Ref(KIND.to_string()), true)];
+    let mut fields = vec![field(FIELD_USER, "User", FieldKind::Ref(KIND.to_string()), true)];
     fields.extend(movement_fields(codes));
     FormSpec {
         fields,
@@ -540,9 +540,9 @@ pub(crate) fn reason_filter(value: Option<&str>) -> Result<(Option<&str>, Option
     }
 }
 
-/// The entity id of a player panel's request.
-fn player_id(req: &PanelQuery) -> Result<&str, Error> {
-    row_player(req.entity.as_ref())
+/// The entity id of a user panel's request.
+fn user_id(req: &PanelQuery) -> Result<&str, Error> {
+    row_user(req.entity.as_ref())
 }
 
 /// The Transactions cursor is the `seq` of the last row drawn, in decimal.
@@ -586,13 +586,13 @@ pub(crate) fn signed(delta: i64) -> String {
     }
 }
 
-/// The balance of `code`, 0 when the player holds no row for it.
+/// The balance of `code`, 0 when the user holds no row for it.
 fn balance_of(balances: &[Balance], code: &str) -> i64 {
     balances.iter().find(|b| b.currency == code).map_or(0, |b| b.amount)
 }
 
 /// The summary fact's wording: "N <code>" for the headline currency, "0 <code>" when the
-/// player holds none of it.
+/// user holds none of it.
 pub(crate) fn fact_text(headline: &str, balances: &[Balance]) -> String {
     format!("{} {headline}", grouped(balance_of(balances, headline)))
 }
@@ -603,7 +603,7 @@ const HARD_KIND: &str = "hard";
 const NO_CAP: &str = "—";
 
 /// The Wallet tab's tiles: one per catalog currency in the catalog's order, labelled
-/// "<display name> (<code>)", the player's balance or "0". No delta, sparkline or link.
+/// "<display name> (<code>)", the user's balance or "0". No delta, sparkline or link.
 pub(crate) fn tiles_body(currencies: &[Currency], balances: &[Balance]) -> PanelBody {
     let tiles = currencies
         .iter()
@@ -725,7 +725,7 @@ fn movement_columns() -> Vec<Column> {
     ]
 }
 
-/// The Transactions panel: one page of the player's movements newest first (Time, Currency,
+/// The Transactions panel: one page of the user's movements newest first (Time, Currency,
 /// Amount, Balance, Reason, Tx), no toolbar, a keyset pager whose cursor is the last drawn
 /// row's `seq`. Zero rows draws the portal's empty state.
 pub(crate) fn transactions_body(page: &LedgerPage) -> PanelBody {
@@ -747,20 +747,20 @@ pub(crate) fn transactions_body(page: &LedgerPage) -> PanelBody {
     PanelBody::new(Primitive::DataTable(table))
 }
 
-/// The Ledger panel: one page of every player's movements newest first (Time, Player,
+/// The Ledger panel: one page of every user's movements newest first (Time, User,
 /// Currency, Amount, Balance, Reason, Tx), a keyset pager on `seq` as on Transactions, the
 /// search box and the Currency (`codes`) and Reason selects, and a foot counting `total`
-/// transactions. The Player cell links the player and draws accounts' label for the id.
+/// transactions. The User cell links the user and draws accounts' label for the id.
 pub(crate) fn ledger_body(page: &LedgerPage, total: i64, codes: &[String]) -> PanelBody {
     let mut columns = movement_columns();
-    columns.insert(1, column("player", "Player", CellKind::User, Align::Left));
+    columns.insert(1, column("user", "User", CellKind::User, Align::Left));
     let rows = page
         .rows
         .iter()
         .map(|e| {
-            let player = EntityRef { kind: KIND.to_string(), id: e.player_id.clone() };
+            let user = EntityRef { kind: KIND.to_string(), id: e.user_id.clone() };
             let mut cells = movement_cells(e);
-            cells.insert(1, Cell { link: Some(Link::Entity(player)), ..text(CellKind::User, e.player_id.clone()) });
+            cells.insert(1, Cell { link: Some(Link::Entity(user)), ..text(CellKind::User, e.user_id.clone()) });
             row(cells)
         })
         .collect();
@@ -784,7 +784,7 @@ pub(crate) fn ledger_body(page: &LedgerPage, total: i64, codes: &[String]) -> Pa
                 kind: FilterKind::Select(reason_options()),
             },
         ],
-        search_placeholder: Some("Player or tx id".to_string()),
+        search_placeholder: Some("User or tx id".to_string()),
         selectable: false,
         list_columns_for: None,
         list_columns_at: 0,
@@ -854,7 +854,7 @@ fn contribution(id: &str, point: Point, order: i32, title: &str, icon: &str) -> 
     }
 }
 
-/// An operator's write, in the player row menu's wallet group unless it says otherwise.
+/// An operator's write, in the user row menu's wallet group unless it says otherwise.
 fn action(id: &str, point: ActionPoint, label: &str, icon: &str, then: Then) -> ActionDecl {
     ActionDecl {
         id: id.to_string(),
@@ -1041,14 +1041,14 @@ impl Provider for WalletAdmin {
             other => return Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         };
         if from_row {
-            let player = row_player(req.entity.as_ref())?.to_string();
-            return self.move_currency(dir, &player, true, &req).await;
+            let user = row_user(req.entity.as_ref())?.to_string();
+            return self.move_currency(dir, &user, true, &req).await;
         }
-        match req.input.get(FIELD_PLAYER).map(|p| p.trim()).filter(|p| !p.is_empty()) {
-            Some(player) => self.move_currency(dir, player, false, &req).await,
+        match req.input.get(FIELD_USER).map(|p| p.trim()).filter(|p| !p.is_empty()) {
+            Some(user) => self.move_currency(dir, user, false, &req).await,
             None => Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
-                FIELD_PLAYER.to_string(),
-                "Player is required".to_string(),
+                FIELD_USER.to_string(),
+                "User is required".to_string(),
             )]))),
         }
     }
@@ -1059,16 +1059,16 @@ impl Provider for WalletAdmin {
             CURRENCY_REVOKE => Direction::Revoke,
             other => return Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         };
-        row_player(req.entity.as_ref())?;
+        row_user(req.entity.as_ref())?;
         Ok(Then::Form(row_form(dir, &self.codes().await?)))
     }
 }
 
-/// The player a row action is bound to.
-fn row_player(entity: Option<&EntityRef>) -> Result<&str, Error> {
+/// The user a row action is bound to.
+fn row_user(entity: Option<&EntityRef>) -> Result<&str, Error> {
     match entity {
         Some(entity) if entity.kind == KIND => Ok(&entity.id),
-        _ => Err(Error::invalid("wallet: this needs a player")),
+        _ => Err(Error::invalid("wallet: this needs a user")),
     }
 }
 

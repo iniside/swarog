@@ -21,7 +21,7 @@ use lifecycle::{Module, ProcessWiring};
 /// in gateway-svc + the monolith. It DOES fill wallet's `accounts` dependency the same
 /// way: `WalletModule::requires` declares `accounts` and its `init` resolves
 /// `require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY)` (a portal grant or
-/// revoke checks its player exists), so an `accounts` stub dialing accounts-svc provides it
+/// revoke checks its user exists), so an `accounts` stub dialing accounts-svc provides it
 /// remotely.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![

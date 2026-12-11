@@ -28,12 +28,12 @@ pub(crate) const UNKNOWN_CURRENCY: &str = "unknown currency";
 /// never an overwrite of the row and never a silent skip.
 pub(crate) const CURRENCY_EXISTS: &str = "currency code already exists";
 
-pub(crate) const MALFORMED_PLAYER_ID: &str = "player_id is not a valid uuid";
+pub(crate) const MALFORMED_USER_ID: &str = "user_id is not a valid uuid";
 
-/// The 409 for a movement naming a player whose deletion tombstone is already committed.
-/// `Conflict`, not `NotFound`: the movement is well-formed and names a real past player —
-/// what is stale is the caller's evidence that the player is still there.
-pub(crate) const PLAYER_DELETED: &str = "player has been deleted";
+/// The 409 for a movement naming a user whose deletion tombstone is already committed.
+/// `Conflict`, not `NotFound`: the movement is well-formed and names a real past user —
+/// what is stale is the caller's evidence that the user is still there.
+pub(crate) const USER_DELETED: &str = "user has been deleted";
 
 /// The INSERT lost the key but the winning row is not visible — unreachable under READ
 /// COMMITTED, and an explicit arm rather than an `unwrap` so a changed isolation level
@@ -78,7 +78,7 @@ pub(crate) fn validate_movement(m: &Movement) -> Result<(), Error> {
         )));
     }
     if m.user_id.trim().is_empty() {
-        return Err(Error::invalid("player_id is required"));
+        return Err(Error::invalid("user_id is required"));
     }
     if m.currency.is_empty() {
         return Err(Error::invalid("currency is required"));
@@ -109,7 +109,7 @@ fn movement_error(e: sqlx::Error) -> Error {
     } else if crate::is_unknown_currency(&e) {
         Error::invalid(UNKNOWN_CURRENCY)
     } else if crate::is_invalid_uuid(&e) {
-        Error::invalid(MALFORMED_PLAYER_ID)
+        Error::invalid(MALFORMED_USER_ID)
     } else {
         internal(e)
     }
@@ -127,7 +127,7 @@ fn balance_error(e: BalanceError) -> Error {
 }
 
 /// True iff two spellings are the SAME uuid to Postgres (every statement binds `$n::uuid`,
-/// so uppercase / braced / unhyphenated forms are one player). A replay reported as a
+/// so uppercase / braced / unhyphenated forms are one user). A replay reported as a
 /// conflict invites the caller to mint a FRESH key, which double-moves money — hence the
 /// normalization: equal-to-`::uuid` inputs share 32 ascii-hex digits ignoring
 /// case/hyphens/braces, anything else falls back to a byte comparison.
@@ -174,7 +174,7 @@ fn canonical_uuid(id: &str) -> Option<String> {
     Some(format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]))
 }
 
-fn player_id_eq(a: &str, b: &str) -> bool {
+fn user_id_eq(a: &str, b: &str) -> bool {
     match (hex32(a), hex32(b)) {
         (Some(x), Some(y)) => x == y,
         _ => a == b,
@@ -182,14 +182,14 @@ fn player_id_eq(a: &str, b: &str) -> bool {
 }
 
 /// The replayed-movement identity is the WHOLE movement minus the key. `reason` is part of
-/// it deliberately: on the narrower `(player, currency, delta)` triple a
+/// it deliberately: on the narrower `(user, currency, delta)` triple a
 /// `credit(K, 100, "promo")` then `credit(K, 100, "refund")` is a silent success recording
 /// the FIRST reason — a balance for a movement the caller did not describe.
 fn same_movement(existing: &ExistingMovement, m: &Movement, delta: i64) -> bool {
     existing.delta == delta
         && existing.currency == m.currency
         && existing.reason == m.reason
-        && player_id_eq(&existing.player_id, &m.user_id)
+        && user_id_eq(&existing.user_id, &m.user_id)
 }
 
 /// The balance the caller observes; `Duplicate` carries the ORIGINAL movement's stored
@@ -199,7 +199,7 @@ pub(crate) enum Outcome {
     Applied(i64),
     Duplicate(i64),
     Conflict,
-    /// The player's deletion tombstone is committed. Decided BEFORE the ledger insert, so
+    /// The user's deletion tombstone is committed. Decided BEFORE the ledger insert, so
     /// it claims no key and leaves the caller's transaction usable.
     Purged,
 }
@@ -228,13 +228,13 @@ impl Service {
         }
     }
 
-    /// Whether `player_id` names a player, asked of the accounts [`Directory`], which omits
-    /// an id naming no player from its answer. An id `$n::uuid` would not parse is
-    /// [`MALFORMED_PLAYER_ID`] without a call. A directory failure is `Unavailable`, never
-    /// `Ok(false)`: an outage must not read as "no such player".
-    pub(crate) async fn player_exists(&self, player_id: &str) -> Result<bool, Error> {
-        let Some(id) = canonical_uuid(player_id) else {
-            return Err(Error::invalid(MALFORMED_PLAYER_ID));
+    /// Whether `user_id` names a user, asked of the accounts [`Directory`], which omits
+    /// an id naming no user from its answer. An id `$n::uuid` would not parse is
+    /// [`MALFORMED_USER_ID`] without a call. A directory failure is `Unavailable`, never
+    /// `Ok(false)`: an outage must not read as "no such user".
+    pub(crate) async fn user_exists(&self, user_id: &str) -> Result<bool, Error> {
+        let Some(id) = canonical_uuid(user_id) else {
+            return Err(Error::invalid(MALFORMED_USER_ID));
         };
         let directory = self
             .directory
@@ -243,7 +243,7 @@ impl Service {
         let found = directory
             .users_by_id(vec![id])
             .await
-            .map_err(|e| Error::unavailable(format!("player directory unavailable: {}", e.msg)))?;
+            .map_err(|e| Error::unavailable(format!("user directory unavailable: {}", e.msg)))?;
         Ok(!found.is_empty())
     }
 
@@ -302,12 +302,12 @@ impl Service {
     ) -> Result<Outcome, Error> {
         validate_movement(m)?;
         self.store
-            .lock_player_tx(conn, &m.user_id)
+            .lock_user_tx(conn, &m.user_id)
             .await
             .map_err(movement_error)?;
         if self
             .store
-            .is_player_purged_tx(conn, &m.user_id)
+            .is_user_purged_tx(conn, &m.user_id)
             .await
             .map_err(movement_error)?
         {
@@ -333,7 +333,7 @@ impl Service {
             .map_err(movement_error)?;
 
         // The key was already used: re-read the winning row on THIS connection.
-        let Some((ledger_id, canonical_player_id)) = claimed else {
+        let Some((ledger_id, canonical_user_id)) = claimed else {
             let existing = self
                 .store
                 .existing_ledger_tx(conn, &m.idempotency_key)
@@ -361,10 +361,10 @@ impl Service {
             .map_err(movement_error)?;
 
         // Emitted ONLY on this branch (a replay moves no money) and on the caller's
-        // connection, so the event is durable iff the movement is. The player id is the
+        // connection, so the event is durable iff the movement is. The user id is the
         // DB-canonical spelling from `RETURNING`, not the caller's argument.
         let evt = walletevents::Changed {
-            user_id: canonical_player_id,
+            user_id: canonical_user_id,
             currency: m.currency.clone(),
             delta,
             balance_after: balance,
@@ -396,7 +396,7 @@ impl Service {
             Ok(Outcome::Applied(balance)) => (true, Ok(balance)),
             Ok(Outcome::Duplicate(balance)) => (false, Ok(balance)),
             Ok(Outcome::Conflict) => (false, Err(Error::conflict(IDEMPOTENCY_CONFLICT))),
-            Ok(Outcome::Purged) => (false, Err(Error::conflict(PLAYER_DELETED))),
+            Ok(Outcome::Purged) => (false, Err(Error::conflict(USER_DELETED))),
             Err(e) => (false, Err(e)),
         };
         if applied {
@@ -413,8 +413,8 @@ impl Service {
 
 #[async_trait]
 impl Wallet for Service {
-    async fn balances(&self, player_id: String) -> Result<Vec<Balance>, Error> {
-        self.store.list_balances(&player_id).await.map_err(internal)
+    async fn balances(&self, user_id: String) -> Result<Vec<Balance>, Error> {
+        self.store.list_balances(&user_id).await.map_err(internal)
     }
 
     async fn currencies(&self) -> Result<Vec<Currency>, Error> {
@@ -432,13 +432,13 @@ impl Wallet for Service {
 
 #[async_trait]
 impl User for Service {
-    /// The player id comes from `identity` (gateway-verified), NEVER from a body field —
-    /// so a client cannot read another player's wallet.
+    /// The user id comes from `identity` (gateway-verified), NEVER from a body field —
+    /// so a client cannot read another user's wallet.
     async fn my_balances(&self, identity: Identity) -> Result<Vec<Balance>, Error> {
-        let player_id = identity
+        let user_id = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
-        self.store.list_balances(player_id).await.map_err(internal)
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
+        self.store.list_balances(user_id).await.map_err(internal)
     }
 
     async fn list_currencies(&self, _identity: Identity) -> Result<Vec<Currency>, Error> {

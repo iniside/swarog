@@ -1,4 +1,4 @@
-//! `wallet` — owns virtual currency: the currency catalog, per-player balances and the
+//! `wallet` — owns virtual currency: the currency catalog, per-user balances and the
 //! append-only ledger that is the authority for every movement.
 //!
 //! [`Service::apply_on`] is the single movement authority: it runs a whole movement on a
@@ -69,21 +69,21 @@ CREATE TABLE IF NOT EXISTS wallet.currencies (
 );
 
 CREATE TABLE IF NOT EXISTS wallet.balances (
-	player_id  uuid NOT NULL,
+	user_id  uuid NOT NULL,
 	currency   text NOT NULL
 	           CONSTRAINT balances_currency_fkey REFERENCES wallet.currencies(code),
 	amount     bigint NOT NULL DEFAULT 0
 	           CONSTRAINT balances_amount_check
 	           CHECK (amount >= 0 AND amount <= 1000000000000000),
 	updated_at timestamptz NOT NULL DEFAULT now(),
-	PRIMARY KEY (player_id, currency)
+	PRIMARY KEY (user_id, currency)
 );
 
 CREATE TABLE IF NOT EXISTS wallet.ledger (
 	seq             bigserial   NOT NULL,
 	id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	idempotency_key text        NOT NULL,
-	player_id       uuid        NOT NULL,
+	user_id       uuid        NOT NULL,
 	currency        text        NOT NULL,
 	delta           bigint      NOT NULL,
 	balance_after   bigint      NOT NULL,
@@ -92,8 +92,8 @@ CREATE TABLE IF NOT EXISTS wallet.ledger (
 	UNIQUE (idempotency_key)
 );
 
-CREATE TABLE IF NOT EXISTS wallet.purged_players (
-	player_id  uuid        PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS wallet.purged_users (
+	user_id  uuid        PRIMARY KEY,
 	handle     text        NOT NULL DEFAULT '',
 	created_at timestamptz NOT NULL DEFAULT now(),
 	swept_at   timestamptz
@@ -118,7 +118,7 @@ fn dev_seed_explicitly_on() -> bool {
     )
 }
 
-/// The currency the admin portal headlines (the player summary fact, the players-list
+/// The currency the admin portal headlines (the user summary fact, the users-list
 /// balance column and the dashboard spent tile) when the composition root names none:
 /// the dev seed's hard currency.
 pub const DEFAULT_HEADLINE_CURRENCY: &str = "gems";
@@ -144,7 +144,7 @@ impl WalletModule {
     }
 
     /// Names the catalog currency the admin portal headlines: the summary fact's
-    /// "N <code>", the players-list column label and the spent tile's title. Config as code: a composition root sets it, every process hosting
+    /// "N <code>", the users-list column label and the spent tile's title. Config as code: a composition root sets it, every process hosting
     /// wallet must set the same value, and an empty or over-cap code fails `register`. The
     /// code need not be in the catalog: a missing row draws a 0 balance.
     pub fn with_headline_currency(mut self, code: impl Into<String>) -> WalletModule {
@@ -167,7 +167,7 @@ impl Module for WalletModule {
     }
 
     /// `config` (the starter grant's currency/amount knobs) and `accounts` (the directory a
-    /// portal grant or revoke checks its player against) are wallet's domain dependencies;
+    /// portal grant or revoke checks its user against) are wallet's domain dependencies;
     /// process infrastructure — the DB, the event plane, metrics, HTTP — is never declared.
     fn requires(&self) -> Vec<String> {
         vec!["config".into(), "accounts".into()]
@@ -208,13 +208,13 @@ impl Module for WalletModule {
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
-                "wallet.ledger_player_seq_idx",
-                "CREATE INDEX ledger_player_seq_idx ON wallet.ledger(player_id, seq DESC)",
+                "wallet.ledger_user_seq_idx",
+                "CREATE INDEX ledger_user_seq_idx ON wallet.ledger(user_id, seq DESC)",
             )
             .index(
-                "wallet.purged_players_pending_idx",
-                "CREATE INDEX purged_players_pending_idx \
-                 ON wallet.purged_players (player_id) WHERE swept_at IS NULL",
+                "wallet.purged_users_pending_idx",
+                "CREATE INDEX purged_users_pending_idx \
+                 ON wallet.purged_users (user_id) WHERE swept_at IS NULL",
             )
             .run()
             .await?;
@@ -267,13 +267,13 @@ impl Module for WalletModule {
         // a new subscription id, never an edit.
         //
         // A guest is not granted at registration but at promotion, so BOTH topics feed
-        // `grant_starter`. A player traversing both paths is safe by construction, not by
-        // ordering: the key is `starter:{player_id}` either way, so the second delivery is an
+        // `grant_starter`. A user traversing both paths is safe by construction, not by
+        // ordering: the key is `starter:{user_id}` either way, so the second delivery is an
         // `Outcome::Duplicate` no-op.
         let granter = svc.clone();
         ctx.bus().on_tx(
             bus::SubscriptionSpec {
-                id: "wallet.player-registered.v1",
+                id: "wallet.user-registered.v1",
                 start: bus::StartPosition::AfterRegistration,
             },
             &accountsevents::USER_REGISTERED,
@@ -292,7 +292,7 @@ impl Module for WalletModule {
         let promotion_granter = svc.clone();
         ctx.bus().on_tx(
             bus::SubscriptionSpec {
-                id: "wallet.player-promoted.v1",
+                id: "wallet.user-promoted.v1",
                 start: bus::StartPosition::AfterRegistration,
             },
             &accountsevents::USER_PROMOTED,
@@ -306,12 +306,12 @@ impl Module for WalletModule {
         );
 
         // The purge tombstone, planted on the HANDED delivery conn so it commits with the
-        // subscription checkpoint, and does no other work: a player's ledger is
+        // subscription checkpoint, and does no other work: a user's ledger is
         // append-only and unbounded, while `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this
         // handler at 10s, so deleting it here could make no progress and burn failures
         // toward the plane's pause threshold. The deleting belongs to the scheduled sweep,
         // which resumes across fires; this row is that sweep's work item and, once swept,
-        // the permanent record that this player is gone — redelivery is
+        // the permanent record that this user is gone — redelivery is
         // `ON CONFLICT DO NOTHING`, never a reset of `swept_at`.
         //
         // `Genesis`, not the `AfterRegistration` the two grant subscriptions take: a lost
@@ -321,7 +321,7 @@ impl Module for WalletModule {
         let purger = svc.clone();
         ctx.bus().on_tx(
             bus::SubscriptionSpec {
-                id: "wallet.player-deleted.v1",
+                id: "wallet.user-deleted.v1",
                 start: bus::StartPosition::Genesis,
             },
             &accountsevents::USER_DELETED,
@@ -331,7 +331,7 @@ impl Module for WalletModule {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                     purger
                         .store
-                        .plant_purged_player_tx(conn, &e.user_id, &e.handle)
+                        .plant_purged_user_tx(conn, &e.user_id, &e.handle)
                         .await
                         .map_err(bus::Error::transport)
                 })
@@ -339,7 +339,7 @@ impl Module for WalletModule {
         );
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
-        // `scheduler.fired` guarding on the shared `player-purge` name.
+        // `scheduler.fired` guarding on the shared `user-purge` name.
         let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
             svc: svc.clone(),
         });
@@ -375,7 +375,7 @@ impl Module for WalletModule {
             ]),
         );
 
-        // The control-plane provider (the player's Wallet tab, its tiles and the summary
+        // The control-plane provider (the user's Wallet tab, its tiles and the summary
         // fact), contributed unconditionally: whichever process hosts wallet serves it.
         let provider: Arc<dyn controlplane::Provider> =
             Arc::new(admin::WalletAdmin::new(self.svc(), self.headline_currency.clone()));

@@ -6,14 +6,14 @@ license.workspace = true
 publish = false
 
 # The wallet fortress process. Hosts wallet and stands up one shared QUIC edge server
-# (EDGE_ADDR, :9010 in the run scripts) so gateway-svc can dispatch the player reads
+# (EDGE_ADDR, :9010 in the run scripts) so gateway-svc can dispatch the user reads
 # Remote and admin-svc can pull its control-plane page over the `cp.*` face. wallet
 # owns schema `wallet` + a durable subscription, so it needs a DB pool and thus hosts
 # the durable-events plane (app-owned, DB ⇒ plane). It fills wallet's `config`
 # dependency with a `remote::Stub` that dials config-svc, so it imports the `configrpc`
 # glue (passed into the stub) but NEVER the config IMPL crate — the characters-svc
 # shape. It fills wallet's `accounts` dependency (`accountsapi::Directory`, the portal
-# grant's player check) the same way, with `accountsrpc` glue. It hosts NO gateway
+# grant's user check) the same way, with `accountsrpc` glue. It hosts NO gateway
 # (FrontDoor) — the single public front door lives only in gateway-svc + the monolith.
 [[bin]]
 name = "wallet-svc"

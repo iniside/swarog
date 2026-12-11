@@ -19,11 +19,11 @@ const DEFAULT_DSN: &str =
 
 use testdb::test_pool;
 
-/// Serializes the tests that plant or sweep `wallet.purged_players`: the whole-table
+/// Serializes the tests that plant or sweep `wallet.purged_users`: the whole-table
 /// `FOR UPDATE SKIP LOCKED` sweep skips rows a sibling's open sweep has locked.
 /// The delivery tests take it too, after `STARTER_SUB_LOCK`: their delivery (hand-driven or
 /// plane) runs the real tombstone and sweep subscriptions over the shared log, where any
-/// running scheduler appends `player-purge` fires.
+/// running scheduler appends `user-purge` fires.
 pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn ensure_schema(pool: &PgPool) {
@@ -66,7 +66,7 @@ impl accountsapi::Directory for FakeDirectory {
         Ok(ids
             .into_iter()
             .filter(|id| known.contains(id))
-            .map(|player_id| accountsapi::UserSummary { user_id: player_id, ..Default::default() })
+            .map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() })
             .collect())
     }
 
@@ -83,8 +83,8 @@ pub(crate) fn with_directory(svc: &Service, known: Option<&[&str]>) {
         .unwrap_or_else(|_| panic!("directory OnceLock set once"));
 }
 
-/// A fresh random player_id (a valid uuid) so parallel test runs never collide.
-pub(crate) async fn unique_player(pool: &PgPool) -> String {
+/// A fresh random user_id (a valid uuid) so parallel test runs never collide.
+pub(crate) async fn unique_user(pool: &PgPool) -> String {
     let (id,): (String,) = sqlx::query_as("SELECT gen_random_uuid()::text")
         .fetch_one(pool)
         .await
@@ -119,13 +119,13 @@ fn unique_key(prefix: &str) -> String {
     format!("{prefix}-{n}-{}", std::process::id())
 }
 
-pub(crate) async fn cleanup(pool: &PgPool, players: &[&str], currencies: &[&str]) {
-    for pid in players {
-        let _ = sqlx::query("DELETE FROM wallet.ledger WHERE player_id = $1::uuid")
+pub(crate) async fn cleanup(pool: &PgPool, users: &[&str], currencies: &[&str]) {
+    for pid in users {
+        let _ = sqlx::query("DELETE FROM wallet.ledger WHERE user_id = $1::uuid")
             .bind(pid)
             .execute(pool)
             .await;
-        let _ = sqlx::query("DELETE FROM wallet.balances WHERE player_id = $1::uuid")
+        let _ = sqlx::query("DELETE FROM wallet.balances WHERE user_id = $1::uuid")
             .bind(pid)
             .execute(pool)
             .await;
@@ -139,10 +139,10 @@ pub(crate) async fn cleanup(pool: &PgPool, players: &[&str], currencies: &[&str]
     }
 }
 
-fn movement(key: &str, player_id: &str, currency: &str, amount: i64, reason: &str) -> Movement {
+fn movement(key: &str, user_id: &str, currency: &str, amount: i64, reason: &str) -> Movement {
     Movement {
         idempotency_key: key.into(),
-        user_id: player_id.into(),
+        user_id: user_id.into(),
         currency: currency.into(),
         amount,
         reason: reason.into(),
@@ -158,7 +158,7 @@ async fn credit_then_debit_moves_balance_and_writes_ledger() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let credit_key = unique_key("credit");
     let balance = svc
@@ -176,7 +176,7 @@ async fn credit_then_debit_moves_balance_and_writes_ledger() {
 
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT idempotency_key, balance_after FROM wallet.ledger \
-          WHERE player_id = $1::uuid ORDER BY seq",
+          WHERE user_id = $1::uuid ORDER BY seq",
     )
     .bind(&pid)
     .fetch_all(&pool)
@@ -198,7 +198,7 @@ async fn duplicate_key_same_movement_returns_the_original_balance_after() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let key = unique_key("dup-same");
     let m = movement(&key, &pid, &currency, 100, "promo");
 
@@ -217,15 +217,15 @@ async fn duplicate_key_same_movement_returns_the_original_balance_after() {
         "a replay must return the ORIGINAL balance_after, not a re-read of the live balance"
     );
 
-    // Same key, same movement, but the player id spelled DIFFERENTLY (uppercase) —
-    // `service::player_id_eq` is what recognizes these as the SAME player rather than
+    // Same key, same movement, but the user id spelled DIFFERENTLY (uppercase) —
+    // `service::user_id_eq` is what recognizes these as the SAME user rather than
     // reporting `Conflict`, which would push the caller to mint a fresh key and move
-    // the money twice. Reducing `player_id_eq` to `a == b` fails ONLY this assertion.
+    // the money twice. Reducing `user_id_eq` to `a == b` fails ONLY this assertion.
     let respelled = movement(&key, &pid.to_uppercase(), &currency, 100, "promo");
     let replay_respelled = svc
         .credit(respelled)
         .await
-        .expect("a differently-spelled but equal player_id must still be recognized as the SAME replay");
+        .expect("a differently-spelled but equal user_id must still be recognized as the SAME replay");
     assert_eq!(
         replay_respelled, first,
         "a respelled replay must return the ORIGINAL balance_after too"
@@ -248,14 +248,14 @@ async fn duplicate_key_same_movement_returns_the_original_balance_after() {
 
 /// A resubmit under the same key with a DIFFERENT movement is `Conflict` (409), never
 /// a silent success — including the `reason`-only variant, which pins rev 4's
-/// widened `(player, currency, delta, reason)` identity: a narrower
-/// `(player, currency, delta)` comparison would let this one through as a Duplicate.
+/// widened `(user, currency, delta, reason)` identity: a narrower
+/// `(user, currency, delta)` comparison would let this one through as a Duplicate.
 #[tokio::test]
 async fn duplicate_key_different_movement_is_409() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let key_amount = unique_key("dup-diff-amount");
     svc.credit(movement(&key_amount, &pid, &currency, 100, "promo"))
@@ -268,7 +268,7 @@ async fn duplicate_key_different_movement_is_409() {
     assert_eq!(err.status, Status::Conflict);
     assert!(err.msg.contains("different movement"), "msg = {}", err.msg);
 
-    // Same player/currency/delta, DIFFERENT reason — the branch a narrow identity
+    // Same user/currency/delta, DIFFERENT reason — the branch a narrow identity
     // tuple would silently swallow as a Duplicate.
     let key_reason = unique_key("dup-diff-reason");
     svc.credit(movement(&key_reason, &pid, &currency, 100, "promo"))
@@ -291,7 +291,7 @@ async fn duplicate_key_different_movement_is_409() {
         .unwrap();
     assert_eq!(rows, 1, "the rejected resubmit must not overwrite or add a row");
 
-    // Same player/amount/reason, DIFFERENT currency — `same_movement`'s `currency`
+    // Same user/amount/reason, DIFFERENT currency — `same_movement`'s `currency`
     // conjunct. Deleting it would let this resubmit collapse into a `Duplicate`
     // carrying the FIRST currency's stored balance, for a movement naming a second
     // currency the caller never got an answer for.
@@ -307,26 +307,26 @@ async fn duplicate_key_different_movement_is_409() {
     assert_eq!(
         err.status,
         Status::Conflict,
-        "same player/amount/reason but a DIFFERENT currency must still be a 409"
+        "same user/amount/reason but a DIFFERENT currency must still be a 409"
     );
 
-    // Same currency/amount/reason, DIFFERENT player — `same_movement`'s `player_id`
-    // conjunct (via `player_id_eq`). Deleting it would let a key minted for one
-    // player collapse a second player's movement into a `Duplicate` carrying the
-    // FIRST player's balance.
-    let other_pid = unique_player(&pool).await;
-    let key_player = unique_key("dup-diff-player");
-    svc.credit(movement(&key_player, &pid, &currency, 100, "promo"))
+    // Same currency/amount/reason, DIFFERENT user — `same_movement`'s `user_id`
+    // conjunct (via `user_id_eq`). Deleting it would let a key minted for one
+    // user collapse a second user's movement into a `Duplicate` carrying the
+    // FIRST user's balance.
+    let other_pid = unique_user(&pool).await;
+    let key_user = unique_key("dup-diff-user");
+    svc.credit(movement(&key_user, &pid, &currency, 100, "promo"))
         .await
         .unwrap();
     let err = svc
-        .credit(movement(&key_player, &other_pid, &currency, 100, "promo"))
+        .credit(movement(&key_user, &other_pid, &currency, 100, "promo"))
         .await
         .unwrap_err();
     assert_eq!(
         err.status,
         Status::Conflict,
-        "same currency/amount/reason but a DIFFERENT player must still be a 409"
+        "same currency/amount/reason but a DIFFERENT user must still be a 409"
     );
 
     cleanup(&pool, &[&pid, &other_pid], &[&currency, &other_currency]).await;
@@ -344,7 +344,7 @@ async fn concurrent_same_key_credits_apply_once() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let key = unique_key("concurrent");
     let m = movement(&key, &pid, &currency, 77, "concurrent-credit");
 
@@ -374,7 +374,7 @@ async fn concurrent_same_key_credits_apply_once() {
     assert_eq!(rows, 1, "exactly one ledger row despite two concurrent callers sharing a key");
 
     let (balance,): (i64,) = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE player_id = $1::uuid AND currency = $2",
+        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
     )
     .bind(&pid)
     .bind(&currency)
@@ -399,7 +399,7 @@ async fn apply_on_rejects_a_negative_or_zero_amount() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let key = unique_key("neg-direct");
     let m = movement(&key, &pid, &currency, -500, "admin-grant");
 
@@ -419,7 +419,7 @@ async fn apply_on_rejects_a_negative_or_zero_amount() {
     assert_eq!(rows, 0, "a rejected movement must write no ledger row");
 
     let balance: Option<(i64,)> = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE player_id = $1::uuid AND currency = $2",
+        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
     )
     .bind(&pid)
     .bind(&currency)
@@ -436,7 +436,7 @@ async fn apply_on_rejects_a_negative_or_zero_amount() {
 
 // ---- 4c: ledger seq is stamped under the balance lock, not at insert time --
 
-/// Two `apply_on` calls on one `(player, currency)` from TWO connections, interleaved
+/// Two `apply_on` calls on one `(user, currency)` from TWO connections, interleaved
 /// so the SECOND caller's ledger INSERT-through-commit lands entirely before the
 /// FIRST caller finishes: T1 claims its key and stalls before touching the balance;
 /// T2 runs a full `apply_on` (claim, balance update, `seq` stamp) and commits; only
@@ -451,7 +451,7 @@ async fn ledger_seq_order_matches_balance_order() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let key1 = unique_key("seq-t1");
     let key2 = unique_key("seq-t2");
 
@@ -486,7 +486,7 @@ async fn ledger_seq_order_matches_balance_order() {
 
     let rows: Vec<(i64,)> = sqlx::query_as(
         "SELECT balance_after FROM wallet.ledger \
-          WHERE player_id = $1::uuid AND currency = $2 ORDER BY seq",
+          WHERE user_id = $1::uuid AND currency = $2 ORDER BY seq",
     )
     .bind(&canonical_pid)
     .bind(&currency)
@@ -505,7 +505,7 @@ async fn ledger_seq_order_matches_balance_order() {
 
 // ---- 4d: two first-ever credits, the fallback INSERT's DO UPDATE arm -------
 
-/// Two first-ever credits for the SAME `(player, currency)` — no balance row exists
+/// Two first-ever credits for the SAME `(user, currency)` — no balance row exists
 /// before either starts — driven concurrently over TWO open transactions/connections
 /// via `tokio::join!` (structured, not a `tokio::spawn` race): both calls to the REAL
 /// `Store::apply_balance_tx` miss the UPDATE (neither row is visible to the other
@@ -522,7 +522,7 @@ async fn concurrent_first_ever_credits_both_land_via_do_update() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let mut tx1 = pool.begin().await.unwrap();
     let mut tx2 = pool.begin().await.unwrap();
@@ -550,7 +550,7 @@ async fn concurrent_first_ever_credits_both_land_via_do_update() {
     );
 
     let (balance,): (i64,) = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE player_id = $1::uuid AND currency = $2",
+        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
     )
     .bind(&pid)
     .bind(&currency)
@@ -580,7 +580,7 @@ async fn debit_beyond_balance_is_409_and_consumes_no_key() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let key = unique_key("overdraw");
     let m = movement(&key, &pid, &currency, 50, "overdraw");
 
@@ -623,7 +623,7 @@ async fn debit_below_zero_against_an_existing_row_is_409() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     svc.credit(movement(&unique_key("topup"), &pid, &currency, 100, "topup"))
         .await
@@ -639,7 +639,7 @@ async fn debit_below_zero_against_an_existing_row_is_409() {
     );
 
     let (balance,): (i64,) = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE player_id = $1::uuid AND currency = $2",
+        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
     )
     .bind(&pid)
     .bind(&currency)
@@ -677,10 +677,10 @@ async fn credit_past_the_ceiling_is_409() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     sqlx::query(
-        "INSERT INTO wallet.balances (player_id, currency, amount) VALUES ($1::uuid, $2, 1000000000000000)",
+        "INSERT INTO wallet.balances (user_id, currency, amount) VALUES ($1::uuid, $2, 1000000000000000)",
     )
     .bind(&pid)
     .bind(&currency)
@@ -700,7 +700,7 @@ async fn credit_past_the_ceiling_is_409() {
     );
 
     let (balance,): (i64,) = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE player_id = $1::uuid AND currency = $2",
+        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
     )
     .bind(&pid)
     .bind(&currency)
@@ -728,7 +728,7 @@ async fn credit_past_the_ceiling_is_409() {
 async fn unknown_currency_is_400() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let err = svc
         .credit(movement(&unique_key("unknown-cur"), &pid, "no-such-currency", 10, "test"))
@@ -753,7 +753,7 @@ async fn unknown_currency_is_400() {
 async fn debit_with_an_unknown_currency_is_400() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let err = svc
         .debit(movement(&unique_key("debit-unknown-cur"), &pid, "no-such-currency", 10, "test"))
@@ -784,7 +784,7 @@ async fn debit_with_an_unknown_currency_is_400() {
 // ---- 7: the malformed-uuid arm (22P02) -------------------------------------
 
 #[tokio::test]
-async fn malformed_player_id_is_400() {
+async fn malformed_user_id_is_400() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
@@ -796,7 +796,7 @@ async fn malformed_player_id_is_400() {
     assert_eq!(
         err.status,
         Status::Invalid,
-        "a malformed player_id must be a 400 (the $n::uuid cast + 22P02 arm), not a 500"
+        "a malformed user_id must be a 400 (the $n::uuid cast + 22P02 arm), not a 500"
     );
 
     cleanup(&pool, &[], &[&currency]).await;
@@ -809,7 +809,7 @@ async fn credit_emits_wallet_changed_once() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     svc.credit(movement(&unique_key("emit-once"), &pid, &currency, 10, "emit-test"))
         .await
@@ -828,7 +828,7 @@ async fn duplicate_credit_emits_no_second_event() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let m = movement(&unique_key("emit-dup"), &pid, &currency, 10, "emit-test");
 
     svc.credit(m.clone()).await.unwrap();
@@ -856,7 +856,7 @@ async fn event_append_failure_rolls_back_the_balance() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let ctx = Context::with_db_and_transport(pool.clone(), asyncevents::testing::failing_transport());
     let module = WalletModule::new();
@@ -878,7 +878,7 @@ async fn event_append_failure_rolls_back_the_balance() {
     assert_eq!(ledger_rows, 0, "the failed durable append must roll back the ledger insert too");
 
     let balance: Option<(i64,)> = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE player_id = $1::uuid AND currency = $2",
+        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
     )
     .bind(&pid)
     .bind(&currency)
@@ -930,20 +930,20 @@ fn validate_movement_rejects_oversized_fields() {
     };
     assert_eq!(validate_movement(&empty_key).unwrap_err().status, Status::Invalid);
 
-    let empty_player = Movement {
+    let empty_user = Movement {
         user_id: "".into(),
         ..base.clone()
     };
-    assert_eq!(validate_movement(&empty_player).unwrap_err().status, Status::Invalid);
+    assert_eq!(validate_movement(&empty_user).unwrap_err().status, Status::Invalid);
 
-    let whitespace_player = Movement {
+    let whitespace_user = Movement {
         user_id: "   ".into(),
         ..base.clone()
     };
     assert_eq!(
-        validate_movement(&whitespace_player).unwrap_err().status,
+        validate_movement(&whitespace_user).unwrap_err().status,
         Status::Invalid,
-        "a whitespace-only player_id must be rejected too (the check is on the trimmed value)"
+        "a whitespace-only user_id must be rejected too (the check is on the trimmed value)"
     );
 
     let empty_currency = Movement {
@@ -970,13 +970,13 @@ fn validate_movement_rejects_oversized_fields() {
 //
 // POSTURE A is the property under test: `grant_starter` must never return `Err` for a
 // data-quality problem, because an `Err` backs the ONE subscription off and, after 20 of
-// them, pauses `wallet.player-registered.v1` for every subsequent player. So each skip
+// them, pauses `wallet.user-registered.v1` for every subsequent user. So each skip
 // test carries a non-poisoning proof as well as a "nothing was granted" assertion — the
 // two together are what a poisoned handler cannot satisfy.
 
 /// The subscription id `WalletModule::init` registers — an immutable contract, so the
 /// tests name it by the same literal the module does rather than deriving it.
-const STARTER_SUB: &str = "wallet.player-registered.v1";
+const STARTER_SUB: &str = "wallet.user-registered.v1";
 
 /// A TEST-ONLY subscription id (never registered by shipping code — `topiccheck` scans
 /// module sources, and this one lives under `#[cfg(test)]`). Its handler always fails; it
@@ -985,7 +985,7 @@ const DECOY_SUB: &str = "wallet.tests.poison-decoy.v1";
 
 /// The subscription id `WalletModule::init` registers on `user.promoted` (Step 11) —
 /// same immutable-contract convention as `STARTER_SUB`.
-const PROMOTED_SUB: &str = "wallet.player-promoted.v1";
+const PROMOTED_SUB: &str = "wallet.user-promoted.v1";
 
 /// The starter tests share ONE durable subscription row (and reset its checkpoint), so
 /// they must not interleave — they serialize on this lock rather than relying on the
@@ -1129,17 +1129,17 @@ async fn wired_for_dual_delivery(
 
 /// Appends a durable `user.registered` in its own committed transaction — the shape
 /// accounts uses inside its registration store tx.
-async fn emit_registered(ctx: &Context, pool: &PgPool, player_id: &str) {
-    emit_registered_as(ctx, pool, player_id, accountsevents::providers::PASSWORD).await;
+async fn emit_registered(ctx: &Context, pool: &PgPool, user_id: &str) {
+    emit_registered_as(ctx, pool, user_id, accountsevents::providers::PASSWORD).await;
 }
 
 /// [`emit_registered`] with an explicit `provider`, for the Step 11 guest-skip /
 /// real-provider-still-granted tests.
-async fn emit_registered_as(ctx: &Context, pool: &PgPool, player_id: &str, provider: &str) {
+async fn emit_registered_as(ctx: &Context, pool: &PgPool, user_id: &str, provider: &str) {
     let mut tx = pool.begin().await.unwrap();
     let registered = accountsevents::UserRegistered {
-        user_id: player_id.into(),
-        display_name: "Test Player".into(),
+        user_id: user_id.into(),
+        display_name: "Test User".into(),
         provider: provider.into(),
     };
     ctx.bus()
@@ -1158,13 +1158,13 @@ async fn emit_registered_as(ctx: &Context, pool: &PgPool, player_id: &str, provi
 async fn emit_promoted(
     ctx: &Context,
     pool: &PgPool,
-    player_id: &str,
+    user_id: &str,
     from_provider: &str,
     to_provider: &str,
 ) {
     let mut tx = pool.begin().await.unwrap();
     let promoted = accountsevents::UserPromoted {
-        user_id: player_id.into(),
+        user_id: user_id.into(),
         from_provider: from_provider.into(),
         to_provider: to_provider.into(),
     };
@@ -1175,11 +1175,11 @@ async fn emit_promoted(
     tx.commit().await.unwrap();
 }
 
-async fn balance_of(pool: &PgPool, player_id: &str, currency: &str) -> Option<i64> {
+async fn balance_of(pool: &PgPool, user_id: &str, currency: &str) -> Option<i64> {
     let row: Option<(i64,)> = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE player_id = $1::uuid AND currency = $2",
+        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
     )
-    .bind(player_id)
+    .bind(user_id)
     .bind(currency)
     .fetch_all(pool)
     .await
@@ -1189,15 +1189,15 @@ async fn balance_of(pool: &PgPool, player_id: &str, currency: &str) -> Option<i6
     row.map(|(amount,)| amount)
 }
 
-/// The ledger rows carrying the grant's DETERMINISTIC key — `starter:{player_id}` is what
+/// The ledger rows carrying the grant's DETERMINISTIC key — `starter:{user_id}` is what
 /// makes a redelivery collapse to `Outcome::Duplicate`, so the key is asserted by being
 /// the thing looked up, not by a separate equality.
-async fn starter_ledger_rows(pool: &PgPool, player_id: &str) -> Vec<(String, i64, i64, String)> {
+async fn starter_ledger_rows(pool: &PgPool, user_id: &str) -> Vec<(String, i64, i64, String)> {
     sqlx::query_as(
         "SELECT currency, delta, balance_after, reason FROM wallet.ledger \
           WHERE idempotency_key = $1 ORDER BY seq",
     )
-    .bind(format!("starter:{player_id}"))
+    .bind(format!("starter:{user_id}"))
     .fetch_all(pool)
     .await
     .unwrap()
@@ -1205,7 +1205,7 @@ async fn starter_ledger_rows(pool: &PgPool, player_id: &str) -> Vec<(String, i64
 
 /// THE non-poisoning proof, direct form: a handler that returned `Err` leaves
 /// `consecutive_failures = 1` plus a `next_attempt_at` backoff here (`worker::record_failure`),
-/// and at 20 it flips `state` to `paused` — withholding the grant from every LATER player.
+/// and at 20 it flips `state` to `paused` — withholding the grant from every LATER user.
 /// "No grant happened" alone is satisfied by a poisoned handler; this is not.
 async fn assert_subscription_unpoisoned(pool: &PgPool) {
     assert_named_subscription_unpoisoned(pool, STARTER_SUB).await;
@@ -1235,13 +1235,13 @@ async fn assert_named_subscription_unpoisoned(pool: &PgPool, subscription_id: &s
 
 /// How far `subscription_id`'s checkpoint has advanced over THIS test's own events:
 /// `(matching events, of those already behind the cursor)` for the `topic` rows whose
-/// payload carries `user_id`. The player id is minted per test, so neither number can
+/// payload carries `user_id`. The user id is minted per test, so neither number can
 /// be moved by what another crate's tests append to the shared log.
 async fn checkpoint_progress(
     pool: &PgPool,
     subscription_id: &str,
     topic: &str,
-    player_id: &str,
+    user_id: &str,
 ) -> (i64, i64) {
     sqlx::query_as(
         "SELECT count(*), \
@@ -1252,14 +1252,14 @@ async fn checkpoint_progress(
     )
     .bind(subscription_id)
     .bind(topic)
-    .bind(player_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap()
 }
 
 /// Drives the hand-driven transport until `subscription_id`'s checkpoint has passed all
-/// `copies` of this test's own `topic` event for `player_id`, and proves the delivery
+/// `copies` of this test's own `topic` event for `user_id`, and proves the delivery
 /// was `Ok`: a handler that returns `Err` rolls back to the savepoint and leaves the
 /// cursor exactly where it stood.
 ///
@@ -1275,24 +1275,24 @@ async fn deliver_until_consumed(
     pool: &PgPool,
     subscription_id: &str,
     topic: &str,
-    player_id: &str,
+    user_id: &str,
     copies: i64,
 ) {
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         transport.deliver_all().await.unwrap();
         let (appended, consumed) =
-            checkpoint_progress(pool, subscription_id, topic, player_id).await;
+            checkpoint_progress(pool, subscription_id, topic, user_id).await;
         assert_eq!(
             appended, copies,
-            "{player_id} must have exactly {copies} {topic} event(s) in the log"
+            "{user_id} must have exactly {copies} {topic} event(s) in the log"
         );
         if consumed == copies {
             return;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "{subscription_id} consumed {consumed}/{copies} of {player_id}'s {topic} \
+            "{subscription_id} consumed {consumed}/{copies} of {user_id}'s {topic} \
              events — delivery never advanced the checkpoint past them"
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1303,7 +1303,7 @@ async fn deliver_until_consumed(
 async fn deliver_registrations(
     transport: &asyncevents::testing::TestTransport,
     pool: &PgPool,
-    player_id: &str,
+    user_id: &str,
     copies: i64,
 ) {
     deliver_until_consumed(
@@ -1311,7 +1311,7 @@ async fn deliver_registrations(
         pool,
         STARTER_SUB,
         accountsevents::USER_REGISTERED.topic(),
-        player_id,
+        user_id,
         copies,
     )
     .await;
@@ -1321,14 +1321,14 @@ async fn deliver_registrations(
 async fn deliver_promotion(
     transport: &asyncevents::testing::TestTransport,
     pool: &PgPool,
-    player_id: &str,
+    user_id: &str,
 ) {
     deliver_until_consumed(
         transport,
         pool,
         PROMOTED_SUB,
         accountsevents::USER_PROMOTED.topic(),
-        player_id,
+        user_id,
         1,
     )
     .await;
@@ -1351,14 +1351,14 @@ async fn absent_currency(pool: &PgPool) -> String {
 /// registers is actually reachable by the shipped plane, not merely by a test driver;
 /// asserting only PRESENCE, it needs no barrier and cannot race.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn starter_grant_credits_a_new_player() {
+async fn starter_grant_credits_a_new_user() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = STARTER_SUB_LOCK.lock().await;
     let _purge_tables = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
     reset_starter_subscription(&pool).await;
     let currency = unique_currency(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let dsn = std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string());
     let mut plane = asyncevents::Plane::new(pool.clone(), dsn).unwrap();
@@ -1417,13 +1417,13 @@ async fn starter_grant_is_off_by_default() {
     let _serialized = STARTER_SUB_LOCK.lock().await;
     let _purge_tables = DB_LOCK.lock().await;
     let (ctx, _svc, transport) = wired_for_delivery(&pool, Arc::new(UnsetConfig)).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     emit_registered(&ctx, &pool, &pid).await;
     deliver_registrations(&transport, &pool, &pid, 1).await;
 
     let balances: Vec<(String, i64)> =
-        sqlx::query_as("SELECT currency, amount FROM wallet.balances WHERE player_id = $1::uuid")
+        sqlx::query_as("SELECT currency, amount FROM wallet.balances WHERE user_id = $1::uuid")
             .bind(&pid)
             .fetch_all(&pool)
             .await
@@ -1497,8 +1497,8 @@ async fn starter_grant_skips_an_absurd_configured_amount_without_poisoning() {
     let currency = unique_currency(&pool).await;
     let cfg = FakeConfig::new(&currency, i64::MAX);
     let (ctx, _svc, transport) = wired_for_delivery(&pool, cfg.clone() as Arc<dyn Config>).await;
-    let absurd = unique_player(&pool).await;
-    let sane = unique_player(&pool).await;
+    let absurd = unique_user(&pool).await;
+    let sane = unique_user(&pool).await;
 
     emit_registered(&ctx, &pool, &absurd).await;
     deliver_registrations(&transport, &pool, &absurd, 1).await;
@@ -1515,7 +1515,7 @@ async fn starter_grant_skips_an_absurd_configured_amount_without_poisoning() {
     assert_eq!(
         balance_of(&pool, &sane, &currency).await,
         Some(40),
-        "one player's bad config must not cost every later player their grant"
+        "one user's bad config must not cost every later user their grant"
     );
 
     cleanup(&pool, &[&absurd, &sane], &[&currency]).await;
@@ -1536,8 +1536,8 @@ async fn starter_grant_skips_unknown_currency_without_poisoning() {
     let absent = absent_currency(&pool).await;
     let cfg = FakeConfig::new(&absent, 75);
     let (ctx, _svc, transport) = wired_for_delivery(&pool, cfg.clone() as Arc<dyn Config>).await;
-    let early = unique_player(&pool).await;
-    let later = unique_player(&pool).await;
+    let early = unique_user(&pool).await;
+    let later = unique_user(&pool).await;
 
     emit_registered(&ctx, &pool, &early).await;
     deliver_registrations(&transport, &pool, &early, 1).await;
@@ -1555,22 +1555,22 @@ async fn starter_grant_skips_unknown_currency_without_poisoning() {
     assert_eq!(
         balance_of(&pool, &later, &currency).await,
         Some(75),
-        "correcting the config must grant the next player, proving the skip cost no backoff"
+        "correcting the config must grant the next user, proving the skip cost no backoff"
     );
 
     cleanup(&pool, &[&early, &later], &[&currency]).await;
 }
 
-// ---- 11.3c: a player_id that is not uuid-shaped ----------------------------
+// ---- 11.3c: a user_id that is not uuid-shaped ----------------------------
 
 /// `is_uuid_text`'s pre-check (`e5df4f7`). Before it existed, this payload reached
 /// `apply_on`, whose `$1::uuid` cast on the ledger insert raised 22P02 — an `Err` on the
-/// delivery path, poisoning the subscription for every later player. `balance_of`'s own
+/// delivery path, poisoning the subscription for every later user. `balance_of`'s own
 /// `$1::uuid` cast can't be reused here (it would panic on this input the same way the
 /// old handler code faulted), so the "no balance" check below casts the COLUMN to text
 /// instead of casting the parameter to uuid.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn starter_grant_skips_a_malformed_player_id_without_poisoning() {
+async fn starter_grant_skips_a_malformed_user_id_without_poisoning() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = STARTER_SUB_LOCK.lock().await;
     let _purge_tables = DB_LOCK.lock().await;
@@ -1579,19 +1579,19 @@ async fn starter_grant_skips_a_malformed_player_id_without_poisoning() {
         wired_for_delivery(&pool, FakeConfig::new(&currency, 90) as Arc<dyn Config>).await;
     // Unique per run, and still not uuid-shaped: a fixed literal would leave this test
     // reading log rows its own earlier runs appended.
-    let malformed = format!("not-a-uuid-{}", unique_player(&pool).await);
+    let malformed = format!("not-a-uuid-{}", unique_user(&pool).await);
     let malformed = malformed.as_str();
-    let sane = unique_player(&pool).await;
+    let sane = unique_user(&pool).await;
 
     emit_registered(&ctx, &pool, malformed).await;
     deliver_registrations(&transport, &pool, malformed, 1).await;
     let (balances,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM wallet.balances WHERE player_id::text = $1")
+        sqlx::query_as("SELECT count(*) FROM wallet.balances WHERE user_id::text = $1")
             .bind(malformed)
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(balances, 0, "a non-uuid player_id must grant nothing");
+    assert_eq!(balances, 0, "a non-uuid user_id must grant nothing");
     assert!(starter_ledger_rows(&pool, malformed).await.is_empty());
     assert_subscription_unpoisoned(&pool).await;
 
@@ -1600,7 +1600,7 @@ async fn starter_grant_skips_a_malformed_player_id_without_poisoning() {
     assert_eq!(
         balance_of(&pool, &sane, &currency).await,
         Some(90),
-        "one malformed payload must not cost every later player their grant"
+        "one malformed payload must not cost every later user their grant"
     );
 
     cleanup(&pool, &[malformed, &sane], &[&currency]).await;
@@ -1608,9 +1608,9 @@ async fn starter_grant_skips_a_malformed_player_id_without_poisoning() {
 
 // ---- 11.4: at-least-once redelivery ---------------------------------------
 
-/// Two `user.registered` events for the SAME player — the at-least-once shape, driven
+/// Two `user.registered` events for the SAME user — the at-least-once shape, driven
 /// end to end rather than by calling `grant_starter` twice by hand. The deterministic
-/// `starter:{player_id}` key must collapse the second into `Outcome::Duplicate`: one
+/// `starter:{user_id}` key must collapse the second into `Outcome::Duplicate`: one
 /// ledger row, a single-application balance, and NO second `wallet.changed` (a consumer
 /// of that topic would otherwise see a credit that never happened). The checkpoint is
 /// required to pass BOTH copies, so the duplicate is proven to have run and returned
@@ -1623,7 +1623,7 @@ async fn starter_grant_is_idempotent_across_redelivery() {
     let currency = unique_currency(&pool).await;
     let (ctx, _svc, transport) =
         wired_for_delivery(&pool, FakeConfig::new(&currency, 120) as Arc<dyn Config>).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     emit_registered(&ctx, &pool, &pid).await;
     emit_registered(&ctx, &pool, &pid).await;
@@ -1662,7 +1662,7 @@ async fn starter_grant_is_idempotent_across_redelivery() {
 /// It pins all three mechanics the skip tests rest on: a faulting handler does NOT move
 /// its checkpoint past the event it failed, it DOES leave a `consecutive_failures` +
 /// `last_error` trail, and it stops receiving while backed off (the backoff that would
-/// withhold the grant from every later player). Wallet's own subscription consumes the
+/// withhold the grant from every later user). Wallet's own subscription consumes the
 /// same event alongside it — the two checkpoints are independent, which is why one
 /// module's poison is one module's problem.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1708,7 +1708,7 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
     // Reconciles BOTH checkpoints before anything is emitted.
     transport.deliver_all().await.unwrap();
 
-    let first = unique_player(&pool).await;
+    let first = unique_user(&pool).await;
     emit_registered(&ctx, &pool, &first).await;
     deliver_registrations(&transport, &pool, &first, 1).await;
     let (_, decoyed) = checkpoint_progress(
@@ -1743,7 +1743,7 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
     );
     assert!(last_error.is_some(), "the failure is recorded, not swallowed");
 
-    let second = unique_player(&pool).await;
+    let second = unique_user(&pool).await;
     emit_registered(&ctx, &pool, &second).await;
     deliver_registrations(&transport, &pool, &second, 1).await;
     let (_, decoyed) = checkpoint_progress(
@@ -1755,8 +1755,8 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
     .await;
     assert_eq!(
         decoyed, 0,
-        "the SECOND player reaches wallet but NOT the decoy, still stuck on the event it \
-         failed — the mechanism that would have cost every later player their grant had \
+        "the SECOND user reaches wallet but NOT the decoy, still stuck on the event it \
+         failed — the mechanism that would have cost every later user their grant had \
          the handler Err'd"
     );
     assert_eq!(balance_of(&pool, &second, &currency).await, Some(60));
@@ -1772,7 +1772,7 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
 
 /// The config is re-read on EVERY delivery — D9's "no wallet-owned second cache". A
 /// wallet-side snapshot taken at `init` (or memoized on first use) would grant the second
-/// player the FIRST player's amount, and only this test would notice.
+/// user the FIRST user's amount, and only this test would notice.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn starter_grant_reflects_a_live_config_change() {
     let Some(pool) = test_pool().await else { return };
@@ -1781,8 +1781,8 @@ async fn starter_grant_reflects_a_live_config_change() {
     let currency = unique_currency(&pool).await;
     let cfg = FakeConfig::new(&currency, 100);
     let (ctx, _svc, transport) = wired_for_delivery(&pool, cfg.clone() as Arc<dyn Config>).await;
-    let first = unique_player(&pool).await;
-    let second = unique_player(&pool).await;
+    let first = unique_user(&pool).await;
+    let second = unique_user(&pool).await;
 
     emit_registered(&ctx, &pool, &first).await;
     deliver_registrations(&transport, &pool, &first, 1).await;
@@ -1799,7 +1799,7 @@ async fn starter_grant_reflects_a_live_config_change() {
     assert_eq!(
         balance_of(&pool, &first, &currency).await,
         Some(100),
-        "the config change must not retroactively touch the already-granted player"
+        "the config change must not retroactively touch the already-granted user"
     );
     assert_subscription_unpoisoned(&pool).await;
 
@@ -1808,14 +1808,14 @@ async fn starter_grant_reflects_a_live_config_change() {
 
 // ---- 11.6: the grant's moved trigger (Step 11 — guest skip / promotion) ----
 //
-// `wallet.player-registered.v1` now skips a `guest` provider; a new
-// `wallet.player-promoted.v1` calls the same `grant_starter` on `user.promoted`.
-// Both use the deterministic `starter:{player_id}` key.
+// `wallet.user-registered.v1` now skips a `guest` provider; a new
+// `wallet.user-promoted.v1` calls the same `grant_starter` on `user.promoted`.
+// Both use the deterministic `starter:{user_id}` key.
 
 /// The branch decision 3 exists for: a GUEST registration must grant nothing, proven
-/// AFTER the subscription's checkpoint has demonstrably passed this player's own
+/// AFTER the subscription's checkpoint has demonstrably passed this user's own
 /// registration event — not by an assertion that merely hasn't seen anything happen yet. Deleting the `e.provider == accountsevents::providers::GUEST`
-/// skip in `WalletModule::init` is exactly what turns this red: the guest player would
+/// skip in `WalletModule::init` is exactly what turns this red: the guest user would
 /// then carry a `starter:{guest}` ledger row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guest_registration_grants_nothing_even_after_delivery_settles() {
@@ -1825,7 +1825,7 @@ async fn guest_registration_grants_nothing_even_after_delivery_settles() {
     let currency = unique_currency(&pool).await;
     let (ctx, _svc, transport) =
         wired_for_dual_delivery(&pool, FakeConfig::new(&currency, 200) as Arc<dyn Config>).await;
-    let guest = unique_player(&pool).await;
+    let guest = unique_user(&pool).await;
 
     emit_registered_as(&ctx, &pool, &guest, accountsevents::providers::GUEST).await;
     deliver_registrations(&transport, &pool, &guest, 1).await;
@@ -1844,7 +1844,7 @@ async fn guest_registration_grants_nothing_even_after_delivery_settles() {
 }
 
 /// `user.promoted` grants exactly one ledger row at the configured amount — the new
-/// subscription this step adds. Deleting the `wallet.player-promoted.v1` handler (or its
+/// subscription this step adds. Deleting the `wallet.user-promoted.v1` handler (or its
 /// `grant_starter` call) is what turns this red.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn promotion_grants_the_starter_amount() {
@@ -1854,7 +1854,7 @@ async fn promotion_grants_the_starter_amount() {
     let currency = unique_currency(&pool).await;
     let (ctx, _svc, transport) =
         wired_for_dual_delivery(&pool, FakeConfig::new(&currency, 300) as Arc<dyn Config>).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     emit_promoted(
         &ctx,
@@ -1889,7 +1889,7 @@ async fn direct_registration_with_a_real_provider_is_still_granted() {
     let currency = unique_currency(&pool).await;
     let (ctx, _svc, transport) =
         wired_for_dual_delivery(&pool, FakeConfig::new(&currency, 150) as Arc<dyn Config>).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     emit_registered_as(&ctx, &pool, &pid, accountsevents::providers::EPIC).await;
     deliver_registrations(&transport, &pool, &pid, 1).await;
@@ -1905,22 +1905,22 @@ async fn direct_registration_with_a_real_provider_is_still_granted() {
     cleanup(&pool, &[&pid], &[&currency]).await;
 }
 
-/// A player who registers as a guest (skipped, no grant) and is later promoted (granted)
+/// A user who registers as a guest (skipped, no grant) and is later promoted (granted)
 /// ends the full lifecycle with exactly one ledger row. NOTE on what this pins and what
 /// it does not: because the guest leg never calls `grant_starter` at all, this alone does
 /// NOT prove the shared key collapses two live grant attempts — that is
 /// [`the_starter_key_is_shared_across_both_subscriptions`] below. This test pins the
 /// ordinary end-to-end lifecycle: it goes red if either subscription stops firing for
-/// this player (e.g. a checkpoint left past the promotion event).
+/// this user (e.g. a checkpoint left past the promotion event).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_player_who_registers_as_guest_then_gets_promoted_is_granted_once() {
+async fn a_user_who_registers_as_guest_then_gets_promoted_is_granted_once() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = STARTER_SUB_LOCK.lock().await;
     let _purge_tables = DB_LOCK.lock().await;
     let currency = unique_currency(&pool).await;
     let (ctx, _svc, transport) =
         wired_for_dual_delivery(&pool, FakeConfig::new(&currency, 80) as Arc<dyn Config>).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     emit_registered_as(&ctx, &pool, &pid, accountsevents::providers::GUEST).await;
     emit_promoted(
@@ -1946,13 +1946,13 @@ async fn a_player_who_registers_as_guest_then_gets_promoted_is_granted_once() {
     cleanup(&pool, &[&pid], &[&currency]).await;
 }
 
-/// The genuine by-construction proof of the shared `starter:{player_id}` key: a
-/// real-provider registration (grants via `wallet.player-registered.v1`) followed by a
-/// promotion for the SAME player (grants again via `wallet.player-promoted.v1`) must
+/// The genuine by-construction proof of the shared `starter:{user_id}` key: a
+/// real-provider registration (grants via `wallet.user-registered.v1`) followed by a
+/// promotion for the SAME user (grants again via `wallet.user-promoted.v1`) must
 /// collapse to one ledger row and one `wallet.changed` — the second `grant_starter` call
 /// hits `Outcome::Duplicate`. Changing the promoted handler's key derivation (e.g. to
-/// `format!("promo:{player_id}")` instead of reusing `starter:{player_id}`) is what turns
-/// this red: it would double-credit the player instead of collapsing.
+/// `format!("promo:{user_id}")` instead of reusing `starter:{user_id}`) is what turns
+/// this red: it would double-credit the user instead of collapsing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_starter_key_is_shared_across_both_subscriptions() {
     let Some(pool) = test_pool().await else { return };
@@ -1961,7 +1961,7 @@ async fn the_starter_key_is_shared_across_both_subscriptions() {
     let currency = unique_currency(&pool).await;
     let (ctx, _svc, transport) =
         wired_for_dual_delivery(&pool, FakeConfig::new(&currency, 55) as Arc<dyn Config>).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     emit_registered_as(&ctx, &pool, &pid, accountsevents::providers::EPIC).await;
     emit_promoted(
@@ -2001,14 +2001,14 @@ async fn the_starter_key_is_shared_across_both_subscriptions() {
 
 // ---- 12: the ledger pages and the catalog seed -----------------
 
-/// Seeds `n` ledger rows for one player in ONE statement — the code under test is
+/// Seeds `n` ledger rows for one user in ONE statement — the code under test is
 /// [`Store::ledger`]'s window, never the writer, and a single INSERT ... SELECT
 /// draws the `bigserial` default in `generate_series` order, so row `g = 1` is
 /// unambiguously the OLDEST.
 async fn seed_ledger(pool: &PgPool, pid: &str, prefix: &str, n: i64) {
     sqlx::query(
         "INSERT INTO wallet.ledger \
-             (idempotency_key, player_id, currency, delta, balance_after, reason) \
+             (idempotency_key, user_id, currency, delta, balance_after, reason) \
          SELECT $1::text || '-' || g::text, $2::uuid, 'seed', 1, g, 'seed' \
            FROM generate_series(1, $3) AS g",
     )
@@ -2020,8 +2020,8 @@ async fn seed_ledger(pool: &PgPool, pid: &str, prefix: &str, n: i64) {
     .unwrap();
 }
 
-fn one_player(pid: &str) -> crate::store::LedgerFilter<'_> {
-    crate::store::LedgerFilter { player: Some(pid), ..Default::default() }
+fn one_user(pid: &str) -> crate::store::LedgerFilter<'_> {
+    crate::store::LedgerFilter { user: Some(pid), ..Default::default() }
 }
 
 /// Exactly one page of rows: the arm that must NOT offer a next page. `ledger` asks
@@ -2032,10 +2032,10 @@ fn one_player(pid: &str) -> crate::store::LedgerFilter<'_> {
 async fn ledger_page_of_exactly_the_page_size_has_no_next_page() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     seed_ledger(&pool, &pid, &unique_key("page-exact"), LEDGER_PAGE_SIZE).await;
 
-    let page = svc.store.ledger(&one_player(&pid), None).await.unwrap();
+    let page = svc.store.ledger(&one_user(&pid), None).await.unwrap();
     assert_eq!(page.rows.len(), LEDGER_PAGE_SIZE as usize);
     assert_eq!(
         page.next_after, None,
@@ -2053,23 +2053,23 @@ async fn ledger_page_of_exactly_the_page_size_has_no_next_page() {
 async fn ledger_keyset_pages_cover_the_history_once_newest_first() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     seed_ledger(&pool, &pid, &unique_key("page-over"), LEDGER_PAGE_SIZE + 1).await;
 
-    let (oldest,): (i64,) = sqlx::query_as("SELECT min(seq) FROM wallet.ledger WHERE player_id = $1::uuid")
+    let (oldest,): (i64,) = sqlx::query_as("SELECT min(seq) FROM wallet.ledger WHERE user_id = $1::uuid")
         .bind(&pid)
         .fetch_one(&pool)
         .await
         .unwrap();
 
-    let first = svc.store.ledger(&one_player(&pid), None).await.unwrap();
+    let first = svc.store.ledger(&one_user(&pid), None).await.unwrap();
     assert_eq!(first.rows.len(), LEDGER_PAGE_SIZE as usize, "the surplus row must be dropped");
     let last_seq = first.rows[LEDGER_PAGE_SIZE as usize - 1].seq;
     assert!(first.rows[0].seq > last_seq, "newest first");
     assert_eq!(first.next_after, Some(last_seq), "the cursor is the last drawn row");
     assert!(!first.rows.iter().any(|r| r.seq == oldest), "the first page drops the OLDEST row");
 
-    let second = svc.store.ledger(&one_player(&pid), first.next_after).await.unwrap();
+    let second = svc.store.ledger(&one_user(&pid), first.next_after).await.unwrap();
     let seqs: Vec<i64> = second.rows.iter().map(|r| r.seq).collect();
     assert_eq!(seqs, [oldest], "the next page is exactly the one row left");
     assert_eq!(second.next_after, None);
@@ -2080,12 +2080,12 @@ async fn ledger_keyset_pages_cover_the_history_once_newest_first() {
     cleanup(&pool, &[&pid], &[]).await;
 }
 
-/// A malformed player id is a miss, never a 500.
+/// A malformed user id is a miss, never a 500.
 #[tokio::test]
-async fn ledger_page_of_a_malformed_player_id_is_empty() {
+async fn ledger_page_of_a_malformed_user_id_is_empty() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let page = svc.store.ledger(&one_player("not-a-uuid"), None).await.unwrap();
+    let page = svc.store.ledger(&one_user("not-a-uuid"), None).await.unwrap();
     assert!(page.rows.is_empty() && page.next_after.is_none());
 }
 
@@ -2246,42 +2246,42 @@ async fn catalog_columns_reject_oversized_values() {
 // the `apply_on` Outcome::Purged write guard.
 // ============================================================================
 
-async fn purge_swept_at(pool: &PgPool, player_id: &str) -> Option<Option<String>> {
+async fn purge_swept_at(pool: &PgPool, user_id: &str) -> Option<Option<String>> {
     sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT swept_at::text FROM wallet.purged_players WHERE player_id = $1::uuid",
+        "SELECT swept_at::text FROM wallet.purged_users WHERE user_id = $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_optional(pool)
     .await
     .unwrap()
     .map(|(s,)| s)
 }
 
-async fn stamp_purge_swept(pool: &PgPool, player_id: &str) {
-    sqlx::query("UPDATE wallet.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn stamp_purge_swept(pool: &PgPool, user_id: &str) {
+    sqlx::query("UPDATE wallet.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await
         .unwrap();
 }
 
-async fn cleanup_purge_row(pool: &PgPool, player_id: &str) {
-    let _ = sqlx::query("DELETE FROM wallet.purged_players WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn cleanup_purge_row(pool: &PgPool, user_id: &str) {
+    let _ = sqlx::query("DELETE FROM wallet.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await;
 }
 
-async fn balance_count(pool: &PgPool, player_id: &str) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM wallet.balances WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn balance_count(pool: &PgPool, user_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM wallet.balances WHERE user_id = $1::uuid")
+        .bind(user_id)
         .fetch_one(pool)
         .await
         .unwrap()
 }
 
 async fn ledger_owner(pool: &PgPool, key: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT player_id::text FROM wallet.ledger WHERE idempotency_key = $1")
+    sqlx::query_scalar("SELECT user_id::text FROM wallet.ledger WHERE idempotency_key = $1")
         .bind(key)
         .fetch_optional(pool)
         .await
@@ -2300,18 +2300,18 @@ fn purge_payload(name: &str) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({ "name": name })).unwrap()
 }
 
-/// A fixed player id that sorts below every random tombstone: one fire claims only the
-/// `WALLET_PLAYERS_PER_FIRE` lowest unswept ids, so a sweep test's own player must be among
+/// A fixed user id that sorts below every random tombstone: one fire claims only the
+/// `WALLET_USERS_PER_FIRE` lowest unswept ids, so a sweep test's own user must be among
 /// them. Each sweep test owns a distinct `n` range.
-fn fixed_player(n: u64) -> String {
+fn fixed_user(n: u64) -> String {
     format!("00000000-0000-0000-0000-{n:012x}")
 }
 
 /// Drops whatever a crashed earlier run left under a fixed id, so the test starts from a
 /// first-ever balance and an absent tombstone.
-async fn clear_fixed_player(pool: &PgPool, player_id: &str) {
-    cleanup(pool, &[player_id], &[]).await;
-    cleanup_purge_row(pool, player_id).await;
+async fn clear_fixed_user(pool: &PgPool, user_id: &str) {
+    cleanup(pool, &[user_id], &[]).await;
+    cleanup_purge_row(pool, user_id).await;
 }
 
 // Concurrency is staged, never slept: a racer runs on its OWN pool whose connections carry a
@@ -2369,27 +2369,27 @@ async fn wait_advisory_parked<T>(
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "racer {app} neither parked on the player's advisory lock {key} nor finished"
+            "racer {app} neither parked on the user's advisory lock {key} nor finished"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
-/// Precondition of a sweep test: one fire claims only the `WALLET_PLAYERS_PER_FIRE` lowest
-/// unswept tombstones, so leftovers sorting below `player_id` would starve it and the test
+/// Precondition of a sweep test: one fire claims only the `WALLET_USERS_PER_FIRE` lowest
+/// unswept tombstones, so leftovers sorting below `user_id` would starve it and the test
 /// would fail as a purge that never happened.
-async fn assert_claimed_by_the_next_fire(pool: &PgPool, player_id: &str) {
+async fn assert_claimed_by_the_next_fire(pool: &PgPool, user_id: &str) {
     let below: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM wallet.purged_players \
-          WHERE swept_at IS NULL AND player_id < $1::uuid",
+        "SELECT count(*) FROM wallet.purged_users \
+          WHERE swept_at IS NULL AND user_id < $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap();
     assert!(
-        below < crate::projection::WALLET_PLAYERS_PER_FIRE,
-        "precondition: {below} unswept tombstones sort below {player_id}, so the next fire \
+        below < crate::projection::WALLET_USERS_PER_FIRE,
+        "precondition: {below} unswept tombstones sort below {user_id}, so the next fire \
          cannot claim it"
     );
 }
@@ -2397,18 +2397,18 @@ async fn assert_claimed_by_the_next_fire(pool: &PgPool, player_id: &str) {
 /// The tombstone insert is idempotent, and a redelivery after the sweep stamped
 /// `swept_at` must NOT reset it.
 #[tokio::test]
-async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
+async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
 
     let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM wallet.purged_players WHERE player_id = $1::uuid")
+        sqlx::query_as("SELECT count(*) FROM wallet.purged_users WHERE user_id = $1::uuid")
             .bind(&pid)
             .fetch_one(&pool)
             .await
@@ -2416,7 +2416,7 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
     assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
     stamp_purge_swept(&pool, &pid).await;
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
     assert!(
         purge_swept_at(&pool, &pid).await.flatten().is_some(),
         "a redelivery after the sweep stamped swept_at must NOT reset it"
@@ -2425,9 +2425,9 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
     cleanup_purge_row(&pool, &pid).await;
 }
 
-/// D6: the sweep deletes the purged player's BALANCES but never the ledger row —
+/// D6: the sweep deletes the purged user's BALANCES but never the ledger row —
 /// it is re-owned to `Store::PURGE_SENTINEL`, keeping its `idempotency_key` claimed
-/// forever (a later attempt to reuse the SAME key for a DIFFERENT player must not
+/// forever (a later attempt to reuse the SAME key for a DIFFERENT user must not
 /// silently apply as a fresh movement). A foreign scheduler.fired name sweeps
 /// nothing; the real name (positive control on the same row) drains it.
 #[tokio::test]
@@ -2435,8 +2435,8 @@ async fn sweep_clears_balances_reassigns_ledger_to_sentinel_key_stays_claimed() 
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = fixed_player(0x100);
-    clear_fixed_player(&pool, &pid).await;
+    let pid = fixed_user(0x100);
+    clear_fixed_user(&pool, &pid).await;
     let currency = unique_currency(&pool).await;
     let key = unique_key("sentinel");
 
@@ -2445,7 +2445,7 @@ async fn sweep_clears_balances_reassigns_ledger_to_sentinel_key_stays_claimed() 
     assert_eq!(ledger_owner(&pool, &key).await.as_deref(), Some(pid.as_str()));
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Sentinel#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Sentinel#0001").await.unwrap();
     drop(conn);
     assert_claimed_by_the_next_fire(&pool, &pid).await;
 
@@ -2484,22 +2484,22 @@ async fn sweep_clears_balances_reassigns_ledger_to_sentinel_key_stays_claimed() 
     cleanup_purge_row(&pool, &pid).await;
 }
 
-/// `apply_on` answers `Outcome::Purged` for a tombstoned player WITHOUT claiming the
+/// `apply_on` answers `Outcome::Purged` for a tombstoned user WITHOUT claiming the
 /// movement's `idempotency_key` — proven by re-running the identical key for a
-/// DIFFERENT, live player afterwards and asserting it actually applies (a claimed
+/// DIFFERENT, live user afterwards and asserting it actually applies (a claimed
 /// key would instead answer a duplicate/conflict).
 #[tokio::test]
-async fn apply_on_purged_player_claims_no_key_so_a_live_player_can_reuse_it() {
+async fn apply_on_purged_user_claims_no_key_so_a_live_user_can_reuse_it() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let purged = unique_player(&pool).await;
-    let live = unique_player(&pool).await;
+    let purged = unique_user(&pool).await;
+    let live = unique_user(&pool).await;
     let currency = unique_currency(&pool).await;
     let key = unique_key("purged-guard");
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
     drop(conn);
 
     let e = svc
@@ -2510,13 +2510,13 @@ async fn apply_on_purged_player_claims_no_key_so_a_live_player_can_reuse_it() {
     assert_eq!(
         ledger_row_count(&pool, &key).await,
         0,
-        "a purged player's movement must claim NO ledger row"
+        "a purged user's movement must claim NO ledger row"
     );
 
     let balance = svc
         .credit(movement(&key, &live, &currency, 50, "test"))
         .await
-        .expect("the same key must still be free for a live player");
+        .expect("the same key must still be free for a live user");
     assert_eq!(balance, 50);
     assert_eq!(ledger_owner(&pool, &key).await.as_deref(), Some(live.as_str()));
 
@@ -2529,25 +2529,25 @@ async fn apply_on_purged_player_claims_no_key_so_a_live_player_can_reuse_it() {
 }
 
 /// `grant_starter` (the `user.registered` starter-grant reaction) skips a purged
-/// player on BOTH the first call and a REDELIVERED one — the "granting nothing" must
+/// user on BOTH the first call and a REDELIVERED one — the "granting nothing" must
 /// hold across a redelivery, not just once.
 #[tokio::test]
-async fn grant_starter_skips_a_purged_player_on_first_and_redelivered_calls() {
+async fn grant_starter_skips_a_purged_user_on_first_and_redelivered_calls() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = unique_player(&pool).await;
+    let pid = unique_user(&pool).await;
     let currency = unique_currency(&pool).await;
     let _ = svc.config.set(FakeConfig::new(&currency, 100));
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Purged#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Purged#0001").await.unwrap();
 
     svc.grant_starter(&mut conn, &pid).await.unwrap();
     let starter_key = format!("starter:{pid}");
     assert_eq!(ledger_row_count(&pool, &starter_key).await, 0, "the first call must grant nothing");
 
-    // Redelivery: same player, same handler — still nothing.
+    // Redelivery: same user, same handler — still nothing.
     svc.grant_starter(&mut conn, &pid).await.unwrap();
     assert_eq!(
         ledger_row_count(&pool, &starter_key).await,
@@ -2560,10 +2560,10 @@ async fn grant_starter_skips_a_purged_player_on_first_and_redelivered_calls() {
 }
 
 // ============================================================================
-// WALLET-01: movements and the purge sweep serialize on one per-player advisory lock.
+// WALLET-01: movements and the purge sweep serialize on one per-user advisory lock.
 // ============================================================================
 
-/// FNV-1a over `prefix` + `body`, the hash shape `wallet_player_lock_key` and storage's
+/// FNV-1a over `prefix` + `body`, the hash shape `wallet_user_lock_key` and storage's
 /// `owner_lock_key` share; recomputed here so the test pins the formula.
 fn fnv1a_key(prefix: &[u8], body: &[u8]) -> i64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -2574,12 +2574,12 @@ fn fnv1a_key(prefix: &[u8], body: &[u8]) -> i64 {
     h as i64
 }
 
-/// The advisory key `Store::lock_player_tx` actually takes for `spelling`, read back from
+/// The advisory key `Store::lock_user_tx` actually takes for `spelling`, read back from
 /// `pg_locks` on the locking connection (a bigint key is split into `classid` high and `objid`
 /// low halves, `objsubid = 1`).
-async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
+async fn taken_user_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     let mut tx = pool.begin().await.unwrap();
-    svc.store.lock_player_tx(&mut tx, spelling).await.unwrap();
+    svc.store.lock_user_tx(&mut tx, spelling).await.unwrap();
     let keys: Vec<i64> = sqlx::query_scalar(
         "SELECT (classid::bigint << 32) | objid::bigint FROM pg_locks \
           WHERE locktype = 'advisory' AND objsubid = 1 AND pid = pg_backend_pid()",
@@ -2588,28 +2588,28 @@ async fn taken_player_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     .await
     .unwrap();
     tx.rollback().await.unwrap();
-    assert_eq!(keys.len(), 1, "lock_player_tx must hold exactly one advisory lock, got {keys:?}");
+    assert_eq!(keys.len(), 1, "lock_user_tx must hold exactly one advisory lock, got {keys:?}");
     keys[0]
 }
 
-/// Invariant 2. The key is read back from the lock `lock_player_tx` really takes, not from the
-/// private key function. It is stable (the pinned `wallet.player/` FNV-1a of the 32 lowercase
+/// Invariant 2. The key is read back from the lock `lock_user_tx` really takes, not from the
+/// private key function. It is stable (the pinned `wallet.user/` FNV-1a of the 32 lowercase
 /// hex digits), namespaced (differs from storage's `storage.owner/` hash of the same id, so
 /// the two modules never contend), and spelling-invariant across the forms `$1::uuid` treats
-/// as one player (upper case, braces, no hyphens). A different uuid takes a different key.
+/// as one user (upper case, braces, no hyphens). A different uuid takes a different key.
 #[tokio::test]
-async fn player_lock_key_is_stable_namespaced_and_spelling_invariant() {
+async fn user_lock_key_is_stable_namespaced_and_spelling_invariant() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let canon = "a2b7e8c1-0000-4000-8000-0000000000f1";
     let hex = canon.replace('-', "");
 
-    let key = taken_player_key(&pool, &svc, canon).await;
-    assert_eq!(key, taken_player_key(&pool, &svc, canon).await, "the key must be stable");
+    let key = taken_user_key(&pool, &svc, canon).await;
+    assert_eq!(key, taken_user_key(&pool, &svc, canon).await, "the key must be stable");
     assert_eq!(
         key,
-        fnv1a_key(b"wallet.player/", hex.as_bytes()),
-        "the key must be the wallet.player/ FNV-1a of the normalized uuid"
+        fnv1a_key(b"wallet.user/", hex.as_bytes()),
+        "the key must be the wallet.user/ FNV-1a of the normalized uuid"
     );
     assert_ne!(
         key,
@@ -2618,18 +2618,18 @@ async fn player_lock_key_is_stable_namespaced_and_spelling_invariant() {
     );
     assert_eq!(
         key,
-        taken_player_key(&pool, &svc, &canon.to_uppercase()).await,
+        taken_user_key(&pool, &svc, &canon.to_uppercase()).await,
         "case must not change the key"
     );
     assert_eq!(
         key,
-        taken_player_key(&pool, &svc, &format!("{{{canon}}}")).await,
+        taken_user_key(&pool, &svc, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_player_key(&pool, &svc, &hex).await, "hyphenation must not change the key");
+    assert_eq!(key, taken_user_key(&pool, &svc, &hex).await, "hyphenation must not change the key");
     assert_ne!(
         key,
-        taken_player_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
+        taken_user_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
         "a genuinely different uuid must take a different key"
     );
 }
@@ -2637,19 +2637,19 @@ async fn player_lock_key_is_stable_namespaced_and_spelling_invariant() {
 /// Race 1, movement first — the once-wrong branch. A FIRST-EVER credit has passed
 /// `apply_on`'s purged guard and written its balance INSERT and ledger row, uncommitted, when
 /// the tombstone commits and a sweep fires. The sweep's DELETE and ledger re-own cannot see
-/// those uncommitted rows, so before the per-player lock the sweep stamped `swept_at`
+/// those uncommitted rows, so before the per-user lock the sweep stamped `swept_at`
 /// around them and the movement then committed money under the erased id. Now the sweep
-/// parks on the player's advisory lock until the movement commits, and purges its rows.
+/// parks on the user's advisory lock until the movement commits, and purges its rows.
 #[tokio::test]
 async fn sweep_waits_for_an_in_flight_first_credit_and_purges_it() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = fixed_player(0x200);
-    clear_fixed_player(&pool, &pid).await;
+    let pid = fixed_user(0x200);
+    clear_fixed_user(&pool, &pid).await;
     let currency = unique_currency(&pool).await;
     let key = unique_key("race1");
-    let lock_key = taken_player_key(&pool, &svc, &pid).await;
+    let lock_key = taken_user_key(&pool, &svc, &pid).await;
 
     let mut movement_tx = pool.begin().await.unwrap();
     let outcome = svc
@@ -2659,7 +2659,7 @@ async fn sweep_waits_for_an_in_flight_first_credit_and_purges_it() {
     assert_eq!(outcome, Outcome::Applied(100), "the credit must pass the guard before the tombstone");
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Race#0001").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Race#0001").await.unwrap();
     drop(conn);
     assert_eq!(purge_swept_at(&pool, &pid).await, Some(None), "the tombstone must be committed, unswept");
     assert_claimed_by_the_next_fire(&pool, &pid).await;
@@ -2694,7 +2694,7 @@ async fn sweep_waits_for_an_in_flight_first_credit_and_purges_it() {
         "the in-flight credit's ledger row must be re-owned to the sentinel"
     );
     assert!(purge_swept_at(&pool, &pid).await.flatten().is_some(), "the fire must stamp swept_at");
-    assert!(parked, "the sweep must have parked on the player's advisory lock");
+    assert!(parked, "the sweep must have parked on the user's advisory lock");
 
     let _ = sqlx::query("DELETE FROM wallet.ledger WHERE idempotency_key = $1")
         .bind(&key)
@@ -2705,36 +2705,36 @@ async fn sweep_waits_for_an_in_flight_first_credit_and_purges_it() {
 }
 
 /// Race 2, sweep first — a LOCK-ORDER check, not a once-wrong branch: the tombstone is
-/// already committed, so even an unlocked credit would answer `PLAYER_DELETED`; without the
-/// per-player lock only the "credit parks" assertion fails. A sweep transaction has locked
-/// and swept the player and not committed; a racer credit must park on that lock, then,
-/// once the sweep commits, return 409 `PLAYER_DELETED` having claimed no key and written no
+/// already committed, so even an unlocked credit would answer `USER_DELETED`; without the
+/// per-user lock only the "credit parks" assertion fails. A sweep transaction has locked
+/// and swept the user and not committed; a racer credit must park on that lock, then,
+/// once the sweep commits, return 409 `USER_DELETED` having claimed no key and written no
 /// balance.
 #[tokio::test]
-async fn credit_parks_behind_an_open_sweep_then_answers_player_deleted() {
+async fn credit_parks_behind_an_open_sweep_then_answers_user_deleted() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
-    let pid = fixed_player(0x300);
-    clear_fixed_player(&pool, &pid).await;
+    let pid = fixed_user(0x300);
+    clear_fixed_user(&pool, &pid).await;
     let currency = unique_currency(&pool).await;
     let key = unique_key("race2");
-    let lock_key = taken_player_key(&pool, &svc, &pid).await;
+    let lock_key = taken_user_key(&pool, &svc, &pid).await;
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_player_tx(&mut conn, &pid, "Race#0002").await.unwrap();
+    svc.store.plant_purged_user_tx(&mut conn, &pid, "Race#0002").await.unwrap();
     drop(conn);
 
     let mut sweep_tx = pool.begin().await.unwrap();
-    svc.sweep_purged_players(&mut sweep_tx).await.unwrap();
+    svc.sweep_purged_users(&mut sweep_tx).await.unwrap();
     let stamped: bool = sqlx::query_scalar(
-        "SELECT swept_at IS NOT NULL FROM wallet.purged_players WHERE player_id = $1::uuid",
+        "SELECT swept_at IS NOT NULL FROM wallet.purged_users WHERE user_id = $1::uuid",
     )
     .bind(&pid)
     .fetch_one(&mut *sweep_tx)
     .await
     .unwrap();
-    assert!(stamped, "the open sweep must have locked and swept this player");
+    assert!(stamped, "the open sweep must have locked and swept this user");
 
     let app = format!("wallet-{}", unique_key("race2-credit"));
     let racer = Arc::new(Service::new(racer_pool(&app), svc.bus.clone(), false));
@@ -2743,12 +2743,12 @@ async fn credit_parks_behind_an_open_sweep_then_answers_player_deleted() {
         async move { racer.credit(m).await }
     });
     let parked = wait_advisory_parked(&pool, &app, lock_key, &credit).await;
-    assert!(parked, "the credit must park on the player's lock while the sweep is open");
+    assert!(parked, "the credit must park on the user's lock while the sweep is open");
 
     sweep_tx.commit().await.unwrap();
     let e = finish("race-2 credit", credit).await.unwrap_err();
     assert_eq!(e.status, Status::Conflict);
-    assert_eq!(e.msg, crate::service::PLAYER_DELETED);
+    assert_eq!(e.msg, crate::service::USER_DELETED);
     assert_eq!(ledger_row_count(&pool, &key).await, 0, "the refused credit must claim no key");
     assert_eq!(balance_count(&pool, &pid).await, 0, "the refused credit must write no balance");
 
@@ -2756,23 +2756,23 @@ async fn credit_parks_behind_an_open_sweep_then_answers_player_deleted() {
     cleanup_purge_row(&pool, &pid).await;
 }
 
-/// Invariant 3: one fire claims and locks at most 64 players. With 65 of this test's own
+/// Invariant 3: one fire claims and locks at most 64 users. With 65 of this test's own
 /// lowest-sorting tombstones, one fire stamps exactly the 64 lowest and leaves the 65th for
-/// the next fire. The counts are literal, not derived from `WALLET_PLAYERS_PER_FIRE`, so
+/// the next fire. The counts are literal, not derived from `WALLET_USERS_PER_FIRE`, so
 /// raising the claim limit or restoring a batch loop turns this red. The sweep's 5s budget
-/// is far above 64 players' few statements each, so it does not stop this fire early.
+/// is far above 64 users' few statements each, so it does not stop this fire early.
 #[tokio::test]
-async fn one_sweep_fire_stamps_at_most_64_players() {
+async fn one_sweep_fire_stamps_at_most_64_users() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     // The LOWEST fixed range, below the race tests' ids: a sibling that failed mid-race and
     // left its tombstone unswept must not sort among these.
-    let ids: Vec<String> = (0x01..0x01 + 65).map(fixed_player).collect();
+    let ids: Vec<String> = (0x01..0x01 + 65).map(fixed_user).collect();
     clear_tombstones(&pool, &ids).await;
     let foreign_below: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM wallet.purged_players \
-          WHERE swept_at IS NULL AND player_id <= $1::uuid",
+        "SELECT count(*) FROM wallet.purged_users \
+          WHERE swept_at IS NULL AND user_id <= $1::uuid",
     )
     .bind(ids.last().unwrap())
     .fetch_one(&pool)
@@ -2795,14 +2795,14 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
             let mut conn = pool.acquire().await.unwrap();
             for (i, id) in ids.iter().enumerate() {
                 svc.store
-                    .plant_purged_player_tx(&mut conn, id, &format!("Cap#{i:04}"))
+                    .plant_purged_user_tx(&mut conn, id, &format!("Cap#{i:04}"))
                     .await
                     .unwrap();
             }
             drop(conn);
 
             let mut tx = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx).await.unwrap();
+            svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
             assert_eq!(
                 unstamped_tombstones(&pool, &ids).await,
@@ -2811,7 +2811,7 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
             );
 
             let mut tx2 = pool.begin().await.unwrap();
-            svc.sweep_purged_players(&mut tx2).await.unwrap();
+            svc.sweep_purged_users(&mut tx2).await.unwrap();
             tx2.commit().await.unwrap();
             assert!(
                 unstamped_tombstones(&pool, &ids).await.is_empty(),
@@ -2842,7 +2842,7 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
 }
 
 async fn clear_tombstones(pool: &PgPool, ids: &[String]) {
-    sqlx::query("DELETE FROM wallet.purged_players WHERE player_id = ANY($1::uuid[])")
+    sqlx::query("DELETE FROM wallet.purged_users WHERE user_id = ANY($1::uuid[])")
         .bind(ids)
         .execute(pool)
         .await
@@ -2851,8 +2851,8 @@ async fn clear_tombstones(pool: &PgPool, ids: &[String]) {
 
 async fn unstamped_tombstones(pool: &PgPool, ids: &[String]) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT player_id::text FROM wallet.purged_players \
-          WHERE player_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY player_id",
+        "SELECT user_id::text FROM wallet.purged_users \
+          WHERE user_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY user_id",
     )
     .bind(ids)
     .fetch_all(pool)

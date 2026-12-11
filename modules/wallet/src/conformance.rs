@@ -25,7 +25,7 @@ use walletapi::{Movement, Wallet as _};
 
 use crate::admin::{
     WalletAdmin, ADMIN_KEY_PREFIX, CURRENCY_CREATE, FIELD_AMOUNT, FIELD_CODE, FIELD_DECIMALS, FIELD_KIND, FIELD_NAME,
-    FIELD_PLAYER, FIELD_REASON, LEDGER_GRANT,
+    FIELD_USER, FIELD_REASON, LEDGER_GRANT,
 };
 use crate::Service;
 
@@ -37,8 +37,8 @@ pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYT
 pub const CREATE_NAME_BYTES: usize = crate::service::MAX_CURRENCY_DISPLAY_NAME_BYTES;
 pub const CREATE_KIND_BYTES: usize = crate::service::MAX_CURRENCY_KIND_BYTES;
 
-/// A canonical uuid the stand-in directory answers as an existing player.
-const PROBE_PLAYER: &str = "00000000-0000-4000-8000-000000000001";
+/// A canonical uuid the stand-in directory answers as an existing user.
+const PROBE_USER: &str = "00000000-0000-4000-8000-000000000001";
 const PROBE_AMOUNT: &str = r#"{"amount":"1","currency":"gold"}"#;
 const PROBE_REASON: &str = "conformance";
 const PROBE_REQUEST_ID: &str = "conformance-probe";
@@ -46,7 +46,7 @@ const PROBE_REQUEST_ID: &str = "conformance-probe";
 fn movement_with(field: fn(&mut Movement, String), len: usize) -> Movement {
     let mut m = Movement {
         idempotency_key: "conformance-key".into(),
-        user_id: "conformance-player".into(),
+        user_id: "conformance-user".into(),
         currency: "gold".into(),
         amount: 1,
         reason: "conformance".into(),
@@ -114,7 +114,7 @@ pub fn conformance_debit_reason_rejected(len: usize) -> bool {
 }
 
 /// The provider's own first check on every `cp.invoke`, executed through
-/// `WalletAdmin::invoke`. Every field of the grant is valid and the player exists, so at
+/// `WalletAdmin::invoke`. Every field of the grant is valid and the user exists, so at
 /// the cap the call reaches `Service::credit` and answers `Internal` off the dead pool; one
 /// byte over, the cap's `Invalid` is the only refusal it can meet. Deleting the guard sends
 /// the long value to the pool too, and the case goes red.
@@ -171,7 +171,7 @@ fn create_refused(key: &str, len: usize) -> bool {
 /// A Grant-or-revoke submit every rule of the form accepts.
 fn grant_input() -> BTreeMap<String, String> {
     BTreeMap::from([
-        (FIELD_PLAYER.to_string(), PROBE_PLAYER.to_string()),
+        (FIELD_USER.to_string(), PROBE_USER.to_string()),
         (FIELD_AMOUNT.to_string(), PROBE_AMOUNT.to_string()),
         (FIELD_REASON.to_string(), PROBE_REASON.to_string()),
     ])
@@ -192,16 +192,16 @@ fn call(input: BTreeMap<String, String>, request_id: String) -> InvokeCall {
     }
 }
 
-/// The accounts `Directory` stand-in: every id names a player, so the directory check never
+/// The accounts `Directory` stand-in: every id names a user, so the directory check never
 /// decides a probe.
-struct EveryPlayer;
+struct EveryUser;
 
 #[async_trait]
-impl accountsapi::Directory for EveryPlayer {
+impl accountsapi::Directory for EveryUser {
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
         Ok(ids
             .into_iter()
-            .map(|player_id| accountsapi::UserSummary { user_id: player_id, ..Default::default() })
+            .map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() })
             .collect())
     }
 
@@ -223,7 +223,7 @@ fn run(call: InvokeCall) -> Result<InvokeOutcome, Error> {
         let _guard = rt.enter();
         let svc = Service::new(dead_pool(), Arc::new(Bus::new()), false);
         svc.directory
-            .set(Arc::new(EveryPlayer) as Arc<dyn accountsapi::Directory>)
+            .set(Arc::new(EveryUser) as Arc<dyn accountsapi::Directory>)
             .unwrap_or_else(|_| panic!("a fresh service has no directory"));
         WalletAdmin::new(Arc::new(svc), "gold".to_string())
     };

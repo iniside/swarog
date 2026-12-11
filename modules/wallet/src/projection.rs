@@ -31,13 +31,13 @@ impl Service {
         )
     }
 
-    /// Credits a brand-new player the configured starter amount. `conn` is the plane's
+    /// Credits a brand-new user the configured starter amount. `conn` is the plane's
     /// HANDED delivery transaction (never the pool), so the balance, the ledger row, the
     /// `wallet.changed` append and the subscription checkpoint commit as one unit.
     ///
     /// **Every data-quality verdict returns `Ok(())`.** An `Err` here backs the delivering
     /// subscription off and, after 20 consecutive failures, PAUSES it for every subsequent
-    /// player — a fat-fingered config knob or an unseeded catalog must never cost that,
+    /// user — a fat-fingered config knob or an unseeded catalog must never cost that,
     /// because the fault is a property of the config, not of the event.
     ///
     /// The three pre-checks are therefore ORDERING-CRITICAL, not defensive:
@@ -60,14 +60,14 @@ impl Service {
     /// history-policy skew across a mixed-version fleet degrades THIS subscription (backoff,
     /// then pause) rather than failing one wire call.
     ///
-    /// `player_id` is the one input wallet does not mint, so its shape is checked HERE rather
+    /// `user_id` is the one input wallet does not mint, so its shape is checked HERE rather
     /// than trusted from `accounts`: the wire paths must keep answering 400 for a malformed
     /// id, but on this path a 400 is an `Err` is a fault, and one producer's bad payload would
-    /// cost every later player their grant.
+    /// cost every later user their grant.
     pub(crate) async fn grant_starter(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), bus::Error> {
         let (currency, amount) = self.starter_spec();
         if currency.is_empty() || amount <= 0 {
@@ -81,10 +81,10 @@ impl Service {
             );
             return Ok(());
         }
-        if !crate::is_uuid_text(player_id) {
+        if !crate::is_uuid_text(user_id) {
             tracing::warn!(
-                player_id,
-                "wallet: starter-grant event carried a player_id that is not a uuid — granting \
+                user_id,
+                "wallet: starter-grant event carried a user_id that is not a uuid — granting \
                  nothing"
             );
             return Ok(());
@@ -103,8 +103,8 @@ impl Service {
         }
 
         let movement = Movement {
-            idempotency_key: format!("starter:{player_id}"),
-            user_id: player_id.to_string(),
+            idempotency_key: format!("starter:{user_id}"),
+            user_id: user_id.to_string(),
             currency,
             amount,
             reason: REASON.to_string(),
@@ -117,7 +117,7 @@ impl Service {
             Outcome::Applied(_) | Outcome::Duplicate(_) => Ok(()),
             Outcome::Conflict => {
                 tracing::warn!(
-                    player_id,
+                    user_id,
                     key = %movement.idempotency_key,
                     "wallet: starter-grant key already records a different movement — granting nothing"
                 );
@@ -125,8 +125,8 @@ impl Service {
             }
             Outcome::Purged => {
                 tracing::info!(
-                    player_id,
-                    "wallet: starter grant skipped — the player's account is deleted"
+                    user_id,
+                    "wallet: starter grant skipped — the user's account is deleted"
                 );
                 Ok(())
             }
@@ -135,7 +135,7 @@ impl Service {
 }
 
 /// The purge sweep's consumer-owned subscription id — a durable contract; renaming it
-/// abandons the checkpoint. Separate from `wallet.player-deleted.v1` so a paused sweep never
+/// abandons the checkpoint. Separate from `wallet.user-deleted.v1` so a paused sweep never
 /// stalls the tombstone, and vice versa. `Genesis` because the sweep must run on a boot that
 /// has never subscribed before.
 pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -143,18 +143,18 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
     start: bus::StartPosition::Genesis,
 };
 
-/// ONE schedule for every module holding a `purged_players` table: the purge-latency promise
+/// ONE schedule for every module holding a `purged_users` table: the purge-latency promise
 /// is a maximum across all of them, so a per-module name would let an operator accelerate
 /// some and leave the rest slower.
 pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
 
-/// Players one fire may sweep, and therefore the transaction-scoped advisory locks the
-/// delivery transaction accumulates: each player swept keeps that player's movements blocked
+/// Users one fire may sweep, and therefore the transaction-scoped advisory locks the
+/// delivery transaction accumulates: each user swept keeps that user's movements blocked
 /// until the fire commits. It is equally the claim statement's `LIMIT`, so one constant
-/// decides both; a backlog above 64 players per fire drains over several fires.
-pub(crate) const WALLET_PLAYERS_PER_FIRE: i64 = 64;
+/// decides both; a backlog above 64 users per fire drains over several fires.
+pub(crate) const WALLET_USERS_PER_FIRE: i64 = 64;
 
-/// The sweep's whole wall-clock budget. Exhausting it ends the fire with the players swept so
+/// The sweep's whole wall-clock budget. Exhausting it ends the fire with the users swept so
 /// far KEPT — they commit with the subscription checkpoint and the next fire resumes from
 /// there. A module may not read the plane's env, so it is a bare constant; the operator
 /// constraint that comes with it is that `ASYNCEVENTS_HANDLER_TIMEOUT` must stay above 5s
@@ -170,47 +170,47 @@ struct FiredName {
 }
 
 impl Service {
-    /// Drains the tombstones planted on `user.deleted`: every purged player's balances are
+    /// Drains the tombstones planted on `user.deleted`: every purged user's balances are
     /// deleted and their ledger rows re-owned to `Store::PURGE_SENTINEL`. Every write, every
     /// `swept_at` stamp and the subscription checkpoint commit together on the handed
     /// delivery tx.
-    pub(crate) async fn sweep_purged_players(
+    pub(crate) async fn sweep_purged_users(
         &self,
         conn: &mut PgConnection,
     ) -> Result<(), bus::Error> {
         let started = std::time::Instant::now();
-        // `ORDER BY` names the TABLE's `player_id`: unqualified it binds to the
-        // `player_id::text` output column, which `purged_players_pending_idx` can serve as
+        // `ORDER BY` names the TABLE's `user_id`: unqualified it binds to the
+        // `user_id::text` output column, which `purged_users_pending_idx` can serve as
         // neither the ordering nor an index condition, leaving a seq scan plus a sort inside
         // the delivery tx.
         let due: Vec<(String,)> = sqlx::query_as(
-            "SELECT player_id::text FROM wallet.purged_players \
+            "SELECT user_id::text FROM wallet.purged_users \
               WHERE swept_at IS NULL \
-              ORDER BY wallet.purged_players.player_id \
+              ORDER BY wallet.purged_users.user_id \
               LIMIT $1 FOR UPDATE SKIP LOCKED",
         )
-        .bind(WALLET_PLAYERS_PER_FIRE)
+        .bind(WALLET_USERS_PER_FIRE)
         .fetch_all(&mut *conn)
         .await
         .map_err(bus::Error::transport)?;
-        for (player_id,) in &due {
+        for (user_id,) in &due {
             self.store
-                .lock_player_tx(&mut *conn, player_id)
+                .lock_user_tx(&mut *conn, user_id)
                 .await
                 .map_err(bus::Error::transport)?;
             self.store
-                .purge_player_tx(&mut *conn, player_id)
+                .purge_user_tx(&mut *conn, user_id)
                 .await
                 .map_err(bus::Error::transport)?;
             sqlx::query(
-                "UPDATE wallet.purged_players SET swept_at = now() WHERE player_id = $1::uuid",
+                "UPDATE wallet.purged_users SET swept_at = now() WHERE user_id = $1::uuid",
             )
-            .bind(player_id)
+            .bind(user_id)
             .execute(&mut *conn)
             .await
             .map_err(bus::Error::transport)?;
-            // The budget is spent only at a player boundary — after the stamp, never
-            // between a player's writes and its stamp.
+            // The budget is spent only at a user boundary — after the stamp, never
+            // between a user's writes and its stamp.
             if started.elapsed() >= SWEEP_BUDGET {
                 tracing::warn!(
                     elapsed_ms = started.elapsed().as_millis() as u64,
@@ -239,7 +239,7 @@ impl TxHandler for PurgeSweepHandler {
             if fired.name != PURGE_SCHEDULE_NAME {
                 return Ok(());
             }
-            self.svc.sweep_purged_players(conn).await
+            self.svc.sweep_purged_users(conn).await
         })
     }
 }
