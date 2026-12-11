@@ -1,5 +1,6 @@
-//! `[RV1]`-`[RV7]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
-//! inbox rows (review-notifications step 11e), and `[DL16]`: review's purge of a deleted player.
+//! `[RV1]`-`[RV11]` (tag `m` in the monolith): review's merge requests (review-module step 10h), their
+//! inbox rows (review-notifications step 11e), the cross-repository list, open counts, edit and comment
+//! side (lore-portal-review step 14a), and `[DL16]`: review's purge of a deleted player.
 //!
 //! The at-risk path is the split's crossings. Every op goes through gateway-svc's front door
 //! Remote to review-svc, which asks authz-svc for `read` on the repository, accounts-svc's
@@ -48,6 +49,17 @@
 //!   their inbox clean; their `review.commented` row for RV2's comment on MR1 shows the list read
 //!   is the inbox the deliveries write. Both checks wait on the cursor, not on a row appearing: a
 //!   delivery commits its rows in the transaction that moves it, so the counts are final.
+//! - [RV8] a second repository only B reads (never registered with lore, its grant and one open
+//!   merge request by B seeded by SQL): `review.list` with no repository answers A MR1 and MR2 with
+//!   counts open 1, merged 1 and nothing of that repository, B all three with open 2, merged 1. B's
+//!   answer shows the seeded row is live, so A's is the readability filter and not a fixture no read
+//!   sees.
+//! - [RV9] `review.openCounts` for both repositories: A's answer holds only the pass's repository
+//!   (open 1: MR2), B's both with one open each.
+//! - [RV10] the author edits MR2's title and description -> 200 with both; B, a reader and MR1's
+//!   reviewer, edits MR2 -> 403; B's `get` reads back the author's title and description.
+//! - [RV11] B comments on MR2's line 3 on side `old` -> 201; `review.comments` holds `new` for
+//!   RV2's comment and `old` for this one, and the author's `get` of each merge request reads it back.
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
@@ -101,6 +113,9 @@ use crate::{cursor_at_or_past, friends_call, friends_player, inbox_page, pass_no
 const KIND: &str = "lore";
 /// The name prefix of the pass's repositories, which the next run deletes when one is left over.
 const NAME_PREFIX: &str = "splitproof-review-";
+/// The title of the merge request seeded in [`unread_repository`], by which the next run finds
+/// one an earlier, crashed run left behind.
+const UNREAD_TITLE: &str = "splitproof unreadable";
 /// How long a database read waits for a merge request to reach a state.
 const WAIT: Duration = Duration::from_secs(45);
 
@@ -133,36 +148,51 @@ fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
     v.pointer(pointer).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// `[RV1{tag}]`-`[RV5{tag}]` through `front`, the fake answering lore's reads. A fault is ONE
+/// `[RV1{tag}]`-`[RV11{tag}]` through `front`, the fake answering lore's reads. A fault is ONE
 /// named failing check, `[RV0{tag}]`.
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front: &str, tag: &str) {
     let nonce = pass_nonce(tag);
     let repository = id(&format!("rv-repo-{nonce}"));
     let outcome = checks(ctx, pool, p, fake, front, &nonce, &repository, tag).await;
     fake.forget(&repository);
-    let cleanup = cleanup(pool, &repository).await;
+    let cleanup = match cleanup(pool, &repository).await {
+        Ok(()) => cleanup_review(pool, &hex(&unread_repository(&nonce))).await,
+        failed => failed,
+    };
     if let Err(e) = outcome.and(cleanup) {
         p.check(&format!("[RV0{tag}] the review pass ran to completion"), false, format!("{e:#}"));
     }
 }
 
-/// Deletes the repository's merge requests (their reviewers, comments and viewed files by
-/// cascade), merge checks and lore grants, then the repository; nothing is emitted.
+/// Deletes the repository's review rows and lore grants ([`cleanup_review`]), then the repository;
+/// nothing is emitted.
 async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
-    let repo = hex(repository);
-    for sql in [
-        "DELETE FROM review.merge_requests WHERE repository = $1",
-        "DELETE FROM review.merge_checks WHERE repository = $1",
-        "DELETE FROM authz.grants WHERE kind = 'lore' AND resource = $1",
-    ] {
-        sqlx::query(sql).bind(&repo).execute(pool).await.with_context(|| format!("clean up: {sql}"))?;
-    }
+    cleanup_review(pool, &hex(repository)).await?;
     sqlx::query("DELETE FROM lore.repositories WHERE id = $1")
         .bind(repository)
         .execute(pool)
         .await
         .context("delete the pass's repository")?;
     Ok(())
+}
+
+/// Deletes repository `repo`'s merge requests (their reviewers, comments and viewed files by
+/// cascade), merge checks and lore grants; nothing is emitted.
+async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
+    for sql in [
+        "DELETE FROM review.merge_requests WHERE repository = $1",
+        "DELETE FROM review.merge_checks WHERE repository = $1",
+        "DELETE FROM authz.grants WHERE kind = 'lore' AND resource = $1",
+    ] {
+        sqlx::query(sql).bind(repo).execute(pool).await.with_context(|| format!("clean up: {sql}"))?;
+    }
+    Ok(())
+}
+
+/// The `[RV8]`-`[RV9]` repository only B reads: never registered with lore (the bridge leaves it
+/// alone), its one merge request seeded by SQL under [`UNREAD_TITLE`].
+fn unread_repository(nonce: &str) -> Vec<u8> {
+    id(&format!("rv-unread-{nonce}"))
 }
 
 /// `(state, source_head, base_head, author_id, merged_at set)` of one merge request.
@@ -201,6 +231,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         .context("find a repository an earlier run left behind")?;
     for leftover in &leftovers {
         cleanup(pool, leftover).await?;
+    }
+    let unread_leftovers: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT repository FROM review.merge_requests WHERE title = $1")
+            .bind(UNREAD_TITLE)
+            .fetch_all(pool)
+            .await
+            .context("find an unreadable repository an earlier run left behind")?;
+    for leftover in &unread_leftovers {
+        cleanup_review(pool, leftover).await?;
     }
     let a = friends_player(ctx, front, &format!("rv-a-{nonce}@test.local"), &format!("RvA{nonce}")).await?;
     let b = friends_player(ctx, front, &format!("rv-b-{nonce}@test.local"), &format!("RvB{nonce}")).await?;
@@ -468,6 +507,146 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
             && a_on_mr2.is_empty()
             && a_commented_mr1 == 1,
         format!("code={mention_code} body={mention_body} event={mention_event:?} delivered={mention_delivered}/{rv2_delivered} b={b_code} {b_rows:?} a={a_code} {a_rows:?}"),
+    );
+    // ---- fixture: a repository only B reads, its one open merge request seeded by SQL ----------
+    // A dropped readability filter would show A this merge request and count it; B's reads below
+    // show it is live, so A's answers leave it out by the filter and not by a fixture no read sees.
+    let unread = hex(&unread_repository(nonce));
+    sqlx::query(
+        "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
+         VALUES ($1, $2, 'user', $3::uuid::text, $4)",
+    )
+    .bind(KIND)
+    .bind(&unread)
+    .bind(&b.player_id)
+    .bind(CREATOR_ROLE)
+    .execute(pool)
+    .await
+    .context("grant B lore's creator role on the unreadable repository")?;
+    let hidden: String = sqlx::query_scalar(
+        "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, base_head, \
+                 title, description, author_id, author_handle, state, draft, labels) \
+         VALUES (gen_random_uuid(), $1, repeat('dd', 16), repeat('ee', 16), repeat('3', 64), repeat('4', 64), \
+                 $2, '', $3::uuid::text, $4, 'open', false, '{}') \
+         RETURNING id::text",
+    )
+    .bind(&unread)
+    .bind(UNREAD_TITLE)
+    .bind(&b.player_id)
+    .bind(&b.handle)
+    .fetch_one(pool)
+    .await
+    .context("seed the unreadable repository's merge request")?;
+
+    // ---- [RV8] list across every readable repository ------------------------------------------
+    let every_repository =
+        || json!({ "repository": "", "state": "", "author_id": "", "reviewer_id": "", "cursor": "", "limit": 0 });
+    let ids = |page: &Value| {
+        let mut ids: Vec<String> =
+            page["items"].as_array().into_iter().flatten().map(|item| text(item, "/id").to_string()).collect();
+        ids.sort();
+        ids
+    };
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+    let counts = |open: i64, merged: i64| json!({ "open": open, "draft": 0, "closed": 0, "merged": merged });
+    let (a_list_code, a_list) =
+        friends_call(ctx, front, &a.token, Method::POST, "/review/merge-requests/list", Some(every_repository())).await?;
+    let (b_list_code, b_list) =
+        friends_call(ctx, front, &b.token, Method::POST, "/review/merge-requests/list", Some(every_repository())).await?;
+    p.check(
+        &format!("[RV8{tag}] review.list with no repository: A, who reads only the pass's repository, gets MR1 and MR2 and counts open 1, merged 1, without the merge request of the repository only B reads; B's list holds all three and counts it"),
+        a_list_code == 200
+            && ids(&a_list) == sorted(vec![mr1.clone(), mr2.clone()])
+            && a_list["counts"] == counts(1, 1)
+            && b_list_code == 200
+            && ids(&b_list) == sorted(vec![mr1.clone(), mr2.clone(), hidden.clone()])
+            && b_list["counts"] == counts(2, 1),
+        format!("a={a_list_code} {a_list} b={b_list_code} {b_list} hidden={hidden}"),
+    );
+
+    // ---- [RV9] open counts of a readable and an unreadable repository -------------------------
+    let both = || json!({ "repositories": [&repo, &unread] });
+    let count_pairs = |answer: &Value| {
+        let mut pairs: Vec<(String, i64)> = answer
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| (text(row, "/repository").to_string(), row["open"].as_i64().unwrap_or(-1)))
+            .collect();
+        pairs.sort();
+        pairs
+    };
+    let (a_counts_code, a_counts) =
+        friends_call(ctx, front, &a.token, Method::POST, "/review/merge-requests/open-counts", Some(both())).await?;
+    let (b_counts_code, b_counts) =
+        friends_call(ctx, front, &b.token, Method::POST, "/review/merge-requests/open-counts", Some(both())).await?;
+    let mut b_want = vec![(repo.clone(), 1), (unread.clone(), 1)];
+    b_want.sort();
+    p.check(
+        &format!("[RV9{tag}] review.openCounts for the pass's repository and the one only B reads: A's answer holds only the pass's repository with MR2 open, B's both, one open each"),
+        a_counts_code == 200
+            && count_pairs(&a_counts) == vec![(repo.clone(), 1)]
+            && b_counts_code == 200
+            && count_pairs(&b_counts) == b_want,
+        format!("a={a_counts_code} {a_counts} b={b_counts_code} {b_counts}"),
+    );
+
+    // ---- [RV10] the author edits MR2, another reader may not ----------------------------------
+    let edit_path = format!("/review/merge-requests/{mr2}/edit");
+    let (title, description) = (format!("Merge other, edited {nonce}"), "edited by the split proof".to_string());
+    let (a_edit_code, a_edit) = friends_call(ctx, front, &a.token, Method::POST, &edit_path,
+        Some(json!({ "title": &title, "description": &description }))).await?;
+    let (b_edit_code, b_edit) = friends_call(ctx, front, &b.token, Method::POST, &edit_path,
+        Some(json!({ "title": "taken over by B", "description": "B is no author" }))).await?;
+    let (edited_get_code, edited_view) = friends_call(ctx, front, &b.token, Method::POST, &format!("/review/merge-requests/{mr2}/get"),
+        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    p.check(
+        &format!("[RV10{tag}] the author edits MR2's title and description -> 200 with both; the reviewer B, who reads the repository, edits it -> 403; B's get reads back the author's title and description"),
+        a_edit_code == 200
+            && text(&a_edit, "/title") == title
+            && text(&a_edit, "/description") == description
+            && b_edit_code == 403
+            && edited_get_code == 200
+            && text(&edited_view, "/merge_request/title") == title
+            && text(&edited_view, "/merge_request/description") == description,
+        format!("a={a_edit_code} {a_edit} b={b_edit_code} {b_edit} get={edited_get_code} {edited_view}"),
+    );
+
+    // ---- [RV11] a comment's side is stored and read back --------------------------------------
+    // RV2 commented on the new side; this one is on the old side, so a side the store dropped or
+    // fixed to one value reads back wrong on one of them.
+    let (old_code, old_body) = friends_call(ctx, front, &b.token, Method::POST, &format!("/review/merge-requests/{mr2}/comments"),
+        Some(json!({ "body": "This line was removed", "file": "Content/Maps/Splitproof.umap", "line": 3, "side": "old", "revision": hex(&s2.0), "thread_root": "" }))).await?;
+    let old_comment = text(&old_body, "/id").to_string();
+    let side_of = |id: String| async move {
+        sqlx::query_scalar::<_, String>("SELECT side FROM review.comments WHERE id::text = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .context("read a comment's side")
+    };
+    let (new_side, old_side) = (side_of(comment.clone()).await?, side_of(old_comment.clone()).await?);
+    let viewed_side = |view: &Value, id: &str| {
+        view["comments"].as_array().into_iter().flatten().find(|c| text(c, "/id") == id).map(|c| text(c, "/side").to_string())
+    };
+    let (mr1_get_code, mr1_view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr1}/get"),
+        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    let (mr2_get_code, mr2_view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/get"),
+        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    let (new_read, old_read) = (viewed_side(&mr1_view, &comment), viewed_side(&mr2_view, &old_comment));
+    p.check(
+        &format!("[RV11{tag}] B comments on MR2's line 3 on side old -> 201; review.comments holds side new for RV2's comment and old for this one, and A's get of MR1 and MR2 reads each back"),
+        old_code == 201
+            && new_side.as_deref() == Some("new")
+            && old_side.as_deref() == Some("old")
+            && mr1_get_code == 200
+            && mr2_get_code == 200
+            && new_read.as_deref() == Some("new")
+            && old_read.as_deref() == Some("old"),
+        format!("code={old_code} body={old_body} stored={new_side:?}/{old_side:?} read={new_read:?}/{old_read:?} gets={mr1_get_code}/{mr2_get_code}"),
     );
     Ok(())
 }
