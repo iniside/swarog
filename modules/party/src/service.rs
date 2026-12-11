@@ -18,7 +18,7 @@ use crate::store::{is_unique_violation, Accepted, Created, InviteRow, Removal, S
 /// would confirm the id names something real.
 pub(crate) const NOT_FOUND: &str = "party not found";
 pub(crate) const INVITE_NOT_FOUND: &str = "invite not found";
-pub(crate) const NO_SUCH_PLAYER: &str = "no player with that handle";
+pub(crate) const NO_SUCH_USER: &str = "no user with that handle";
 pub(crate) const ALREADY_IN_PARTY: &str = "already in a party";
 
 /// Attempts at "read my party, lock it, re-read it" before answering `Conflict`. A retry is
@@ -56,7 +56,7 @@ fn validate_state(state: &str) -> Result<&'static str, Error> {
 /// already checked against [`MAX_HANDLE_BYTES`], so an `Err` is the directory being
 /// unreachable; a miss is `Ok(None)`.
 fn directory_unavailable(e: Error) -> Error {
-    Error::unavailable(format!("player directory unavailable: {}", e.msg))
+    Error::unavailable(format!("user directory unavailable: {}", e.msg))
 }
 
 fn write_error(e: sqlx::Error) -> Error {
@@ -103,7 +103,7 @@ fn view_of(row: &ViewRow, summaries: &[UserSummary]) -> PartyView {
 }
 
 /// What a committed stamping op owes after commit: the party whose members get a
-/// `party.state` push, and the removal (if any) whose players get a "no party" view.
+/// `party.state` push, and the removal (if any) whose users get a "no party" view.
 struct Fanout {
     party_id: Option<String>,
     removal: Option<Removal>,
@@ -137,9 +137,9 @@ impl Service {
     fn caller(identity: &Identity) -> Result<String, Error> {
         let id = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
         if !is_uuid_text(id) {
-            return Err(Error::invalid("player identity is not a valid uuid"));
+            return Err(Error::invalid("user identity is not a valid uuid"));
         }
         Ok(id.to_ascii_lowercase())
     }
@@ -178,7 +178,7 @@ impl Service {
             .find_by_handle(handle)
             .await
             .map_err(directory_unavailable)?
-            .ok_or_else(|| Error::not_found(NO_SUCH_PLAYER))?;
+            .ok_or_else(|| Error::not_found(NO_SUCH_USER))?;
         Ok(target.user_id.to_ascii_lowercase())
     }
 
@@ -197,7 +197,7 @@ impl Service {
         }
     }
 
-    fn send(&self, player_id: &str, topic: &str, payload: &impl serde::Serialize) {
+    fn send(&self, user_id: &str, topic: &str, payload: &impl serde::Serialize) {
         let bytes = match serde_json::to_vec(payload) {
             Ok(bytes) => bytes,
             Err(e) => {
@@ -205,7 +205,7 @@ impl Service {
                 return;
             }
         };
-        let target = Target::User(player_id.to_string());
+        let target = Target::User(user_id.to_string());
         if let Err(e) = self.push.send(&target, &Message::new(topic, bytes)) {
             tracing::debug!(reason = %e, topic, "party: push not delivered");
         }
@@ -219,13 +219,13 @@ impl Service {
         }
         if let Some(removal) = removal {
             let gone = no_party(removal.revision);
-            for player_id in &removal.removed {
-                self.send(player_id, PUSH_STATE_TOPIC, &gone);
+            for user_id in &removal.removed {
+                self.send(user_id, PUSH_STATE_TOPIC, &gone);
             }
         }
     }
 
-    /// The members' push of a committed snapshot `row` and the removed players' "no party"
+    /// The members' push of a committed snapshot `row` and the removed users' "no party"
     /// views, with handles from ONE directory call bounded by `lookup` when given.
     async fn fan_out(
         &self,
@@ -251,7 +251,7 @@ impl Service {
     /// The caller's response view and the members' push, from at most two single-statement
     /// snapshots and ONE directory call.
     async fn respond(&self, me: &str, fan: Fanout) -> Result<PartyView, Error> {
-        let mine = self.store.player_view(me).await.map_err(internal)?;
+        let mine = self.store.user_view(me).await.map_err(internal)?;
         let dissolved = fan.removal.as_ref().is_some_and(|r| r.dissolved);
         let party = match fan.party_id.as_deref() {
             Some(pid) if pid == mine.party_id => Some(mine.clone()),
@@ -278,46 +278,46 @@ impl Service {
         Ok(view_of(&mine, &summaries))
     }
 
-    /// Applies the leave rule for a deleted player on the delivery connection: plants the
-    /// permanent `party.purged_players` tombstone under the player lock (so `create` and `accept`
-    /// refuse the player from then on), stamps the party, drops every invite to or from the
-    /// player and the player's revision row. No push — this runs inside the delivery transaction.
-    pub(crate) async fn purge_player_tx(
+    /// Applies the leave rule for a deleted user on the delivery connection: plants the
+    /// permanent `party.purged_users` tombstone under the user lock (so `create` and `accept`
+    /// refuse the user from then on), stamps the party, drops every invite to or from the
+    /// user and the user's revision row. No push — this runs inside the delivery transaction.
+    pub(crate) async fn purge_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), bus::Error> {
-        if !is_uuid_text(player_id) {
-            tracing::warn!(player_id, "party: user.deleted names no uuid; nothing to purge");
+        if !is_uuid_text(user_id) {
+            tracing::warn!(user_id, "party: user.deleted names no uuid; nothing to purge");
             return Ok(());
         }
-        let player_id = player_id.to_ascii_lowercase();
+        let user_id = user_id.to_ascii_lowercase();
         let db = bus::Error::transport;
-        self.store.lock_player_tx(conn, &player_id).await.map_err(db)?;
-        self.store.plant_purged_player_tx(conn, &player_id).await.map_err(db)?;
-        if let Some(party_id) = self.store.party_of_tx(conn, &player_id).await.map_err(db)? {
+        self.store.lock_user_tx(conn, &user_id).await.map_err(db)?;
+        self.store.plant_purged_user_tx(conn, &user_id).await.map_err(db)?;
+        if let Some(party_id) = self.store.party_of_tx(conn, &user_id).await.map_err(db)? {
             self.store
                 .lock_party_tx(conn, &party_id)
                 .await
                 .map_err(db)?;
             if self
                 .store
-                .remove_member_tx(conn, &party_id, &player_id)
+                .remove_member_tx(conn, &party_id, &user_id)
                 .await
                 .map_err(db)?
                 .is_none()
             {
                 return Err(bus::Error::transport(std::io::Error::other(
-                    "party: deleted player's membership changed concurrently; redeliver",
+                    "party: deleted user's membership changed concurrently; redeliver",
                 )));
             }
         }
         self.store
-            .delete_invites_involving_tx(conn, &player_id)
+            .delete_invites_involving_tx(conn, &user_id)
             .await
             .map_err(db)?;
         self.store
-            .delete_player_revision_tx(conn, &player_id)
+            .delete_user_revision_tx(conn, &user_id)
             .await
             .map_err(db)?;
         Ok(())
@@ -440,7 +440,7 @@ impl User for Service {
             .map_err(internal)?
         {
             tx.rollback().await.map_err(internal)?;
-            return Err(Error::conflict("player is already in this party"));
+            return Err(Error::conflict("user is already in this party"));
         }
         self.store
             .renew_tx(&mut tx, &me, self.lease_secs)
@@ -551,7 +551,7 @@ impl User for Service {
             let Some(party_id) = self.store.party_of(&me).await.map_err(internal)? else {
                 // A join committed between the two reads makes the caller a member again;
                 // the contract answers "no party", so the leave is retried against it.
-                let row = self.store.player_view(&me).await.map_err(internal)?;
+                let row = self.store.user_view(&me).await.map_err(internal)?;
                 if row.party_id.is_empty() {
                     return Ok(no_party(row.revision));
                 }
@@ -577,9 +577,9 @@ impl User for Service {
         Err(Error::conflict("party membership changed concurrently; retry"))
     }
 
-    async fn kick(&self, identity: Identity, player_id: String) -> Result<PartyView, Error> {
+    async fn kick(&self, identity: Identity, user_id: String) -> Result<PartyView, Error> {
         let me = Service::caller(&identity)?;
-        let target = uuid_arg("player_id", &player_id)?;
+        let target = uuid_arg("user_id", &user_id)?;
         if target == me {
             return Err(Error::invalid("cannot kick yourself; use leave"));
         }
@@ -608,9 +608,9 @@ impl User for Service {
         .await
     }
 
-    async fn promote(&self, identity: Identity, player_id: String) -> Result<PartyView, Error> {
+    async fn promote(&self, identity: Identity, user_id: String) -> Result<PartyView, Error> {
         let me = Service::caller(&identity)?;
-        let target = uuid_arg("player_id", &player_id)?;
+        let target = uuid_arg("user_id", &user_id)?;
         if target == me {
             return Err(Error::invalid("cannot promote yourself"));
         }

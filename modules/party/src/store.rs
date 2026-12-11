@@ -14,12 +14,12 @@ fn party_lock_key(party_id: &str) -> i64 {
     lock_key(b"party.party/", party_id)
 }
 
-/// Per-PLAYER lock key: `create` and `accept` hold it across the purged-player check and the
+/// Per-USER lock key: `create` and `accept` hold it across the purged-user check and the
 /// members insert, and the purge handler holds it across the tombstone insert, so a create
 /// either commits before the purge runs (and is removed by it) or sees the tombstone. Always
 /// taken BEFORE a party lock, never after one.
-fn player_lock_key(player_id: &str) -> i64 {
-    lock_key(b"party.player/", player_id)
+fn user_lock_key(user_id: &str) -> i64 {
+    lock_key(b"party.user/", user_id)
 }
 
 /// FNV-1a over `namespace` plus the uuid normalized to Postgres's uuid-equality form.
@@ -52,7 +52,7 @@ macro_rules! rfc3339 {
 }
 
 /// A view as ONE statement read it. `party_id` empty is "no party", and then `revision` is
-/// the player's own `player_revisions` value (0 if none) and `lease_until` is empty.
+/// the user's own `user_revisions` value (0 if none) and `lease_until` is empty.
 #[derive(Clone)]
 pub(crate) struct ViewRow {
     pub(crate) party_id: String,
@@ -73,25 +73,25 @@ pub(crate) struct InviteRow {
 /// The caller's view in ONE statement, so revision, leader, roster, ready states and the
 /// no-party revision all come from one snapshot: two views with equal revisions never
 /// differ in membership or ready state.
-macro_rules! player_view_sql {
+macro_rules! user_view_sql {
     ($with:literal, $lease:literal) => {
         concat!(
             $with,
             "SELECT coalesce(p.id::text, ''), \
                     coalesce(p.revision, \
-                             (SELECT r.revision FROM party.player_revisions r \
-                               WHERE r.player_id = $1::uuid), \
+                             (SELECT r.revision FROM party.user_revisions r \
+                               WHERE r.user_id = $1::uuid), \
                              0), \
                     coalesce(p.leader_id::text, ''), \
-                    coalesce(array_agg(m.player_id::text ORDER BY m.joined_at, m.player_id) \
-                             FILTER (WHERE m.player_id IS NOT NULL), '{}'::text[]), \
-                    coalesce(array_agg(m.ready ORDER BY m.joined_at, m.player_id) \
-                             FILTER (WHERE m.player_id IS NOT NULL), '{}'::text[]), \
+                    coalesce(array_agg(m.user_id::text ORDER BY m.joined_at, m.user_id) \
+                             FILTER (WHERE m.user_id IS NOT NULL), '{}'::text[]), \
+                    coalesce(array_agg(m.ready ORDER BY m.joined_at, m.user_id) \
+                             FILTER (WHERE m.user_id IS NOT NULL), '{}'::text[]), \
                     CASE WHEN p.id IS NULL THEN '' ELSE ",
             rfc3339!($lease),
             " END \
                FROM (SELECT 1) AS one \
-               LEFT JOIN party.members me ON me.player_id = $1::uuid \
+               LEFT JOIN party.members me ON me.user_id = $1::uuid \
                LEFT JOIN party.parties p ON p.id = me.party_id \
                LEFT JOIN party.members m ON m.party_id = p.id \
               GROUP BY p.id, p.revision, p.leader_id, me.lease_until"
@@ -99,20 +99,20 @@ macro_rules! player_view_sql {
     };
 }
 
-const PLAYER_VIEW_SQL: &str = player_view_sql!("", "me.lease_until");
+const USER_VIEW_SQL: &str = user_view_sql!("", "me.lease_until");
 
-const RENEW_VIEW_SQL: &str = player_view_sql!(
+const RENEW_VIEW_SQL: &str = user_view_sql!(
     "WITH renewed AS ( \
        UPDATE party.members \
           SET lease_until = clock_timestamp() + make_interval(secs => $2::double precision) \
-        WHERE player_id = $1::uuid \
+        WHERE user_id = $1::uuid \
        RETURNING lease_until) ",
     "coalesce((SELECT renewed.lease_until FROM renewed), me.lease_until)"
 );
 
 const PARTY_VIEW_SQL: &str = "SELECT p.id::text, p.revision, p.leader_id::text, \
-        array_agg(m.player_id::text ORDER BY m.joined_at, m.player_id), \
-        array_agg(m.ready ORDER BY m.joined_at, m.player_id) \
+        array_agg(m.user_id::text ORDER BY m.joined_at, m.user_id), \
+        array_agg(m.ready ORDER BY m.joined_at, m.user_id) \
    FROM party.parties p JOIN party.members m ON m.party_id = p.id \
   WHERE p.id = $1::uuid \
   GROUP BY p.id, p.revision, p.leader_id";
@@ -125,10 +125,10 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) async fn player_view(&self, player_id: &str) -> Result<ViewRow, sqlx::Error> {
+    pub(crate) async fn user_view(&self, user_id: &str) -> Result<ViewRow, sqlx::Error> {
         let (party_id, revision, leader_id, member_ids, readies, lease_until): ViewTuple =
-            sqlx::query_as(PLAYER_VIEW_SQL)
-                .bind(player_id)
+            sqlx::query_as(USER_VIEW_SQL)
+                .bind(user_id)
                 .fetch_one(&self.pool)
                 .await?;
         Ok(ViewRow {
@@ -143,12 +143,12 @@ impl Store {
 
     pub(crate) async fn renew_and_view(
         &self,
-        player_id: &str,
+        user_id: &str,
         lease_secs: i64,
     ) -> Result<ViewRow, sqlx::Error> {
         let (party_id, revision, leader_id, member_ids, readies, lease_until): ViewTuple =
             sqlx::query_as(RENEW_VIEW_SQL)
-                .bind(player_id)
+                .bind(user_id)
                 .bind(lease_secs)
                 .fetch_one(&self.pool)
                 .await?;
@@ -191,38 +191,38 @@ impl Store {
     pub(crate) async fn renew_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         lease_secs: i64,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE party.members \
                 SET lease_until = clock_timestamp() + make_interval(secs => $2::double precision) \
-              WHERE player_id = $1::uuid",
+              WHERE user_id = $1::uuid",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(lease_secs)
         .execute(&mut *conn)
         .await?;
         Ok(())
     }
 
-    pub(crate) async fn renew(&self, player_id: &str, lease_secs: i64) -> Result<(), sqlx::Error> {
+    pub(crate) async fn renew(&self, user_id: &str, lease_secs: i64) -> Result<(), sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
-        self.renew_tx(&mut conn, player_id, lease_secs).await
+        self.renew_tx(&mut conn, user_id, lease_secs).await
     }
 
-    pub(crate) async fn party_of(&self, player_id: &str) -> Result<Option<String>, sqlx::Error> {
+    pub(crate) async fn party_of(&self, user_id: &str) -> Result<Option<String>, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
-        self.party_of_tx(&mut conn, player_id).await
+        self.party_of_tx(&mut conn, user_id).await
     }
 
     pub(crate) async fn party_of_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<String>, sqlx::Error> {
-        sqlx::query_scalar("SELECT party_id::text FROM party.members WHERE player_id = $1::uuid")
-            .bind(player_id)
+        sqlx::query_scalar("SELECT party_id::text FROM party.members WHERE user_id = $1::uuid")
+            .bind(user_id)
             .fetch_optional(&mut *conn)
             .await
     }
@@ -241,50 +241,50 @@ impl Store {
     }
 
     /// Taken ON THE TX CONNECTION and released at commit/rollback. Before any party lock.
-    pub(crate) async fn lock_player_tx(
+    pub(crate) async fn lock_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(player_lock_key(player_id))
+            .bind(user_lock_key(user_id))
             .execute(&mut *conn)
             .await?;
         Ok(())
     }
 
     /// The permanent deletion tombstone; a redelivery is a no-op.
-    pub(crate) async fn plant_purged_player_tx(
+    pub(crate) async fn plant_purged_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO party.purged_players (player_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING",
+            "INSERT INTO party.purged_users (user_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING",
         )
-        .bind(player_id)
+        .bind(user_id)
         .execute(&mut *conn)
         .await?;
         Ok(())
     }
 
-    /// The party the player LEADS, if any.
-    pub(crate) async fn led_party(&self, player_id: &str) -> Result<Option<String>, sqlx::Error> {
+    /// The party the user LEADS, if any.
+    pub(crate) async fn led_party(&self, user_id: &str) -> Result<Option<String>, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
-        self.led_party_tx(&mut conn, player_id).await
+        self.led_party_tx(&mut conn, user_id).await
     }
 
     pub(crate) async fn led_party_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT m.party_id::text FROM party.members m \
                JOIN party.parties p ON p.id = m.party_id \
-              WHERE m.player_id = $1::uuid AND p.leader_id = $1::uuid",
+              WHERE m.user_id = $1::uuid AND p.leader_id = $1::uuid",
         )
-        .bind(player_id)
+        .bind(user_id)
         .fetch_optional(&mut *conn)
         .await
     }
@@ -293,12 +293,12 @@ impl Store {
         &self,
         conn: &mut PgConnection,
         party_id: &str,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let found: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM party.members WHERE player_id = $1::uuid AND party_id = $2::uuid",
+            "SELECT 1 FROM party.members WHERE user_id = $1::uuid AND party_id = $2::uuid",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(party_id)
         .fetch_optional(&mut *conn)
         .await?;
@@ -311,20 +311,20 @@ impl Store {
             .await
     }
 
-    /// A new party led by `player_id`, under the player lock. A `23505` means the player is
+    /// A new party led by `user_id`, under the user lock. A `23505` means the user is
     /// already in a party.
     pub(crate) async fn create<'e>(
         &self,
         exec: impl PgExecutor<'e>,
-        player_id: &str,
+        user_id: &str,
         lease_secs: i64,
     ) -> Result<Created, sqlx::Error> {
         let (outcome, party_id): (String, Option<String>) = sqlx::query_as(
             "SELECT out_outcome, out_party_id::text \
                FROM party.create($1::uuid, $2, $3::double precision)",
         )
-        .bind(player_id)
-        .bind(player_lock_key(player_id))
+        .bind(user_id)
+        .bind(user_lock_key(user_id))
         .bind(lease_secs)
         .fetch_one(exec)
         .await?;
@@ -337,12 +337,12 @@ impl Store {
         }
     }
 
-    /// Consumes `invite_id` and adds `player_id` to `party_id`, under the player lock then
-    /// the party lock. A `23505` means the player is already in a party.
+    /// Consumes `invite_id` and adds `user_id` to `party_id`, under the user lock then
+    /// the party lock. A `23505` means the user is already in a party.
     pub(crate) async fn accept<'e>(
         &self,
         exec: impl PgExecutor<'e>,
-        player_id: &str,
+        user_id: &str,
         party_id: &str,
         invite_id: &str,
         lease_secs: i64,
@@ -352,10 +352,10 @@ impl Store {
             "SELECT out_outcome, out_revision \
                FROM party.accept($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::double precision, $7)",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(party_id)
         .bind(invite_id)
-        .bind(player_lock_key(player_id))
+        .bind(user_lock_key(user_id))
         .bind(party_lock_key(party_id))
         .bind(lease_secs)
         .bind(max_members)
@@ -393,47 +393,47 @@ impl Store {
         Ok(revision)
     }
 
-    /// Removes `player_id` from a LOCKED party under the leave rule. `None` when the player
+    /// Removes `user_id` from a LOCKED party under the leave rule. `None` when the user
     /// is not a member of that party.
     pub(crate) async fn remove_member_tx(
         &self,
         conn: &mut PgConnection,
         party_id: &str,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<Option<Removal>, sqlx::Error> {
         let settled: Option<(i64, bool)> = sqlx::query_as(
             "SELECT out_revision, out_dissolved FROM party.remove_member($1::uuid, $2::uuid)",
         )
         .bind(party_id)
-        .bind(player_id)
+        .bind(user_id)
         .fetch_optional(&mut *conn)
         .await?;
         Ok(settled.map(|(revision, dissolved)| Removal {
-            removed: vec![player_id.to_string()],
+            removed: vec![user_id.to_string()],
             revision,
             dissolved,
         }))
     }
 
-    /// Takes the party lock and removes `player_id` in ONE autocommit call. `None` when the
-    /// player is no longer a member of `party_id` once the lock is held.
+    /// Takes the party lock and removes `user_id` in ONE autocommit call. `None` when the
+    /// user is no longer a member of `party_id` once the lock is held.
     pub(crate) async fn leave(
         &self,
-        player_id: &str,
+        user_id: &str,
         party_id: &str,
     ) -> Result<Option<Removal>, sqlx::Error> {
         let (outcome, revision, dissolved): (String, Option<i64>, Option<bool>) = sqlx::query_as(
             "SELECT out_outcome, out_revision, out_dissolved \
                FROM party.leave($1::uuid, $2::uuid, $3)",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(party_id)
         .bind(party_lock_key(party_id))
         .fetch_one(&self.pool)
         .await?;
         match (outcome.as_str(), revision, dissolved) {
             ("left", Some(revision), Some(dissolved)) => Ok(Some(Removal {
-                removed: vec![player_id.to_string()],
+                removed: vec![user_id.to_string()],
                 revision,
                 dissolved,
             })),
@@ -453,7 +453,7 @@ impl Store {
     ) -> Result<Option<Removal>, sqlx::Error> {
         let mut removed: Vec<String> = sqlx::query_scalar(
             "DELETE FROM party.members WHERE party_id = $1::uuid AND lease_until < now() \
-             RETURNING player_id::text",
+             RETURNING user_id::text",
         )
         .bind(party_id)
         .fetch_all(&mut *conn)
@@ -466,8 +466,8 @@ impl Store {
     }
 
     /// The leave rule after the DELETEs (`party.settle_removal`): the leader stays if still a
-    /// member, else the earliest `(joined_at, player_id)` remaining member leads; no member
-    /// left dissolves the party and its invites. Every removed player's `player_revisions`
+    /// member, else the earliest `(joined_at, user_id)` remaining member leads; no member
+    /// left dissolves the party and its invites. Every removed user's `user_revisions`
     /// takes the stamp.
     async fn settle_removal_tx(
         &self,
@@ -495,7 +495,7 @@ impl Store {
         &self,
         conn: &mut PgConnection,
         party_id: &str,
-        player_id: &str,
+        user_id: &str,
         state: &str,
         lease_secs: i64,
     ) -> Result<bool, sqlx::Error> {
@@ -503,9 +503,9 @@ impl Store {
             "UPDATE party.members \
                 SET ready = $3, \
                     lease_until = clock_timestamp() + make_interval(secs => $4::double precision) \
-              WHERE player_id = $1::uuid AND party_id = $2::uuid",
+              WHERE user_id = $1::uuid AND party_id = $2::uuid",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(party_id)
         .bind(state)
         .bind(lease_secs)
@@ -570,21 +570,21 @@ impl Store {
     /// pre-update snapshot does not matter here.
     pub(crate) async fn renew_and_invites(
         &self,
-        player_id: &str,
+        user_id: &str,
         lease_secs: i64,
     ) -> Result<Vec<InviteRow>, sqlx::Error> {
         let rows: Vec<(String, String, String, String)> = sqlx::query_as(concat!(
             "WITH renewed AS ( \
                UPDATE party.members \
                   SET lease_until = clock_timestamp() + make_interval(secs => $2::double precision) \
-                WHERE player_id = $1::uuid \
+                WHERE user_id = $1::uuid \
                RETURNING 1) \
              SELECT id::text, party_id::text, inviter_id::text, ",
             rfc3339!("expires_at"),
             " FROM party.invites WHERE invitee_id = $1::uuid AND expires_at > now() \
               ORDER BY expires_at, id"
         ))
-        .bind(player_id)
+        .bind(user_id)
         .bind(lease_secs)
         .fetch_all(&self.pool)
         .await?;
@@ -613,24 +613,24 @@ impl Store {
     pub(crate) async fn delete_invites_involving_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "DELETE FROM party.invites WHERE invitee_id = $1::uuid OR inviter_id = $1::uuid",
         )
-        .bind(player_id)
+        .bind(user_id)
         .execute(&mut *conn)
         .await?;
         Ok(())
     }
 
-    pub(crate) async fn delete_player_revision_tx(
+    pub(crate) async fn delete_user_revision_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM party.player_revisions WHERE player_id = $1::uuid")
-            .bind(player_id)
+        sqlx::query("DELETE FROM party.user_revisions WHERE user_id = $1::uuid")
+            .bind(user_id)
             .execute(&mut *conn)
             .await?;
         Ok(())

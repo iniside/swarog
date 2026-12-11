@@ -18,7 +18,7 @@ const UNKNOWN_UUID: &str = "11111111-1111-4111-8111-111111111111";
 async fn non_leader_invite_kick_promote_are_not_found_and_invite_never_touches_the_directory() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member, target, loner] = fx.players();
+        let [leader, member, target, loner] = fx.users();
         create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         let before = fx.dir.by_handle();
@@ -43,7 +43,7 @@ async fn non_leader_invite_kick_promote_are_not_found_and_invite_never_touches_t
 async fn kick_and_promote_of_a_foreign_or_non_member_are_not_found() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader_a, leader_b, member_b, stranger] = fx.players();
+        let [leader_a, leader_b, member_b, stranger] = fx.users();
         create_party(&fx, &leader_a).await;
         let party_b = create_party(&fx, &leader_b).await;
         join(&fx, &leader_b, &member_b).await;
@@ -56,7 +56,7 @@ async fn kick_and_promote_of_a_foreign_or_non_member_are_not_found() {
     }).await;
 }
 
-/// Once-wrong branch: invite ownership and expiry. Another player's invite and an expired
+/// Once-wrong branch: invite ownership and expiry. Another user's invite and an expired
 /// invite are both `NotFound` for accept; a foreign decline is `NotFound` and leaves the
 /// invite; a malformed id is `Invalid`; an unknown well-formed id is `NotFound`.
 #[tokio::test(flavor = "multi_thread")]
@@ -64,7 +64,7 @@ async fn foreign_expired_and_malformed_invites() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, invitee, other] = fx.players();
+        let [leader, invitee, other] = fx.users();
         create_party(&fx, &leader).await;
         let invite = invite_id(&fx, &leader, &invitee).await;
 
@@ -92,7 +92,7 @@ async fn foreign_expired_and_malformed_invites() {
 async fn invite_target_rules() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member, loner] = fx.players();
+        let [leader, member, loner] = fx.users();
         create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
 
@@ -118,7 +118,7 @@ async fn invite_target_rules() {
 async fn self_kick_and_self_promote_are_invalid_before_the_leader_check() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member, loner] = fx.players();
+        let [leader, member, loner] = fx.users();
         create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         fx.sink.clear();
@@ -133,13 +133,13 @@ async fn self_kick_and_self_promote_are_invalid_before_the_leader_check() {
 /// Once-wrong branch: `leave` by a caller in no party is the "no party" view, not an error
 /// and not a push; its revision is the caller's own last membership change (0 if none).
 #[tokio::test(flavor = "multi_thread")]
-async fn leave_with_no_party_answers_the_no_party_view_with_the_players_own_revision() {
+async fn leave_with_no_party_answers_the_no_party_view_with_the_users_own_revision() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let virgin = fx.svc.leave(who(&member)).await.unwrap();
         assert!(is_no_party(&virgin));
-        assert_eq!(virgin.revision, 0, "a player who never changed membership has revision 0");
+        assert_eq!(virgin.revision, 0, "a user who never changed membership has revision 0");
 
         create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
@@ -149,7 +149,7 @@ async fn leave_with_no_party_answers_the_no_party_view_with_the_players_own_revi
         let again = fx.svc.leave(who(&member)).await.unwrap();
         assert!(is_no_party(&again));
         assert_eq!(again.revision, left.revision, "no-party revision is the leave's own stamp");
-        assert_eq!(player_rev(&fx.pool, &member).await, Some(left.revision));
+        assert_eq!(user_rev(&fx.pool, &member).await, Some(left.revision));
         assert_eq!(fx.sink.total(), 0, "a leave in no party pushes nothing");
     }).await;
 }
@@ -160,7 +160,7 @@ async fn leave_with_no_party_answers_the_no_party_view_with_the_players_own_revi
 async fn set_ready_validates_state_and_requires_a_party() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, loner] = fx.players();
+        let [leader, loner] = fx.users();
         create_party(&fx, &leader).await;
         assert_status(fx.svc.set_ready(who(&loner), READY.into()).await, Status::NotFound, "no party");
         assert_status(fx.svc.set_ready(who(&loner), "maybe".into()).await, Status::Invalid, "bad state, no party");
@@ -175,7 +175,7 @@ async fn set_ready_validates_state_and_requires_a_party() {
 async fn create_while_in_a_party_is_conflict() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         for p in [&leader, &member] {
@@ -187,20 +187,20 @@ async fn create_while_in_a_party_is_conflict() {
     }).await;
 }
 
-/// Once-wrong branch: the `MAX_MEMBERS` cap. The ninth player is `Conflict` and the invite
-/// SURVIVES (a full party writes nothing), so the player can accept once a slot frees; accept
+/// Once-wrong branch: the `MAX_MEMBERS` cap. The ninth user is `Conflict` and the invite
+/// SURVIVES (a full party writes nothing), so the user can accept once a slot frees; accept
 /// is single-use.
 #[tokio::test(flavor = "multi_thread")]
 async fn accept_into_a_full_party_is_conflict_keeps_the_invite_and_a_free_slot_admits() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let leader = fx.player();
+        let leader = fx.user();
         let party = create_party(&fx, &leader).await;
         for _ in 1..MAX_MEMBERS - 1 {
-            let p = fx.player();
+            let p = fx.user();
             join(&fx, &leader, &p).await;
         }
-        let [late, last] = fx.players();
+        let [late, last] = fx.users();
         let late_invite = invite_id(&fx, &leader, &late).await;
         join(&fx, &leader, &last).await;
         assert_eq!(members_of(&fx.pool, &party).await.len(), MAX_MEMBERS as usize);
@@ -225,13 +225,13 @@ async fn accept_into_a_full_party_is_conflict_keeps_the_invite_and_a_free_slot_a
 async fn store_answers_no_invite_not_full_for_an_expired_invite_into_a_full_party() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let leader = fx.player();
+        let leader = fx.user();
         let party = create_party(&fx, &leader).await;
         for _ in 1..MAX_MEMBERS - 1 {
-            let p = fx.player();
+            let p = fx.user();
             join(&fx, &leader, &p).await;
         }
-        let [late, last] = fx.players();
+        let [late, last] = fx.users();
         let late_invite = invite_id(&fx, &leader, &late).await;
         join(&fx, &leader, &last).await;
         sqlx::query(
@@ -259,14 +259,14 @@ async fn store_answers_no_invite_not_full_for_an_expired_invite_into_a_full_part
     }).await;
 }
 
-/// Once-wrong branch: the invite upsert — re-inviting the same player keeps ONE row with the
+/// Once-wrong branch: the invite upsert — re-inviting the same user keeps ONE row with the
 /// SAME id and a refreshed TTL, and each invite is pushed to the invitee.
 #[tokio::test(flavor = "multi_thread")]
 async fn reinviting_reuses_the_invite_row_and_refreshes_the_ttl() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, target] = fx.players();
+        let [leader, target] = fx.users();
         let party = create_party(&fx, &leader).await;
         let first = fx.svc.invite(who(&leader), fx.handle(&target)).await.unwrap();
         sqlx::query("UPDATE party.invites SET expires_at = now() + interval '5 seconds' WHERE id = $1::uuid")
@@ -294,7 +294,7 @@ async fn reinviting_reuses_the_invite_row_and_refreshes_the_ttl() {
 }
 
 /// Once-wrong branch: handoff order. A non-leader leaving keeps the leader; a leader leaving
-/// hands over to the earliest `(joined_at, player_id)` — including the `player_id` tie-break
+/// hands over to the earliest `(joined_at, user_id)` — including the `user_id` tie-break
 /// when two members share a `joined_at`; the last member leaving deletes the party AND its
 /// pending invites.
 #[tokio::test(flavor = "multi_thread")]
@@ -302,8 +302,8 @@ async fn leader_handoff_goes_to_the_earliest_joined_and_the_last_leave_dissolves
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
         // Ids descend in join order: the earliest-joined member holds the LARGEST id, so a
-        // handoff that ordered by player_id alone would pick the wrong member.
-        let [leader, a, b, c] = fx.players_by_id_desc();
+        // handoff that ordered by user_id alone would pick the wrong member.
+        let [leader, a, b, c] = fx.users_by_id_desc();
         let party = create_party(&fx, &leader).await;
         for p in [&a, &b, &c] {
             join(&fx, &leader, p).await;
@@ -314,16 +314,16 @@ async fn leader_handoff_goes_to_the_earliest_joined_and_the_last_leave_dissolves
         fx.svc.leave(who(&leader)).await.unwrap();
         assert_eq!(party_row(&fx.pool, &party).await.unwrap().1, a, "earliest joined leads");
 
-        // Tie on joined_at: the smaller player_id must win the handoff, although the larger
+        // Tie on joined_at: the smaller user_id must win the handoff, although the larger
         // id joined (and was inserted) first, so scan order and id order disagree.
-        let [lead, high, low, z] = fx.players_by_id_desc();
+        let [lead, high, low, z] = fx.users_by_id_desc();
         assert!(high > low);
         let tie_party = create_party(&fx, &lead).await;
         join(&fx, &lead, &high).await;
         join(&fx, &lead, &low).await;
         sqlx::query(
             "UPDATE party.members SET joined_at = '2030-01-01T00:00:00Z' \
-              WHERE party_id = $1::uuid AND player_id <> $2::uuid",
+              WHERE party_id = $1::uuid AND user_id <> $2::uuid",
         )
         .bind(&tie_party)
         .bind(&lead)
@@ -332,7 +332,7 @@ async fn leader_handoff_goes_to_the_earliest_joined_and_the_last_leave_dissolves
         .unwrap();
         let z_invite = invite_id(&fx, &lead, &z).await;
         fx.svc.leave(who(&lead)).await.unwrap();
-        assert_eq!(party_row(&fx.pool, &tie_party).await.unwrap().1, low, "tie on joined_at breaks on player_id");
+        assert_eq!(party_row(&fx.pool, &tie_party).await.unwrap().1, low, "tie on joined_at breaks on user_id");
 
         fx.svc.leave(who(&low)).await.unwrap();
         assert_eq!(party_row(&fx.pool, &tie_party).await.unwrap().1, high);
@@ -344,17 +344,17 @@ async fn leader_handoff_goes_to_the_earliest_joined_and_the_last_leave_dissolves
     }).await;
 }
 
-/// Once-wrong branch: the `(m.player_id = p.leader_id) DESC` key of the leave rule. When a
+/// Once-wrong branch: the `(m.user_id = p.leader_id) DESC` key of the leave rule. When a
 /// promoted member (NOT the earliest joined) leads, every removal path — a non-leader leaving,
 /// a kick, a lease expiry swept — must leave that member the leader; without the key the
-/// earliest remaining member by `(joined_at, player_id)` would be picked instead.
+/// earliest remaining member by `(joined_at, user_id)` would be picked instead.
 #[tokio::test(flavor = "multi_thread")]
 async fn removing_a_non_leader_keeps_a_promoted_leader_on_every_path() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
         for path in ["leave", "kick", "sweep"] {
-            let [original, gone, promoted] = fx.players();
+            let [original, gone, promoted] = fx.users();
             let party = create_party(&fx, &original).await;
             join(&fx, &original, &gone).await;
             join(&fx, &original, &promoted).await;
@@ -384,13 +384,13 @@ async fn removing_a_non_leader_keeps_a_promoted_leader_on_every_path() {
 }
 
 /// Once-wrong branch: kick stamps ONE new revision and fans it out — remaining members get
-/// the new `party.state`, the kicked player gets a "no party" view stamped with the SAME
-/// revision (and that is their `player_revisions`), with ONE directory call for the op.
+/// the new `party.state`, the kicked user gets a "no party" view stamped with the SAME
+/// revision (and that is their `user_revisions`), with ONE directory call for the op.
 #[tokio::test(flavor = "multi_thread")]
 async fn kick_stamps_pushes_state_to_the_rest_and_no_party_to_the_kicked() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, a, b] = fx.players();
+        let [leader, a, b] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &a).await;
         let before = join(&fx, &leader, &b).await.revision;
@@ -408,7 +408,7 @@ async fn kick_stamps_pushes_state_to_the_rest_and_no_party_to_the_kicked() {
         assert_eq!(kicked.len(), 1);
         assert!(is_no_party(&kicked[0]));
         assert_eq!(kicked[0].revision, view.revision);
-        assert_eq!(player_rev(&fx.pool, &a).await, Some(view.revision));
+        assert_eq!(user_rev(&fx.pool, &a).await, Some(view.revision));
         for p in [&leader, &b] {
             let pushed = fx.sink.states_to(p);
             assert_eq!(pushed.len(), 1);
@@ -424,7 +424,7 @@ async fn kick_stamps_pushes_state_to_the_rest_and_no_party_to_the_kicked() {
 async fn promote_and_set_ready_stamp_a_new_revision_and_push_to_every_member() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let party = create_party(&fx, &leader).await;
         let joined = join(&fx, &leader, &member).await;
         fx.sink.clear();
@@ -459,12 +459,12 @@ async fn promote_and_set_ready_stamp_a_new_revision_and_push_to_every_member() {
 
 /// Once-wrong branch: heartbeat is NOT a stamping op. It returns the party's CURRENT view
 /// revision and a lease, never bumps `parties.revision`, never pushes; in no party it answers
-/// `lease_until == ""` and the player's own revision.
+/// `lease_until == ""` and the user's own revision.
 #[tokio::test(flavor = "multi_thread")]
 async fn heartbeat_returns_the_current_revision_and_never_stamps_or_pushes() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member, loner] = fx.players();
+        let [leader, member, loner] = fx.users();
         let party = create_party(&fx, &leader).await;
         let joined = join(&fx, &leader, &member).await;
         fx.sink.clear();
@@ -483,7 +483,7 @@ async fn heartbeat_returns_the_current_revision_and_never_stamps_or_pushes() {
         fx.svc.leave(who(&member)).await.unwrap();
         let left = fx.svc.heartbeat(who(&member)).await.unwrap();
         assert_eq!(left.lease_until, "");
-        assert_eq!(left.revision, player_rev(&fx.pool, &member).await.unwrap());
+        assert_eq!(left.revision, user_rev(&fx.pool, &member).await.unwrap());
     }).await;
 }
 
@@ -491,15 +491,15 @@ async fn heartbeat_returns_the_current_revision_and_never_stamps_or_pushes() {
 async fn heartbeat_answers_the_lease_it_just_renewed() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader] = fx.players();
+        let [leader] = fx.users();
         create_party(&fx, &leader).await;
         set_lease_near_expiry(&fx.pool, &leader).await;
-        async fn lease_text(pool: &sqlx::PgPool, player: &str) -> String {
+        async fn lease_text(pool: &sqlx::PgPool, user: &str) -> String {
             sqlx::query_scalar(
                 r#"SELECT to_char(lease_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-                     FROM party.members WHERE player_id = $1::uuid"#,
+                     FROM party.members WHERE user_id = $1::uuid"#,
             )
-            .bind(player)
+            .bind(user)
             .fetch_one(pool)
             .await
             .unwrap()
@@ -519,7 +519,7 @@ async fn heartbeat_answers_the_lease_it_just_renewed() {
 async fn every_member_op_renews_the_lease_and_reads_never_stamp_or_push() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member, victim, target] = fx.players();
+        let [leader, member, victim, target] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         join(&fx, &leader, &victim).await;
@@ -558,7 +558,7 @@ async fn every_member_op_renews_the_lease_and_reads_never_stamp_or_push() {
 }
 
 /// Once-wrong branch: the "no party" view's revision. A `get` answered before an `accept`
-/// commits carries the player's previous revision, STRICTLY below the accept's; and leaving
+/// commits carries the user's previous revision, STRICTLY below the accept's; and leaving
 /// X then accepting into Y gives a Y snapshot above the "left X" revision. The accept is
 /// held uncommitted (the production `party.accept` in a test-owned tx) so the read provably
 /// precedes its commit.
@@ -567,24 +567,24 @@ async fn no_party_get_before_a_concurrent_accept_is_strictly_below_the_accepts_r
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader_x, leader_y, player] = fx.players();
+        let [leader_x, leader_y, user] = fx.users();
         create_party(&fx, &leader_x).await;
         let party_y = create_party(&fx, &leader_y).await;
-        join(&fx, &leader_x, &player).await;
-        let left_x = fx.svc.leave(who(&player)).await.unwrap();
+        join(&fx, &leader_x, &user).await;
+        let left_x = fx.svc.leave(who(&user)).await.unwrap();
         assert!(is_no_party(&left_x));
-        let invite_y = invite_id(&fx, &leader_y, &player).await;
+        let invite_y = invite_id(&fx, &leader_y, &user).await;
 
         let mut tx = hold_party_lock(&fx, &party_y).await;
-        let accept_revision = accept_in(&fx, &mut tx, &party_y, &player, &invite_y).await;
+        let accept_revision = accept_in(&fx, &mut tx, &party_y, &user, &invite_y).await;
 
-        let stale = fx.svc.get(who(&player)).await.unwrap();
+        let stale = fx.svc.get(who(&user)).await.unwrap();
         assert!(is_no_party(&stale), "the uncommitted join is invisible");
         assert_eq!(stale.revision, left_x.revision);
         assert!(stale.revision < accept_revision, "no-party revision is strictly below the accept's");
         tx.commit().await.unwrap();
 
-        let after = fx.svc.get(who(&player)).await.unwrap();
+        let after = fx.svc.get(who(&user)).await.unwrap();
         assert_eq!(after.party_id, party_y);
         assert_eq!(after.revision, accept_revision);
         assert!(apply_client_rule([after.clone(), stale.clone()]).unwrap().party_id == party_y,
@@ -598,15 +598,15 @@ async fn no_party_get_before_a_concurrent_accept_is_strictly_below_the_accepts_r
 async fn leave_x_then_accept_into_y_gives_a_higher_snapshot_revision() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader_x, leader_y, player] = fx.players();
+        let [leader_x, leader_y, user] = fx.users();
         create_party(&fx, &leader_x).await;
         create_party(&fx, &leader_y).await;
-        join(&fx, &leader_x, &player).await;
-        let left = fx.svc.leave(who(&player)).await.unwrap();
-        let joined = join(&fx, &leader_y, &player).await;
+        join(&fx, &leader_x, &user).await;
+        let left = fx.svc.leave(who(&user)).await.unwrap();
+        let joined = join(&fx, &leader_y, &user).await;
         assert!(joined.revision > left.revision);
-        assert_eq!(player_rev(&fx.pool, &player).await, Some(joined.revision));
-        let seen = apply_client_rule(fx.sink.states_to(&player)).unwrap();
+        assert_eq!(user_rev(&fx.pool, &user).await, Some(joined.revision));
+        let seen = apply_client_rule(fx.sink.states_to(&user)).unwrap();
         assert_eq!(seen.party_id, joined.party_id);
     }).await;
 }
@@ -619,7 +619,7 @@ async fn leave_x_then_accept_into_y_gives_a_higher_snapshot_revision() {
 async fn a_directory_failure_after_commit_still_succeeds_with_empty_handles() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let invite = {
             create_party(&fx, &leader).await;
             invite_id(&fx, &leader, &member).await
@@ -643,7 +643,7 @@ async fn a_directory_failure_after_commit_still_succeeds_with_empty_handles() {
         assert_eq!(got.revision, joined.revision);
         assert!(got.members.iter().all(|m| m.handle.is_empty()));
 
-        let [solo] = fx.players();
+        let [solo] = fx.users();
         let created = fx.svc.create(who(&solo)).await.expect("create commits despite the outage");
         assert_eq!(created.members.len(), 1);
         assert!(created.members[0].handle.is_empty());
@@ -653,7 +653,7 @@ async fn a_directory_failure_after_commit_still_succeeds_with_empty_handles() {
         assert_status(invited, Status::NotFound, "unknown handle is still a miss, not an outage");
 
         fx.dir.fail_lookup.store(false, std::sync::atomic::Ordering::SeqCst);
-        let [other] = fx.players();
+        let [other] = fx.users();
         let ok = fx.svc.invite(who(&solo), fx.handle(&other)).await.unwrap();
         assert_eq!(ok.inviter_handle, fx.handle(&solo));
         fx.dir.fail_lookup.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -671,7 +671,7 @@ async fn a_directory_failure_after_commit_still_succeeds_with_empty_handles() {
 async fn a_rolled_back_mutation_pushes_nothing() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member, stranger] = fx.players();
+        let [leader, member, stranger] = fx.users();
         create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         fx.sink.clear();

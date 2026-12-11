@@ -1,5 +1,5 @@
-//! `party` — short-lived player parties: a lease-bound membership row per player (its primary
-//! key is the one-party-per-player rule), pending invites, and one global revision sequence
+//! `party` — short-lived user parties: a lease-bound membership row per user (its primary
+//! key is the one-party-per-user rule), pending invites, and one global revision sequence
 //! ordering every snapshot a client sees.
 //!
 //! State lives in Postgres; real time is a best-effort `party.state` push after commit. No
@@ -32,13 +32,13 @@ use partyapi::User;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-/// `members.player_id` as PRIMARY KEY is the one-party-per-player rule; a second insert is a
+/// `members.user_id` as PRIMARY KEY is the one-party-per-user rule; a second insert is a
 /// `23505` the service answers as `Conflict`. Plain `uuid` columns, no cross-module FK.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS party;
 CREATE SEQUENCE IF NOT EXISTS party.revision_seq;
-CREATE TABLE IF NOT EXISTS party.player_revisions (
-    player_id  uuid   PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS party.user_revisions (
+    user_id    uuid   PRIMARY KEY,
     revision   bigint NOT NULL
 );
 CREATE TABLE IF NOT EXISTS party.parties (
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS party.parties (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS party.members (
-    player_id   uuid        PRIMARY KEY,
+    user_id     uuid        PRIMARY KEY,
     party_id    uuid        NOT NULL,
     ready       text        NOT NULL,
     joined_at   timestamptz NOT NULL,
@@ -63,8 +63,8 @@ CREATE TABLE IF NOT EXISTS party.invites (
     expires_at  timestamptz NOT NULL,
     UNIQUE (party_id, invitee_id)
 );
-CREATE TABLE IF NOT EXISTS party.purged_players (
-    player_id uuid        PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS party.purged_users (
+    user_id   uuid        PRIMARY KEY,
     purged_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE OR REPLACE FUNCTION party.settle_removal(p_party uuid, p_removed uuid[])
@@ -74,11 +74,11 @@ DECLARE
     v_leader   uuid;
     v_revision bigint;
 BEGIN
-    SELECT m.player_id INTO v_leader
+    SELECT m.user_id INTO v_leader
       FROM party.members m
       JOIN party.parties p ON p.id = m.party_id
      WHERE m.party_id = p_party
-     ORDER BY (m.player_id = p.leader_id) DESC, m.joined_at, m.player_id
+     ORDER BY (m.user_id = p.leader_id) DESC, m.joined_at, m.user_id
      LIMIT 1;
     v_revision := nextval('party.revision_seq');
     IF v_leader IS NULL THEN
@@ -87,78 +87,78 @@ BEGIN
     ELSE
         UPDATE party.parties SET revision = v_revision, leader_id = v_leader WHERE id = p_party;
     END IF;
-    INSERT INTO party.player_revisions (player_id, revision)
-    SELECT r.player_id, v_revision FROM unnest(p_removed) AS r(player_id) ORDER BY r.player_id
-    ON CONFLICT (player_id) DO UPDATE SET revision = EXCLUDED.revision;
+    INSERT INTO party.user_revisions (user_id, revision)
+    SELECT r.user_id, v_revision FROM unnest(p_removed) AS r(user_id) ORDER BY r.user_id
+    ON CONFLICT (user_id) DO UPDATE SET revision = EXCLUDED.revision;
     RETURN QUERY SELECT v_revision, v_leader IS NULL;
 END;
 $$;
-CREATE OR REPLACE FUNCTION party.remove_member(p_party uuid, p_player uuid)
+CREATE OR REPLACE FUNCTION party.remove_member(p_party uuid, p_user uuid)
 RETURNS TABLE(out_revision bigint, out_dissolved boolean)
 LANGUAGE plpgsql AS $$
 BEGIN
-    DELETE FROM party.members WHERE player_id = p_player AND party_id = p_party;
+    DELETE FROM party.members WHERE user_id = p_user AND party_id = p_party;
     IF NOT FOUND THEN
         RETURN;
     END IF;
     RETURN QUERY SELECT s.out_revision, s.out_dissolved
-                   FROM party.settle_removal(p_party, ARRAY[p_player]) s;
+                   FROM party.settle_removal(p_party, ARRAY[p_user]) s;
 END;
 $$;
 -- Lock-then-read: the lock stays its own statement, ahead of remove_member's re-read.
-CREATE OR REPLACE FUNCTION party.leave(p_player uuid, p_party uuid, p_party_key bigint)
+CREATE OR REPLACE FUNCTION party.leave(p_user uuid, p_party uuid, p_party_key bigint)
 RETURNS TABLE(out_outcome text, out_revision bigint, out_dissolved boolean)
 LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM pg_advisory_xact_lock(p_party_key);
     RETURN QUERY SELECT 'left'::text, r.out_revision, r.out_dissolved
-                   FROM party.remove_member(p_party, p_player) r;
+                   FROM party.remove_member(p_party, p_user) r;
     IF NOT FOUND THEN
         RETURN QUERY SELECT 'moved'::text, NULL::bigint, NULL::boolean;
     END IF;
 END;
 $$;
 CREATE OR REPLACE FUNCTION party.create(
-    p_player uuid, p_player_key bigint, p_lease_secs double precision)
+    p_user uuid, p_user_key bigint, p_lease_secs double precision)
 RETURNS TABLE(out_outcome text, out_party_id uuid, out_revision bigint)
 LANGUAGE plpgsql AS $$
 DECLARE
     v_party    uuid;
     v_revision bigint;
 BEGIN
-    PERFORM pg_advisory_xact_lock(p_player_key);
-    IF EXISTS (SELECT 1 FROM party.purged_players WHERE player_id = p_player) THEN
+    PERFORM pg_advisory_xact_lock(p_user_key);
+    IF EXISTS (SELECT 1 FROM party.purged_users WHERE user_id = p_user) THEN
         RETURN QUERY SELECT 'purged'::text, NULL::uuid, NULL::bigint;
         RETURN;
     END IF;
-    INSERT INTO party.members (player_id, party_id, ready, joined_at, lease_until)
-    VALUES (p_player, gen_random_uuid(), 'not_ready', clock_timestamp(),
+    INSERT INTO party.members (user_id, party_id, ready, joined_at, lease_until)
+    VALUES (p_user, gen_random_uuid(), 'not_ready', clock_timestamp(),
             clock_timestamp() + make_interval(secs => p_lease_secs))
     RETURNING party_id INTO v_party;
     v_revision := nextval('party.revision_seq');
-    INSERT INTO party.parties (id, leader_id, revision) VALUES (v_party, p_player, v_revision);
-    INSERT INTO party.player_revisions (player_id, revision) VALUES (p_player, v_revision)
-    ON CONFLICT (player_id) DO UPDATE SET revision = EXCLUDED.revision;
+    INSERT INTO party.parties (id, leader_id, revision) VALUES (v_party, p_user, v_revision);
+    INSERT INTO party.user_revisions (user_id, revision) VALUES (p_user, v_revision)
+    ON CONFLICT (user_id) DO UPDATE SET revision = EXCLUDED.revision;
     RETURN QUERY SELECT 'created'::text, v_party, v_revision;
 END;
 $$;
 CREATE OR REPLACE FUNCTION party.accept(
-    p_player uuid, p_party uuid, p_invite uuid, p_player_key bigint, p_party_key bigint,
+    p_user uuid, p_party uuid, p_invite uuid, p_user_key bigint, p_party_key bigint,
     p_lease_secs double precision, p_max_members int)
 RETURNS TABLE(out_outcome text, out_revision bigint)
 LANGUAGE plpgsql AS $$
 DECLARE
     v_revision bigint;
 BEGIN
-    PERFORM pg_advisory_xact_lock(p_player_key);
-    IF EXISTS (SELECT 1 FROM party.purged_players WHERE player_id = p_player) THEN
+    PERFORM pg_advisory_xact_lock(p_user_key);
+    IF EXISTS (SELECT 1 FROM party.purged_users WHERE user_id = p_user) THEN
         RETURN QUERY SELECT 'purged'::text, NULL::bigint;
         RETURN;
     END IF;
     PERFORM pg_advisory_xact_lock(p_party_key);
     -- FOR UPDATE: decline deletes an invite without the party lock.
     PERFORM 1 FROM party.invites
-      WHERE id = p_invite AND invitee_id = p_player AND party_id = p_party
+      WHERE id = p_invite AND invitee_id = p_user AND party_id = p_party
         AND expires_at > now()
       FOR UPDATE;
     IF NOT FOUND THEN
@@ -170,13 +170,13 @@ BEGIN
         RETURN;
     END IF;
     DELETE FROM party.invites WHERE id = p_invite;
-    INSERT INTO party.members (player_id, party_id, ready, joined_at, lease_until)
-    VALUES (p_player, p_party, 'not_ready', clock_timestamp(),
+    INSERT INTO party.members (user_id, party_id, ready, joined_at, lease_until)
+    VALUES (p_user, p_party, 'not_ready', clock_timestamp(),
             clock_timestamp() + make_interval(secs => p_lease_secs));
     v_revision := nextval('party.revision_seq');
     UPDATE party.parties SET revision = v_revision WHERE id = p_party;
-    INSERT INTO party.player_revisions (player_id, revision) VALUES (p_player, v_revision)
-    ON CONFLICT (player_id) DO UPDATE SET revision = EXCLUDED.revision;
+    INSERT INTO party.user_revisions (user_id, revision) VALUES (p_user, v_revision)
+    ON CONFLICT (user_id) DO UPDATE SET revision = EXCLUDED.revision;
     RETURN QUERY SELECT 'joined'::text, v_revision;
 END;
 $$;"#;
@@ -184,8 +184,8 @@ $$;"#;
 /// The durable purge subscription: a contract, renaming it abandons the checkpoint.
 /// `AfterRegistration`: party rows are lease-bound, so a deletion from before this module
 /// first subscribed names no row that can still exist.
-const PLAYER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "party.player-deleted.v1",
+const USER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
+    id: "party.user-deleted.v1",
     start: bus::StartPosition::AfterRegistration,
 };
 
@@ -323,13 +323,13 @@ impl Module for Party {
 
         let purger = svc.clone();
         ctx.bus().on_tx(
-            PLAYER_DELETED_SUB,
+            USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
             move |mut delivery, e: accountsevents::UserDeleted| {
                 let purger = purger.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    purger.purge_player_tx(conn, &e.user_id).await
+                    purger.purge_user_tx(conn, &e.user_id).await
                 })
             },
         );

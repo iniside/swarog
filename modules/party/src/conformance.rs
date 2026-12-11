@@ -13,7 +13,7 @@ use crate::Service;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
 
-const PROBE_PLAYER: &str = "00000000-0000-4000-8000-000000000001";
+const PROBE_USER: &str = "00000000-0000-4000-8000-000000000001";
 
 /// A pool pointed at a port nothing listens on, with a short acquire wait so a probe that
 /// reaches the store fails fast.
@@ -67,7 +67,7 @@ pub fn conformance_target_handle_rejected(len: usize) -> bool {
         let _guard = rt.enter();
         service_with_failing_directory()
     };
-    let outcome = rt.block_on(svc.invite(Identity::user(PROBE_PLAYER), "a".repeat(len)));
+    let outcome = rt.block_on(svc.invite(Identity::user(PROBE_USER), "a".repeat(len)));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 

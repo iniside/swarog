@@ -75,7 +75,7 @@ fn next_uuid() -> String {
 /// An in-memory `accountsapi::Directory` (never the accounts impl — fortress rule) with
 /// switchable failures and call counters.
 pub(crate) struct FakeDirectory {
-    players: Mutex<HashMap<String, UserSummary>>,
+    users: Mutex<HashMap<String, UserSummary>>,
     pub(crate) fail_lookup: AtomicBool,
     pub(crate) fail_handle: AtomicBool,
     pub(crate) by_id_calls: AtomicUsize,
@@ -85,7 +85,7 @@ pub(crate) struct FakeDirectory {
 impl FakeDirectory {
     pub(crate) fn new() -> FakeDirectory {
         FakeDirectory {
-            players: Mutex::new(HashMap::new()),
+            users: Mutex::new(HashMap::new()),
             fail_lookup: AtomicBool::new(false),
             fail_handle: AtomicBool::new(false),
             by_id_calls: AtomicUsize::new(0),
@@ -94,7 +94,7 @@ impl FakeDirectory {
     }
 
     pub(crate) fn insert(&self, id: &str, handle: &str) {
-        self.players.lock().unwrap().insert(
+        self.users.lock().unwrap().insert(
             id.to_string(),
             UserSummary {
                 user_id: id.to_string(),
@@ -106,7 +106,7 @@ impl FakeDirectory {
     }
 
     pub(crate) fn handle_of(&self, id: &str) -> String {
-        self.players.lock().unwrap().get(id).unwrap().handle.clone()
+        self.users.lock().unwrap().get(id).unwrap().handle.clone()
     }
 
     pub(crate) fn by_id(&self) -> usize {
@@ -125,11 +125,11 @@ impl Directory for FakeDirectory {
         if self.fail_lookup.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
         }
-        let players = self.players.lock().unwrap();
+        let users = self.users.lock().unwrap();
         Ok(ids
             .iter()
             .filter_map(|id| {
-                players
+                users
                     .iter()
                     .find(|(k, _)| k.eq_ignore_ascii_case(id))
                     .map(|(_, v)| v.clone())
@@ -142,8 +142,8 @@ impl Directory for FakeDirectory {
         if self.fail_handle.load(Ordering::SeqCst) {
             return Err(Error::internal("fake directory down"));
         }
-        let players = self.players.lock().unwrap();
-        Ok(players
+        let users = self.users.lock().unwrap();
+        Ok(users
             .values()
             .find(|p| p.handle.eq_ignore_ascii_case(&handle))
             .cloned())
@@ -155,7 +155,7 @@ impl Directory for FakeDirectory {
 // ---------------------------------------------------------------------------------------
 
 pub(crate) struct Sent {
-    pub(crate) player: String,
+    pub(crate) user: String,
     pub(crate) topic: String,
     pub(crate) payload: Vec<u8>,
 }
@@ -192,23 +192,23 @@ impl RecordingSink {
         self.violations.lock().unwrap().clone()
     }
 
-    /// Every `party.state` push to `player`, in delivery order.
-    pub(crate) fn states_to(&self, player: &str) -> Vec<PartyView> {
+    /// Every `party.state` push to `user`, in delivery order.
+    pub(crate) fn states_to(&self, user: &str) -> Vec<PartyView> {
         self.sent
             .lock()
             .unwrap()
             .iter()
-            .filter(|s| s.player == player && s.topic == partyapi::PUSH_STATE_TOPIC)
+            .filter(|s| s.user == user && s.topic == partyapi::PUSH_STATE_TOPIC)
             .map(|s| serde_json::from_slice(&s.payload).unwrap())
             .collect()
     }
 
-    pub(crate) fn invites_to(&self, player: &str) -> Vec<InviteView> {
+    pub(crate) fn invites_to(&self, user: &str) -> Vec<InviteView> {
         self.sent
             .lock()
             .unwrap()
             .iter()
-            .filter(|s| s.player == player && s.topic == partyapi::PUSH_INVITE_TOPIC)
+            .filter(|s| s.user == user && s.topic == partyapi::PUSH_INVITE_TOPIC)
             .map(|s| serde_json::from_slice(&s.payload).unwrap())
             .collect()
     }
@@ -220,21 +220,21 @@ impl push::Sink for RecordingSink {
         target: &push::Target,
         msg: &push::Message,
     ) -> Result<push::Delivered, push::Error> {
-        let push::Target::User(player) = target else {
+        let push::Target::User(user) = target else {
             self.violations
                 .lock()
                 .unwrap()
-                .push(format!("party pushed to a non-player target {target:?}"));
+                .push(format!("party pushed to a non-user target {target:?}"));
             return Ok(push::Delivered::Local(0));
         };
         self.sent.lock().unwrap().push(Sent {
-            player: player.clone(),
+            user: user.clone(),
             topic: msg.topic.clone(),
             payload: msg.payload.clone(),
         });
         if let Some(pool) = &self.probe {
             let verdict = tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(committed_before_push(pool, player, msg))
+                tokio::runtime::Handle::current().block_on(committed_before_push(pool, user, msg))
             });
             if let Some(violation) = verdict {
                 self.violations.lock().unwrap().push(violation);
@@ -244,7 +244,7 @@ impl push::Sink for RecordingSink {
     }
 }
 
-async fn committed_before_push(pool: &PgPool, player: &str, msg: &push::Message) -> Option<String> {
+async fn committed_before_push(pool: &PgPool, user: &str, msg: &push::Message) -> Option<String> {
     match msg.topic.as_str() {
         t if t == partyapi::PUSH_STATE_TOPIC => {
             let view: PartyView = match serde_json::from_slice(&msg.payload) {
@@ -253,16 +253,16 @@ async fn committed_before_push(pool: &PgPool, player: &str, msg: &push::Message)
             };
             if view.party_id.is_empty() {
                 let committed: Option<i64> = sqlx::query_scalar(
-                    "SELECT revision FROM party.player_revisions WHERE player_id = $1::uuid",
+                    "SELECT revision FROM party.user_revisions WHERE user_id = $1::uuid",
                 )
-                .bind(player)
+                .bind(user)
                 .fetch_optional(pool)
                 .await
                 .unwrap();
                 match committed {
                     Some(r) if r >= view.revision => None,
                     other => Some(format!(
-                        "no-party push to {player} at revision {} but committed player revision is {other:?}",
+                        "no-party push to {user} at revision {} but committed user revision is {other:?}",
                         view.revision
                     )),
                 }
@@ -280,13 +280,13 @@ async fn committed_before_push(pool: &PgPool, player: &str, msg: &push::Message)
                     )),
                     Some(_) => None,
                     // A party row that is not there yet is a push before the create committed;
-                    // a party that is gone is legitimate only if the player's own later stamp
+                    // a party that is gone is legitimate only if the user's own later stamp
                     // (the removal that dissolved it) is already above this push's revision.
                     None => {
                         let superseded: Option<i64> = sqlx::query_scalar(
-                            "SELECT revision FROM party.player_revisions WHERE player_id = $1::uuid",
+                            "SELECT revision FROM party.user_revisions WHERE user_id = $1::uuid",
                         )
-                        .bind(player)
+                        .bind(user)
                         .fetch_optional(pool)
                         .await
                         .unwrap();
@@ -294,7 +294,7 @@ async fn committed_before_push(pool: &PgPool, player: &str, msg: &push::Message)
                             Some(r) if r > view.revision => None,
                             other => Some(format!(
                                 "state push of party {} at revision {} but no such party is committed \
-                                 and the player's revision is {other:?}",
+                                 and the user's revision is {other:?}",
                                 view.party_id, view.revision
                             )),
                         }
@@ -367,8 +367,8 @@ impl Fixture {
         }
     }
 
-    /// A fresh player known to the fake directory, cleaned up when the test ends.
-    pub(crate) fn player(&self) -> String {
+    /// A fresh user known to the fake directory, cleaned up when the test ends.
+    pub(crate) fn user(&self) -> String {
         let id = next_uuid();
         let n = SEQ.fetch_add(1, Ordering::SeqCst);
         self.dir.insert(&id, &format!("T{n}#{:04}", n % 10_000));
@@ -376,17 +376,17 @@ impl Fixture {
         id
     }
 
-    pub(crate) fn players<const N: usize>(&self) -> [String; N] {
-        std::array::from_fn(|_| self.player())
+    pub(crate) fn users<const N: usize>(&self) -> [String; N] {
+        std::array::from_fn(|_| self.user())
     }
 
-    /// `N` fresh players ordered by DESCENDING id, so a test that joins them in array order
+    /// `N` fresh users ordered by DESCENDING id, so a test that joins them in array order
     /// has its earliest-joined member holding the LARGEST id and `joined_at` order disagrees
-    /// with `player_id` order.
-    pub(crate) fn players_by_id_desc<const N: usize>(&self) -> [String; N] {
-        let mut ids: Vec<String> = (0..N).map(|_| self.player()).collect();
+    /// with `user_id` order.
+    pub(crate) fn users_by_id_desc<const N: usize>(&self) -> [String; N] {
+        let mut ids: Vec<String> = (0..N).map(|_| self.user()).collect();
         ids.sort_by(|a, b| b.cmp(a));
-        ids.try_into().expect("N players")
+        ids.try_into().expect("N users")
     }
 
     pub(crate) fn handle(&self, id: &str) -> String {
@@ -443,15 +443,15 @@ impl Fixture {
     }
 
     async fn cleanup(&self) {
-        let players = self.created.lock().unwrap().clone();
-        if players.is_empty() {
+        let users = self.created.lock().unwrap().clone();
+        if users.is_empty() {
             return;
         }
         let parties: Vec<String> = sqlx::query_scalar(
-            "SELECT party_id::text FROM party.members WHERE player_id = ANY($1::uuid[]) \
+            "SELECT party_id::text FROM party.members WHERE user_id = ANY($1::uuid[]) \
              UNION SELECT id::text FROM party.parties WHERE leader_id = ANY($1::uuid[])",
         )
-        .bind(&players)
+        .bind(&users)
         .fetch_all(&self.pool)
         .await
         .unwrap_or_default();
@@ -459,15 +459,15 @@ impl Fixture {
             "DELETE FROM party.invites WHERE invitee_id = ANY($1::uuid[]) \
                 OR inviter_id = ANY($1::uuid[]) OR party_id = ANY($2::uuid[])",
         )
-        .bind(&players)
+        .bind(&users)
         .bind(&parties)
         .execute(&self.pool)
         .await;
         let _ = sqlx::query(
-            "DELETE FROM party.members WHERE player_id = ANY($1::uuid[]) \
+            "DELETE FROM party.members WHERE user_id = ANY($1::uuid[]) \
                 OR party_id = ANY($2::uuid[])",
         )
-        .bind(&players)
+        .bind(&users)
         .bind(&parties)
         .execute(&self.pool)
         .await;
@@ -475,12 +475,12 @@ impl Fixture {
             .bind(&parties)
             .execute(&self.pool)
             .await;
-        let _ = sqlx::query("DELETE FROM party.player_revisions WHERE player_id = ANY($1::uuid[])")
-            .bind(&players)
+        let _ = sqlx::query("DELETE FROM party.user_revisions WHERE user_id = ANY($1::uuid[])")
+            .bind(&users)
             .execute(&self.pool)
             .await;
-        let _ = sqlx::query("DELETE FROM party.purged_players WHERE player_id = ANY($1::uuid[])")
-            .bind(&players)
+        let _ = sqlx::query("DELETE FROM party.purged_users WHERE user_id = ANY($1::uuid[])")
+            .bind(&users)
             .execute(&self.pool)
             .await;
     }
@@ -593,8 +593,8 @@ pub(crate) async fn hold_parties_table(pool: &PgPool) -> Transaction<'static, Po
 // Op + state helpers
 // ---------------------------------------------------------------------------------------
 
-pub(crate) fn who(player: &str) -> Identity {
-    Identity::user(player)
+pub(crate) fn who(user: &str) -> Identity {
+    Identity::user(user)
 }
 
 pub(crate) async fn create_party(fx: &Fixture, leader: &str) -> String {
@@ -622,29 +622,29 @@ pub(crate) async fn accept_in(
     fx: &Fixture,
     tx: &mut Transaction<'static, Postgres>,
     party_id: &str,
-    player: &str,
+    user: &str,
     invite: &str,
 ) -> i64 {
     let outcome = fx
         .svc
         .store
-        .accept(&mut **tx, player, party_id, invite, 60, partyapi::MAX_MEMBERS as i32)
+        .accept(&mut **tx, user, party_id, invite, 60, partyapi::MAX_MEMBERS as i32)
         .await
         .unwrap();
     assert!(
         matches!(outcome, crate::store::Accepted::Joined),
-        "accept_in: the invite must admit {player} into {party_id}"
+        "accept_in: the invite must admit {user} into {party_id}"
     );
-    sqlx::query_scalar("SELECT revision FROM party.player_revisions WHERE player_id = $1::uuid")
-        .bind(player)
+    sqlx::query_scalar("SELECT revision FROM party.user_revisions WHERE user_id = $1::uuid")
+        .bind(user)
         .fetch_one(&mut **tx)
         .await
         .unwrap()
 }
 
-pub(crate) async fn party_of(pool: &PgPool, player: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT party_id::text FROM party.members WHERE player_id = $1::uuid")
-        .bind(player)
+pub(crate) async fn party_of(pool: &PgPool, user: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT party_id::text FROM party.members WHERE user_id = $1::uuid")
+        .bind(user)
         .fetch_optional(pool)
         .await
         .unwrap()
@@ -652,8 +652,8 @@ pub(crate) async fn party_of(pool: &PgPool, player: &str) -> Option<String> {
 
 pub(crate) async fn members_of(pool: &PgPool, party_id: &str) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT player_id::text FROM party.members WHERE party_id = $1::uuid \
-          ORDER BY joined_at, player_id",
+        "SELECT user_id::text FROM party.members WHERE party_id = $1::uuid \
+          ORDER BY joined_at, user_id",
     )
     .bind(party_id)
     .fetch_all(pool)
@@ -670,9 +670,9 @@ pub(crate) async fn party_row(pool: &PgPool, party_id: &str) -> Option<(i64, Str
         .unwrap()
 }
 
-pub(crate) async fn player_rev(pool: &PgPool, player: &str) -> Option<i64> {
-    sqlx::query_scalar("SELECT revision FROM party.player_revisions WHERE player_id = $1::uuid")
-        .bind(player)
+pub(crate) async fn user_rev(pool: &PgPool, user: &str) -> Option<i64> {
+    sqlx::query_scalar("SELECT revision FROM party.user_revisions WHERE user_id = $1::uuid")
+        .bind(user)
         .fetch_optional(pool)
         .await
         .unwrap()
@@ -695,12 +695,12 @@ pub(crate) async fn invite_count_for_party(pool: &PgPool, party_id: &str) -> i64
         .unwrap()
 }
 
-pub(crate) async fn expire_lease(pool: &PgPool, player: &str) {
+pub(crate) async fn expire_lease(pool: &PgPool, user: &str) {
     sqlx::query(
         "UPDATE party.members SET lease_until = now() - interval '1 minute' \
-          WHERE player_id = $1::uuid",
+          WHERE user_id = $1::uuid",
     )
-    .bind(player)
+    .bind(user)
     .execute(pool)
     .await
     .unwrap();
@@ -714,24 +714,24 @@ pub(crate) async fn expire_invite(pool: &PgPool, invite_id: &str) {
         .unwrap();
 }
 
-/// Seconds until the player's lease expires, by the database clock.
-pub(crate) async fn lease_remaining(pool: &PgPool, player: &str) -> f64 {
+/// Seconds until the user's lease expires, by the database clock.
+pub(crate) async fn lease_remaining(pool: &PgPool, user: &str) -> f64 {
     sqlx::query_scalar(
         "SELECT extract(epoch FROM (lease_until - now()))::float8 FROM party.members \
-          WHERE player_id = $1::uuid",
+          WHERE user_id = $1::uuid",
     )
-    .bind(player)
+    .bind(user)
     .fetch_one(pool)
     .await
     .unwrap()
 }
 
-pub(crate) async fn set_lease_near_expiry(pool: &PgPool, player: &str) {
+pub(crate) async fn set_lease_near_expiry(pool: &PgPool, user: &str) {
     sqlx::query(
         "UPDATE party.members SET lease_until = now() + interval '5 seconds' \
-          WHERE player_id = $1::uuid",
+          WHERE user_id = $1::uuid",
     )
-    .bind(player)
+    .bind(user)
     .execute(pool)
     .await
     .unwrap();
@@ -876,7 +876,7 @@ async fn register_fails_on_a_bad_lease_and_threads_a_good_one_into_the_service()
             .set(fx.dir.clone() as Arc<dyn Directory>)
             .ok()
             .expect("directory set once");
-        let p = fx.player();
+        let p = fx.user();
         svc.create(who(&p)).await.unwrap();
         let remaining = lease_remaining(&fx.pool, &p).await;
         assert!(

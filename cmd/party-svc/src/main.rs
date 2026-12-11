@@ -1,7 +1,7 @@
 //! `party-svc` — the party fortress process. It hosts party and fills its `accounts`
 //! dependency (`accountsapi::Directory`) with a `remote::Stub`, so party's
 //! `require::<dyn Directory>` resolves REMOTELY with party's code unchanged, and it holds a
-//! `remote::PushSender` forwarding `ctx.push()` to the front that owns the player's
+//! `remote::PushSender` forwarding `ctx.push()` to the front that owns the user's
 //! WebSocket (`GATEWAY_EDGE_ADDR`).
 //!
 //! It hosts NO gateway (FrontDoor) module: the single public front door lives only in

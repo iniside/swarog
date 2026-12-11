@@ -33,7 +33,7 @@ pub(crate) const SWEEP_PASS_BUDGET: Duration = Duration::from_secs(20);
 
 /// Statements one party's sweep transaction can issue: the timeout `SET`, the lock, the
 /// expired DELETE, the leader pick, `nextval`, the party UPDATE or the two dissolution
-/// DELETEs, one `player_revisions` upsert per removed member, the snapshot, and the commit.
+/// DELETEs, one `user_revisions` upsert per removed member, the snapshot, and the commit.
 const PARTY_TX_STATEMENTS_MAX: u64 = 9 + partyapi::MAX_MEMBERS as u64;
 
 /// One party's worst case: checkout, every statement at its timeout, then the lookup.

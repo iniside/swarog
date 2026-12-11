@@ -18,31 +18,31 @@ use partyapi::{User as _, NOT_READY, READY};
 use crate::service::{ALREADY_IN_PARTY, INVITE_NOT_FOUND};
 use crate::tests::*;
 
-async fn leader_count(pool: &sqlx::PgPool, player: &str) -> i64 {
+async fn leader_count(pool: &sqlx::PgPool, user: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM party.parties WHERE leader_id = $1::uuid")
-        .bind(player)
+        .bind(user)
         .fetch_one(pool)
         .await
         .unwrap()
 }
 
-/// Once-wrong branch: the `23505` mapping in `create`. `create` parks on the player lock while
-/// another transaction's accept of the same player is uncommitted, and when that commits the
+/// Once-wrong branch: the `23505` mapping in `create`. `create` parks on the user lock while
+/// another transaction's accept of the same user is uncommitted, and when that commits the
 /// loser must answer `Conflict` ("already in a party"), not `Internal`, and leave no party of
 /// its own. The winner is the production `party.accept`, held uncommitted in a test-owned tx.
 #[tokio::test(flavor = "multi_thread")]
 async fn create_losing_to_an_uncommitted_join_is_conflict_not_internal() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, player] = fx.players();
+        let [leader, user] = fx.users();
         let party = create_party(&fx, &leader).await;
-        let invite = invite_id(&fx, &leader, &player).await;
+        let invite = invite_id(&fx, &leader, &user).await;
         let mut tx = hold_party_lock(&fx, &party).await;
-        accept_in(&fx, &mut tx, &party, &player, &invite).await;
+        accept_in(&fx, &mut tx, &party, &user, &invite).await;
 
         let racer = fx.racer(2);
         let svc = racer.svc.clone();
-        let p = player.clone();
+        let p = user.clone();
         let create = tokio::spawn(async move { svc.create(who(&p)).await });
         wait_blocked(&fx.pool, &racer.app).await;
         tx.commit().await.unwrap();
@@ -50,38 +50,38 @@ async fn create_losing_to_an_uncommitted_join_is_conflict_not_internal() {
         let err = finish("create", create).await.expect_err("the PK loser must fail");
         assert_eq!(err.status, Status::Conflict, "23505 must map to Conflict, got {err:?}");
         assert_eq!(err.msg, ALREADY_IN_PARTY);
-        assert_eq!(party_of(&fx.pool, &player).await.as_deref(), Some(party.as_str()));
-        assert_eq!(leader_count(&fx.pool, &player).await, 0, "the loser created no party");
+        assert_eq!(party_of(&fx.pool, &user).await.as_deref(), Some(party.as_str()));
+        assert_eq!(leader_count(&fx.pool, &user).await, 0, "the loser created no party");
     }).await;
 }
 
 /// Once-wrong branch: the `23505` mapping in `accept` (the other direction). `accept` is held
-/// at its party lock, a writer that does NOT take the player lock (a bare member insert:
-/// `create` itself would park behind the accept's player lock) commits the same player's
+/// at its party lock, a writer that does NOT take the user lock (a bare member insert:
+/// `create` itself would park behind the accept's user lock) commits the same user's
 /// party first, and the released accept's member insert hits the PK: `Conflict`, with the
 /// accept's invite delete rolled back and nothing pushed by the loser.
 #[tokio::test(flavor = "multi_thread")]
 async fn accept_losing_to_a_create_is_conflict_and_keeps_its_invite() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, player] = fx.players();
+        let [leader, user] = fx.users();
         let party = create_party(&fx, &leader).await;
-        let invite = invite_id(&fx, &leader, &player).await;
+        let invite = invite_id(&fx, &leader, &user).await;
         let tx = hold_party_lock(&fx, &party).await;
 
         let racer = fx.racer(2);
         let svc = racer.svc.clone();
-        let (p, i) = (player.clone(), invite.clone());
+        let (p, i) = (user.clone(), invite.clone());
         let accept = tokio::spawn(async move { svc.accept(who(&p), i).await });
         wait_blocked(&fx.pool, &racer.app).await;
 
         let created: String = sqlx::query_scalar(
-            "INSERT INTO party.members (player_id, party_id, ready, joined_at, lease_until) \
+            "INSERT INTO party.members (user_id, party_id, ready, joined_at, lease_until) \
              VALUES ($1::uuid, gen_random_uuid(), 'not_ready', now(), \
                      now() + interval '60 seconds') \
              RETURNING party_id::text",
         )
-        .bind(&player)
+        .bind(&user)
         .fetch_one(&fx.pool)
         .await
         .unwrap();
@@ -91,7 +91,7 @@ async fn accept_losing_to_a_create_is_conflict_and_keeps_its_invite() {
         assert_eq!(err.status, Status::Conflict, "23505 must map to Conflict, got {err:?}");
         assert_eq!(err.msg, ALREADY_IN_PARTY);
         assert!(invite_exists(&fx.pool, &invite).await, "the failed accept rolled its consume back");
-        assert_eq!(party_of(&fx.pool, &player).await.as_deref(), Some(created.as_str()));
+        assert_eq!(party_of(&fx.pool, &user).await.as_deref(), Some(created.as_str()));
         assert_eq!(fx.sink.states_to(&leader).len(), 1, "the loser pushed nothing to the party it failed to join");
     }).await;
 }
@@ -103,16 +103,16 @@ async fn accept_losing_to_a_create_is_conflict_and_keeps_its_invite() {
 async fn accept_parked_on_a_declining_invite_is_not_found_and_does_not_join() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, player] = fx.players();
+        let [leader, user] = fx.users();
         create_party(&fx, &leader).await;
-        let invite = invite_id(&fx, &leader, &player).await;
+        let invite = invite_id(&fx, &leader, &user).await;
 
         let mut decline = fx.pool.begin().await.unwrap();
         let deleted = sqlx::query(
             "DELETE FROM party.invites WHERE id = $1::uuid AND invitee_id = $2::uuid",
         )
         .bind(&invite)
-        .bind(&player)
+        .bind(&user)
         .execute(&mut *decline)
         .await
         .unwrap();
@@ -120,7 +120,7 @@ async fn accept_parked_on_a_declining_invite_is_not_found_and_does_not_join() {
 
         let racer = fx.racer(2);
         let svc = racer.svc.clone();
-        let (p, i) = (player.clone(), invite.clone());
+        let (p, i) = (user.clone(), invite.clone());
         let accept = tokio::spawn(async move { svc.accept(who(&p), i).await });
         wait_blocked(&fx.pool, &racer.app).await;
         decline.commit().await.unwrap();
@@ -128,7 +128,7 @@ async fn accept_parked_on_a_declining_invite_is_not_found_and_does_not_join() {
         let err = finish("accept", accept).await.expect_err("the declined invite must not admit");
         assert_eq!(err.status, Status::NotFound, "got {err:?}");
         assert_eq!(err.msg, INVITE_NOT_FOUND);
-        assert!(party_of(&fx.pool, &player).await.is_none(), "the accept joined on a declined invite");
+        assert!(party_of(&fx.pool, &user).await.is_none(), "the accept joined on a declined invite");
     }).await;
 }
 
@@ -140,14 +140,14 @@ async fn accept_parked_on_a_declining_invite_is_not_found_and_does_not_join() {
 async fn two_concurrent_accepts_into_a_seven_member_party_admit_exactly_one() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let leader = fx.player();
+        let leader = fx.user();
         let party = create_party(&fx, &leader).await;
         for _ in 0..6 {
-            let p = fx.player();
+            let p = fx.user();
             join(&fx, &leader, &p).await;
         }
         assert_eq!(members_of(&fx.pool, &party).await.len(), 7);
-        let [x, y] = fx.players();
+        let [x, y] = fx.users();
         let invite_x = invite_id(&fx, &leader, &x).await;
         let invite_y = invite_id(&fx, &leader, &y).await;
         let tx = hold_party_lock(&fx, &party).await;
@@ -177,8 +177,8 @@ async fn two_concurrent_accepts_into_a_seven_member_party_admit_exactly_one() {
 }
 
 /// Once-wrong branch: join stamped BELOW a concurrent leave (the nextval-ordering branch).
-/// The leave has DELETEd the player's row and is parked at its leader-pick SELECT — BEFORE it
-/// draws its revision — while the same player's `create` is parked on the PK behind that
+/// The leave has DELETEd the user's row and is parked at its leader-pick SELECT — BEFORE it
+/// draws its revision — while the same user's `create` is parked on the PK behind that
 /// uncommitted DELETE. A `create` that drew `nextval` before its INSERT would have drawn
 /// first and finished below the leave; drawn after the INSERT, it waits out the leave and
 /// stamps strictly above it. The client rule then ends on the new party in either arrival order.
@@ -187,17 +187,17 @@ async fn leave_x_racing_create_stamps_the_create_above_the_leave() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, player] = fx.players();
+        let [leader, user] = fx.users();
         let party_x = create_party(&fx, &leader).await;
-        join(&fx, &leader, &player).await;
+        join(&fx, &leader, &user).await;
         fx.sink.clear();
 
         let gate = hold_parties_table(&fx.pool).await;
         let (rl, rc) = (fx.racer(2), fx.racer(2));
-        let (svc_l, p) = (rl.svc.clone(), player.clone());
+        let (svc_l, p) = (rl.svc.clone(), user.clone());
         let leave = tokio::spawn(async move { svc_l.leave(who(&p)).await });
         wait_blocked(&fx.pool, &rl.app).await;
-        let (svc_c, p) = (rc.svc.clone(), player.clone());
+        let (svc_c, p) = (rc.svc.clone(), user.clone());
         let create = tokio::spawn(async move { svc_c.create(who(&p)).await });
         wait_blocked(&fx.pool, &rc.app).await;
         gate.commit().await.unwrap();
@@ -211,10 +211,10 @@ async fn leave_x_racing_create_stamps_the_create_above_the_leave() {
             created.revision,
             left.revision
         );
-        assert_eq!(player_rev(&fx.pool, &player).await, Some(created.revision), "the join is the player's latest stamp");
+        assert_eq!(user_rev(&fx.pool, &user).await, Some(created.revision), "the join is the user's latest stamp");
         assert_eq!(party_row(&fx.pool, &party_x).await.unwrap(), (left.revision, leader.clone()));
 
-        let seen = fx.sink.states_to(&player);
+        let seen = fx.sink.states_to(&user);
         assert_eq!(seen.len(), 2);
         for order in [seen.clone(), seen.into_iter().rev().collect()] {
             assert_eq!(apply_client_rule(order).unwrap().party_id, created.party_id);
@@ -222,27 +222,27 @@ async fn leave_x_racing_create_stamps_the_create_above_the_leave() {
     }).await;
 }
 
-/// Once-wrong branch: the same ordering for `accept` into Y while the player leaves X: the
-/// accept's member INSERT parks behind the leave's uncommitted DELETE of the player's row,
+/// Once-wrong branch: the same ordering for `accept` into Y while the user leaves X: the
+/// accept's member INSERT parks behind the leave's uncommitted DELETE of the user's row,
 /// so its revision is drawn after the leave's and lands strictly above it.
 #[tokio::test(flavor = "multi_thread")]
 async fn leave_x_racing_accept_into_y_stamps_the_join_above_the_leave() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader_x, leader_y, player] = fx.players();
+        let [leader_x, leader_y, user] = fx.users();
         let party_x = create_party(&fx, &leader_x).await;
         let party_y = create_party(&fx, &leader_y).await;
-        join(&fx, &leader_x, &player).await;
-        let invite = invite_id(&fx, &leader_y, &player).await;
+        join(&fx, &leader_x, &user).await;
+        let invite = invite_id(&fx, &leader_y, &user).await;
         fx.sink.clear();
 
         let gate = hold_parties_table(&fx.pool).await;
         let (rl, ra) = (fx.racer(2), fx.racer(2));
-        let (svc_l, p) = (rl.svc.clone(), player.clone());
+        let (svc_l, p) = (rl.svc.clone(), user.clone());
         let leave = tokio::spawn(async move { svc_l.leave(who(&p)).await });
         wait_blocked(&fx.pool, &rl.app).await;
-        let (svc_a, p) = (ra.svc.clone(), player.clone());
+        let (svc_a, p) = (ra.svc.clone(), user.clone());
         let accept = tokio::spawn(async move { svc_a.accept(who(&p), invite).await });
         wait_blocked(&fx.pool, &ra.app).await;
         gate.commit().await.unwrap();
@@ -257,8 +257,8 @@ async fn leave_x_racing_accept_into_y_stamps_the_join_above_the_leave() {
         );
         assert_eq!(joined.party_id, party_y);
         assert_eq!(members_of(&fx.pool, &party_x).await, vec![leader_x.clone()]);
-        assert_eq!(player_rev(&fx.pool, &player).await, Some(joined.revision));
-        let seen = fx.sink.states_to(&player);
+        assert_eq!(user_rev(&fx.pool, &user).await, Some(joined.revision));
+        let seen = fx.sink.states_to(&user);
         for order in [seen.clone(), seen.into_iter().rev().collect()] {
             assert_eq!(apply_client_rule(order).unwrap().party_id, party_y);
         }
@@ -269,18 +269,18 @@ async fn leave_x_racing_accept_into_y_stamps_the_join_above_the_leave() {
 /// before the second read must be REMOVED from the party just joined and answered the
 /// "no party" view stamped with that removal's revision — never a party view, never a stale
 /// no-party answer while still a member. The racer's pool has one connection and its second
-/// checkout (the `player_view` read) is paused until the accept commits.
+/// checkout (the `user_view` read) is paused until the accept commits.
 #[tokio::test(flavor = "multi_thread")]
-async fn leave_in_no_party_racing_an_accept_retries_and_removes_the_player() {
+async fn leave_in_no_party_racing_an_accept_retries_and_removes_the_user() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, player] = fx.players();
+        let [leader, user] = fx.users();
         let party = create_party(&fx, &leader).await;
-        let invite = invite_id(&fx, &leader, &player).await;
+        let invite = invite_id(&fx, &leader, &user).await;
 
         let gate = Gate::new();
         let racer = fx.racer_with(1, Some(gate.clone()));
-        let (svc, p) = (racer.svc.clone(), player.clone());
+        let (svc, p) = (racer.svc.clone(), user.clone());
         let leave = tokio::spawn(async move { svc.leave(who(&p)).await });
         tokio::time::timeout(std::time::Duration::from_secs(30), gate.reached.notified())
             .await
@@ -297,87 +297,87 @@ async fn leave_in_no_party_racing_an_accept_retries_and_removes_the_player() {
             "the gate must have paused the checkout AFTER leave's no-party party_of read, but the racer's last statement was {last:?}"
         );
 
-        let joined = fx.svc.accept(who(&player), invite).await.unwrap();
+        let joined = fx.svc.accept(who(&user), invite).await.unwrap();
         assert_eq!(joined.party_id, party);
         gate.go.notify_one();
 
         let left = finish("leave", leave).await.unwrap();
         assert!(is_no_party(&left), "leave never answers a party view: {left:?}");
         assert!(left.revision > joined.revision, "the answer carries the removal's own revision");
-        assert!(party_of(&fx.pool, &player).await.is_none(), "the player was removed from the party just joined");
+        assert!(party_of(&fx.pool, &user).await.is_none(), "the user was removed from the party just joined");
         assert_eq!(members_of(&fx.pool, &party).await, vec![leader.clone()]);
         assert_eq!(party_row(&fx.pool, &party).await.unwrap(), (left.revision, leader.clone()));
         assert!(
-            fx.sink.states_to(&player).iter().any(|s| is_no_party(s) && s.revision == left.revision),
+            fx.sink.states_to(&user).iter().any(|s| is_no_party(s) && s.revision == left.revision),
             "the removal pushed the no-party view at its revision"
         );
-        assert_eq!(apply_client_rule(fx.sink.states_to(&player)).unwrap().revision, left.revision);
+        assert_eq!(apply_client_rule(fx.sink.states_to(&user)).unwrap().revision, left.revision);
     }).await;
 }
 
 /// Once-wrong branch: `begin_locked`'s re-read under the lock. `set_ready` reads its party
-/// (X), parks on X's lock, and by the time it gets the lock the player has left X and joined
+/// (X), parks on X's lock, and by the time it gets the lock the user has left X and joined
 /// Y. It must notice, roll back and retry against Y; applying X's write would be an
 /// `Internal` "membership vanished".
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_who_changes_party_while_waiting_for_the_lock_is_retried_against_the_new_party() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader_x, leader_y, player] = fx.players();
+        let [leader_x, leader_y, user] = fx.users();
         let party_x = create_party(&fx, &leader_x).await;
         let party_y = create_party(&fx, &leader_y).await;
-        join(&fx, &leader_x, &player).await;
-        let invite_y = invite_id(&fx, &leader_y, &player).await;
+        join(&fx, &leader_x, &user).await;
+        let invite_y = invite_id(&fx, &leader_y, &user).await;
 
         let mut tx = hold_party_lock(&fx, &party_x).await;
         let racer = fx.racer(2);
-        let (svc, p) = (racer.svc.clone(), player.clone());
+        let (svc, p) = (racer.svc.clone(), user.clone());
         let set_ready = tokio::spawn(async move { svc.set_ready(who(&p), READY.into()).await });
         wait_blocked(&fx.pool, &racer.app).await;
 
-        fx.svc.store.remove_member_tx(&mut tx, &party_x, &player).await.unwrap().unwrap();
-        accept_in(&fx, &mut tx, &party_y, &player, &invite_y).await;
+        fx.svc.store.remove_member_tx(&mut tx, &party_x, &user).await.unwrap().unwrap();
+        accept_in(&fx, &mut tx, &party_y, &user, &invite_y).await;
         tx.commit().await.unwrap();
 
         let view = finish("set_ready", set_ready).await.expect("the retry must apply to the new party");
         assert_eq!(view.party_id, party_y);
-        assert_eq!(view.members.iter().find(|m| m.user_id == player).unwrap().ready, READY);
+        assert_eq!(view.members.iter().find(|m| m.user_id == user).unwrap().ready, READY);
         assert_eq!(members_of(&fx.pool, &party_x).await, vec![leader_x.clone()]);
     }).await;
 }
 
 /// Once-wrong branch: `party.leave`'s 'moved' outcome. `leave` reads its party (X) and parks on
-/// X's lock inside the function; by the time it gets the lock the player has left X and joined
+/// X's lock inside the function; by the time it gets the lock the user has left X and joined
 /// Y. The function must answer 'moved' without touching X, and the retry must leave Y.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_leave_whose_party_changes_before_the_lock_retries_against_the_new_party() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader_x, leader_y, player] = fx.players();
+        let [leader_x, leader_y, user] = fx.users();
         let party_x = create_party(&fx, &leader_x).await;
         let party_y = create_party(&fx, &leader_y).await;
-        join(&fx, &leader_x, &player).await;
-        let invite_y = invite_id(&fx, &leader_y, &player).await;
+        join(&fx, &leader_x, &user).await;
+        let invite_y = invite_id(&fx, &leader_y, &user).await;
 
         let mut tx = hold_party_lock(&fx, &party_x).await;
         let racer = fx.racer(2);
-        let (svc, p) = (racer.svc.clone(), player.clone());
+        let (svc, p) = (racer.svc.clone(), user.clone());
         let leave = tokio::spawn(async move { svc.leave(who(&p)).await });
         wait_blocked(&fx.pool, &racer.app).await;
 
-        let moved = fx.svc.store.remove_member_tx(&mut tx, &party_x, &player).await.unwrap().unwrap();
-        let joined = accept_in(&fx, &mut tx, &party_y, &player, &invite_y).await;
+        let moved = fx.svc.store.remove_member_tx(&mut tx, &party_x, &user).await.unwrap().unwrap();
+        let joined = accept_in(&fx, &mut tx, &party_y, &user, &invite_y).await;
         tx.commit().await.unwrap();
 
         let left = finish("leave", leave).await.expect("the retry must leave the new party");
         assert!(is_no_party(&left), "leave answers the no-party view: {left:?}");
         assert!(left.revision > joined, "the answer carries the second removal's revision");
-        assert!(party_of(&fx.pool, &player).await.is_none());
+        assert!(party_of(&fx.pool, &user).await.is_none());
         assert_eq!(members_of(&fx.pool, &party_y).await, vec![leader_y.clone()]);
         assert_eq!(party_row(&fx.pool, &party_y).await.unwrap(), (left.revision, leader_y.clone()));
         assert_eq!(members_of(&fx.pool, &party_x).await, vec![leader_x.clone()]);
         assert_eq!(party_row(&fx.pool, &party_x).await.unwrap(), (moved.revision, leader_x.clone()));
-        assert_eq!(player_rev(&fx.pool, &player).await, Some(left.revision));
+        assert_eq!(user_rev(&fx.pool, &user).await, Some(left.revision));
     }).await;
 }
 
@@ -393,7 +393,7 @@ async fn a_leave_whose_party_changes_before_the_lock_retries_against_the_new_par
 async fn a_view_never_pairs_a_revision_with_another_revisions_ready_state() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, subject] = fx.players();
+        let [leader, subject] = fx.users();
         create_party(&fx, &leader).await;
         let joined = join(&fx, &leader, &subject).await;
         let mut truth: HashMap<i64, String> = HashMap::new();
@@ -450,7 +450,7 @@ async fn a_view_never_pairs_a_revision_with_another_revisions_ready_state() {
 async fn a_held_party_lock_parks_a_racer_until_it_is_released() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         let tx = hold_party_lock(&fx, &party).await;
@@ -467,7 +467,7 @@ async fn a_held_party_lock_parks_a_racer_until_it_is_released() {
 /// Stages the commit between what would be two statements of a regressed multi-statement
 /// view. A test-owned transaction takes `ACCESS EXCLUSIVE` on `party.{locked}`, applies the
 /// production `set_ready_tx` + `stamp_tx` uncommitted, and a tagged reader runs the production
-/// `player_view` statement, which parks on the table lock. After the commit the view must carry
+/// `user_view` statement, which parks on the table lock. After the commit the view must carry
 /// the NEW revision with the NEW ready state. A view assembled from separate statements would
 /// read whichever table is not locked pre-commit and the other post-commit, pairing the old
 /// revision with the new state (locking `members`) or the new revision with the old state
@@ -476,7 +476,7 @@ async fn view_blocked_on_locked_table_is_untorn(locked: &'static str) {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(move |fx| async move {
-        let [leader, subject] = fx.players();
+        let [leader, subject] = fx.users();
         let party = create_party(&fx, &leader).await;
         let joined = join(&fx, &leader, &subject).await;
         let ready_of = |ids: &[String], readies: &[String]| {
@@ -497,7 +497,7 @@ async fn view_blocked_on_locked_table_is_untorn(locked: &'static str) {
         let reader = fx.racer(2);
         let svc = reader.svc.clone();
         let who_ = leader.clone();
-        let read = tokio::spawn(async move { svc.store.player_view(&who_).await });
+        let read = tokio::spawn(async move { svc.store.user_view(&who_).await });
         wait_blocked(&fx.pool, &reader.app).await;
         assert!(!read.is_finished(), "the view must be parked on the {locked} lock");
         tx.commit().await.unwrap();
@@ -532,11 +532,11 @@ async fn a_view_blocked_on_the_parties_table_is_untorn() {
 async fn heartbeat_parked_on_a_deleted_member_row_still_answers_a_lease() {
     let Some(pool) = test_pool().await else { return };
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         let mut tx = fx.pool.begin().await.unwrap();
-        sqlx::query("DELETE FROM party.members WHERE player_id = $1::uuid")
+        sqlx::query("DELETE FROM party.members WHERE user_id = $1::uuid")
             .bind(&member)
             .execute(&mut *tx)
             .await

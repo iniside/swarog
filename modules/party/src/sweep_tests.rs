@@ -25,7 +25,7 @@ async fn sweep_removes_an_expired_leader_hands_off_and_pushes() {
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
         // Ids descend in join order, so the earliest-joined member holds the larger id.
-        let [leader, a, b] = fx.players_by_id_desc();
+        let [leader, a, b] = fx.users_by_id_desc();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &a).await;
         let before = join(&fx, &leader, &b).await.revision;
@@ -37,7 +37,7 @@ async fn sweep_removes_an_expired_leader_hands_off_and_pushes() {
         assert_eq!(new_leader, a, "earliest joined remaining member leads");
         assert!(revision > before);
         assert_eq!(members_of(&fx.pool, &party).await, vec![a.clone(), b.clone()]);
-        assert_eq!(player_rev(&fx.pool, &leader).await, Some(revision));
+        assert_eq!(user_rev(&fx.pool, &leader).await, Some(revision));
 
         let gone = fx.sink.states_to(&leader);
         assert_eq!(gone.len(), 1);
@@ -59,13 +59,13 @@ async fn sweep_removes_an_expired_leader_hands_off_and_pushes() {
 }
 
 /// Once-wrong branch: a party whose every member expired is DISSOLVED by the sweep — the
-/// party row and its pending invites go, and every removed player is told at one revision.
+/// party row and its pending invites go, and every removed user is told at one revision.
 #[tokio::test(flavor = "multi_thread")]
 async fn sweep_dissolves_a_party_whose_members_all_expired() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member, invitee] = fx.players();
+        let [leader, member, invitee] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         let invite = invite_id(&fx, &leader, &invitee).await;
@@ -80,8 +80,8 @@ async fn sweep_dissolves_a_party_whose_members_all_expired() {
         assert_eq!((a.len(), b.len()), (1, 1));
         assert!(is_no_party(&a[0]) && is_no_party(&b[0]));
         assert_eq!(a[0].revision, b[0].revision, "one stamp covers every removed member");
-        assert_eq!(player_rev(&fx.pool, &leader).await, Some(a[0].revision));
-        assert_eq!(player_rev(&fx.pool, &member).await, Some(a[0].revision));
+        assert_eq!(user_rev(&fx.pool, &leader).await, Some(a[0].revision));
+        assert_eq!(user_rev(&fx.pool, &member).await, Some(a[0].revision));
         assert_eq!(fx.sink.total(), 2);
     }).await;
 }
@@ -94,7 +94,7 @@ async fn two_concurrent_sweeps_remove_an_expired_member_once() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         expire_lease(&fx.pool, &member).await;
@@ -116,7 +116,7 @@ async fn two_concurrent_sweeps_remove_an_expired_member_once() {
         assert_eq!(members_of(&fx.pool, &party).await, vec![leader.clone()]);
         assert_eq!(fx.sink.total(), 2, "one state push to the leader and one no-party push to the member");
         let (revision, _) = party_row(&fx.pool, &party).await.unwrap();
-        assert_eq!(player_rev(&fx.pool, &member).await, Some(revision), "one stamp");
+        assert_eq!(user_rev(&fx.pool, &member).await, Some(revision), "one stamp");
     }).await;
 }
 
@@ -130,7 +130,7 @@ async fn a_sweep_parked_on_the_lock_rechecks_expiry_after_a_heartbeat_renews_the
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         expire_lease(&fx.pool, &member).await;
@@ -163,7 +163,7 @@ async fn a_pass_sweeps_expired_parties_and_deletes_only_expired_invites() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member, live_target, stale_target] = fx.players();
+        let [leader, member, live_target, stale_target] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         let live = invite_id(&fx, &leader, &live_target).await;
@@ -189,7 +189,7 @@ async fn a_pass_with_a_failing_party_withholds_the_stamp_until_a_healthy_pass() 
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::quiet(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         expire_lease(&fx.pool, &member).await;
@@ -246,7 +246,7 @@ async fn a_panicking_pass_marks_the_sweep_dead() {
     let Some(pool) = test_pool().await else { return };
     let _db = DB_LOCK.lock().await;
     Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.players();
+        let [leader, member] = fx.users();
         let party = create_party(&fx, &leader).await;
         join(&fx, &leader, &member).await;
         expire_lease(&fx.pool, &member).await;
