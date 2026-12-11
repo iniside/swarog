@@ -361,6 +361,7 @@ async fn the_drafts_tab_lists_open_drafts_apart_from_open_and_the_repository_tab
     assert!(page.contains(">Mine draft</a>"), "{page}");
     let on_tab = format!(r#"class="tab on" href="{}""#, escaped("/merge-requests?tab=draft&who=mine"));
     assert!(page.contains(&on_tab), "{page}");
+    assert!(page.contains(">All drafts") && page.contains("Showing 1 of 1 drafts."), "the drafts tab says drafts: {page}");
     for (tab, count) in [("Open", 1), ("Drafts", 1), ("Merged", 1), ("Closed", 0)] {
         assert!(page.contains(&format!(r#"{tab} <span class="count">{count}</span>"#)), "{tab}: {page}");
     }
@@ -369,6 +370,7 @@ async fn the_drafts_tab_lists_open_drafts_apart_from_open_and_the_repository_tab
     let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     rows(&page, &["Mine open", "Other open"]);
+    assert!(page.contains("Showing 2 of 2 open"), "the other tabs keep the state: {page}");
     assert!(!page.contains(">Mine draft</a>"), "{page}");
     let drafts = format!(r#"href="{}">Drafts <span class="count">1</span>"#, escaped(&format!("/r/{REPO}/merge-requests?tab=draft")));
     assert!(page.contains(&drafts), "{page}");

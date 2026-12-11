@@ -390,12 +390,36 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
     assert_eq!(locks.len(), 1, "{locks:?}");
     assert_eq!(locks[0].body, json!({ "cursor": "", "limit": 100 }));
     let lists = f.calls_to("/review/merge-requests/list");
-    assert_eq!(lists.len(), 1, "{lists:?}");
-    assert_eq!(lists[0].body["author_id"], PLAYER_ID);
-    assert_eq!(lists[0].body["state"], "open");
-    assert_eq!(lists[0].body["repository"], "");
+    let mut asked: Vec<(Value, Value, Value)> =
+        lists.iter().map(|c| (c.body["author_id"].clone(), c.body["state"].clone(), c.body["repository"].clone())).collect();
+    asked.sort_by_key(|a| a.1.to_string());
+    assert_eq!(asked, [(json!(PLAYER_ID), json!("draft"), json!("")), (json!(PLAYER_ID), json!("open"), json!(""))], "one list of the open ones, one of the drafts");
     assert_eq!(f.branch_lists(), [REPO, OTHER], "one listing per distinct repository");
     assert!(page.contains(r#"class="nav-item active" href="/locks""#), "{page}");
+}
+
+#[tokio::test]
+async fn a_lock_whose_branch_holds_only_a_draft_links_the_draft() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
+    let draft = f.merge_request(REPO, "feature/x", "Draft work", PLAYER_ID, "open");
+    f.gateway.state.lock().unwrap().reviews.merge_requests.iter_mut().find(|m| m["id"] == draft.as_str()).unwrap()["draft"] = json!(1);
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page.matches(&mr_link(REPO, &draft, "Draft work")).count(), 1, "{page}");
+    assert!(!page.contains(r#"<span class="dim">None</span>"#), "{page}");
+}
+
+#[tokio::test]
+async fn a_drafts_list_with_more_behind_it_shows_an_unmatched_lock_unknown_never_none() {
+    let f = mine(vec![held(REPO, "game", "Main.umap", "main", false)]).await;
+    for i in 0..=super::MERGE_REQUEST_PAGE {
+        let id = f.merge_request(OTHER, "feature/x", &format!("Art {i}"), PLAYER_ID, "open");
+        f.gateway.state.lock().unwrap().reviews.merge_requests.iter_mut().find(|m| m["id"] == id.as_str()).unwrap()["draft"] = json!(1);
+    }
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
+    assert!(!page.contains(r#"<span class="dim">None</span>"#), "{page}");
 }
 
 #[tokio::test]

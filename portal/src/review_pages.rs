@@ -232,6 +232,11 @@ struct Input<'a> {
     now: u64,
 }
 
+/// The noun of `tab` for a count of several: "drafts" for the drafts tab, the state itself for the others.
+fn plural(tab: &str) -> &str {
+    if tab == "draft" { "drafts" } else { tab }
+}
+
 fn lists(input: Input<'_>) -> Lists {
     let Input { asked, base, who, listed, merged, place, name, branch, now } = input;
     let filter = (!who.is_empty()).then_some(asked.who);
@@ -250,7 +255,7 @@ fn lists(input: Input<'_>) -> Lists {
             label: match w {
                 Who::Review => "Review requested".to_string(),
                 Who::Mine => "Mine".to_string(),
-                Who::All => format!("All {}", asked.tab),
+                Who::All => format!("All {}", plural(asked.tab)),
             },
             count: counts.map(|counts| of(&counts, asked.tab)),
             href: list_href(base, asked.tab, Some(w), ""),

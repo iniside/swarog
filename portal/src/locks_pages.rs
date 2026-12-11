@@ -204,7 +204,7 @@ struct MyRow {
     /// The repository's name, else its id.
     repository: String,
     repository_href: String,
-    /// The user's open merge request from the lock's branch.
+    /// The user's open merge request, draft or not, from the lock's branch.
     merge_request: Option<MergeRequestLink>,
     /// False when the merge requests or the branch names this row needs could not be read.
     merge_request_known: bool,
@@ -222,22 +222,25 @@ struct MyLocksPage {
     next: Option<String>,
 }
 
-/// The user's open merge requests by repository and source branch name, read for the repositories of `locks`.
+/// The user's open merge requests, drafts too, by repository and source branch name, read for the repositories of `locks`.
 struct OpenMergeRequests {
     by_branch: HashMap<(String, String), MergeRequest>,
     /// Repositories with a merge request whose source branch name could not be read: its listing failed, or was cut and
     /// the read by id failed.
     unnamed: HashSet<String>,
-    /// `review.list` held more than one page.
+    /// `review.list` held more than one page of the open ones or of the drafts.
     cut: bool,
 }
 
 impl OpenMergeRequests {
-    async fn read(portal: &Portal, session: &Session, listed: MergeRequestPage, locks: &[Lock]) -> OpenMergeRequests {
+    /// `listed`: the page of the open merge requests that are not drafts and the page of the drafts.
+    async fn read(portal: &Portal, session: &Session, listed: [MergeRequestPage; 2], locks: &[Lock]) -> OpenMergeRequests {
         let held: HashSet<&str> = locks.iter().map(|lock| lock.repository.as_str()).collect();
-        let wanted: Vec<MergeRequest> = listed.items.into_iter().filter(|mr| held.contains(mr.repository.as_str())).collect();
+        let cut = listed.iter().any(|page| !page.next_cursor.is_empty());
+        let items = listed.into_iter().flat_map(|page| page.items);
+        let wanted: Vec<MergeRequest> = items.filter(|mr| held.contains(mr.repository.as_str())).collect();
         let names = names_by_repository(portal, session, wanted.iter().map(|mr| (mr.repository.as_str(), mr.source_branch.as_str()))).await;
-        let mut open = OpenMergeRequests { by_branch: HashMap::new(), unnamed: HashSet::new(), cut: !listed.next_cursor.is_empty() };
+        let mut open = OpenMergeRequests { by_branch: HashMap::new(), unnamed: HashSet::new(), cut };
         for mr in wanted {
             let Some(branches) = names.get(&mr.repository) else {
                 open.unnamed.insert(mr.repository);
@@ -288,8 +291,10 @@ async fn my_locks(
     let cursor = params.ok().and_then(|Query(params)| params.cursor).unwrap_or_default();
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
-    let filter = ListFilter { state: "open", author_id: &session.player_id, ..ListFilter::default() };
-    let (locks, listed) = tokio::join!(portal.gateway.my_locks(&token, &cursor, LOCK_PAGE), review.list(&filter, "", MERGE_REQUEST_PAGE));
+    let open = ListFilter { state: "open", author_id: &session.player_id, ..ListFilter::default() };
+    let draft = ListFilter { state: "draft", author_id: &session.player_id, ..ListFilter::default() };
+    let listed = async { tokio::try_join!(review.list(&open, "", MERGE_REQUEST_PAGE), review.list(&draft, "", MERGE_REQUEST_PAGE)) };
+    let (locks, listed) = tokio::join!(portal.gateway.my_locks(&token, &cursor, LOCK_PAGE), listed);
     let first = (!cursor.is_empty()).then(|| my_href(""));
     let locks = match locks {
         Ok(locks) => locks,
@@ -300,7 +305,7 @@ async fn my_locks(
         }
     };
     let open = match listed {
-        Ok(listed) => Some(OpenMergeRequests::read(&portal, &session, listed, &locks.locks).await),
+        Ok((open, draft)) => Some(OpenMergeRequests::read(&portal, &session, [open, draft], &locks.locks).await),
         Err(error) => {
             tracing::warn!("the open merge requests of {} could not be read: {error}", session.player_id);
             None

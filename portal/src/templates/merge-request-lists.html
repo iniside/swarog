@@ -23,7 +23,7 @@
           <div class="state compact"><div class="state-title">No {{ lists.state }} merge requests</div></div>
           {%- endif %}
         </div>
-        <div class="tbl-foot">Showing {{ lists.rows | length }} of {{ lists.total }} {{ lists.state }}{% if lists.place %} in <span class="mono">{{ lists.place }}</span>{% endif %}.<div class="pager">{% if lists.newer %}<a class="btn sm" href="{{ lists.newer }}">Newer</a>{% else %}<button class="btn sm" type="button" disabled>Newer</button>{% endif %}{% if lists.older %}<a class="btn sm" href="{{ lists.older }}">Older</a>{% else %}<button class="btn sm" type="button" disabled>Older</button>{% endif %}</div></div>
+        <div class="tbl-foot">Showing {{ lists.rows | length }} of {{ lists.total }} {{ lists.state }}{% if lists.state == "draft" %}s{% endif %}{% if lists.place %} in <span class="mono">{{ lists.place }}</span>{% endif %}.<div class="pager">{% if lists.newer %}<a class="btn sm" href="{{ lists.newer }}">Newer</a>{% else %}<button class="btn sm" type="button" disabled>Newer</button>{% endif %}{% if lists.older %}<a class="btn sm" href="{{ lists.older }}">Older</a>{% else %}<button class="btn sm" type="button" disabled>Older</button>{% endif %}</div></div>
       </div>
       {%- if lists.merged is not none %}
       <div class="panel" style="margin-top: 12px">
