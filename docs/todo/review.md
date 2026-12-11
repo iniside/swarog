@@ -8,6 +8,21 @@ _None._
 
 ## Open
 
+### Known limits (lore-portal-review step 18)
+
+- [ ] **Auto-open runs inside the merge-checks loop**
+  The auto-open pass shares the merge-checks worker and its readiness check (modules/review/src/merge_checks.rs:380-385); when merge checks stall, no drafts open. Give it its own worker.
+- [ ] **Branch deleted mid-run still gets a draft**
+  A branch deleted between the worker's read and its commit still gets a draft merge request (the same race exists in create).
+- [ ] **Player purge lifts the one-draft-per-branch rule**
+  A player purge deletes the merge requests they authored, so a branch whose only merge request was purged can get an automatic draft again.
+- [ ] **Admin branches list shows the actor only for pushes**
+  `BRANCHES_SQL` (modules/lore/src/admin_reads.rs:286-288) shows an actor only for branch_pushed rows, though created rows now carry one too.
+- [ ] **Auto-open lost-claim paths untested**
+  No test covers a claim lost to another worker, a generation moved between read and commit, or that the lease is renewed after each call.
+- [ ] **Lore branches planner test fails**
+  `tests::admin::the_branches_read_dates_each_row_through_the_branch_dated_index` fails locally (EXPLAIN does not pick the branch-dated index); not caused by step 18.
+
 ### Known limits (lore-portal-review step 17)
 
 - [ ] **Account names hidden from visitors**
