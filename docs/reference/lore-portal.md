@@ -22,7 +22,9 @@ modules it names). The plan it landed under:
   live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
   `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
   `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility` and `/r/{id}/delete`,
-  each a lore user op through the gateway (`portal/src/manage_pages.rs`).
+  each a lore user op through the gateway (`portal/src/manage_pages.rs`); and the review screens: `/merge-requests`,
+  `/r/{id}/merge-requests`, `/r/{id}/compare`, `/r/{id}/mr/new`, `/r/{id}/mr/{mr}` with `/files`, `/revisions` and
+  their forms, `/r/{id}/locks`, `/locks` and `/notifications`.
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
@@ -32,6 +34,17 @@ badge (a signed-in list adds the Private ones the user may read); a repository t
 repositories" page. A visitor is limited per client address; over the limit the answer is a plain-text 429. A
 visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. Without
 the two variables, browsing requires a session as before.
+
+**Review screens.** A merge request is shown as `!number` (one sequence for every repository) in its crumb,
+heading and Id, on the lists, on My locks and on a notification row that has one. `/merge-requests` (Review
+requested, Mine, All) and a repository's list have Open, Drafts, Merged and Closed tabs; Open holds the open merge
+requests that are not drafts. The repositories list's open merge request count comes from one `review.openCounts`
+call per page, drafts included. Files, folders, a file and History take `?branch=<name>` (the default branch without
+it) with a branch switcher; a name the repository lacks shows a page linking the default branch. On Branches a branch
+that is the source of an open merge request shows Open draft or View merge request instead of New merge request.
+Review opens a draft into the default branch on the first push of a new branch, titled with the branch name and
+authored by the pusher if they read the repository; none when the pusher is unknown, the branch ever had a merge
+request or the repository has no default branch.
 
 ## Configuration
 
@@ -54,7 +67,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore and review user ops (`POST /lore/...`, `api/lore/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore user ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review user op (`review.list` through `review.reopen`, thirteen) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore user ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review user op (fourteen, `review.openCounts` among them) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
 
 ## Client registration
 

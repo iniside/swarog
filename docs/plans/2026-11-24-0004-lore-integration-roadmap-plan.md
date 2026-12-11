@@ -578,6 +578,10 @@ Implementation waits until Step 11 finishes.
   gains the `review` methods. Portal Merge/Squash through a Swarog worker is planned separately after the
   v0.15.0 bump (`docs/todo/lore.md` Portal merge).
 - (d) `[opus]` BFF + `mockup-implementer` views.
+- Status (2026-12-11, [lore-portal-review plan](2026-12-10-1300-lore-portal-review-plan.md)): Step 13 landed, its
+  goldens, baselines and verifyctl run (that plan's Step 15b) still to do. The review ops it added are `review.edit`
+  and `review.openCounts`; the lock views read new lore user ops (`lore.locks`, `lore.myLocks`, `lore.publicLocks`). Merge from the portal stays out (`docs/todo/review.md` Deferred).
+  Reference: [Lore portal](../reference/lore-portal.md).
 
 **Step 14: Docs, tracker, verify gates.**
 - (a) `docs/reference/lore.md` and the feature-tracker row,

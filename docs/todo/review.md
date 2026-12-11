@@ -51,7 +51,7 @@ _None._
 ### Known limits (lore-portal-review step 13c)
 
 - [ ] **Proper UI for opening a merge request**
-  The step 13c entry points work but the owner judged the UI poor (2026-12-11 live test): a header button that lands on the compare picker, per-row Compare / New merge request buttons on the branches page, and free-text branch inputs with a datalist. Redesign the flow properly (mockup first), e.g. a branch picker in the new-merge-request form and a link to the existing open MR instead of "New merge request" when one exists.
+  The step 13c entry points work but the owner judged the UI poor (2026-12-11 live test): a header button that lands on the compare picker, per-row Compare / New merge request buttons on the branches page, and free-text branch inputs with a datalist. Redesign the flow properly (mockup first), e.g. a branch picker in the new-merge-request form. The branches page already links a branch's open merge request instead of "New merge request" (step 20).
 
 - [ ] **File diff: mixed line endings misreported**
   `line_ending` (portal/src/pages_history.rs) calls a file CRLF when any line ends in CRLF, so a mixed file whose endings flip shows "No line changes." with no note, and an LF file gaining one CRLF line gets an "LF to CRLF" note.
@@ -131,7 +131,8 @@ _None._
   Each view of an open merge request's Conversation page streams the whole `RevisionDiff` (up to 1,000 entries) to
   decide mergeability. A cache keyed by the two heads, or a conflicts-only read, would spare loreserver.
 - [ ] **No stale badge on the merge box's locks**
-  The portal's `Lock` carries no stale flag, so a stale lock counts like a live one. Step 12 builds the locks screens.
+  The portal's `Lock` carries the stale flag, but the merge box (`portal/src/merge_box.rs`) does not show it, so a stale
+  lock counts like a live one.
 - [ ] **The merge box's conflict list is not capped**
   Every conflicting path is listed, up to the diff's 1,000 entries; a long list has no "show more".
 - [ ] **The paths hidden in linked content are not capped**

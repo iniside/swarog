@@ -114,7 +114,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   list still answers), and the lock count (`None` without the bridge). The user ops (`loreapi::User`, through the
   gateway with a user token; `modules/lore/src/user.rs`, `members.rs`) are `list`, `create`, `delete`, `members`,
   `addMember`, `changeMember`, `removeMember` (these four need `admin` or `owner`; without `read` NotFound), `protect` (`set-protected`),
-  `setVisibility` (`owner`), `users` (`read`; at most 256 user ids to `{id, handle, display_name}` from one accounts lookup, unknown ids left out) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
+  `setVisibility` (`owner`), `locks` (`read`; a repository's locks as the bridge last saw them, one branch or all), `myLocks` (the caller's locks in the repositories they read; both Unavailable without the bridge), `users` (`read`; at most 256 user ids to `{id, handle, display_name}` from one accounts lookup, unknown ids left out) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
   when unset), with `publicLocks` beside it (a repository that client reads, else NotFound). `create` (global `create-repo`) and `delete` (`owner`) write a `lore.repository_intents` row, then call
   loreserver with the bridge's service token; the bridge client's register or unregister then acts as that intent's
   user. The admin Access tab shows a repository's holders by name
@@ -169,7 +169,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `/review/merge-requests` (`api/review/api/src/lib.rs`): list, open_counts, get, create, ready, edit, set_reviewers,
   comment, resolve, review, viewed, viewed_files, close, reopen. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or
   empty, and its `counts` carry `draft` beside `open`. `open_counts` answers the open merge requests, drafts included, of up to
-  `MAX_COUNTED_REPOSITORIES` repositories in one call and leaves out those the caller cannot read. Every op asks `AuthzQuery` for `read` on the repository (authz kind
+  `MAX_COUNTED_REPOSITORIES` repositories in one call and leaves out those the caller cannot read. `list` with an empty `repository` reads every repository the caller may read, filtered by `author_id` and `reviewer_id` (user ids). `edit` (author only, open only) replaces the title and description and emits `review.updated`; a comment on a line names its `side` (`old` or `new`). Every op asks `AuthzQuery` for `read` on the repository (authz kind
   `lore`); a merge request in a repository the caller cannot read is NotFound. `requires` authz, lore and accounts:
   `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer handles through
   `accountsapi::Directory` before its transaction opens; `create` and `set_reviewers` refuse a reviewer who lacks
