@@ -2,6 +2,7 @@ use lifecycle::Ddl;
 use sqlx::PgPool;
 
 use crate::item_schema::ITEM_DDL;
+use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::purge_schema::PURGE_DDL;
 
 /// `pg_trgm` lives in schema `tracker`, so `DROP SCHEMA tracker CASCADE` drops it with the
@@ -13,7 +14,7 @@ use crate::purge_schema::PURGE_DDL;
 /// Plain `uuid` user columns, no cross-module FK.
 ///
 /// A deleted user's tombstone stays for good. A user's lock is `pg_advisory_xact_lock(1953655669,
-/// hashtext(user_id::text))` (`0x74726b75`, "trku"). `insert_project` and `create_item` take the users' locks and
+/// hashtext(user_id::text))` (`0x74726b75`, "trku"). `insert_project` and every item write take the users' locks and
 /// check the tombstones in one transaction, as the sweep deletes under the same lock, so a row inserted
 /// without seeing the tombstone commits before the sweep reads the user's rows. Each statement of
 /// a VOLATILE function reads a fresh snapshot, so the sweep's delete sees what committed while it
@@ -132,7 +133,12 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
 ON CONFLICT (name) DO NOTHING;"#;
 
 /// Columns added to a table after its first release; `migrate` refuses a table without one.
-const ADDED_COLUMNS: [(&str, &str); 2] = [("projects", "next_n"), ("items", "on_behalf_of_deleted")];
+pub(crate) const ADDED_COLUMNS: [(&str, &str); 4] = [
+    ("projects", "next_n"),
+    ("items", "on_behalf_of_deleted"),
+    ("items", "decision_subject"),
+    ("item_history", "on_behalf_of_deleted"),
+];
 
 /// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`]. An absent table passes;
 /// the DDL creates it.
@@ -164,6 +170,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     Ddl::new(pool)
         .sql(SCHEMA_DDL)
         .sql(ITEM_DDL)
+        .sql(ITEM_WRITE_DDL)
         .sql(PURGE_DDL)
         .index(
             "tracker.projects_key_idx",

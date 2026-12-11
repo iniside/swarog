@@ -1,24 +1,25 @@
-//! The item ops (`trackerapi::Items`). Every handle a write names resolves, and its user's role on
-//! the project is checked, before the write's one statement (`tracker.create_item`), which locks the
-//! users, checks their tombstones, locks the project row and checks the vocabulary and the area.
+//! The item create and read (`trackerapi::Items`; the other writes are `item_writes.rs`). Every
+//! handle a write names resolves, and its user's role on the project is checked, before the write's
+//! one statement (`tracker.create_item`), which locks the users, checks their tombstones, locks the
+//! project row and checks the vocabulary and the area.
 
 #![allow(clippy::too_many_arguments)]
 
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use authzapi::{Principal, PrincipalKind};
+use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Item, Items, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES, MAX_MODEL_BYTES, MAX_TITLE_BYTES,
-    STATE_OPEN, WRITE,
+    check_key, Item, Items, ACTIONS, AUTHZ_KIND, CREATE_PROJECT, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    MAX_MODEL_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
+use crate::item_writes::{SetFields, SetState};
 use crate::members::UNKNOWN_USER_NAME;
-use crate::service::{
-    authz, holds, internal, is_uuid, project_actions, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED,
-};
+use crate::service::{authz, holds, internal, is_uuid, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED};
+use crate::store::ProjectRow;
 
 pub(crate) const UNKNOWN_ITEM: &str = "tracker: unknown item";
 pub(crate) const MAY_NOT_WRITE: &str = "tracker: this needs write on the project";
@@ -40,32 +41,73 @@ pub(crate) struct CreateItem {
     pub(crate) model: String,
 }
 
-/// Every cap of a create, checked before its first pool, authz or directory call.
-fn check_create(new: &CreateItem) -> Result<(), Error> {
-    if new.title.is_empty() || new.title.len() > MAX_TITLE_BYTES {
+/// The item fields a write may give; an empty one is not given.
+pub(crate) struct GivenFields<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) body: &'a str,
+    pub(crate) flags: &'a [String],
+    pub(crate) area: &'a str,
+    pub(crate) owner: &'a str,
+    pub(crate) delegate: &'a str,
+}
+
+pub(crate) fn check_title(title: &str) -> Result<(), Error> {
+    if title.len() > MAX_TITLE_BYTES {
         return Err(Error::invalid(format!("title: 1 to {MAX_TITLE_BYTES} bytes")));
     }
-    if new.body.len() > MAX_BODY_BYTES {
-        return Err(Error::invalid(format!("body: at most {MAX_BODY_BYTES} bytes")));
-    }
-    if new.flags.len() > MAX_FLAGS {
-        return Err(Error::invalid(format!("flags: at most {MAX_FLAGS}")));
-    }
-    if new.flags.iter().enumerate().any(|(i, flag)| new.flags[..i].contains(flag)) {
-        return Err(Error::invalid(REPEATED_FLAG));
-    }
-    if new.model.len() > MAX_MODEL_BYTES {
+    Ok(())
+}
+
+pub(crate) fn check_model(model: &str) -> Result<(), Error> {
+    if model.len() > MAX_MODEL_BYTES {
         return Err(Error::invalid(format!("model: at most {MAX_MODEL_BYTES} bytes")));
     }
-    for (field, handle) in [("owner", &new.owner), ("delegate", &new.delegate), ("on_behalf_of", &new.on_behalf_of)] {
+    Ok(())
+}
+
+pub(crate) fn check_handles(handles: &[(&str, &str)]) -> Result<(), Error> {
+    for (field, handle) in handles {
         if handle.len() > MAX_HANDLE_BYTES {
             return Err(Error::invalid(format!("{field}: at most {MAX_HANDLE_BYTES} bytes")));
         }
     }
-    if !new.area.is_empty() && !is_uuid(&new.area) {
+    Ok(())
+}
+
+/// Every cap of the fields a create or a field write gives, checked before its first pool, authz
+/// or directory call.
+pub(crate) fn check_fields(given: &GivenFields, model: &str, on_behalf_of: &str) -> Result<(), Error> {
+    check_title(given.title)?;
+    if given.body.len() > MAX_BODY_BYTES {
+        return Err(Error::invalid(format!("body: at most {MAX_BODY_BYTES} bytes")));
+    }
+    if given.flags.len() > MAX_FLAGS {
+        return Err(Error::invalid(format!("flags: at most {MAX_FLAGS}")));
+    }
+    if given.flags.iter().enumerate().any(|(i, flag)| given.flags[..i].contains(flag)) {
+        return Err(Error::invalid(REPEATED_FLAG));
+    }
+    check_model(model)?;
+    check_handles(&[("owner", given.owner), ("delegate", given.delegate), ("on_behalf_of", on_behalf_of)])?;
+    if !given.area.is_empty() && !is_uuid(given.area) {
         return Err(Error::invalid(MALFORMED_AREA));
     }
     Ok(())
+}
+
+fn check_create(new: &CreateItem) -> Result<(), Error> {
+    if new.title.is_empty() {
+        return Err(Error::invalid(format!("title: 1 to {MAX_TITLE_BYTES} bytes")));
+    }
+    let given = GivenFields {
+        title: &new.title,
+        body: &new.body,
+        flags: &new.flags,
+        area: &new.area,
+        owner: &new.owner,
+        delegate: &new.delegate,
+    };
+    check_fields(&given, &new.model, &new.on_behalf_of)
 }
 
 /// `KEY-n` as the project key and `n`; `None` for anything else.
@@ -79,7 +121,7 @@ fn parse_key(key: &str) -> Option<(&str, i64)> {
 }
 
 /// The refusal of a live-row check: `what` names the field, `live` the rows it may name.
-fn refused(what: Refusal, live: &str) -> Error {
+pub(crate) fn refused(what: Refusal, live: &str) -> Error {
     let live = if live.is_empty() { "none" } else { live };
     Error::invalid(match what {
         Refusal::Type => format!("item_type: not one of {live}"),
@@ -92,9 +134,23 @@ fn refused(what: Refusal, live: &str) -> Error {
 
 /// A user a write names, resolved: its id and handle.
 #[derive(Clone)]
-struct Named {
-    id: String,
-    handle: String,
+pub(crate) struct Named {
+    pub(crate) id: String,
+    pub(crate) handle: String,
+}
+
+pub(crate) fn id_of(named: &Option<Named>) -> String {
+    named.as_ref().map(|n| n.id.clone()).unwrap_or_default()
+}
+
+/// The refusal of a write whose statement found `user` deleted: Forbidden for the caller, else
+/// Invalid naming the first field of `stored` (field, stored id) holding the user.
+pub(crate) fn purged(user: &str, caller: &Principal, stored: &[(&str, &str)]) -> Error {
+    if user == caller.id {
+        return Error::forbidden(USER_PURGED);
+    }
+    let field = stored.iter().find(|(_, id)| *id == user).map(|(field, _)| *field).unwrap_or("a user");
+    Error::invalid(format!("{field}: the user is deleted"))
 }
 
 fn shown(handles: &HashMap<String, String>, id: &Option<String>) -> String {
@@ -106,7 +162,7 @@ fn shown(handles: &HashMap<String, String>, id: &Option<String>) -> String {
 
 impl Projects {
     /// The user whose handle is `handle`, holding a role on `project`; `None` for an empty handle.
-    async fn named_member(&self, field: &str, project: &str, handle: String) -> Result<Option<Named>, Error> {
+    pub(crate) async fn named_member(&self, field: &str, project: &str, handle: String) -> Result<Option<Named>, Error> {
         if handle.is_empty() {
             return Ok(None);
         }
@@ -116,7 +172,7 @@ impl Projects {
         let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
         let held = self.query.actions(principal, AUTHZ_KIND.into(), Some(project.to_string())).await.map_err(authz)?;
         // A global role on the kind is no role on the project.
-        if !held.resource.iter().any(|action| project_actions(&held).contains(action)) {
+        if !held.resource.iter().any(|action| action != CREATE_PROJECT && ACTIONS.contains(&action.as_str())) {
             return Err(Error::invalid(format!("{field}: holds no role on the project")));
         }
         Ok(Some(Named { id: found.user_id, handle: found.handle }))
@@ -140,7 +196,6 @@ impl Projects {
         let creator = self.handles(vec![caller.id.clone()]).await?.remove(&caller.id);
         let creator = Named { id: caller.id.clone(), handle: creator.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()) };
         let owner = owner.unwrap_or_else(|| creator.clone());
-        let id_of = |named: &Option<Named>| named.as_ref().map(|n| n.id.clone()).unwrap_or_default();
         let handle_of = |named: &Option<Named>| named.as_ref().map(|n| n.handle.clone()).unwrap_or_default();
         let stored = NewItem {
             project: row.id.clone(),
@@ -158,16 +213,9 @@ impl Projects {
         };
         let (id, key, at) = match item_store::create(&self.pipe, &stored).await.map_err(internal)? {
             Created::Item { id, key, at } => (id, key, at),
-            Created::Purged(user) if user == caller.id => return Err(Error::forbidden(USER_PURGED)),
             Created::Purged(user) => {
-                let field = if user == stored.on_behalf_of {
-                    "on_behalf_of"
-                } else if user == stored.owner {
-                    "owner"
-                } else {
-                    "delegate"
-                };
-                return Err(Error::invalid(format!("{field}: the user is deleted")));
+                let named = [("on_behalf_of", &*stored.on_behalf_of), ("owner", &*stored.owner), ("delegate", &*stored.delegate)];
+                return Err(purged(&user, &caller, &named));
             }
             Created::Gone => return Err(Error::not_found(UNKNOWN_PROJECT)),
             Created::Pending => return Err(Error::unavailable(REGISTRATION_PENDING)),
@@ -189,6 +237,7 @@ impl Projects {
             flags: stored.flags,
             area: stored.area,
             state: STATE_OPEN.to_string(),
+            decision_subject: String::new(),
             owner: owner.handle,
             delegate: handle_of(&delegate),
             version: 1,
@@ -200,27 +249,39 @@ impl Projects {
         })
     }
 
-    pub(crate) async fn item_get(&self, caller: Principal, key: String) -> Result<Item, Error> {
-        let Some((project_key, n)) = parse_key(&key) else {
+    /// The item `key`, its project's row and what `caller` holds there, when the caller can read
+    /// it; NotFound otherwise.
+    pub(crate) async fn readable_item(&self, caller: &Principal, key: &str) -> Result<(ProjectRow, Actions, ItemRow), Error> {
+        let Some((project_key, n)) = parse_key(key) else {
             return Err(Error::not_found(UNKNOWN_ITEM));
         };
         let Some((project, item)) = item_store::by_key(&self.pipe, project_key, n).await.map_err(internal)? else {
             return Err(Error::not_found(UNKNOWN_ITEM));
         };
-        self.readable(&caller, project).await.map_err(|e| match e.status {
+        let (project, held) = self.readable(caller, project).await.map_err(|e| match e.status {
             opsapi::Status::NotFound => Error::not_found(UNKNOWN_ITEM),
             _ => e,
         })?;
+        Ok((project, held, item))
+    }
+
+    /// The handles of every user `item` names.
+    pub(crate) async fn item_handles(&self, item: &ItemRow) -> Result<HashMap<String, String>, Error> {
         let ids = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of];
         let mut ids: Vec<String> = ids.into_iter().flatten().cloned().collect();
         ids.sort();
         ids.dedup();
-        let handles = self.handles(ids).await?;
+        self.handles(ids).await
+    }
+
+    pub(crate) async fn item_get(&self, caller: Principal, key: String) -> Result<Item, Error> {
+        let (_, _, item) = self.readable_item(&caller, &key).await?;
+        let handles = self.item_handles(&item).await?;
         Ok(item_of(item, &handles))
     }
 }
 
-fn item_of(row: ItemRow, handles: &HashMap<String, String>) -> Item {
+pub(crate) fn item_of(row: ItemRow, handles: &HashMap<String, String>) -> Item {
     let created_by = match row.created_by {
         None => UNKNOWN_USER_NAME.to_string(),
         some => shown(handles, &some),
@@ -243,6 +304,7 @@ fn item_of(row: ItemRow, handles: &HashMap<String, String>) -> Item {
         flags: row.flags,
         area: row.area,
         state: row.state,
+        decision_subject: row.decision_subject,
         version: row.version,
         model: row.model,
         created_at: row.created_at,
@@ -273,5 +335,54 @@ impl Items for Projects {
 
     async fn get_item(&self, identity: Identity, key: String) -> Result<Item, Error> {
         self.item_get(user(&identity)?, key).await
+    }
+
+    async fn set_fields(
+        &self,
+        identity: Identity,
+        key: String,
+        expected_version: i64,
+        title: String,
+        body: String,
+        item_type: String,
+        priority: String,
+        flags: Vec<String>,
+        area: String,
+        owner: String,
+        delegate: String,
+        clear: Vec<String>,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Item, Error> {
+        let write = SetFields {
+            key,
+            expected_version,
+            title,
+            body,
+            item_type,
+            priority,
+            flags,
+            area,
+            owner,
+            delegate,
+            clear,
+            on_behalf_of,
+            model,
+        };
+        self.item_set_fields(user(&identity)?, write).await
+    }
+
+    async fn set_state(
+        &self,
+        identity: Identity,
+        key: String,
+        expected_version: i64,
+        state: String,
+        subject: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Item, Error> {
+        let write = SetState { key, expected_version, state, subject, on_behalf_of, model };
+        self.item_set_state(user(&identity)?, write).await
     }
 }

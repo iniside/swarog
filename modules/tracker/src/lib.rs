@@ -1,10 +1,10 @@
 //! `tracker` — the agent tracker: projects (each an authz resource of kind `tracker`), their
 //! areas, the global item vocabulary (types, flags, priorities) that `migrate` seeds and the
 //! operator edits, and the items of a project. Schema, extension and seed: `schema.rs`, the item
-//! tables `item_schema.rs`, the purge sweep `purge_schema.rs`. `start` declares the kind and
+//! tables `item_schema.rs` and `item_write_schema.rs`, the purge sweep `purge_schema.rs`. `start` declares the kind and
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
 //! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
-//! ops `items.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
+//! ops `items.rs` and `item_writes.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
 
 mod area_store;
 mod areas;
@@ -12,6 +12,8 @@ pub mod conformance;
 mod catalog;
 mod item_schema;
 mod item_store;
+mod item_write_schema;
+mod item_writes;
 mod items;
 mod members;
 mod purge;
@@ -27,6 +29,8 @@ mod schema_tests;
 mod areas_tests;
 #[cfg(test)]
 mod item_purge_tests;
+#[cfg(test)]
+mod item_writes_tests;
 #[cfg(test)]
 mod items_tests;
 #[cfg(test)]

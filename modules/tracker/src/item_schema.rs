@@ -1,8 +1,10 @@
 //! The item tables and the item create. An item belongs to one project and its `n` comes from the
 //! project row's `next_n`, bumped under that row's lock only after every check passed, so a refused
-//! create takes no number. `on_behalf_of_deleted` marks an `on_behalf_of` the purge sweep cleared. `item_history` keeps one row per version: the writer (NULL for a
-//! deleted user or the purge sweep), the reason and the field changes as `{"field": [old, new]}`,
-//! a user only as an id under `owner`, `delegate`, `claimed_by` or `claimed_for`.
+//! create takes no number. `on_behalf_of_deleted` marks an `on_behalf_of` the purge sweep
+//! cleared, in `items` and in `item_history`. `item_history` keeps one row per version: the
+//! writer (NULL for a deleted user or the purge sweep), the reason and the field changes as
+//! `{"field": [old, new]}`, a user only as an id under `owner`, `delegate`, `claimed_by` or
+//! `claimed_for`. `decision_subject` is set exactly while the item is `needs-decision`.
 
 pub(crate) const ITEM_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker.items (
@@ -27,7 +29,10 @@ CREATE TABLE IF NOT EXISTS tracker.items (
     model        text        NOT NULL DEFAULT '' CONSTRAINT items_model_check CHECK (octet_length(model) <= 64),
     version      bigint      NOT NULL DEFAULT 1,
     created_at   timestamptz NOT NULL DEFAULT now(),
-    updated_at   timestamptz NOT NULL DEFAULT now()
+    updated_at   timestamptz NOT NULL DEFAULT now(),
+    decision_subject text,
+    CONSTRAINT items_decision_subject_check CHECK ((state = 'needs-decision') = (decision_subject IS NOT NULL)
+        AND octet_length(decision_subject) BETWEEN 1 AND 1024)
 );
 
 CREATE TABLE IF NOT EXISTS tracker.item_history (
@@ -35,6 +40,7 @@ CREATE TABLE IF NOT EXISTS tracker.item_history (
     version      bigint      NOT NULL,
     actor        uuid,
     on_behalf_of uuid,
+    on_behalf_of_deleted boolean NOT NULL DEFAULT false,
     model        text        NOT NULL DEFAULT '',
     at           timestamptz NOT NULL DEFAULT now(),
     reason       text        NOT NULL,
@@ -47,6 +53,99 @@ LANGUAGE sql STABLE AS $$
     SELECT to_char(p_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
 $$;
 
+-- The item as every read and write answers it, its users as ids.
+CREATE OR REPLACE FUNCTION tracker.item_columns(p_id uuid)
+RETURNS TABLE(out_id text, out_title text, out_body text, out_type text, out_priority text, out_flags text[],
+              out_area text, out_state text, out_owner text, out_delegate text, out_created_by text,
+              out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text, out_version bigint,
+              out_created_at text, out_updated_at text, out_decision_subject text)
+LANGUAGE sql STABLE AS $$
+    SELECT i.id::text, i.title, i.body, i.type, coalesce(i.priority, ''), i.flags, coalesce(i.area_id::text, ''),
+           i.state, i.owner::text, i.delegate::text, i.created_by::text, i.on_behalf_of::text, i.on_behalf_of_deleted,
+           i.model, i.version, tracker.utc_text(i.created_at), tracker.utc_text(i.updated_at),
+           coalesce(i.decision_subject, '')
+    FROM tracker.items i WHERE i.id = p_id
+$$;
+
+-- Locks every user of p_users ascending by hashtext and answers the first one, in array order,
+-- that has a tombstone; NULL when none has.
+CREATE OR REPLACE FUNCTION tracker.lock_users(p_users uuid[]) RETURNS uuid
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_user uuid;
+BEGIN
+    FOR v_user IN
+        SELECT u FROM (SELECT DISTINCT u FROM unnest(p_users) AS u WHERE u IS NOT NULL) stored
+        ORDER BY hashtext(u::text), u
+    LOOP
+        PERFORM pg_advisory_xact_lock(1953655669, hashtext(v_user::text));
+    END LOOP;
+    SELECT u INTO v_user FROM unnest(p_users) WITH ORDINALITY AS a(u, o)
+    WHERE EXISTS (SELECT 1 FROM tracker.purged_users WHERE user_id = a.u) ORDER BY o LIMIT 1;
+    RETURN v_user;
+END;
+$$;
+
+-- The first live-row check a NULL-for-unchecked value fails, with the live rows it may name;
+-- no row when every one passes. Each live row it matched stays locked FOR SHARE.
+CREATE OR REPLACE FUNCTION tracker.check_vocabulary(p_type text, p_priority text, p_flags text[], p_project uuid,
+                                                    p_area uuid)
+RETURNS TABLE(refusal text, live text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_archived boolean;
+BEGIN
+    IF p_type IS NOT NULL THEN
+        PERFORM 1 FROM tracker.types WHERE name = p_type AND NOT archived FOR SHARE;
+        IF NOT FOUND THEN
+            RETURN QUERY SELECT 'type'::text,
+                (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.types WHERE NOT archived);
+            RETURN;
+        END IF;
+    END IF;
+    IF p_priority IS NOT NULL THEN
+        PERFORM 1 FROM tracker.priorities WHERE name = p_priority AND NOT archived FOR SHARE;
+        IF NOT FOUND THEN
+            RETURN QUERY SELECT 'priority'::text,
+                (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.priorities WHERE NOT archived);
+            RETURN;
+        END IF;
+    END IF;
+    IF p_flags IS NOT NULL AND (SELECT count(*) FROM (SELECT 1 FROM tracker.flags WHERE name = ANY(p_flags)
+                                                       AND NOT archived FOR SHARE) matched) <> cardinality(p_flags) THEN
+        RETURN QUERY SELECT 'flags'::text,
+            (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.flags WHERE NOT archived);
+        RETURN;
+    END IF;
+    IF p_area IS NOT NULL THEN
+        SELECT a.archived INTO v_archived FROM tracker.areas a WHERE a.id = p_area AND a.project_id = p_project FOR SHARE;
+        IF NOT FOUND OR v_archived THEN
+            RETURN QUERY SELECT CASE WHEN v_archived THEN 'area-archived' ELSE 'area' END,
+                (SELECT string_agg(a.id::text || ' (' || a.name || ')', ', ' ORDER BY a.name COLLATE "C")
+                 FROM tracker.areas a WHERE a.project_id = p_project AND NOT a.archived);
+            RETURN;
+        END IF;
+    END IF;
+END;
+$$;
+
+-- The history changes from p_old to p_new: `{"field": [old, new]}` for every field that differs.
+CREATE OR REPLACE FUNCTION tracker.item_changes(p_old tracker.items, p_new tracker.items) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT coalesce(jsonb_object_agg(f, jsonb_build_array(o, n)), '{}') FROM (VALUES
+        ('title', to_jsonb(p_old.title), to_jsonb(p_new.title)),
+        ('body', to_jsonb(p_old.body), to_jsonb(p_new.body)),
+        ('type', to_jsonb(p_old.type), to_jsonb(p_new.type)),
+        ('priority', to_jsonb(p_old.priority), to_jsonb(p_new.priority)),
+        ('flags', to_jsonb(p_old.flags), to_jsonb(p_new.flags)),
+        ('area', to_jsonb(p_old.area_id::text), to_jsonb(p_new.area_id::text)),
+        ('state', to_jsonb(p_old.state), to_jsonb(p_new.state)),
+        ('decision_subject', to_jsonb(p_old.decision_subject), to_jsonb(p_new.decision_subject)),
+        ('owner', to_jsonb(p_old.owner::text), to_jsonb(p_new.owner::text)),
+        ('delegate', to_jsonb(p_old.delegate::text), to_jsonb(p_new.delegate::text))
+    ) AS c(f, o, n) WHERE o IS DISTINCT FROM n
+$$;
+
 CREATE OR REPLACE FUNCTION tracker.create_item(
     p_project uuid, p_title text, p_body text, p_type text, p_priority text, p_flags text[], p_area uuid,
     p_owner uuid, p_delegate uuid, p_actor uuid, p_on_behalf_of uuid, p_model text)
@@ -56,22 +155,15 @@ DECLARE
     v_user uuid;
     v_key text;
     v_granted boolean;
-    v_archived boolean;
+    v_refusal text;
+    v_live text;
     v_n bigint;
     v_id uuid := gen_random_uuid();
     v_at timestamptz;
 BEGIN
-    FOR v_user IN
-        SELECT u FROM (SELECT DISTINCT u FROM unnest(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]) AS u
-                       WHERE u IS NOT NULL) stored
-        ORDER BY hashtext(u::text), u
-    LOOP
-        PERFORM pg_advisory_xact_lock(1953655669, hashtext(v_user::text));
-    END LOOP;
-    -- The actor is checked first, so a deleted caller is answered as such whoever else is deleted.
-    SELECT u INTO v_user FROM unnest(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]) WITH ORDINALITY AS a(u, o)
-    WHERE EXISTS (SELECT 1 FROM tracker.purged_users WHERE user_id = a.u) ORDER BY o LIMIT 1;
-    IF FOUND THEN
+    -- Of the users of the write the actor comes first, so a deleted caller is answered as such.
+    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]);
+    IF v_user IS NOT NULL THEN
         RETURN QUERY SELECT 'purged'::text, v_user::text, NULL::text, NULL::text, NULL::text;
         RETURN;
     END IF;
@@ -85,39 +177,10 @@ BEGIN
         RETURN QUERY SELECT 'pending'::text, NULL::text, NULL::text, NULL::text, NULL::text;
         RETURN;
     END IF;
-
-    PERFORM 1 FROM tracker.types WHERE name = p_type AND NOT archived FOR SHARE;
-    IF NOT FOUND THEN
-        RETURN QUERY SELECT 'type'::text,
-            (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.types WHERE NOT archived),
-            NULL::text, NULL::text, NULL::text;
+    SELECT c.refusal, c.live INTO v_refusal, v_live FROM tracker.check_vocabulary(p_type, p_priority, p_flags, p_project, p_area) c;
+    IF v_refusal IS NOT NULL THEN
+        RETURN QUERY SELECT v_refusal, v_live, NULL::text, NULL::text, NULL::text;
         RETURN;
-    END IF;
-    IF p_priority IS NOT NULL THEN
-        PERFORM 1 FROM tracker.priorities WHERE name = p_priority AND NOT archived FOR SHARE;
-        IF NOT FOUND THEN
-            RETURN QUERY SELECT 'priority'::text,
-                (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.priorities WHERE NOT archived),
-                NULL::text, NULL::text, NULL::text;
-            RETURN;
-        END IF;
-    END IF;
-    IF (SELECT count(*) FROM (SELECT 1 FROM tracker.flags WHERE name = ANY(p_flags) AND NOT archived FOR SHARE) live)
-        <> cardinality(p_flags) THEN
-        RETURN QUERY SELECT 'flags'::text,
-            (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.flags WHERE NOT archived),
-            NULL::text, NULL::text, NULL::text;
-        RETURN;
-    END IF;
-    IF p_area IS NOT NULL THEN
-        SELECT a.archived INTO v_archived FROM tracker.areas a WHERE a.id = p_area AND a.project_id = p_project FOR SHARE;
-        IF NOT FOUND OR v_archived THEN
-            RETURN QUERY SELECT CASE WHEN v_archived THEN 'area-archived' ELSE 'area' END,
-                (SELECT string_agg(a.id::text || ' (' || a.name || ')', ', ' ORDER BY a.name COLLATE "C")
-                 FROM tracker.areas a WHERE a.project_id = p_project AND NOT a.archived),
-                NULL::text, NULL::text, NULL::text;
-            RETURN;
-        END IF;
     END IF;
 
     UPDATE tracker.projects SET next_n = next_n + 1 WHERE id = p_project RETURNING next_n INTO v_n;
@@ -139,4 +202,5 @@ BEGIN
         'delegate', jsonb_build_array(NULL::text, p_delegate::text)));
     RETURN QUERY SELECT 'ok'::text, NULL::text, v_id::text, v_key || '-' || v_n, tracker.utc_text(v_at);
 END;
-$$;"#;
+$$;
+"#;

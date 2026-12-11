@@ -2,6 +2,7 @@
 //! is a canonical uuid.
 
 use pgpipe::tokio_postgres::types::Type;
+use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
 
 use crate::store::ProjectRow;
@@ -39,7 +40,7 @@ pub(crate) enum Created {
     Unexpected(String),
 }
 
-/// The live-row check a create failed.
+/// The live-row check a write failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {
     Type,
@@ -72,6 +73,174 @@ pub(crate) struct ItemRow {
     pub(crate) version: i64,
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
+    /// Empty unless the state is `needs-decision`.
+    pub(crate) decision_subject: String,
+}
+
+impl ItemRow {
+    /// The `tracker.item_columns` of `row` from column `at` on.
+    fn from_row(row: &Row, at: usize, key: String, project: String) -> ItemRow {
+        ItemRow {
+            id: row.get(at),
+            key,
+            project,
+            title: row.get(at + 1),
+            body: row.get(at + 2),
+            item_type: row.get(at + 3),
+            priority: row.get(at + 4),
+            flags: row.get(at + 5),
+            area: row.get(at + 6),
+            state: row.get(at + 7),
+            owner: row.get(at + 8),
+            delegate: row.get(at + 9),
+            created_by: row.get(at + 10),
+            on_behalf_of: row.get(at + 11),
+            on_behalf_of_deleted: row.get(at + 12),
+            model: row.get(at + 13),
+            version: row.get(at + 14),
+            created_at: row.get(at + 15),
+            updated_at: row.get(at + 16),
+            decision_subject: row.get(at + 17),
+        }
+    }
+}
+
+/// What [`set_fields`] stores; an empty field is not given, `clear` names the fields to clear.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FieldsWrite {
+    pub(crate) item: String,
+    pub(crate) expected_version: i64,
+    pub(crate) title: String,
+    pub(crate) body: String,
+    pub(crate) item_type: String,
+    pub(crate) priority: String,
+    pub(crate) flags: Vec<String>,
+    pub(crate) area: String,
+    pub(crate) owner: String,
+    pub(crate) delegate: String,
+    pub(crate) clear: Vec<String>,
+    pub(crate) actor: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+}
+
+/// What [`set_state`] stores; an empty `subject` or `on_behalf_of` is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StateWrite {
+    pub(crate) item: String,
+    pub(crate) expected_version: i64,
+    pub(crate) state: String,
+    pub(crate) subject: String,
+    /// The actor holds `decide` on the project.
+    pub(crate) may_decide: bool,
+    pub(crate) actor: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+}
+
+/// What an item write answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Written {
+    Item(ItemRow),
+    /// A user of the write is deleted.
+    Purged(String),
+    /// The item is gone.
+    Gone,
+    /// The item is at this version, not the expected one.
+    Stale(i64),
+    /// The write changes nothing.
+    Unchanged,
+    /// The item is `needs-decision` and the actor may not decide.
+    MayNotDecide,
+    /// Entering this state needs a link the item does not have.
+    NeedsLink(String),
+    Refused { what: Refusal, live: String },
+    Unexpected(String),
+}
+
+fn refusal(status: &str) -> Option<Refusal> {
+    Some(match status {
+        "type" => Refusal::Type,
+        "priority" => Refusal::Priority,
+        "flags" => Refusal::Flags,
+        "area" => Refusal::Area,
+        "area-archived" => Refusal::AreaArchived,
+        _ => return None,
+    })
+}
+
+fn written(row: &Row, key: &str, project: &str) -> Written {
+    let status: String = row.get(0);
+    let detail: Option<String> = row.get(1);
+    let detail = detail.unwrap_or_default();
+    match status.as_str() {
+        "ok" => Written::Item(ItemRow::from_row(row, 2, key.to_string(), project.to_string())),
+        "purged" => Written::Purged(detail),
+        "gone" => Written::Gone,
+        "stale" => match detail.parse() {
+            Ok(version) => Written::Stale(version),
+            Err(_) => Written::Unexpected(format!("stale {detail}")),
+        },
+        "unchanged" => Written::Unchanged,
+        "decide" => Written::MayNotDecide,
+        "link" => Written::NeedsLink(detail),
+        other => match refusal(other) {
+            Some(what) => Written::Refused { what, live: detail },
+            None => Written::Unexpected(status),
+        },
+    }
+}
+
+/// Changes the fields of the item `key` of `project` in `tracker.set_item_fields`'s one
+/// transaction (`item_write_schema.rs`).
+pub(crate) async fn set_fields(pipe: &Pipe, write: &FieldsWrite, key: &str, project: &str) -> Result<Written, Error> {
+    let sql = "SELECT * FROM tracker.set_item_fields($1::uuid, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), \
+               NULLIF($6, ''), NULLIF($7::text[], '{}'), NULLIF($8, '')::uuid, NULLIF($9, '')::uuid, \
+               NULLIF($10, '')::uuid, $11::text[], $12::uuid, NULLIF($13, '')::uuid, $14)";
+    let row = pipe
+        .query_one(
+            sql,
+            &[
+                (&write.item, Type::TEXT),
+                (&write.expected_version, Type::INT8),
+                (&write.title, Type::TEXT),
+                (&write.body, Type::TEXT),
+                (&write.item_type, Type::TEXT),
+                (&write.priority, Type::TEXT),
+                (&write.flags, Type::TEXT_ARRAY),
+                (&write.area, Type::TEXT),
+                (&write.owner, Type::TEXT),
+                (&write.delegate, Type::TEXT),
+                (&write.clear, Type::TEXT_ARRAY),
+                (&write.actor, Type::TEXT),
+                (&write.on_behalf_of, Type::TEXT),
+                (&write.model, Type::TEXT),
+            ],
+        )
+        .await?;
+    Ok(written(&row, key, project))
+}
+
+/// Moves the item `key` of `project` in `tracker.set_item_state`'s one transaction.
+pub(crate) async fn set_state(pipe: &Pipe, write: &StateWrite, key: &str, project: &str) -> Result<Written, Error> {
+    let sql = "SELECT * FROM tracker.set_item_state($1::uuid, $2, $3, NULLIF($4, ''), $5, $6::uuid, \
+               NULLIF($7, '')::uuid, $8)";
+    let row = pipe
+        .query_one(
+            sql,
+            &[
+                (&write.item, Type::TEXT),
+                (&write.expected_version, Type::INT8),
+                (&write.state, Type::TEXT),
+                (&write.subject, Type::TEXT),
+                (&write.may_decide, Type::BOOL),
+                (&write.actor, Type::TEXT),
+                (&write.on_behalf_of, Type::TEXT),
+                (&write.model, Type::TEXT),
+            ],
+        )
+        .await?;
+    Ok(written(&row, key, project))
 }
 
 /// Creates the item in `tracker.create_item`'s one transaction (`item_schema.rs`).
@@ -100,52 +269,27 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
         .await?;
     let status: String = row.get(0);
     let detail: Option<String> = row.get(1);
-    let refused = |what| Created::Refused { what, live: detail.clone().unwrap_or_default() };
     Ok(match status.as_str() {
         "ok" => Created::Item { id: row.get(2), key: row.get(3), at: row.get(4) },
         "purged" => Created::Purged(detail.unwrap_or_default()),
         "gone" => Created::Gone,
         "pending" => Created::Pending,
-        "type" => refused(Refusal::Type),
-        "priority" => refused(Refusal::Priority),
-        "flags" => refused(Refusal::Flags),
-        "area" => refused(Refusal::Area),
-        "area-archived" => refused(Refusal::AreaArchived),
-        _ => Created::Unexpected(status),
+        other => match refusal(other) {
+            Some(what) => Created::Refused { what, live: detail.unwrap_or_default() },
+            None => Created::Unexpected(status),
+        },
     })
 }
 
 /// The item `n` of the project keyed `project_key`, with its project's row.
 pub(crate) async fn by_key(pipe: &Pipe, project_key: &str, n: i64) -> Result<Option<(ProjectRow, ItemRow)>, Error> {
-    let sql = "SELECT p.id::text, p.key, p.name, p.description, p.public, p.registered_by::text, p.granted, \
-               i.id::text, i.title, i.body, i.type, coalesce(i.priority, ''), i.flags, coalesce(i.area_id::text, ''), \
-               i.state, i.owner::text, i.delegate::text, i.created_by::text, i.on_behalf_of::text, i.model, i.version, \
-               tracker.utc_text(i.created_at), tracker.utc_text(i.updated_at), i.on_behalf_of_deleted \
-               FROM tracker.items i JOIN tracker.projects p ON p.id = i.project_id WHERE p.key = $1 AND i.n = $2";
+    let sql = "SELECT p.id::text, p.key, p.name, p.description, p.public, p.registered_by::text, p.granted, c.* \
+               FROM tracker.items i JOIN tracker.projects p ON p.id = i.project_id \
+               CROSS JOIN LATERAL tracker.item_columns(i.id) c WHERE p.key = $1 AND i.n = $2";
     let Some(row) = pipe.query_opt(sql, &[(&project_key, Type::TEXT), (&n, Type::INT8)]).await? else {
         return Ok(None);
     };
     let project = ProjectRow::from_row(&row);
-    let item = ItemRow {
-        id: row.get(7),
-        key: format!("{}-{n}", project.key),
-        project: project.id.clone(),
-        title: row.get(8),
-        body: row.get(9),
-        item_type: row.get(10),
-        priority: row.get(11),
-        flags: row.get(12),
-        area: row.get(13),
-        state: row.get(14),
-        owner: row.get(15),
-        delegate: row.get(16),
-        created_by: row.get(17),
-        on_behalf_of: row.get(18),
-        on_behalf_of_deleted: row.get(23),
-        model: row.get(19),
-        version: row.get(20),
-        created_at: row.get(21),
-        updated_at: row.get(22),
-    };
+    let item = ItemRow::from_row(&row, 7, format!("{}-{n}", project.key), project.id.clone());
     Ok(Some((project, item)))
 }

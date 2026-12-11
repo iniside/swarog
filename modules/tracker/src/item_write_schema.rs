@@ -1,0 +1,120 @@
+//! The item writes, each one transaction: lock the users of the write and check their tombstones,
+//! lock the item row, check `p_expected` against its version, then change it, bump the version and
+//! write one history row with the changed fields. A write answers a status, a detail and, for
+//! `ok`, the item as `tracker.item_columns` reads it after the change.
+
+pub(crate) const ITEM_WRITE_DDL: &str = r#"
+-- NULL is a field not given; p_clear names the fields to clear.
+CREATE OR REPLACE FUNCTION tracker.set_item_fields(
+    p_item uuid, p_expected bigint, p_title text, p_body text, p_type text, p_priority text, p_flags text[],
+    p_area uuid, p_owner uuid, p_delegate uuid, p_clear text[], p_actor uuid, p_on_behalf_of uuid, p_model text)
+RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out_body text, out_type text,
+              out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
+              out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
+              out_version bigint, out_created_at text, out_updated_at text, out_decision_subject text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_user uuid;
+    v_old tracker.items;
+    v_new tracker.items;
+    v_changes jsonb;
+    v_refusal text;
+    v_live text;
+    v_at timestamptz;
+BEGIN
+    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]);
+    IF v_user IS NOT NULL THEN
+        out_status := 'purged'; out_detail := v_user::text; RETURN NEXT; RETURN;
+    END IF;
+    SELECT * INTO v_old FROM tracker.items i WHERE i.id = p_item FOR UPDATE;
+    IF NOT FOUND THEN
+        out_status := 'gone'; RETURN NEXT; RETURN;
+    END IF;
+    IF v_old.version <> p_expected THEN
+        out_status := 'stale'; out_detail := v_old.version::text; RETURN NEXT; RETURN;
+    END IF;
+
+    v_new := v_old;
+    v_new.title := coalesce(p_title, v_old.title);
+    v_new.body := CASE WHEN 'body' = ANY(p_clear) THEN '' ELSE coalesce(p_body, v_old.body) END;
+    v_new.type := coalesce(p_type, v_old.type);
+    v_new.priority := coalesce(p_priority, v_old.priority);
+    v_new.flags := CASE WHEN 'flags' = ANY(p_clear) THEN '{}' ELSE coalesce(p_flags, v_old.flags) END;
+    v_new.area_id := CASE WHEN 'area' = ANY(p_clear) THEN NULL ELSE coalesce(p_area, v_old.area_id) END;
+    v_new.owner := coalesce(p_owner, v_old.owner);
+    v_new.delegate := CASE WHEN 'delegate' = ANY(p_clear) THEN NULL ELSE coalesce(p_delegate, v_old.delegate) END;
+    v_changes := tracker.item_changes(v_old, v_new);
+    IF v_changes = '{}' THEN
+        out_status := 'unchanged'; RETURN NEXT; RETURN;
+    END IF;
+    SELECT c.refusal, c.live INTO v_refusal, v_live FROM tracker.check_vocabulary(
+        CASE WHEN v_changes -> 'type' IS NOT NULL THEN v_new.type END,
+        CASE WHEN v_changes -> 'priority' IS NOT NULL THEN v_new.priority END,
+        CASE WHEN v_changes -> 'flags' IS NOT NULL THEN v_new.flags END,
+        v_old.project_id,
+        CASE WHEN v_changes -> 'area' IS NOT NULL THEN v_new.area_id END) c;
+    IF v_refusal IS NOT NULL THEN
+        out_status := v_refusal; out_detail := v_live; RETURN NEXT; RETURN;
+    END IF;
+
+    UPDATE tracker.items SET title = v_new.title, body = v_new.body, type = v_new.type, priority = v_new.priority,
+        flags = v_new.flags, area_id = v_new.area_id, owner = v_new.owner, delegate = v_new.delegate,
+        version = version + 1, updated_at = now()
+    WHERE id = p_item RETURNING version, updated_at INTO v_new.version, v_at;
+    INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
+    VALUES (p_item, v_new.version, p_actor, p_on_behalf_of, p_model, v_at, 'set-fields', v_changes);
+    RETURN QUERY SELECT 'ok'::text, NULL::text, c.* FROM tracker.item_columns(p_item) c;
+END;
+$$;
+
+-- p_may_decide: the actor holds decide on the item's project.
+CREATE OR REPLACE FUNCTION tracker.set_item_state(
+    p_item uuid, p_expected bigint, p_state text, p_subject text, p_may_decide boolean, p_actor uuid,
+    p_on_behalf_of uuid, p_model text)
+RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out_body text, out_type text,
+              out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
+              out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
+              out_version bigint, out_created_at text, out_updated_at text, out_decision_subject text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_user uuid;
+    v_old tracker.items;
+    v_new tracker.items;
+    v_at timestamptz;
+BEGIN
+    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of]);
+    IF v_user IS NOT NULL THEN
+        out_status := 'purged'; out_detail := v_user::text; RETURN NEXT; RETURN;
+    END IF;
+    SELECT * INTO v_old FROM tracker.items i WHERE i.id = p_item FOR UPDATE;
+    IF NOT FOUND THEN
+        out_status := 'gone'; RETURN NEXT; RETURN;
+    END IF;
+    IF v_old.version <> p_expected THEN
+        out_status := 'stale'; out_detail := v_old.version::text; RETURN NEXT; RETURN;
+    END IF;
+    IF v_old.state = p_state THEN
+        out_status := 'unchanged'; RETURN NEXT; RETURN;
+    END IF;
+    IF v_old.state = 'needs-decision' AND NOT p_may_decide THEN
+        out_status := 'decide'; RETURN NEXT; RETURN;
+    END IF;
+    -- No link exists yet, so neither state can be entered.
+    IF p_state IN ('duplicate', 'blocked') THEN
+        out_status := 'link'; out_detail := p_state; RETURN NEXT; RETURN;
+    END IF;
+
+    v_new := v_old;
+    v_new.state := p_state;
+    v_new.decision_subject := CASE WHEN p_state = 'needs-decision' THEN p_subject END;
+    IF p_state = 'needs-decision' AND p_on_behalf_of IS NOT NULL THEN
+        v_new.owner := p_on_behalf_of;
+    END IF;
+    UPDATE tracker.items SET state = v_new.state, decision_subject = v_new.decision_subject, owner = v_new.owner,
+        version = version + 1, updated_at = now()
+    WHERE id = p_item RETURNING version, updated_at INTO v_new.version, v_at;
+    INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
+    VALUES (p_item, v_new.version, p_actor, p_on_behalf_of, p_model, v_at, 'set-state', tracker.item_changes(v_old, v_new));
+    RETURN QUERY SELECT 'ok'::text, NULL::text, c.* FROM tracker.item_columns(p_item) c;
+END;
+$$;"#;

@@ -1,9 +1,10 @@
 //! The purge sweep. `tracker.purge_entries` lists every (table, column, action) that holds a user,
-//! one entry each; a fire takes at most `p_per_fire` tombstones and changes at most `p_per_fire`
-//! rows over the entries in order, and stamps a tombstone `swept_at` only once no entry has a row
+//! one entry each; a fire takes at most `p_per_fire` tombstones and clears at most `p_per_fire`
+//! user references over the entries in order, and stamps a tombstone `swept_at` only once no entry has a row
 //! of that user left, so a user with more rows is finished by later fires. An item change bumps the
 //! item's `version` and writes a `purge` history row with a NULL actor that names the field
-//! cleared, never the id; `clear-item-deleted` also sets the column's `<col>_deleted` mark.
+//! cleared, never the id; `clear-item-deleted` and `clear-history-deleted` also set the column's
+//! `<col>_deleted` mark.
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
 //! without seeing the tombstone commits before the sweep reads that user's rows.
@@ -18,7 +19,7 @@ LANGUAGE sql IMMUTABLE AS $$
            (4, 'items', 'created_by', 'clear-item'),
            (5, 'items', 'on_behalf_of', 'clear-item-deleted'),
            (6, 'item_history', 'actor', 'clear-history'),
-           (7, 'item_history', 'on_behalf_of', 'clear-history'),
+           (7, 'item_history', 'on_behalf_of', 'clear-history-deleted'),
            (8, 'item_history', 'owner', 'null-history-key'),
            (9, 'item_history', 'delegate', 'null-history-key')
 $$;
@@ -58,11 +59,13 @@ BEGIN
             CASE WHEN p_action = 'clear-item-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
             p_col)
             USING p_users, p_users::text[], p_limit;
-    ELSIF p_action = 'clear-history' THEN
+    ELSIF p_action IN ('clear-history', 'clear-history-deleted') THEN
         EXECUTE format(
-            'UPDATE tracker.item_history SET %I = NULL WHERE (item_id, version) IN '
+            'UPDATE tracker.item_history SET %I = NULL%s WHERE (item_id, version) IN '
             || '(SELECT item_id, version FROM tracker.item_history WHERE %s ORDER BY item_id, version LIMIT $3)',
-            p_col, v_where)
+            p_col,
+            CASE WHEN p_action = 'clear-history-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
+            v_where)
             USING p_users, p_users::text[], p_limit;
     ELSIF p_action = 'null-history-key' THEN
         EXECUTE format(

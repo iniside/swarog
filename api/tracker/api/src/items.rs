@@ -39,6 +39,10 @@ pub const MAX_BODY_BYTES: usize = 65536;
 pub const MAX_MODEL_BYTES: usize = 64;
 /// Flags on one item.
 pub const MAX_FLAGS: usize = 16;
+/// Bytes of the question an item in [`STATE_NEEDS_DECISION`] waits on.
+pub const MAX_SUBJECT_BYTES: usize = 1024;
+/// The fields [`Items::set_fields`] may name in `clear`.
+pub const CLEARABLE: [&str; 4] = ["delegate", "area", "flags", "body"];
 
 /// An item the caller can read. Every user is shown by handle, an empty one being no user. A
 /// deleted `owner` or `delegate` is cleared to none; a deleted `created_by` or `on_behalf_of`,
@@ -63,6 +67,8 @@ pub struct Item {
     pub area: String,
     /// One of [`STATES`].
     pub state: String,
+    /// The question to decide while the item is [`STATE_NEEDS_DECISION`]; empty in any other state.
+    pub decision_subject: String,
     pub owner: String,
     pub delegate: String,
     /// Counts the item's changes, 1 for a new item.
@@ -118,4 +124,51 @@ pub trait Items: Send + Sync {
            path_args(key = "key"))]
     #[retry_safe]
     async fn get_item(&self, identity: Identity, key: String) -> Result<Item, Error>;
+
+    /// Changes the fields of the item `key` and bumps its version, writing one history entry. An
+    /// empty field is unchanged; a field named in `clear` (one of [`CLEARABLE`], no repeats, not
+    /// also given) is cleared. Each value given is checked as at [`Self::create_item`]. The
+    /// caller needs [`crate::WRITE`] on the item's project (else Forbidden) and an item it cannot
+    /// read is NotFound. An `expected_version` other than the item's is Conflict, and a write
+    /// that changes nothing is Invalid.
+    #[http(verb = "POST", path = "/tracker/items/{key}/fields", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn set_fields(
+        &self,
+        identity: Identity,
+        key: String,
+        expected_version: i64,
+        title: String,
+        body: String,
+        item_type: String,
+        priority: String,
+        flags: Vec<String>,
+        area: String,
+        owner: String,
+        delegate: String,
+        clear: Vec<String>,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Item, Error>;
+
+    /// Moves the item `key` to `state` (one of [`STATES`], else Invalid) and bumps its version,
+    /// writing one history entry; its current state is Invalid. Entering [`STATE_NEEDS_DECISION`]
+    /// needs the question in `subject` (1 to [`MAX_SUBJECT_BYTES`]) and makes the `on_behalf_of`
+    /// user, when named, the owner; a `subject` with any other state is Invalid. Leaving it needs
+    /// [`crate::DECIDE`] held by the caller, whatever the `on_behalf_of` user holds (else
+    /// Forbidden). [`STATE_DUPLICATE`] needs an outgoing `duplicates` link and
+    /// [`STATE_BLOCKED`] an incoming `blocks` link, Invalid without. Access, `expected_version`
+    /// and the named users are as at [`Self::set_fields`].
+    #[http(verb = "POST", path = "/tracker/items/{key}/state", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn set_state(
+        &self,
+        identity: Identity,
+        key: String,
+        expected_version: i64,
+        state: String,
+        subject: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Item, Error>;
 }
