@@ -46,7 +46,8 @@ pub struct MethodDef {
     pub wire_method: String,
     pub verb: String,
     pub path: String,
-    /// `"none"` or `"player"` (the `AuthReq` variant, lowercased).
+    /// `"none"` or `"player"`: the `AuthReq` variant lowercased, with `User`
+    /// keeping the legacy `"player"` token the C# goldens pin.
     pub auth: String,
     pub success: u16,
     /// The wire arguments in declaration order. Empty for a no-arg method — the Step-3

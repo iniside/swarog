@@ -283,6 +283,9 @@ const RECORD_RESERVED_MEMBERS: &[(&str, &str)] = &[
 fn emit_method(method: &MethodDef) -> String {
     let ret = return_type(&method.ret);
     let mut params: Vec<String> = Vec::new();
+    // `"player"` is the legacy auth token this crate's goldens pin (the parser's
+    // vocabulary is `"none"`/`"user"`); do not "fix" it to `"user"` — that drops
+    // the `string token` parameter.
     let player = method.auth == "player";
     if player {
         params.push("string token".to_string());

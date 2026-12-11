@@ -72,7 +72,7 @@
 //! unauthenticated capability: the client sends `identity = None` and the server
 //! ignores the envelope identity. Every argument is marshalled normally. This is the
 //! exact Rust twin of Go's rule "first param is `context.Context`, carrying the
-//! gateway-verified `player_id`, and is not marshalled".
+//! gateway-verified `user_id`, and is not marshalled".
 //!
 //! # `#[http(...)]` attribute
 //!

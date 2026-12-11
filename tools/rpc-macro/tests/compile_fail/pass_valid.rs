@@ -43,7 +43,7 @@ pub trait Holdings: Send + Sync {
     ) -> Result<Vec<Holding>, Error>;
 
     // Wire-only methods carry no HTTP auth metadata; both identity shapes remain valid.
-    async fn wire_player(&self, identity: Identity) -> Result<(), Error>;
+    async fn wire_user(&self, identity: Identity) -> Result<(), Error>;
     async fn wire_none(&self) -> Result<(), Error>;
 }
 

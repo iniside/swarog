@@ -8,7 +8,7 @@ use rpc_macro::rpc;
 
 #[rpc(prefix = "characters")]
 #[async_trait]
-pub trait Player: Send + Sync {
+pub trait User: Send + Sync {
     #[http(
         verb = "DELETE",
         path = "/characters/{id}",
