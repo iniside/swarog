@@ -10,7 +10,7 @@ category = "game"
 
 # The inventory impl module (port of Go's modules/inventory): owns schema
 # `inventory` (items + polymorphic holdings, NO cross-module FK on owner_id),
-# provides the Holdings player capability, sync-asks characters' Ownership to
+# provides the Holdings user capability, sync-asks characters' Ownership to
 # authorize a character's inventory, and REACTS to character lifecycle on the
 # DURABLE plane (grant a starter item on create, wipe holdings on delete) —
 # integrity via event, not a foreign key. An impl crate — no OTHER module imports
@@ -43,7 +43,7 @@ async-trait = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# The control-plane contract: `admin.rs` provides the player's Inventory tab.
+# The control-plane contract: `admin.rs` provides the user's Inventory tab.
 controlplane = { workspace = true }
 
 [dev-dependencies]

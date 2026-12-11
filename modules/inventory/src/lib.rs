@@ -1,13 +1,13 @@
-//! `inventory` — owns item holdings for any owner (a player, e.g. IAP, or a
+//! `inventory` — owns item holdings for any owner (a user, e.g. IAP, or a
 //! character). It depends on accounts-supplied identity (the gateway injects it) and
 //! on `characters` for ownership checks, and REACTS to character lifecycle events:
 //! granting a starter item on creation and wiping holdings on deletion — integrity
 //! WITHOUT a cross-module foreign key. `characters` has no idea inventory exists.
 //! Port of Go's `modules/inventory`.
 //!
-//! The polymorphic [`Owner`] (player | character) lives entirely inside this module;
+//! The polymorphic [`Owner`] (user | character) lives entirely inside this module;
 //! `owner_id` is referenced by id with NO cross-module FK (logical isolation #10).
-//! The in-module FK from `holdings.item_id` to `items.id` DOES exist. The player
+//! The in-module FK from `holdings.item_id` to `items.id` DOES exist. The user
 //! operations (`list_mine`/`list_character`/`grant`) are exposed as `opsapi`
 //! Operations: the gateway fronts the HTTP routes, authenticates ONCE, and dispatches
 //! to the service with the verified caller identity threaded in — never a
@@ -43,7 +43,7 @@ use registry::key;
 pub(crate) use sqlx::{PgConnection, PgPool};
 
 /// Creates this module's OWN schema and nothing else — full logical isolation (#10).
-/// Idempotent. `holdings.owner_id` is a plain `uuid` ref to a player/character with
+/// Idempotent. `holdings.owner_id` is a plain `uuid` ref to a user/character with
 /// NO cross-module FK; `holdings.item_id` DOES carry the in-module FK to `items(id)`.
 /// `quantity` is `bigint` (matches the i64 the config knob + HTTP grant op carry —
 /// an `int4` column overflowed to SQLSTATE 22003 inside the delivery tx and
@@ -67,8 +67,8 @@ INSERT INTO inventory.items (id, name, kind) VALUES
 ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS inventory.holdings (
-	owner_type text NOT NULL,                 -- 'player' | 'character'
-	owner_id   uuid NOT NULL,                 -- ref player/character id, no cross-module FK
+	owner_type text NOT NULL,                 -- 'user' | 'character'
+	owner_id   uuid NOT NULL,                 -- ref user/character id, no cross-module FK
 	item_id    text NOT NULL REFERENCES inventory.items(id),
 	quantity   bigint NOT NULL CHECK (quantity >= 0 AND quantity <= 2000000),
 	PRIMARY KEY (owner_type, owner_id, item_id)
@@ -85,14 +85,14 @@ CREATE TABLE IF NOT EXISTS inventory.wiped_characters (
 	wiped_at     timestamptz NOT NULL DEFAULT now()
 );
 
--- Which player owns each live character, recorded from character.created by its own
+-- Which user owns each live character, recorded from character.created by its own
 -- subscription and removed by the character.deleted wipe: inventory's own index from a
--- character-owned holding to its player, so a player's view can list its characters'
+-- character-owned holding to its user, so a user's view can list its characters'
 -- holdings without calling the characters module. Integrity is the wiped_characters tombstone
 -- (the record handler skips a wiped id), not a cross-module FK.
 CREATE TABLE IF NOT EXISTS inventory.character_owners (
 	character_id uuid PRIMARY KEY,
-	player_id    uuid NOT NULL
+	user_id    uuid NOT NULL
 );
 
 -- One row per operator grant the portal applied, keyed by its form instance's request id:
@@ -105,8 +105,8 @@ CREATE TABLE IF NOT EXISTS inventory.operator_grants (
 	at         timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS inventory.purged_players (
-	player_id  uuid PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS inventory.purged_users (
+	user_id  uuid PRIMARY KEY,
 	handle     text        NOT NULL DEFAULT '',
 	created_at timestamptz NOT NULL DEFAULT now(),
 	swept_at   timestamptz
@@ -203,12 +203,12 @@ impl Module for Inventory {
             .ok_or_else(|| anyhow::anyhow!("inventory requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
-            // character_owners_player_idx serves a player's view of its characters' holdings;
+            // character_owners_user_idx serves a user's view of its characters' holdings;
             // operator_grants_at_idx serves the inventory-grants-prune sweep alone.
             .index(
-                "inventory.character_owners_player_idx",
-                "CREATE INDEX character_owners_player_idx \
-                 ON inventory.character_owners (player_id)",
+                "inventory.character_owners_user_idx",
+                "CREATE INDEX character_owners_user_idx \
+                 ON inventory.character_owners (user_id)",
             )
             .index(
                 "inventory.operator_grants_at_idx",
@@ -219,9 +219,9 @@ impl Module for Inventory {
                 "CREATE INDEX holdings_owner_idx ON inventory.holdings(owner_type, owner_id)",
             )
             .index(
-                "inventory.purged_players_pending_idx",
-                "CREATE INDEX purged_players_pending_idx \
-                 ON inventory.purged_players (player_id) WHERE swept_at IS NULL",
+                "inventory.purged_users_pending_idx",
+                "CREATE INDEX purged_users_pending_idx \
+                 ON inventory.purged_users (user_id) WHERE swept_at IS NULL",
             )
             .run()
             .await?;
@@ -237,7 +237,7 @@ impl Module for Inventory {
     ///        contract,
     ///   4. resolve `config` (HARD — fail-loud, this is why config is in `requires`);
     ///      `grant_starter` reads it directly, no second cache/subscription needed,
-    ///   5. contribute the player operations (ALL unconditional; grant is gated at
+    ///   5. contribute the user operations (ALL unconditional; grant is gated at
     ///      the impl),
     ///   and the generated RPC face to the edge slot (applied by `app::run` iff this
     ///   process serves an internal edge).
@@ -275,7 +275,7 @@ impl Module for Inventory {
                 })
             },
         );
-        // The character → player record, on its OWN subscription rather than inside
+        // The character → user record, on its OWN subscription rather than inside
         // the starter grant's handler: a new checkpoint at `Genesis` replays the
         // whole `character.created` history (the topic is `KeepForever`) into the
         // table, where the grant's checkpoint already sits past it, and the record is
@@ -315,7 +315,7 @@ impl Module for Inventory {
 
         // The purge tombstone, planted on the HANDED conn so it commits with the
         // subscription checkpoint, and does no other work: nothing bounds how many holdings
-        // a player and its characters own, while `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this
+        // a user and its characters own, while `ASYNCEVENTS_HANDLER_TIMEOUT` bounds this
         // handler at 10s, so deleting them here could make no progress and burn failures
         // toward the plane's pause threshold. The deleting belongs to the scheduled sweep,
         // which resumes across fires; this only records its work item.
@@ -326,7 +326,7 @@ impl Module for Inventory {
         let purger = inner.clone();
         ctx.bus().on_tx(
             bus::SubscriptionSpec {
-                id: "inventory.player-deleted.v1",
+                id: "inventory.user-deleted.v1",
                 start: bus::StartPosition::Genesis,
             },
             &accountsevents::USER_DELETED,
@@ -334,13 +334,13 @@ impl Module for Inventory {
                 let purger = purger.clone();
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    purger.plant_purged_player(conn, &e.user_id, &e.handle).await
+                    purger.plant_purged_user(conn, &e.user_id, &e.handle).await
                 })
             },
         );
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
-        // `scheduler.fired` guarding on the shared `player-purge` name.
+        // `scheduler.fired` guarding on the shared `user-purge` name.
         let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
             inner: inner.clone(),
         });
@@ -370,7 +370,7 @@ impl Module for Inventory {
         let cfg = ctx.registry().require::<dyn Config>(&key("config", "reader"));
         let _ = inner.cfg.set(cfg);
 
-        // 5. Player operations: contribute each generated op (route + HTTP↔wire binding
+        // 5. User operations: contribute each generated op (route + HTTP↔wire binding
         // + in-process invoker) so the gateway fronts GET /inventory/me, GET
         // /inventory/character/{id} AND POST /inventory/me/grant, authenticates once,
         // and dispatches with the verified user_id in identity. ALL ops are

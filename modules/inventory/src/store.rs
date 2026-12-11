@@ -10,17 +10,17 @@ use crate::Owner;
 /// from list views. Acceptable because the item catalogue is small; revisit if item variety grows.
 pub(crate) const HOLDINGS_HARD_LIMIT: i64 = 1000;
 
-pub(crate) fn player_lock_key(player_id: &str) -> i64 {
+pub(crate) fn user_lock_key(user_id: &str) -> i64 {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
-    let hex: Vec<u8> = player_id
+    let hex: Vec<u8> = user_id
         .bytes()
         .filter(u8::is_ascii_hexdigit)
         .map(|b| b.to_ascii_lowercase())
         .collect();
-    let normalized: &[u8] = if hex.len() == 32 { &hex } else { player_id.as_bytes() };
+    let normalized: &[u8] = if hex.len() == 32 { &hex } else { user_id.as_bytes() };
     let mut h = OFFSET_BASIS;
-    for b in b"inventory.player/".iter().copied().chain(normalized.iter().copied()) {
+    for b in b"inventory.user/".iter().copied().chain(normalized.iter().copied()) {
         h ^= b as u64;
         h = h.wrapping_mul(PRIME);
     }
@@ -79,9 +79,9 @@ pub(crate) struct Store {
 /// The admin Inventory tab's page size, as wallet's, mail's and accounts' tables.
 pub(crate) const ADMIN_PAGE_SIZE: usize = 25;
 
-/// The narrowing of a player's admin holdings page; `None` narrows nothing.
+/// The narrowing of a user's admin holdings page; `None` narrows nothing.
 pub(crate) struct HoldingsFilter<'a> {
-    /// `"player"` or `"character"`.
+    /// `"user"` or `"character"`.
     pub(crate) owner_type: Option<&'a str>,
     /// An `items.kind`.
     pub(crate) kind: Option<&'a str>,
@@ -98,7 +98,7 @@ pub(crate) struct HoldingKey {
 }
 
 /// One holding of the admin Inventory tab: the key, the item's name and its REAL `kind`
-/// (the in-module `items` join). Admin-only; the player-facing `inventoryapi::Holding`
+/// (the in-module `items` join). Admin-only; the user-facing `inventoryapi::Holding`
 /// carries no `kind`.
 pub(crate) struct AdminHolding {
     pub(crate) key: HoldingKey,
@@ -107,7 +107,7 @@ pub(crate) struct AdminHolding {
     pub(crate) quantity: i64,
 }
 
-/// One page of a player's admin holdings and the exact count of every holding the filter
+/// One page of a user's admin holdings and the exact count of every holding the filter
 /// keeps, cursor aside.
 pub(crate) struct HoldingsPage {
     pub(crate) rows: Vec<AdminHolding>,
@@ -163,26 +163,26 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) async fn lock_player_tx(
+    pub(crate) async fn lock_user_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(player_lock_key(player_id))
+            .bind(user_lock_key(user_id))
             .execute(&mut *conn)
             .await?;
         Ok(())
     }
 
-    pub(crate) async fn is_player_purged_tx(
+    pub(crate) async fn is_user_purged_tx(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM inventory.purged_players WHERE player_id = $1::uuid")
-                .bind(player_id)
+            sqlx::query_scalar("SELECT 1 FROM inventory.purged_users WHERE user_id = $1::uuid")
+                .bind(user_id)
                 .fetch_optional(&mut *conn)
                 .await?;
         Ok(found.is_some())
@@ -190,12 +190,12 @@ impl Store {
 
     /// The purge backlog: tombstones the sweep still owes work
     /// on, and the oldest one's UTC day `YYYY-MM-DD` (`""` when nothing is outstanding).
-    /// `purged_players_pending_idx` serves the predicate, so the cost tracks
-    /// outstanding work rather than the permanent row per deleted player.
+    /// `purged_users_pending_idx` serves the predicate, so the cost tracks
+    /// outstanding work rather than the permanent row per deleted user.
     pub(crate) async fn pending_purges(&self) -> Result<(i64, String), sqlx::Error> {
         let (count, oldest) = sqlx::query_as::<_, (i64, Option<String>)>(
             "SELECT count(*)::bigint, to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') \
-             FROM inventory.purged_players WHERE swept_at IS NULL",
+             FROM inventory.purged_users WHERE swept_at IS NULL",
         )
         .fetch_one(&self.pool)
         .await?;
@@ -226,13 +226,13 @@ impl Store {
             .collect())
     }
 
-    /// One keyset page, in primary-key order after `after`, of the holdings a player owns
+    /// One keyset page, in primary-key order after `after`, of the holdings a user owns
     /// directly and through its `character_owners` characters, with the exact count of every
     /// holding `filter` keeps. The count rides a one-row join, so a page past the end still
     /// answers it; it is a `count(*)` because no index covers `kind` or the name.
-    pub(crate) async fn player_holdings_page(
+    pub(crate) async fn user_holdings_page(
         &self,
-        player_id: &str,
+        user_id: &str,
         filter: &HoldingsFilter<'_>,
         after: Option<&HoldingKey>,
         limit: i64,
@@ -243,9 +243,9 @@ impl Store {
                SELECT h.owner_type, h.owner_id, h.item_id, i.name, i.kind, h.quantity \
                  FROM inventory.holdings h \
                  JOIN inventory.items i ON i.id = h.item_id \
-                WHERE ((h.owner_type = 'player' AND h.owner_id = $1::uuid) \
+                WHERE ((h.owner_type = 'user' AND h.owner_id = $1::uuid) \
                     OR (h.owner_type = 'character' AND h.owner_id IN \
-                          (SELECT character_id FROM inventory.character_owners WHERE player_id = $1::uuid))) \
+                          (SELECT character_id FROM inventory.character_owners WHERE user_id = $1::uuid))) \
                   AND ($2::text IS NULL OR h.owner_type = $2::text) \
                   AND ($3::text IS NULL OR i.kind = $3::text) \
                   AND ($4::text IS NULL OR h.item_id ILIKE $4::text ESCAPE '\\' OR i.name ILIKE $4::text ESCAPE '\\') \
@@ -260,7 +260,7 @@ impl Store {
                ) p ON true \
               ORDER BY p.owner_type, p.owner_id, p.item_id",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(filter.owner_type)
         .bind(filter.kind)
         .bind(filter.needle.map(substring_pattern))
@@ -293,7 +293,7 @@ impl Store {
     }
 
     /// Removes every holding of an owner — the event-driven cleanup when a character
-    /// (or later a player) is deleted. Runs on the sink's tx (`&mut PgConnection`).
+    /// (or later a user) is deleted. Runs on the sink's tx (`&mut PgConnection`).
     pub(crate) async fn clear_owner_exec(&self, conn: &mut PgConnection, owner: &Owner) -> Result<u64, sqlx::Error> {
         let res = sqlx::query("DELETE FROM inventory.holdings WHERE owner_type = $1 AND owner_id = $2::uuid")
             .bind(&owner.otype)
@@ -323,14 +323,14 @@ impl Store {
             .await
     }
 
-    /// The player's characters in `inventory.character_owners`, in id order: the operator
+    /// The user's characters in `inventory.character_owners`, in id order: the operator
     /// grant form's Character choices.
-    pub(crate) async fn player_characters(&self, player_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    pub(crate) async fn user_characters(&self, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT character_id::text FROM inventory.character_owners \
-              WHERE player_id = $1::uuid ORDER BY character_id",
+              WHERE user_id = $1::uuid ORDER BY character_id",
         )
-        .bind(player_id)
+        .bind(user_id)
         .fetch_all(&self.pool)
         .await
     }
@@ -349,19 +349,19 @@ impl Store {
         Ok(res.rows_affected() == 1)
     }
 
-    /// Whether `character_owners` records `character_id` as `player_id`'s, read on the
+    /// Whether `character_owners` records `character_id` as `user_id`'s, read on the
     /// caller's transaction.
     pub(crate) async fn is_character_of_exec(
         &self,
         conn: &mut PgConnection,
         character_id: &str,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<bool, sqlx::Error> {
         let row: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM inventory.character_owners WHERE character_id = $1::uuid AND player_id = $2::uuid",
+            "SELECT 1 FROM inventory.character_owners WHERE character_id = $1::uuid AND user_id = $2::uuid",
         )
         .bind(character_id)
-        .bind(player_id)
+        .bind(user_id)
         .fetch_optional(&mut *conn)
         .await?;
         Ok(row.is_some())

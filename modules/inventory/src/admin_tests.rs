@@ -8,7 +8,7 @@ use crate::admin::{
     InventoryAdmin, FIELD_CHARACTER, FIELD_ITEM, FIELD_QUANTITY, HOLDING_KIND, HOLDING_REVOKE, ITEM_GRANT,
     ITEM_GRANT_TOOL, MAX_REQUEST_ID_BYTES,
 };
-use crate::store::player_lock_key;
+use crate::store::user_lock_key;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
 
@@ -27,7 +27,7 @@ fn dead_admin() -> InventoryAdmin {
     }))
 }
 
-fn player_ref(id: &str) -> Option<EntityRef> {
+fn user_ref(id: &str) -> Option<EntityRef> {
     Some(EntityRef { kind: "user".to_string(), id: id.to_string() })
 }
 
@@ -58,8 +58,8 @@ fn grant_input(character: &str, item: &str, qty: &str) -> BTreeMap<String, Strin
     ])
 }
 
-fn grant_call(player: &str, character: &str, item: &str, qty: &str, request_id: &str) -> InvokeCall {
-    call(ITEM_GRANT, player_ref(player), grant_input(character, item, qty), Some(request_id))
+fn grant_call(user: &str, character: &str, item: &str, qty: &str, request_id: &str) -> InvokeCall {
+    call(ITEM_GRANT, user_ref(user), grant_input(character, item, qty), Some(request_id))
 }
 
 fn prepare_call(action: &str, entity: Option<EntityRef>) -> PrepareCall {
@@ -104,11 +104,11 @@ fn assert_status<T: std::fmt::Debug>(outcome: Result<T, Error>, status: Status, 
     }
 }
 
-/// Records `character` as `player`'s the way the `character.created` handler does.
-async fn own(pool: &PgPool, character: &str, player: &str) {
+/// Records `character` as `user`'s the way the `character.created` handler does.
+async fn own(pool: &PgPool, character: &str, user: &str) {
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
     let mut tx = pool.begin().await.unwrap();
-    inner.record_character_owner(&mut tx, character, player).await.unwrap();
+    inner.record_character_owner(&mut tx, character, user).await.unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -138,16 +138,16 @@ async fn admin_grant_applies_once_per_request_id() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let admin = admin_over(pool.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let (first, second) = (unique_uuid(&pool).await, unique_uuid(&pool).await);
-    own(&pool, &ch, &player).await;
+    own(&pool, &ch, &user).await;
 
-    assert_ok(admin.invoke(grant_call(&player, &ch, "coin", "5", &first)).await, "first grant");
+    assert_ok(admin.invoke(grant_call(&user, &ch, "coin", "5", &first)).await, "first grant");
     assert_eq!(character_qty(&pool, &ch, "coin").await, Some(5));
-    assert_noop(admin.invoke(grant_call(&player, &ch, "coin", "5", &first)).await, "repeat of the same submit");
+    assert_noop(admin.invoke(grant_call(&user, &ch, "coin", "5", &first)).await, "repeat of the same submit");
     assert_eq!(character_qty(&pool, &ch, "coin").await, Some(5), "a repeat must not add to the stack");
-    let tool = call(ITEM_GRANT_TOOL, player_ref(&player), grant_input(&ch, "coin", "5"), Some(&second));
+    let tool = call(ITEM_GRANT_TOOL, user_ref(&user), grant_input(&ch, "coin", "5"), Some(&second));
     assert_ok(admin.invoke(tool).await, "a new request id through the tab tool");
     assert_eq!(character_qty(&pool, &ch, "coin").await, Some(10), "a new request id adds to the stack");
 
@@ -160,21 +160,21 @@ async fn admin_grant_refusal_gives_back_its_request_id() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let admin = admin_over(pool.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let other = unique_uuid(&pool).await;
     let mine = unique_uuid(&pool).await;
     let theirs = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &mine, &player).await;
+    own(&pool, &mine, &user).await;
     own(&pool, &theirs, &other).await;
 
     assert_field_error(
-        admin.invoke(grant_call(&player, &theirs, "coin", "1", &rid)).await,
+        admin.invoke(grant_call(&user, &theirs, "coin", "1", &rid)).await,
         FIELD_CHARACTER,
-        "another player's character",
+        "another user's character",
     );
     assert_eq!(character_qty(&pool, &theirs, "coin").await, None, "a refused grant adds no holding");
-    assert_ok(admin.invoke(grant_call(&player, &mine, "coin", "1", &rid)).await, "the corrected resubmit");
+    assert_ok(admin.invoke(grant_call(&user, &mine, "coin", "1", &rid)).await, "the corrected resubmit");
     assert_eq!(character_qty(&pool, &mine, "coin").await, Some(1));
 
     cleanup_owner(&pool, &mine).await;
@@ -187,13 +187,13 @@ async fn admin_grant_of_an_unknown_item_is_a_field_error() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let admin = admin_over(pool.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &ch, &player).await;
+    own(&pool, &ch, &user).await;
 
     assert_field_error(
-        admin.invoke(grant_call(&player, &ch, "no_such_item", "1", &rid)).await,
+        admin.invoke(grant_call(&user, &ch, "no_such_item", "1", &rid)).await,
         FIELD_ITEM,
         "an item outside the catalog",
     );
@@ -211,81 +211,81 @@ async fn admin_grant_of_an_unknown_item_is_a_field_error() {
 #[tokio::test]
 async fn admin_grant_checks_its_input_before_the_store() {
     let admin = dead_admin();
-    let player = "00000000-0000-4000-8000-000000000001";
+    let user = "00000000-0000-4000-8000-000000000001";
     let ch = "00000000-0000-4000-8000-000000000002";
     let over = (MAX_HOLDING_QTY + 1).to_string();
     for qty in ["0", "-1", "abc", "", over.as_str()] {
-        assert_field_error(admin.invoke(grant_call(player, ch, "coin", qty, "r")).await, FIELD_QUANTITY, qty);
+        assert_field_error(admin.invoke(grant_call(user, ch, "coin", qty, "r")).await, FIELD_QUANTITY, qty);
     }
     for character in ["not-a-uuid", "", "00000000-0000-4000-8000-00000000000z"] {
         assert_field_error(
-            admin.invoke(grant_call(player, character, "coin", "1", "r")).await,
+            admin.invoke(grant_call(user, character, "coin", "1", "r")).await,
             FIELD_CHARACTER,
             character,
         );
     }
-    assert_field_error(admin.invoke(grant_call(player, ch, "", "1", "r")).await, FIELD_ITEM, "empty item");
+    assert_field_error(admin.invoke(grant_call(user, ch, "", "1", "r")).await, FIELD_ITEM, "empty item");
 
     let input = grant_input(ch, "coin", "1");
     for request_id in [None, Some("")] {
         assert_status(
-            admin.invoke(call(ITEM_GRANT, player_ref(player), input.clone(), request_id)).await,
+            admin.invoke(call(ITEM_GRANT, user_ref(user), input.clone(), request_id)).await,
             Status::Invalid,
             "no request id",
         );
     }
     let at_cap = "a".repeat(MAX_REQUEST_ID_BYTES);
     assert_status(
-        admin.invoke(grant_call(player, ch, "coin", "1", &at_cap)).await,
+        admin.invoke(grant_call(user, ch, "coin", "1", &at_cap)).await,
         Status::Internal,
         "a request id at the cap reaches the store",
     );
     let over_cap = "a".repeat(MAX_REQUEST_ID_BYTES + 1);
     assert_status(
-        admin.invoke(grant_call(player, ch, "coin", "1", &over_cap)).await,
+        admin.invoke(grant_call(user, ch, "coin", "1", &over_cap)).await,
         Status::Invalid,
         "a request id over the cap",
     );
-    assert_status(admin.invoke(grant_call("nope", ch, "coin", "1", "r")).await, Status::Invalid, "malformed player");
+    assert_status(admin.invoke(grant_call("nope", ch, "coin", "1", "r")).await, Status::Invalid, "malformed user");
     assert_status(
         admin.invoke(call(ITEM_GRANT, None, input.clone(), Some("r"))).await,
         Status::Invalid,
-        "no player",
+        "no user",
     );
     let mut oversize = input;
     oversize.insert("extra".to_string(), "a".repeat(controlplane::MAX_INPUT_VALUE_BYTES + 1));
     assert_status(
-        admin.invoke(call(ITEM_GRANT, player_ref(player), oversize, Some("r"))).await,
+        admin.invoke(call(ITEM_GRANT, user_ref(user), oversize, Some("r"))).await,
         Status::Invalid,
         "oversize input",
     );
 }
 
 #[tokio::test]
-async fn admin_grant_to_a_deleted_player_is_a_conflict() {
+async fn admin_grant_to_a_deleted_user_is_a_conflict() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
     let admin = InventoryAdmin::new(inner.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &ch, &player).await;
+    own(&pool, &ch, &user).await;
     let mut conn = pool.acquire().await.unwrap();
-    inner.plant_purged_player(&mut conn, &player, "Gone#0001").await.unwrap();
+    inner.plant_purged_user(&mut conn, &user, "Gone#0001").await.unwrap();
     drop(conn);
-    stamp_purge_swept(&pool, &player).await;
+    stamp_purge_swept(&pool, &user).await;
 
     assert_status(
-        admin.invoke(grant_call(&player, &ch, "coin", "1", &rid)).await,
+        admin.invoke(grant_call(&user, &ch, "coin", "1", &rid)).await,
         Status::Conflict,
-        "a deleted player",
+        "a deleted user",
     );
     assert_eq!(character_qty(&pool, &ch, "coin").await, None);
-    cleanup_purge_row(&pool, &player).await;
+    cleanup_purge_row(&pool, &user).await;
     assert_ok(
-        admin.invoke(grant_call(&player, &ch, "coin", "1", &rid)).await,
+        admin.invoke(grant_call(&user, &ch, "coin", "1", &rid)).await,
         "the Conflict gave its request id back",
     );
     assert_eq!(character_qty(&pool, &ch, "coin").await, Some(1));
@@ -301,10 +301,10 @@ async fn admin_grant_over_the_stack_cap_is_a_conflict_and_gives_back_its_request
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let admin = admin_over(pool.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &ch, &player).await;
+    own(&pool, &ch, &user).await;
     sqlx::query(
         "INSERT INTO inventory.holdings (owner_type, owner_id, item_id, quantity) \
          VALUES ('character', $1::uuid, 'coin', 2000000)",
@@ -315,15 +315,15 @@ async fn admin_grant_over_the_stack_cap_is_a_conflict_and_gives_back_its_request
     .unwrap();
 
     assert_status(
-        admin.invoke(grant_call(&player, &ch, "coin", "1", &rid)).await,
+        admin.invoke(grant_call(&user, &ch, "coin", "1", &rid)).await,
         Status::Conflict,
         "a stack at its cap",
     );
     assert_eq!(character_qty(&pool, &ch, "coin").await, Some(2_000_000), "a refused grant adds nothing");
     cleanup_owner(&pool, &ch).await;
-    own(&pool, &ch, &player).await;
+    own(&pool, &ch, &user).await;
     assert_ok(
-        admin.invoke(grant_call(&player, &ch, "coin", "1", &rid)).await,
+        admin.invoke(grant_call(&user, &ch, "coin", "1", &rid)).await,
         "the Conflict gave its request id back",
     );
     assert_eq!(character_qty(&pool, &ch, "coin").await, Some(1));
@@ -332,38 +332,38 @@ async fn admin_grant_over_the_stack_cap_is_a_conflict_and_gives_back_its_request
     forget_requests(&pool, &[&rid]).await;
 }
 
-/// The grant reads the tombstone under the player lock, the one the purge sweep holds while
-/// it clears the player, so a grant racing a transaction that holds that lock and plants the
+/// The grant reads the tombstone under the user lock, the one the purge sweep holds while
+/// it clears the user, so a grant racing a transaction that holds that lock and plants the
 /// tombstone parks, then sees the tombstone and adds nothing.
 #[tokio::test(flavor = "multi_thread")]
-async fn admin_grant_parks_behind_an_open_player_deletion_then_conflicts() {
+async fn admin_grant_parks_behind_an_open_user_deletion_then_conflicts() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &ch, &player).await;
+    own(&pool, &ch, &user).await;
     let grant_app = racer_app(&pool, "grant-purge").await;
 
     let mut deletion = pool.begin().await.unwrap();
-    inner.store.lock_player_tx(&mut deletion, &player).await.unwrap();
+    inner.store.lock_user_tx(&mut deletion, &user).await.unwrap();
     let racer = admin_over(racer_pool(&grant_app));
-    let grant_call = grant_call(&player, &ch, "coin", "1", &rid);
+    let grant_call = grant_call(&user, &ch, "coin", "1", &rid);
     let grant = tokio::spawn(async move { racer.invoke(grant_call).await });
-    let parked = wait_advisory_parked(&pool, &grant_app, player_lock_key(&player), &grant).await;
-    inner.plant_purged_player(&mut deletion, &player, "Gone#0001").await.unwrap();
+    let parked = wait_advisory_parked(&pool, &grant_app, user_lock_key(&user), &grant).await;
+    inner.plant_purged_user(&mut deletion, &user, "Gone#0001").await.unwrap();
     deletion.commit().await.unwrap();
-    stamp_purge_swept(&pool, &player).await;
+    stamp_purge_swept(&pool, &user).await;
     let outcome = finish("admin grant", grant).await;
 
-    assert!(parked, "the grant must park on the player lock the open deletion holds");
+    assert!(parked, "the grant must park on the user lock the open deletion holds");
     assert_status(outcome, Status::Conflict, "a grant that waited out the deletion");
-    assert_eq!(character_qty(&pool, &ch, "coin").await, None, "the deleted player's character must gain nothing");
+    assert_eq!(character_qty(&pool, &ch, "coin").await, None, "the deleted user's character must gain nothing");
 
     cleanup_owner(&pool, &ch).await;
-    cleanup_purge_row(&pool, &player).await;
+    cleanup_purge_row(&pool, &user).await;
     forget_requests(&pool, &[&rid]).await;
 }
 
@@ -373,16 +373,16 @@ async fn admin_grant_to_a_wiped_character_is_a_field_error() {
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
     let admin = InventoryAdmin::new(inner.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &ch, &player).await;
+    own(&pool, &ch, &user).await;
     let mut tx = pool.begin().await.unwrap();
     inner.wipe_character(&mut tx, &ch).await.unwrap();
     tx.commit().await.unwrap();
 
     assert_field_error(
-        admin.invoke(grant_call(&player, &ch, "coin", "1", &rid)).await,
+        admin.invoke(grant_call(&user, &ch, "coin", "1", &rid)).await,
         FIELD_CHARACTER,
         "a wiped character",
     );
@@ -399,16 +399,16 @@ async fn admin_grant_parks_behind_an_open_wipe_then_refuses_the_character() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &ch, &player).await;
+    own(&pool, &ch, &user).await;
     let grant_app = racer_app(&pool, "admin-grant").await;
 
     let mut wipe = pool.begin().await.unwrap();
     inner.wipe_character(&mut wipe, &ch).await.unwrap();
     let racer = admin_over(racer_pool(&grant_app));
-    let grant_call = grant_call(&player, &ch, "coin", "1", &rid);
+    let grant_call = grant_call(&user, &ch, "coin", "1", &rid);
     let grant = tokio::spawn(async move { racer.invoke(grant_call).await });
     let parked = wait_advisory_parked(&pool, &grant_app, lock_key(&ch), &grant).await;
     wipe.commit().await.unwrap();
@@ -427,11 +427,11 @@ async fn admin_revoke_deletes_the_holding_once() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let admin = admin_over(pool.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &ch, &player).await;
-    assert_ok(admin.invoke(grant_call(&player, &ch, "coin", "3", &rid)).await, "seed grant");
+    own(&pool, &ch, &user).await;
+    assert_ok(admin.invoke(grant_call(&user, &ch, "coin", "3", &rid)).await, "seed grant");
     let id = format!("character:{ch}:coin");
 
     assert_ok(admin.invoke(call(HOLDING_REVOKE, holding_ref(&id), BTreeMap::new(), None)).await, "revoke");
@@ -459,31 +459,31 @@ async fn admin_revoke_checks_its_holding_before_the_store() {
         assert_status(admin.prepare(prepare_call(HOLDING_REVOKE, holding_ref(id))).await, Status::Invalid, id);
     }
     assert_status(
-        admin.invoke(call(HOLDING_REVOKE, player_ref(ch), BTreeMap::new(), None)).await,
+        admin.invoke(call(HOLDING_REVOKE, user_ref(ch), BTreeMap::new(), None)).await,
         Status::Invalid,
-        "a player ref",
+        "a user ref",
     );
 }
 
 #[tokio::test]
-async fn admin_prepare_grant_lists_the_players_characters_and_the_catalog() {
+async fn admin_prepare_grant_lists_the_users_characters_and_the_catalog() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let admin = admin_over(pool.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let other = unique_uuid(&pool).await;
     let (a, b, foreign) = (unique_uuid(&pool).await, unique_uuid(&pool).await, unique_uuid(&pool).await);
-    own(&pool, &a, &player).await;
-    own(&pool, &b, &player).await;
+    own(&pool, &a, &user).await;
+    own(&pool, &b, &user).await;
     own(&pool, &foreign, &other).await;
 
-    let Then::Form(form) = admin.prepare(prepare_call(ITEM_GRANT, player_ref(&player))).await.unwrap() else {
+    let Then::Form(form) = admin.prepare(prepare_call(ITEM_GRANT, user_ref(&user))).await.unwrap() else {
         panic!("the grant prepares a form");
     };
     let mut want = vec![a.clone(), b.clone()];
     want.sort();
     assert_eq!(form.fields[0].key, FIELD_CHARACTER);
-    assert_eq!(form.fields[0].kind, FieldKind::Enum(want), "exactly the player's characters, in id order");
+    assert_eq!(form.fields[0].kind, FieldKind::Enum(want), "exactly the user's characters, in id order");
     assert_eq!(form.fields[1].key, FIELD_ITEM);
     let FieldKind::Enum(items) = &form.fields[1].kind else { panic!("the item field is a choice") };
     for seeded in ["coin", "health_potion", "starter_sword"] {
@@ -493,9 +493,9 @@ async fn admin_prepare_grant_lists_the_players_characters_and_the_catalog() {
 
     let lonely = unique_uuid(&pool).await;
     assert_status(
-        admin.prepare(prepare_call(ITEM_GRANT, player_ref(&lonely))).await,
+        admin.prepare(prepare_call(ITEM_GRANT, user_ref(&lonely))).await,
         Status::Invalid,
-        "a player with no character",
+        "a user with no character",
     );
 
     for id in [&a, &b, &foreign] {
@@ -508,11 +508,11 @@ async fn admin_prepare_revoke_names_the_holding() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let admin = admin_over(pool.clone());
-    let player = unique_uuid(&pool).await;
+    let user = unique_uuid(&pool).await;
     let ch = unique_uuid(&pool).await;
     let rid = unique_uuid(&pool).await;
-    own(&pool, &ch, &player).await;
-    assert_ok(admin.invoke(grant_call(&player, &ch, "health_potion", "4", &rid)).await, "seed grant");
+    own(&pool, &ch, &user).await;
+    assert_ok(admin.invoke(grant_call(&user, &ch, "health_potion", "4", &rid)).await, "seed grant");
     let id = format!("character:{ch}:health_potion");
 
     let Then::Confirm(spec) = admin.prepare(prepare_call(HOLDING_REVOKE, holding_ref(&id))).await.unwrap() else {

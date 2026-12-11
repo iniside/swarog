@@ -19,7 +19,7 @@ pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYT
 pub const GRANT_REQUEST_ID_BYTES: usize = MAX_REQUEST_ID_BYTES;
 
 const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable";
-const PROBE_PLAYER: &str = "00000000-0000-4000-8000-000000000001";
+const PROBE_USER: &str = "00000000-0000-4000-8000-000000000001";
 const PROBE_CHARACTER: &str = "00000000-0000-4000-8000-000000000002";
 
 /// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `InventoryAdmin::invoke` on a grant whose
@@ -64,7 +64,7 @@ fn grant_refused(value: String, request_id: String) -> bool {
     let call = InvokeCall {
         module: "inventory".to_string(),
         action: ITEM_GRANT.to_string(),
-        entity: Some(EntityRef { kind: "user".to_string(), id: PROBE_PLAYER.to_string() }),
+        entity: Some(EntityRef { kind: "user".to_string(), id: PROBE_USER.to_string() }),
         input,
         expected_revision: None,
         reason: None,

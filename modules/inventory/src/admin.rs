@@ -1,7 +1,7 @@
-//! The `inventory` control-plane provider: the player entity's Inventory tab (the holdings
-//! the player owns directly and through its characters), the tab's count, the dashboard's
+//! The `inventory` control-plane provider: the user entity's Inventory tab (the holdings
+//! the user owns directly and through its characters), the tab's count, the dashboard's
 //! "Inventory purges pending" attention item, the `holding` row kind, and the operator
-//! writes: "Grant item" (the tab's tool and the player row-menu "Grant item…") adds to a
+//! writes: "Grant item" (the tab's tool and the user row-menu "Grant item…") adds to a
 //! character's stack once per form instance, and the holding row-menu "Revoke item…" deletes
 //! the holding row whole. Neither emits an event.
 
@@ -42,7 +42,7 @@ pub(crate) const ATTENTION_PURGES: &str = "attention.purges";
 pub(crate) const PARAM_OWNER: &str = "owner";
 /// The tab's Type select: an item kind.
 pub(crate) const PARAM_TYPE: &str = "type";
-const OWNER_TYPES: [&str; 2] = ["player", "character"];
+const OWNER_TYPES: [&str; 2] = ["user", "character"];
 
 pub(crate) const ITEM_GRANT: &str = "item.grant";
 pub(crate) const ITEM_GRANT_TOOL: &str = "item.grant-tool";
@@ -72,11 +72,11 @@ impl InventoryAdmin {
         InventoryAdmin { inner }
     }
 
-    /// The Inventory tab: one keyset page of the player's holdings under the Owner and Type
+    /// The Inventory tab: one keyset page of the user's holdings under the Owner and Type
     /// selects and the search, the exact count of every holding they keep, and the selects'
     /// options.
     async fn inventory(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let owner_type = owner_filter(req.params.get(PARAM_OWNER).map(String::as_str))?;
         let kinds = self.inner.store.item_kinds().await.map_err(crate::internal)?;
         let kind = match req.params.get(PARAM_TYPE).map(String::as_str) {
@@ -91,7 +91,7 @@ impl InventoryAdmin {
         let mut page = self
             .inner
             .store
-            .player_holdings_page(id, &filter, after.as_ref(), ADMIN_PAGE_SIZE as i64 + 1)
+            .user_holdings_page(id, &filter, after.as_ref(), ADMIN_PAGE_SIZE as i64 + 1)
             .await
             .map_err(read_error)?;
         let next_cursor = if page.rows.len() > ADMIN_PAGE_SIZE {
@@ -103,11 +103,11 @@ impl InventoryAdmin {
         Ok(inventory_body(id, &page.rows, page.total, next_cursor, kinds))
     }
 
-    /// The tab count: every holding of the player and its characters, unfiltered.
+    /// The tab count: every holding of the user and its characters, unfiltered.
     async fn count(&self, req: &PanelQuery) -> Result<i64, Error> {
-        let id = player_id(req)?;
+        let id = user_id(req)?;
         let all = HoldingsFilter { owner_type: None, kind: None, needle: None };
-        let page = self.inner.store.player_holdings_page(id, &all, None, 0).await.map_err(read_error)?;
+        let page = self.inner.store.user_holdings_page(id, &all, None, 0).await.map_err(read_error)?;
         Ok(page.total)
     }
 
@@ -117,13 +117,13 @@ impl InventoryAdmin {
         Ok(purges_body(pending, &oldest))
     }
 
-    /// One operator grant to a character of the bound player, applied once per form
+    /// One operator grant to a character of the bound user, applied once per form
     /// instance: the transaction records the request id first, so a repeat finds it and is
-    /// NoOp. Under the player lock the grant is refused for a purged player; under the
-    /// character lock, the one the wipe takes, it is refused for a character the player
+    /// NoOp. Under the user lock the grant is refused for a purged user; under the
+    /// character lock, the one the wipe takes, it is refused for a character the user
     /// does not own (any more). A refusal rolls the request id back with the rest.
     async fn grant(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let player = bound_player(req.entity.as_ref())?;
+        let user = bound_user(req.entity.as_ref())?;
         let request_id = req
             .request_id
             .as_deref()
@@ -139,7 +139,7 @@ impl InventoryAdmin {
             Err(errors) => return Ok(InvokeOutcome::FieldErrors(errors)),
         };
         let mut tx = self.inner.store.pool.begin().await.map_err(crate::internal)?;
-        let outcome = self.grant_tx(&mut tx, player, request_id, &fields).await;
+        let outcome = self.grant_tx(&mut tx, user, request_id, &fields).await;
         match outcome {
             Ok(InvokeOutcome::Ok { .. }) => tx.commit().await.map_err(crate::internal)?,
             _ => {
@@ -152,7 +152,7 @@ impl InventoryAdmin {
     async fn grant_tx(
         &self,
         conn: &mut PgConnection,
-        player: &str,
+        user: &str,
         request_id: &str,
         fields: &GrantFields<'_>,
     ) -> Result<InvokeOutcome, Error> {
@@ -160,13 +160,13 @@ impl InventoryAdmin {
         if !store.claim_operator_grant_exec(conn, request_id).await.map_err(crate::internal)? {
             return Ok(InvokeOutcome::NoOp { message: "This grant was already applied".to_string() });
         }
-        store.lock_player_tx(conn, player).await.map_err(crate::internal)?;
-        if store.is_player_purged_tx(conn, player).await.map_err(read_error)? {
-            return Err(Error::conflict(format!("{MODULE}: the player has been deleted")));
+        store.lock_user_tx(conn, user).await.map_err(crate::internal)?;
+        if store.is_user_purged_tx(conn, user).await.map_err(read_error)? {
+            return Err(Error::conflict(format!("{MODULE}: the user has been deleted")));
         }
         lock_character(conn, fields.character).await.map_err(crate::internal)?;
-        if !store.is_character_of_exec(conn, fields.character, player).await.map_err(read_error)? {
-            return Ok(field_error(FIELD_CHARACTER, "Not a character of this player"));
+        if !store.is_character_of_exec(conn, fields.character, user).await.map_err(read_error)? {
+            return Ok(field_error(FIELD_CHARACTER, "Not a character of this user"));
         }
         if !store.item_exists_exec(conn, fields.item).await.map_err(crate::internal)? {
             return Ok(field_error(FIELD_ITEM, "No such item"));
@@ -198,13 +198,13 @@ impl InventoryAdmin {
         Ok(done("Item revoked".to_string()))
     }
 
-    /// The grant form over the bound player's characters and the item catalog; a player
+    /// The grant form over the bound user's characters and the item catalog; a user
     /// with no character has nothing to grant to.
     async fn prepare_grant(&self, req: &PrepareCall) -> Result<Then, Error> {
-        let player = bound_player(req.entity.as_ref())?;
-        let characters = self.inner.store.player_characters(player).await.map_err(read_error)?;
+        let user = bound_user(req.entity.as_ref())?;
+        let characters = self.inner.store.user_characters(user).await.map_err(read_error)?;
         if characters.is_empty() {
-            return Err(Error::invalid(format!("{MODULE}: the player has no character to grant an item to")));
+            return Err(Error::invalid(format!("{MODULE}: the user has no character to grant an item to")));
         }
         let items = self.inner.store.item_ids().await.map_err(crate::internal)?;
         Ok(Then::Form(grant_form(characters, items)))
@@ -241,7 +241,7 @@ pub(crate) fn grant_fields(input: &BTreeMap<String, String>) -> Result<GrantFiel
     let mut errors = BTreeMap::new();
     let character = get(FIELD_CHARACTER);
     if !is_uuid(character) {
-        errors.insert(FIELD_CHARACTER.to_string(), "Pick one of the player's characters".to_string());
+        errors.insert(FIELD_CHARACTER.to_string(), "Pick one of the user's characters".to_string());
     }
     let item = get(FIELD_ITEM);
     if item.is_empty() {
@@ -274,13 +274,13 @@ fn is_uuid(value: &str) -> bool {
         })
 }
 
-/// The player an action is bound to: its entity, a uuid-shaped `player` ref, checked
+/// The user an action is bound to: its entity, a uuid-shaped `user` ref, checked
 /// before any statement.
-fn bound_player(entity: Option<&EntityRef>) -> Result<&str, Error> {
+fn bound_user(entity: Option<&EntityRef>) -> Result<&str, Error> {
     match entity {
         Some(e) if e.kind == KIND && is_uuid(&e.id) => Ok(&e.id),
-        Some(e) if e.kind == KIND => Err(Error::invalid(format!("{MODULE}: malformed player id"))),
-        _ => Err(Error::invalid(format!("{MODULE}: this action needs a player"))),
+        Some(e) if e.kind == KIND => Err(Error::invalid(format!("{MODULE}: malformed user id"))),
+        _ => Err(Error::invalid(format!("{MODULE}: this action needs a user"))),
     }
 }
 
@@ -295,7 +295,7 @@ fn bound_holding(entity: Option<&EntityRef>) -> Result<HoldingKey, Error> {
     }
 }
 
-/// A malformed player id (Postgres 22P02) is the caller's error; anything else is internal.
+/// A malformed user id (Postgres 22P02) is the caller's error; anything else is internal.
 fn read_error(e: sqlx::Error) -> Error {
     match &e {
         sqlx::Error::Database(db) if db.code().as_deref() == Some("22P02") => {
@@ -305,11 +305,11 @@ fn read_error(e: sqlx::Error) -> Error {
     }
 }
 
-/// The entity id of a player panel's request.
-fn player_id(req: &PanelQuery) -> Result<&str, Error> {
+/// The entity id of a user panel's request.
+fn user_id(req: &PanelQuery) -> Result<&str, Error> {
     match &req.entity {
         Some(entity) if entity.kind == KIND => Ok(&entity.id),
-        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a player"))),
+        _ => Err(Error::invalid(format!("{MODULE}: this panel needs a user"))),
     }
 }
 
@@ -372,7 +372,7 @@ pub(crate) fn count_cell(n: i64) -> Cell {
     text(CellKind::Number, n.to_string())
 }
 
-/// The Owner cell: "player" for the player's own holding; a character's id drawn as its
+/// The Owner cell: "user" for the user's own holding; a character's id drawn as its
 /// label for a character's.
 pub(crate) fn owner_cell(key: &HoldingKey) -> Cell {
     if key.owner_type == CHARACTER_KIND {
@@ -405,7 +405,7 @@ fn holding_row(h: &AdminHolding) -> Row {
 /// The Inventory tab panel: the page's rows in key order, the Owner and Type selects, the
 /// search, a keyset pager over `total`, and the meta "N items · owner user:<id>".
 pub(crate) fn inventory_body(
-    player_id: &str,
+    user_id: &str,
     rows: &[AdminHolding],
     total: i64,
     next_cursor: Option<String>,
@@ -413,7 +413,7 @@ pub(crate) fn inventory_body(
 ) -> PanelBody {
     let noun = Noun::new("item", "items");
     let total = total.max(0) as u64;
-    let meta = format!("{total} {} · owner {KIND}:{player_id}", noun.of(total));
+    let meta = format!("{total} {} · owner {KIND}:{user_id}", noun.of(total));
     let table = DataTable {
         columns: vec![
             column("item", "Item", CellKind::Text, Align::Left),
@@ -507,7 +507,7 @@ fn field(key: &str, label: &str, kind: FieldKind, required: bool, help: Option<S
     }
 }
 
-/// The Grant item modal over the player's characters and the catalog's item ids.
+/// The Grant item modal over the user's characters and the catalog's item ids.
 pub(crate) fn grant_form(characters: Vec<String>, items: Vec<String>) -> FormSpec {
     FormSpec {
         fields: vec![

@@ -181,7 +181,7 @@ fn validate_quantity_boundaries() {
 
 use testdb::test_pool;
 
-/// Serializes the tests that plant or sweep `inventory.purged_players`: the whole-table `FOR UPDATE SKIP LOCKED` sweep skips rows a sibling's open sweep has locked.
+/// Serializes the tests that plant or sweep `inventory.purged_users`: the whole-table `FOR UPDATE SKIP LOCKED` sweep skips rows a sibling's open sweep has locked.
 static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn ensure_schema(pool: &PgPool) {
@@ -205,12 +205,12 @@ async fn unique_uuid(pool: &PgPool) -> String {
     id
 }
 
-/// The ids of `player_id`'s characters in inventory's `character_owners` record, in id order.
-async fn recorded_characters(pool: &PgPool, player_id: &str) -> Vec<String> {
+/// The ids of `user_id`'s characters in inventory's `character_owners` record, in id order.
+async fn recorded_characters(pool: &PgPool, user_id: &str) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT character_id::text FROM inventory.character_owners WHERE player_id = $1::uuid ORDER BY character_id",
+        "SELECT character_id::text FROM inventory.character_owners WHERE user_id = $1::uuid ORDER BY character_id",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_all(pool)
     .await
     .unwrap()
@@ -270,7 +270,7 @@ async fn grant_starter_then_wipe_on_conn() {
     cleanup_owner(&pool, &cid).await;
 }
 
-/// The character → player record: `record_character_owner` fills it, a redelivery is a
+/// The character → user record: `record_character_owner` fills it, a redelivery is a
 /// no-op, `wipe_character` removes it, and a record redelivered after the wipe is
 /// skipped by the tombstone.
 #[tokio::test]
@@ -373,7 +373,7 @@ async fn character_owner_follows_created_and_deleted_via_on_tx() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(recorded, "character.created did not record the character's player");
+    assert!(recorded, "character.created did not record the character's user");
 
     let mut tx = pool.begin().await.unwrap();
     let deleted = charactersevents::Deleted {
@@ -1012,7 +1012,7 @@ async fn raw_sql_insert_above_check_is_rejected() {
 
     let err = sqlx::query(
         "INSERT INTO inventory.holdings (owner_type, owner_id, item_id, quantity) \
-         VALUES ('player', $1::uuid, 'coin', 2000001)",
+         VALUES ('user', $1::uuid, 'coin', 2000001)",
     )
     .bind(&oid)
     .execute(&pool)
@@ -1029,7 +1029,7 @@ async fn raw_sql_insert_above_check_is_rejected() {
     cleanup_owner(&pool, &oid).await;
 }
 
-/// (j) The accumulated-state ceiling on the HTTP path: a player whose stored holding
+/// (j) The accumulated-state ceiling on the HTTP path: a user whose stored holding
 /// legally reached 2_000_000 (each grant <= MAX_HOLDING_QTY, summed via ON CONFLICT)
 /// gets Conflict (409) on the next grant — a definitive answer about durable state,
 /// NEVER an undifferentiated Internal/500. Seeds the maxed holding via direct SQL
@@ -1045,7 +1045,7 @@ async fn grant_at_holding_cap_maps_check_violation_to_conflict() {
     // Legal accumulated state: exactly at the DB CHECK ceiling.
     sqlx::query(
         "INSERT INTO inventory.holdings (owner_type, owner_id, item_id, quantity) \
-         VALUES ('player', $1::uuid, 'coin', 2000000)",
+         VALUES ('user', $1::uuid, 'coin', 2000000)",
     )
     .bind(&pid)
     .execute(&pool)
@@ -1064,7 +1064,7 @@ async fn grant_at_holding_cap_maps_check_violation_to_conflict() {
     );
 
     // The stored state is untouched — the failed grant did not partially apply.
-    let holdings = inner.store.list(&Owner::player(&pid)).await.unwrap();
+    let holdings = inner.store.list(&Owner::user(&pid)).await.unwrap();
     assert_eq!(holdings.len(), 1);
     assert_eq!(holdings[0].quantity, 2_000_000);
 
@@ -1101,7 +1101,7 @@ async fn holdings_list_is_capped_at_hard_limit() {
     // One holding per synthetic item, all for the same owner.
     sqlx::query(
         "INSERT INTO inventory.holdings (owner_type, owner_id, item_id, quantity) \
-         SELECT 'player', $1::uuid, 'cap_test_' || g, 1 FROM generate_series(1, $2) g",
+         SELECT 'user', $1::uuid, 'cap_test_' || g, 1 FROM generate_series(1, $2) g",
     )
     .bind(&pid)
     .bind(over)
@@ -1109,7 +1109,7 @@ async fn holdings_list_is_capped_at_hard_limit() {
     .await
     .unwrap();
 
-    let holdings = inner.store.list(&Owner::player(&pid)).await.unwrap();
+    let holdings = inner.store.list(&Owner::user(&pid)).await.unwrap();
     assert_eq!(holdings.len(), HOLDINGS_HARD_LIMIT as usize);
 
     cleanup_owner(&pool, &pid).await;
@@ -1119,32 +1119,32 @@ async fn holdings_list_is_capped_at_hard_limit() {
 }
 
 // ============================================================================
-// Account-deletion purge (Steps 5-7): the tombstone, the sweep (player-owned rows
+// Account-deletion purge (Steps 5-7): the tombstone, the sweep (user-owned rows
 // cleared, character-owned rows kept), and the `grant` write guard.
 // ============================================================================
 
-async fn purge_swept_at(pool: &PgPool, player_id: &str) -> Option<Option<String>> {
+async fn purge_swept_at(pool: &PgPool, user_id: &str) -> Option<Option<String>> {
     sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT swept_at::text FROM inventory.purged_players WHERE player_id = $1::uuid",
+        "SELECT swept_at::text FROM inventory.purged_users WHERE user_id = $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_optional(pool)
     .await
     .unwrap()
     .map(|(s,)| s)
 }
 
-async fn stamp_purge_swept(pool: &PgPool, player_id: &str) {
-    sqlx::query("UPDATE inventory.purged_players SET swept_at = now() WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn stamp_purge_swept(pool: &PgPool, user_id: &str) {
+    sqlx::query("UPDATE inventory.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await
         .unwrap();
 }
 
-async fn cleanup_purge_row(pool: &PgPool, player_id: &str) {
-    let _ = sqlx::query("DELETE FROM inventory.purged_players WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn cleanup_purge_row(pool: &PgPool, user_id: &str) {
+    let _ = sqlx::query("DELETE FROM inventory.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
         .execute(pool)
         .await;
 }
@@ -1159,11 +1159,11 @@ async fn seed_holding(inner: &Inner, pool: &PgPool, owner: &Owner) {
     tx.commit().await.unwrap();
 }
 
-async fn holding_count(pool: &PgPool, player_id: &str) -> i64 {
+async fn holding_count(pool: &PgPool, user_id: &str) -> i64 {
     sqlx::query_scalar(
-        "SELECT count(*) FROM inventory.holdings WHERE owner_type = 'player' AND owner_id = $1::uuid",
+        "SELECT count(*) FROM inventory.holdings WHERE owner_type = 'user' AND owner_id = $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap()
@@ -1210,35 +1210,35 @@ where
     }
 }
 
-fn fixed_player(n: u64) -> String {
+fn fixed_user(n: u64) -> String {
     format!("00000000-0000-0000-0000-{n:012x}")
 }
 
-async fn clear_fixed_player(pool: &PgPool, player_id: &str) {
-    cleanup_owner(pool, player_id).await;
-    cleanup_purge_row(pool, player_id).await;
+async fn clear_fixed_user(pool: &PgPool, user_id: &str) {
+    cleanup_owner(pool, user_id).await;
+    cleanup_purge_row(pool, user_id).await;
 }
 
-async fn assert_claimed_by_the_next_fire(pool: &PgPool, player_id: &str) {
+async fn assert_claimed_by_the_next_fire(pool: &PgPool, user_id: &str) {
     let below: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM inventory.purged_players \
-          WHERE swept_at IS NULL AND player_id < $1::uuid",
+        "SELECT count(*) FROM inventory.purged_users \
+          WHERE swept_at IS NULL AND user_id < $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap();
     assert!(
-        below < projection::INVENTORY_PLAYERS_PER_FIRE,
-        "precondition: {below} unswept tombstones sort below {player_id}, so the next fire \
+        below < projection::INVENTORY_USERS_PER_FIRE,
+        "precondition: {below} unswept tombstones sort below {user_id}, so the next fire \
          cannot claim it"
     );
 }
 
 async fn unstamped_tombstones(pool: &PgPool, ids: &[String]) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT player_id::text FROM inventory.purged_players \
-          WHERE player_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY player_id",
+        "SELECT user_id::text FROM inventory.purged_users \
+          WHERE user_id = ANY($1::uuid[]) AND swept_at IS NULL ORDER BY user_id",
     )
     .bind(ids)
     .fetch_all(pool)
@@ -1249,7 +1249,7 @@ async fn unstamped_tombstones(pool: &PgPool, ids: &[String]) -> Vec<String> {
 /// The tombstone insert is idempotent, and a redelivery after the sweep stamped
 /// `swept_at` must NOT reset it.
 #[tokio::test]
-async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
+async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
@@ -1257,11 +1257,11 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
 
     let mut conn = pool.acquire().await.unwrap();
-    inner.plant_purged_player(&mut conn, &pid, "Handle#0001").await.unwrap();
-    inner.plant_purged_player(&mut conn, &pid, "Handle#0001").await.unwrap();
+    inner.plant_purged_user(&mut conn, &pid, "Handle#0001").await.unwrap();
+    inner.plant_purged_user(&mut conn, &pid, "Handle#0001").await.unwrap();
 
     let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM inventory.purged_players WHERE player_id = $1::uuid")
+        sqlx::query_as("SELECT count(*) FROM inventory.purged_users WHERE user_id = $1::uuid")
             .bind(&pid)
             .fetch_one(&pool)
             .await
@@ -1269,7 +1269,7 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
     assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
     stamp_purge_swept(&pool, &pid).await;
-    inner.plant_purged_player(&mut conn, &pid, "Handle#0001").await.unwrap();
+    inner.plant_purged_user(&mut conn, &pid, "Handle#0001").await.unwrap();
     assert!(
         purge_swept_at(&pool, &pid).await.flatten().is_some(),
         "a redelivery after the sweep stamped swept_at must NOT reset it"
@@ -1279,39 +1279,39 @@ async fn plant_purged_player_is_idempotent_and_never_resets_swept_at() {
 }
 
 /// THE PREVIOUSLY-WRONG SHAPE this sweep must never regress into: clearing a
-/// player's holdings by player_id must NOT touch that same player's characters'
+/// user's holdings by user_id must NOT touch that same user's characters'
 /// holdings — those arrive on the untouched `character.deleted`/wipe path, driven
 /// separately by `characters`' own sweep. A sweep that (wrongly) tried to enumerate
-/// and clear a purged player's characters here would delete the character-owned
+/// and clear a purged user's characters here would delete the character-owned
 /// row this test pins as a survivor.
 #[tokio::test]
-async fn sweep_clears_player_owned_holdings_but_keeps_character_owned_rows() {
+async fn sweep_clears_user_owned_holdings_but_keeps_character_owned_rows() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
-    let pid = fixed_player(0x100);
-    clear_fixed_player(&pool, &pid).await;
-    let cid = unique_uuid(&pool).await; // a character owned by the same purged player
+    let pid = fixed_user(0x100);
+    clear_fixed_user(&pool, &pid).await;
+    let cid = unique_uuid(&pool).await; // a character owned by the same purged user
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
 
     with_purge_cleanup(&pool, vec![], vec![pid.clone(), cid.clone()], vec![pid.clone()], {
         let pool = pool.clone();
         let inner = inner.clone();
         async move {
-            seed_holding(&inner, &pool, &Owner::player(&pid)).await;
+            seed_holding(&inner, &pool, &Owner::user(&pid)).await;
             seed_holding(&inner, &pool, &Owner::character(&cid)).await;
 
             let mut conn = pool.acquire().await.unwrap();
-            inner.plant_purged_player(&mut conn, &pid, "Sweep#0001").await.unwrap();
+            inner.plant_purged_user(&mut conn, &pid, "Sweep#0001").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &pid).await;
 
             let mut tx = pool.begin().await.unwrap();
-            inner.sweep_purged_players(&mut tx).await.unwrap();
+            inner.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
-            let player_holdings = inner.store.list(&Owner::player(&pid)).await.unwrap();
-            assert!(player_holdings.is_empty(), "the player-owned holding must be cleared");
+            let user_holdings = inner.store.list(&Owner::user(&pid)).await.unwrap();
+            assert!(user_holdings.is_empty(), "the user-owned holding must be cleared");
             let char_holdings = inner.store.list(&Owner::character(&cid)).await.unwrap();
             assert_eq!(
                 char_holdings.len(),
@@ -1324,7 +1324,7 @@ async fn sweep_clears_player_owned_holdings_but_keeps_character_owned_rows() {
     .await;
 }
 
-/// A survivor (non-tombstoned player) is untouched by the sweep, and a foreign
+/// A survivor (non-tombstoned user) is untouched by the sweep, and a foreign
 /// `scheduler.fired` name sweeps nothing — proven with a positive control on the
 /// same row.
 #[tokio::test]
@@ -1332,8 +1332,8 @@ async fn sweep_handler_survivor_untouched_and_ignores_foreign_schedule_name() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
-    let target = fixed_player(0x110);
-    clear_fixed_player(&pool, &target).await;
+    let target = fixed_user(0x110);
+    clear_fixed_user(&pool, &target).await;
     let survivor = unique_uuid(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
 
@@ -1342,11 +1342,11 @@ async fn sweep_handler_survivor_untouched_and_ignores_foreign_schedule_name() {
         let pool = pool.clone();
         let inner = inner.clone();
         async move {
-            seed_holding(&inner, &pool, &Owner::player(&target)).await;
-            seed_holding(&inner, &pool, &Owner::player(&survivor)).await;
+            seed_holding(&inner, &pool, &Owner::user(&target)).await;
+            seed_holding(&inner, &pool, &Owner::user(&survivor)).await;
 
             let mut conn = pool.acquire().await.unwrap();
-            inner.plant_purged_player(&mut conn, &target, "Target#0001").await.unwrap();
+            inner.plant_purged_user(&mut conn, &target, "Target#0001").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -1357,11 +1357,11 @@ async fn sweep_handler_survivor_untouched_and_ignores_foreign_schedule_name() {
             handler.call(delivery, purge_payload("some-other-job")).await.unwrap();
             tx.commit().await.unwrap();
             assert_eq!(
-                inner.store.list(&Owner::player(&target)).await.unwrap().len(),
+                inner.store.list(&Owner::user(&target)).await.unwrap().len(),
                 1,
                 "a foreign schedule name must not sweep"
             );
-            assert_eq!(inner.store.list(&Owner::player(&survivor)).await.unwrap().len(), 1);
+            assert_eq!(inner.store.list(&Owner::user(&survivor)).await.unwrap().len(), 1);
 
             let mut tx2 = pool.begin().await.unwrap();
             let delivery2 = Delivery { event_id: "inventory:test", tx: AnyTx::new(&mut *tx2) };
@@ -1370,9 +1370,9 @@ async fn sweep_handler_survivor_untouched_and_ignores_foreign_schedule_name() {
                 .await
                 .unwrap();
             tx2.commit().await.unwrap();
-            assert!(inner.store.list(&Owner::player(&target)).await.unwrap().is_empty());
+            assert!(inner.store.list(&Owner::user(&target)).await.unwrap().is_empty());
             assert_eq!(
-                inner.store.list(&Owner::player(&survivor)).await.unwrap().len(),
+                inner.store.list(&Owner::user(&survivor)).await.unwrap().len(),
                 1,
                 "the survivor must remain untouched by the real sweep too"
             );
@@ -1382,8 +1382,8 @@ async fn sweep_handler_survivor_untouched_and_ignores_foreign_schedule_name() {
 }
 
 /// `grant` is blocked by the tombstone PREDICATE, not by "a tombstone exists
-/// somewhere": a purged player's grant is Conflict with no holding row, while a
-/// DIFFERENT, non-tombstoned player still succeeds.
+/// somewhere": a purged user's grant is Conflict with no holding row, while a
+/// DIFFERENT, non-tombstoned user still succeeds.
 #[tokio::test]
 async fn grant_is_blocked_by_tombstone_predicate_not_presence() {
     let Some(pool) = test_pool().await else { return };
@@ -1394,7 +1394,7 @@ async fn grant_is_blocked_by_tombstone_predicate_not_presence() {
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
 
     let mut conn = pool.acquire().await.unwrap();
-    inner.plant_purged_player(&mut conn, &purged, "Purged#0001").await.unwrap();
+    inner.plant_purged_user(&mut conn, &purged, "Purged#0001").await.unwrap();
     drop(conn);
 
     let e = inner
@@ -1402,13 +1402,13 @@ async fn grant_is_blocked_by_tombstone_predicate_not_presence() {
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict);
-    assert!(inner.store.list(&Owner::player(&purged)).await.unwrap().is_empty());
+    assert!(inner.store.list(&Owner::user(&purged)).await.unwrap().is_empty());
 
     inner
         .grant(Identity::user(&other), "starter_sword".into(), 1)
         .await
-        .expect("a different, non-tombstoned player must still succeed");
-    assert_eq!(inner.store.list(&Owner::player(&other)).await.unwrap().len(), 1);
+        .expect("a different, non-tombstoned user must still succeed");
+    assert_eq!(inner.store.list(&Owner::user(&other)).await.unwrap().len(), 1);
 
     cleanup_owner(&pool, &purged).await;
     cleanup_owner(&pool, &other).await;
@@ -1508,12 +1508,12 @@ async fn wait_xact_parked<T>(
     }
 }
 
-async fn gate_holding(gate: &mut sqlx::PgConnection, player_id: &str) -> String {
+async fn gate_holding(gate: &mut sqlx::PgConnection, user_id: &str) -> String {
     sqlx::query(
         "INSERT INTO inventory.holdings (owner_type, owner_id, item_id, quantity) \
-         VALUES ('player', $1::uuid, 'starter_sword', 1)",
+         VALUES ('user', $1::uuid, 'starter_sword', 1)",
     )
-    .bind(player_id)
+    .bind(user_id)
     .execute(&mut *gate)
     .await
     .unwrap();
@@ -1535,50 +1535,50 @@ async fn held_advisory_key(conn: &mut sqlx::PgConnection) -> i64 {
     keys[0]
 }
 
-async fn taken_player_key(pool: &PgPool, inner: &Inner, spelling: &str) -> i64 {
+async fn taken_user_key(pool: &PgPool, inner: &Inner, spelling: &str) -> i64 {
     let mut tx = pool.begin().await.unwrap();
-    inner.store.lock_player_tx(&mut tx, spelling).await.unwrap();
+    inner.store.lock_user_tx(&mut tx, spelling).await.unwrap();
     let key = held_advisory_key(&mut tx).await;
     tx.rollback().await.unwrap();
     key
 }
 
-async fn race_grant(app: String, player_id: String) -> Result<usize, (Status, String)> {
+async fn race_grant(app: String, user_id: String) -> Result<usize, (Status, String)> {
     let racer = inner_with(racer_pool(&app), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
     racer
-        .grant(Identity::user(&player_id), "starter_sword".into(), 1)
+        .grant(Identity::user(&user_id), "starter_sword".into(), 1)
         .await
         .map(|holdings| holdings.len())
         .map_err(|e| (e.status, e.msg))
 }
 
 #[tokio::test]
-async fn player_lock_key_is_one_per_uuid_across_spellings() {
+async fn user_lock_key_is_one_per_uuid_across_spellings() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
     let canon = "a2b7e8c1-0000-4000-8000-0000000000f1";
     let hex = canon.replace('-', "");
 
-    let key = taken_player_key(&pool, &inner, canon).await;
-    assert_eq!(key, taken_player_key(&pool, &inner, &canon.to_uppercase()).await, "case must not change the key");
+    let key = taken_user_key(&pool, &inner, canon).await;
+    assert_eq!(key, taken_user_key(&pool, &inner, &canon.to_uppercase()).await, "case must not change the key");
     assert_eq!(
         key,
-        taken_player_key(&pool, &inner, &format!("{{{canon}}}")).await,
+        taken_user_key(&pool, &inner, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_player_key(&pool, &inner, &hex).await, "hyphens must not change the key");
+    assert_eq!(key, taken_user_key(&pool, &inner, &hex).await, "hyphens must not change the key");
     assert_ne!(
         key,
-        taken_player_key(&pool, &inner, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
+        taken_user_key(&pool, &inner, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
         "a genuinely different uuid must take a different key"
     );
     let mut tx = pool.begin().await.unwrap();
     projection::lock_character(&mut tx, canon).await.unwrap();
     let character_key = held_advisory_key(&mut tx).await;
     tx.rollback().await.unwrap();
-    assert_ne!(key, character_key, "the player lock must not be the character lock of the same uuid");
-    taken_player_key(&pool, &inner, "not-a-uuid").await;
+    assert_ne!(key, character_key, "the user lock must not be the character lock of the same uuid");
+    taken_user_key(&pool, &inner, "not-a-uuid").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1587,9 +1587,9 @@ async fn sweep_waits_for_an_in_flight_grant() {
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
-    let target = fixed_player(0x200);
-    clear_fixed_player(&pool, &target).await;
-    let lock_key = taken_player_key(&pool, &inner, &target).await;
+    let target = fixed_user(0x200);
+    clear_fixed_user(&pool, &target).await;
+    let lock_key = taken_user_key(&pool, &inner, &target).await;
     let gate_app = racer_app(&pool, "race1-gate").await;
     let grant_app = racer_app(&pool, "race1-grant").await;
     let sweep_app = racer_app(&pool, "race1-sweep").await;
@@ -1610,7 +1610,7 @@ async fn sweep_waits_for_an_in_flight_grant() {
             );
 
             let mut conn = pool.acquire().await.unwrap();
-            inner.plant_purged_player(&mut conn, &target, "Race#0001").await.unwrap();
+            inner.plant_purged_user(&mut conn, &target, "Race#0001").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -1639,21 +1639,21 @@ async fn sweep_waits_for_an_in_flight_grant() {
 
             assert_eq!(holding_count(&pool, &target).await, 0, "the in-flight grant's holding survived the erasure");
             assert!(purge_swept_at(&pool, &target).await.flatten().is_some(), "the fire must stamp swept_at");
-            assert!(parked, "the sweep must have parked on the player's advisory lock");
+            assert!(parked, "the sweep must have parked on the user's advisory lock");
         }
     })
     .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn grant_parks_behind_an_open_sweep_then_answers_player_deleted() {
+async fn grant_parks_behind_an_open_sweep_then_answers_user_deleted() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
-    let target = fixed_player(0x300);
-    clear_fixed_player(&pool, &target).await;
-    let lock_key = taken_player_key(&pool, &inner, &target).await;
+    let target = fixed_user(0x300);
+    clear_fixed_user(&pool, &target).await;
+    let lock_key = taken_user_key(&pool, &inner, &target).await;
     let sweep_app = racer_app(&pool, "race2-sweep").await;
     let grant_app = racer_app(&pool, "race2-grant").await;
 
@@ -1663,7 +1663,7 @@ async fn grant_parks_behind_an_open_sweep_then_answers_player_deleted() {
         let inner = inner.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            inner.plant_purged_player(&mut conn, &target, "Race#0002").await.unwrap();
+            inner.plant_purged_user(&mut conn, &target, "Race#0002").await.unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -1676,24 +1676,24 @@ async fn grant_parks_behind_an_open_sweep_then_answers_player_deleted() {
                 .await
                 .unwrap();
             let stamped: bool = sqlx::query_scalar(
-                "SELECT swept_at IS NOT NULL FROM inventory.purged_players \
-                  WHERE player_id = $1::uuid",
+                "SELECT swept_at IS NOT NULL FROM inventory.purged_users \
+                  WHERE user_id = $1::uuid",
             )
             .bind(&target)
             .fetch_one(&mut *sweep_tx)
             .await
             .unwrap();
-            assert!(stamped, "the open sweep must have locked and swept this player");
+            assert!(stamped, "the open sweep must have locked and swept this user");
 
             let grant = tokio::spawn(race_grant(grant_app.clone(), target.clone()));
             let parked = wait_advisory_parked(&pool, &grant_app, lock_key, &grant).await;
-            assert!(parked, "the grant must park on the player's lock while the sweep is open");
+            assert!(parked, "the grant must park on the user's lock while the sweep is open");
 
             sweep_tx.commit().await.unwrap();
             assert_eq!(
                 finish("race-2 grant", grant).await,
-                Err((Status::Conflict, crate::service::PLAYER_DELETED.to_string())),
-                "a grant to a purged player must answer PLAYER_DELETED"
+                Err((Status::Conflict, crate::service::USER_DELETED.to_string())),
+                "a grant to a purged user must answer USER_DELETED"
             );
             assert_eq!(holding_count(&pool, &target).await, 0, "the refused grant must add no holding");
         }
@@ -1702,14 +1702,14 @@ async fn grant_parks_behind_an_open_sweep_then_answers_player_deleted() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn grant_takes_the_player_lock_before_it_reads_the_tombstone() {
+async fn grant_takes_the_user_lock_before_it_reads_the_tombstone() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
-    let target = fixed_player(0x500);
-    clear_fixed_player(&pool, &target).await;
-    let lock_key = taken_player_key(&pool, &inner, &target).await;
+    let target = fixed_user(0x500);
+    clear_fixed_user(&pool, &target).await;
+    let lock_key = taken_user_key(&pool, &inner, &target).await;
     let gate_app = racer_app(&pool, "guard-gate").await;
     let grant_app = racer_app(&pool, "guard-grant").await;
 
@@ -1721,21 +1721,21 @@ async fn grant_takes_the_player_lock_before_it_reads_the_tombstone() {
             assert_eq!(purge_swept_at(&pool, &target).await, None, "precondition: no tombstone yet");
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
-            inner.store.lock_player_tx(&mut gate, &target).await.unwrap();
+            inner.store.lock_user_tx(&mut gate, &target).await.unwrap();
 
             let grant = tokio::spawn(race_grant(grant_app.clone(), target.clone()));
             let parked = wait_advisory_parked(&pool, &grant_app, lock_key, &grant).await;
-            assert!(parked, "the grant must park on the player's lock before its tombstone read");
+            assert!(parked, "the grant must park on the user's lock before its tombstone read");
 
             let mut conn = pool.acquire().await.unwrap();
-            inner.plant_purged_player(&mut conn, &target, "Guard#0001").await.unwrap();
+            inner.plant_purged_user(&mut conn, &target, "Guard#0001").await.unwrap();
             drop(conn);
             gate.rollback().await.unwrap();
 
             assert_eq!(
                 finish("guard-order grant", grant).await,
-                Err((Status::Conflict, crate::service::PLAYER_DELETED.to_string())),
-                "a grant to a purged player must answer PLAYER_DELETED"
+                Err((Status::Conflict, crate::service::USER_DELETED.to_string())),
+                "a grant to a purged user must answer USER_DELETED"
             );
             assert_eq!(
                 holding_count(&pool, &target).await,
@@ -1748,18 +1748,18 @@ async fn grant_takes_the_player_lock_before_it_reads_the_tombstone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_sweep_fire_stamps_at_most_64_players() {
+async fn one_sweep_fire_stamps_at_most_64_users() {
     let Some(pool) = test_pool().await else { return };
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
-    let ids: Vec<String> = (0x01..0x01 + 65).map(fixed_player).collect();
+    let ids: Vec<String> = (0x01..0x01 + 65).map(fixed_user).collect();
     for id in &ids {
         cleanup_purge_row(&pool, id).await;
     }
     let foreign_below: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM inventory.purged_players \
-          WHERE swept_at IS NULL AND player_id <= $1::uuid",
+        "SELECT count(*) FROM inventory.purged_users \
+          WHERE swept_at IS NULL AND user_id <= $1::uuid",
     )
     .bind(ids.last().unwrap())
     .fetch_one(&pool)
@@ -1773,7 +1773,7 @@ async fn one_sweep_fire_stamps_at_most_64_players() {
             let mut conn = pool.acquire().await.unwrap();
             for (i, id) in ids.iter().enumerate() {
                 inner
-                    .plant_purged_player(&mut conn, id, &format!("Cap#{i:04}"))
+                    .plant_purged_user(&mut conn, id, &format!("Cap#{i:04}"))
                     .await
                     .unwrap();
             }
@@ -1847,20 +1847,20 @@ async fn grant_releases_the_lock_before_it_answers_a_refusal() {
     let _serialized = DB_LOCK.lock().await;
     ensure_schema(&pool).await;
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
-    let target = fixed_player(0x400);
-    clear_fixed_player(&pool, &target).await;
-    let lock_key = taken_player_key(&pool, &inner, &target).await;
+    let target = fixed_user(0x400);
+    clear_fixed_user(&pool, &target).await;
+    let lock_key = taken_user_key(&pool, &inner, &target).await;
     let app = racer_app(&pool, "release").await;
 
     let mut conn = pool.acquire().await.unwrap();
-    inner.plant_purged_player(&mut conn, &target, "Release#0001").await.unwrap();
+    inner.plant_purged_user(&mut conn, &target, "Release#0001").await.unwrap();
     drop(conn);
 
     let racer_db = racer_pool(&app);
     let racer = inner_with(racer_db.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
     let mut control = racer_db.begin().await.unwrap();
-    racer.store.lock_player_tx(&mut control, &target).await.unwrap();
-    assert!(probe_holds_advisory(&app, lock_key), "the probe must see the racer's held player lock");
+    racer.store.lock_user_tx(&mut control, &target).await.unwrap();
+    assert!(probe_holds_advisory(&app, lock_key), "the probe must see the racer's held user lock");
     control.rollback().await.unwrap();
 
     let granted = racer.grant(Identity::user(&target), "starter_sword".into(), 1).await;
@@ -1869,8 +1869,8 @@ async fn grant_releases_the_lock_before_it_answers_a_refusal() {
     drop(racer);
     cleanup_purge_row(&pool, &target).await;
 
-    let Err(e) = granted else { panic!("a grant to a purged player must be refused") };
-    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, crate::service::PLAYER_DELETED));
+    let Err(e) = granted else { panic!("a grant to a purged user must be refused") };
+    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, crate::service::USER_DELETED));
     assert!(!held, "a refused grant must not leave its transaction's lock held");
 }
 
@@ -2080,7 +2080,7 @@ async fn one_fire_loops_batched_grant_deletes_and_never_exceeds_the_batch_per_st
     tx.rollback().await.unwrap();
 }
 
-// ---- Admin: the player's Inventory tab ----------------------------------
+// ---- Admin: the user's Inventory tab ----------------------------------
 
 use controlplane::{ActionPoint, DataTable, EntityRef, FilterKind, PanelBody, PanelQuery, Point, Primitive, Provider};
 
@@ -2155,7 +2155,7 @@ fn admin_inventory_tab_draws_a_select_per_manifest_param_in_order() {
             other => panic!("the {:?} filter is a Select, got {other:?}", f.key),
         })
         .collect();
-    assert_eq!(options, [&["player", "character"][..], &["consumable", "weapon"][..]]);
+    assert_eq!(options, [&["user", "character"][..], &["consumable", "weapon"][..]]);
 }
 
 /// The cursor is a holding's row id and parses back; a malformed one, or an unknown owner
@@ -2164,8 +2164,8 @@ fn admin_inventory_tab_draws_a_select_per_manifest_param_in_order() {
 fn admin_cursor_and_owner_select_are_checked() {
     let key = HoldingKey { owner_type: "character".into(), owner_id: "0b6f4c2e-9d1a-4e3b-8f7c-5a2d1e0c9b84".into(), item_id: "starter_sword".into() };
     assert_eq!(admin::parse_cursor(&admin::holding_id(&key)).unwrap(), key);
-    for bad in ["", "player", "player:x", "guild:x:coin", "player::coin", "player:x:", "player:x:co\0in",
-        "player:x\0y:coin", "player:not-a-uuid:coin"] {
+    for bad in ["", "user", "user:x", "guild:x:coin", "user::coin", "user:x:", "user:x:co\0in",
+        "user:x\0y:coin", "user:not-a-uuid:coin"] {
         assert_eq!(admin::parse_cursor(bad).unwrap_err().status, Status::Invalid, "{bad:?}");
     }
     assert_eq!(admin::owner_filter(None).unwrap(), None, "no owner narrows nothing");
@@ -2173,8 +2173,8 @@ fn admin_cursor_and_owner_select_are_checked() {
     assert_eq!(admin::owner_filter(Some("guild")).unwrap_err().status, Status::Invalid);
 }
 
-/// The Inventory tab lists the player's own holdings and its characters' (not another
-/// player's character's), labels a character owner, and the Owner and Type selects and the
+/// The Inventory tab lists the user's own holdings and its characters' (not another
+/// user's character's), labels a character owner, and the Owner and Type selects and the
 /// search each narrow the rows AND the exact count; the tab count stays unfiltered.
 #[tokio::test]
 async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
@@ -2187,12 +2187,12 @@ async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
     inner.record_character_owner(&mut conn, &mine, &pid).await.unwrap();
     inner.record_character_owner(&mut conn, &theirs, &other).await.unwrap();
     let grants = [
-        (Owner::player(&pid), "coin", 5),
-        (Owner::player(&pid), "health_potion", 2),
+        (Owner::user(&pid), "coin", 5),
+        (Owner::user(&pid), "health_potion", 2),
         (Owner::character(&mine), "starter_sword", 1),
         (Owner::character(&mine), "health_potion", 3),
         (Owner::character(&theirs), "coin", 7),
-        (Owner::player(&other), "coin", 9),
+        (Owner::user(&other), "coin", 9),
     ];
     for (owner, item, qty) in &grants {
         inner.store.grant_exec(&mut conn, owner, item, *qty).await.unwrap();
@@ -2206,12 +2206,12 @@ async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
 
     let all = tab(&[], None).await.unwrap();
     let t = admin_table(&all);
-    // Primary-key order: 'character' sorts before 'player'.
+    // Primary-key order: 'character' sorts before 'user'.
     let want = vec![
         ("Health Potion".to_string(), mine.clone()),
         ("Starter Sword".to_string(), mine.clone()),
-        ("Coin".to_string(), "player".to_string()),
-        ("Health Potion".to_string(), "player".to_string()),
+        ("Coin".to_string(), "user".to_string()),
+        ("Health Potion".to_string(), "user".to_string()),
     ];
     assert_eq!(admin_rows(t), want);
     assert_eq!(t.page.total, Some(4));
@@ -2225,9 +2225,9 @@ async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
     type Case = (&'static [(&'static str, &'static str)], Option<&'static str>, Vec<&'static str>);
     let narrowed: [Case; 6] = [
         (&[("owner", "character")], None, vec!["Health Potion", "Starter Sword"]),
-        (&[("owner", "player")], None, vec!["Coin", "Health Potion"]),
+        (&[("owner", "user")], None, vec!["Coin", "Health Potion"]),
         (&[("type", "consumable")], None, vec!["Health Potion", "Health Potion"]),
-        (&[("owner", "player"), ("type", "consumable")], None, vec!["Health Potion"]),
+        (&[("owner", "user"), ("type", "consumable")], None, vec!["Health Potion"]),
         (&[], Some("SWORD"), vec!["Starter Sword"]),
         (&[], Some("%"), vec![]),
     ];
@@ -2240,7 +2240,7 @@ async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
         assert!(t.page.next_cursor.is_none());
     }
 
-    let count = admin.panel(admin_query(admin::TAB_COUNT, &pid, &[("owner", "player")], None, None)).await.unwrap();
+    let count = admin.panel(admin_query(admin::TAB_COUNT, &pid, &[("owner", "user")], None, None)).await.unwrap();
     match count.primitive {
         Primitive::Cell(c) => assert_eq!(c.value, "4", "the tab count is every holding"),
         other => panic!("the tab count is a Cell, got {other:?}"),
@@ -2248,7 +2248,7 @@ async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
     for params in [&[("owner", "guild")][..], &[("type", "cosmetic")][..]] {
         assert_eq!(tab(params, None).await.unwrap_err().status, Status::Invalid, "{params:?}");
     }
-    let bad = admin_query(admin::INVENTORY, &pid, &[], None, Some("player:not-a-uuid:coin"));
+    let bad = admin_query(admin::INVENTORY, &pid, &[], None, Some("user:not-a-uuid:coin"));
     assert_eq!(admin.panel(bad).await.unwrap_err().status, Status::Invalid);
 
     for id in [&pid, &other, &mine, &theirs] {
@@ -2267,8 +2267,8 @@ async fn admin_holdings_page_keysets_and_counts_every_page() {
     let mut conn = pool.acquire().await.unwrap();
     inner.record_character_owner(&mut conn, &cid, &pid).await.unwrap();
     for (owner, item) in [
-        (Owner::player(&pid), "coin"),
-        (Owner::player(&pid), "starter_sword"),
+        (Owner::user(&pid), "coin"),
+        (Owner::user(&pid), "starter_sword"),
         (Owner::character(&cid), "coin"),
     ] {
         inner.store.grant_exec(&mut conn, &owner, item, 1).await.unwrap();
@@ -2276,15 +2276,15 @@ async fn admin_holdings_page_keysets_and_counts_every_page() {
     let all = HoldingsFilter { owner_type: None, kind: None, needle: None };
     let ids = |p: &HoldingsPage| p.rows.iter().map(|h| admin::holding_id(&h.key)).collect::<Vec<_>>();
 
-    let first = inner.store.player_holdings_page(&pid, &all, None, 2).await.unwrap();
-    assert_eq!(ids(&first), [format!("character:{cid}:coin"), format!("player:{pid}:coin")]);
+    let first = inner.store.user_holdings_page(&pid, &all, None, 2).await.unwrap();
+    assert_eq!(ids(&first), [format!("character:{cid}:coin"), format!("user:{pid}:coin")]);
     assert_eq!(first.total, 3);
     let after = first.rows.last().map(|h| h.key.clone());
-    let second = inner.store.player_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
-    assert_eq!(ids(&second), [format!("player:{pid}:starter_sword")]);
+    let second = inner.store.user_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
+    assert_eq!(ids(&second), [format!("user:{pid}:starter_sword")]);
     assert_eq!(second.total, 3);
     let after = second.rows.last().map(|h| h.key.clone());
-    let past = inner.store.player_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
+    let past = inner.store.user_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
     assert!(past.rows.is_empty());
     assert_eq!(past.total, 3, "a page past the end still answers the count");
 
@@ -2305,20 +2305,20 @@ async fn admin_inventory_search_matches_id_or_name_and_underscore_is_literal() {
     let mut conn = pool.acquire().await.unwrap();
     inner.record_character_owner(&mut conn, &cid, &pid).await.unwrap();
     for (owner, item) in [
-        (Owner::player(&pid), "coin"),
-        (Owner::player(&pid), "health_potion"),
+        (Owner::user(&pid), "coin"),
+        (Owner::user(&pid), "health_potion"),
         (Owner::character(&cid), "health_potion"),
         (Owner::character(&cid), "starter_sword"),
     ] {
         inner.store.grant_exec(&mut conn, &owner, item, 1).await.unwrap();
     }
     let admin = admin::InventoryAdmin::new(inner.clone());
-    let (character, player) = (cid.clone(), "player".to_string());
+    let (character, user) = (cid.clone(), "user".to_string());
     let cases = [
         ("r_s", vec![("Starter Sword", &character)]),
         ("r S", vec![("Starter Sword", &character)]),
-        ("h P", vec![("Health Potion", &character), ("Health Potion", &player)]),
-        ("_", vec![("Health Potion", &character), ("Starter Sword", &character), ("Health Potion", &player)]),
+        ("h P", vec![("Health Potion", &character), ("Health Potion", &user)]),
+        ("_", vec![("Health Potion", &character), ("Starter Sword", &character), ("Health Potion", &user)]),
     ];
     for (search, want) in cases {
         let body = admin.panel(admin_query(admin::INVENTORY, &pid, &[], Some(search), None)).await.unwrap();
@@ -2358,8 +2358,8 @@ async fn admin_inventory_tab_pages_past_the_page_size_with_the_cursor_fed_back()
         }
     }
     for item in items {
-        inner.store.grant_exec(&mut conn, &Owner::player(&pid), item, 1).await.unwrap();
-        want.push(format!("player:{pid}:{item}"));
+        inner.store.grant_exec(&mut conn, &Owner::user(&pid), item, 1).await.unwrap();
+        want.push(format!("user:{pid}:{item}"));
     }
     assert_eq!(want.len(), 27);
     let admin = admin::InventoryAdmin::new(inner.clone());
@@ -2390,9 +2390,9 @@ async fn admin_inventory_tab_pages_past_the_page_size_with_the_cursor_fed_back()
 
 /// The keyset compares the whole row key: after the first character's last holding the next
 /// page starts at the second character's first one (a per-column predicate would skip its
-/// `coin`, which sorts below the cursor's item), then the player's.
+/// `coin`, which sorts below the cursor's item), then the user's.
 #[tokio::test]
-async fn admin_holdings_page_keyset_crosses_characters_then_the_player() {
+async fn admin_holdings_page_keyset_crosses_characters_then_the_user() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let pid = unique_uuid(&pool).await;
@@ -2407,7 +2407,7 @@ async fn admin_holdings_page_keyset_crosses_characters_then_the_player() {
             inner.store.grant_exec(&mut conn, &Owner::character(cid), item, 1).await.unwrap();
         }
     }
-    inner.store.grant_exec(&mut conn, &Owner::player(&pid), "coin", 1).await.unwrap();
+    inner.store.grant_exec(&mut conn, &Owner::user(&pid), "coin", 1).await.unwrap();
     let all = HoldingsFilter { owner_type: None, kind: None, needle: None };
     let ids = |p: &HoldingsPage| p.rows.iter().map(|h| admin::holding_id(&h.key)).collect::<Vec<_>>();
 
@@ -2415,10 +2415,10 @@ async fn admin_holdings_page_keyset_crosses_characters_then_the_player() {
     let want = [
         vec![format!("character:{a}:coin"), format!("character:{a}:health_potion")],
         vec![format!("character:{b}:coin"), format!("character:{b}:health_potion")],
-        vec![format!("player:{pid}:coin")],
+        vec![format!("user:{pid}:coin")],
     ];
     for (n, page_want) in want.iter().enumerate() {
-        let page = inner.store.player_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
+        let page = inner.store.user_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
         assert_eq!(&ids(&page), page_want, "page {}", n + 1);
         assert_eq!(page.total, 5, "page {}", n + 1);
         after = page.rows.last().map(|h| h.key.clone());

@@ -57,7 +57,7 @@ async fn main() -> anyhow::Result<()> {
     let mods = inventory_svc::modules(&wiring);
 
     // B now SERVES inventory ops on its own edge (`EDGE_ADDR`, default `:9001` in the
-    // run scripts) so gateway-svc can dispatch `inventory.*` Remote to it. No player
-    // front here either way — B is fronted by gateway-svc, never directly by players.
+    // run scripts) so gateway-svc can dispatch `inventory.*` Remote to it. No user
+    // front here either way — B is fronted by gateway-svc, never directly by users.
     app::run(app::Config::from_env(), mods, Some(edge_server), None).await
 }

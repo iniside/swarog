@@ -154,26 +154,26 @@ impl Inner {
             .map_err(bus::Error::transport)
     }
 
-    /// Records which player owns a new character in `inventory.character_owners`, on the
+    /// Records which user owns a new character in `inventory.character_owners`, on the
     /// handed delivery tx. Same ordering guard as `grant_starter`: under the
     /// per-character advisory xact-lock, a tombstone means the wipe was delivered first,
     /// so nothing is recorded. A redelivery is `ON CONFLICT DO NOTHING` (a character's
-    /// player never changes).
+    /// user never changes).
     pub(crate) async fn record_character_owner(
         &self,
         conn: &mut PgConnection,
         character_id: &str,
-        player_id: &str,
+        user_id: &str,
     ) -> Result<(), bus::Error> {
         lock_character(conn, character_id).await.map_err(bus::Error::transport)?;
         sqlx::query(
-            "INSERT INTO inventory.character_owners (character_id, player_id) \
+            "INSERT INTO inventory.character_owners (character_id, user_id) \
              SELECT $1::uuid, $2::uuid \
               WHERE NOT EXISTS (SELECT 1 FROM inventory.wiped_characters WHERE character_id = $1::uuid) \
              ON CONFLICT (character_id) DO NOTHING",
         )
         .bind(character_id)
-        .bind(player_id)
+        .bind(user_id)
         .execute(&mut *conn)
         .await
         .map(|_| ())
@@ -211,22 +211,22 @@ impl Inner {
 }
 
 impl Inner {
-    /// Once swept, the row is the permanent record that this player is gone — nothing
+    /// Once swept, the row is the permanent record that this user is gone — nothing
     /// deletes it, and a redelivery is `ON CONFLICT DO NOTHING` rather than a reset of
     /// `swept_at`. Deliberately takes no per-character advisory lock: it touches neither
     /// `inventory.holdings` nor `inventory.wiped_characters`, so it serializes against
     /// nothing the two character handlers do.
-    pub(crate) async fn plant_purged_player(
+    pub(crate) async fn plant_purged_user(
         &self,
         conn: &mut PgConnection,
-        player_id: &str,
+        user_id: &str,
         handle: &str,
     ) -> Result<(), bus::Error> {
         sqlx::query(
-            "INSERT INTO inventory.purged_players (player_id, handle) VALUES ($1::uuid, $2) \
+            "INSERT INTO inventory.purged_users (user_id, handle) VALUES ($1::uuid, $2) \
              ON CONFLICT DO NOTHING",
         )
-        .bind(player_id)
+        .bind(user_id)
         .bind(handle)
         .execute(&mut *conn)
         .await
@@ -245,7 +245,7 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
 
 pub(crate) const PURGE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::USER_PURGE;
 
-pub(crate) const INVENTORY_PLAYERS_PER_FIRE: i64 = 64;
+pub(crate) const INVENTORY_USERS_PER_FIRE: i64 = 64;
 
 /// A sweep's whole wall-clock budget, one constant for BOTH scheduled sweeps in this module
 /// (the purge sweep and the grants prune), since the bound it respects is the plane's
@@ -267,46 +267,46 @@ struct FiredName {
 }
 
 impl Inner {
-    /// Drains the tombstones planted by `plant_purged_player`: the PLAYER-owned holdings of
-    /// players whose account is gone. Their CHARACTER-owned holdings are not this sweep's
+    /// Drains the tombstones planted by `plant_purged_user`: the USER-owned holdings of
+    /// users whose account is gone. Their CHARACTER-owned holdings are not this sweep's
     /// work — they arrive on the untouched `character.deleted` path, which `accounts`' purge
-    /// drives through `characters`, and this module cannot enumerate a player's characters
+    /// drives through `characters`, and this module cannot enumerate a user's characters
     /// anyway.
     ///
     /// Every delete, every `swept_at` stamp and the subscription checkpoint commit together
-    /// on the handed delivery tx. Each player's delete runs under `Store::lock_player_tx`,
+    /// on the handed delivery tx. Each user's delete runs under `Store::lock_user_tx`,
     /// the lock `Holdings::grant` takes before its tombstone read.
-    pub(crate) async fn sweep_purged_players(&self, conn: &mut PgConnection) -> Result<(), BusError> {
+    pub(crate) async fn sweep_purged_users(&self, conn: &mut PgConnection) -> Result<(), BusError> {
         let started = std::time::Instant::now();
         let due: Vec<(String,)> = sqlx::query_as(
-            "SELECT player_id::text FROM inventory.purged_players \
+            "SELECT user_id::text FROM inventory.purged_users \
               WHERE swept_at IS NULL \
-              ORDER BY inventory.purged_players.player_id \
+              ORDER BY inventory.purged_users.user_id \
               LIMIT $1 FOR UPDATE SKIP LOCKED",
         )
-        .bind(INVENTORY_PLAYERS_PER_FIRE)
+        .bind(INVENTORY_USERS_PER_FIRE)
         .fetch_all(&mut *conn)
         .await
         .map_err(BusError::transport)?;
-        for (player_id,) in &due {
+        for (user_id,) in &due {
             self.store
-                .lock_player_tx(&mut *conn, player_id)
+                .lock_user_tx(&mut *conn, user_id)
                 .await
                 .map_err(BusError::transport)?;
             self.store
-                .clear_owner_exec(&mut *conn, &Owner::player(player_id.as_str()))
+                .clear_owner_exec(&mut *conn, &Owner::user(user_id.as_str()))
                 .await
                 .map_err(BusError::transport)?;
             sqlx::query(
-                "UPDATE inventory.purged_players SET swept_at = now() \
-                  WHERE player_id = $1::uuid",
+                "UPDATE inventory.purged_users SET swept_at = now() \
+                  WHERE user_id = $1::uuid",
             )
-            .bind(player_id)
+            .bind(user_id)
             .execute(&mut *conn)
             .await
             .map_err(BusError::transport)?;
-            // The budget is spent only at a player boundary — after the stamp, never
-            // between a player's delete and its stamp. The sweeps that emit a terminal
+            // The budget is spent only at a user boundary — after the stamp, never
+            // between a user's delete and its stamp. The sweeps that emit a terminal
             // event per deleted row depend on that placement; this one keeps it for the
             // same shape.
             if started.elapsed() >= SWEEP_BUDGET {
@@ -337,7 +337,7 @@ impl TxHandler for PurgeSweepHandler {
             if fired.name != PURGE_SCHEDULE_NAME {
                 return Ok(());
             }
-            self.inner.sweep_purged_players(conn).await
+            self.inner.sweep_purged_users(conn).await
         })
     }
 }

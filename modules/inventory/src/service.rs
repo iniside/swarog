@@ -16,15 +16,15 @@ use crate::{internal, is_holdings_cap_violation, validate_quantity, Owner, Store
 // ============================================================================
 
 /// What `grant` answers a caller whose account is already tombstoned. `Conflict`, not
-/// `NotFound`: the request is well-formed and names a real past player — what is stale is
+/// `NotFound`: the request is well-formed and names a real past user — what is stale is
 /// the identity it carries.
-pub(crate) const PLAYER_DELETED: &str = "this account has been deleted";
+pub(crate) const USER_DELETED: &str = "this account has been deleted";
 
 pub struct Inner {
     pub(crate) store: Store,
     /// Whether the simulated-IAP grant is enabled (`INVENTORY_DEV_GRANT`, resolved in
     /// `register`). Gates `grant` at the SERVICE level — the single authority every
-    /// exposure path traverses (gateway HTTP route, player-QUIC allow-list, raw mTLS
+    /// exposure path traverses (gateway HTTP route, user-QUIC allow-list, raw mTLS
     /// edge face), so the trust model cannot diverge between the monolith and the
     /// split. The op itself is contributed UNCONDITIONALLY (the monolith slot set and
     /// the split route set stay structurally equal); with the gate off the impl
@@ -49,15 +49,15 @@ impl Inner {
     }
 }
 
-// Compile-time proof the shared state satisfies the generated player contract.
+// Compile-time proof the shared state satisfies the generated user contract.
 #[async_trait]
 impl Holdings for Inner {
-    /// The caller's own player-owned holdings (user_id from `identity`, NEVER an arg).
+    /// The caller's own user-owned holdings (user_id from `identity`, NEVER an arg).
     async fn list_mine(&self, identity: Identity) -> Result<Vec<Holding>, Error> {
         let pid = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?;
-        self.store.list(&Owner::player(pid)).await.map_err(internal)
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
+        self.store.list(&Owner::user(pid)).await.map_err(internal)
     }
 
     /// A character's holdings, only if the caller owns it. The differentiated
@@ -66,7 +66,7 @@ impl Holdings for Inner {
     async fn list_character(&self, identity: Identity, character_id: String) -> Result<Vec<Holding>, Error> {
         let pid = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?
+            .ok_or_else(|| Error::invalid("missing user identity"))?
             .to_string();
         // characters may be hosted in a peer process; a transport failure is an
         // infrastructure problem, not a missing character.
@@ -108,7 +108,7 @@ impl Holdings for Inner {
         }
         let pid = identity
             .user_id()
-            .ok_or_else(|| Error::invalid("missing player identity"))?
+            .ok_or_else(|| Error::invalid("missing user identity"))?
             .to_string();
         // Posture B (HTTP IAP): no durable checkpoint rides on the result, so an
         // out-of-range qty is REJECTED to the caller as Invalid (400) — the client
@@ -117,7 +117,7 @@ impl Holdings for Inner {
         // the durable subscription.
         let qty = validate_quantity(qty)
             .map_err(|_| Error::invalid(format!("qty must be between 1 and {MAX_HOLDING_QTY}")))?;
-        let owner = Owner::player(pid);
+        let owner = Owner::user(pid);
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let granted: Result<(), Error> = async {
             if !self
@@ -129,16 +129,16 @@ impl Holdings for Inner {
                 return Err(Error::invalid("unknown item"));
             }
             self.store
-                .lock_player_tx(&mut tx, &owner.id)
+                .lock_user_tx(&mut tx, &owner.id)
                 .await
                 .map_err(internal)?;
             if self
                 .store
-                .is_player_purged_tx(&mut tx, &owner.id)
+                .is_user_purged_tx(&mut tx, &owner.id)
                 .await
                 .map_err(internal)?
             {
-                return Err(Error::conflict(PLAYER_DELETED));
+                return Err(Error::conflict(USER_DELETED));
             }
             // The accumulated-state ceiling: a per-grant-LEGAL qty can still push the
             // stored `ON CONFLICT` sum past the DB CHECK's 2_000_000 (repeated IAP
