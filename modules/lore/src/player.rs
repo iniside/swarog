@@ -60,7 +60,7 @@ pub(crate) struct LorePlayer {
 
 fn player(identity: &Identity) -> Result<Principal, Error> {
     identity
-        .player_id()
+        .user_id()
         .map(|id| Principal { kind: PrincipalKind::User, id: id.to_string() })
         .ok_or_else(|| Error::invalid(MISSING_PLAYER))
 }

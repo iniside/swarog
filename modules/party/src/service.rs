@@ -136,7 +136,7 @@ impl Service {
 
     fn caller(identity: &Identity) -> Result<String, Error> {
         let id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         if !is_uuid_text(id) {
             return Err(Error::invalid("player identity is not a valid uuid"));

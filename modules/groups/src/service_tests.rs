@@ -75,18 +75,18 @@ async fn a_foreign_group_and_an_absent_group_answer_the_identical_verdict() {
     dir.insert(&admin, "GroupAdmin#0001");
     dir.insert(&outsider, "Outsider#0002");
 
-    let created = svc.create(Identity::player(&admin), "Foreign".into(), JOIN_OPEN.into()).await.unwrap();
+    let created = svc.create(Identity::user(&admin), "Foreign".into(), JOIN_OPEN.into()).await.unwrap();
     let foreign_group = created.id.clone();
     let absent_group = unique_uuid(&pool).await; // never created — no row exists
 
     let ids = vec![foreign_group.clone(), absent_group.clone()];
     with_cleanup(&pool, ids, async move {
         let err_foreign = svc
-            .members(Identity::player(&outsider), foreign_group, String::new(), 0)
+            .members(Identity::user(&outsider), foreign_group, String::new(), 0)
             .await
             .unwrap_err();
         let err_absent = svc
-            .members(Identity::player(&outsider), absent_group, String::new(), 0)
+            .members(Identity::user(&outsider), absent_group, String::new(), 0)
             .await
             .unwrap_err();
 
@@ -122,7 +122,7 @@ async fn max_members_admits_exactly_one_of_two_concurrent_joins() {
 
     let admin = unique_uuid(&pool).await;
     dir.insert(&admin, "CapAdmin#0001");
-    let created = svc.create(Identity::player(&admin), "Cap Test".into(), JOIN_OPEN.into()).await.unwrap();
+    let created = svc.create(Identity::user(&admin), "Cap Test".into(), JOIN_OPEN.into()).await.unwrap();
     let group_id = created.id.clone();
 
     let a = unique_uuid(&pool).await;
@@ -162,7 +162,7 @@ async fn max_members_admits_exactly_one_of_two_concurrent_joins() {
         let svc_b = svc.clone();
         let group_b = group_id.clone();
         let b2 = b.clone();
-        let task_b = tokio::spawn(async move { svc_b.join(Identity::player(&b2), group_b).await });
+        let task_b = tokio::spawn(async move { svc_b.join(Identity::user(&b2), group_b).await });
 
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         assert!(
@@ -206,7 +206,7 @@ async fn max_members_counts_pending_rows_not_only_members() {
     let admin = unique_uuid(&pool).await;
     dir.insert(&admin, "PendingCapAdmin#0001");
     let created = svc
-        .create(Identity::player(&admin), "Pending Cap".into(), JOIN_REQUEST.into())
+        .create(Identity::user(&admin), "Pending Cap".into(), JOIN_REQUEST.into())
         .await
         .unwrap();
     let group_id = created.id.clone();
@@ -224,7 +224,7 @@ async fn max_members_counts_pending_rows_not_only_members() {
     let pool2 = pool.clone();
     with_cleanup(&pool, ids, async move {
         let err = svc
-            .join(Identity::player(&newcomer), group_id.clone())
+            .join(Identity::user(&newcomer), group_id.clone())
             .await
             .expect_err("a group already at the cap via pending rows alone must still refuse a join");
         assert_eq!(err.status, Status::Conflict);
@@ -249,14 +249,14 @@ async fn decide_reject_on_a_member_row_is_a_kick_with_the_canonical_actor() {
     dir.insert(&admin, "KickAdmin#0001");
     dir.insert(&subject, "KickTarget#0002");
 
-    let created = svc.create(Identity::player(&admin), "Kick Test".into(), JOIN_OPEN.into()).await.unwrap();
+    let created = svc.create(Identity::user(&admin), "Kick Test".into(), JOIN_OPEN.into()).await.unwrap();
     let group_id = created.id.clone();
     insert_member(&pool, &group_id, &subject, STATE_MEMBER, ROLE_MEMBER).await;
 
     let ids = vec![group_id.clone()];
     let pool2 = pool.clone();
     with_cleanup(&pool, ids, async move {
-        svc.decide(Identity::player(&admin), group_id.clone(), subject.clone(), "reject".into())
+        svc.decide(Identity::user(&admin), group_id.clone(), subject.clone(), "reject".into())
             .await
             .unwrap();
 
@@ -285,7 +285,7 @@ async fn decide_against_an_admins_own_differently_spelled_id_is_a_conflict_not_a
 
     let admin = fixed_uuid(0x11);
     dir.insert(&admin, "SelfKickAdmin#0001");
-    let created = svc.create(Identity::player(&admin), "Self Kick".into(), JOIN_OPEN.into()).await.unwrap();
+    let created = svc.create(Identity::user(&admin), "Self Kick".into(), JOIN_OPEN.into()).await.unwrap();
     let group_id = created.id.clone();
 
     // A braced spelling of the SAME uuid — Postgres's `::uuid` cast accepts it, and
@@ -306,7 +306,7 @@ async fn decide_against_an_admins_own_differently_spelled_id_is_a_conflict_not_a
     with_cleanup(&pool, ids, async move {
         for spelling in [braced, hyphen_shifted] {
             let err = svc
-                .decide(Identity::player(&admin), group_id.clone(), spelling.clone(), "reject".into())
+                .decide(Identity::user(&admin), group_id.clone(), spelling.clone(), "reject".into())
                 .await
                 .expect_err(&format!("self-kick via {spelling:?} must be refused"));
             assert_eq!(
@@ -338,7 +338,7 @@ async fn role_of_answers_the_same_empty_string_for_every_non_member_case() {
     let pending = unique_uuid(&pool).await;
     dir.insert(&admin, "RoleAdmin#0001");
 
-    let created = svc.create(Identity::player(&admin), "Role Of".into(), JOIN_REQUEST.into()).await.unwrap();
+    let created = svc.create(Identity::user(&admin), "Role Of".into(), JOIN_REQUEST.into()).await.unwrap();
     let group_id = created.id.clone();
     insert_member(&pool, &group_id, &pending, STATE_REQUESTED, "").await;
     let absent_group = unique_uuid(&pool).await;
@@ -365,7 +365,7 @@ async fn role_of_distinguishes_admin_from_plain_member() {
     let member = unique_uuid(&pool).await;
     dir.insert(&admin, "PlainRoleAdmin#0001");
 
-    let created = svc.create(Identity::player(&admin), "Plain Role".into(), JOIN_OPEN.into()).await.unwrap();
+    let created = svc.create(Identity::user(&admin), "Plain Role".into(), JOIN_OPEN.into()).await.unwrap();
     let group_id = created.id.clone();
     insert_member(&pool, &group_id, &member, STATE_MEMBER, ROLE_MEMBER).await;
 

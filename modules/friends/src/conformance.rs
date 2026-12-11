@@ -69,7 +69,7 @@ pub fn conformance_target_handle_rejected(len: usize) -> bool {
         let _guard = rt.enter();
         service_with_failing_directory()
     };
-    let outcome = rt.block_on(svc.request(Identity::player("conformance-handle-probe"), "a".repeat(len)));
+    let outcome = rt.block_on(svc.request(Identity::user("conformance-handle-probe"), "a".repeat(len)));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 
@@ -88,7 +88,7 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
         Service::new(dead_pool(), Arc::new(Bus::new()))
     };
     let outcome = rt.block_on(svc.list(
-        Identity::player("conformance-cursor-probe"),
+        Identity::user("conformance-cursor-probe"),
         "a".repeat(len),
         0,
     ));
@@ -109,7 +109,7 @@ pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
         Service::new(dead_pool(), Arc::new(Bus::new()))
     };
     let outcome = rt.block_on(svc.pending(
-        Identity::player("conformance-cursor-probe"),
+        Identity::user("conformance-cursor-probe"),
         "a".repeat(len),
         0,
     ));
@@ -123,7 +123,7 @@ pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
 pub async fn conformance_directory_outage() -> Result<(), Error> {
     let svc = service_with_failing_directory();
     svc.request(
-        Identity::player("conformance-outage-probe"),
+        Identity::user("conformance-outage-probe"),
         "Someone#1234".to_string(),
     )
     .await

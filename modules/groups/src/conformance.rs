@@ -96,7 +96,7 @@ pub fn conformance_name_rejected(len: usize) -> bool {
         service()
     };
     let outcome = rt.block_on(svc.create(
-        Identity::player("conformance-name-probe"),
+        Identity::user("conformance-name-probe"),
         "a".repeat(len),
         JOIN_OPEN.to_string(),
     ));
@@ -115,7 +115,7 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
         service()
     };
     let outcome = rt.block_on(svc.list_mine(
-        Identity::player("conformance-cursor-probe"),
+        Identity::user("conformance-cursor-probe"),
         "a".repeat(len),
         0,
     ));
@@ -133,7 +133,7 @@ pub fn conformance_members_cursor_rejected(len: usize) -> bool {
         service()
     };
     let outcome = rt.block_on(svc.members(
-        Identity::player("conformance-cursor-probe"),
+        Identity::user("conformance-cursor-probe"),
         uuid_shaped(UUID_SHAPE_BYTES),
         "a".repeat(len),
         0,
@@ -151,7 +151,7 @@ pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
         service()
     };
     let outcome = rt.block_on(svc.pending(
-        Identity::player("conformance-cursor-probe"),
+        Identity::user("conformance-cursor-probe"),
         uuid_shaped(UUID_SHAPE_BYTES),
         "a".repeat(len),
         0,
@@ -170,7 +170,7 @@ pub fn conformance_target_handle_rejected(len: usize) -> bool {
         service_with_failing_directory()
     };
     let outcome = rt.block_on(svc.invite(
-        Identity::player("conformance-handle-probe"),
+        Identity::user("conformance-handle-probe"),
         uuid_shaped(UUID_SHAPE_BYTES),
         "a".repeat(len),
     ));

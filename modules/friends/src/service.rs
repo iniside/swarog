@@ -143,7 +143,7 @@ fn directory_unavailable(e: Error) -> Error {
 /// A `22P02` on the pair-addressed write path can only be the caller's own identity — the
 /// target's id came from the directory — so it is a 400, not the 500 the raw SQLSTATE would
 /// produce. The pair CHECK's `23514` has no arm because it is unreachable: a self-pair is
-/// refused against the accounts-minted `identity.player_id()` before any statement runs.
+/// refused against the accounts-minted `identity.user_id()` before any statement runs.
 fn pair_write_error(e: sqlx::Error) -> Error {
     if is_invalid_uuid(&e) {
         Error::invalid("player identity is not a valid uuid")
@@ -256,7 +256,7 @@ impl Service {
 
     fn caller(identity: &Identity) -> Result<String, Error> {
         identity
-            .player_id()
+            .user_id()
             .map(str::to_string)
             .ok_or_else(|| Error::invalid("missing player identity"))
     }

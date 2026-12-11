@@ -324,7 +324,7 @@ fn lock_cursor(len: usize) -> String {
 }
 
 fn as_player() -> Identity {
-    Identity::player("conformance")
+    Identity::user("conformance")
 }
 
 /// Runs `op` on a `LorePlayer` with no bridge, no reachable database and an authz that answers

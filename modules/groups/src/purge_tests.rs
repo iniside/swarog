@@ -128,16 +128,16 @@ async fn sweep_dissolves_a_sole_admins_group_but_not_a_two_admin_group() {
     dir.insert(&two_admin_b, "TwoAdminB#0003");
 
     let solo_group = svc
-        .create(Identity::player(&solo_admin), "SoloAdminGroup".into(), JOIN_OPEN.into())
+        .create(Identity::user(&solo_admin), "SoloAdminGroup".into(), JOIN_OPEN.into())
         .await
         .unwrap()
         .id;
     let two_group = svc
-        .create(Identity::player(&two_admin_a), "TwoAdminGroup".into(), JOIN_OPEN.into())
+        .create(Identity::user(&two_admin_a), "TwoAdminGroup".into(), JOIN_OPEN.into())
         .await
         .unwrap()
         .id;
-    svc.join(Identity::player(&two_admin_b), two_group.clone()).await.unwrap();
+    svc.join(Identity::user(&two_admin_b), two_group.clone()).await.unwrap();
     // Promote the second member to admin directly — this test targets the SWEEP's
     // dissolution logic, not the promote contract.
     sqlx::query(
@@ -219,7 +219,7 @@ async fn sweep_never_dissolves_a_group_over_a_purged_players_pending_relation() 
     dir.insert(&pending, "PendingGuest#0002");
 
     let group_id = svc
-        .create(Identity::player(&admin), "PendingGroup".into(), JOIN_OPEN.into())
+        .create(Identity::user(&admin), "PendingGroup".into(), JOIN_OPEN.into())
         .await
         .unwrap()
         .id;
@@ -376,7 +376,7 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
     drop(conn);
 
     let e = svc
-        .create(Identity::player(&purged), "Ghost".into(), JOIN_OPEN.into())
+        .create(Identity::user(&purged), "Ghost".into(), JOIN_OPEN.into())
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict);
@@ -388,7 +388,7 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
     assert_eq!(n, 0, "no group row for a tombstoned creator");
 
     let created = svc
-        .create(Identity::player(&other), "Alive".into(), JOIN_OPEN.into())
+        .create(Identity::user(&other), "Alive".into(), JOIN_OPEN.into())
         .await
         .expect("a different, non-tombstoned player must still be able to create");
 
@@ -713,7 +713,7 @@ async fn sweep_waits_for_an_in_flight_create_and_dissolves_its_group() {
                 let pid = pid.clone();
                 async move {
                     racer
-                        .create(Identity::player(&pid), "Inflight".into(), JOIN_OPEN.into())
+                        .create(Identity::user(&pid), "Inflight".into(), JOIN_OPEN.into())
                         .await
                         .map_err(|e| (e.status, e.msg))
                 }
@@ -765,7 +765,7 @@ async fn sweep_waits_for_an_in_flight_join_and_purges_its_membership() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let group_id = svc
-                .create(Identity::player(&owner), "JoinRace".into(), JOIN_OPEN.into())
+                .create(Identity::user(&owner), "JoinRace".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -778,7 +778,7 @@ async fn sweep_waits_for_an_in_flight_join_and_purges_its_membership() {
                 let (joiner, group_id) = (joiner.clone(), group_id.clone());
                 async move {
                     racer
-                        .join(Identity::player(&joiner), group_id)
+                        .join(Identity::user(&joiner), group_id)
                         .await
                         .map(|m| m.state)
                         .map_err(|e| (e.status, e.msg))
@@ -836,7 +836,7 @@ async fn sweep_waits_for_an_in_flight_invite_and_purges_the_invitation() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let group_id = svc
-                .create(Identity::player(&admin), "InviteRace".into(), JOIN_OPEN.into())
+                .create(Identity::user(&admin), "InviteRace".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -849,7 +849,7 @@ async fn sweep_waits_for_an_in_flight_invite_and_purges_the_invitation() {
                 let (admin, group_id) = (admin.clone(), group_id.clone());
                 async move {
                     racer
-                        .invite(Identity::player(&admin), group_id, "InviteTarget#0002".into())
+                        .invite(Identity::user(&admin), group_id, "InviteTarget#0002".into())
                         .await
                         .map_err(|e| (e.status, e.msg))
                 }
@@ -904,7 +904,7 @@ async fn join_parks_behind_an_open_sweep_then_answers_player_deleted() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let group_id = svc
-                .create(Identity::player(&owner), "LateJoin".into(), JOIN_OPEN.into())
+                .create(Identity::user(&owner), "LateJoin".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -928,7 +928,7 @@ async fn join_parks_behind_an_open_sweep_then_answers_player_deleted() {
                 let (joiner, group_id) = (joiner.clone(), group_id.clone());
                 async move {
                     racer
-                        .join(Identity::player(&joiner), group_id)
+                        .join(Identity::user(&joiner), group_id)
                         .await
                         .map(|m| m.state)
                         .map_err(|e| (e.status, e.msg))
@@ -967,7 +967,7 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_player() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let group_id = svc
-                .create(Identity::player(&admin), "LateInvite".into(), JOIN_OPEN.into())
+                .create(Identity::user(&admin), "LateInvite".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -991,7 +991,7 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_player() {
                 let (admin, group_id) = (admin.clone(), group_id.clone());
                 async move {
                     racer
-                        .invite(Identity::player(&admin), group_id, "LateTarget#0002".into())
+                        .invite(Identity::user(&admin), group_id, "LateTarget#0002".into())
                         .await
                         .map_err(|e| (e.status, e.msg))
                 }
@@ -1036,7 +1036,7 @@ async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
                 let pid = pid.clone();
                 async move {
                     racer
-                        .create(Identity::player(&pid), "GuardCreate".into(), JOIN_OPEN.into())
+                        .create(Identity::user(&pid), "GuardCreate".into(), JOIN_OPEN.into())
                         .await
                         .map(|g| g.id)
                         .map_err(|e| (e.status, e.msg))
@@ -1084,7 +1084,7 @@ async fn join_takes_the_player_lock_before_it_reads_the_tombstone() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let group_id = svc
-                .create(Identity::player(&owner), "GuardJoin".into(), JOIN_OPEN.into())
+                .create(Identity::user(&owner), "GuardJoin".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -1098,7 +1098,7 @@ async fn join_takes_the_player_lock_before_it_reads_the_tombstone() {
                 let (joiner, group_id) = (joiner.clone(), group_id.clone());
                 async move {
                     racer
-                        .join(Identity::player(&joiner), group_id)
+                        .join(Identity::user(&joiner), group_id)
                         .await
                         .map(|m| m.state)
                         .map_err(|e| (e.status, e.msg))
@@ -1142,7 +1142,7 @@ async fn invite_takes_the_target_lock_before_it_reads_the_target_tombstone() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let group_id = svc
-                .create(Identity::player(&admin), "GuardInvite".into(), JOIN_OPEN.into())
+                .create(Identity::user(&admin), "GuardInvite".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -1156,7 +1156,7 @@ async fn invite_takes_the_target_lock_before_it_reads_the_target_tombstone() {
                 let (admin, group_id) = (admin.clone(), group_id.clone());
                 async move {
                     racer
-                        .invite(Identity::player(&admin), group_id, "GuardTarget#0002".into())
+                        .invite(Identity::user(&admin), group_id, "GuardTarget#0002".into())
                         .await
                         .map_err(|e| (e.status, e.msg))
                 }
@@ -1202,7 +1202,7 @@ async fn sweep_takes_every_player_lock_before_a_group_lock() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let g1 = svc
-                .create(Identity::player(&a), "OrderG1".into(), JOIN_OPEN.into())
+                .create(Identity::user(&a), "OrderG1".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -1236,7 +1236,7 @@ async fn sweep_takes_every_player_lock_before_a_group_lock() {
                 let (b, g1) = (b.clone(), g1.clone());
                 async move {
                     racer
-                        .join(Identity::player(&b), g1)
+                        .join(Identity::user(&b), g1)
                         .await
                         .map(|m| m.state)
                         .map_err(|e| (e.status, e.msg))
@@ -1278,7 +1278,7 @@ async fn invite_to_a_full_group_answers_no_such_player_for_a_purged_target() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let group_id = svc
-                .create(Identity::player(&admin), "FullGroup".into(), JOIN_OPEN.into())
+                .create(Identity::user(&admin), "FullGroup".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -1294,7 +1294,7 @@ async fn invite_to_a_full_group_answers_no_such_player_for_a_purged_target() {
             plant(&svc, &pool, &target, "FullTarget#0002").await;
 
             let full = svc
-                .invite(Identity::player(&admin), group_id.clone(), "FullLive#0003".into())
+                .invite(Identity::user(&admin), group_id.clone(), "FullLive#0003".into())
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -1304,7 +1304,7 @@ async fn invite_to_a_full_group_answers_no_such_player_for_a_purged_target() {
             );
 
             let e = svc
-                .invite(Identity::player(&admin), group_id.clone(), "FullTarget#0002".into())
+                .invite(Identity::user(&admin), group_id.clone(), "FullTarget#0002".into())
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -1389,7 +1389,7 @@ async fn a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later() 
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let group_id = svc
-                .create(Identity::player(&skipped), "RotationGroup".into(), JOIN_OPEN.into())
+                .create(Identity::user(&skipped), "RotationGroup".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -1428,7 +1428,7 @@ async fn a_skipped_player_rotates_behind_fresh_tombstones_and_is_purged_later() 
             assert!(!swept(&pool, &skipped).await);
 
             let late_group = svc
-                .create(Identity::player(&late), "RotationLate".into(), JOIN_OPEN.into())
+                .create(Identity::user(&late), "RotationLate".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -1479,12 +1479,12 @@ async fn the_oldest_skipped_player_is_reclaimed_first() {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
             let older_group = svc
-                .create(Identity::player(&older), "OldestSkipped".into(), JOIN_OPEN.into())
+                .create(Identity::user(&older), "OldestSkipped".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
             let newer_group = svc
-                .create(Identity::player(&newer), "NewerSkipped".into(), JOIN_OPEN.into())
+                .create(Identity::user(&newer), "NewerSkipped".into(), JOIN_OPEN.into())
                 .await
                 .unwrap()
                 .id;
@@ -1613,7 +1613,7 @@ async fn invite_releases_both_locks_before_it_answers_a_purged_target() {
     let app = racer_app("release", &target);
 
     let group_id = svc
-        .create(Identity::player(&admin), "ReleaseGroup".into(), JOIN_OPEN.into())
+        .create(Identity::user(&admin), "ReleaseGroup".into(), JOIN_OPEN.into())
         .await
         .unwrap()
         .id;
@@ -1628,7 +1628,7 @@ async fn invite_releases_both_locks_before_it_answers_a_purged_target() {
     control.rollback().await.unwrap();
 
     let invited = racer
-        .invite(Identity::player(&admin), group_id.clone(), "ReleaseTarget#0002".into())
+        .invite(Identity::user(&admin), group_id.clone(), "ReleaseTarget#0002".into())
         .await;
     let held = (probe_holds_advisory(&app, player_key), probe_holds_advisory(&app, group_key));
     drop(racer);

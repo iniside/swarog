@@ -120,8 +120,8 @@ async fn prune_deletes_expired_delete_ticket_keeps_live_one() {
     let expired_pid = expired_sess.player_id.clone();
     let live_pid = live_sess.player_id.clone();
 
-    let expired_ticket = svc.begin_delete(Identity::player(&expired_pid)).await.unwrap().ticket;
-    let live_ticket = svc.begin_delete(Identity::player(&live_pid)).await.unwrap().ticket;
+    let expired_ticket = svc.begin_delete(Identity::user(&expired_pid)).await.unwrap().ticket;
+    let live_ticket = svc.begin_delete(Identity::user(&live_pid)).await.unwrap().ticket;
 
     sqlx::query(
         "UPDATE accounts.delete_tickets SET expires_at = now() - interval '1 minute' \

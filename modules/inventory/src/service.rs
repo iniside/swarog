@@ -52,10 +52,10 @@ impl Inner {
 // Compile-time proof the shared state satisfies the generated player contract.
 #[async_trait]
 impl Holdings for Inner {
-    /// The caller's own player-owned holdings (player_id from `identity`, NEVER an arg).
+    /// The caller's own player-owned holdings (user_id from `identity`, NEVER an arg).
     async fn list_mine(&self, identity: Identity) -> Result<Vec<Holding>, Error> {
         let pid = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         self.store.list(&Owner::player(pid)).await.map_err(internal)
     }
@@ -65,7 +65,7 @@ impl Holdings for Inner {
     /// character → NotFound (404), a character owned by someone else → Forbidden (403).
     async fn list_character(&self, identity: Identity, character_id: String) -> Result<Vec<Holding>, Error> {
         let pid = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?
             .to_string();
         // characters may be hosted in a peer process; a transport failure is an
@@ -107,7 +107,7 @@ impl Holdings for Inner {
             return Err(Error::not_found("grant is not enabled"));
         }
         let pid = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?
             .to_string();
         // Posture B (HTTP IAP): no durable checkpoint rides on the result, so an

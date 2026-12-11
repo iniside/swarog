@@ -64,14 +64,14 @@ impl Ownership for Service {
 
 #[async_trait]
 impl Player for Service {
-    /// Adds a character owned by the caller (player_id from `identity`, NEVER an
+    /// Adds a character owned by the caller (user_id from `identity`, NEVER an
     /// argument). The domain INSERT + the `character.created` durable event append commit in
     /// ONE tx: the event is durable iff the character is. A missing identity or empty
     /// name is `Status::Invalid`; class defaults to `"novice"`. The persisted name
     /// and class are capped at 128 and 64 UTF-8 bytes respectively.
     async fn create(&self, identity: Identity, name: String, class: String) -> Result<Character, Error> {
         let player_id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?
             .to_string();
         if name.trim().is_empty() {
@@ -162,10 +162,10 @@ impl Player for Service {
         }
     }
 
-    /// The caller's own characters (player_id from `identity`).
+    /// The caller's own characters (user_id from `identity`).
     async fn list(&self, identity: Identity) -> Result<Vec<Character>, Error> {
         let player_id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         self.store.list_by_player(player_id).await.map_err(internal)
     }
@@ -175,7 +175,7 @@ impl Player for Service {
     /// Otherwise the DELETE + the `character.deleted` durable event append commit atomically.
     async fn delete(&self, identity: Identity, character_id: String) -> Result<(), Error> {
         let player_id = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?
             .to_string();
 

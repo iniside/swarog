@@ -174,7 +174,7 @@ fn link_answers(svc: impl FnOnce() -> Service, provider: &str, credential: &str,
         svc()
     };
     let outcome = rt.block_on(svc.link(
-        Identity::player("conformance-link-probe"),
+        Identity::user("conformance-link-probe"),
         provider.to_string(),
         credential.to_string(),
     ));
@@ -225,7 +225,7 @@ pub fn conformance_credential_rejected(op: CredentialOp, provider: &str, len: us
     let outcome = rt.block_on(async {
         match op {
             CredentialOp::Link => svc
-                .link(Identity::player("conformance-credential-probe"), provider.into(), credential)
+                .link(Identity::user("conformance-credential-probe"), provider.into(), credential)
                 .await
                 .map(drop),
             CredentialOp::LoginFederated => svc
@@ -552,7 +552,7 @@ pub fn conformance_delete_ticket_rejected(len: usize) -> bool {
         service_on(dead_pool())
     };
     let outcome = rt.block_on(svc.delete_account(
-        Identity::player("00000000-0000-0000-0000-000000000000"),
+        Identity::user("00000000-0000-0000-0000-000000000000"),
         "a".repeat(len),
     ));
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid)

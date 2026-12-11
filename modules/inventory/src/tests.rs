@@ -118,7 +118,7 @@ async fn dev_grant_off_withholds_grant_before_any_db_touch() {
     let inner = gated_inner(false);
 
     let e = inner
-        .grant(Identity::player("p1"), "coin".into(), 1)
+        .grant(Identity::user("p1"), "coin".into(), 1)
         .await
         .unwrap_err();
     assert_eq!(
@@ -147,7 +147,7 @@ async fn dev_grant_on_lets_grant_reach_validation() {
     let inner = gated_inner(true);
 
     let e = inner
-        .grant(Identity::player("p1"), "coin".into(), 0)
+        .grant(Identity::user("p1"), "coin".into(), 0)
         .await
         .unwrap_err();
     assert_eq!(
@@ -514,20 +514,20 @@ async fn list_character_authz_mapping() {
     // err → Unavailable (503)
     let inner = inner_with(pool.clone(), cfg.clone());
     let _ = inner.ownership.set(Arc::new(FakeOwnership::Fail));
-    let e = inner.list_character(Identity::player(&pid), cid.clone()).await.unwrap_err();
+    let e = inner.list_character(Identity::user(&pid), cid.clone()).await.unwrap_err();
     assert_eq!(e.status, Status::Unavailable);
 
     // None → NotFound (404)
     let inner = inner_with(pool.clone(), cfg.clone());
     let _ = inner.ownership.set(Arc::new(FakeOwnership::Miss));
-    let e = inner.list_character(Identity::player(&pid), cid.clone()).await.unwrap_err();
+    let e = inner.list_character(Identity::user(&pid), cid.clone()).await.unwrap_err();
     assert_eq!(e.status, Status::NotFound);
 
     // mismatch → Forbidden (403)
     let other = unique_uuid(&pool).await;
     let inner = inner_with(pool.clone(), cfg.clone());
     let _ = inner.ownership.set(Arc::new(FakeOwnership::Owner(other)));
-    let e = inner.list_character(Identity::player(&pid), cid.clone()).await.unwrap_err();
+    let e = inner.list_character(Identity::user(&pid), cid.clone()).await.unwrap_err();
     assert_eq!(e.status, Status::Forbidden);
 
     // match → lists that character's holdings
@@ -540,7 +540,7 @@ async fn list_character_authz_mapping() {
         .grant_exec(&mut conn, &Owner::character(&cid), "starter_sword", 3)
         .await
         .unwrap();
-    let holdings = inner.list_character(Identity::player(&pid), cid.clone()).await.unwrap();
+    let holdings = inner.list_character(Identity::user(&pid), cid.clone()).await.unwrap();
     assert_eq!(holdings.len(), 1);
     assert_eq!(holdings[0].owner_id, cid);
     assert_eq!(holdings[0].quantity, 3);
@@ -901,21 +901,21 @@ async fn grant_http_rejects_out_of_range_qty() {
 
     // i64::MAX — the overflow value — is rejected as Invalid, NOT an internal/DB error.
     let e = inner
-        .grant(Identity::player(&pid), "coin".into(), i64::MAX)
+        .grant(Identity::user(&pid), "coin".into(), i64::MAX)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid, "i64::MAX qty must be a 400, never a DB error");
 
     // One over the app cap — same client-facing rejection.
     let e = inner
-        .grant(Identity::player(&pid), "coin".into(), MAX_HOLDING_QTY + 1)
+        .grant(Identity::user(&pid), "coin".into(), MAX_HOLDING_QTY + 1)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid, "qty just over MAX_HOLDING_QTY must be a 400");
 
     // The cap itself is accepted and actually lands (within the DB CHECK's 2_000_000).
     let holdings = inner
-        .grant(Identity::player(&pid), "coin".into(), MAX_HOLDING_QTY)
+        .grant(Identity::user(&pid), "coin".into(), MAX_HOLDING_QTY)
         .await
         .expect("qty == MAX_HOLDING_QTY must succeed");
     assert_eq!(holdings.len(), 1);
@@ -1054,7 +1054,7 @@ async fn grant_at_holding_cap_maps_check_violation_to_conflict() {
 
     // A per-grant-legal qty (1) trips the post-sum CHECK — must map to Conflict.
     let e = inner
-        .grant(Identity::player(&pid), "coin".into(), 1)
+        .grant(Identity::user(&pid), "coin".into(), 1)
         .await
         .unwrap_err();
     assert_eq!(
@@ -1398,14 +1398,14 @@ async fn grant_is_blocked_by_tombstone_predicate_not_presence() {
     drop(conn);
 
     let e = inner
-        .grant(Identity::player(&purged), "starter_sword".into(), 1)
+        .grant(Identity::user(&purged), "starter_sword".into(), 1)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict);
     assert!(inner.store.list(&Owner::player(&purged)).await.unwrap().is_empty());
 
     inner
-        .grant(Identity::player(&other), "starter_sword".into(), 1)
+        .grant(Identity::user(&other), "starter_sword".into(), 1)
         .await
         .expect("a different, non-tombstoned player must still succeed");
     assert_eq!(inner.store.list(&Owner::player(&other)).await.unwrap().len(), 1);
@@ -1546,7 +1546,7 @@ async fn taken_player_key(pool: &PgPool, inner: &Inner, spelling: &str) -> i64 {
 async fn race_grant(app: String, player_id: String) -> Result<usize, (Status, String)> {
     let racer = inner_with(racer_pool(&app), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
     racer
-        .grant(Identity::player(&player_id), "starter_sword".into(), 1)
+        .grant(Identity::user(&player_id), "starter_sword".into(), 1)
         .await
         .map(|holdings| holdings.len())
         .map_err(|e| (e.status, e.msg))
@@ -1863,7 +1863,7 @@ async fn grant_releases_the_lock_before_it_answers_a_refusal() {
     assert!(probe_holds_advisory(&app, lock_key), "the probe must see the racer's held player lock");
     control.rollback().await.unwrap();
 
-    let granted = racer.grant(Identity::player(&target), "starter_sword".into(), 1).await;
+    let granted = racer.grant(Identity::user(&target), "starter_sword".into(), 1).await;
 
     let held = probe_holds_advisory(&app, lock_key);
     drop(racer);

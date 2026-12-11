@@ -57,7 +57,7 @@ async fn create_rejects_missing_identity_and_empty_name() {
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid);
     let e = svc
-        .create(Identity::player("p1"), "   ".into(), String::new())
+        .create(Identity::user("p1"), "   ".into(), String::new())
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid);
@@ -87,14 +87,14 @@ async fn create_rejects_over_cap_name_and_class_before_db() {
 
     let over_name = format!("{}a", "é".repeat(MAX_NAME_BYTES / 2));
     let e = svc
-        .create(Identity::player("p1"), over_name, String::new())
+        .create(Identity::user("p1"), over_name, String::new())
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid);
 
     let over_class = format!("{}a", "é".repeat(MAX_CLASS_BYTES / 2));
     let e = svc
-        .create(Identity::player("p1"), "Aragorn".into(), over_class)
+        .create(Identity::user("p1"), "Aragorn".into(), over_class)
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid);
@@ -224,7 +224,7 @@ async fn create_persists_character_and_durable_event_atomically() {
 
     // Empty class -> "novice" default.
     let c = svc
-        .create(Identity::player(&pid), "Aragorn".into(), String::new())
+        .create(Identity::user(&pid), "Aragorn".into(), String::new())
         .await
         .unwrap();
     assert_eq!(c.player_id, pid);
@@ -278,7 +278,7 @@ async fn create_rolls_back_domain_row_when_durable_append_fails() {
     let pid = unique_player(&pool).await;
 
     let e = svc
-        .create(Identity::player(&pid), "Somebody".into(), String::new())
+        .create(Identity::user(&pid), "Somebody".into(), String::new())
         .await
         .expect_err("emit_tx append failed, so create must return Err");
     assert_eq!(e.status, Status::Internal, "a durable-append failure surfaces as Internal");
@@ -304,7 +304,7 @@ async fn create_enforces_per_player_cap() {
     let other = unique_player(&pool).await;
 
     for i in 0..3 {
-        svc.create(Identity::player(&pid), format!("Hero{i}"), String::new())
+        svc.create(Identity::user(&pid), format!("Hero{i}"), String::new())
             .await
             .unwrap_or_else(|e| panic!("create {i} under the cap must succeed, got {e:?}"));
     }
@@ -312,7 +312,7 @@ async fn create_enforces_per_player_cap() {
 
     // The 4th crosses the cap → Conflict (409), NOT a 500 or a silent extra row.
     let e = svc
-        .create(Identity::player(&pid), "Overflow".into(), String::new())
+        .create(Identity::user(&pid), "Overflow".into(), String::new())
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict, "creating past the cap must be a 409 Conflict");
@@ -323,7 +323,7 @@ async fn create_enforces_per_player_cap() {
     );
 
     // The cap is per-player: a different player can still create.
-    svc.create(Identity::player(&other), "Fresh".into(), String::new())
+    svc.create(Identity::user(&other), "Fresh".into(), String::new())
         .await
         .expect("a different player is unaffected by the first player's cap");
     assert_eq!(char_count_by_player(&pool, &other).await, 1);
@@ -342,7 +342,7 @@ async fn create_with_zero_cap_rejects_first() {
     let pid = unique_player(&pool).await;
 
     let e = svc
-        .create(Identity::player(&pid), "Nobody".into(), String::new())
+        .create(Identity::user(&pid), "Nobody".into(), String::new())
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Conflict, "cap=0 must freeze creation — the first create is a 409");
@@ -371,11 +371,11 @@ async fn concurrent_creates_respect_cap_under_advisory_lock() {
 
     let a = tokio::spawn({
         let (svc, pid) = (svc.clone(), pid.clone());
-        async move { svc.create(Identity::player(&pid), "Elrond".into(), String::new()).await }
+        async move { svc.create(Identity::user(&pid), "Elrond".into(), String::new()).await }
     });
     let b = tokio::spawn({
         let (svc, pid) = (svc.clone(), pid.clone());
-        async move { svc.create(Identity::player(&pid), "Arwen".into(), String::new()).await }
+        async move { svc.create(Identity::user(&pid), "Arwen".into(), String::new()).await }
     });
     let ra = a.await.unwrap();
     let rb = b.await.unwrap();
@@ -410,13 +410,13 @@ async fn delete_emits_event_owned_and_is_notfound_unowned() {
     let other = unique_player(&pool).await;
 
     let c = svc
-        .create(Identity::player(&owner), "Legolas".into(), "archer".into())
+        .create(Identity::user(&owner), "Legolas".into(), "archer".into())
         .await
         .unwrap();
 
     // Unowned delete: NotFound, no character.deleted event, row survives.
     let e = svc
-        .delete(Identity::player(&other), c.id.clone())
+        .delete(Identity::user(&other), c.id.clone())
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::NotFound);
@@ -424,7 +424,7 @@ async fn delete_emits_event_owned_and_is_notfound_unowned() {
     assert_eq!(char_count(&pool, &c.id).await, 1);
 
     // Owned delete: succeeds, emits the event, row gone.
-    svc.delete(Identity::player(&owner), c.id.clone())
+    svc.delete(Identity::user(&owner), c.id.clone())
         .await
         .unwrap();
     assert_eq!(event_count(&pool, "character.deleted", &c.id).await, 1);
@@ -434,7 +434,7 @@ async fn delete_emits_event_owned_and_is_notfound_unowned() {
 }
 
 /// A delete issued with NON-canonical spellings of BOTH the character id and the
-/// identity's player_id (braces — `{uuid}`, which Postgres accepts and normalises via
+/// identity's user_id (braces — `{uuid}`, which Postgres accepts and normalises via
 /// `::uuid`) still deletes, but the emitted `character.deleted` must carry the
 /// DB-canonical (lowercase, unbraced) values from `RETURNING id::text, player_id::text`
 /// — NOT the client echo. Pre-fix the event carried the raw argument, diverging from
@@ -448,7 +448,7 @@ async fn delete_emits_canonical_ids_for_noncanonical_input() {
     let owner = unique_player(&pool).await;
 
     let c = svc
-        .create(Identity::player(&owner), "Gimli".into(), "warrior".into())
+        .create(Identity::user(&owner), "Gimli".into(), "warrior".into())
         .await
         .unwrap();
 
@@ -456,7 +456,7 @@ async fn delete_emits_canonical_ids_for_noncanonical_input() {
     // normalises both via `::uuid`, so the row still matches and the delete succeeds.
     let braced_id = format!("{{{}}}", c.id);
     let braced_player = format!("{{{}}}", owner);
-    svc.delete(Identity::player(&braced_player), braced_id.clone())
+    svc.delete(Identity::user(&braced_player), braced_id.clone())
         .await
         .unwrap();
 
@@ -498,7 +498,7 @@ async fn owner_of_hit_miss_and_invalid_uuid() {
     let pid = unique_player(&pool).await;
 
     let c = svc
-        .create(Identity::player(&pid), "Gimli".into(), String::new())
+        .create(Identity::user(&pid), "Gimli".into(), String::new())
         .await
         .unwrap();
 
@@ -521,17 +521,17 @@ async fn list_returns_only_callers_characters() {
     let me = unique_player(&pool).await;
     let them = unique_player(&pool).await;
 
-    svc.create(Identity::player(&me), "A".into(), String::new())
+    svc.create(Identity::user(&me), "A".into(), String::new())
         .await
         .unwrap();
-    svc.create(Identity::player(&me), "B".into(), String::new())
+    svc.create(Identity::user(&me), "B".into(), String::new())
         .await
         .unwrap();
-    svc.create(Identity::player(&them), "C".into(), String::new())
+    svc.create(Identity::user(&them), "C".into(), String::new())
         .await
         .unwrap();
 
-    let mine = svc.list(Identity::player(&me)).await.unwrap();
+    let mine = svc.list(Identity::user(&me)).await.unwrap();
     assert_eq!(mine.len(), 2);
     assert!(mine.iter().all(|c| c.player_id == me));
 
@@ -561,7 +561,7 @@ async fn list_is_capped_at_hard_limit() {
 
     assert_eq!(char_count_by_player(&pool, &pid).await, over);
 
-    let mine = svc.list(Identity::player(&pid)).await.unwrap();
+    let mine = svc.list(Identity::user(&pid)).await.unwrap();
     assert_eq!(mine.len(), LIST_HARD_LIMIT as usize);
 
     cleanup(&pool, &[&pid]).await;

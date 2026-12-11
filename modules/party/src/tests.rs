@@ -594,7 +594,7 @@ pub(crate) async fn hold_parties_table(pool: &PgPool) -> Transaction<'static, Po
 // ---------------------------------------------------------------------------------------
 
 pub(crate) fn who(player: &str) -> Identity {
-    Identity::player(player)
+    Identity::user(player)
 }
 
 pub(crate) async fn create_party(fx: &Fixture, leader: &str) -> String {

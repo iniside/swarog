@@ -995,7 +995,7 @@ async fn register_login_session_roundtrip_with_durable_event() {
     assert_eq!(svc.tokens.verify_access("garbage-token").await.unwrap(), None);
 
     // me returns the flattened view with the dev identity.
-    let me = svc.me(Identity::player(&sess.player_id)).await.unwrap();
+    let me = svc.me(Identity::user(&sess.player_id)).await.unwrap();
     assert_eq!(me.player_id, sess.player_id);
     assert_eq!(me.display_name, "Tester");
     assert!(me

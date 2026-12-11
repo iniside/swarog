@@ -287,7 +287,7 @@ async fn stored_digest_cannot_be_replayed_as_the_secret() {
     .unwrap();
     assert_eq!(stored_digest.as_deref(), Some(digest.as_str()));
 
-    let identity = svc.me(Identity::player(minted.player_id.clone())).await.unwrap();
+    let identity = svc.me(Identity::user(minted.player_id.clone())).await.unwrap();
     assert!(
         identity.identities.iter().all(|i| i.provider != "guest" || i.subject == subject),
         "me() must never carry the secret, only provider/subject"

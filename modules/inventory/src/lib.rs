@@ -373,7 +373,7 @@ impl Module for Inventory {
         // 5. Player operations: contribute each generated op (route + HTTP↔wire binding
         // + in-process invoker) so the gateway fronts GET /inventory/me, GET
         // /inventory/character/{id} AND POST /inventory/me/grant, authenticates once,
-        // and dispatches with the verified player_id in identity. ALL ops are
+        // and dispatches with the verified user_id in identity. ALL ops are
         // contributed UNCONDITIONALLY — the dev-grant gate lives in the impl
         // (`Holdings::grant` answers NotFound when `INVENTORY_DEV_GRANT` is off), so
         // the monolith slot set and the split route set are structurally equal and

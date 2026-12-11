@@ -257,7 +257,7 @@ impl Service {
 
     fn caller(identity: &Identity) -> Result<String, Error> {
         identity
-            .player_id()
+            .user_id()
             .map(str::to_string)
             .ok_or_else(|| Error::invalid("missing player identity"))
     }

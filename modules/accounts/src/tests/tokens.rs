@@ -539,8 +539,8 @@ async fn delete_account_writes_one_player_revocation_that_outlives_the_player() 
     let (_ctx, svc) = wired(&pool).await;
     let (pid, _) = registered(&svc, "RevDelete").await;
 
-    let ticket = svc.begin_delete(Identity::player(&pid)).await.unwrap().ticket;
-    svc.delete_account(Identity::player(&pid), ticket).await.unwrap();
+    let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
+    svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
     assert_eq!(player_count(&pool, &pid).await, 0, "delete_account must delete the player");
     assert_eq!(revocations(&pool, "player_id", &pid).await, 1, "the delete must leave one player revocation");
 

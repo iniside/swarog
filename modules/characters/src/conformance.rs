@@ -38,7 +38,7 @@ fn create_rejected(name: String, class: String) -> bool {
             config: OnceLock::new(),
         }
     };
-    let outcome = rt.block_on(svc.create(Identity::player("conformance-player"), name, class));
+    let outcome = rt.block_on(svc.create(Identity::user("conformance-player"), name, class));
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid)
 }
 

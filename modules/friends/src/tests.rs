@@ -308,8 +308,8 @@ async fn request_canonicalizes_the_pair_regardless_of_which_side_calls() {
     let ids = vec![low_a.clone(), high_a.clone(), low_b.clone(), high_b.clone()];
     let (p, la, ha, lb, hb) = (pool.clone(), low_a, high_a, low_b, high_b);
     with_cleanup(&pool, ids, async move {
-        svc.request(Identity::player(&la), "HighA#0002".into()).await.unwrap();
-        svc.request(Identity::player(&hb), "LowB#0003".into()).await.unwrap();
+        svc.request(Identity::user(&la), "HighA#0002".into()).await.unwrap();
+        svc.request(Identity::user(&hb), "LowB#0003".into()).await.unwrap();
 
         let row_a: (String, String) = sqlx::query_as(
             "SELECT low_id::text, high_id::text FROM friends.edges \
@@ -363,10 +363,10 @@ async fn accept_consent_case(requester_is_low: bool) {
     let (p, req, addr) = (pool.clone(), requester, addressee);
     let th = target_handle.to_string();
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&req), th).await.unwrap();
+        let f = svc.request(Identity::user(&req), th).await.unwrap();
         assert_eq!(f.state, STATE_PENDING);
 
-        let by_requester = svc.accept(Identity::player(&req), f.edge_id.clone()).await;
+        let by_requester = svc.accept(Identity::user(&req), f.edge_id.clone()).await;
         assert_eq!(
             by_requester.unwrap_err().status,
             Status::NotFound,
@@ -378,7 +378,7 @@ async fn accept_consent_case(requester_is_low: bool) {
             "a failed accept must not mutate state"
         );
 
-        svc.accept(Identity::player(&addr), f.edge_id.clone()).await.unwrap();
+        svc.accept(Identity::user(&addr), f.edge_id.clone()).await.unwrap();
         assert_eq!(state_of(&p, &f.edge_id).await, STATE_ACCEPTED, "the addressee's accept must succeed");
     })
     .await;
@@ -412,9 +412,9 @@ async fn accept_by_third_party_is_not_found() {
     let ids = vec![low.clone(), high.clone(), third.clone()];
     let (p, lo, hi, tp) = (pool.clone(), low, high, third);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
+        let f = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
 
-        let err = svc.accept(Identity::player(&tp), f.edge_id.clone()).await.unwrap_err();
+        let err = svc.accept(Identity::user(&tp), f.edge_id.clone()).await.unwrap_err();
         assert_eq!(err.status, Status::NotFound);
         assert_eq!(state_of(&p, &f.edge_id).await, STATE_PENDING);
 
@@ -431,7 +431,7 @@ async fn accept_by_third_party_is_not_found() {
         probe.rollback().await.unwrap();
 
         // sanity: the real addressee can still accept afterwards.
-        svc.accept(Identity::player(&hi), f.edge_id.clone()).await.unwrap();
+        svc.accept(Identity::user(&hi), f.edge_id.clone()).await.unwrap();
         assert_eq!(state_of(&p, &f.edge_id).await, STATE_ACCEPTED);
     })
     .await;
@@ -456,10 +456,10 @@ async fn duplicate_own_pending_request_is_noop_and_emits_nothing() {
     let ids = vec![low.clone(), high.clone()];
     let (p, lo, hi) = (pool.clone(), low.clone(), high.clone());
     with_cleanup(&pool, ids, async move {
-        let f1 = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
+        let f1 = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
         assert_eq!(f1.state, STATE_PENDING);
 
-        let f2 = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
+        let f2 = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
         assert_eq!(
             f2.state, STATE_PENDING,
             "a repeated own request must stay pending, never auto-accept"
@@ -498,7 +498,7 @@ async fn request_directory_failure_on_handle_lookup_is_unavailable() {
     let ids = vec![me.clone(), target.clone()];
     let (p, m, t) = (pool.clone(), me, target);
     with_cleanup(&pool, ids, async move {
-        let err = svc.request(Identity::player(&m), "Target#0002".into()).await.unwrap_err();
+        let err = svc.request(Identity::user(&m), "Target#0002".into()).await.unwrap_err();
         assert_eq!(err.status, Status::Unavailable);
         assert_eq!(row_count_for_pair(&p, &m, &t).await, 0, "a failed handle lookup must write nothing");
     })
@@ -521,7 +521,7 @@ async fn request_directory_failure_on_caller_lookup_is_unavailable() {
     let ids = vec![me.clone(), target.clone()];
     let (p, m, t) = (pool.clone(), me, target);
     with_cleanup(&pool, ids, async move {
-        let err = svc.request(Identity::player(&m), "Target#0002".into()).await.unwrap_err();
+        let err = svc.request(Identity::user(&m), "Target#0002".into()).await.unwrap_err();
         assert_eq!(err.status, Status::Unavailable);
         assert_eq!(row_count_for_pair(&p, &m, &t).await, 0, "a failed caller lookup must write nothing");
     })
@@ -553,10 +553,10 @@ async fn crossing_case(first_requester_is_low: bool) {
     let sh = second_handle.to_string();
     let fh = first_handle.to_string();
     with_cleanup(&pool, ids, async move {
-        let f1 = svc.request(Identity::player(&f), sh).await.unwrap();
+        let f1 = svc.request(Identity::user(&f), sh).await.unwrap();
         assert_eq!(f1.state, STATE_PENDING);
 
-        let f2 = svc.request(Identity::player(&s), fh.clone()).await.unwrap();
+        let f2 = svc.request(Identity::user(&s), fh.clone()).await.unwrap();
         assert_eq!(f2.state, STATE_ACCEPTED, "the crossing request must auto-accept");
         assert_eq!(f2.edge_id, f1.edge_id, "both directions address the SAME row");
 
@@ -577,9 +577,9 @@ async fn crossing_case(first_requester_is_low: bool) {
 
         // Item 6: once accepted, a further request from EITHER side is a no-op — no
         // second friend.accepted, whichever side calls again.
-        let repeat_by_first = svc.request(Identity::player(&f), second_handle_of(&dir, &s)).await.unwrap();
+        let repeat_by_first = svc.request(Identity::user(&f), second_handle_of(&dir, &s)).await.unwrap();
         assert_eq!(repeat_by_first.state, STATE_ACCEPTED);
-        let repeat_by_second = svc.request(Identity::player(&s), second_handle_of(&dir, &f)).await.unwrap();
+        let repeat_by_second = svc.request(Identity::user(&s), second_handle_of(&dir, &f)).await.unwrap();
         assert_eq!(repeat_by_second.state, STATE_ACCEPTED);
 
         // Keyed on `edge_id`, NOT `requester_id`: a spurious no-op emission that (wrongly)
@@ -626,7 +626,7 @@ async fn self_friend_request_is_refused_before_any_write() {
     let ids = vec![me.clone()];
     let (p, m) = (pool.clone(), me.clone());
     with_cleanup(&pool, ids, async move {
-        let err = svc.request(Identity::player(&m), "Me#0001".into()).await.unwrap_err();
+        let err = svc.request(Identity::user(&m), "Me#0001".into()).await.unwrap_err();
         assert_eq!(err.status, Status::Invalid);
 
         let rows: i64 = sqlx::query_scalar(
@@ -664,9 +664,9 @@ async fn decline_by_third_party_is_not_found() {
     let ids = vec![low.clone(), high.clone(), third.clone()];
     let (p, lo, tp) = (pool.clone(), low, third);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
+        let f = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
 
-        let err = svc.decline(Identity::player(&tp), f.edge_id.clone()).await.unwrap_err();
+        let err = svc.decline(Identity::user(&tp), f.edge_id.clone()).await.unwrap_err();
         assert_eq!(err.status, Status::NotFound);
         assert_eq!(state_of(&p, &f.edge_id).await, STATE_PENDING, "a third party's decline must not touch the row");
 
@@ -694,10 +694,10 @@ async fn remove_by_third_party_is_not_found() {
     let ids = vec![low.clone(), high.clone(), third.clone()];
     let (p, lo, hi, tp) = (pool.clone(), low, high, third);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
-        svc.accept(Identity::player(&hi), f.edge_id.clone()).await.unwrap();
+        let f = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
+        svc.accept(Identity::user(&hi), f.edge_id.clone()).await.unwrap();
 
-        let err = svc.remove(Identity::player(&tp), f.edge_id.clone()).await.unwrap_err();
+        let err = svc.remove(Identity::user(&tp), f.edge_id.clone()).await.unwrap_err();
         assert_eq!(err.status, Status::NotFound);
         assert_eq!(state_of(&p, &f.edge_id).await, STATE_ACCEPTED, "a third party's remove must not touch the row");
 
@@ -761,7 +761,7 @@ async fn outstanding_cap_refuses_new_request_but_a_repeat_stays_201() {
 
         // The 100th request, driven through production, must succeed and land the caller
         // EXACTLY at the cap.
-        let hundredth = svc.request(Identity::player(&m), "CapHundredth#0001".into()).await.unwrap();
+        let hundredth = svc.request(Identity::user(&m), "CapHundredth#0001".into()).await.unwrap();
         assert_eq!(hundredth.state, STATE_PENDING);
         let outstanding: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM friends.edges WHERE requester_id = $1::uuid AND state = $2",
@@ -774,12 +774,12 @@ async fn outstanding_cap_refuses_new_request_but_a_repeat_stays_201() {
         assert_eq!(outstanding, MAX_PENDING_OUTSTANDING, "the 100th request must land the caller EXACTLY at the cap");
 
         // The 101st (a brand-new target) must be refused.
-        let err = svc.request(Identity::player(&m), "CapOverflow#0001".into()).await.unwrap_err();
+        let err = svc.request(Identity::user(&m), "CapOverflow#0001".into()).await.unwrap_err();
         assert_eq!(err.status, Status::Conflict, "the request that would exceed the cap must be refused");
         assert_eq!(row_count_for_pair(&p, &m, &overflow).await, 0, "the refused request must not be written");
 
         // A REPEAT of an existing pending request must still be 201, never 409.
-        let repeat = svc.request(Identity::player(&m), "CapHundredth#0001".into()).await.unwrap();
+        let repeat = svc.request(Identity::user(&m), "CapHundredth#0001".into()).await.unwrap();
         assert_eq!(repeat.state, STATE_PENDING, "a repeat at the cap must never be reported as a conflict");
     })
     .await;
@@ -802,10 +802,10 @@ async fn remove_reason_is_unfriended_for_an_accepted_edge() {
     let ids = vec![low.clone(), high.clone()];
     let (p, lo, hi) = (pool.clone(), low, high);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
-        svc.accept(Identity::player(&hi), f.edge_id.clone()).await.unwrap();
+        let f = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
+        svc.accept(Identity::user(&hi), f.edge_id.clone()).await.unwrap();
 
-        svc.remove(Identity::player(&hi), f.edge_id.clone()).await.unwrap();
+        svc.remove(Identity::user(&hi), f.edge_id.clone()).await.unwrap();
         let reason: String = sqlx::query_scalar(
             "SELECT payload->>'reason' FROM asyncevents.events \
               WHERE topic = 'friend.removed' AND payload->>'edge_id' = $1",
@@ -832,9 +832,9 @@ async fn remove_reason_is_withdrawn_when_the_requester_removes_their_own_pending
     let ids = vec![low.clone(), high.clone()];
     let (p, lo) = (pool.clone(), low);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
+        let f = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
 
-        svc.remove(Identity::player(&lo), f.edge_id.clone()).await.unwrap();
+        svc.remove(Identity::user(&lo), f.edge_id.clone()).await.unwrap();
         let reason: String = sqlx::query_scalar(
             "SELECT payload->>'reason' FROM asyncevents.events \
               WHERE topic = 'friend.removed' AND payload->>'edge_id' = $1",
@@ -861,11 +861,11 @@ async fn remove_reason_is_declined_when_the_addressee_removes_a_still_pending_ed
     let ids = vec![low.clone(), high.clone()];
     let (p, lo, hi) = (pool.clone(), low, high);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
+        let f = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
 
         // The ADDRESSEE removes (not decline) a still-pending edge: F4's fix, no reason
         // covered this before.
-        svc.remove(Identity::player(&hi), f.edge_id.clone()).await.unwrap();
+        svc.remove(Identity::user(&hi), f.edge_id.clone()).await.unwrap();
         let reason: String = sqlx::query_scalar(
             "SELECT payload->>'reason' FROM asyncevents.events \
               WHERE topic = 'friend.removed' AND payload->>'edge_id' = $1",
@@ -908,14 +908,14 @@ async fn list_page_boundary_ties_break_on_id_and_both_union_branches_return() {
     let ids = vec![caller.clone(), fr_a.clone(), fr_b.clone(), fr_c.clone(), fr_d.clone()];
     let (p, c, a, b, cc, d) = (pool.clone(), caller, fr_a, fr_b, fr_c, fr_d);
     with_cleanup(&pool, ids, async move {
-        let f1 = svc.request(Identity::player(&a), "Caller#0001".into()).await.unwrap();
-        svc.accept(Identity::player(&c), f1.edge_id.clone()).await.unwrap();
-        let f2 = svc.request(Identity::player(&b), "Caller#0001".into()).await.unwrap();
-        svc.accept(Identity::player(&c), f2.edge_id.clone()).await.unwrap();
-        let f3 = svc.request(Identity::player(&c), "FrC#0004".into()).await.unwrap();
-        svc.accept(Identity::player(&cc), f3.edge_id.clone()).await.unwrap();
-        let f4 = svc.request(Identity::player(&c), "FrD#0005".into()).await.unwrap();
-        svc.accept(Identity::player(&d), f4.edge_id.clone()).await.unwrap();
+        let f1 = svc.request(Identity::user(&a), "Caller#0001".into()).await.unwrap();
+        svc.accept(Identity::user(&c), f1.edge_id.clone()).await.unwrap();
+        let f2 = svc.request(Identity::user(&b), "Caller#0001".into()).await.unwrap();
+        svc.accept(Identity::user(&c), f2.edge_id.clone()).await.unwrap();
+        let f3 = svc.request(Identity::user(&c), "FrC#0004".into()).await.unwrap();
+        svc.accept(Identity::user(&cc), f3.edge_id.clone()).await.unwrap();
+        let f4 = svc.request(Identity::user(&c), "FrD#0005".into()).await.unwrap();
+        svc.accept(Identity::user(&d), f4.edge_id.clone()).await.unwrap();
 
         let edge_ids = vec![f1.edge_id.clone(), f2.edge_id.clone(), f3.edge_id.clone(), f4.edge_id.clone()];
         // Force an exact tie on created_at: ordering can then ONLY be decided by id.
@@ -932,7 +932,7 @@ async fn list_page_boundary_ties_break_on_id_and_both_union_branches_return() {
         let mut cursor = String::new();
         let mut observed = Vec::new();
         for _ in 0..4 {
-            let page = svc.list(Identity::player(&c), cursor.clone(), 1).await.unwrap();
+            let page = svc.list(Identity::user(&c), cursor.clone(), 1).await.unwrap();
             assert_eq!(page.items.len(), 1, "each page must carry exactly one of the 4 tied rows");
             observed.push(page.items[0].edge_id.clone());
             cursor = page.next_cursor;
@@ -978,13 +978,13 @@ async fn list_row_with_directory_miss_keeps_empty_name_and_handle() {
     let ids = vec![caller.clone(), friend.clone()];
     let (c, fr) = (caller, friend);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&c), "Friend#0002".into()).await.unwrap();
-        svc.accept(Identity::player(&fr), f.edge_id.clone()).await.unwrap();
+        let f = svc.request(Identity::user(&c), "Friend#0002".into()).await.unwrap();
+        svc.accept(Identity::user(&fr), f.edge_id.clone()).await.unwrap();
 
         // The friend disappears from the directory batch (a MISS, not a failure).
         dir.remove(&fr);
 
-        let page = svc.list(Identity::player(&c), String::new(), 10).await.unwrap();
+        let page = svc.list(Identity::user(&c), String::new(), 10).await.unwrap();
         let row = page
             .items
             .iter()
@@ -1010,11 +1010,11 @@ async fn list_directory_failure_is_unavailable_with_no_page() {
     let ids = vec![caller.clone(), friend.clone()];
     let (c, fr) = (caller, friend);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&c), "Friend#0002".into()).await.unwrap();
-        svc.accept(Identity::player(&fr), f.edge_id.clone()).await.unwrap();
+        let f = svc.request(Identity::user(&c), "Friend#0002".into()).await.unwrap();
+        svc.accept(Identity::user(&fr), f.edge_id.clone()).await.unwrap();
 
         dir.set_failing(true);
-        let err = svc.list(Identity::player(&c), String::new(), 10).await.unwrap_err();
+        let err = svc.list(Identity::user(&c), String::new(), 10).await.unwrap_err();
         assert_eq!(err.status, Status::Unavailable, "a directory outage must never serve a page of blanks");
     })
     .await;
@@ -1037,7 +1037,7 @@ async fn request_rolls_back_the_row_and_the_event_when_the_append_fails() {
     let ids = vec![low.clone(), high.clone()];
     let (p, lo, hi) = (pool.clone(), low, high);
     with_cleanup(&pool, ids, async move {
-        let err = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap_err();
+        let err = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap_err();
         assert_eq!(err.status, Status::Internal);
 
         let rows = row_count_for_pair(&p, &lo, &hi).await;
@@ -1522,7 +1522,7 @@ async fn request_is_blocked_by_tombstone_predicate_not_presence() {
             drop(conn);
 
             let e = svc
-                .request(Identity::player(&purged), "Target#0003".into())
+                .request(Identity::user(&purged), "Target#0003".into())
                 .await
                 .unwrap_err();
             assert_eq!(e.status, Status::Conflict);
@@ -1535,7 +1535,7 @@ async fn request_is_blocked_by_tombstone_predicate_not_presence() {
             .unwrap();
             assert_eq!(n, 0, "no edge row for a tombstoned requester");
 
-            svc.request(Identity::player(&other), "Target#0003".into())
+            svc.request(Identity::user(&other), "Target#0003".into())
                 .await
                 .expect("a different, non-tombstoned player must still be able to request");
         }
@@ -1714,7 +1714,7 @@ async fn sweep_waits_for_an_in_flight_request_case(tombstone_requester: bool, ba
             let request = tokio::spawn({
                 let racer = racer_service(&svc, &request_app);
                 let (me, handle) = (me.clone(), format!("Target#{base:04x}"));
-                async move { racer.request(Identity::player(&me), handle).await }
+                async move { racer.request(Identity::user(&me), handle).await }
             });
             assert!(
                 wait_xact_parked(&pool, &request_app, &gate_xid, &request).await,
@@ -1796,7 +1796,7 @@ async fn request_parks_behind_an_open_sweep_case(tombstone_requester: bool, base
         let svc = svc.clone();
         async move {
             let miss = svc
-                .request(Identity::player(&me), "Nobody#0000".into())
+                .request(Identity::user(&me), "Nobody#0000".into())
                 .await
                 .unwrap_err();
 
@@ -1820,7 +1820,7 @@ async fn request_parks_behind_an_open_sweep_case(tombstone_requester: bool, base
             let request = tokio::spawn({
                 let racer = racer_service(&svc, &request_app);
                 let (me, handle) = (me.clone(), format!("Target#{base:04x}"));
-                async move { racer.request(Identity::player(&me), handle).await }
+                async move { racer.request(Identity::user(&me), handle).await }
             });
             let parked = wait_advisory_parked(&pool, &request_app, &[lock_key], &request).await;
             assert!(parked, "the request must park on the purged player's lock while the sweep is open");
@@ -1874,7 +1874,7 @@ async fn request_takes_the_pair_lock_before_it_reads_the_tombstone_case(tombston
         let svc = svc.clone();
         async move {
             let miss = svc
-                .request(Identity::player(&me), "Nobody#0000".into())
+                .request(Identity::user(&me), "Nobody#0000".into())
                 .await
                 .unwrap_err();
             assert_eq!(purge_swept_at(&pool, &purged).await, None, "precondition: no tombstone yet");
@@ -1886,7 +1886,7 @@ async fn request_takes_the_pair_lock_before_it_reads_the_tombstone_case(tombston
             let request = tokio::spawn({
                 let racer = racer_service(&svc, &request_app);
                 let (me, handle) = (me.clone(), format!("Target#{base:04x}"));
-                async move { racer.request(Identity::player(&me), handle).await }
+                async move { racer.request(Identity::user(&me), handle).await }
             });
             let parked = wait_advisory_parked(&pool, &request_app, &[lock_key], &request).await;
             assert!(parked, "the request must park on the player's lock before its tombstone read");
@@ -1974,7 +1974,7 @@ async fn request_between_two_purged_players_and_their_sweep_do_not_deadlock() {
             let request = tokio::spawn({
                 let racer = racer_service(&svc, &request_app);
                 let a = a.clone();
-                async move { racer.request(Identity::player(&a), "OrderB#0002".into()).await }
+                async move { racer.request(Identity::user(&a), "OrderB#0002".into()).await }
             });
             assert!(
                 wait_advisory_parked(&pool, &request_app, &[key_b], &request).await,
@@ -2449,8 +2449,8 @@ async fn admin_remove_ends_an_accepted_friendship_once_naming_requester_and_addr
     let ids = vec![low.clone(), high.clone()];
     let (p, lo, hi) = (pool.clone(), low, high);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&hi), "Lo#0001".into()).await.unwrap();
-        svc.accept(Identity::player(&lo), f.edge_id.clone()).await.unwrap();
+        let f = svc.request(Identity::user(&hi), "Lo#0001".into()).await.unwrap();
+        svc.accept(Identity::user(&lo), f.edge_id.clone()).await.unwrap();
         let admin = admin::FriendsAdmin::new(svc.clone());
 
         match admin.invoke(remove_call(&f.edge_id)).await.unwrap() {
@@ -2489,7 +2489,7 @@ async fn admin_remove_refuses_a_pending_edge_and_keeps_it() {
     let ids = vec![low.clone(), high.clone()];
     let (p, lo) = (pool.clone(), low);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&lo), "Hi#0002".into()).await.unwrap();
+        let f = svc.request(Identity::user(&lo), "Hi#0002".into()).await.unwrap();
         let admin = admin::FriendsAdmin::new(svc.clone());
 
         let err = admin.invoke(remove_call(&f.edge_id)).await.unwrap_err();
@@ -2516,8 +2516,8 @@ async fn admin_remove_prepare_names_both_handles() {
     let ids = vec![low.clone(), high.clone()];
     let (lo, hi) = (low, high);
     with_cleanup(&pool, ids, async move {
-        let f = svc.request(Identity::player(&hi), "Lo#0001".into()).await.unwrap();
-        svc.accept(Identity::player(&lo), f.edge_id.clone()).await.unwrap();
+        let f = svc.request(Identity::user(&hi), "Lo#0001".into()).await.unwrap();
+        svc.accept(Identity::user(&lo), f.edge_id.clone()).await.unwrap();
         let admin = admin::FriendsAdmin::new(svc.clone());
 
         match admin.prepare(remove_prepare(&f.edge_id)).await.unwrap() {

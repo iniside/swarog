@@ -162,8 +162,8 @@ async fn begin_delete_upserts_same_ticket_until_expired() {
         move || async move { cleanup_player(&pool, &pid).await }
     });
 
-    let t1 = svc.begin_delete(Identity::player(&pid)).await.unwrap();
-    let t2 = svc.begin_delete(Identity::player(&pid)).await.unwrap();
+    let t1 = svc.begin_delete(Identity::user(&pid)).await.unwrap();
+    let t2 = svc.begin_delete(Identity::user(&pid)).await.unwrap();
     assert_eq!(t1.ticket, t2.ticket, "a repeat begin_delete must return the SAME ticket");
     assert_eq!(
         t1.expires_at, t2.expires_at,
@@ -171,7 +171,7 @@ async fn begin_delete_upserts_same_ticket_until_expired() {
     );
 
     expire_delete_ticket(&pool, &pid).await;
-    let t3 = svc.begin_delete(Identity::player(&pid)).await.unwrap();
+    let t3 = svc.begin_delete(Identity::user(&pid)).await.unwrap();
     assert_ne!(
         t3.ticket, t1.ticket,
         "once the live ticket expired, begin_delete must mint a NEW one"
@@ -209,10 +209,10 @@ async fn delete_account_wrong_player_ticket_is_not_found_and_not_consumed() {
         }
     });
 
-    let ticket = svc.begin_delete(Identity::player(&a.player_id)).await.unwrap().ticket;
+    let ticket = svc.begin_delete(Identity::user(&a.player_id)).await.unwrap().ticket;
 
     let e = svc
-        .delete_account(Identity::player(&b.player_id), ticket.clone())
+        .delete_account(Identity::user(&b.player_id), ticket.clone())
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::NotFound, "another player's ticket must be NotFound");
@@ -246,11 +246,11 @@ async fn delete_account_expired_ticket_is_not_found_player_survives() {
         move || async move { cleanup_player(&pool, &pid).await }
     });
 
-    let ticket = svc.begin_delete(Identity::player(&pid)).await.unwrap().ticket;
+    let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
     expire_delete_ticket(&pool, &pid).await;
 
     let e = svc
-        .delete_account(Identity::player(&pid), ticket)
+        .delete_account(Identity::user(&pid), ticket)
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::NotFound, "an expired ticket must be NotFound");
@@ -278,11 +278,11 @@ async fn delete_account_reserves_handle_permanently_blocking_remint() {
         .await
         .unwrap();
     let pid = sess.player_id.clone();
-    let me = svc.me(Identity::player(&pid)).await.unwrap();
+    let me = svc.me(Identity::user(&pid)).await.unwrap();
     let (name_lower, disc) = split_handle(&me.handle);
 
-    let ticket = svc.begin_delete(Identity::player(&pid)).await.unwrap().ticket;
-    let receipt = svc.delete_account(Identity::player(&pid), ticket).await.unwrap();
+    let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
+    let receipt = svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
     assert_eq!(receipt.handle, me.handle);
 
     let claim = handle_claim_state(&pool, &name_lower, &disc).await;
@@ -326,9 +326,9 @@ async fn delete_account_replay_returns_identical_receipt_and_wipes_sessions() {
         .unwrap();
     let pid = sess.player_id.clone();
 
-    let ticket = svc.begin_delete(Identity::player(&pid)).await.unwrap().ticket;
+    let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
     let receipt1 = svc
-        .delete_account(Identity::player(&pid), ticket.clone())
+        .delete_account(Identity::user(&pid), ticket.clone())
         .await
         .unwrap();
 
@@ -338,7 +338,7 @@ async fn delete_account_replay_returns_identical_receipt_and_wipes_sessions() {
     // The internal-edge replay: same identity/ticket, reaching the handler again after the
     // player row (and its ticket, via cascade) are already gone.
     let receipt2 = svc
-        .delete_account(Identity::player(&pid), ticket)
+        .delete_account(Identity::user(&pid), ticket)
         .await
         .unwrap();
     assert_eq!(receipt1, receipt2, "a replay must answer the byte-identical receipt");
@@ -361,8 +361,8 @@ async fn delete_account_commits_one_event_with_sessions_emptied() {
         .unwrap();
     let pid = sess.player_id.clone();
 
-    let ticket = svc.begin_delete(Identity::player(&pid)).await.unwrap().ticket;
-    svc.delete_account(Identity::player(&pid), ticket).await.unwrap();
+    let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
+    svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
 
     let deleted_events =
         asyncevents::testing::events_count(&pool, "player.deleted", "player_id", &pid)
@@ -396,13 +396,13 @@ async fn delete_player_atomic_failure_after_receipt_insert_leaves_no_trace() {
         move || async move { cleanup_player(&pool, &pid).await }
     });
 
-    let me = svc.me(Identity::player(&pid)).await.unwrap();
+    let me = svc.me(Identity::user(&pid)).await.unwrap();
     let (name_lower, disc) = split_handle(&me.handle);
-    let ticket = svc.begin_delete(Identity::player(&pid)).await.unwrap().ticket;
+    let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
 
     let failing_svc = wired_with_failing_bus(&pool).await;
     let e = failing_svc
-        .delete_account(Identity::player(&pid), ticket.clone())
+        .delete_account(Identity::user(&pid), ticket.clone())
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Internal);
@@ -471,7 +471,7 @@ async fn delete_ticket_within_cap_rejects_over_cap_before_store_contact() {
     let svc = unreachable_service();
     let over_cap = "x".repeat(MAX_DELETE_TICKET_BYTES + 1);
     let e = svc
-        .delete_account(Identity::player("11111111-1111-1111-1111-111111111111"), over_cap)
+        .delete_account(Identity::user("11111111-1111-1111-1111-111111111111"), over_cap)
         .await
         .unwrap_err();
     assert_eq!(

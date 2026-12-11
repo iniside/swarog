@@ -67,7 +67,7 @@ pub fn conformance_target_handle_rejected(len: usize) -> bool {
         let _guard = rt.enter();
         service_with_failing_directory()
     };
-    let outcome = rt.block_on(svc.invite(Identity::player(PROBE_PLAYER), "a".repeat(len)));
+    let outcome = rt.block_on(svc.invite(Identity::user(PROBE_PLAYER), "a".repeat(len)));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid)
 }
 

@@ -303,9 +303,9 @@ async fn sweep_deletes_target_emits_once_per_row_survivor_untouched_redelivery_n
         let target = target.clone();
         let survivor = survivor.clone();
         async move {
-            svc.create(Identity::player(&target), "T1".into(), String::new()).await.unwrap();
-            svc.create(Identity::player(&target), "T2".into(), String::new()).await.unwrap();
-            svc.create(Identity::player(&survivor), "S1".into(), String::new()).await.unwrap();
+            svc.create(Identity::user(&target), "T1".into(), String::new()).await.unwrap();
+            svc.create(Identity::user(&target), "T2".into(), String::new()).await.unwrap();
+            svc.create(Identity::user(&survivor), "S1".into(), String::new()).await.unwrap();
 
             let mut conn = pool.acquire().await.unwrap();
             svc.store.plant_purged_player_tx(&mut conn, &target, "Target#0001").await.unwrap();
@@ -363,7 +363,7 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
         let svc = svc.clone();
         let target = target.clone();
         async move {
-            svc.create(Identity::player(&target), "Foreign".into(), String::new()).await.unwrap();
+            svc.create(Identity::user(&target), "Foreign".into(), String::new()).await.unwrap();
 
             let mut conn = pool.acquire().await.unwrap();
             svc.store.plant_purged_player_tx(&mut conn, &target, "Foreign#0001").await.unwrap();
@@ -428,7 +428,7 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
             drop(conn);
 
             let e = svc
-                .create(Identity::player(&purged), "Ghost".into(), String::new())
+                .create(Identity::user(&purged), "Ghost".into(), String::new())
                 .await
                 .unwrap_err();
             assert_eq!(e.status, Status::Conflict);
@@ -438,7 +438,7 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
                 "no character row for a tombstoned player"
             );
 
-            svc.create(Identity::player(&other), "Alive".into(), String::new())
+            svc.create(Identity::user(&other), "Alive".into(), String::new())
                 .await
                 .expect("a different, non-tombstoned player must still succeed");
             assert_eq!(char_count_by_player(&pool, &other).await, 1);
@@ -515,7 +515,7 @@ async fn sweep_waits_for_an_in_flight_create_and_purges_it() {
             let create = tokio::spawn({
                 let racer = racer_service(&svc, &create_app);
                 let pid = pid.clone();
-                async move { racer.create(Identity::player(&pid), "Inflight".into(), String::new()).await }
+                async move { racer.create(Identity::user(&pid), "Inflight".into(), String::new()).await }
             });
             assert!(
                 wait_advisory_parked(&pool, &create_app, asyncevents::store::WRITER_LOCK_KEY, &create)
@@ -610,7 +610,7 @@ async fn create_parks_behind_an_open_sweep_then_answers_player_deleted() {
             let create = tokio::spawn({
                 let racer = racer_service(&svc, &create_app);
                 let pid = pid.clone();
-                async move { racer.create(Identity::player(&pid), "Late".into(), String::new()).await }
+                async move { racer.create(Identity::user(&pid), "Late".into(), String::new()).await }
             });
             let parked = wait_advisory_parked(&pool, &create_app, lock_key, &create).await;
             assert!(parked, "the create must park on the player's lock while the sweep is open");
@@ -654,7 +654,7 @@ async fn create_takes_the_player_lock_before_it_reads_the_tombstone() {
             let create = tokio::spawn({
                 let racer = racer_service(&svc, &create_app);
                 let pid = pid.clone();
-                async move { racer.create(Identity::player(&pid), "Guard".into(), String::new()).await }
+                async move { racer.create(Identity::user(&pid), "Guard".into(), String::new()).await }
             });
             let parked = wait_advisory_parked(&pool, &create_app, lock_key, &create).await;
             assert!(parked, "the create must park on the player's lock before its tombstone read");

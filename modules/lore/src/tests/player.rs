@@ -325,7 +325,7 @@ impl Drop for Ops {
 }
 
 pub(super) fn as_player(id: &str) -> Identity {
-    Identity::player(id)
+    Identity::user(id)
 }
 
 pub(super) fn assert_refused<T: std::fmt::Debug>(answer: Result<T, Error>, status: Status, msg: &str) {

@@ -59,8 +59,8 @@ async fn same_display_name_mints_distinct_handles_that_resolve_back() {
 
     let (a_id, b_id) = (a.player_id.clone(), b.player_id.clone());
     with_cleanup(&pool, vec![a.player_id.clone(), b.player_id.clone()], async move {
-        let me_a = svc.me(Identity::player(&a_id)).await.unwrap();
-        let me_b = svc.me(Identity::player(&b_id)).await.unwrap();
+        let me_a = svc.me(Identity::user(&a_id)).await.unwrap();
+        let me_b = svc.me(Identity::user(&b_id)).await.unwrap();
         assert_ne!(me_a.handle, me_b.handle, "same display name must mint distinct handles");
         assert!(me_a.handle.starts_with(&format!("{name}#")));
         assert!(me_b.handle.starts_with(&format!("{name}#")));
@@ -307,7 +307,7 @@ async fn me_handle_round_trips_through_find_by_handle() {
 
     let player_id = p.player_id.clone();
     with_cleanup(&pool, vec![p.player_id.clone()], async move {
-        let me = svc.me(Identity::player(&player_id)).await.unwrap();
+        let me = svc.me(Identity::user(&player_id)).await.unwrap();
         assert!(me.handle.starts_with("Rounder#"));
 
         let found = svc.find_by_handle(me.handle.clone()).await.unwrap();

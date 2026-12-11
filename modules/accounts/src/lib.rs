@@ -1765,14 +1765,14 @@ impl accountsapi::Auth for Service {
         self.refresh_as(refresh_token, RefreshPresenter::OpPath).await
     }
 
-    /// The caller's own player + identities (player_id from `identity`, injected by
-    /// the gateway after bearer verification — the AuthPlayer trust boundary; the
+    /// The caller's own player + identities (user_id from `identity`, injected by
+    /// the gateway after bearer verification — the AuthUser trust boundary; the
     /// service never reads a client-supplied identity). A missing identity is
     /// `Invalid` (→ 400); the gateway rejects an unauthenticated request with 401
     /// before `me` is ever called.
     async fn me(&self, identity: Identity) -> Result<accountsapi::MeView, Error> {
         let pid = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         self.me_view(pid).await
     }
@@ -1790,7 +1790,7 @@ impl accountsapi::Auth for Service {
         credential: String,
     ) -> Result<accountsapi::MeView, Error> {
         let pid = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         let verified = self.verify_credential(&provider, &credential).await?;
         self.link_identity(pid, &provider, &verified.subject).await?;
@@ -1803,7 +1803,7 @@ impl accountsapi::Auth for Service {
     /// A caller identity that names no player is `NotFound`.
     async fn begin_delete(&self, identity: Identity) -> Result<accountsapi::DeleteTicket, Error> {
         let pid = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         let minted = self
             .store
@@ -1830,7 +1830,7 @@ impl accountsapi::Auth for Service {
         ticket: String,
     ) -> Result<accountsapi::DeleteReceipt, Error> {
         let pid = identity
-            .player_id()
+            .user_id()
             .ok_or_else(|| Error::invalid("missing player identity"))?;
         if !delete_ticket_within_cap(&ticket) {
             return Err(Error::invalid("ticket too long"));
