@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lore Portal: New project</title>
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; background: var(--bg); color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .quote { border-left: 3px solid var(--border); padding: 2px 10px; margin: 6px 0; color: var(--text-2); font-size: 13px; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">Lore Portal</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg>Repositories</a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Tracker</div>
+        <a class="nav-item active" href="tracker-projects.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg>Projects</a>
+        <a class="nav-item sub" href="tracker-items.html"><span class="mono">ASH</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">TOOLS</span></a>
+        <a class="nav-item" href="tracker-my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>My active agents<span class="count">2</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">Aiko#1024</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="tracker-projects.html">Tracker</a><span class="sep">/</span><a href="tracker-projects.html">Projects</a><span class="sep">/</span><span class="cur">New project</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search projects, items, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko#1024</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head"><div class="grow"><h1>New project</h1><div class="muted">You need the project-creator role to create a project. You become its creator.</div></div></div>
+      <div class="grid g-21">
+        <div class="panel"><div class="panel-body"><form class="form">
+          <label class="fl" for="pk">Key</label>
+          <div><input id="pk" class="input mono" style="width: 160px" placeholder="ASH" maxlength="10"><div class="help">2 to 10 uppercase letters. It prefixes the item keys, for example ASH-12.</div></div>
+          <label class="fl" for="pn">Name</label>
+          <div><input id="pn" class="input" style="width: 100%" placeholder="Ashfall"></div>
+          <label class="fl" for="pd">Description</label>
+          <div><textarea id="pd" class="textarea" style="min-height: 80px"></textarea></div>
+          <label class="fl">Visibility</label>
+          <div class="stack" style="gap: 8px">
+            <label class="row" style="gap: 8px"><input type="radio" name="vis" checked><span class="badge plain">Private</span><span class="dim small">Only members can read it.</span></label>
+            <label class="row" style="gap: 8px"><input type="radio" name="vis"><span class="badge info">Public</span><span class="dim small">Anyone can read it, signed in or not. Only members write.</span></label>
+          </div>
+          <div class="form-actions"><button class="btn primary" type="submit">Create project</button><a class="btn" href="tracker-projects.html">Cancel</a></div>
+        </form></div></div>
+        <div class="panel"><div class="panel-head"><div class="panel-title">Error states</div></div><div class="panel-body stack" style="gap: 10px">
+          <div class="banner err"><div class="grow">key: 2 to 10 ASCII uppercase letters</div></div>
+          <div class="banner err"><div class="grow">A project with the key <span class="mono">ASH</span> already exists.</div></div>
+          <div class="banner err"><div class="grow">You may not create projects. Ask an admin for the project-creator role.</div></div>
+        </div></div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

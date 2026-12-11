@@ -52,12 +52,20 @@ switches it and the choice is saved; the first visit follows the OS setting.
 | My locks | `my-locks.html` |
 | Notifications | `notifications.html` |
 | Profile | `profile.html` |
+| Tracker projects (ASH public, TOOLS private; New project; cursor paging with Next only) | `tracker-projects.html` |
+| New project (key, name, description, visibility; error states) | `tracker-project-new.html` |
+| Tracker items: filter box (`field:value`, `no:`/`has:`, `linked:KEY-n`, text), field chips, cursor paging | `tracker-items.html` |
+| Tracker item: fields, state, owner, delegate, provenance (model, on behalf of), claim box, decisions, history, links by kind, comments, edit/state/decide forms with `expected_version` Conflict text | `tracker-item.html` |
+| New tracker item with the DuplicatesFound state and the "distinct because" field | `tracker-item-new.html` |
+| My active agents (model, lease expiry, renew, release) | `tracker-my-agents.html` |
+| Tracker project settings: members, areas with archive, visibility, danger zone | `tracker-project-settings.html` |
+| Tracker items signed out (public project only; a private project is not found) | `tracker-items-anon.html` |
 | Panel states (ok, loading, empty, stale, error, read-only, denied; plus not found for a signed-out visitor) | `states.html` |
 
 ## Fake data
 
 Tenant `emberline-prod`, studio Emberline, game Ashfall. The signed-in user is
-Aiko Tanaka (`aiko.tanaka`). Public repositories (Public badge, browsable without signing in): `ashfall-game`, `tools-pipeline`, `marketing-capture`; the others are Private. Ids are shown as `kind:id`, for example
+Aiko Tanaka (`aiko.tanaka`). Public repositories (Public badge, browsable without signing in): `ashfall-game`, `tools-pipeline`, `marketing-capture`; the others are Private. Tracker projects `ASH` (Ashfall, Public) and `TOOLS` (Studio tools, Private); items `ASH-33` to `ASH-41`; users are shown by `Name#1234` handle and agents by model (`claude-opus-5`, `claude-sonnet-5-5`). Ids are shown as `kind:id`, for example
 `rev:3fe88a1` and `lock:L-2290`.
 
 ## Review screens scope (2026-12-10)

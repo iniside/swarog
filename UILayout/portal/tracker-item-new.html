@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lore Portal: New item</title>
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; background: var(--bg); color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .quote { border-left: 3px solid var(--border); padding: 2px 10px; margin: 6px 0; color: var(--text-2); font-size: 13px; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">Lore Portal</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg>Repositories</a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Tracker</div>
+        <a class="nav-item" href="tracker-projects.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg>Projects</a>
+        <a class="nav-item sub active" href="tracker-items.html"><span class="mono">ASH</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">TOOLS</span></a>
+        <a class="nav-item" href="tracker-my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>My active agents<span class="count">2</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">Aiko#1024</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="tracker-projects.html">Tracker</a><span class="sep">/</span><a class="mono" href="tracker-items.html">ASH</a><span class="sep">/</span><span class="cur">New item</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search projects, items, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko#1024</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head">
+        <div class="grow">
+          <h1 class="row" style="gap: 10px"><span class="mono">ASH</span><span>Ashfall</span><span class="badge info">Public</span><span class="badge ok">admin</span></h1>
+          <div class="muted">Ashfall game project: bugs, tasks and decisions for the studio and its agents.</div>
+        </div>
+        <a class="btn primary" href="tracker-item-new.html">New item</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="tracker-items.html">Items <span class="count">9</span></a>
+        <a class="tab on" href="tracker-item-new.html">New item</a>
+        <a class="tab" href="tracker-project-settings.html">Settings</a>
+      </div>
+      <div class="grid g-21">
+        <div class="panel"><div class="panel-head"><div class="panel-title">New item in ASH</div></div><div class="panel-body"><form class="form">
+          <label class="fl" for="nt">Title</label><div><input id="nt" class="input" style="width: 100%" value="Night fog jumps at the ridge"></div>
+          <label class="fl" for="nb">Body</label><div><textarea id="nb" class="textarea" style="min-height: 100px"></textarea></div>
+          <label class="fl" for="nty">Type</label><div><select id="nty" class="select"><option selected>bug</option><option>task</option><option>decision</option></select></div>
+          <label class="fl" for="npr">Priority</label><div><select id="npr" class="select"><option>none</option><option>P1</option><option>P2</option><option>P3</option></select></div>
+          <label class="fl" for="nfl">Flags</label><div><input id="nfl" class="input" style="width: 280px" placeholder="regression, console"><div class="help">At most 16, from the live flags.</div></div>
+          <label class="fl" for="nar">Area</label><div><select id="nar" class="select"><option>none</option><option>Lighting</option><option>Audio</option><option>Rendering</option><option>Pipeline</option></select></div>
+          <label class="fl" for="now">Owner</label><div><input id="now" class="input mono" placeholder="default: on behalf of, else you"></div>
+          <label class="fl" for="nde">Delegate</label><div><input id="nde" class="input mono" placeholder="optional"></div>
+          <label class="fl" for="nob">On behalf of</label><div><input id="nob" class="input mono" placeholder="handle, optional"></div>
+          <label class="fl" for="nmo">Model</label><div><input id="nmo" class="input mono" placeholder="optional, at most 64 bytes"></div>
+          <div class="form-actions"><button class="btn primary" type="submit">Create item</button><a class="btn" href="tracker-items.html">Cancel</a></div>
+        </form></div></div>
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Possible duplicates (DuplicatesFound)</div><div class="panel-meta">2</div></div>
+            <div class="panel-body"><div class="banner warn"><div class="grow">The item was not created. Open items already look like it. Confirm that yours is a different item.</div></div></div>
+            <div class="panel-body flush"><table class="tbl"><tbody>
+              <tr><td><a class="key" href="tracker-item.html">ASH-41</a></td><td class="wrap">Frostreach night fog pops at the ridge</td><td><span class="badge accent">in-progress</span></td></tr>
+              <tr><td><a class="key" href="#">ASH-35</a></td><td class="wrap">Night variant looks flat</td><td><span class="badge plain">duplicate</span></td></tr>
+            </tbody></table></div>
+            <div class="panel-body"><form class="form">
+              <label class="fl" for="db">Distinct because</label>
+              <div><textarea id="db" class="textarea" style="min-height: 60px" placeholder="Say how this differs from the items above"></textarea><div class="help">Required to create the item despite the candidates.</div></div>
+              <div class="form-actions"><button class="btn primary" type="submit">Create anyway</button></div>
+            </form></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Error states</div></div><div class="panel-body stack" style="gap: 10px">
+            <div class="banner err"><div class="grow">Invalid: area <span class="mono">Cinematics</span> is not live. Live areas: Lighting, Audio, Rendering, Pipeline.</div></div>
+            <div class="banner err"><div class="grow">Invalid: title is empty.</div></div>
+            <div class="banner err"><div class="grow">Forbidden: you need the write action on ASH.</div></div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>
