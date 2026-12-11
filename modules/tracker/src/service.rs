@@ -155,8 +155,8 @@ impl Projects {
 }
 
 /// Inserts the row and settles its creator grant. A row of the key that is granted is the key
-/// taken; one pending for `caller` with the same fields is finished by this call; one pending
-/// for another caller is Unavailable [`REGISTRATION_PENDING`].
+/// taken; one pending for `caller` takes this call's fields under its id and is finished by it;
+/// one pending for another caller is Unavailable [`REGISTRATION_PENDING`].
 async fn insert_and_grant(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal, new: NewProject) -> Result<Project, Error> {
     for _ in 0..INSERT_ATTEMPTS {
         if let Some(row) = store::insert(pipe, &new, &caller.id).await.map_err(internal)? {
@@ -166,9 +166,10 @@ async fn insert_and_grant(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal
             None => continue,
             Some(row) if row.granted => return Err(key_taken(&new.key)),
             Some(row) if row.registered_by == caller.id => {
-                if !row.is(&new) {
-                    return Err(key_taken(&new.key));
-                }
+                // Granted or deleted since it was read: the next attempt sees which.
+                let Some(row) = store::update_pending(pipe, &row.id, &caller.id, &new).await.map_err(internal)? else {
+                    continue;
+                };
                 return grant_and_mark(pipe, write, caller, row).await;
             }
             Some(_) => return Err(Error::unavailable(REGISTRATION_PENDING)),
@@ -225,6 +226,15 @@ impl trackerapi::User for Projects {
 
     async fn delete(&self, identity: Identity, project: String, confirm_key: String) -> Result<(), Error> {
         let caller = user(&identity)?;
+        if is_project_id(&project) && store::by_id(&self.pipe, &project).await.map_err(internal)?.is_none() {
+            // A delete whose drop_resource failed left the grants without their row: an admin
+            // on the resource drops them. Anyone else meets NotFound, as for an id never used.
+            let held = self.query.actions(caller, AUTHZ_KIND.into(), Some(project.clone())).await.map_err(authz)?;
+            if !holds(&held, ADMIN) {
+                return Err(Error::not_found(UNKNOWN_PROJECT));
+            }
+            return self.write.drop_resource(AUTHZ_KIND.into(), project).await.map_err(authz);
+        }
         let (row, held) = self.visible(&caller, &project).await?;
         if !holds(&held, ADMIN) {
             return Err(Error::forbidden(MAY_NOT_ADMINISTER));

@@ -24,13 +24,14 @@ const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 const CAROL: &str = "00000000-0000-4000-8000-00000000000c";
 const PROJECT_ACTIONS: [&str; 4] = ["read", "write", "decide", "admin"];
 
-/// Global roles and per-project grants by user id. `grant_answers` answers `grant_creator` first;
-/// `down` answers every query with `down`'s error.
+/// Global roles and per-project grants by user id. `grant_answers` answers `grant_creator` first
+/// and `drop_answers` `drop_resource`; `down` answers every query with `down`'s error.
 #[derive(Default)]
 struct FakeAuthz {
     global: Mutex<HashMap<String, Vec<String>>>,
     on: Mutex<HashMap<(String, String), Vec<String>>>,
     grant_answers: Mutex<Vec<Error>>,
+    drop_answers: Mutex<Vec<Error>>,
     down: Mutex<Option<Error>>,
     dropped: Mutex<Vec<String>>,
 }
@@ -102,6 +103,9 @@ impl AuthzWrite for FakeAuthz {
 
     async fn drop_resource(&self, kind: String, resource: String) -> Result<(), Error> {
         assert_eq!(kind, trackerapi::AUTHZ_KIND);
+        if let Some(e) = self.drop_answers.lock().unwrap().pop() {
+            return Err(e);
+        }
         self.on.lock().unwrap().retain(|(_, on), _| *on != resource);
         self.dropped.lock().unwrap().push(resource);
         Ok(())
@@ -268,6 +272,32 @@ async fn the_same_callers_repeat_finishes_a_pending_create() {
 }
 
 #[tokio::test]
+async fn an_unanswered_creator_grant_keeps_the_row_pending() {
+    let f = fixture().await;
+    f.authz.grant_answers.lock().unwrap().push(Error::unavailable("authz down"));
+    assert_refused(f.create(ALICE, "SWG", true).await, Status::Unavailable, "authz down");
+    let row = f.row("SWG").await.expect("the unanswered grant may have landed, so the row stays");
+    assert_eq!((row.granted, row.registered_by.as_str(), row.public), (false, ALICE, true));
+    assert!(f.authz.held_on(ALICE, &row.id).is_none());
+}
+
+#[tokio::test]
+async fn the_same_callers_changed_repeat_finishes_a_pending_create_with_its_fields() {
+    let f = fixture().await;
+    let pending = f.pending("SWG", false).await;
+    let created = f
+        .projects
+        .create(who(ALICE), "SWG".into(), "Swarog".into(), "the backend".into(), true)
+        .await
+        .unwrap();
+    assert_eq!(created.id, pending.id, "the repeat finishes the row, never a second one");
+    assert_eq!((created.name.as_str(), created.description.as_str(), created.public), ("Swarog", "the backend", true));
+    let row = f.row("SWG").await.unwrap();
+    assert_eq!((row.id.as_str(), row.name.as_str(), row.granted), (pending.id.as_str(), "Swarog", true));
+    assert!(f.authz.held_on(ALICE, &pending.id).is_some());
+}
+
+#[tokio::test]
 async fn another_callers_create_of_a_pending_key_is_unavailable() {
     let f = fixture().await;
     let pending = f.pending("SWG", false).await;
@@ -324,6 +354,30 @@ async fn delete_needs_admin_and_the_key_then_drops_the_resource() {
     assert!(f.row("SWG").await.is_some());
     f.projects.delete(who(ALICE), created.id.clone(), "SWG".into()).await.unwrap();
     assert!(f.row("SWG").await.is_none());
+    assert_eq!(*f.authz.dropped.lock().unwrap(), [created.id.as_str()]);
+    assert!(f.authz.held_on(ALICE, &created.id).is_none());
+}
+
+#[tokio::test]
+async fn an_admins_repeat_delete_drops_the_grants_a_failed_drop_left() {
+    let f = fixture().await;
+    let created = f.create(ALICE, "SWG", false).await.unwrap();
+    f.authz.drop_answers.lock().unwrap().push(Error::unavailable("authz down"));
+    assert_refused(
+        f.projects.delete(who(ALICE), created.id.clone(), "SWG".into()).await,
+        Status::Unavailable,
+        "authz down",
+    );
+    assert!(f.row("SWG").await.is_none());
+    assert!(f.authz.held_on(ALICE, &created.id).is_some(), "the failed drop left the grants");
+    f.authz.holds_on(BOB, &created.id, &[READ]);
+    assert_refused(
+        f.projects.delete(who(BOB), created.id.clone(), "SWG".into()).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
+    assert!(f.authz.dropped.lock().unwrap().is_empty(), "a non-admin drops nothing");
+    f.projects.delete(who(ALICE), created.id.clone(), "SWG".into()).await.unwrap();
     assert_eq!(*f.authz.dropped.lock().unwrap(), [created.id.as_str()]);
     assert!(f.authz.held_on(ALICE, &created.id).is_none());
 }

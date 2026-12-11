@@ -31,10 +31,6 @@ impl ProjectRow {
             granted: row.get(6),
         }
     }
-
-    pub(crate) fn is(&self, new: &NewProject) -> bool {
-        self.key == new.key && self.name == new.name && self.description == new.description && self.public == new.public
-    }
 }
 
 /// What a create asks for.
@@ -84,6 +80,28 @@ pub(crate) async fn by_id(pipe: &Pipe, id: &str) -> Result<Option<ProjectRow>, E
 pub(crate) async fn mark_granted(pipe: &Pipe, id: &str) -> Result<Option<ProjectRow>, Error> {
     let sql = format!("UPDATE tracker.projects SET granted = true WHERE id = $1::uuid RETURNING {COLUMNS}");
     let row = pipe.query_opt(&sql, &[(&id, Type::TEXT)]).await?;
+    Ok(row.as_ref().map(ProjectRow::from_row))
+}
+
+/// Sets the fields of `new` but its key on the row while it is a pending registration of `by`;
+/// `None` when it is not.
+pub(crate) async fn update_pending(pipe: &Pipe, id: &str, by: &str, new: &NewProject) -> Result<Option<ProjectRow>, Error> {
+    let sql = format!(
+        "UPDATE tracker.projects SET name = $3, description = $4, public = $5 \
+         WHERE id = $1::uuid AND registered_by = $2::uuid AND NOT granted RETURNING {COLUMNS}"
+    );
+    let row = pipe
+        .query_opt(
+            &sql,
+            &[
+                (&id, Type::TEXT),
+                (&by, Type::TEXT),
+                (&new.name, Type::TEXT),
+                (&new.description, Type::TEXT),
+                (&new.public, Type::BOOL),
+            ],
+        )
+        .await?;
     Ok(row.as_ref().map(ProjectRow::from_row))
 }
 
