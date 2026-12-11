@@ -1,4 +1,5 @@
-//! Draft auto-open: `lore.branch_created` deliveries and auto-open passes over the fake lore. The
+//! Draft auto-open: `lore.branch_created` and first-push `lore.branch_pushed` deliveries and auto-open
+//! passes over the fake lore. The
 //! passes run one at a time (`AUTO_PASSES`): a pass claims every due row, and a row of another
 //! test's repository only backs off, since each test's fake answers Unavailable for it.
 
@@ -9,11 +10,16 @@ use tokio::sync::watch;
 use super::*;
 use crate::auto_open::{on_branch_created, run_pass, Outcome};
 use crate::merge_checks::ROWS_PER_PASS;
-use super::merge_checks::push_by;
+use super::merge_checks::{first_push_by, push_by};
 
 static AUTO_PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// A branch created after lore first saw its repository.
 async fn created(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, pushed_by: Option<&str>) {
+    created_as(f, pool, repository, branch, pushed_by, false).await;
+}
+
+async fn created_as(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, pushed_by: Option<&str>, seeded: bool) {
     let mut tx = pool.begin().await.unwrap();
     let event = loreevents::BranchCreated {
         repository: repository.to_string(),
@@ -21,19 +27,11 @@ async fn created(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, pus
         branch_name: format!("branch-{branch}"),
         head: head_of(branch),
         pushed_by: pushed_by.map(str::to_string),
+        seeded,
     };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
     on_branch_created(f.svc.clone(), delivery, event).await.unwrap();
     tx.commit().await.unwrap();
-}
-
-/// The branches of `repository` awaiting their first push.
-async fn awaiting(pool: &PgPool, repository: &str) -> Vec<String> {
-    sqlx::query_scalar("SELECT branch FROM review.awaiting_pushes WHERE repository = $1 ORDER BY branch")
-        .bind(repository)
-        .fetch_all(pool)
-        .await
-        .unwrap()
 }
 
 /// Every `(repository, outcome)` of passes run until one ends under `ROWS_PER_PASS`.
@@ -105,7 +103,6 @@ async fn a_new_branch_with_a_pusher_opens_one_draft_into_the_default_branch() {
         created(&f, &p, &repository, &source, Some(&pusher)).await;
         created(&f, &p, &repository, &source, Some(&pusher)).await;
         assert_eq!(queued(&p, &repository).await, vec![(source.clone(), pusher.clone(), 0)], "a redelivery queues once");
-        assert!(awaiting(&p, &repository).await.is_empty(), "a branch created by its pusher awaits nothing");
 
         assert_eq!(auto_pass(&f, &repository).await, vec![Outcome::Opened]);
         assert!(queued(&p, &repository).await.is_empty(), "an opened row is gone");
@@ -165,7 +162,7 @@ async fn no_pusher_or_a_purged_repository_queues_nothing() {
 }
 
 #[tokio::test]
-async fn a_branch_created_without_a_pusher_opens_one_draft_on_a_first_push_naming_one() {
+async fn a_seeded_creation_naming_a_pusher_and_its_next_push_open_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, source, default) = (lore_id(), lore_id(), lore_id());
@@ -173,21 +170,39 @@ async fn a_branch_created_without_a_pusher_opens_one_draft_on_a_first_push_namin
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = AUTO_PASSES.lock().await;
         let pusher = setup(&f, &repository, Some(&default));
-        created(&f, &p, &repository, &source, None).await;
-        created(&f, &p, &repository, &source, None).await;
-        assert!(queued(&p, &repository).await.is_empty(), "a creation with no pusher queues nothing");
-        assert_eq!(awaiting(&p, &repository).await, vec![source.clone()], "it awaits its first push, once");
+        created_as(&f, &p, &repository, &source, Some(&pusher), true).await;
+        assert!(queued(&p, &repository).await.is_empty(), "a seeded branch may be old: it queues nothing");
 
         push_by(&f, &p, &repository, &source, &head_of(&source), &head_of(&default), Some(&pusher)).await;
-        assert!(awaiting(&p, &repository).await.is_empty(), "the first push ends the wait");
-        assert_eq!(queued(&p, &repository).await, vec![(source.clone(), pusher.clone(), 0)]);
+        assert!(queued(&p, &repository).await.is_empty(), "a push lore did not mark first queues nothing");
+        assert!(auto_pass(&f, &repository).await.is_empty());
+        assert!(requests(&f, &repository).await.is_empty());
+    })
+    .await;
+}
+
+/// A first push opens the draft whether or not its branch's creation was ever delivered, so the
+/// two subscriptions need no order.
+#[tokio::test]
+async fn a_first_push_naming_a_pusher_opens_one_draft_without_a_creation_delivered() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, source, default) = (lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = AUTO_PASSES.lock().await;
+        let pusher = setup(&f, &repository, Some(&default));
+        first_push_by(&f, &p, &repository, &source, &head_of(&default), &head_of(&source), Some(&pusher)).await;
+        first_push_by(&f, &p, &repository, &source, &head_of(&default), &head_of(&source), Some(&pusher)).await;
+        assert_eq!(queued(&p, &repository).await, vec![(source.clone(), pusher.clone(), 0)], "a redelivery queues once");
         assert_eq!(auto_pass(&f, &repository).await, vec![Outcome::Opened]);
         let opened = requests(&f, &repository).await;
         assert_eq!(opened.len(), 1);
         assert_eq!((opened[0].author_id.as_str(), opened[0].draft), (pusher.as_str(), 1), "a draft by the pusher");
 
-        push_by(&f, &p, &repository, &source, &head_of(&default), &head_of(&source), Some(&pusher)).await;
-        assert!(queued(&p, &repository).await.is_empty(), "a second push queues nothing");
+        created(&f, &p, &repository, &source, None).await;
+        push_by(&f, &p, &repository, &source, &head_of(&source), &head_of(&default), Some(&pusher)).await;
+        assert!(queued(&p, &repository).await.is_empty(), "a late creation or a later push queues nothing");
         assert!(auto_pass(&f, &repository).await.is_empty());
         assert_eq!(requests(&f, &repository).await.len(), 1);
     })
@@ -195,63 +210,27 @@ async fn a_branch_created_without_a_pusher_opens_one_draft_on_a_first_push_namin
 }
 
 #[tokio::test]
-async fn a_first_push_without_a_pusher_opens_nothing_and_ends_the_wait() {
+async fn a_first_push_without_a_pusher_or_in_a_purged_repository_opens_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
-    let (repository, source, default) = (lore_id(), lore_id(), lore_id());
+    let (repository, purged, source, default) = (lore_id(), lore_id(), lore_id(), lore_id());
     let p = pool.clone();
-    with_cleanup(&pool, vec![repository.clone()], async move {
-        let _serial = AUTO_PASSES.lock().await;
-        let pusher = setup(&f, &repository, Some(&default));
-        created(&f, &p, &repository, &source, None).await;
-        push_by(&f, &p, &repository, &source, &head_of(&source), &head_of(&default), None).await;
-        assert!(awaiting(&p, &repository).await.is_empty(), "the first push ends the wait");
-        assert!(queued(&p, &repository).await.is_empty(), "a push with no pusher queues nothing");
-
-        push_by(&f, &p, &repository, &source, &head_of(&default), &head_of(&source), Some(&pusher)).await;
-        assert!(queued(&p, &repository).await.is_empty(), "a later push is not the first");
-        assert!(auto_pass(&f, &repository).await.is_empty());
-        assert!(requests(&f, &repository).await.is_empty());
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_wait_is_not_recorded_in_a_purged_repository_is_swept_and_dropped_after_7_days() {
-    let Some(pool) = test_pool().await else { return };
-    let (_ctx, f) = wired(&pool).await;
-    let (repository, purged, swept, stale, fresh, default) = (lore_id(), lore_id(), lore_id(), lore_id(), lore_id(), lore_id());
-    let p = pool.clone();
-    with_cleanup(&pool, vec![repository.clone(), purged.clone(), swept.clone()], async move {
+    with_cleanup(&pool, vec![repository.clone(), purged.clone()], async move {
         let _serial = AUTO_PASSES.lock().await;
         let _purges = PURGES.lock().await;
-        setup(&f, &repository, Some(&default));
+        let pusher = setup(&f, &repository, Some(&default));
+        first_push_by(&f, &p, &repository, &source, &head_of(&default), &head_of(&source), None).await;
+        assert!(queued(&p, &repository).await.is_empty(), "a first push with no pusher queues nothing");
+        push_by(&f, &p, &repository, &source, &head_of(&source), &head_of(&default), Some(&pusher)).await;
+        assert!(queued(&p, &repository).await.is_empty(), "a later push is not the first");
+
         let mut tx = p.begin().await.unwrap();
         f.svc.store.plant_purged_repository_tx(&mut tx, &purged).await.unwrap();
         tx.commit().await.unwrap();
-        created(&f, &p, &purged, &fresh, None).await;
-        assert!(awaiting(&p, &purged).await.is_empty(), "a purged repository records no wait");
-
-        created(&f, &p, &swept, &fresh, None).await;
-        let mut tx = p.begin().await.unwrap();
-        f.svc.store.lock_repository_tx(&mut tx, &swept).await.unwrap();
-        f.svc.store.sweep_repository_tx(&mut tx, &swept, 1).await.unwrap();
-        tx.commit().await.unwrap();
-        assert!(awaiting(&p, &swept).await.is_empty(), "the repository sweep deletes its waits");
-
-        created(&f, &p, &repository, &stale, None).await;
-        created(&f, &p, &repository, &fresh, None).await;
-        sqlx::query(
-            "UPDATE review.awaiting_pushes SET created_at = now() - interval '7 days 1 minute' \
-             WHERE repository = $1 AND branch = $2",
-        )
-        .bind(&repository)
-        .bind(&stale)
-        .execute(&p)
-        .await
-        .unwrap();
-        auto_pass(&f, &repository).await;
-        assert_eq!(awaiting(&p, &repository).await, vec![fresh.clone()], "a pass drops the stale wait only");
+        first_push_by(&f, &p, &purged, &source, &head_of(&default), &head_of(&source), Some(&pusher)).await;
+        assert!(queued(&p, &purged).await.is_empty(), "a purged repository queues nothing");
+        assert!(auto_pass(&f, &repository).await.is_empty());
+        assert!(requests(&f, &repository).await.is_empty());
     })
     .await;
 }

@@ -6,8 +6,9 @@
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
 //! re-check in it; `reopen` makes no remote call. `lore.branch_pushed` keeps the source heads of
 //! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
-//! A new branch's first push naming a pusher queues a draft merge request into the default branch,
-//! which the same worker opens (`auto_open`).
+//! A new branch's first push naming a pusher, as lore marks it on `lore.branch_created` (not
+//! `seeded`) or `lore.branch_pushed` (`first_push`), queues a draft merge request into the default
+//! branch, which the same worker opens (`auto_open`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the
 //! repository's advisory lock (`store::lock_repository_tx`) and checks the repository's purge
@@ -56,8 +57,7 @@ use tokio::task::JoinHandle;
 /// `closed_by_*` and `closed_at` are written by `close` and cleared by `reopen`; `merged_by_*` name the
 /// pusher of the target push a merge was found in (a `merge_checks` row's `pushed_by`, set only on a
 /// target push row), NULL and empty otherwise. `comments.side` is `old` or `new` on a line comment.
-/// An `auto_opens` row is a draft to open from a new branch at its first push, claimed like a merge check;
-/// an `awaiting_pushes` row is a new branch created with no known pusher, until its first push.
+/// An `auto_opens` row is a draft to open from a new branch at its first push, claimed like a merge check.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -157,12 +157,7 @@ CREATE TABLE IF NOT EXISTS review.auto_opens (
     created_at    timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT auto_opens_source_key UNIQUE (repository, source_branch)
 );
-CREATE TABLE IF NOT EXISTS review.awaiting_pushes (
-    repository text NOT NULL,
-    branch     text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (repository, branch)
-);"#;
+DROP TABLE IF EXISTS review.awaiting_pushes;"#;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
     opsapi::Error::internal(e.to_string())

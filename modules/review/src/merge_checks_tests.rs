@@ -25,6 +25,30 @@ pub(super) async fn push_by(
     head: &str,
     pushed_by: Option<&str>,
 ) {
+    deliver_push(f, pool, (repository, branch), (previous_head, head), pushed_by, false).await;
+}
+
+/// A new branch's first push, as lore marks it with `first_push`.
+pub(super) async fn first_push_by(
+    f: &Fixture,
+    pool: &PgPool,
+    repository: &str,
+    branch: &str,
+    previous_head: &str,
+    head: &str,
+    pushed_by: Option<&str>,
+) {
+    deliver_push(f, pool, (repository, branch), (previous_head, head), pushed_by, true).await;
+}
+
+async fn deliver_push(
+    f: &Fixture,
+    pool: &PgPool,
+    (repository, branch): (&str, &str),
+    (previous_head, head): (&str, &str),
+    pushed_by: Option<&str>,
+    first_push: bool,
+) {
     let mut tx = pool.begin().await.unwrap();
     let event = loreevents::BranchPushed {
         repository: repository.to_string(),
@@ -34,6 +58,7 @@ pub(super) async fn push_by(
         head: head.to_string(),
         pushed_by: pushed_by.map(str::to_string),
         revision_number: None,
+        first_push,
     };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
     on_branch_pushed(f.svc.clone(), delivery, event).await.unwrap();

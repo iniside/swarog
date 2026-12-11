@@ -1,8 +1,8 @@
-//! Draft merge requests on the first push of a new branch. A `lore.branch_created` delivery that
-//! names its pusher queues an `auto_opens` row in the delivery transaction; one that names none
-//! records the branch as awaiting its first push, and the `lore.branch_pushed` delivery of that push
-//! removes the record and queues the row if the push names its pusher. Nothing is queued in a purged
-//! repository or for a branch a merge request was ever from. The merge-check worker's loop claims
+//! Draft merge requests on the first push of a new branch. Lore decides which push that is: an
+//! auto-open row is queued, in the delivery transaction, by a `lore.branch_created` delivery that
+//! names its pusher and is not `seeded`, or by a `lore.branch_pushed` delivery with `first_push` set
+//! that names its pusher (`merge_checks`). Nothing is queued in a purged repository or for a branch a
+//! merge request was ever from. The merge-check worker's loop claims
 //! due rows under a lease, reads the repository's default branch and both heads from lore, checks the
 //! pusher's `read`, and opens a draft from the branch into the default branch, titled with the
 //! branch name and authored by the pusher, in `create`'s transaction; the row is deleted in it.
@@ -36,12 +36,15 @@ pub(crate) fn on_branch_created<'a>(
     e: loreevents::BranchCreated,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
-        let conn = delivery.tx.downcast::<PgConnection>()?;
-        let queued = match e.pushed_by.as_deref() {
-            Some(pusher) => svc.store.queue_auto_open_tx(conn, &e.repository, &e.branch, pusher).await,
-            None => svc.store.await_first_push_tx(conn, &e.repository, &e.branch).await,
+        let Some(pusher) = e.pushed_by.as_deref().filter(|_| !e.seeded) else {
+            return Ok(());
         };
-        queued.map(|_| ()).map_err(BusError::transport)
+        let conn = delivery.tx.downcast::<PgConnection>()?;
+        svc.store
+            .queue_auto_open_tx(conn, &e.repository, &e.branch, pusher)
+            .await
+            .map(|_| ())
+            .map_err(BusError::transport)
     })
 }
 
@@ -64,7 +67,6 @@ pub(crate) async fn run_pass(svc: &Service, stop: &watch::Receiver<bool>) -> Res
     for (repository, source, attempts) in svc.store.drop_stale_auto_opens(MAX_AGE).await.map_err(internal)? {
         tracing::warn!(%repository, %source, attempts, "review: a draft auto-open unresolved for 7 days was dropped");
     }
-    svc.store.drop_stale_awaiting_pushes(MAX_AGE).await.map_err(internal)?;
     let mut outcomes = Vec::new();
     for _ in 0..ROWS_PER_PASS {
         if *stop.borrow() {

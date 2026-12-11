@@ -55,7 +55,7 @@ impl Store {
         .await
     }
 
-    /// Deletes `repository`'s merge checks, auto-opens, branches awaiting a first push and up to `limit` of its merge requests; once none is
+    /// Deletes `repository`'s merge checks, auto-opens and up to `limit` of its merge requests; once none is
     /// left it deletes a tombstone marked to clear, else stamps it swept. Answers the merge requests
     /// deleted. The caller holds the repository's lock.
     pub(crate) async fn sweep_repository_tx(&self, conn: &mut PgConnection, repository: &str, limit: i64) -> Result<i64, sqlx::Error> {
@@ -64,10 +64,6 @@ impl Store {
             .execute(&mut *conn)
             .await?;
         sqlx::query("DELETE FROM review.auto_opens WHERE repository = $1")
-            .bind(repository)
-            .execute(&mut *conn)
-            .await?;
-        sqlx::query("DELETE FROM review.awaiting_pushes WHERE repository = $1")
             .bind(repository)
             .execute(&mut *conn)
             .await?;

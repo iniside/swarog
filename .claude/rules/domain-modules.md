@@ -160,7 +160,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `branch_head`, `merged_heads` (at most 100 candidates; the walk is `modules/lore/src/ancestry.rs`) and
   `default_branch` (loreserver's `RepositoryGet`; `None` for an unknown repository or one naming no default branch).
   Without a configured loreserver each answers Unavailable. `lore.branch_created` carries `pushed_by` when the stream
-  heard that branch's push before the reconcile that first saw it.
+  heard that branch's push before the reconcile that first saw it, and `seeded` when `lore.branch_heads` held no
+  branch of the repository before that reconcile; a branch created unseeded with no pusher waits in
+  `lore.first_pushes`, and its first head change is emitted as `lore.branch_pushed` with `first_push`.
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
   schema `review`; contracts `reviewapi`, `reviewevents`). Fourteen `#[http]` player ops under
   `/review/merge-requests` (`api/review/api/src/lib.rs`): list, open_counts, get, create, ready, edit, set_reviewers,
@@ -176,10 +178,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   repository's advisory lock. `lore.branch_pushed` keeps the source head of open and closed merge requests and queues
   `review.merge_checks` rows; a worker started in `start` (5 s poll, `/readyz` check `review-merge-checks`, red only
   when the loop died) drains them through `loreapi::Revisions::merged_heads` and marks matches merged.
-  A draft opens on the first push of a new branch: `lore.branch_created` naming a pusher queues a `review.auto_opens`
-  row; one naming none records the branch in `review.awaiting_pushes`, and that branch's first `lore.branch_pushed`
-  removes the record and queues the row when it names a pusher (none for a purged repository or a branch that ever had
-  a merge request; a record older than 7 days is dropped); the same worker opens a draft from it into the default branch
+  A draft opens on the first push of a new branch, as lore marks it: `lore.branch_created` naming a pusher with
+  `seeded` false, or `lore.branch_pushed` with `first_push` naming a pusher, queues a `review.auto_opens` row (none
+  for a purged repository or a branch that ever had a merge request); the same worker opens a draft from it into the default branch
   (`Revisions::default_branch`), titled with the branch name and authored by the pusher if they read the repository,
   and drops it for no default branch, the default branch itself or a deleted branch. Purge:
   `player.deleted` and `lore.repository_changed` plant tombstones, the `player-purge` fire drains them (64 merge

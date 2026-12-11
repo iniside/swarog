@@ -11,7 +11,7 @@ _None._
 ### Known limits (lore-portal-review step 18)
 
 - [ ] **Auto-open runs inside the merge-checks loop**
-  The auto-open pass shares the merge-checks worker and its readiness check (modules/review/src/merge_checks.rs:380-385); when merge checks stall, no drafts open. Give it its own worker.
+  The auto-open pass shares the merge-checks worker and its readiness check (modules/review/src/merge_checks.rs:385-390); when merge checks stall, no drafts open. Give it its own worker.
 - [ ] **Branch deleted mid-run still gets a draft**
   A branch deleted between the worker's read and its commit still gets a draft merge request (the same race exists in create).
 - [ ] **Player purge lifts the one-draft-per-branch rule**
