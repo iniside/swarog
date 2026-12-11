@@ -33,9 +33,20 @@ pub(crate) enum Created {
     Gone,
     /// The project's registration is pending.
     Pending,
-    /// `what` (`type`, `priority`, `flags`, `area` or `area-archived`) is no live row; `live` lists
-    /// the live ones, empty when there are none.
-    Refused { what: String, live: String },
+    /// `what` is no live row; `live` lists the live ones, empty when there are none.
+    Refused { what: Refusal, live: String },
+    /// A status `tracker.create_item` does not answer.
+    Unexpected(String),
+}
+
+/// The live-row check a create failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    Type,
+    Priority,
+    Flags,
+    Area,
+    AreaArchived,
 }
 
 /// An item row with its users as ids, `None` for none.
@@ -55,6 +66,8 @@ pub(crate) struct ItemRow {
     pub(crate) delegate: Option<String>,
     pub(crate) created_by: Option<String>,
     pub(crate) on_behalf_of: Option<String>,
+    /// The sweep cleared `on_behalf_of`.
+    pub(crate) on_behalf_of_deleted: bool,
     pub(crate) model: String,
     pub(crate) version: i64,
     pub(crate) created_at: String,
@@ -87,12 +100,18 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
         .await?;
     let status: String = row.get(0);
     let detail: Option<String> = row.get(1);
+    let refused = |what| Created::Refused { what, live: detail.clone().unwrap_or_default() };
     Ok(match status.as_str() {
         "ok" => Created::Item { id: row.get(2), key: row.get(3), at: row.get(4) },
         "purged" => Created::Purged(detail.unwrap_or_default()),
         "gone" => Created::Gone,
         "pending" => Created::Pending,
-        _ => Created::Refused { what: status, live: detail.unwrap_or_default() },
+        "type" => refused(Refusal::Type),
+        "priority" => refused(Refusal::Priority),
+        "flags" => refused(Refusal::Flags),
+        "area" => refused(Refusal::Area),
+        "area-archived" => refused(Refusal::AreaArchived),
+        _ => Created::Unexpected(status),
     })
 }
 
@@ -101,7 +120,7 @@ pub(crate) async fn by_key(pipe: &Pipe, project_key: &str, n: i64) -> Result<Opt
     let sql = "SELECT p.id::text, p.key, p.name, p.description, p.public, p.registered_by::text, p.granted, \
                i.id::text, i.title, i.body, i.type, coalesce(i.priority, ''), i.flags, coalesce(i.area_id::text, ''), \
                i.state, i.owner::text, i.delegate::text, i.created_by::text, i.on_behalf_of::text, i.model, i.version, \
-               tracker.utc_text(i.created_at), tracker.utc_text(i.updated_at) \
+               tracker.utc_text(i.created_at), tracker.utc_text(i.updated_at), i.on_behalf_of_deleted \
                FROM tracker.items i JOIN tracker.projects p ON p.id = i.project_id WHERE p.key = $1 AND i.n = $2";
     let Some(row) = pipe.query_opt(sql, &[(&project_key, Type::TEXT), (&n, Type::INT8)]).await? else {
         return Ok(None);
@@ -122,6 +141,7 @@ pub(crate) async fn by_key(pipe: &Pipe, project_key: &str, n: i64) -> Result<Opt
         delegate: row.get(16),
         created_by: row.get(17),
         on_behalf_of: row.get(18),
+        on_behalf_of_deleted: row.get(23),
         model: row.get(19),
         version: row.get(20),
         created_at: row.get(21),

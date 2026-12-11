@@ -144,6 +144,53 @@ async fn project_checks_match_the_contract_limits() {
     migrate(&pool).await.unwrap();
 }
 
+/// An item insert into a fresh project with the varied columns; the rest is valid.
+async fn insert_item(pool: &PgPool, title: &str, body: &str, flags: usize, state: &str, model: &str) -> Result<(), String> {
+    let flags: Vec<String> = (0..flags).map(|i| format!("f{i}")).collect();
+    sqlx::query(
+        "WITH p AS (INSERT INTO tracker.projects (id, key, name, registered_by) \
+                    VALUES (gen_random_uuid(), translate(substr(md5(random()::text), 1, 9), '0123456789abcdef', 'ABCDEFGHIJKLMNOP'), \
+                            'n', gen_random_uuid()) RETURNING id) \
+         INSERT INTO tracker.items (id, project_id, n, title, body, type, flags, state, model) \
+         SELECT gen_random_uuid(), p.id, 1, $1, $2, 'bug', $3, $4, $5 FROM p",
+    ).bind(title).bind(body).bind(&flags).bind(state).bind(model).execute(pool).await
+        .map(|_| ())
+        .map_err(|e| e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default().to_owned())
+}
+
+#[tokio::test]
+async fn item_checks_match_the_contract_limits() {
+    let _lock = DB_LOCK.lock().await;
+    let pool = pool().await;
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    let title = "t".repeat(trackerapi::MAX_TITLE_BYTES);
+    let body = "b".repeat(trackerapi::MAX_BODY_BYTES);
+    let model = "m".repeat(trackerapi::MAX_MODEL_BYTES);
+    insert_item(&pool, &title, &body, trackerapi::MAX_FLAGS, "open", &model).await.unwrap();
+    let title = "t".repeat(trackerapi::MAX_TITLE_BYTES + 1);
+    assert_eq!(insert_item(&pool, &title, "", 0, "open", "").await.unwrap_err(), "items_title_check");
+    assert_eq!(insert_item(&pool, "", "", 0, "open", "").await.unwrap_err(), "items_title_check");
+    let body = "b".repeat(trackerapi::MAX_BODY_BYTES + 1);
+    assert_eq!(insert_item(&pool, "t", &body, 0, "open", "").await.unwrap_err(), "items_body_check");
+    assert_eq!(insert_item(&pool, "t", "", trackerapi::MAX_FLAGS + 1, "open", "").await.unwrap_err(), "items_flags_check");
+    let model = "m".repeat(trackerapi::MAX_MODEL_BYTES + 1);
+    assert_eq!(insert_item(&pool, "t", "", 0, "open", &model).await.unwrap_err(), "items_model_check");
+
+    let check: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c \
+         WHERE c.conname = 'items_state_check' AND c.conrelid = 'tracker.items'::regclass",
+    ).fetch_one(&pool).await.unwrap();
+    let states: Vec<&str> = check.split('\'').skip(1).step_by(2).collect();
+    assert_eq!(states, trackerapi::STATES, "{check}");
+    for state in trackerapi::STATES {
+        insert_item(&pool, "t", "", 0, state, "").await.unwrap();
+    }
+    assert_eq!(insert_item(&pool, "t", "", 0, "closed", "").await.unwrap_err(), "items_state_check");
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+}
+
 #[tokio::test]
 async fn migrate_refuses_a_projects_table_without_next_n() {
     let _lock = DB_LOCK.lock().await;

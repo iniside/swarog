@@ -159,6 +159,8 @@ async fn the_owner_defaults_to_on_behalf_of_and_else_to_the_caller() {
     let theirs = f.create_item(BOB, new).await.unwrap();
     assert_eq!((theirs.owner.as_str(), theirs.created_by.as_str()), ("Carol#0003", "Bob#0002"));
     assert_eq!((theirs.on_behalf_of.as_str(), theirs.model.as_str()), ("Carol#0003", "a-model"));
+    assert_eq!(get(&f, ALICE, &mine.key).await.unwrap(), mine);
+    assert_eq!(get(&f, ALICE, &theirs.key).await.unwrap(), theirs);
 
     let mut new = new_item(&swg, "named");
     new.on_behalf_of = "Carol#0003".into();
@@ -182,6 +184,17 @@ async fn a_named_user_without_a_role_or_handle_is_refused() {
     let mut new = new_item(&swg, "t");
     new.delegate = "Carol#0003".into();
     assert_refused(f.create_item(BOB, new).await, Status::Invalid, "delegate: holds no role on the project");
+    f.authz.holds_globally(CAROL, &[READ, WRITE]);
+    for field in ["on_behalf_of", "owner", "delegate"] {
+        let mut new = new_item(&swg, "t");
+        match field {
+            "on_behalf_of" => new.on_behalf_of = "Carol#0003".into(),
+            "owner" => new.owner = "Carol#0003".into(),
+            _ => new.delegate = "Carol#0003".into(),
+        }
+        let msg = format!("{field}: holds no role on the project");
+        assert_refused(f.create_item(BOB, new).await, Status::Invalid, &msg);
+    }
     assert_eq!(f.create_item(BOB, new_item(&swg, "t")).await.unwrap().key, "SWG-1");
 }
 
@@ -198,7 +211,32 @@ async fn a_purged_owner_is_invalid_and_a_purged_caller_forbidden() {
     let mut new = new_item(&swg, "t");
     new.on_behalf_of = "Bob#0002".into();
     assert_refused(f.create_item(CAROL, new).await, Status::Invalid, "on_behalf_of: the user is deleted");
+    let mut new = new_item(&swg, "t");
+    new.delegate = "Bob#0002".into();
+    assert_refused(f.create_item(ALICE, new).await, Status::Invalid, "delegate: the user is deleted");
     assert_refused(f.create_item(BOB, new_item(&swg, "t")).await, Status::Forbidden, USER_PURGED);
+    assert_eq!(f.create_item(ALICE, new_item(&swg, "t")).await.unwrap().key, "SWG-1");
+}
+
+#[tokio::test]
+async fn a_purged_caller_is_forbidden_whoever_else_named_is_purged() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f, "SWG").await;
+    f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
+    plant_tombstone(&pool, BOB).await;
+    plant_tombstone(&pool, CAROL).await;
+    for (caller, named) in [(BOB, "Carol#0003"), (CAROL, "Bob#0002")] {
+        for field in ["on_behalf_of", "owner", "delegate"] {
+            let mut new = new_item(&swg, "t");
+            match field {
+                "on_behalf_of" => new.on_behalf_of = named.into(),
+                "owner" => new.owner = named.into(),
+                _ => new.delegate = named.into(),
+            }
+            assert_refused(f.create_item(caller, new).await, Status::Forbidden, USER_PURGED);
+        }
+    }
     assert_eq!(f.create_item(ALICE, new_item(&swg, "t")).await.unwrap().key, "SWG-1");
 }
 
@@ -221,7 +259,7 @@ async fn an_item_of_an_unreadable_project_or_a_malformed_key_is_not_found() {
     let swg = project(&f, "SWG").await;
     let item = f.create_item(ALICE, new_item(&swg, "t")).await.unwrap();
     assert_refused(get(&f, CAROL, &item.key).await, Status::NotFound, UNKNOWN_ITEM);
-    for key in ["SWG-2", "SWG-0", "SWG-01x", "SWG-", "swg-1", "SWG1", "S-1", "OTH-1", ""] {
+    for key in ["SWG-2", "SWG-0", "SWG-01", "SWG-01x", "SWG-", "swg-1", "SWG1", "S-1", "OTH-1", ""] {
         assert_refused(get(&f, ALICE, key).await, Status::NotFound, UNKNOWN_ITEM);
     }
     f.projects.set_visibility(who(ALICE), swg.clone(), true, false).await.unwrap();

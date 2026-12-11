@@ -72,15 +72,19 @@ async fn the_sweep_clears_the_owner_and_anonymises_the_creator_with_a_purge_row_
     new.delegate = "Carol#0003".into();
     let item = f.create_item(BOB, new).await.unwrap();
     let kept = f.create_item(CAROL, new_item(&swg, "carol's")).await.unwrap();
+    let mut new = new_item(&swg, "delegated to bob");
+    new.delegate = "Bob#0002".into();
+    let delegated = f.create_item(CAROL, new).await.unwrap();
     assert_eq!((item.owner.as_str(), item.created_by.as_str()), ("Bob#0002", "Bob#0002"));
     assert_eq!(naming(&pool, &item.id, BOB).await, 1);
+    assert_eq!(naming(&pool, &delegated.id, BOB).await, 1);
 
     plant_tombstone(&pool, BOB).await;
-    assert_eq!(sweep(&pool, 64).await, 6);
+    assert_eq!(sweep(&pool, 64).await, 8);
     assert!(swept(&pool, BOB).await);
 
     let after = get(&f, ALICE, &item.key).await;
-    assert_eq!((after.owner.as_str(), after.on_behalf_of.as_str()), ("", ""));
+    assert_eq!((after.owner.as_str(), after.on_behalf_of.as_str()), ("", UNKNOWN_USER_NAME));
     assert_eq!((after.created_by.as_str(), after.delegate.as_str()), (UNKNOWN_USER_NAME, "Carol#0003"));
     assert_eq!(after.version, 4);
     assert_ne!(after.updated_at, item.updated_at);
@@ -96,6 +100,13 @@ async fn the_sweep_clears_the_owner_and_anonymises_the_creator_with_a_purge_row_
     assert_eq!(naming(&pool, &item.id, BOB).await, 0);
     assert!(rows[0].3.contains(CAROL), "another user's id stays: {}", rows[0].3);
     assert_eq!(get(&f, ALICE, &kept.key).await, kept);
+
+    let undelegated = get(&f, ALICE, &delegated.key).await;
+    assert_eq!((undelegated.delegate.as_str(), undelegated.owner.as_str(), undelegated.version), ("", "Carol#0003", 2));
+    let rows = history(&pool, &delegated.id).await;
+    let purge: Vec<(i64, &str, bool, &str)> = rows[1..].iter().map(|(v, r, null, c)| (*v, r.as_str(), *null, c.as_str())).collect();
+    assert_eq!(purge, [(2, "purge", true, r#"{"delegate": [null, null]}"#)]);
+    assert_eq!(naming(&pool, &delegated.id, BOB).await, 0);
 }
 
 #[tokio::test]
@@ -105,12 +116,19 @@ async fn a_user_with_more_rows_than_per_fire_is_finished_by_a_later_fire_and_onl
     let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
     f.authz.grants(BOB, &swg, CONTRIBUTOR_ROLE);
     let mut items = Vec::new();
-    for title in ["one", "two", "three"] {
+    for title in ["one", "two", "three", "four", "five"] {
         let mut new = new_item(&swg, title);
         new.owner = "Bob#0002".into();
         items.push(f.create_item(ALICE, new).await.unwrap());
     }
     plant_tombstone(&pool, BOB).await;
+    assert_eq!(sweep(&pool, 4).await, 4);
+    assert!(!swept(&pool, BOB).await);
+    let mut owned = 0;
+    for item in &items {
+        owned += usize::from(get(&f, ALICE, &item.key).await.owner == "Bob#0002");
+    }
+    assert_eq!(owned, 1, "the owner entry stops at per_fire");
     assert_eq!(sweep(&pool, 4).await, 4);
     assert!(!swept(&pool, BOB).await);
     for item in &items {

@@ -40,8 +40,9 @@ pub const MAX_MODEL_BYTES: usize = 64;
 /// Flags on one item.
 pub const MAX_FLAGS: usize = 16;
 
-/// An item the caller can read. Every user is shown by handle: an empty one is no user, and a
-/// user deleted since is shown as a deleted user.
+/// An item the caller can read. Every user is shown by handle, an empty one being no user. A
+/// deleted `owner` or `delegate` is cleared to none; a deleted `created_by` or `on_behalf_of`,
+/// and any user the accounts directory no longer knows, is shown as a deleted user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     /// A uuid.
@@ -67,7 +68,8 @@ pub struct Item {
     /// Counts the item's changes, 1 for a new item.
     pub version: i64,
     pub created_by: String,
-    /// The user the creator acted for; empty when none was named.
+    /// The user the creator acted for; empty when none was named, a deleted user when that user
+    /// is deleted.
     pub on_behalf_of: String,
     /// The model the creator named; empty when none was.
     pub model: String,

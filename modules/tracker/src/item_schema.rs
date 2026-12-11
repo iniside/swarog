@@ -1,6 +1,6 @@
 //! The item tables and the item create. An item belongs to one project and its `n` comes from the
 //! project row's `next_n`, bumped under that row's lock only after every check passed, so a refused
-//! create takes no number. `item_history` keeps one row per version: the writer (NULL for a
+//! create takes no number. `on_behalf_of_deleted` marks an `on_behalf_of` the purge sweep cleared. `item_history` keeps one row per version: the writer (NULL for a
 //! deleted user or the purge sweep), the reason and the field changes as `{"field": [old, new]}`,
 //! a user only as an id under `owner`, `delegate`, `claimed_by` or `claimed_for`.
 
@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS tracker.items (
     delegate     uuid,
     created_by   uuid,
     on_behalf_of uuid,
+    on_behalf_of_deleted boolean NOT NULL DEFAULT false,
     model        text        NOT NULL DEFAULT '' CONSTRAINT items_model_check CHECK (octet_length(model) <= 64),
     version      bigint      NOT NULL DEFAULT 1,
     created_at   timestamptz NOT NULL DEFAULT now(),
@@ -66,11 +67,14 @@ BEGIN
         ORDER BY hashtext(u::text), u
     LOOP
         PERFORM pg_advisory_xact_lock(1953655669, hashtext(v_user::text));
-        IF EXISTS (SELECT 1 FROM tracker.purged_users WHERE user_id = v_user) THEN
-            RETURN QUERY SELECT 'purged'::text, v_user::text, NULL::text, NULL::text, NULL::text;
-            RETURN;
-        END IF;
     END LOOP;
+    -- The actor is checked first, so a deleted caller is answered as such whoever else is deleted.
+    SELECT u INTO v_user FROM unnest(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]) WITH ORDINALITY AS a(u, o)
+    WHERE EXISTS (SELECT 1 FROM tracker.purged_users WHERE user_id = a.u) ORDER BY o LIMIT 1;
+    IF FOUND THEN
+        RETURN QUERY SELECT 'purged'::text, v_user::text, NULL::text, NULL::text, NULL::text;
+        RETURN;
+    END IF;
 
     SELECT p.key, p.granted INTO v_key, v_granted FROM tracker.projects p WHERE p.id = p_project FOR UPDATE;
     IF NOT FOUND THEN

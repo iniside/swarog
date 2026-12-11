@@ -95,6 +95,7 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
         ("partyapi::user_rpc", partyapi::user_rpc::route_bindings(), partyapi::user_rpc::describe()),
         ("reviewapi::user_rpc", reviewapi::user_rpc::route_bindings(), reviewapi::user_rpc::describe()),
         ("trackerapi::user_rpc", trackerapi::user_rpc::route_bindings(), trackerapi::user_rpc::describe()),
+        ("trackerapi::items_rpc", trackerapi::items_rpc::route_bindings(), trackerapi::items_rpc::describe()),
         ("controlplane::control_plane_rpc", controlplane::control_plane_rpc::route_bindings(), controlplane::control_plane_rpc::describe()),
     ]
 }

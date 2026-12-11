@@ -14,7 +14,7 @@ use trackerapi::{
     STATE_OPEN, WRITE,
 };
 
-use crate::item_store::{self, Created, ItemRow, NewItem};
+use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::members::UNKNOWN_USER_NAME;
 use crate::service::{
     authz, holds, internal, is_uuid, project_actions, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED,
@@ -72,22 +72,22 @@ fn check_create(new: &CreateItem) -> Result<(), Error> {
 fn parse_key(key: &str) -> Option<(&str, i64)> {
     let (project, n) = key.rsplit_once('-')?;
     check_key(project).ok()?;
-    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+    if n.is_empty() || n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     n.parse().ok().filter(|n| *n > 0).map(|n| (project, n))
 }
 
 /// The refusal of a live-row check: `what` names the field, `live` the rows it may name.
-fn refused(what: &str, live: &str) -> Error {
+fn refused(what: Refusal, live: &str) -> Error {
     let live = if live.is_empty() { "none" } else { live };
-    match what {
-        "type" => Error::invalid(format!("item_type: not one of {live}")),
-        "priority" => Error::invalid(format!("priority: not one of {live}")),
-        "flags" => Error::invalid(format!("flags: each one of {live}")),
-        "area-archived" => Error::invalid(format!("area: archived; one of {live}")),
-        _ => Error::invalid(format!("area: not one of {live}")),
-    }
+    Error::invalid(match what {
+        Refusal::Type => format!("item_type: not one of {live}"),
+        Refusal::Priority => format!("priority: not one of {live}"),
+        Refusal::Flags => format!("flags: each one of {live}"),
+        Refusal::AreaArchived => format!("area: archived; one of {live}"),
+        Refusal::Area => format!("area: not one of {live}"),
+    })
 }
 
 /// A user a write names, resolved: its id and handle.
@@ -115,7 +115,8 @@ impl Projects {
         };
         let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
         let held = self.query.actions(principal, AUTHZ_KIND.into(), Some(project.to_string())).await.map_err(authz)?;
-        if project_actions(&held).is_empty() {
+        // A global role on the kind is no role on the project.
+        if !held.resource.iter().any(|action| project_actions(&held).contains(action)) {
             return Err(Error::invalid(format!("{field}: holds no role on the project")));
         }
         Ok(Some(Named { id: found.user_id, handle: found.handle }))
@@ -170,7 +171,11 @@ impl Projects {
             }
             Created::Gone => return Err(Error::not_found(UNKNOWN_PROJECT)),
             Created::Pending => return Err(Error::unavailable(REGISTRATION_PENDING)),
-            Created::Refused { what, live } => return Err(refused(&what, &live)),
+            Created::Refused { what, live } => return Err(refused(what, &live)),
+            Created::Unexpected(status) => {
+                tracing::error!(status = %status, "tracker: create_item answered an unknown status");
+                return Err(Error::internal(format!("tracker: create_item answered {status}")));
+            }
         };
         tracing::info!(project = %row.id, by = %caller.id, item = %key, "tracker: item created");
         Ok(Item {
@@ -223,7 +228,10 @@ fn item_of(row: ItemRow, handles: &HashMap<String, String>) -> Item {
     Item {
         owner: shown(handles, &row.owner),
         delegate: shown(handles, &row.delegate),
-        on_behalf_of: shown(handles, &row.on_behalf_of),
+        on_behalf_of: match row.on_behalf_of_deleted {
+            true => UNKNOWN_USER_NAME.to_string(),
+            false => shown(handles, &row.on_behalf_of),
+        },
         created_by,
         id: row.id,
         key: row.key,

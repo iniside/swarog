@@ -99,6 +99,7 @@ CREATE OR REPLACE FUNCTION tracker.delete_project(p_id uuid)
 RETURNS boolean
 LANGUAGE plpgsql VOLATILE AS $$
 BEGIN
+    PERFORM 1 FROM tracker.projects WHERE id = p_id FOR UPDATE;
     DELETE FROM tracker.items WHERE project_id = p_id;
     DELETE FROM tracker.projects WHERE id = p_id;
     RETURN FOUND;
@@ -131,7 +132,7 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
 ON CONFLICT (name) DO NOTHING;"#;
 
 /// Columns added to a table after its first release; `migrate` refuses a table without one.
-const ADDED_COLUMNS: [(&str, &str); 1] = [("projects", "next_n")];
+const ADDED_COLUMNS: [(&str, &str); 2] = [("projects", "next_n"), ("items", "on_behalf_of_deleted")];
 
 /// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`]. An absent table passes;
 /// the DDL creates it.

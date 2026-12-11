@@ -3,7 +3,7 @@
 //! rows over the entries in order, and stamps a tombstone `swept_at` only once no entry has a row
 //! of that user left, so a user with more rows is finished by later fires. An item change bumps the
 //! item's `version` and writes a `purge` history row with a NULL actor that names the field
-//! cleared, never the id.
+//! cleared, never the id; `clear-item-deleted` also sets the column's `<col>_deleted` mark.
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
 //! without seeing the tombstone commits before the sweep reads that user's rows.
@@ -16,7 +16,7 @@ LANGUAGE sql IMMUTABLE AS $$
            (2, 'items', 'owner', 'clear-item'),
            (3, 'items', 'delegate', 'clear-item'),
            (4, 'items', 'created_by', 'clear-item'),
-           (5, 'items', 'on_behalf_of', 'clear-item'),
+           (5, 'items', 'on_behalf_of', 'clear-item-deleted'),
            (6, 'item_history', 'actor', 'clear-history'),
            (7, 'item_history', 'on_behalf_of', 'clear-history'),
            (8, 'item_history', 'owner', 'null-history-key'),
@@ -46,15 +46,17 @@ BEGIN
         EXECUTE format('DELETE FROM tracker.%I WHERE id IN (SELECT id FROM tracker.%I WHERE %s ORDER BY id LIMIT $3)',
                        p_tbl, p_tbl, v_where)
             USING p_users, p_users::text[], p_limit;
-    ELSIF p_action = 'clear-item' THEN
+    ELSIF p_action IN ('clear-item', 'clear-item-deleted') THEN
         EXECUTE format(
             'WITH picked AS (SELECT id FROM tracker.items WHERE %s ORDER BY id LIMIT $3 FOR UPDATE), '
-            || 'changed AS (UPDATE tracker.items i SET %I = NULL, version = i.version + 1, updated_at = now() '
+            || 'changed AS (UPDATE tracker.items i SET %I = NULL%s, version = i.version + 1, updated_at = now() '
             || 'FROM picked WHERE i.id = picked.id RETURNING i.id, i.version, i.updated_at) '
             || 'INSERT INTO tracker.item_history (item_id, version, at, reason, changes) '
             || 'SELECT id, version, updated_at, ''purge'', jsonb_build_object(%L, jsonb_build_array(NULL::text, NULL::text)) '
             || 'FROM changed',
-            v_where, p_col, p_col)
+            v_where, p_col,
+            CASE WHEN p_action = 'clear-item-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
+            p_col)
             USING p_users, p_users::text[], p_limit;
     ELSIF p_action = 'clear-history' THEN
         EXECUTE format(
