@@ -1,6 +1,6 @@
 //! Refresh-token rotation and reuse detection: `Auth::refresh` and its single
 //! authority, `store::classify_presentation`. A child of `tests` so it reuses that
-//! module's live-DB harness (`test_pool`/`wired`/`suffix`/`cleanup_player`) and its
+//! module's live-DB harness (`test_pool`/`wired`/`suffix`/`cleanup_user`) and its
 //! once-per-binary schema serialization.
 
 use super::*;
@@ -132,14 +132,14 @@ async fn rotation_kills_the_old_token_and_the_successor_works() {
         "the new access token must verify"
     );
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 }
 
 /// The most important test in the step: `store::RefreshVerdict::Revoke` scopes the
-/// kill to the FAMILY, never the player. Two families minted for one player, a
+/// kill to the FAMILY, never the user. Two families minted for one user, a
 /// consumed token in family A replayed outside the grace window — family A is wiped
-/// and its access tokens refused, family B (the player's other login) stays untouched.
-/// A naive `WHERE player_id = $1` kill would pass every assertion except the
+/// and its access tokens refused, family B (the user's other login) stays untouched.
+/// A naive `WHERE user_id = $1` kill would pass every assertion except the
 /// family-B ones — see the perturbation note in the task report.
 #[tokio::test]
 async fn replay_outside_grace_kills_only_its_own_family() {
@@ -176,7 +176,7 @@ async fn replay_outside_grace_kills_only_its_own_family() {
         "family A's access token must be refused"
     );
 
-    // Family B: the player's OTHER login, untouched.
+    // Family B: the user's OTHER login, untouched.
     assert_eq!(family_refresh_count(&pool, &family_b).await, 1, "sibling family's refresh row must survive");
     assert_eq!(family_row_count(&pool, &family_b).await, 1, "sibling family must survive");
     assert_eq!(
@@ -189,7 +189,7 @@ async fn replay_outside_grace_kills_only_its_own_family() {
         "sibling family's refresh row must still resolve"
     );
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 }
 
 /// A consumed token replayed INSIDE the grace window hands back the recorded
@@ -228,10 +228,10 @@ async fn replay_inside_grace_returns_the_recorded_successor_and_kills_nothing() 
     let successor_row = refresh_row(&pool, &rotated.refresh_token).await.unwrap();
     assert!(!successor_row.used, "the grace replay must not itself consume the successor");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 }
 
-/// A client's audience and root domains and the player's handle ride its first, refreshed
+/// A client's audience and root domains and the user's handle ride its first, refreshed
 /// and grace-replay tokens, and `verify_access`, pinned to the Swarog audience, refuses all
 /// three.
 #[tokio::test]
@@ -253,7 +253,7 @@ async fn a_client_audience_rides_the_first_refreshed_and_grace_replay_tokens() {
     for (_, token) in tokens {
         verified.push(svc.tokens.verify_access(token).await.unwrap());
     }
-    cleanup_player(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
     delete_client(&pool, &client).await;
 
     assert_eq!(replay.refresh_token, rotated.refresh_token, "the second refresh was not a grace replay");
@@ -284,7 +284,7 @@ async fn replay_inside_grace_is_refused_once_the_client_drops_refresh_token() {
     let expiry_before = family_access_expiry(&pool, &family).await;
     let replay = svc.refresh(sess.refresh_token.clone()).await;
     let expiry_after = family_access_expiry(&pool, &family).await;
-    cleanup_player(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
     delete_client(&pool, &client).await;
 
     let e = replay.unwrap_err();
@@ -307,7 +307,7 @@ async fn expired_refresh_token_is_unauthorized() {
     let err = svc.refresh(sess.refresh_token.clone()).await.unwrap_err();
     assert_eq!(err.status, opsapi::Status::Unauthorized);
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 }
 
 /// Unknown and expired tokens answer with the SAME `Unauthorized` — no oracle that
@@ -331,7 +331,7 @@ async fn unknown_refresh_token_is_byte_identical_to_expired() {
     );
     assert_eq!(unknown_err.status, opsapi::Status::Unauthorized);
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 }
 
 /// Two dials presenting the SAME refresh token concurrently: the row-level UPDATE
@@ -437,7 +437,7 @@ async fn concurrent_refreshes_produce_exactly_one_rotation() {
     assert_eq!(rotated_rows, 1, "exactly one row may record a rotation");
     assert_eq!(family_refresh_count(&pool, &family).await, 2, "parent + exactly one successor");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 }
 
 /// A rotation that never commits (crash mid-transaction, simulated by an explicit
@@ -472,7 +472,7 @@ async fn rolled_back_rotation_leaves_the_original_token_usable() {
         "the rolled-back successor must never have been committed"
     );
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 }
 
 /// A family's expiry is a hard cap: the successor inherits the parent's `expires_at`
@@ -502,5 +502,5 @@ async fn successor_inherits_the_parents_expiry_never_a_fresh_thirty_days() {
         "successor must not be minted a fresh 30-day expiry: parent={parent_expiry} successor={successor_expiry}"
     );
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 }

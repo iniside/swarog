@@ -90,7 +90,7 @@ async fn rows_of(conn: &mut PgConnection, device_code: &str) -> i64 {
 }
 
 async fn device_codes_of(pool: &PgPool, pid: &str) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM accounts.device_codes WHERE player_id = $1::uuid")
+    sqlx::query_scalar("SELECT count(*) FROM accounts.device_codes WHERE user_id = $1::uuid")
         .bind(pid)
         .fetch_one(pool)
         .await
@@ -235,7 +235,7 @@ async fn a_poll_answers_every_branch_in_order() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!((redeemed.client_id.as_str(), redeemed.player_id.as_str()), (client_id.as_str(), pid.as_str()));
+    assert_eq!((redeemed.client_id.as_str(), redeemed.user_id.as_str()), (client_id.as_str(), pid.as_str()));
     assert_eq!((redeemed.scope.as_str(), redeemed.auth_time), ("openid", signed_in));
 
     backdate(&mut conn, &approved.device_code, "interval_secs = 600, last_polled_at = now()").await;
@@ -263,7 +263,7 @@ async fn a_poll_answers_every_branch_in_order() {
     assert_eq!(name(&poll(&svc, &signed_out.device_code, &client_id).await), "expired", "signed out since approval");
 
     drop(conn);
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
     delete_client(&pool, &other_client).await;
 }
@@ -370,7 +370,7 @@ async fn a_lost_stamp_answers_the_settled_row() {
     assert_eq!(interval_of(&pool, &stamped.device_code).await, 600 + SLOW_DOWN_STEP_SECS);
 
     drop(conn);
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -412,7 +412,7 @@ async fn a_lost_redemption_answers_the_settled_row() {
     assert_replayed(&svc, answer, &other.family_id, "redeemed since").await;
 
     drop(conn);
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -436,7 +436,7 @@ async fn a_replay_past_the_window_revokes_nothing() {
     assert!(!svc.store.family_revoked_tx(&mut conn, &family_id).await.unwrap(), "a replay past the window revoked");
 
     drop(conn);
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -468,12 +468,12 @@ async fn approve_and_deny_move_only_a_pending_unexpired_code() {
     assert!(svc.store.pending_device_code(&stale.user_code).await.unwrap().is_none(), "expired is not pending");
 
     drop(conn);
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_password_reset_and_revoke_all_delete_the_players_device_codes() {
+async fn a_password_reset_and_revoke_all_delete_the_users_device_codes() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let client_id = device_client(&pool).await;
@@ -483,16 +483,16 @@ async fn a_password_reset_and_revoke_all_delete_the_players_device_codes() {
     assert!(svc.store.approve_device_code(&code.user_code, &session(&svc, &pid).await).await.unwrap());
     redeem(&svc, &code.device_code, &client_id).await;
     svc.reset_password(&pid).await.unwrap();
-    assert_eq!(device_codes_of(&pool, &pid).await, 0, "a password reset left the player's device codes");
+    assert_eq!(device_codes_of(&pool, &pid).await, 0, "a password reset left the user's device codes");
 
     let code = issue(&svc, &client_id).await;
     assert!(svc.store.approve_device_code(&code.user_code, &session(&svc, &pid).await).await.unwrap());
     let mut tx = pool.begin().await.unwrap();
-    assert!(svc.store.revoke_player_families_tx(&mut tx, &pid).await.unwrap().is_some());
+    assert!(svc.store.revoke_user_families_tx(&mut tx, &pid).await.unwrap().is_some());
     tx.commit().await.unwrap();
-    assert_eq!(device_codes_of(&pool, &pid).await, 0, "Revoke all left the player's device codes");
+    assert_eq!(device_codes_of(&pool, &pid).await, 0, "Revoke all left the user's device codes");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -580,7 +580,7 @@ async fn a_redeemed_device_code_mints_under_its_family() {
     assert!(session.refresh_token.is_empty(), "a refresh token for a client without the grant");
     assert!(id_token.is_none(), "an id_token without openid");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &refreshing).await;
     delete_client(&pool, &client_id).await;
 }
@@ -599,11 +599,11 @@ async fn a_device_mint_needs_the_device_grant() {
     assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized, "a mint without the device grant");
     assert_eq!(families_of(&pool, &grant.family_id).await, 0);
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
-/// The mint re-reads the redeemed device code's row after the player's key share: a code a
+/// The mint re-reads the redeemed device code's row after the user's key share: a code a
 /// reset deleted between the redemption and the mint is `invalid_grant`, with no family.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_code_deleted_before_the_mint_prevents_it() {
@@ -614,12 +614,12 @@ async fn a_device_code_deleted_before_the_mint_prevents_it() {
 
     let grant = redeemed(&svc, &client_id, &pid, "openid").await;
     let mut tx = pool.begin().await.unwrap();
-    assert_eq!(svc.store.delete_player_device_codes_tx(&mut tx, &pid).await.unwrap(), 1);
+    assert_eq!(svc.store.delete_user_device_codes_tx(&mut tx, &pid).await.unwrap(), 1);
     tx.commit().await.unwrap();
     let minted = mint_code(&svc, &grant).await;
     assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized, "the mint after the delete");
     assert_eq!(families_of(&pool, &grant.family_id).await, 0, "a family minted after the delete");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }

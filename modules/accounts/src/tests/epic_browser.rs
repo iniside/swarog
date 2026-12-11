@@ -121,23 +121,23 @@ async fn callback(base: &str, start: &reqwest::Response) -> reqwest::Response {
         .unwrap()
 }
 
-async fn epic_player(pool: &PgPool, subject: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT player_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1")
+async fn epic_user(pool: &PgPool, subject: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT user_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1")
         .bind(subject)
         .fetch_optional(pool)
         .await
         .unwrap()
 }
 
-/// The token families and refresh tokens the player holds.
-async fn player_tokens(pool: &PgPool, player_id: &str) -> (i64, i64) {
-    let families = sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE player_id = $1::uuid")
-        .bind(player_id)
+/// The token families and refresh tokens the user holds.
+async fn user_tokens(pool: &PgPool, user_id: &str) -> (i64, i64) {
+    let families = sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
+        .bind(user_id)
         .fetch_one(pool)
         .await
         .unwrap();
-    let refresh = sqlx::query_scalar("SELECT count(*) FROM accounts.refresh_tokens WHERE player_id = $1::uuid")
-        .bind(player_id)
+    let refresh = sqlx::query_scalar("SELECT count(*) FROM accounts.refresh_tokens WHERE user_id = $1::uuid")
+        .bind(user_id)
         .fetch_one(pool)
         .await
         .unwrap();
@@ -145,7 +145,7 @@ async fn player_tokens(pool: &PgPool, player_id: &str) -> (i64, i64) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn browser_intent_sets_swarog_session_and_issues_no_player_session() {
+async fn browser_intent_sets_swarog_session_and_issues_no_user_session() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let subject = format!("epic-browser-{}", suffix());
@@ -172,23 +172,23 @@ async fn browser_intent_sets_swarog_session_and_issues_no_player_session() {
     let session_cookie = set_cookie(&first, web::SESSION_COOKIE);
     let csrf_cleared = set_cookie(&first, web::LOGIN_CSRF_COOKIE);
     let token = cookie_value(&session_cookie);
-    let player = epic_player(&pool, &subject).await.expect("the callback created the epic player");
-    let live = svc.store.browser_session(&token).await.unwrap().map(|s| s.player_id);
+    let user = epic_user(&pool, &subject).await.expect("the callback created the epic user");
+    let live = svc.store.browser_session(&token).await.unwrap().map(|s| s.user_id);
     let held_after = svc.store.browser_session(&held).await.unwrap().is_some();
     let as_bearer = svc.tokens.verify_access(&token).await.unwrap();
-    let tokens_after_first = player_tokens(&pool, &player).await;
+    let tokens_after_first = user_tokens(&pool, &user).await;
 
-    // A second Epic sign-in from the now signed-in browser resolves the same player and
+    // A second Epic sign-in from the now signed-in browser resolves the same user and
     // replaces the browser's session.
     let again = callback(&base, &post_epic(&base, &csrf, Some(&token), web::LANDING).await).await;
     let again_to = location(&again);
     let second = cookie_value(&set_cookie(&again, web::SESSION_COOKIE));
-    let second_player = svc.store.browser_session(&second).await.unwrap().map(|s| s.player_id);
+    let second_user = svc.store.browser_session(&second).await.unwrap().map(|s| s.user_id);
     let first_after = svc.store.browser_session(&token).await.unwrap().is_some();
-    let tokens_after_second = player_tokens(&pool, &player).await;
-    let registered = registered_events(&pool, &player).await;
-    cleanup_player(&pool, &player).await;
-    cleanup_player(&pool, &other).await;
+    let tokens_after_second = user_tokens(&pool, &user).await;
+    let registered = registered_events(&pool, &user).await;
+    cleanup_user(&pool, &user).await;
+    cleanup_user(&pool, &other).await;
 
     assert!(form_body.contains("Continue with Epic") && form_body.contains(r#"action="/accounts/oidc/epic""#), "{form_body}");
     assert_eq!(start_status, 303);
@@ -201,15 +201,15 @@ async fn browser_intent_sets_swarog_session_and_issues_no_player_session() {
         assert!(has_attr(&session_cookie, attr), "{attr}: {session_cookie}");
     }
     assert!(has_attr(&csrf_cleared, "Max-Age=0"), "{csrf_cleared}");
-    assert_eq!(live.as_deref(), Some(player.as_str()));
+    assert_eq!(live.as_deref(), Some(user.as_str()));
     assert!(!held_after, "the session the browser held at start ends at sign-in");
     assert_eq!(as_bearer, None, "a browser session token is not an access token");
     assert_eq!(tokens_after_first, (0, 0), "no token family or refresh token for a browser sign-in");
     assert_eq!(again_to, web::LANDING);
-    assert_eq!(second_player.as_deref(), Some(player.as_str()), "the second sign-in resolves the same player");
+    assert_eq!(second_user.as_deref(), Some(user.as_str()), "the second sign-in resolves the same user");
     assert!(!first_after, "the second sign-in ends the first browser session");
     assert_eq!(tokens_after_second, (0, 0));
-    assert_eq!(registered, 1, "one user.registered for the created player");
+    assert_eq!(registered, 1, "one user.registered for the created user");
 }
 
 /// A form start reuses the binding a JSON start (or an earlier form start) set, so every
@@ -258,7 +258,7 @@ async fn form_starts_reuse_the_browsers_binding_so_parallel_states_redeem() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn login_intent_still_hands_a_player_session_to_the_demo_page() {
+async fn login_intent_still_hands_a_user_session_to_the_demo_page() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let subject = format!("epic-login-{}", suffix());
@@ -279,9 +279,9 @@ async fn login_intent_still_hands_a_player_session_to_the_demo_page() {
         .get_all("set-cookie")
         .iter()
         .any(|v| v.to_str().unwrap().starts_with(web::SESSION_COOKIE));
-    let player = epic_player(&pool, &subject).await.expect("the callback created the epic player");
-    let tokens = player_tokens(&pool, &player).await;
-    cleanup_player(&pool, &player).await;
+    let user = epic_user(&pool, &subject).await.expect("the callback created the epic user");
+    let tokens = user_tokens(&pool, &user).await;
+    cleanup_user(&pool, &user).await;
 
     assert_eq!(status, 303);
     assert!(to.starts_with("/#token=") && to.contains("&refresh="), "{to}");
@@ -411,7 +411,7 @@ async fn a_hosted_form_post_drains_the_json_epic_start_bucket() {
     assert_eq!(retry_after.as_deref(), Some("1"));
 }
 
-/// A federated sign-in whose player is deleted while the mint waits on the player row
+/// A federated sign-in whose user is deleted while the mint waits on the user row
 /// mints nothing and keeps the session the browser held.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
@@ -419,7 +419,7 @@ async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
     let (_ctx, svc) = wired(&pool).await;
     let subject = format!("epic-refused-{}", suffix());
     let base = serve(svc.clone(), mock_epic(&pool, &subject).await).await;
-    let (player, _) = svc.external_browser_login(crate::providers::EPIC, &subject, "Refused").await.unwrap();
+    let (user, _) = svc.external_browser_login(crate::providers::EPIC, &subject, "Refused").await.unwrap();
     let other = svc
         .register(format!("epic-refused-{}@test.local", suffix().to_ascii_lowercase()), "pw".into(), "Other".into(), test_client())
         .await
@@ -431,8 +431,8 @@ async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
     let start = post_epic(&base, &csrf, Some(&held), web::LANDING).await;
     let mut gate = pool.begin().await.unwrap();
     let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *gate).await.unwrap();
-    sqlx::query("SELECT 1 FROM accounts.players WHERE id = $1::uuid FOR UPDATE")
-        .bind(&player.id)
+    sqlx::query("SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE")
+        .bind(&user.id)
         .execute(&mut *gate)
         .await
         .unwrap();
@@ -441,8 +441,8 @@ async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
         tokio::spawn(async move { callback(&base, &start).await })
     };
     let parked = blocked_query(&pool, gate_pid).await;
-    sqlx::query("DELETE FROM accounts.players WHERE id = $1::uuid")
-        .bind(&player.id)
+    sqlx::query("DELETE FROM accounts.users WHERE id = $1::uuid")
+        .bind(&user.id)
         .execute(&mut *gate)
         .await
         .unwrap();
@@ -453,13 +453,13 @@ async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
     let minted = resp.headers().get_all("set-cookie").iter().any(|v| {
         v.to_str().unwrap().starts_with(&format!("{}=", web::SESSION_COOKIE))
     });
-    let held_after = svc.store.browser_session(&held).await.unwrap().map(|s| s.player_id);
-    cleanup_player(&pool, &player.id).await;
-    cleanup_player(&pool, &other).await;
+    let held_after = svc.store.browser_session(&held).await.unwrap().map(|s| s.user_id);
+    cleanup_user(&pool, &user.id).await;
+    cleanup_user(&pool, &other).await;
 
     assert!(
         parked.as_deref().is_some_and(|q| q.contains("accounts.browser_sessions")),
-        "the callback must park on the mint's player row lock: {parked:?}"
+        "the callback must park on the mint's user row lock: {parked:?}"
     );
     assert_eq!(status, 303);
     assert!(to.contains("=error"), "{to}");
@@ -581,7 +581,7 @@ async fn a_link_start_needs_no_client_id() {
         .unwrap();
         states.push(rows);
     }
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
 
     assert_eq!(
         statuses,
@@ -609,15 +609,15 @@ async fn the_epic_login_mints_for_the_client_that_started_it() {
     let (state, binding) = json_start(&base, &started_for).await;
     let resp = json_callback(&base, &state, &binding).await;
     let to = location(&resp);
-    let player = epic_player(&pool, &subject).await;
+    let user = epic_user(&pool, &subject).await;
     let mut families: Vec<String> = Vec::new();
-    if let Some(player) = &player {
-        families = sqlx::query_scalar("SELECT client_id FROM accounts.token_families WHERE player_id = $1::uuid")
-            .bind(player)
+    if let Some(user) = &user {
+        families = sqlx::query_scalar("SELECT client_id FROM accounts.token_families WHERE user_id = $1::uuid")
+            .bind(user)
             .fetch_all(&pool)
             .await
             .unwrap();
-        cleanup_player(&pool, player).await;
+        cleanup_user(&pool, user).await;
     }
     delete_client(&pool, &started_for).await;
 
@@ -639,12 +639,12 @@ async fn an_epic_login_for_a_client_deleted_after_the_start_is_refused() {
     let resp = json_callback(&base, &state, &binding).await;
     let status = resp.status();
     let to = location(&resp);
-    let player = epic_player(&pool, &subject).await;
-    if let Some(player) = &player {
-        cleanup_player(&pool, player).await;
+    let user = epic_user(&pool, &subject).await;
+    if let Some(user) = &user {
+        cleanup_user(&pool, user).await;
     }
 
     assert_eq!(status, 303);
     assert_eq!(to, "/?epic=error");
-    assert_eq!(player, None, "the refused mint rolls back the provisioning");
+    assert_eq!(user, None, "the refused mint rolls back the provisioning");
 }

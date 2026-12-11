@@ -81,7 +81,7 @@ async fn family_of(pool: &PgPool, device_code: &str) -> Option<String> {
 /// The token families `pid` holds for `client_id`; the families its sign-in minted for the test
 /// client are not counted.
 async fn client_families(pool: &PgPool, pid: &str, client_id: &str) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE player_id = $1::uuid AND client_id = $2")
+    sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid AND client_id = $2")
         .bind(pid)
         .bind(client_id)
         .fetch_one(pool)
@@ -207,7 +207,7 @@ async fn a_device_poll_runs_pending_slow_down_tokens_then_replay() {
     assert_error(poll(&base, &client_id, &device_code).await, 400, "invalid_grant", "a replay").await;
     assert!(revoked(&svc, &family_id).await, "a replay left its first redemption's family live");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
     delete_client(&pool, &other).await;
 }
@@ -251,13 +251,13 @@ async fn a_device_poll_answers_denied_and_expired() {
         .unwrap();
     assert_error(poll(&base, &client_id, &signed_out).await, 400, "expired_token", "signed out").await;
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
-/// A password reset (or, with `revoke_all`, a Revoke all) holding the player row lock when a
+/// A password reset (or, with `revoke_all`, a Revoke all) holding the user row lock when a
 /// redeemed device code's mint takes its key share deletes the code: the mint waits on the
-/// lock, then is `invalid_grant` and the player has no family.
+/// lock, then is `invalid_grant` and the user has no family.
 async fn a_reset_before_the_device_mint_prevents_it(revoke_all: bool) {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
@@ -274,24 +274,24 @@ async fn a_reset_before_the_device_mint_prevents_it(revoke_all: bool) {
     let mut reset = pool.begin().await.unwrap();
     let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *reset).await.unwrap();
     let held = if revoke_all {
-        svc.store.revoke_player_families_tx(&mut reset, &pid).await.unwrap().is_some()
+        svc.store.revoke_user_families_tx(&mut reset, &pid).await.unwrap().is_some()
     } else {
-        svc.store.kill_player_families_tx(&mut reset, &pid).await.unwrap().is_some()
+        svc.store.kill_user_families_tx(&mut reset, &pid).await.unwrap().is_some()
     };
-    assert!(held, "no player to reset");
+    assert!(held, "no user to reset");
     let mint = tokio::spawn({
         let svc = svc.clone();
         async move { mint_code(&svc, &redeemed).await.map(|_| ()) }
     });
     let waiting = blocked_query(&pool, reset_pid).await.unwrap_or_default();
-    assert!(waiting.contains("accounts.players"), "the mint never waited on the player lock: {waiting:?}");
+    assert!(waiting.contains("accounts.users"), "the mint never waited on the user lock: {waiting:?}");
     reset.commit().await.unwrap();
     let minted = mint.await.unwrap();
     assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized, "the mint after the reset");
     let families = client_families(&pool, &pid, &client_id).await;
     assert_eq!(families, 0, "a family minted after the reset");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -331,7 +331,7 @@ async fn a_poll_racing_a_delete_is_invalid_grant(hold_client: bool) {
             .await
             .unwrap();
     } else {
-        assert!(svc.store.kill_player_families_tx(&mut hold, &pid).await.unwrap().is_some(), "no player to reset");
+        assert!(svc.store.kill_user_families_tx(&mut hold, &pid).await.unwrap().is_some(), "no user to reset");
     }
     let polled = tokio::spawn({
         let (base, client_id, device_code) = (base.clone(), client_id.clone(), device_code.clone());
@@ -348,7 +348,7 @@ async fn a_poll_racing_a_delete_is_invalid_grant(hold_client: bool) {
     let families = client_families(&pool, &pid, &client_id).await;
     assert_eq!(families, 0, "a family minted after the delete");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 

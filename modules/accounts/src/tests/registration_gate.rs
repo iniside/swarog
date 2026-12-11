@@ -64,7 +64,7 @@ async fn ops_contributed_unconditionally_while_guard_rejects() {
     let svc = gated_service(false);
 
     let ctx = Context::new();
-    crate::ops::register_player_ops(&ctx, svc.clone());
+    crate::ops::register_user_ops(&ctx, svc.clone());
 
     let ops: Vec<opsapi::Operation> = ctx.contributions(opsapi::SLOT);
     for m in [METHOD_REGISTER, METHOD_LOGIN, METHOD_LOGIN_FEDERATED, METHOD_ME] {
@@ -123,7 +123,7 @@ async fn login_and_verify_access_work_without_open_registration() {
 
     let login = closed.login(email, "pw".into(), test_client()).await;
     let verified = closed.tokens.verify_access(&sess.token).await;
-    cleanup_player(&pool, &sess.user_id).await;
+    cleanup_user(&pool, &sess.user_id).await;
 
     assert_eq!(login.unwrap().user_id, sess.user_id, "login needs no flag");
     assert_eq!(verified.unwrap().map(|c| c.sub), Some(sess.user_id.clone()));

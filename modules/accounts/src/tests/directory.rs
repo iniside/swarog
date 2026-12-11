@@ -1,13 +1,13 @@
 //! Step 1 (`922cc63`) + its follow-up (`a84538d`): handle minting, the `Directory`
 //! capability, and `MeView.handle`. A child of `tests` so it reuses that module's
-//! live-DB harness (`test_pool`/`wired`/`suffix`/`cleanup_player`).
+//! live-DB harness (`test_pool`/`wired`/`suffix`/`cleanup_user`).
 
 use super::*;
 use accountsapi::Directory as _;
 use rand::RngCore as _;
 use std::future::Future;
 
-/// A random canonical-uuid-shaped string that names no player — this crate has no
+/// A random canonical-uuid-shaped string that names no user — this crate has no
 /// `uuid` dependency, so the shape is hand-rolled to match `is_canonical_uuid`.
 fn random_uuid() -> String {
     let mut b = [0u8; 16];
@@ -18,18 +18,18 @@ fn random_uuid() -> String {
     )
 }
 
-/// Runs `body` on its own task and deletes every listed player (and its orphaned
-/// `user.registered` durable event row, via `cleanup_player`) even when `body`
+/// Runs `body` on its own task and deletes every listed user (and its orphaned
+/// `user.registered` durable event row, via `cleanup_user`) even when `body`
 /// panicked, then re-raises the panic. A `Drop` guard cannot `await`, so it cannot
 /// reach the shared `asyncevents` log's cleanup — this must join first and clean up
 /// after, mirroring `leaderboard`'s `with_cleanup`.
-async fn with_cleanup<Fut>(pool: &PgPool, player_ids: Vec<String>, body: Fut)
+async fn with_cleanup<Fut>(pool: &PgPool, user_ids: Vec<String>, body: Fut)
 where
     Fut: Future<Output = ()> + Send + 'static,
 {
     let outcome = tokio::spawn(body).await;
-    for id in &player_ids {
-        cleanup_player(pool, id).await;
+    for id in &user_ids {
+        cleanup_user(pool, id).await;
     }
     if let Err(e) = outcome {
         if e.is_panic() {
@@ -40,7 +40,7 @@ where
 }
 
 /// Two registrations with the SAME `display_name` must mint distinct discriminators,
-/// and each handle must resolve, via `find_by_handle`, back to its OWN `player_id` —
+/// and each handle must resolve, via `find_by_handle`, back to its OWN `user_id` —
 /// the whole point of the discriminator (item 1).
 #[tokio::test]
 async fn same_display_name_mints_distinct_handles_that_resolve_back() {
@@ -78,14 +78,14 @@ async fn same_display_name_mints_distinct_handles_that_resolve_back() {
 async fn find_by_handle_miss_is_ok_none() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let missing = format!("NoSuchPlayer-{}#0001", suffix());
+    let missing = format!("NoSuchUser-{}#0001", suffix());
     assert_eq!(svc.find_by_handle(missing).await.unwrap(), None);
 }
 
-/// `users_by_id` OMITS ids that name no player: a mixed known+unknown batch comes
+/// `users_by_id` OMITS ids that name no user: a mixed known+unknown batch comes
 /// back SHORT, never an error (item 3).
 #[tokio::test]
-async fn players_by_id_omits_unknown_ids() {
+async fn users_by_id_omits_unknown_ids() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let p = svc
@@ -94,14 +94,14 @@ async fn players_by_id_omits_unknown_ids() {
         .unwrap();
     let unknown = random_uuid();
 
-    let player_id = p.user_id.clone();
+    let user_id = p.user_id.clone();
     with_cleanup(&pool, vec![p.user_id.clone()], async move {
         let got = svc
-            .users_by_id(vec![player_id.clone(), unknown])
+            .users_by_id(vec![user_id.clone(), unknown])
             .await
             .unwrap();
         assert_eq!(got.len(), 1, "the unknown id must be omitted, not erroring the batch");
-        assert_eq!(got[0].user_id, player_id);
+        assert_eq!(got[0].user_id, user_id);
     })
     .await;
 }
@@ -122,21 +122,21 @@ async fn malformed_id_in_batch_does_not_poison_the_valid_ones() {
         .await
         .unwrap();
 
-    let player_id = p.user_id.clone();
+    let user_id = p.user_id.clone();
     with_cleanup(&pool, vec![p.user_id.clone()], async move {
         let got = svc
-            .users_by_id(vec![player_id.clone(), "not-a-uuid-at-all".into()])
+            .users_by_id(vec![user_id.clone(), "not-a-uuid-at-all".into()])
             .await
             .expect("a malformed id must not error the whole batch");
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].user_id, player_id);
+        assert_eq!(got[0].user_id, user_id);
     })
     .await;
 }
 
 /// `MAX_LOOKUP_IDS` (256) is enforced, not merely declared: 257 ids is refused (item 5).
 #[tokio::test]
-async fn players_by_id_over_max_lookup_ids_is_invalid() {
+async fn users_by_id_over_max_lookup_ids_is_invalid() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let ids: Vec<String> = (0..accountsapi::MAX_LOOKUP_IDS + 1)
@@ -152,7 +152,7 @@ async fn players_by_id_over_max_lookup_ids_is_invalid() {
 }
 
 /// `MAX_HANDLE_BYTES` is bracketed the same way the lookup cap is: exactly the cap is
-/// still a genuine lookup (`Ok(None)`, since no such player exists), one byte over is
+/// still a genuine lookup (`Ok(None)`, since no such user exists), one byte over is
 /// rejected (item 6, `handle_within_cap`'s previously-unexecuted guard).
 #[tokio::test]
 async fn find_by_handle_is_bracketed_at_max_handle_bytes() {
@@ -265,25 +265,25 @@ async fn online_until_reflects_live_session_and_is_empty_when_expired() {
         .await
         .unwrap();
 
-    let (db, player_id) = (pool.clone(), p.user_id.clone());
+    let (db, user_id) = (pool.clone(), p.user_id.clone());
     with_cleanup(&pool, vec![p.user_id.clone()], async move {
         // p's token was minted by register() itself and is still live.
-        let live = svc.users_by_id(vec![player_id.clone()]).await.unwrap();
+        let live = svc.users_by_id(vec![user_id.clone()]).await.unwrap();
         assert_eq!(live.len(), 1);
         assert!(!live[0].online_until.is_empty(), "a freshly minted session must be live");
 
         // Move the family's access expiry an hour into the past.
         sqlx::query(
             "UPDATE accounts.token_families SET access_expires_at = now() - interval '1 hour' \
-              WHERE player_id = $1::uuid",
+              WHERE user_id = $1::uuid",
         )
-        .bind(&player_id)
+        .bind(&user_id)
         .execute(&db)
         .await
         .unwrap();
 
-        let expired = svc.users_by_id(vec![player_id.clone()]).await.unwrap();
-        assert_eq!(expired.len(), 1, "the player row itself must still be returned");
+        let expired = svc.users_by_id(vec![user_id.clone()]).await.unwrap();
+        assert_eq!(expired.len(), 1, "the user row itself must still be returned");
         assert!(
             expired[0].online_until.is_empty(),
             "an expired-only session must not count as online"
@@ -293,7 +293,7 @@ async fn online_until_reflects_live_session_and_is_empty_when_expired() {
 }
 
 /// `GET /accounts/me` (`Service::me`) returns exactly the `"Name#1234"` that
-/// `find_by_handle` resolves back to the SAME `player_id` — one assertion pinning both
+/// `find_by_handle` resolves back to the SAME `user_id` — one assertion pinning both
 /// halves of the single render/parse authority (`summary_of` renders, `split_handle`
 /// parses) (item 8).
 #[tokio::test]
@@ -305,27 +305,27 @@ async fn me_handle_round_trips_through_find_by_handle() {
         .await
         .unwrap();
 
-    let player_id = p.user_id.clone();
+    let user_id = p.user_id.clone();
     with_cleanup(&pool, vec![p.user_id.clone()], async move {
-        let me = svc.me(Identity::user(&player_id)).await.unwrap();
+        let me = svc.me(Identity::user(&user_id)).await.unwrap();
         assert!(me.handle.starts_with("Rounder#"));
 
         let found = svc.find_by_handle(me.handle.clone()).await.unwrap();
-        assert_eq!(found.map(|f| f.user_id), Some(player_id));
+        assert_eq!(found.map(|f| f.user_id), Some(user_id));
     })
     .await;
 }
 
-/// `player_summary` — the branch the `a84538d` follow-up introduced — succeeds for a
-/// player with NO token family at all. `me`'s own callers can never take this exact path
+/// `user_summary` — the branch the `a84538d` follow-up introduced — succeeds for a
+/// user with NO token family at all. `me`'s own callers can never take this exact path
 /// (a caller of `me` always holds a live family that satisfies `LEFT JOIN`'s predicate),
-/// so nothing else in this file constructs a player with zero family rows before reading
+/// so nothing else in this file constructs a user with zero family rows before reading
 /// its summary. The sibling `online_until_reflects_live_session_and_is_empty_when_expired`
 /// test also catches an `INNER JOIN` mutation (its expired family fails the join
-/// predicate too, dropping the player row); this test's distinct value is the zero-rows
+/// predicate too, dropping the user row); this test's distinct value is the zero-rows
 /// case.
 #[tokio::test]
-async fn player_summary_succeeds_with_no_session_row() {
+async fn user_summary_succeeds_with_no_session_row() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let p = svc
@@ -333,20 +333,20 @@ async fn player_summary_succeeds_with_no_session_row() {
         .await
         .unwrap();
 
-    let (db, player_id) = (pool.clone(), p.user_id.clone());
+    let (db, user_id) = (pool.clone(), p.user_id.clone());
     with_cleanup(&pool, vec![p.user_id.clone()], async move {
-        // register() mints a live family as a side effect; delete it so the player has
+        // register() mints a live family as a side effect; delete it so the user has
         // NO row in accounts.token_families at all — the branch `me`'s callers never reach.
-        sqlx::query("DELETE FROM accounts.token_families WHERE player_id = $1::uuid")
-            .bind(&player_id)
+        sqlx::query("DELETE FROM accounts.token_families WHERE user_id = $1::uuid")
+            .bind(&user_id)
             .execute(&db)
             .await
             .unwrap();
 
-        let summary = svc.store.player_summary(&player_id).await.unwrap();
-        assert!(summary.is_some(), "an inner join would drop the sessionless player entirely");
+        let summary = svc.store.user_summary(&user_id).await.unwrap();
+        assert!(summary.is_some(), "an inner join would drop the sessionless user entirely");
         let summary = summary.unwrap();
-        assert_eq!(summary.user_id, player_id);
+        assert_eq!(summary.user_id, user_id);
         assert!(summary.online_until.is_empty());
         assert!(summary.handle.starts_with("Sessionless#"));
     })

@@ -2,7 +2,7 @@
 //! unexecuted after Step 7 landed — `GuestCredentials::verify`'s four outcomes,
 //! `mint_ticket`, `create_guest`, and `Store::guest_identity_matches`. A child of `tests`
 //! so it reuses that module's live-DB harness (`test_pool`/`wired`/`suffix`/
-//! `cleanup_player`) and its once-per-binary schema serialization.
+//! `cleanup_user`) and its once-per-binary schema serialization.
 
 use super::*;
 
@@ -157,9 +157,9 @@ async fn wired_with_guest(pool: &PgPool) -> (Context, Arc<Service>) {
     (ctx, svc)
 }
 
-/// The Step 8(a) round trip: `create_guest` provisions a player and reveals a ticket
+/// The Step 8(a) round trip: `create_guest` provisions a user and reveals a ticket
 /// exactly once; the returning device replays it through `login_federated("guest", …)`
-/// and resolves to the SAME player, with a durable `user.registered` on the
+/// and resolves to the SAME user, with a durable `user.registered` on the
 /// provisioning tx only.
 #[tokio::test(flavor = "multi_thread")]
 async fn mint_then_login_round_trip() {
@@ -179,7 +179,7 @@ async fn mint_then_login_round_trip() {
     // The second login provisioned nothing new.
     assert_eq!(registered_events(&pool, &minted.user_id).await, 1);
 
-    cleanup_player(&pool, &minted.user_id).await;
+    cleanup_user(&pool, &minted.user_id).await;
 }
 
 /// A wrong secret against a real, existing guest subject.
@@ -195,7 +195,7 @@ async fn wrong_secret_is_unauthorized() {
     let e = svc.login_federated(GUEST.to_string(), wrong, test_client()).await.unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized);
 
-    cleanup_player(&pool, &minted.user_id).await;
+    cleanup_user(&pool, &minted.user_id).await;
 }
 
 /// The no-oracle property, executed: an unknown subject (well-shaped, never minted)
@@ -232,7 +232,7 @@ async fn unknown_subject_and_wrong_secret_are_byte_identical_401() {
         "an unknown subject must be indistinguishable from a wrong secret on a real one"
     );
 
-    cleanup_player(&pool, &minted.user_id).await;
+    cleanup_user(&pool, &minted.user_id).await;
 }
 
 /// A malformed credential (no `.`) is a 401, never a panic — `split_once` returns
@@ -249,10 +249,10 @@ async fn malformed_credential_without_a_dot_is_unauthorized_not_a_panic() {
     assert_eq!(e.status, opsapi::Status::Unauthorized);
 }
 
-/// A second `create_guest` call yields a DISTINCT player — no accidental collision on
+/// A second `create_guest` call yields a DISTINCT user — no accidental collision on
 /// the minted UUID subject or on the digest.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_create_guest_yields_a_distinct_player() {
+async fn a_second_create_guest_yields_a_distinct_user() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired_with_guest(&pool).await;
 
@@ -261,8 +261,8 @@ async fn a_second_create_guest_yields_a_distinct_player() {
     assert_ne!(a.user_id, b.user_id);
     assert_ne!(a.device_secret, b.device_secret);
 
-    cleanup_player(&pool, &a.user_id).await;
-    cleanup_player(&pool, &b.user_id).await;
+    cleanup_user(&pool, &a.user_id).await;
+    cleanup_user(&pool, &b.user_id).await;
 }
 
 /// The secret is not re-derivable from any read path: `me()` never carries it (the
@@ -302,10 +302,10 @@ async fn stored_digest_cannot_be_replayed_as_the_secret() {
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized);
 
-    cleanup_player(&pool, &minted.user_id).await;
+    cleanup_user(&pool, &minted.user_id).await;
 }
 
-/// A2: the returning-guest branch (`player_by_identity_tx` finds a row and RETURNS
+/// A2: the returning-guest branch (`user_by_identity_tx` finds a row and RETURNS
 /// before any insert) must neither clear nor rewrite the stored digest. A THIRD login
 /// with the original ticket only succeeds if the second login's pass through the
 /// early-return branch left the digest untouched.
@@ -343,7 +343,7 @@ async fn returning_guest_login_preserves_the_stored_digest_across_replays() {
         .expect("a third login with the untouched ticket must still succeed");
     assert_eq!(third.user_id, minted.user_id);
 
-    cleanup_player(&pool, &minted.user_id).await;
+    cleanup_user(&pool, &minted.user_id).await;
 }
 
 /// A client holding only the guest grant mints a guest and lets it log back in, but
@@ -363,9 +363,9 @@ async fn a_guest_only_client_serves_guests_but_not_passwords() {
     };
     let password = svc.login(email, "pw".into(), client.clone()).await;
     if let Ok(m) = &minted {
-        cleanup_player(&pool, &m.user_id).await;
+        cleanup_user(&pool, &m.user_id).await;
     }
-    cleanup_player(&pool, &reg.user_id).await;
+    cleanup_user(&pool, &reg.user_id).await;
     delete_client(&pool, &client).await;
 
     let minted = minted.unwrap();
@@ -375,17 +375,17 @@ async fn a_guest_only_client_serves_guests_but_not_passwords() {
     assert_eq!(e.msg, "invalid client");
 }
 
-/// Refresh rows and token families of `player_id`.
-async fn token_rows(pool: &PgPool, player_id: &str) -> (i64, Vec<String>) {
+/// Refresh rows and token families of `user_id`.
+async fn token_rows(pool: &PgPool, user_id: &str) -> (i64, Vec<String>) {
     let refresh: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM accounts.refresh_tokens WHERE player_id = $1::uuid")
-            .bind(player_id)
+        sqlx::query_scalar("SELECT count(*) FROM accounts.refresh_tokens WHERE user_id = $1::uuid")
+            .bind(user_id)
             .fetch_one(pool)
             .await
             .unwrap();
     let families: Vec<String> =
-        sqlx::query_scalar("SELECT id::text FROM accounts.token_families WHERE player_id = $1::uuid")
-            .bind(player_id)
+        sqlx::query_scalar("SELECT id::text FROM accounts.token_families WHERE user_id = $1::uuid")
+            .bind(user_id)
             .fetch_all(pool)
             .await
             .unwrap();
@@ -408,7 +408,7 @@ async fn a_client_without_the_refresh_grant_mints_no_refresh_token() {
     let (bare_refresh_rows, bare_families) = token_rows(&pool, &bare_guest.user_id).await;
     sqlx::query(
         "UPDATE accounts.token_families SET access_expires_at = now() - interval '1 minute' \
-          WHERE player_id = $1::uuid",
+          WHERE user_id = $1::uuid",
     )
     .bind(&bare_guest.user_id)
     .execute(&pool)
@@ -424,8 +424,8 @@ async fn a_client_without_the_refresh_grant_mints_no_refresh_token() {
     let (held_refresh_rows, _) = token_rows(&pool, &held.user_id).await;
     let rotated = svc.refresh(held.refresh_token.clone()).await.map(|_| ());
 
-    cleanup_player(&pool, &bare_guest.user_id).await;
-    cleanup_player(&pool, &held.user_id).await;
+    cleanup_user(&pool, &bare_guest.user_id).await;
+    cleanup_user(&pool, &held.user_id).await;
     delete_client(&pool, &bare).await;
     delete_client(&pool, &refreshing).await;
 
@@ -444,7 +444,7 @@ async fn a_client_without_the_refresh_grant_mints_no_refresh_token() {
 }
 
 /// A login on a client without the `refresh_token` grant writes no refresh row, so the
-/// admin players list and the 24-hour active count must read its family: the guest shows a
+/// admin users list and the 24-hour active count must read its family: the guest shows a
 /// last-seen value and is counted. The count is global, so it is read twice in one
 /// REPEATABLE READ snapshot, before and after the guest's family is moved back past the
 /// window in that same transaction, and only the difference is asserted.
@@ -455,22 +455,22 @@ async fn a_login_without_a_refresh_token_is_last_seen_and_counted_active() {
     let (_ctx, svc) = wired_with_guest(&pool).await;
     let bare = insert_client(&pool, &[GUEST_GRANT]).await;
     let guest = svc.create_guest(bare.clone()).await.unwrap();
-    let row = svc.store.player_row(&guest.user_id).await.unwrap();
+    let row = svc.store.user_row(&guest.user_id).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").execute(&mut *tx).await.unwrap();
-    let with_guest = svc.store.active_players_24h_tx(&mut tx).await.unwrap();
+    let with_guest = svc.store.active_users_24h_tx(&mut tx).await.unwrap();
     sqlx::query(
         "UPDATE accounts.token_families \
             SET access_expires_at = access_expires_at - interval '25 hours' \
-          WHERE player_id = $1::uuid",
+          WHERE user_id = $1::uuid",
     )
     .bind(&guest.user_id)
     .execute(&mut *tx)
     .await
     .unwrap();
-    let without_guest = svc.store.active_players_24h_tx(&mut tx).await.unwrap();
+    let without_guest = svc.store.active_users_24h_tx(&mut tx).await.unwrap();
     tx.rollback().await.unwrap();
-    cleanup_player(&pool, &guest.user_id).await;
+    cleanup_user(&pool, &guest.user_id).await;
     delete_client(&pool, &bare).await;
 
     assert_eq!(guest.refresh_token, "", "no refresh_token grant, no refresh token");
@@ -499,9 +499,9 @@ async fn a_client_without_the_guest_grant_serves_no_guest() {
     let refused_login = svc.login_federated(GUEST.to_string(), minted.device_secret.clone(), client.clone()).await;
     let unknown_login = svc.login_federated(GUEST.to_string(), minted.device_secret.clone(), unknown).await;
     if let Ok(m) = &refused_mint {
-        cleanup_player(&pool, &m.user_id).await;
+        cleanup_user(&pool, &m.user_id).await;
     }
-    cleanup_player(&pool, &minted.user_id).await;
+    cleanup_user(&pool, &minted.user_id).await;
     delete_client(&pool, &client).await;
 
     for (what, e) in [

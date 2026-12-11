@@ -150,8 +150,8 @@ fn browser(return_to: &str) -> Intent {
     Intent::Browser { return_to: return_to.into(), replaces: None }
 }
 
-async fn google_player(pool: &PgPool, subject: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT player_id::text FROM accounts.identities WHERE provider = 'google' AND subject = $1")
+async fn google_user(pool: &PgPool, subject: &str) -> Option<String> {
+    sqlx::query_scalar("SELECT user_id::text FROM accounts.identities WHERE provider = 'google' AND subject = $1")
         .bind(subject)
         .fetch_optional(pool)
         .await
@@ -185,16 +185,16 @@ async fn google_sign_in_sets_the_session_and_ends_the_replaced_one() {
     let done_to = location(&done);
     let done_cache = done.headers().get("cache-control").map(|v| v.to_str().unwrap().to_string());
     let token = cookie_value(&set_cookie(&done, web::SESSION_COOKIE));
-    let player = google_player(&pool, &subject).await.expect("the callback created the google identity");
-    let live = svc.store.browser_session(&token).await.unwrap().map(|s| s.player_id);
+    let user = google_user(&pool, &subject).await.expect("the callback created the google identity");
+    let live = svc.store.browser_session(&token).await.unwrap().map(|s| s.user_id);
     let held_after = svc.store.browser_session(&held).await.unwrap().is_some();
-    let display: String = sqlx::query_scalar("SELECT display_name FROM accounts.players WHERE id = $1::uuid")
-        .bind(&player)
+    let display: String = sqlx::query_scalar("SELECT display_name FROM accounts.users WHERE id = $1::uuid")
+        .bind(&user)
         .fetch_one(&pool)
         .await
         .unwrap();
-    cleanup_player(&pool, &player).await;
-    cleanup_player(&pool, &other).await;
+    cleanup_user(&pool, &user).await;
+    cleanup_user(&pool, &other).await;
 
     assert!(
         form_body.contains("Continue with Google") && form_body.contains(r#"action="/accounts/oidc/google""#),
@@ -212,7 +212,7 @@ async fn google_sign_in_sets_the_session_and_ends_the_replaced_one() {
     assert_eq!(done_status, 303);
     assert_eq!(done_to, return_to, "the callback follows the stored return_to");
     assert_eq!(done_cache.as_deref(), Some("no-store"), "the sign-in response is not cached");
-    assert_eq!(live.as_deref(), Some(player.as_str()), "the session cookie signs in the google player");
+    assert_eq!(live.as_deref(), Some(user.as_str()), "the session cookie signs in the google user");
     assert!(!held_after, "the session the browser held at start ends at sign-in");
     assert!(display.starts_with("google:"), "{display}");
 }

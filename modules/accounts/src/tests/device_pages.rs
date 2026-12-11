@@ -35,7 +35,7 @@ async fn issue(svc: &Service, client_id: &str) -> String {
     svc.store.insert_device_code(&new).await.unwrap().expect("a known client").user_code
 }
 
-/// A signed-in browser: the player, the session cookie value and its CSRF token.
+/// A signed-in browser: the user, the session cookie value and its CSRF token.
 struct Browser {
     pid: String,
     token: String,
@@ -87,10 +87,10 @@ async fn backdate(pool: &PgPool, user_code: &str, set: &str) {
 
 type Row = (String, Option<String>, Option<Vec<u8>>, Option<i64>);
 
-/// The row of `user_code`: status, player, session digest and `auth_time` in Unix seconds.
+/// The row of `user_code`: status, user, session digest and `auth_time` in Unix seconds.
 async fn row(pool: &PgPool, user_code: &str) -> Row {
     sqlx::query_as(
-        "SELECT status, player_id::text, session_digest, floor(EXTRACT(EPOCH FROM auth_time))::int8 \
+        "SELECT status, user_id::text, session_digest, floor(EXTRACT(EPOCH FROM auth_time))::int8 \
            FROM accounts.device_codes WHERE user_code_digest = sha256(convert_to($1, 'UTF8'))",
     )
     .bind(normalize_user_code(user_code).unwrap())
@@ -187,7 +187,7 @@ async fn every_code_that_is_not_pending_gets_one_generic_error() {
     assert!(bodies.windows(2).all(|w| w[0] == w[1]), "the pages differ");
 }
 
-/// The confirm screen names the client, the device, the player, the code, the requesting IP and
+/// The confirm screen names the client, the device, the user, the code, the requesting IP and
 /// age, and how long the session lasts: a refresh family for a client that can refresh, else
 /// one access token.
 #[tokio::test(flavor = "multi_thread")]
@@ -220,7 +220,7 @@ async fn the_confirm_screen_shows_the_request_and_the_session_length() {
 }
 
 /// Approve refuses a missing or wrong CSRF token and leaves the row pending; with the session's
-/// token it binds the player, the session and its sign-in time once, and a second approve or a
+/// token it binds the user, the session and its sign-in time once, and a second approve or a
 /// deny then gets the generic error and changes nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn approve_needs_the_sessions_csrf_and_moves_only_a_pending_code() {

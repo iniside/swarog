@@ -174,7 +174,7 @@ async fn setup(pool: &PgPool, answer: Answer) -> Setup {
     Setup { _ctx: ctx, svc, base, fake, client_id }
 }
 
-/// A new player registered through `client_id`: its session's access token is a subject of
+/// A new user registered through `client_id`: its session's access token is a subject of
 /// that client.
 async fn subject(svc: &Service, client_id: &str) -> Session {
     let email = format!("exchange-{}@test.local", suffix().to_ascii_lowercase());
@@ -191,8 +191,8 @@ fn exchange_form<'a>(client_id: &'a str, subject: &'a str) -> Vec<(&'a str, &'a 
     ]
 }
 
-fn user(player_id: &str) -> Principal {
-    Principal { kind: PrincipalKind::User, id: player_id.to_string() }
+fn user(user_id: &str) -> Principal {
+    Principal { kind: PrincipalKind::User, id: user_id.to_string() }
 }
 
 async fn access_expires_at(pool: &PgPool, family_id: &str) -> String {
@@ -204,7 +204,7 @@ async fn access_expires_at(pool: &PgPool, family_id: &str) -> String {
 }
 
 /// A Granted answer mints an `at+jwt` of authz's audience carrying its root domains and grant as
-/// is, for the subject's player, client, family and handle, never past the subject's `exp`; the answer
+/// is, for the subject's user, client, family and handle, never past the subject's `exp`; the answer
 /// has the exchange's token type and no refresh or id token, and the family's refresh token and
 /// access expiry are left as they were.
 #[tokio::test(flavor = "multi_thread")]
@@ -243,12 +243,12 @@ async fn a_granted_resource_mints_its_token_for_the_subject() {
     assert!(!refresh_used(&pool, &session.refresh_token).await, "the refresh token is untouched");
     assert_eq!(access_expires_at(&pool, &family).await, expiry, "the family's access expiry is untouched");
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
 /// authz is asked with no accounts row locked: while the fake answers, another connection takes
-/// the subject's player, family and client rows FOR UPDATE NOWAIT, which any FOR KEY SHARE an
+/// the subject's user, family and client rows FOR UPDATE NOWAIT, which any FOR KEY SHARE an
 /// open exchange transaction held would refuse.
 #[tokio::test(flavor = "multi_thread")]
 async fn authz_is_asked_outside_any_accounts_transaction() {
@@ -257,15 +257,15 @@ async fn authz_is_asked_outside_any_accounts_transaction() {
     let session = subject(&s.svc, &s.client_id).await;
     let family = unverified_claims(&session.token)["sid"].as_str().unwrap().to_string();
     let probes: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (probe_pool, seen, player, client_id) = (pool.clone(), probes.clone(), session.user_id.clone(), s.client_id.clone());
+    let (probe_pool, seen, user, client_id) = (pool.clone(), probes.clone(), session.user_id.clone(), s.client_id.clone());
     s.fake.during(Arc::new(move || {
-        let (pool, seen, player, family, client_id) =
-            (probe_pool.clone(), seen.clone(), player.clone(), family.clone(), client_id.clone());
+        let (pool, seen, user, family, client_id) =
+            (probe_pool.clone(), seen.clone(), user.clone(), family.clone(), client_id.clone());
         Box::pin(async move {
             let mut tx = pool.begin().await.unwrap();
             for (what, sql, id) in [
                 ("client", "SELECT 1 FROM accounts.oidc_clients WHERE client_id = $1 FOR UPDATE NOWAIT", client_id),
-                ("player", "SELECT 1 FROM accounts.players WHERE id = $1::uuid FOR UPDATE NOWAIT", player),
+                ("user", "SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE NOWAIT", user),
                 ("family", "SELECT 1 FROM accounts.token_families WHERE id = $1::uuid FOR UPDATE NOWAIT", family),
             ] {
                 let taken = sqlx::query(sql).bind(id).execute(&mut *tx).await;
@@ -280,9 +280,9 @@ async fn authz_is_asked_outside_any_accounts_transaction() {
 
     let resp = post(&s.base, &exchange_form(&s.client_id, &session.token), None).await;
     assert_eq!(resp.status(), 200);
-    assert_eq!(*probes.lock().unwrap(), ["client: free", "player: free", "family: free"]);
+    assert_eq!(*probes.lock().unwrap(), ["client: free", "user: free", "family: free"]);
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -315,7 +315,7 @@ async fn each_authz_answer_maps_to_its_token_error() {
     let base = serve_default(no_authz).await;
     assert_error(post(&base, &form, None).await, 503, "temporarily_unavailable", "no authz query").await;
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -338,7 +338,7 @@ async fn an_audience_a_client_carries_is_never_minted() {
     delete_client(&pool, &relying_party).await;
     assert_eq!(post(&s.base, &form, None).await.status(), 200, "the same audience once no client carries it");
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -355,7 +355,7 @@ async fn an_audience_that_is_not_web_is_never_minted() {
     s.fake.answer(granted(&resource_audience()));
     assert_eq!(post(&s.base, &form, None).await.status(), 200, "a web audience mints");
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -388,12 +388,12 @@ async fn a_malformed_request_is_refused_before_authz() {
     let requested = set(form(), "requested_token_type", Some(TOKEN_TYPE_ACCESS));
     assert_eq!(post(&s.base, &requested, None).await.status(), 200, "an access token requested");
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
 /// A subject that is not a token of this client, a minted resource token, one of a revoked
-/// family, or one whose player was deleted is `invalid_grant`; only the last reaches authz, its
+/// family, or one whose user was deleted is `invalid_grant`; only the last reaches authz, its
 /// absence found by the mint transaction.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_subject_that_may_not_be_exchanged_is_invalid_grant() {
@@ -417,7 +417,7 @@ async fn a_subject_that_may_not_be_exchanged_is_invalid_grant() {
     let family = unverified_claims(&revoked.token)["sid"].as_str().unwrap().to_string();
     s.svc.store.insert_revocation_tx(&mut conn, Revocation::Family(&family)).await.unwrap();
     drop(conn);
-    cleanup_player(&pool, &deleted.user_id).await;
+    cleanup_user(&pool, &deleted.user_id).await;
 
     for (token, case) in [
         (others.token.as_str(), "another client's subject"),
@@ -429,11 +429,11 @@ async fn a_subject_that_may_not_be_exchanged_is_invalid_grant() {
     }
     assert!(s.fake.asked().is_empty(), "refused before authz: {:?}", s.fake.asked());
     let form = exchange_form(&s.client_id, &deleted.token);
-    assert_error(post(&s.base, &form, None).await, 400, "invalid_grant", "a deleted player").await;
+    assert_error(post(&s.base, &form, None).await, 400, "invalid_grant", "a deleted user").await;
     assert_eq!(s.fake.asked(), [(user(&deleted.user_id), RESOURCE.to_string())]);
 
     for session in [others, revoked, minter] {
-        cleanup_player(&pool, &session.user_id).await;
+        cleanup_user(&pool, &session.user_id).await;
     }
     delete_client(&pool, &other_client).await;
     delete_client(&pool, &s.client_id).await;
@@ -451,7 +451,7 @@ async fn a_subject_at_its_exp_is_refused() {
     assert!(verify(exp).await.unwrap().is_none(), "at its exp");
     assert!(verify(exp + 1).await.unwrap().is_none(), "past its exp");
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
 }
 
@@ -481,7 +481,7 @@ async fn only_a_client_listing_the_grant_exchanges() {
     let resp = post(&s.base, &exchange_form(&s.client_id, &session.token), None).await;
     assert_error(resp, 400, "invalid_grant", "the grant dropped while authz answered").await;
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     for client_id in [confidential, unlisted, s.client_id.clone()] {
         delete_client(&pool, &client_id).await;
     }
@@ -518,14 +518,14 @@ async fn a_confidential_client_exchanges_its_own_token_with_its_secret() {
     assert_eq!(claims["sub"], others.user_id.as_str());
     let resp = post(&s.base, &exchange_form(&confidential, &own), Some((&confidential, SECRET))).await;
     assert_eq!(resp.status(), 200, "and by Basic");
-    let player = user(&others.user_id);
-    assert_eq!(s.fake.asked(), [(player.clone(), RESOURCE.to_string()), (player, RESOURCE.to_string())]);
+    let user = user(&others.user_id);
+    assert_eq!(s.fake.asked(), [(user.clone(), RESOURCE.to_string()), (user, RESOURCE.to_string())]);
 
     let email = format!("exchange-conf-{}@test.local", suffix().to_ascii_lowercase());
     let e = s.svc.register(email, "pw".into(), "Conf".into(), confidential.clone()).await.unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized, "no op-path login for a confidential client");
 
-    cleanup_player(&pool, &others.user_id).await;
+    cleanup_user(&pool, &others.user_id).await;
     delete_client(&pool, &confidential).await;
     delete_client(&pool, &s.client_id).await;
 }
@@ -560,6 +560,6 @@ async fn init_takes_the_authz_query_the_exchange_asks() {
     assert_eq!(resp.status(), 200);
     assert_eq!(fake.asked(), [(user(&session.user_id), RESOURCE.to_string())]);
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &client_id).await;
 }

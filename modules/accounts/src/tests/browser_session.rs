@@ -3,16 +3,16 @@
 
 use super::*;
 
-async fn browser_rows(pool: &PgPool, player_id: &str) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE player_id = $1::uuid")
-        .bind(player_id)
+async fn browser_rows(pool: &PgPool, user_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE user_id = $1::uuid")
+        .bind(user_id)
         .fetch_one(pool)
         .await
         .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_browser_token_resolves_its_player_but_never_authenticates_an_op() {
+async fn a_browser_token_resolves_its_user_but_never_authenticates_an_op() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("browser-{}@test.local", suffix());
@@ -29,10 +29,10 @@ async fn a_browser_token_resolves_its_player_but_never_authenticates_an_op() {
     .unwrap();
     let ended = svc.store.delete_browser_session(&minted.token).await.unwrap();
     let after_logout = svc.store.browser_session(&minted.token).await.unwrap();
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     let read = read.expect("a fresh browser session resolves");
-    assert_eq!(read.player_id, pid);
+    assert_eq!(read.user_id, pid);
     assert_eq!(read.csrf_token, minted.csrf_token);
     assert_ne!(minted.csrf_token, minted.token);
     assert_eq!(as_bearer, None, "a browser token is not an access token");
@@ -51,10 +51,10 @@ async fn an_unknown_or_over_cap_token_is_absent() {
     assert!(!svc.store.delete_browser_session(&over_cap).await.unwrap());
 }
 
-/// Killing a player's families (the deletion path's session revocation) ends its browser
-/// sessions too, in the same transaction, and keeps another player's.
+/// Killing a user's families (the deletion path's session revocation) ends its browser
+/// sessions too, in the same transaction, and keeps another user's.
 #[tokio::test(flavor = "multi_thread")]
-async fn killing_a_players_families_ends_its_browser_sessions() {
+async fn killing_a_users_families_ends_its_browser_sessions() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let pid = svc
@@ -70,24 +70,24 @@ async fn killing_a_players_families_ends_its_browser_sessions() {
     let minted = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     svc.store.create_browser_session(&other).await.unwrap().unwrap();
     let mut tx = pool.begin().await.unwrap();
-    let killed = svc.store.kill_player_families_tx(&mut tx, &pid).await.unwrap();
+    let killed = svc.store.kill_user_families_tx(&mut tx, &pid).await.unwrap();
     tx.commit().await.unwrap();
     let left = browser_rows(&pool, &pid).await;
     let kept = browser_rows(&pool, &other).await;
     let read = svc.store.browser_session(&minted.token).await.unwrap();
-    cleanup_player(&pool, &pid).await;
-    cleanup_player(&pool, &other).await;
+    cleanup_user(&pool, &pid).await;
+    cleanup_user(&pool, &other).await;
 
     assert_eq!(killed, Some(2), "the token family and the browser session");
     assert_eq!(left, 0);
     assert!(read.is_none());
-    assert_eq!(kept, 1, "another player's browser session is untouched");
+    assert_eq!(kept, 1, "another user's browser session is untouched");
 }
 
-/// Deleting the player removes its browser sessions, and a session minted for a player
+/// Deleting the user removes its browser sessions, and a session minted for a user
 /// that no longer exists is refused instead of left behind.
 #[tokio::test(flavor = "multi_thread")]
-async fn deleting_the_player_removes_its_browser_sessions_and_refuses_new_ones() {
+async fn deleting_the_user_removes_its_browser_sessions_and_refuses_new_ones() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let pid = svc
@@ -97,22 +97,22 @@ async fn deleting_the_player_removes_its_browser_sessions_and_refuses_new_ones()
         .user_id;
     svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     let mut tx = pool.begin().await.unwrap();
-    let deleted = svc.store.delete_player_tx(&mut tx, &pid).await.unwrap();
+    let deleted = svc.store.delete_user_tx(&mut tx, &pid).await.unwrap();
     tx.commit().await.unwrap();
     let left = browser_rows(&pool, &pid).await;
     let late = svc.store.create_browser_session(&pid).await.unwrap();
     let malformed = svc.store.create_browser_session("not-a-uuid").await.unwrap();
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     assert!(deleted);
-    assert_eq!(left, 0, "the player's browser sessions are gone with it");
-    assert!(late.is_none(), "no session for a deleted player");
-    assert!(malformed.is_none(), "an unparseable id is no player");
+    assert_eq!(left, 0, "the user's browser sessions are gone with it");
+    assert!(late.is_none(), "no session for a deleted user");
+    assert!(malformed.is_none(), "an unparseable id is no user");
 }
 
-/// The schema's own cascade, without the revocation `delete_player_tx` runs first.
+/// The schema's own cascade, without the revocation `delete_user_tx` runs first.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_raw_player_delete_cascades_to_its_browser_sessions() {
+async fn a_raw_user_delete_cascades_to_its_browser_sessions() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let pid = svc
@@ -121,20 +121,20 @@ async fn a_raw_player_delete_cascades_to_its_browser_sessions() {
         .unwrap()
         .user_id;
     svc.store.create_browser_session(&pid).await.unwrap().unwrap();
-    sqlx::query("DELETE FROM accounts.players WHERE id = $1::uuid")
+    sqlx::query("DELETE FROM accounts.users WHERE id = $1::uuid")
         .bind(&pid)
         .execute(&pool)
         .await
         .unwrap();
     let left = browser_rows(&pool, &pid).await;
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     assert_eq!(left, 0);
 }
 
-/// A browser session insert racing the player's deletion: the insert's foreign key check
+/// A browser session insert racing the user's deletion: the insert's foreign key check
 /// waits on the deleting transaction's row lock, then fails, so no session outlives the
-/// player.
+/// user.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_browser_session_racing_deletion_is_refused() {
     let Some(pool) = test_pool().await else { return };
@@ -149,7 +149,7 @@ async fn a_browser_session_racing_deletion_is_refused() {
         .fetch_one(&mut *gate)
         .await
         .unwrap();
-    assert!(svc.store.delete_player_tx(&mut gate, &pid).await.unwrap());
+    assert!(svc.store.delete_user_tx(&mut gate, &pid).await.unwrap());
     let task = {
         let svc = Arc::clone(&svc);
         let pid = pid.clone();
@@ -173,7 +173,7 @@ async fn a_browser_session_racing_deletion_is_refused() {
     gate.commit().await.unwrap();
     let minted = task.await.unwrap().unwrap();
     let left = browser_rows(&pool, &pid).await;
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     assert!(waited, "the insert must wait on the deleting transaction");
     assert!(minted.is_none(), "the racing insert is refused");

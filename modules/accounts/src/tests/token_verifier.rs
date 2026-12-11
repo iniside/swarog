@@ -23,7 +23,7 @@ fn answer(audience: &str) -> ResourceAnswer {
     ResourceAnswer { audience: audience.to_string(), root_domains, grant: Some(grant) }
 }
 
-/// A new player registered through a public client of `audience`, so its login token carries
+/// A new user registered through a public client of `audience`, so its login token carries
 /// that audience; the client's id comes back too.
 async fn login(pool: &PgPool, svc: &Service, audience: &str) -> (Session, String) {
     let client_id = insert_client_for(pool, &[PASSWORD], audience, &[]).await;
@@ -32,7 +32,7 @@ async fn login(pool: &PgPool, svc: &Service, audience: &str) -> (Session, String
     (session, client_id)
 }
 
-fn player(id: &str) -> Option<VerifiedSubject> {
+fn user(id: &str) -> Option<VerifiedSubject> {
     Some(VerifiedSubject { kind: SubjectKind::User, id: id.to_string() })
 }
 
@@ -61,10 +61,10 @@ async fn unrevoke(pool: &PgPool, column: &str, id: &str) {
         .unwrap();
 }
 
-/// A login token verifies for its client's audience, among others, as its player; an exchanged
-/// token minted from it verifies for the resource server's audience as the same player.
+/// A login token verifies for its client's audience, among others, as its user; an exchanged
+/// token minted from it verifies for the resource server's audience as the same user.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_login_and_an_exchanged_token_verify_as_their_player() {
+async fn a_login_and_an_exchanged_token_verify_as_their_user() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let audience = resource_audience();
@@ -83,10 +83,10 @@ async fn a_login_and_an_exchanged_token_verify_as_their_player() {
     let exchanged_subject = verify(&svc, &exchanged, &[&exchange_audience]).await;
     let exchanged_elsewhere = verify(&svc, &exchanged, &[&audience]).await;
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &client_id).await;
-    assert_eq!(login_subject, player(&session.user_id));
-    assert_eq!(exchanged_subject, player(&session.user_id));
+    assert_eq!(login_subject, user(&session.user_id));
+    assert_eq!(exchanged_subject, user(&session.user_id));
     assert_eq!(exchanged_elsewhere, None, "an exchanged token verifies only for its own audience");
 }
 
@@ -113,10 +113,10 @@ async fn a_service_token_verifies_as_its_client_until_the_client_is_cut_off() {
     assert_eq!(cut_off, None, "a client cut-off refuses its service token");
 }
 
-/// A still-valid token whose player or client row is gone is refused, with no revocation in
+/// A still-valid token whose user or client row is gone is refused, with no revocation in
 /// the way: only the existence check sees it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_deleted_player_or_client_token_is_refused() {
+async fn a_deleted_user_or_client_token_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let audience = resource_audience();
@@ -128,19 +128,19 @@ async fn a_deleted_player_or_client_token_is_refused() {
     assert!(verify(&svc, &session.token, &[&audience]).await.is_some());
     assert!(verify(&svc, &service, &[&audience]).await.is_some());
 
-    cleanup_player(&pool, &session.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &service_client).await;
-    let player_gone = verify(&svc, &session.token, &[&audience]).await;
+    let user_gone = verify(&svc, &session.token, &[&audience]).await;
     let client_gone = verify(&svc, &service, &[&audience]).await;
     delete_client(&pool, &login_client).await;
 
-    assert_eq!(player_gone, None, "a deleted player's still-valid token is refused");
+    assert_eq!(user_gone, None, "a deleted user's still-valid token is refused");
     assert_eq!(client_gone, None, "a deleted client's still-valid service token is refused");
 }
 
 /// Each check refuses with `Ok(None)`: another audience, a forged signature, another `typ`,
 /// another issuer, an `exp` past the leeway, an over-cap or malformed token, a revoked family
-/// and a player cut-off.
+/// and a user cut-off.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_failed_check_is_none() {
     let Some(pool) = test_pool().await else { return };
@@ -176,15 +176,15 @@ async fn each_failed_check_is_none() {
     revoke(&pool, "family_id", &claims.sid).await;
     refused.push(("a revoked family", verify(&svc, &session.token, &[&audience]).await));
     unrevoke(&pool, "family_id", &claims.sid).await;
-    revoke(&pool, "player_id", &session.user_id).await;
-    refused.push(("a player cut-off", verify(&svc, &session.token, &[&audience]).await));
-    unrevoke(&pool, "player_id", &session.user_id).await;
+    revoke(&pool, "user_id", &session.user_id).await;
+    refused.push(("a user cut-off", verify(&svc, &session.token, &[&audience]).await));
+    unrevoke(&pool, "user_id", &session.user_id).await;
 
-    cleanup_player(&pool, &session.user_id).await;
-    cleanup_player(&pool, &other.user_id).await;
+    cleanup_user(&pool, &session.user_id).await;
+    cleanup_user(&pool, &other.user_id).await;
     delete_client(&pool, &client_id).await;
     delete_client(&pool, &other_client).await;
-    assert_eq!(live, player(&session.user_id), "the unaltered token verifies");
+    assert_eq!(live, user(&session.user_id), "the unaltered token verifies");
     for (name, subject) in refused {
         assert_eq!(subject, None, "{name} must be refused");
     }

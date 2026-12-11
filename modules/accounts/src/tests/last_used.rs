@@ -3,26 +3,26 @@
 
 use super::*;
 
-/// Seconds since `provider`'s identity of `player_id` was last used; `None` when never.
-async fn idle_secs(pool: &PgPool, player_id: &str, provider: &str) -> Option<f64> {
+/// Seconds since `provider`'s identity of `user_id` was last used; `None` when never.
+async fn idle_secs(pool: &PgPool, user_id: &str, provider: &str) -> Option<f64> {
     sqlx::query_scalar(
         "SELECT EXTRACT(EPOCH FROM (now() - last_used_at))::float8 \
-           FROM accounts.identities WHERE player_id = $1::uuid AND provider = $2",
+           FROM accounts.identities WHERE user_id = $1::uuid AND provider = $2",
     )
-    .bind(player_id)
+    .bind(user_id)
     .bind(provider)
     .fetch_one(pool)
     .await
     .unwrap()
 }
 
-/// Moves every stamped identity of `player_id` one day into the past.
-async fn backdate(pool: &PgPool, player_id: &str) {
+/// Moves every stamped identity of `user_id` one day into the past.
+async fn backdate(pool: &PgPool, user_id: &str) {
     sqlx::query(
         "UPDATE accounts.identities SET last_used_at = last_used_at - interval '1 day' \
-          WHERE player_id = $1::uuid",
+          WHERE user_id = $1::uuid",
     )
-    .bind(player_id)
+    .bind(user_id)
     .execute(pool)
     .await
     .unwrap();
@@ -51,7 +51,7 @@ async fn register_and_login_stamp_and_refresh_does_not() {
 
     let login = svc.login(email.clone(), "pw".into(), test_client()).await.map(|_| ());
     let after_login = idle_secs(&pool, &id, "password").await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     assert!(fresh(registered), "register stamps its identity: {registered:?}");
     refreshed.unwrap();
@@ -70,7 +70,7 @@ async fn a_mixed_case_password_login_stamps_the_one_identity() {
 
     let login = svc.login(email.to_ascii_uppercase(), "pw".into(), test_client()).await.map(|_| ());
     let after_login = idle_secs(&pool, &id, "password").await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     login.unwrap();
     assert!(fresh(after_login), "an upper-case login stamps the one identity: {after_login:?}");
@@ -88,7 +88,7 @@ async fn external_login_stamps_on_first_and_later_sight() {
     backdate(&pool, &id).await;
     let again = svc.external_login("epic", &sub, "epic:used", None, TEST_CLIENT_ID).await.map(|_| ());
     let after_again = idle_secs(&pool, &id, "epic").await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     assert!(fresh(provisioned), "first sight stamps: {provisioned:?}");
     again.unwrap();
@@ -101,7 +101,7 @@ async fn a_guest_session_stamps_the_guest_identity() {
     let (_ctx, svc) = wired(&pool).await;
     let guest = svc.create_guest(test_client()).await.unwrap();
     let idle = idle_secs(&pool, &guest.user_id, "guest").await;
-    cleanup_player(&pool, &guest.user_id).await;
+    cleanup_user(&pool, &guest.user_id).await;
 
     assert!(fresh(idle), "a guest session stamps its identity: {idle:?}");
 }
@@ -118,7 +118,7 @@ async fn a_linked_identity_stays_unused_until_a_session_goes_through_it() {
 
     let login = svc.login(email, "pw".into(), test_client()).await.map(|_| ());
     let after_dev_login = idle_secs(&pool, &id, "epic").await;
-    cleanup_player(&pool, &id).await;
+    cleanup_user(&pool, &id).await;
 
     linked.unwrap();
     assert_eq!(after_link, None, "linking mints no session, so it stamps nothing");

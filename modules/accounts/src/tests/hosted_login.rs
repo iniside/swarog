@@ -145,7 +145,7 @@ async fn sign_in_landing_and_logout() {
         .unwrap();
     let landing_status = landing.status();
     let landing_body = landing.text().await.unwrap();
-    let summary = svc.store.player_summary(&pid).await.unwrap().unwrap();
+    let summary = svc.store.user_summary(&pid).await.unwrap().unwrap();
     let live = svc.store.browser_session(&token).await.unwrap().unwrap();
 
     let no_csrf = client()
@@ -167,7 +167,7 @@ async fn sign_in_landing_and_logout() {
     let logout_status = logout.status();
     let cleared = set_cookie(&logout, web::SESSION_COOKIE);
     let after_logout = svc.store.browser_session(&token).await.unwrap();
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     for attr in ["HttpOnly", "SameSite=Strict", "Path=/accounts/oidc", "Max-Age=600", "Secure"] {
         assert!(has_attr(&csrf_cookie, attr), "{attr}: {csrf_cookie}");
@@ -242,7 +242,7 @@ async fn a_second_sign_in_ends_the_browsers_old_session() {
     let new = cookie_value(&set_cookie(&second, web::SESSION_COOKIE));
     let old_after = svc.store.browser_session(&old).await.unwrap();
     let new_after = svc.store.browser_session(&new).await.unwrap();
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     assert_eq!(second_status, 303);
     assert_ne!(new, old);
@@ -263,7 +263,7 @@ async fn a_sign_in_refused_at_the_stamp_keeps_the_browsers_session() {
     let csrf = login_csrf(&base).await;
     let mut gate = pool.begin().await.unwrap();
     let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *gate).await.unwrap();
-    sqlx::query("SELECT 1 FROM accounts.identities WHERE player_id = $1::uuid FOR UPDATE")
+    sqlx::query("SELECT 1 FROM accounts.identities WHERE user_id = $1::uuid FOR UPDATE")
         .bind(&pid)
         .execute(&mut *gate)
         .await
@@ -281,7 +281,7 @@ async fn a_sign_in_refused_at_the_stamp_keeps_the_browsers_session() {
         })
     };
     let parked = blocked_query(&pool, gate_pid).await;
-    sqlx::query("UPDATE accounts.identities SET secret_hash = 'changed' WHERE player_id = $1::uuid")
+    sqlx::query("UPDATE accounts.identities SET secret_hash = 'changed' WHERE user_id = $1::uuid")
         .bind(&pid)
         .execute(&mut *gate)
         .await
@@ -292,14 +292,14 @@ async fn a_sign_in_refused_at_the_stamp_keeps_the_browsers_session() {
     let minted = resp.headers().get_all("set-cookie").iter().any(|v| {
         v.to_str().unwrap().starts_with(&format!("{}=", web::SESSION_COOKIE))
     });
-    let held_after = svc.store.browser_session(&held).await.unwrap().map(|s| s.player_id);
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE player_id = $1::uuid")
+    let held_after = svc.store.browser_session(&held).await.unwrap().map(|s| s.user_id);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE user_id = $1::uuid")
         .bind(&pid)
         .fetch_one(&pool)
         .await
         .unwrap();
-    cleanup_player(&pool, &pid).await;
-    cleanup_player(&pool, &other).await;
+    cleanup_user(&pool, &pid).await;
+    cleanup_user(&pool, &other).await;
 
     assert!(
         parked.as_deref().is_some_and(|q| q.contains("accounts.identities")),
@@ -354,7 +354,7 @@ async fn bad_credentials_are_one_generic_error_and_csrf_is_required() {
         .await
         .unwrap()
         .status();
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     assert_eq!(wrong_status, 401);
     assert_eq!(unknown_status, 401);
@@ -378,7 +378,7 @@ async fn an_unsafe_return_to_lands_on_the_landing_page() {
     let absolute = post_login(&base, &csrf, &email, "pw", "https://x").await;
     let (a_status, a_to) = (protocol_relative.status(), location(&protocol_relative));
     let (b_status, b_to) = (absolute.status(), location(&absolute));
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     assert_eq!((a_status.as_u16(), a_to.as_str()), (303, web::LANDING));
     assert_eq!((b_status.as_u16(), b_to.as_str()), (303, web::LANDING));

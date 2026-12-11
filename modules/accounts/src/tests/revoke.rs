@@ -63,7 +63,7 @@ async fn set_audience(pool: &PgPool, client_id: &str, audience: &str) {
 }
 
 /// Revoking a refresh token deletes its family and writes the family revocation, and leaves
-/// the player's other logins alone; the rotation then refuses it.
+/// the user's other logins alone; the rotation then refuses it.
 #[tokio::test(flavor = "multi_thread")]
 async fn revoking_a_refresh_token_writes_its_family_revocation() {
     let Some(pool) = test_pool().await else { return };
@@ -77,7 +77,7 @@ async fn revoking_a_refresh_token_writes_its_family_revocation() {
     revoke_ok(&base, &client_id, &refresh, "refresh token").await;
     assert_eq!(families(&pool, &family).await, 0);
     assert_eq!(family_revocations(&pool, &family).await, 1);
-    assert_eq!(families(&pool, &other_family).await, 1, "another login of the player went with it");
+    assert_eq!(families(&pool, &other_family).await, 1, "another login of the user went with it");
     assert_eq!(family_revocations(&pool, &other_family).await, 0);
 
     revoke_ok(&base, &client_id, &refresh, "the same token again").await;
@@ -86,7 +86,7 @@ async fn revoking_a_refresh_token_writes_its_family_revocation() {
     let resp = client().post(format!("{base}{TOKEN}")).form(&form).send().await.unwrap();
     assert_eq!(resp.status(), 400, "a revoked refresh token rotated");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -117,7 +117,7 @@ async fn revoking_an_access_token_by_its_client_revokes_its_family() {
     let resp = client().post(format!("{base}{TOKEN}")).basic_auth(&lore, Some(SECRET)).form(&form).send().await.unwrap();
     assert_eq!(resp.status(), 400, "the family's refresh token outlived its access token's revocation");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &swarog).await;
     delete_client(&pool, &lore).await;
 }
@@ -147,7 +147,7 @@ async fn an_unknown_or_foreign_token_is_a_200_that_revokes_nothing() {
     assert_eq!(family_revocations(&pool, &family).await, 0);
     assert!(svc.tokens.verify_access(&access).await.unwrap().is_some());
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     for id in [&owner, &same_audience, &other_audience] {
         delete_client(&pool, id).await;
     }
@@ -191,7 +191,7 @@ async fn a_confidential_client_without_its_secret_is_401() {
     assert_eq!(resp.status(), 200);
     assert_eq!((families(&pool, &family).await, family_revocations(&pool, &family).await), (0, 1));
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 

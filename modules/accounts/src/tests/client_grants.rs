@@ -37,8 +37,8 @@ async fn token_used(pool: &PgPool, refresh_token: &str) -> bool {
         .unwrap()
 }
 
-async fn online_until(svc: &Service, player_id: &str) -> String {
-    let rows = svc.store.players_by_id(&[player_id.to_string()]).await.unwrap();
+async fn online_until(svc: &Service, user_id: &str) -> String {
+    let rows = svc.store.users_by_id(&[user_id.to_string()]).await.unwrap();
     rows.into_iter().next().unwrap().online_until
 }
 
@@ -53,7 +53,7 @@ async fn an_unknown_client_is_refused_on_every_login_op() {
     let guest = svc.create_guest(unknown.clone()).await;
     let reg = svc.register(email.clone(), "pw".into(), "NoCl".into(), test_client()).await.unwrap();
     let login = svc.login(email, "pw".into(), unknown).await;
-    cleanup_player(&pool, &reg.user_id).await;
+    cleanup_user(&pool, &reg.user_id).await;
 
     assert_invalid_client(register.unwrap_err(), "register");
     assert_invalid_client(guest.unwrap_err(), "create_guest");
@@ -96,7 +96,7 @@ async fn a_client_without_the_password_grant_cannot_register_or_log_in() {
     let after_refusal = svc.login(email.clone(), "pw".into(), test_client()).await;
     let reg = svc.register(email.clone(), "pw".into(), "NoGrant".into(), test_client()).await.unwrap();
     let refused_login = svc.login(email, "pw".into(), client.clone()).await;
-    cleanup_player(&pool, &reg.user_id).await;
+    cleanup_user(&pool, &reg.user_id).await;
     delete_client(&pool, &client).await;
 
     assert_invalid_client(refused_register.unwrap_err(), "register");
@@ -121,7 +121,7 @@ async fn refresh_is_refused_once_the_client_drops_refresh_token_and_keeps_the_to
     let used_after_refusal = token_used(&pool, &reg.refresh_token).await;
     set_client_grants(&pool, &client, &[PASSWORD, REFRESH_TOKEN]).await;
     let restored = svc.refresh(reg.refresh_token.clone()).await.map(|_| ());
-    cleanup_player(&pool, &reg.user_id).await;
+    cleanup_user(&pool, &reg.user_id).await;
     delete_client(&pool, &client).await;
 
     assert_invalid_client(refused.unwrap_err(), "refresh");
@@ -144,7 +144,7 @@ async fn a_revoked_familys_row_is_gone_and_no_longer_counts_as_online() {
     tx.commit().await.unwrap();
     let rows_after = family_rows(&pool, &family).await;
     let online_after = online_until(&svc, &reg.user_id).await;
-    cleanup_player(&pool, &reg.user_id).await;
+    cleanup_user(&pool, &reg.user_id).await;
 
     assert_eq!(rows_before, 1, "every mint keeps its family row");
     assert!(!online_before.is_empty(), "a live family counts as online");
@@ -171,7 +171,7 @@ async fn a_refresh_moves_the_familys_access_expiry() {
 
     let refreshed = svc.refresh(reg.refresh_token.clone()).await.map(|_| ());
     let online_refreshed = online_until(&svc, &reg.user_id).await;
-    cleanup_player(&pool, &reg.user_id).await;
+    cleanup_user(&pool, &reg.user_id).await;
 
     assert_eq!(online_lapsed, "", "a family whose access lapsed is not online");
     refreshed.unwrap();
@@ -190,7 +190,7 @@ async fn deleting_a_client_ends_the_access_tokens_it_was_issued() {
     let deleted = svc.delete_client(&client).await.unwrap();
     let after = svc.tokens.verify_access(&reg.token).await.unwrap();
     let refreshed = svc.refresh(reg.refresh_token.clone()).await;
-    cleanup_player(&pool, &reg.user_id).await;
+    cleanup_user(&pool, &reg.user_id).await;
 
     assert_eq!(before, Some(reg.user_id.clone()), "the bearer verifies while its client exists");
     assert!(deleted);
@@ -207,7 +207,7 @@ async fn an_external_login_needs_only_an_existing_client() {
 
     let session = svc.external_login("epic", &sub, "epic:grantless", None, &client).await.map(|(s, _)| s);
     if let Ok(s) = &session {
-        cleanup_player(&pool, &s.user_id).await;
+        cleanup_user(&pool, &s.user_id).await;
     }
     delete_client(&pool, &client).await;
 
@@ -247,8 +247,8 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
         external.as_ref().ok().map(|s| s.user_id.clone()),
         Some(reg.user_id.clone()),
     ];
-    for player in minted.into_iter().flatten() {
-        cleanup_player(&pool, &player).await;
+    for user in minted.into_iter().flatten() {
+        cleanup_user(&pool, &user).await;
     }
     delete_client(&pool, &client).await;
 
@@ -278,11 +278,11 @@ async fn boot_refusal_fires_on_tokens_without_a_family_key() {
         }
     };
     exec(format!("CREATE SCHEMA {schema}")).await;
-    exec(format!("CREATE TABLE {schema}.players (id int PRIMARY KEY)")).await;
+    exec(format!("CREATE TABLE {schema}.users (id int PRIMARY KEY)")).await;
     exec(format!("CREATE TABLE {schema}.token_families (id int PRIMARY KEY)")).await;
     exec(format!(
         "CREATE TABLE {schema}.refresh_tokens \
-         (token text PRIMARY KEY, player_id int REFERENCES {schema}.players(id), family_id int)"
+         (token text PRIMARY KEY, user_id int REFERENCES {schema}.users(id), family_id int)"
     ))
     .await;
     let link = |on_delete: &str| {

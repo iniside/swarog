@@ -191,7 +191,7 @@ async fn a_code_exchange_mints_per_the_client_grant_and_the_openid_scope() {
     assert!(body.get("refresh_token").is_none(), "a refresh token for a client without the grant: {body}");
     assert!(body.get("id_token").is_none(), "an id_token without openid: {body}");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &with_refresh).await;
     delete_client(&pool, &code_only).await;
 }
@@ -234,7 +234,7 @@ async fn a_refused_exchange_leaves_the_code_consumed() {
     assert_error(post(&base, &no_code, None).await, 400, "invalid_request", "no code").await;
     assert!(!redeemed(&pool, &code).await, "a request without a code redeemed one");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
     delete_client(&pool, &other).await;
 }
@@ -298,7 +298,7 @@ async fn a_confidential_client_authenticates_with_its_secret() {
     let op_path = svc.refresh(rotated["refresh_token"].as_str().unwrap().to_string()).await;
     assert_eq!(op_path.unwrap_err().status, opsapi::Status::Unauthorized, "the op path refreshed a confidential family");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -344,7 +344,7 @@ async fn an_op_path_replay_of_a_confidential_token_kills_nothing() {
     assert_eq!(families(&pool, &family).await, 1, "an op-path replay killed a confidential family");
     assert_eq!(refresh(current).await.status(), 200, "the family's current token no longer rotates");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -366,7 +366,7 @@ async fn two_authentication_methods_are_an_invalid_request() {
     let same_id = exchange(&client_id, &code);
     assert_eq!(post(&base, &same_id, Some((&client_id, SECRET))).await.status(), 200, "basic + its own client_id");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -405,7 +405,7 @@ async fn a_refresh_rotates_for_its_own_client_only() {
     assert_error(replay, 400, "invalid_grant", "another client's replay").await;
     assert_eq!(families(&pool, &family).await, 1, "another client's replay killed the family");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
     delete_client(&pool, &other).await;
 }
@@ -461,7 +461,7 @@ async fn a_replayed_code_revokes_its_first_redemption() {
     let refused = post(&base, &refresh_form(&refresh_token, &client_id), None).await;
     assert_error(refused, 400, "invalid_grant", "the revoked family's refresh").await;
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -491,13 +491,13 @@ async fn a_replay_that_locks_first_prevents_the_mint() {
     assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized, "the mint after the replay");
     assert_eq!(families(&pool, &family).await, 0, "a family minted after the replay's revocation");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
-/// A password reset (or, with `revoke_all`, a Revoke all) holding the player row lock when a
+/// A password reset (or, with `revoke_all`, a Revoke all) holding the user row lock when a
 /// redeemed code's mint takes its key share deletes the code: the mint waits on the lock, then
-/// is `invalid_grant` and the player has no family.
+/// is `invalid_grant` and the user has no family.
 async fn a_reset_before_the_mint_prevents_it(revoke_all: bool) {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
@@ -509,28 +509,28 @@ async fn a_reset_before_the_mint_prevents_it(revoke_all: bool) {
     let mut reset = pool.begin().await.unwrap();
     let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *reset).await.unwrap();
     let held = if revoke_all {
-        svc.store.revoke_player_families_tx(&mut reset, &pid).await.unwrap().is_some()
+        svc.store.revoke_user_families_tx(&mut reset, &pid).await.unwrap().is_some()
     } else {
-        svc.store.kill_player_families_tx(&mut reset, &pid).await.unwrap().is_some()
+        svc.store.kill_user_families_tx(&mut reset, &pid).await.unwrap().is_some()
     };
-    assert!(held, "no player to reset");
+    assert!(held, "no user to reset");
     let mint = tokio::spawn({
         let svc = svc.clone();
         async move { mint_code(&svc, &redeemed).await.map(|_| ()) }
     });
     let waiting = blocked_query(&pool, reset_pid).await.unwrap_or_default();
-    assert!(waiting.contains("accounts.players"), "the mint never waited on the player lock: {waiting:?}");
+    assert!(waiting.contains("accounts.users"), "the mint never waited on the user lock: {waiting:?}");
     reset.commit().await.unwrap();
     let minted = mint.await.unwrap();
     assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized, "the mint after the reset");
-    let families: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE player_id = $1::uuid")
+    let families: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
         .bind(&pid)
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(families, 0, "a family minted after the reset");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -544,16 +544,16 @@ async fn a_revoke_all_before_the_mint_prevents_it() {
     a_reset_before_the_mint_prevents_it(true).await;
 }
 
-/// A player deleted between the redemption and the mint is `invalid_grant`, never a 500.
+/// A user deleted between the redemption and the mint is `invalid_grant`, never a 500.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_player_deleted_after_the_redemption_is_an_invalid_grant() {
+async fn a_user_deleted_after_the_redemption_is_an_invalid_grant() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let client_id = token_client(&pool, &[AUTHORIZATION_CODE], false).await;
     let (_, pid) = registered(&svc, "token-gone").await;
     let code = issue(&svc, &client_id, &pid, "openid", None).await;
     let redeemed = svc.store.redeem_oidc_code(&pool, &code).await.unwrap().unwrap();
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     let minted = mint_code(&svc, &redeemed).await;
     assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized);

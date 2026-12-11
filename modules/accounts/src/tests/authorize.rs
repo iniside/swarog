@@ -139,7 +139,7 @@ async fn code_state(pool: &PgPool, code: &str) -> Option<(bool, bool)> {
 }
 
 async fn codes_of(pool: &PgPool, pid: &str) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM accounts.oidc_codes WHERE player_id = $1::uuid")
+    sqlx::query_scalar("SELECT count(*) FROM accounts.oidc_codes WHERE user_id = $1::uuid")
         .bind(pid)
         .fetch_one(pool)
         .await
@@ -292,11 +292,11 @@ async fn without_a_session_login_returns_to_the_same_request() {
     assert_eq!(q["state"], "xyz");
     let redeemed = svc.store.redeem_oidc_code(&pool, &q["code"]).await.unwrap().unwrap();
     assert_eq!(
-        (redeemed.client_id.as_str(), redeemed.player_id.as_str(), redeemed.redirect_uri.as_str(), redeemed.scope.as_str()),
+        (redeemed.client_id.as_str(), redeemed.user_id.as_str(), redeemed.redirect_uri.as_str(), redeemed.scope.as_str()),
         (client_id.as_str(), pid.as_str(), CALLBACK, "openid"),
     );
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -329,13 +329,13 @@ async fn a_session_issues_a_code_bound_to_the_client_redirect_challenge_nonce_an
 
     let r = svc.store.redeem_oidc_code(&pool, code).await.unwrap().unwrap();
     assert_eq!(
-        (r.client_id.as_str(), r.player_id.as_str(), r.redirect_uri.as_str(), r.code_challenge.as_str()),
+        (r.client_id.as_str(), r.user_id.as_str(), r.redirect_uri.as_str(), r.code_challenge.as_str()),
         (client_id.as_str(), pid.as_str(), QUERIED_CALLBACK, CHALLENGE),
     );
     assert_eq!((r.scope.as_str(), r.nonce.as_deref(), r.auth_time), ("openid profile", Some("n-1"), signed_in));
     assert!(store::is_canonical_uuid(&r.family_id));
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -359,7 +359,7 @@ async fn a_code_redeems_once_and_not_once_its_ttl_has_passed() {
     assert!(svc.store.redeem_oidc_code(&mut *tx, &stale).await.unwrap().is_none(), "at the TTL");
     tx.rollback().await.unwrap();
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -381,12 +381,12 @@ async fn a_redeemed_code_is_kept_for_the_replay_window_and_pruned_after() {
     assert_eq!(code_rows(&mut tx, &code).await, 0, "kept past the replay window");
     tx.rollback().await.unwrap();
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_password_reset_and_revoke_all_delete_the_players_codes() {
+async fn a_password_reset_and_revoke_all_delete_the_users_codes() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let client_id = code_client(&pool, &[AUTHORIZATION_CODE], &[CALLBACK]).await;
@@ -394,15 +394,15 @@ async fn a_password_reset_and_revoke_all_delete_the_players_codes() {
 
     issue(&svc, &client_id, &pid).await;
     svc.reset_password(&pid).await.unwrap();
-    assert_eq!(codes_of(&pool, &pid).await, 0, "a password reset left the player's codes");
+    assert_eq!(codes_of(&pool, &pid).await, 0, "a password reset left the user's codes");
 
     issue(&svc, &client_id, &pid).await;
     let mut tx = pool.begin().await.unwrap();
-    assert!(svc.store.revoke_player_families_tx(&mut tx, &pid).await.unwrap().is_some());
+    assert!(svc.store.revoke_user_families_tx(&mut tx, &pid).await.unwrap().is_some());
     tx.commit().await.unwrap();
-    assert_eq!(codes_of(&pool, &pid).await, 0, "Revoke all left the player's codes");
+    assert_eq!(codes_of(&pool, &pid).await, 0, "Revoke all left the user's codes");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -431,15 +431,15 @@ async fn a_logout_ends_the_sessions_unredeemed_code_and_keeps_a_redeemed_one() {
     );
     assert_eq!(code_state(&pool, &redeemed).await, Some((true, true)), "the logout dropped the redeemed code");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
 /// The insert's foreign-key checks fire in trigger-name order, which is the order the
-/// constraints were created in: the player before the session, the order a reset locks
+/// constraints were created in: the user before the session, the order a reset locks
 /// them, so an insert and a reset cannot deadlock over the two rows.
 #[tokio::test]
-async fn a_code_insert_checks_the_player_before_the_session() {
+async fn a_code_insert_checks_the_user_before_the_session() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let order: Vec<String> = sqlx::query_scalar(
@@ -453,11 +453,11 @@ async fn a_code_insert_checks_the_player_before_the_session() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(order, ["oidc_clients", "players", "browser_sessions"]);
+    assert_eq!(order, ["oidc_clients", "users", "browser_sessions"]);
 }
 
 /// Both orders of a reset's session delete and a code insert under that session. Insert
-/// behind the reset: it waits on the reset's player lock, then finds the session gone and
+/// behind the reset: it waits on the reset's user lock, then finds the session gone and
 /// answers signed out, leaving no code. Insert first: the session delete only unbinds the
 /// code, and the reset's own code delete removes it.
 #[tokio::test(flavor = "multi_thread")]
@@ -471,8 +471,8 @@ async fn a_reset_racing_a_code_insert_leaves_no_code() {
     let digest = web::session::digest(&session.token);
     let mut reset = pool.begin().await.unwrap();
     let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *reset).await.unwrap();
-    assert!(svc.store.lock_player_row_tx(&mut reset, &pid).await.unwrap());
-    assert!(svc.store.delete_player_browser_sessions_tx(&mut reset, &pid).await.unwrap() > 0);
+    assert!(svc.store.lock_user_row_tx(&mut reset, &pid).await.unwrap());
+    assert!(svc.store.delete_user_browser_sessions_tx(&mut reset, &pid).await.unwrap() > 0);
     let insert = tokio::spawn({
         let (svc, client_id) = (svc.clone(), client_id.clone());
         async move { svc.store.insert_oidc_code(&store::new_token(), &digest, &new_code(&client_id)).await }
@@ -481,16 +481,16 @@ async fn a_reset_racing_a_code_insert_leaves_no_code() {
     reset.commit().await.unwrap();
     assert!(!insert.await.unwrap().unwrap(), "a code was issued under a session the reset ended");
     assert_eq!(codes_of(&pool, &pid).await, 0, "a code outlived the reset");
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     let (_, pid) = registered(&svc, "insert-first").await;
     let code = issue(&svc, &client_id, &pid).await;
     let mut reset = pool.begin().await.unwrap();
-    assert!(svc.store.lock_player_row_tx(&mut reset, &pid).await.unwrap());
-    assert!(svc.store.kill_player_families_tx(&mut reset, &pid).await.unwrap().is_some());
+    assert!(svc.store.lock_user_row_tx(&mut reset, &pid).await.unwrap());
+    assert!(svc.store.kill_user_families_tx(&mut reset, &pid).await.unwrap().is_some());
     assert_eq!(code_rows(&mut reset, &code).await, 0, "the reset left the code");
     reset.commit().await.unwrap();
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
 
     delete_client(&pool, &client_id).await;
 }
@@ -537,7 +537,7 @@ async fn a_session_delete_racing_a_redemption_redeems_first_or_not_at_all() {
     assert!(logout.await.unwrap());
     assert_eq!(code_state(&pool, &code).await, Some((true, true)), "the session delete dropped the redeemed code");
 
-    cleanup_player(&pool, &pid).await;
+    cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -566,10 +566,10 @@ async fn boot_refusal_fires_on_a_codes_table_without_a_session_digest() {
     crate::refuse_stale_codes(&pool, "accounts").await.unwrap();
 }
 
-/// Both orders of a player delete and a redemption, each waiting on the other's row lock:
+/// Both orders of a user delete and a redemption, each waiting on the other's row lock:
 /// neither deadlocks, and a redemption behind the delete finds no code.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_player_delete_during_redemption_ends_the_code_without_a_deadlock() {
+async fn a_user_delete_during_redemption_ends_the_code_without_a_deadlock() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let client_id = code_client(&pool, &[AUTHORIZATION_CODE], &[CALLBACK]).await;
@@ -578,14 +578,14 @@ async fn a_player_delete_during_redemption_ends_the_code_without_a_deadlock() {
     let code = issue(&svc, &client_id, &pid).await;
     let mut deleter = pool.begin().await.unwrap();
     let deleter_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *deleter).await.unwrap();
-    assert!(svc.store.delete_player_tx(&mut deleter, &pid).await.unwrap());
+    assert!(svc.store.delete_user_tx(&mut deleter, &pid).await.unwrap());
     let redeem = tokio::spawn({
         let svc = svc.clone();
         async move { svc.store.redeem_oidc_code(&svc.store.pool, &code).await }
     });
     assert!(blocked_query(&pool, deleter_pid).await.is_some(), "the redemption never waited on the delete");
     deleter.commit().await.unwrap();
-    assert!(redeem.await.unwrap().unwrap().is_none(), "a deleted player's code redeemed");
+    assert!(redeem.await.unwrap().unwrap().is_none(), "a deleted user's code redeemed");
 
     let (_, pid) = registered(&svc, "redeem-first").await;
     let code = issue(&svc, &client_id, &pid).await;
@@ -596,7 +596,7 @@ async fn a_player_delete_during_redemption_ends_the_code_without_a_deadlock() {
         let (svc, pid) = (svc.clone(), pid.clone());
         async move {
             let mut tx = svc.store.pool.begin().await.unwrap();
-            let deleted = svc.store.delete_player_tx(&mut tx, &pid).await.unwrap();
+            let deleted = svc.store.delete_user_tx(&mut tx, &pid).await.unwrap();
             tx.commit().await.unwrap();
             deleted
         }
