@@ -172,7 +172,7 @@ fn purges_body_is_empty_at_zero_and_one_item_otherwise() {
         Primitive::AttentionItems(items) => {
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].title, "Groups purges pending");
-            assert!(items[0].text.contains("2 players"), "{}", items[0].text);
+            assert!(items[0].text.contains("2 users"), "{}", items[0].text);
             assert!(items[0].text.contains("2026-01-02"), "{}", items[0].text);
         }
         other => panic!("an attention list, got {other:?}"),

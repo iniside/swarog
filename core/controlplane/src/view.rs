@@ -34,11 +34,11 @@ pub fn purge_backlog_body(title: &str, pending: i64, oldest: &str, sweep_sub: &s
     if pending == 0 {
         return PanelBody::new(Primitive::AttentionItems(Vec::new()));
     }
-    let players = if pending == 1 { "1 player".to_string() } else { format!("{pending} players") };
+    let users = if pending == 1 { "1 user".to_string() } else { format!("{pending} users") };
     PanelBody::new(Primitive::AttentionItems(vec![AttentionItem {
         severity: Severity::Warn,
         title: title.to_string(),
-        text: format!("{players} awaiting sweep · oldest {oldest}"),
+        text: format!("{users} awaiting sweep · oldest {oldest}"),
         link: Link::Page {
             module: EVENT_LOG_PAGE_MODULE.to_string(),
             page: EVENT_LOG_PAGE.to_string(),

@@ -2379,7 +2379,7 @@ fn lore() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("lore.changeMember", "user")],
-                        probe: Arc::new(lore::conformance::conformance_change_member_player_rejected),
+                        probe: Arc::new(lore::conformance::conformance_change_member_user_rejected),
                     },
                     CapCase {
                         name: "lore change member role",
@@ -2415,7 +2415,7 @@ fn lore() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("lore.removeMember", "user")],
-                        probe: Arc::new(lore::conformance::conformance_remove_member_player_rejected),
+                        probe: Arc::new(lore::conformance::conformance_remove_member_user_rejected),
                     },
                     CapCase {
                         name: "lore remove member shown role",
