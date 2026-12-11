@@ -117,10 +117,27 @@ pub(crate) async fn reconcile_within(
     hints: &[Hint],
     deadline: Duration,
 ) -> anyhow::Result<Reconciled> {
+    Ok(reconcile_listing(bound, pool, bus, reads, repository, hints, deadline).await?.0)
+}
+
+/// Each listed branch's head, by branch id.
+pub(crate) type Heads = BTreeMap<BranchKey, Vec<u8>>;
+
+/// [`reconcile_within`], also answering the heads of the read it committed; `None` with
+/// [`Reconciled::Absent`].
+pub(crate) async fn reconcile_listing(
+    bound: &Semaphore,
+    pool: &PgPool,
+    bus: &Bus,
+    reads: &dyn LoreReads,
+    repository: &RepositoryId,
+    hints: &[Hint],
+    deadline: Duration,
+) -> anyhow::Result<(Reconciled, Option<Heads>)> {
     let _permit = bound.acquire().await.map_err(|_| anyhow::anyhow!("lore: the reconcile bound is closed"))?;
     let read: Option<i64> = sqlx::query_scalar(GENERATION).bind(&repository[..]).fetch_optional(pool).await?;
     let Some(mut generation) = read else {
-        return Ok(Reconciled::Absent);
+        return Ok((Reconciled::Absent, None));
     };
     for _ in 0..TRIES {
         let branches = tokio::time::timeout(deadline, reads.branches(repository))
@@ -144,15 +161,16 @@ pub(crate) async fn reconcile_within(
                 sqlx::query_scalar(GENERATION).bind(&repository[..]).fetch_optional(&mut *tx).await?;
             tx.rollback().await?;
             match moved {
-                None => return Ok(Reconciled::Absent),
+                None => return Ok((Reconciled::Absent, None)),
                 Some(moved) => generation = moved,
             }
             continue;
         }
+        let heads: Heads = branches.iter().map(|branch| (branch.id.clone(), branch.head.clone())).collect();
         let mut emitted = apply_branches(&mut tx, bus, repository, branches, hints).await?;
         emitted += apply_locks(&mut tx, bus, repository, locks).await?;
         tx.commit().await?;
-        return Ok(Reconciled::Applied(emitted));
+        return Ok((Reconciled::Applied(emitted), Some(heads)));
     }
     anyhow::bail!("lore: another reconcile moved the repository's generation under {TRIES} reads of Lore")
 }

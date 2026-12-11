@@ -2,7 +2,8 @@
 //! a stream reconciles once its headers arrived, hints coalesce and carry the pusher, pushes on two
 //! branches each keep their pusher, a push heard writes the repository's last push (the later one
 //! wins, a failed write leaves the stream open), a stream reconcile that succeeds drops the pushes it
-//! committed, the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
+//! committed, a push listed only after its event (an existing branch or a new one) names its pusher
+//! through a recheck and one the head moved past is dropped, the sweep catches a dropped event, names the pusher of a push whose hinted reconcile is backed
 //! off, opens a new repository's stream and closes an unregistered one's, a complete sweep is
 //! recorded in the readiness, and a refused setup costs one mint and ends the sweep at its first
 //! repository; the board shows each stream's opens and last error, drops a closed stream and
@@ -11,7 +12,7 @@
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::{wire_branch, FakeLore};
-use super::reconcile::{bridge, created, events, last_push, pushed};
+use super::reconcile::{bridge, created, created_by, events, last_push, pushed};
 use super::token_cache::{token, Mint};
 use super::*;
 use crate::bridge::BridgeConfig;
@@ -51,7 +52,11 @@ impl Rig {
     fn streams_on(&self, mint: Arc<Mint>, ids: &[RepositoryId], board: Arc<StreamBoard>) -> Streams {
         let tokens = Arc::new(TokenCache::new(mint, &self.config));
         let lore = LoreClient::new(&self.config, tokens).unwrap();
-        Streams::new(self.pool.clone(), self.bus.clone(), lore, board).scoped(ids.iter().copied())
+        // A recheck for an unmatched push waits an hour unless a test sets it, so no reconcile count
+        // races it.
+        Streams::new(self.pool.clone(), self.bus.clone(), lore, board)
+            .scoped(ids.iter().copied())
+            .first_recheck(Duration::from_secs(3600))
     }
 
     fn set_head(&self, head: u8) {
@@ -345,6 +350,84 @@ async fn a_retried_reconcile_that_succeeds_drops_the_push() {
         pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "one push event, naming its pusher");
+    drop(streams);
+}
+
+/// Loreserver lists a push only after its event: the push's reconcile still lists the old head and
+/// holds the push, and a recheck that lists the new head names the pusher.
+#[tokio::test]
+async fn a_push_listed_after_its_event_names_its_pusher() {
+    let Some(rig) = rig().await else { return };
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    rig.set_head(0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(50));
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
+    until("the push's reconcile on the old head", || activity.reconciles() == 2).await;
+    assert_eq!(activity.held_pushes(), 1, "the unmatched push stays held");
+    rig.set_head(0xbb);
+    until("a recheck on the new head", || activity.held_pushes() == 0).await;
+
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+    ];
+    assert_eq!(events(&rig.pool, &id).await, want, "the push names its pusher");
+    drop(streams);
+}
+
+/// A new branch whose push event comes before any listing shows the branch is created naming the
+/// pusher once the listing shows it at the pushed head.
+#[tokio::test]
+async fn a_branch_listed_after_its_push_event_is_created_naming_its_pusher() {
+    let Some(rig) = rig().await else { return };
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    rig.set_head(0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(50));
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 3));
+    until("the push's reconcile without the branch", || activity.reconciles() == 2).await;
+    assert_eq!(activity.held_pushes(), 1, "the unmatched push stays held");
+    rig.set_heads(0xaa, 0xcc);
+    until("a recheck listing the branch", || activity.held_pushes() == 0).await;
+
+    let want = vec![created(&id, &main_at(0xaa)), created_by(&id, &side_at(0xcc), Some("bob"))];
+    assert_eq!(events(&rig.pool, &id).await, want, "the branch is created naming its pusher");
+    drop(streams);
+}
+
+/// A held push whose branch the listing shows at a third revision is dropped: the head moved past
+/// it, so the push that moved it names no pusher.
+#[tokio::test]
+async fn a_held_push_the_head_moved_past_is_dropped() {
+    let Some(rig) = rig().await else { return };
+    let inserted = Inserted::new(&rig.pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    rig.set_head(0xaa);
+    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(50));
+    streams.open(id);
+    let activity = streams.activity(&id).unwrap();
+    until("the reconcile of the open", || activity.reconciles() == 1).await;
+
+    rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
+    until("the push's reconcile on the old head", || activity.reconciles() == 2).await;
+    assert_eq!(activity.held_pushes(), 1, "the unmatched push stays held");
+    rig.set_head(0xcc);
+    until("a recheck on another head", || activity.held_pushes() == 0).await;
+
+    let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xcc), None)];
+    assert_eq!(events(&rig.pool, &id).await, want, "the moved head names no pusher");
     drop(streams);
 }
 

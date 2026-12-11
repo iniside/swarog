@@ -150,7 +150,10 @@ reconciles every granted repository each period. Events are state differences, n
 reads is one push A→C, and A→B→A or a lock plus unlock inside one window emit nothing. A branch rename emits no event.
 `lore.branch_pushed` and `lore.branch_created` name the pusher (`pushed_by`) when the stream heard a push of that
 branch at the new head before the reconcile; a branch first seen without one (by the sweep, while the stream was down,
-or after a rebuilt `lore` schema) names none.
+or after a rebuilt `lore` schema) names none. loreserver sends a push's event before `BranchList` shows it, so the
+stream holds a push its reconcile did not list and reconciles again 1 s later, doubling, at most 4 times per push; it
+drops the push once a listing shows the branch at that revision, or other than the first listing after the event did,
+or after 5 minutes (`modules/lore/src/streams.rs`).
 A reconcile reads loreserver with no pool connection held and commits only while the repository row's generation is
 the one it read before (else it reads again, at most 3 times, then fails for the backoff); at most 4 reconciles run
 at once per process (`modules/lore/src/reconcile.rs`).

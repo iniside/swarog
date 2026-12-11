@@ -118,7 +118,7 @@ pub(super) fn created(id: &RepositoryId, b: &Branch) -> (String, serde_json::Val
     created_by(id, b, None)
 }
 
-fn created_by(id: &RepositoryId, b: &Branch, pushed_by: Option<&str>) -> (String, serde_json::Value) {
+pub(super) fn created_by(id: &RepositoryId, b: &Branch, pushed_by: Option<&str>) -> (String, serde_json::Value) {
     let created = BranchCreated {
         repository: to_hex(id),
         branch: to_hex(&b.id),
