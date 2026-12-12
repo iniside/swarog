@@ -287,6 +287,29 @@ Split by the lead (2026-12-12) to fit one agent each:
 - Republish the "Lore Portal mockups" artifact because Step 2 changes `boot.js`.
 - Redeploy to Hetzner only if the owner asks.
 
+### Step 12 — Owner's close-out fixes [opus]
+
+Owner decision 2026-12-12: fix leftovers 1, 3, 5, 6 and 7 of the Step 11 report, check 8 and 9, write the rest to
+`docs/todo/lore.md`. Order: 12a, 12b, then 12c only if 12v finds a bug.
+
+- **12a — four small bugs and the Retry button.**
+  - A template render failure answers a state page with the status code and request id, not a bare 500
+    (`views.rs` render path; keep a last-resort plain body if the error page itself cannot render).
+  - "unknown repository" is lower case everywhere (notifications Repository chip).
+  - A user whose name `lore.users` cannot give shows as "unknown user", never an id prefix (`views.rs`), and the
+    read failure marks the page (`read_budget`); a user missing from a good answer does not mark.
+  - An answer missing its revision or branch (`lore/history.rs:124`, `lore/mod.rs:324`) is a failure (Failed state
+    with code and id), not a 404.
+  - Retry is a `<button class="btn sm">` as in `UILayout/portal/states.html`: a GET form whose action is the
+    retry path and whose hidden inputs carry its query pairs (CSP stays `script-src 'self'`).
+  - Tests for each, to the revert bar; `cargo test -p portal`.
+- **12b — the stale banner inside the panel that missed.** As `states.html` shows: the panel whose read failed or
+  ran late shows the banner at the top of its body; a miss with no panel (shell counts, the bell) keeps the page-top
+  banner. Scope from the 12b scout's site map; split if it passes about 8 files.
+- **12v — check leftovers 8 and 9** (read-only): `branch_names.rs:166-170` NotFound from `Repo::open` marking a
+  review `who=all` page for good; `locks_pages.rs:418-420` NotFound giving "can't tell" instead of "no MR".
+- **12c — fix what 12v confirmed**, same rules as 12a.
+
 ## Risks
 
 - Whether the portal's exchanged repository token (`auth/exchange.rs:49-50`) carries `write` for a user who has it is
