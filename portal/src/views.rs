@@ -133,6 +133,11 @@ impl Names {
             _ => id.chars().take(ID_PREFIX).collect(),
         }
     }
+
+    /// The handle of the user `id`; none when the call did not name them.
+    pub(crate) fn handle(&self, id: &str) -> Option<&str> {
+        self.0.get(id).map(String::as_str).filter(|handle| !handle.is_empty())
+    }
 }
 
 /// The compiled templates.

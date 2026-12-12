@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
-use lore_wire::lore::model::v1::Fragment;
+use lore_wire::lore::model::v1::{Branch, Fragment};
 use lore_wire::urc::lock::Lock as HeldLock;
 use serde_json::json;
 use tower::ServiceExt as _;
@@ -169,8 +169,11 @@ async fn another_users_lock_offers_release_to_an_admin_with_write_alone() {
     for (actions, release) in [(&["read", "write"][..], false), (&["read", "write", "admin"][..], true), (&["read", "admin"][..], false)] {
         let f = fixture(actions).await;
         f.fake.state.lock().unwrap().locks = vec![held(BOB)];
+        f.gateway.state.lock().unwrap().users = vec![json!({ "id": BOB, "handle": "bob.k", "display_name": "Bob" })];
         let body = f.page(&file()).await;
-        assert!(body.contains("lockbox other") && body.contains("Locked by") && !body.contains("Locked by you"), "{body}");
+        assert!(body.contains("lockbox other") && body.contains("Locked by bob.k"), "{body}");
+        let users = f.gateway.calls().into_iter().filter(|call| call.path.ends_with("/users")).count();
+        assert_eq!(users, 1, "the author and the holder are named by one lore.users read");
         assert_eq!(body.contains(&form_tag("release")), release, "{actions:?}: {body}");
         assert!(!body.contains(&form_tag("lock")), "{body}");
     }
@@ -196,6 +199,35 @@ async fn a_refused_lock_or_release_goes_back_with_its_banner() {
     let back = format!("{}?branch=main", file());
     let (_, location) = f.post(&format!("/r/{REPO}/locks/release"), &f.form(&back)).await;
     assert_eq!(location, format!("{back}&release=refused"));
+}
+
+#[tokio::test]
+async fn a_lock_on_a_feature_branch_is_held_there_and_goes_back_to_its_page() {
+    let f = fixture(&["read", "write"]).await;
+    {
+        let mut state = f.fake.state.lock().unwrap();
+        let latest = state.branches[0].latest.clone();
+        state.branches.push(Branch { id: tonic::codegen::Bytes::from_static(b"feature-id"), name: "feature".into(), latest, ..Default::default() });
+    }
+    let back = format!("{}?branch=feature", file());
+    let form = f.form(&back).replace("branch=main", "branch=feature");
+    let (status, location) = f.post(&format!("/r/{REPO}/locks/lock"), &form).await;
+    assert_eq!((status, location), (StatusCode::SEE_OTHER, back));
+    let branches: Vec<_> = f.fake.state.lock().unwrap().locks.iter().map(|held| held.resource.clone().unwrap().branch.to_vec()).collect();
+    assert_eq!(branches, [b"feature-id".to_vec()]);
+}
+
+#[tokio::test]
+async fn a_path_with_an_empty_dot_or_backslash_segment_is_never_sent_to_lore() {
+    let f = fixture(&["read", "write"]).await;
+    for path in ["../x", "a//b", "./a", "a/..", "a\\b", "a\u{0}b"] {
+        for (route, key) in [("lock", "lock"), ("release", "release")] {
+            let form = f.form(&file()).replace("path=hero.psd", &format!("path={}", url::form_urlencoded::byte_serialize(path.as_bytes()).collect::<String>()));
+            let (status, location) = f.post(&format!("/r/{REPO}/locks/{route}"), &form).await;
+            assert_eq!((status, location), (StatusCode::SEE_OTHER, format!("{}?{key}=failed", file())), "{path:?}");
+        }
+    }
+    assert_eq!((f.seen("Lock"), f.seen("Unlock")), (0, 0));
 }
 
 #[tokio::test]

@@ -583,8 +583,23 @@ async fn file(
         let (tree, node) = (&tree, &node);
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let route = format!("/blob/{}", pages::encode_path(&path));
-        let content = opened.repo.content(address).await?;
-        let names = opened.accounts(&portal, session.as_deref()).await.names(pages::author_of(tree, node)).await;
+        let shown = match opened.repo.content(address).await? {
+            Content::Bytes(bytes) => text(bytes).map_err(|_| ("binary, not diffable as text", true)),
+            Content::TooLarge { .. } => Err(("larger than 1 MiB, not shown as text", false)),
+            Content::CannotPreview { .. } => Err(("stored with a codec the portal cannot preview", false)),
+        };
+        // An asset page on a branch reads the locks loreserver holds; a pinned page shows no lockbox: a lock is held
+        // on a branch, not on a revision. `None` inside: Query failed or ran late.
+        let current = match (&shown, &opened.pinned) {
+            (Err(_), None) => Some(Current::read(opened.repo.query(opened.branch.id.clone(), Some(&path)), HashMap::new()).await),
+            _ => None,
+        };
+        // One `lore.users` read names the author and the holders of other users' locks.
+        let viewer = session.as_deref().map(|s| s.user_id.as_str());
+        let holders = current.iter().flatten().flat_map(|current| current.locks.iter().map(|held| held.owner.as_str()));
+        let holders = holders.filter(|owner| viewer.is_none_or(|id| !owned_by(owner, id)));
+        let ids: Vec<&str> = pages::author_of(tree, node).into_iter().chain(holders).collect();
+        let names = opened.accounts(&portal, session.as_deref()).await.names(ids).await;
         let input = FileInput {
             user: signed_in(&portal, session.as_deref()).await,
             repo: view_at(&opened, &portal, &route),
@@ -595,24 +610,21 @@ async fn file(
             now_ms: now_ms(),
         };
         let back = input.repo.link(&route);
-        let (reason, whole) = match content {
-            Content::Bytes(bytes) => match text(bytes) {
-                Ok(text) => {
-                    let changed = file_highlight::changed_lines(&opened.repo, tree, node, &path, &text).await;
-                    return Ok(Built::Text(pages::file_text(input, &text, changed)));
-                }
-                Err(_) => ("binary, not diffable as text", true),
-            },
-            Content::TooLarge { .. } => ("larger than 1 MiB, not shown as text", false),
-            Content::CannotPreview { .. } => ("stored with a codec the portal cannot preview", false),
+        let (reason, whole) = match shown {
+            Ok(text) => {
+                let changed = file_highlight::changed_lines(&opened.repo, tree, node, &path, &text).await;
+                return Ok(Built::Text(pages::file_text(input, &text, changed)));
+            }
+            Err(why) => why,
         };
-        // A pinned page shows no lockbox: a lock is held on a branch, not on a revision.
-        let lock = match opened.pinned {
-            Some(_) => None,
-            None => {
-                let held = branch_locks(&portal, &opened, session.as_deref(), &path).await;
-                let user_id = session.as_deref().map(|s| s.user_id.as_str());
-                let view = pages::lock_view(held.as_deref(), &path, user_id, now_ms());
+        let lock = match current {
+            None => None,
+            Some(current) => {
+                let held = match current {
+                    Some(current) => Some(queried_locks(&opened, &current, &names)),
+                    None => file_locks(&portal, &opened, session.as_deref(), &path).await,
+                };
+                let view = pages::lock_view(held.as_deref(), &path, viewer, now_ms());
                 // Only a signed-in viewer may send a form: the lock routes take the session's token and CSRF token.
                 Some(match session.is_some() {
                     true => view.with_forms(Lockable {
@@ -745,18 +757,12 @@ async fn content_of(
 /// The most `lore.locks` pages the file page reads looking for its file's lock.
 const LOCK_PAGES: usize = 10;
 
-/// The locks on `path` on the branch the page of `opened` reads: those loreserver's `Query` answers within
-/// [`COUNT_BUDGET`], so a lock taken or released from the page shows right after its redirect, their holders named by
-/// one `lore.users` read; when `Query` fails or runs late, the `lore.locks` walk ([`file_locks`]), which lags a lock or
-/// a release until the bridge reconciles. `None`, shown as "unknown", when neither could be read.
-async fn branch_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Session>, path: &str) -> Option<Vec<Lock>> {
-    let query = opened.repo.query(opened.branch.id.clone(), Some(path));
-    let Some(current) = Current::read(query, HashMap::new()).await else {
-        return file_locks(portal, opened, session, path).await;
-    };
-    let viewer = session.map(|session| session.user_id.as_str());
-    let others = current.locks.iter().map(|held| held.owner.as_str()).filter(|owner| viewer.is_none_or(|id| !owned_by(owner, id)));
-    let names = opened.accounts(portal, session).await.names(others).await;
+/// The locks on the file page's path loreserver's `Query` answered within [`COUNT_BUDGET`] (`current`), on the branch
+/// the page of `opened` reads, so a lock taken or released from the page shows right after its redirect; their
+/// holders named by the page's one `lore.users` read (`names`), a holder it did not name left unnamed ("Locked"),
+/// never shown by id. When `Query` fails or runs late the page walks `lore.locks` ([`file_locks`]) instead, which
+/// lags a lock or a release until the bridge reconciles.
+fn queried_locks(opened: &Opened<'_>, current: &Current, names: &crate::views::Names) -> Vec<Lock> {
     let held = current.locks.iter().filter_map(|held| {
         let resource = held.resource.as_ref()?;
         Some(Lock {
@@ -766,11 +772,11 @@ async fn branch_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Ses
             stale: false,
             path: lock_path(&resource.description).to_string(),
             owner_id: held.owner.clone(),
-            owner_handle: names.of(&held.owner),
+            owner_handle: names.handle(&held.owner).unwrap_or_default().to_string(),
             locked_at: held.locked_at.as_ref().map(ToString::to_string),
         })
     });
-    Some(held.collect())
+    held.collect()
 }
 
 /// The locks on `path` on the branch the page of `opened` reads, read from `lore.locks` with [`Opened::bearer`];

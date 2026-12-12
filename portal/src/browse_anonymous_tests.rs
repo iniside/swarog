@@ -231,6 +231,29 @@ async fn without_query_a_signed_in_file_page_opened_with_the_anonymous_token_rea
 }
 
 #[tokio::test]
+async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_id() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    with_binary_file(&fake);
+    let (app, _, _, _) = portal(&issuer, &fake, true).await;
+    let route = format!("/r/{SHARED}/blob/hero.psd");
+    let (status, body) = page(&app, &route, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Not locked") && !body.contains("/locks/lock") && !body.contains("read access"), "{body}");
+    assert!(!body.contains("Lock it before you edit"), "{body}");
+
+    // Query answers another user's lock; the anonymous token reads no `lore.users`, so the holder goes unnamed.
+    let resource = crate::lore::locks::resource(Bytes::from_static(b"main-id"), "hero.psd");
+    let held = lore_wire::urc::lock::Lock { resource: Some(resource), owner: "user-bob-0123".to_string(), locked_at: None };
+    fake.state.lock().unwrap().locks = vec![held];
+    let (status, body) = page(&app, &route, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("lockbox other") && body.contains("<b>Locked</b>"), "{body}");
+    assert!(!body.contains("Locked by") && !body.contains("user-bob"), "no id prefix: {body}");
+    assert!(!body.contains("/locks/release") && !body.contains("/locks/lock"), "{body}");
+}
+
+#[tokio::test]
 async fn an_anonymous_visitor_gets_one_not_found_page_for_a_private_and_an_unknown_repository() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();

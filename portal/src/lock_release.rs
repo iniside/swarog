@@ -51,6 +51,15 @@ fn is_back(back: &str, base: &str) -> bool {
     (on_list || on_file) && back.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
+/// Whether `path` is one a form may lock or release: a repository path past its leading `/`, with no empty, `.` or
+/// `..` segment, no backslash and no control character (a NUL among them); anything else is refused before Lore.
+fn is_lockable(path: &str) -> bool {
+    let path = lock_path(path);
+    !path.is_empty()
+        && path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+        && !path.chars().any(|c| c == '\\' || c.is_control())
+}
+
 /// `back` with the reason `why` the action under the query key `key` did not happen.
 fn with_reason(back: &str, key: &str, why: &str) -> String {
     let separator = if back.contains('?') { '&' } else { '?' };
@@ -112,7 +121,7 @@ async fn act(act: Act, portal: &Portal, session: &Session, id: &str, form: LockF
     let list = format!("{base}/locks");
     let back = if is_back(&form.back, &base) { form.back.as_str() } else { list.as_str() };
     let done = async {
-        if lock_path(&form.path).is_empty() {
+        if !is_lockable(&form.path) {
             return Err("failed");
         }
         let repo = Repo::open(portal, Some(session), repository, Instant::now()).await.map_err(|error| reason(&error))?;
