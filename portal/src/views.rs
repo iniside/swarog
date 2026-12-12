@@ -148,13 +148,13 @@ pub(crate) struct Views {
 
 impl Views {
     /// Compiles every template; a template that does not compile fails startup. Every template
-    /// sees `deployment`, the configured deployment name or none (rendered "—"), and `partial()`, the Retry target
-    /// of a page a read left partial or none ([`crate::request_id::partial_retry`]), read as the page renders, after
+    /// sees `deployment`, the configured deployment name or none (rendered "—"), and `partial()`, a page a read left
+    /// partial with its Retry target (none for a POST) or none ([`crate::request_id::partial_retry`]), read as the page renders, after
     /// every read it awaited.
     pub(crate) fn new(deployment: Option<&str>) -> Result<Self, minijinja::Error> {
         let mut env = Environment::new();
         env.add_global("deployment", Value::from(deployment.map(str::to_string)));
-        env.add_function("partial", || Value::from(crate::request_id::partial_retry()));
+        env.add_function("partial", || Value::from_serialize(crate::request_id::partial_retry()));
         env.set_auto_escape_callback(|_| AutoEscape::Html);
         env.set_undefined_behavior(UndefinedBehavior::SemiStrict);
         env.add_template("shell.html", include_str!("templates/shell.html"))?;

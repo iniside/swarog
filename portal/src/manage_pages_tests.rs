@@ -594,6 +594,31 @@ async fn a_member_write_refused_for_another_reason_is_the_failure_page() {
 
 
 #[tokio::test]
+async fn a_post_that_draws_a_page_over_a_missed_shell_count_offers_no_retry_of_the_post() {
+    // A link only GETs: a Retry of the POST's URL would answer 405, so neither the stale banner nor the state page
+    // draws one.
+    for (status, reason) in [(StatusCode::BAD_REQUEST, UNKNOWN_HANDLE), (StatusCode::SERVICE_UNAVAILABLE, "down")] {
+        let f = fixture(&["read", "admin"]).await;
+        f.members();
+        {
+            let mut state = f.gateway.state.lock().unwrap();
+            state.write_status = Some((status, reason.to_string()));
+            state.my_locks_delay = Some(Duration::from_secs(5));
+        }
+        let response = f.post(&format!("/r/{REPO}/members"), &f.signed("handle=elena.q&role=lead")).await;
+        assert_eq!(response.status(), status, "{reason}");
+        let page = body(response).await;
+        if status == StatusCode::BAD_REQUEST {
+            let stale = "Some of this page could not be read, so it may be incomplete or out of date.";
+            assert!(page.contains(stale), "the Settings tab is partial: {page}");
+        } else {
+            assert!(page.contains("Lore is not answering"), "{page}");
+        }
+        assert!(!page.contains(">Retry</a>"), "{reason}: {page}");
+    }
+}
+
+#[tokio::test]
 async fn the_branch_protection_panel_is_drawn_for_a_holder_of_set_protected_only() {
     for (actions, drawn) in [(&["read", "admin", "set-protected"][..], true), (&["read", "admin", "owner"][..], false)] {
         let f = fixture(actions).await;

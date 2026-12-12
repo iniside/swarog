@@ -837,7 +837,7 @@ pub(crate) struct StatePage {
     heading: &'static str,
     detail: &'static str,
     retry: bool,
-    /// The Retry link: the path and query of the request, or empty (the same page).
+    /// The Retry link: the request's [`RequestTag::retry`], or empty (the same page) outside a request.
     retry_href: String,
     /// An unavailable or failed page: the status code and the request id it names (D6, the mockup's error cell).
     failure: Option<Failure>,
@@ -909,13 +909,19 @@ pub(crate) struct Failure {
 }
 
 impl StatePage {
-    /// This page answering `status` for `request`: the status code and request id, and the Retry link to it.
+    /// This page answering `status` for `request`: the status code and request id, and the Retry link to it; no
+    /// Retry for a request a link cannot repeat (a POST).
     pub(crate) fn failed_with(mut self, status: u16, request: Option<RequestTag>) -> Self {
-        let (request_id, retry_href) = match request {
-            Some(tag) => (Some(format!("req:{}", tag.id)), tag.retry),
-            None => (None, String::new()),
+        let request_id = match request {
+            Some(tag) => {
+                match tag.retry {
+                    Some(retry) => self.retry_href = retry,
+                    None => self.retry = false,
+                }
+                Some(format!("req:{}", tag.id))
+            }
+            None => None,
         };
-        self.retry_href = retry_href;
         self.failure = Some(Failure { status, request_id });
         self
     }

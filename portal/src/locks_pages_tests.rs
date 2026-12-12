@@ -926,6 +926,19 @@ async fn a_release_on_a_missing_branch_or_unavailable_lore_says_so_and_a_foreign
 }
 
 #[tokio::test]
+async fn the_retry_of_a_partial_page_after_a_release_does_not_repeat_its_banner() {
+    let f = fixture(three()).await;
+    f.refuse("Query", tonic::Code::Unavailable);
+    let (status, page) = f.page(&format!("/r/{REPO}/locks?filter=all&release=unavailable")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("The lock could not be released right now."), "{page}");
+    assert!(page.contains("Some of this page could not be read"), "the lore.locks fallback is partial: {page}");
+    // Nothing was released on the Retry: it reloads the page without the outcome of the form.
+    let retry = format!(r#"<a class="btn sm" href="&#x2f;r&#x2f;{REPO}&#x2f;locks?filter=all">Retry</a>"#);
+    assert!(page.contains(&retry), "{page}");
+}
+
+#[tokio::test]
 async fn my_locks_rows_carry_a_release_form_back_to_my_locks_and_the_foot_says_local_changes_stay() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false), held(OTHER, "art", "Other.blend", "feature/x", false)]).await;
     let (status, page) = f.page("/locks").await;

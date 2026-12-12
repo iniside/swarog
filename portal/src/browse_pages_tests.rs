@@ -975,6 +975,22 @@ async fn a_shell_count_that_misses_the_budget_or_fails_shows_the_stale_banner_an
 }
 
 #[tokio::test]
+async fn an_error_page_over_a_missed_shell_count_shows_its_own_retry_and_no_stale_banner() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(vec![node("a.txt", 0)]);
+    let gateway = FakeGateway::over(&fake);
+    let (app, cookie, _) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
+    gateway.state.lock().unwrap().my_locks_delay = Some(Duration::from_secs(5));
+    fake.state.lock().unwrap().refuse = Some(tonic::Code::Unavailable);
+    let (status, body) = page(&app, &format!("/r/{REPO}"), &cookie).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains("Lore is not answering"), "{body}");
+    assert_eq!(badges(&body)[2], None, "the My locks count missed its budget: {body}");
+    assert!(!body.contains(STALE) && !body.contains(r#"class="banner warn""#), "the state page carries its own Retry: {body}");
+    assert_eq!(body.matches(">Retry</a>").count(), 1, "{body}");
+}
+
+#[tokio::test]
 async fn a_failed_count_call_hides_only_its_count() {
     let (_issuer, app, cookie, gateway) = counted(2, 3, 4).await;
     {
