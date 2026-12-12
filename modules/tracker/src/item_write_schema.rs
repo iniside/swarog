@@ -1,5 +1,7 @@
 //! The item writes, each one transaction: lock the users of the write and check their tombstones,
-//! lock the project row `FOR KEY SHARE` (so `tracker.delete_project` waits for the write), lock the item row, check `p_expected` against its version, then change it, bump the version and
+//! lock the project row `FOR KEY SHARE` (so `tracker.delete_project` waits for the write; a
+//! `set_state` that records a decision takes `FOR NO KEY UPDATE` instead, since it numbers
+//! decisions), lock the item row, check `p_expected` against its version, then change it, bump the version and
 //! write one history row with the changed fields. A write answers a status, a detail and, for
 //! `ok`, the item as `tracker.item_columns` reads it after the change.
 

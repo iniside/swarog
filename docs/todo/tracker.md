@@ -8,6 +8,16 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-2-items step 7)
+
+- [ ] **`set_item_fields` repeats the item lock order inline**
+  `modules/tracker/src/item_write_schema.rs` (`tracker.set_item_fields`) still locks the
+  users, the project and the item by hand instead of calling
+  `tracker.lock_item_write(..., false)`, so a change to the lock order must be made twice.
+  Move it onto `lock_item_write`. Also add a test that pins the 3-arg callers (comments,
+  links, claims) to `FOR KEY SHARE` on the project, e.g. an `under_project_lock` run on
+  `add_comment` that asserts the write did not wait.
+
 ### Known limits (tracker-f1-2-items step 3)
 
 - [ ] **Stale-schema check misses old function signatures**
