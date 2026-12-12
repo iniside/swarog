@@ -196,6 +196,19 @@ pub fn conformance_list_cursor_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.list(id, "A".repeat(len), 0).await })
 }
 
+/// `trackerapi::MAX_QUERY_BYTES`, through `Items::list_items`: one word that long is a valid query.
+#[doc(hidden)]
+pub fn conformance_list_items_query_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.list_items(id, NO_PROJECT.into(), filler(len), Vec::new(), String::new(), 0).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::list_items`: only the cap is checked before the
+/// project is read, so an at-cap filler reaches `visible` and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_list_items_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.list_items(id, NO_PROJECT.into(), String::new(), Vec::new(), filler(len), 0).await })
+}
+
 /// `trackerapi::MAX_HANDLE_BYTES`, through `User::add_member`.
 #[doc(hidden)]
 pub fn conformance_add_member_handle_rejected(len: usize) -> bool {

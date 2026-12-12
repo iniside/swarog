@@ -46,6 +46,18 @@ fn traverses_request_dtos_but_not_outputs() {
     );
 }
 
+#[test]
+fn a_serde_key_with_a_value_beside_rename_is_read_past() {
+    let source = contract(
+        "Request",
+        r#"pub struct Request {
+            #[serde(default, skip_serializing_if = "Option::is_none")] pub note: Option<String>,
+            #[serde(skip_serializing_if = "String::is_empty", rename = "shownName")] pub shown: String,
+        }"#,
+    );
+    assert_eq!(keys(&source), ["demo.send\trequest.note\twire", "demo.send\trequest.shownName\twire"]);
+}
+
 // ---- Fail-closed traversal ---------------------------------------------------
 //
 // Each case below is a shape the traversal previously dropped through a bare

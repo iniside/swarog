@@ -11,7 +11,7 @@ use crate::items::CreateItem;
 use crate::members::UNKNOWN_USER_NAME;
 use crate::query::{encode_cursor, FOREIGN_CURSOR, NOT_AN_ITEM_KEY};
 use crate::service::MALFORMED_CURSOR;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB};
 
 fn items(f: &Fixture) -> &dyn Items {
     &f.projects
@@ -268,6 +268,4 @@ async fn the_caps_and_unknown_names_are_invalid() {
     assert_eq!(err.status, Status::Invalid);
     // A word with a colon that names no field, such as a URL's scheme with digits, stays a word.
     assert!(list_as(&f, ALICE, &p, "Http:x", &[], "", 0).await.is_ok());
-    let _ = CAROL;
-    let _ = f.projects.areas(who(ALICE), p.clone()).await.unwrap();
 }

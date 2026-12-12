@@ -527,6 +527,10 @@ fn serde_rename(attrs: &[Attribute]) -> Result<Option<String>> {
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("rename") {
                 rename = Some(meta.value()?.parse::<syn::LitStr>()?.value());
+            } else if meta.input.peek(syn::Token![=]) {
+                // Another key's value (`skip_serializing_if = "..."`) must be read past, or the
+                // next key fails to parse.
+                meta.value()?.parse::<syn::Expr>()?;
             }
             Ok(())
         })?;

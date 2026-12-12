@@ -291,6 +291,18 @@ called.
   from another project or a malformed one is Invalid.
 - Tests: each filter kind, `no:`/`has:`, text, `linked:` across a private project,
   field selection, pagination across a page boundary, the caps.
+- Errata (2026-12-12, implementation): the op is `list_items` (wire `tracker.listItems`),
+  since `list` is taken by `User::list`. The service and its SQL live in `item_list.rs`,
+  `item_store::list` and `list_schema.rs` rather than `items.rs`/`store.rs`.
+- Errata (2026-12-12, implementation): `claimed_for` joins `QUERY_FIELDS` and
+  `PRESENCE_FIELDS` with its column in step 6, and `tracker.item_has` gains its case then.
+- Errata (2026-12-12, implementation): repeated tokens are ANDed; `area:` takes an area id
+  or name; `type`, `priority`, `flag` and `model` values are not checked against the
+  vocabulary (an unknown one matches nothing); a token is a field only when its prefix is
+  lowercase letters and underscores, else it is a word.
+- Errata (2026-12-12, implementation): a limit over 100 is clamped as `User::list` does; a
+  pending project is Unavailable; only the cursor's cap is checked before I/O, and it is
+  decoded after the visibility check.
 
 ### Step 6: ready and the claim lease [core-implementer, opus]
 - (a) `api/tracker/api`, `modules/tracker/src/{schema,items,store,conformance}.rs`, a new
