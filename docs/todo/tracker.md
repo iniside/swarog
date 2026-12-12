@@ -8,19 +8,58 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-3-vocabulary step 10)
+
+- [ ] **Nothing reads `item_history.operator`**
+  A remap or rename stores the operator's login in `item_history.operator`
+  (`modules/tracker/src/item_schema.rs:80`), but no op returns history rows. The first history read
+  op (F1.4/F1.7) must show it as the writer when `actor` is NULL.
+
+### Known limits (tracker-f1-3-vocabulary step 8)
+
+- [ ] **A Remap with no live type left answers Invalid**
+  `remap_target` (`modules/tracker/src/admin.rs:676`) refuses `(none)` for a type, and the store
+  refuses an archived target, so with every type archived a type Remap has no valid target; the
+  operator must unarchive or add a type first.
+- [ ] **Forms show no items-moved count**
+  The Remap and Rename forms do not say how many items they will move; the count appears only in the
+  answer (`moved`, `modules/tracker/src/admin.rs:494`).
+
+### Known limits (tracker-f1-3-vocabulary step 7)
+
+- [ ] **The vocabulary panel reads values and counts in two statements**
+  `vocabulary_panel` (`modules/tracker/src/admin.rs:128`) calls `vocabulary_store::values` and
+  `holder_counts` separately, so a write between them can show a row with a count of another moment.
+
+### Known limits (tracker-f1-3-vocabulary step 4)
+
+- [ ] **Two concurrent remaps can both succeed**
+  `tracker.remap_value` (`modules/tracker/src/vocabulary_schema.rs:134`) takes the source row only
+  `FOR SHARE`, so two remaps of one value can both pass the checks; the second waits for the item
+  locks and then moves nothing (`Remapped(0)`).
+- [ ] **A remap's CASE in WHERE forces a sequential scan**
+  The item selection and the lock in `tracker.remap_value` (`vocabulary_schema.rs:172-181`) switch on
+  the kind with a `CASE` in `WHERE`, so the planner cannot use a plain filter on the kind's column; the scan was not measured.
+
+### Known limits (tracker-f1-3-vocabulary step 2)
+
+- [ ] **The COLLATE "C" ordering rule is written twice**
+  `modules/tracker/src/vocabulary_store.rs:98` and `modules/tracker/src/item_schema.rs:149` each spell
+  `name COLLATE "C"` for the vocabulary order; one should derive from the other.
+
 ### Known limits (tracker-f1-2-items step 9)
 
 - [ ] **A granted project keeps a purged user's registered_by**
-  Sweep entry 1 (`modules/tracker/src/purge_schema.rs:22`, condition at :47) deletes only pending
-  registrations, so `projects.registered_by` (`modules/tracker/src/schema.rs:53`, NOT NULL) keeps the
+  Sweep entry 1 (`modules/tracker/src/purge_schema.rs:24`, condition at :51) deletes only pending
+  registrations, so `projects.registered_by` (`modules/tracker/src/schema.rs:59`, NOT NULL) keeps the
   purged user's id for the project's life, though nothing uses it after the grant
   (`modules/tracker/src/service.rs:252` and `modules/tracker/src/store.rs:96-128` use it only for
   pending rows; `modules/tracker/src/item_store.rs:446` selects it into `ProjectRow` unused). `purge_columns_tests.rs` pins this. Fix: make the column nullable and clear it on
   grant or in the sweep (DROP + boot fresh).
 - [ ] **Hand-built history payloads escape the purge key check**
   `purge_columns_tests.rs` derives the history user keys from `tracker.item_changes`, but create,
-  links, decisions and the purge build their `changes` by hand (`item_schema.rs:290-303`,
-  `link_schema.rs`, `item_write_schema.rs`, `purge_schema.rs:88-96`). None carries a user id today;
+  links, decisions and the purge build their `changes` by hand (`item_schema.rs:293-307`,
+  `link_schema.rs`, `item_write_schema.rs`, `purge_schema.rs:91-100`). None carries a user id today;
   a future hand-built key holding one (e.g. `decided_by`) would pass both the key check and the
   leftover scan. Fix: build those payloads through one helper the test can call, or plant history
   through the real writers.
@@ -38,8 +77,8 @@ _None._
   match nothing instead.
 - [ ] **The dev client key cannot call the public tracker reads**
   `DEV_CLIENT_POLICY` in `modules/apikeys/src/lib.rs` lists no `tracker.*` op, so `dev-key-client`
-  gets 403 on the public reads (lore lists its public ops there). Needed for the F1.6 split proof and
-  F1.7.
+  gets 403 on the public reads and on `tracker.vocabulary` (lore lists its public ops there). Needed
+  for the F1.6 split proof and F1.7.
 
 ### Known limits (tracker-f1-2-items step 7)
 

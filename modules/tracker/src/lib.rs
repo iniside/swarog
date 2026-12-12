@@ -5,6 +5,22 @@
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
 //! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
 //! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`, the vocabulary read `vocabulary.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
+//!
+//! The vocabulary page: `init` contributes `admin::TrackerAdmin` to `controlplane::PROVIDER_SLOT` in
+//! whichever process hosts tracker. Its page `tracker-vocabulary` is read by a Viewer; its 21 actions
+//! (`vocabulary.<verb>.<kind>`, 7 verbs on each of types, flags, priorities) are the Operator's, and
+//! rename, remap and delete are `danger` actions. Every write is compare-and-set on the row's
+//! `version` (a stale one is a `Conflict`; the Edit, Rename and Remap forms carry it as their
+//! revision). A Remap target of `(none)` clears a flag or a priority; a type has no such target. The
+//! read op `tracker.vocabulary` (`POST /tracker/vocabulary`, any signed-in caller) lists every value,
+//! archived ones included. A remap or rename writes `item_history.operator` (the operator's login) with
+//! `actor` NULL. Caps (`vocabulary_store.rs`): 64 types, 64 flags, 16 priorities, archived rows counted.
+//!
+//! Lock order of a remap (`tracker.remap_value`): the source and target vocabulary rows `FOR SHARE`,
+//! then the items holding the source `ORDER BY id` `FOR UPDATE`, never the project row. It is one
+//! transaction with `lock_timeout` 5 s and `statement_timeout` 5 min; hitting either rolls it back
+//! and answers Unavailable. A rename is three transactions (archive the old name and add the new, remap,
+//! delete the old); a failure after the first answers Unavailable naming the steps that finish it.
 
 mod admin;
 mod area_store;

@@ -339,6 +339,16 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   under a per-user advisory lock and answer `NotFound` for a purged user. No
   durable topics, no admin page. Known gaps: the Parties
   row of `docs/roadmap/feature-tracker.md`.
+- **tracker** — the global item vocabulary (types, flags, priorities) is edited on the Operator page
+  `tracker-vocabulary` (`modules/tracker/src/admin.rs`; read op `tracker.vocabulary`, any signed-in
+  caller). A value is archived before it can be remapped or deleted; delete refuses a value an item
+  still holds. A remap (`(none)` clears a flag or priority, never a type) rewrites the items in one
+  transaction, locking vocabulary rows `FOR SHARE` then items `ORDER BY id FOR UPDATE` (the order of the
+  purge sweep and `delete_project`; never hold a vocabulary row `FOR UPDATE` while waiting for an
+  item) and writes `item_history` rows with `actor` NULL and `operator` the login; nothing reads that
+  column yet. A rename is three transactions, so a failure can leave the old name archived. Schema
+  changes are DROP + boot fresh: `DROP SCHEMA tracker CASCADE` before the rollout (`migrate` refuses a
+  table lacking a newer column). Open work: `docs/todo/tracker.md`.
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and
   the module never reads env. Passthrough origins (`/admin`, `/accounts/epic`, `/accounts/oidc`) are
