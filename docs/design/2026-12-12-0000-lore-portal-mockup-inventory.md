@@ -298,7 +298,7 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
 | Heading and "Across the N repositories…" line | 98-102 | `merge-requests.html:19-23` | ok |
-| New merge request button on the cross-repository list | 103 | none | missing |
+| New merge request button on the cross-repository list | 103 | `merge-requests.html` page head, opens the repository picker `GET /merge-requests/new` (`merge-request-pick.html`, mockup `merge-request-pick.html`) (lore-portal-portal-only step 5b) | ok |
 | Tabs Open / Merged / Closed with counts | 106-110; repo 122-126 | lists 2-6 | ok (a Drafts tab is extra) |
 | Review requested / Mine / All open with counts | 112 | lists 9 | ok |
 | Filter chips (Repository, Author, Reviewer, Label, Target branch) and the title / !id box | 113-119; repo 128-133 | none | missing (recorded) |
@@ -325,7 +325,8 @@ template `portal/src/templates/merge-request-new.html`.
 | Badge "Can merge without conflicts" | 108 | `merge-request-new.html`, after the From picker (lore-portal-portal-only step 4) | ok |
 | "Open full compare" link | 110 | 28 | ok |
 | Two-column layout, form with field labels | 112-117 | 30-55, labelled fields in one column; no right column | differs (the right column is the Change summary, B) |
-| Write / Preview switch and markdown preview | 120-130 | 37, plain textarea | missing |
+| Write / Preview switch and markdown preview | 120-130 | `merge-request-new.html`: Write/Preview submit buttons, server-side preview through `markdown::render` (lore-portal-portal-only step 5b) | ok |
+| "An open merge request already exists" banner | under the head | `merge-request-new.html:15-17`, same source and target, open or draft, under the count budget (lore-portal-portal-only step 5b) | ok |
 | Description help text | 131 | 38, "Markdown supported." | differs (no mention syntax) |
 | Reviewer chips and "Add reviewer" | 133-138 | 41, comma-separated handles | differs |
 | Label chips and "Add label" | 139-140 | 44-45, chips and "Add label" over the comma-separated input | ok |
