@@ -1,6 +1,8 @@
 //! The decision records and their writes. A decision is written under `tracker.lock_item_write`'s
 //! lock order, by `tracker.record_decision` alone or by `tracker.set_item_state` in the transaction
-//! that moves its item out of `needs-decision`. A NULL `recorded_by` or `decided_by` is a purged user.
+//! that moves its item out of `needs-decision`. Both hold the project row FOR NO KEY UPDATE, so a
+//! project's decisions commit in `n` order (a reader paging by `n` never misses a lower one committed
+//! later) and serialise with its item creates. A NULL `recorded_by` or `decided_by` is a purged user.
 
 pub(crate) const DECISION_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker.decisions (
@@ -42,7 +44,7 @@ DECLARE
     v_id uuid;
 BEGIN
     SELECT l.out_status, l.out_detail INTO v_status, v_detail
-    FROM tracker.lock_item_write(p_item, p_project, ARRAY[p_actor, p_on_behalf_of, p_decided_by]) l;
+    FROM tracker.lock_item_write(p_item, p_project, ARRAY[p_actor, p_on_behalf_of, p_decided_by], true) l;
     IF v_status IS NOT NULL THEN
         RETURN QUERY SELECT v_status, v_detail, NULL::text, NULL::text;
         RETURN;

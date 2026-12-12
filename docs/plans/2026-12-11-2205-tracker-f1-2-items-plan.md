@@ -391,6 +391,11 @@ called.
   another project's decisions `FOREIGN_CURSOR`. `ItemDetail` gains `decisions` (the newest
   `MAX_SHOWN`, oldest first) and `more_decisions`. `query::page_limit` is now the one limit rule of
   `list_items`, `my_claims` and `decisions`.
+- Errata (2026-12-12, review-fix round 1): both decision writers (`record_decision`, and `set_state`
+  when it carries a decision) hold the project row FOR NO KEY UPDATE, through
+  `tracker.lock_item_write`'s `p_numbers` variant, so a project's decision `n` order is its commit order
+  and a reader paging by `n` never misses a lower `n` committed later. Decisions and item creates in one
+  project serialise; comments, links, claims and moves without a decision keep FOR KEY SHARE.
 
 ### Step 8: public reads [core-implementer, opus]
 - Dispatch split (lead, 2026-12-12): part 1 = `public_projects` and `public_project`;

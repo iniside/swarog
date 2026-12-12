@@ -95,7 +95,8 @@ RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out
               out_claimed_by text, out_claimed_for text, out_claim_model text, out_claim_expires_at text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
-    v_user uuid;
+    v_status text;
+    v_detail text;
     v_old tracker.items;
     v_new tracker.items;
     v_at timestamptz;
@@ -103,15 +104,13 @@ DECLARE
     v_changes jsonb;
     v_decision uuid;
 BEGIN
-    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_decided_by]);
-    IF v_user IS NOT NULL THEN
-        out_status := 'purged'; out_detail := v_user::text; RETURN NEXT; RETURN;
+    -- A decision (p_what) numbers a row of the project, so it takes the project row as record_decision does.
+    SELECT l.out_status, l.out_detail INTO v_status, v_detail
+    FROM tracker.lock_item_write(p_item, p_project, ARRAY[p_actor, p_on_behalf_of, p_decided_by], p_what IS NOT NULL) l;
+    IF v_status IS NOT NULL THEN
+        out_status := v_status; out_detail := v_detail; RETURN NEXT; RETURN;
     END IF;
-    PERFORM 1 FROM tracker.projects WHERE id = p_project FOR KEY SHARE;
-    SELECT * INTO v_old FROM tracker.items i WHERE i.id = p_item AND i.project_id = p_project FOR UPDATE;
-    IF NOT FOUND THEN
-        out_status := 'gone'; RETURN NEXT; RETURN;
-    END IF;
+    SELECT * INTO v_old FROM tracker.items i WHERE i.id = p_item;
     IF v_old.version <> p_expected THEN
         out_status := 'stale'; out_detail := v_old.version::text; RETURN NEXT; RETURN;
     END IF;

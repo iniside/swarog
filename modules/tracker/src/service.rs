@@ -10,10 +10,11 @@ use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resour
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
-    check_key, Area, Areas, Member, Members, Project, ProjectPage, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT, DEFAULT_PAGE_LIMIT,
-    MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, READ,
+    check_key, Area, Areas, Member, Members, Project, ProjectPage, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT,
+    MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
 };
 
+use crate::query::page_limit;
 use crate::store::{self, Inserted, NewProject, ProjectRow};
 
 pub(crate) const MISSING_USER: &str = "tracker: a user identity is required";
@@ -286,10 +287,7 @@ impl trackerapi::User for Projects {
 
     async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProjectPage, Error> {
         let caller = user(&identity)?;
-        if limit < 0 {
-            return Err(Error::invalid(NEGATIVE_LIMIT));
-        }
-        let limit = if limit == 0 { DEFAULT_PAGE_LIMIT } else { limit.min(MAX_PAGE_LIMIT) };
+        let limit = page_limit(limit)?;
         if !cursor.is_empty() && check_key(&cursor).is_err() {
             return Err(Error::invalid(MALFORMED_CURSOR));
         }

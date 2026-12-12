@@ -99,9 +99,11 @@ BEGIN
 END;
 $$;
 
--- Locks the users, the project row and the item row of a write on p_item; answers 'purged' with the
--- user, 'gone', or NULL when the write may go on.
-CREATE OR REPLACE FUNCTION tracker.lock_item_write(p_item uuid, p_project uuid, p_users uuid[])
+-- Locks the users, the project row and the item row of a write on p_item, in that order; answers
+-- 'purged' with the user, 'gone', or NULL when the write may go on. p_numbers: the write numbers a
+-- row of the project (a decision), so the project row is held FOR NO KEY UPDATE, as create_item
+-- holds it, and the project's numbered writes commit in number order; else FOR KEY SHARE.
+CREATE OR REPLACE FUNCTION tracker.lock_item_write(p_item uuid, p_project uuid, p_users uuid[], p_numbers boolean)
 RETURNS TABLE(out_status text, out_detail text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -112,7 +114,11 @@ BEGIN
         RETURN QUERY SELECT 'purged'::text, v_user::text;
         RETURN;
     END IF;
-    PERFORM 1 FROM tracker.projects WHERE id = p_project FOR KEY SHARE;
+    IF p_numbers THEN
+        PERFORM 1 FROM tracker.projects WHERE id = p_project FOR NO KEY UPDATE;
+    ELSE
+        PERFORM 1 FROM tracker.projects WHERE id = p_project FOR KEY SHARE;
+    END IF;
     PERFORM 1 FROM tracker.items WHERE id = p_item AND project_id = p_project FOR UPDATE;
     IF NOT FOUND THEN
         RETURN QUERY SELECT 'gone'::text, NULL::text;
@@ -120,6 +126,12 @@ BEGIN
     END IF;
     RETURN QUERY SELECT NULL::text, NULL::text;
 END;
+$$;
+
+CREATE OR REPLACE FUNCTION tracker.lock_item_write(p_item uuid, p_project uuid, p_users uuid[])
+RETURNS TABLE(out_status text, out_detail text)
+LANGUAGE sql VOLATILE AS $$
+    SELECT * FROM tracker.lock_item_write(p_item, p_project, p_users, false);
 $$;
 
 CREATE OR REPLACE FUNCTION tracker.add_comment(

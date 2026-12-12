@@ -3,15 +3,17 @@
 
 use opsapi::{Error, Status};
 use sqlx::PgPool;
+use std::time::Duration;
+
 use trackerapi::{
-    Decision, DecisionPage, Item, Items, CONTRIBUTOR_ROLE, MAINTAINER_ROLE, MAX_DECISION_BYTES, STATE_IN_PROGRESS, STATE_NEEDS_DECISION,
-    STATE_OPEN,
+    Decision, DecisionPage, Item, Items, CONTRIBUTOR_ROLE, MAINTAINER_ROLE, MAX_DECISION_BYTES, MAX_HANDLE_BYTES, MAX_SHOWN, READ,
+    STATE_IN_PROGRESS, STATE_NEEDS_DECISION, STATE_OPEN,
 };
 
 use crate::decisions::{DECISION_NEEDED, DECISION_PARTS, DECISION_UNUSED, FOREIGN_ITEM, NOT_AN_ITEM, UNKNOWN_TOKEN};
 use crate::members::UNKNOWN_USER_NAME;
 use crate::query::{encode_cursor, FOREIGN_CURSOR};
-use crate::service::{MALFORMED_CURSOR, NEGATIVE_LIMIT, UNKNOWN_PROJECT};
+use crate::service::{MALFORMED_CURSOR, NEGATIVE_LIMIT, REGISTRATION_PENDING, UNKNOWN_PROJECT};
 use crate::item_writes::MAY_NOT_DECIDE;
 use crate::purge::sweep_tx;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
@@ -52,6 +54,14 @@ async fn waiting(f: &Fixture, project: &str, title: &str) -> Item {
 async fn record(f: &Fixture, user: &str, item: &Item, decided_by: &str, what: &str) -> Result<Decision, Error> {
     let none = String::new;
     items(f).record_decision(who(user), item.key.clone(), decided_by.into(), what.into(), none(), none(), none()).await
+}
+
+async fn history_rows(pool: &PgPool, item: &Item) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM tracker.item_history WHERE item_id = $1::uuid")
+        .bind(&item.id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn current(f: &Fixture, item: &Item) -> Item {
@@ -141,8 +151,67 @@ async fn a_decider_without_a_role_on_the_project_is_invalid() {
         Status::Invalid,
         "decided_by: no user has the handle",
     );
+    f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(BOB).execute(&pool).await.unwrap();
+    assert_refused(record(&f, CAROL, &item, "Bob#0002", "left").await, Status::Invalid, "decided_by: the user is deleted");
     assert_eq!(current(&f, &item).await, item);
     assert!(rows(&pool, &item).await.is_empty());
+}
+
+/// Runs `write` while a transaction holds `project`'s row FOR NO KEY UPDATE, as `create_item` does, and
+/// commits once `write` waits on it; answers whether it waited and what it answered.
+async fn under_project_lock<T>(pool: &PgPool, project: &str, write: impl std::future::Future<Output = T>) -> (bool, T) {
+    let mut holder = pool.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *holder).await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.projects WHERE id = $1::uuid FOR NO KEY UPDATE")
+        .bind(project)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let release = async {
+        let mut waited = false;
+        for _ in 0..200 {
+            waited = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))")
+                .bind(pid)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            if waited {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        holder.commit().await.unwrap();
+        waited
+    };
+    tokio::join!(release, write)
+}
+
+#[tokio::test]
+async fn a_decision_waits_for_the_projects_numbering_lock_and_other_writes_do_not() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f).await;
+    f.authz.grants(CAROL, &swg, MAINTAINER_ROLE);
+    let item = waiting(&f, &swg, "t").await;
+
+    let (waited, recorded) = under_project_lock(&pool, &swg, record(&f, BOB, &item, "", "left")).await;
+    assert!(waited, "record_decision must take the project row FOR NO KEY UPDATE");
+    recorded.unwrap();
+    let (waited, closed) = under_project_lock(&pool, &swg, set_state(&f, CAROL, &item, STATE_OPEN, "", "right")).await;
+    assert!(waited, "a closing set_state must take the project row FOR NO KEY UPDATE");
+    let closed = closed.unwrap();
+
+    // A move that writes no decision keeps the shared lock and goes on under the creator's.
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.projects WHERE id = $1::uuid FOR NO KEY UPDATE")
+        .bind(&swg)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let moved = tokio::time::timeout(Duration::from_secs(10), set_state(&f, CAROL, &closed, STATE_IN_PROGRESS, "", "")).await;
+    holder.commit().await.unwrap();
+    assert_eq!(moved.expect("a move without a decision must not wait").unwrap().state, STATE_IN_PROGRESS);
 }
 
 #[tokio::test]
@@ -214,10 +283,14 @@ async fn the_sweep_anonymises_recorders_and_deciders() {
         .unwrap();
     record(&f, CAROL, &item, "", "c").await.unwrap();
 
+    let before = history_rows(&pool, &item).await;
+
     sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(BOB).execute(&pool).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
     sweep_tx(&mut tx, 64).await.unwrap();
     tx.commit().await.unwrap();
+    assert_eq!(current(&f, &item).await.version, item.version, "the sweep bumps no version");
+    assert_eq!(history_rows(&pool, &item).await, before, "the sweep writes no history");
 
     let carol = || Some(CAROL.to_string());
     assert_eq!(
@@ -291,6 +364,29 @@ async fn decisions_list_newest_first_in_pages_and_get_lists_an_items_own() {
 }
 
 #[tokio::test]
+async fn get_shows_the_newest_decisions_oldest_first_with_a_more_flag() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f).await;
+    let item = waiting(&f, &swg, "t").await;
+    sqlx::query(
+        "INSERT INTO tracker.decisions (id, project_id, item_id, recorded_by, decided_by, decided_at, what) \
+         SELECT gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $3::uuid, now(), n::text FROM generate_series(1, $4) AS n",
+    )
+    .bind(&swg)
+    .bind(&item.id)
+    .bind(BOB)
+    .bind(i32::try_from(MAX_SHOWN).unwrap() + 1)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let got = items(&f).get_item(who(ALICE), item.key.clone()).await.unwrap();
+    assert!(got.more_decisions);
+    assert_eq!(got.decisions.len(), MAX_SHOWN);
+    assert_eq!((got.decisions[0].what.as_str(), got.decisions[MAX_SHOWN - 1].what.as_str()), ("2", "201"));
+}
+
+#[tokio::test]
 async fn decisions_refuse_a_bad_query_a_foreign_cursor_and_an_unreadable_project() {
     let f = fixture().await;
     let swg = project(&f).await;
@@ -314,8 +410,19 @@ async fn decisions_refuse_a_bad_query_a_foreign_cursor_and_an_unreadable_project
         Status::Invalid,
         "decided_by: no user has the handle Nobody#9999",
     );
+    assert_refused(list(&f, ALICE, &swg, "decided_by:", "", 0).await, Status::Invalid, "decided_by: a value is needed");
+    let long = format!("decided_by:{}", "a".repeat(MAX_HANDLE_BYTES + 1));
+    assert_refused(
+        list(&f, ALICE, &swg, &long, "", 0).await,
+        Status::Invalid,
+        &format!("decided_by: at most {MAX_HANDLE_BYTES} bytes"),
+    );
 
     assert_refused(list(&f, CAROL, &swg, "", "", 0).await, Status::NotFound, UNKNOWN_PROJECT);
     assert_refused(list(&f, CAROL, &swg, "", &first.next, 0).await, Status::NotFound, UNKNOWN_PROJECT);
     assert_refused(list(&f, ALICE, "not-a-project", "", "", 0).await, Status::NotFound, UNKNOWN_PROJECT);
+
+    let pending = f.pending("PEND", false).await;
+    f.authz.holds_globally(ALICE, &[READ]);
+    assert_refused(list(&f, ALICE, &pending.id, "", "", 0).await, Status::Unavailable, REGISTRATION_PENDING);
 }
