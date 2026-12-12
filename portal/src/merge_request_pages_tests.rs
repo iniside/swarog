@@ -620,7 +620,7 @@ async fn a_closed_merge_request_names_its_closer_and_offers_reopen_in_the_box() 
 }
 
 #[tokio::test]
-async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_and_the_viewers_own_left_out() {
+async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_and_the_viewers_own_only_in_the_sidebar() {
     let f = fixture().await;
     f.gateway.state.lock().unwrap().locks =
         vec![lock("Content/Mine.umap", ann()), lock("/Content/Theirs.umap", bob()), lock("Content/Elsewhere.umap", bob())];
@@ -641,8 +641,11 @@ async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_an
     let side = &body[body.find(r#"<div class="k">Locks in this merge request</div>"#).unwrap_or_else(|| panic!("no locks sidebar: {body}"))..];
     let side = &side[..side.find(r#"<div class="side-sec"><div class="k">Details"#).unwrap()];
     assert!(side.contains(r#"<span class="grow mono small">&#x2f;Content&#x2f;Theirs.umap</span><span class="dim small">Bob#5678 · "#), "{side}");
-    assert!(!side.contains("Mine.umap") && !side.contains("Elsewhere.umap"), "{side}");
-    assert!(!shown.contains("Mine.umap"), "the viewer's own lock is not another user's: {shown}");
+    let you = r#"color: var(--accent)"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span class="grow mono small">Content&#x2f;Mine.umap</span><span class="dim small">you</span>"#;
+    assert!(side.contains(you), "the viewer's own lock on a changed file is a \"you\" row: {side}");
+    assert!(!side.contains("Elsewhere.umap"), "{side}");
+    let in_box = &shown[..shown.find(r#"<div class="panel" style="align-self: start">"#).unwrap()];
+    assert!(!in_box.contains("Mine.umap"), "the viewer's own lock is not another user's: {in_box}");
     assert!(!shown.contains("Elsewhere.umap"), "a lock on a path the merge does not change does not hold it: {shown}");
     assert!(!body.contains(BOB), "a user id is never shown: {body}");
 }
@@ -674,6 +677,7 @@ async fn with_the_diff_unread_every_lock_others_hold_on_the_branch_counts_and_th
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
+    assert!(!body.contains("Locks in this merge request"), "the whole branch's locks are not this merge request's: {body}");
 }
 
 #[tokio::test]

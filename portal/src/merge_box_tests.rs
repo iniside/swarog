@@ -83,7 +83,7 @@ fn lock(path: &str) -> Lock {
 }
 
 fn kept(locks: &[&str], changed: Option<&HashSet<String>>) -> Vec<String> {
-    let held = Held { others: locks.iter().map(|path| lock(path)).collect(), more: false, whole_branch: false };
+    let held = Held { others: locks.iter().map(|path| lock(path)).collect(), mine: Vec::new(), more: false, whole_branch: false };
     held.on(changed).others.into_iter().map(|lock| lock.path).collect()
 }
 
@@ -216,16 +216,14 @@ fn row(handle: &str) -> HeldRow {
 fn the_locked_detail_names_each_holder_once_and_counts_the_locks() {
     let tail_one = "Ask them to release it; the merge push may wait on the lock.";
     let tail_many = "Ask them to release them; the merge push may wait on the locks.";
-    assert_eq!(locked_detail(&[row("bob")], false, false), format!("bob holds a lock on a changed file. {tail_one}"));
-    assert_eq!(locked_detail(&[row("bob"), row("bob")], false, false), format!("bob holds locks on 2 changed files. {tail_many}"));
+    assert_eq!(locked_detail(&[row("bob")], false), format!("bob holds a lock on a changed file. {tail_one}"));
+    assert_eq!(locked_detail(&[row("bob"), row("bob")], false), format!("bob holds locks on 2 changed files. {tail_many}"));
     let three = [row("bob"), row("cy"), row("dee"), row("cy")];
-    assert_eq!(locked_detail(&three, false, false), format!("bob, cy and dee hold locks on 4 changed files. {tail_many}"));
-    assert_eq!(locked_detail(&[row("bob"), row("")], false, false), format!("bob and others hold locks on 2 changed files. {tail_many}"));
-    assert_eq!(locked_detail(&[row("bob")], true, false), format!("bob holds locks on changed files. {tail_many}"), "more: no count");
-    assert_eq!(locked_detail(&[row("bob")], false, true), format!("bob holds a lock on a file on the branch. {tail_one}"));
-    assert_eq!(locked_detail(&[row("bob"), row("bob")], false, true), format!("bob holds locks on 2 files on the branch. {tail_many}"));
-    assert_eq!(locked_detail(&[row(""), row("")], false, false), "", "no holder named, no detail");
-    assert_eq!(locked_detail(&[], true, false), "");
+    assert_eq!(locked_detail(&three, false), format!("bob, cy and dee hold locks on 4 changed files. {tail_many}"));
+    assert_eq!(locked_detail(&[row("bob"), row("")], false), format!("bob and others hold locks on 2 changed files. {tail_many}"));
+    assert_eq!(locked_detail(&[row("bob")], true), format!("bob holds locks on changed files. {tail_many}"), "more: no count");
+    assert_eq!(locked_detail(&[row(""), row("")], false), "", "no holder named, no detail");
+    assert_eq!(locked_detail(&[], true), "");
 }
 
 fn reviewer(handle: &str, state: &str) -> Reviewer {

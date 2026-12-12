@@ -176,8 +176,11 @@
             <div class="small dim" style="margin-top: 6px">{{ approvals }}</div>
           </div>
           <div class="side-sec"><div class="k">Labels</div><div class="row">{% for label in head.labels %}<span class="lbl-chip">{{ label }}</span> {% endfor %}</div></div>
-          {%- if merge.held %}
+          {%- if merge.held_side %}
           <div class="side-sec"><div class="k">Locks in this merge request</div>
+            {%- for path in merge.mine %}
+            <div class="rv-row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; color: var(--accent)"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span class="grow mono small">{{ path }}</span><span class="dim small">you</span></div>
+            {%- endfor %}
             {%- for lock in merge.held %}
             <div class="rv-row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; color: var(--warn)"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span class="grow mono small">{{ lock.path }}</span><span class="dim small">{% if lock.handle %}{{ lock.handle }}{% else %}unknown holder{% endif %} · {{ lock.when }}</span></div>
             {%- endfor %}

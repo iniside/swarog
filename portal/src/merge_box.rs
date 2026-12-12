@@ -88,6 +88,8 @@ pub(crate) struct Reads {
 
 struct Held {
     others: Vec<Lock>,
+    /// The locks `session`'s user holds, kept to the same paths as `others`; drawn only in the sidebar.
+    mine: Vec<Lock>,
     /// The branch holds more locks than the one page read.
     more: bool,
     /// `others` holds every lock others hold on the branch, not only those on the paths the merge changes: the
@@ -100,10 +102,14 @@ impl Held {
     /// keeps them all and says so.
     fn on(mut self, changed: Option<&HashSet<String>>) -> Held {
         match changed {
-            Some(changed) => self.others.retain(|lock| {
-                let path = lock.path.trim_start_matches('/');
-                changed.contains(path) || changed.iter().any(|changed| under(path, changed))
-            }),
+            Some(changed) => {
+                let on_changed = |lock: &Lock| {
+                    let path = lock.path.trim_start_matches('/');
+                    changed.contains(path) || changed.iter().any(|changed| under(path, changed))
+                };
+                self.others.retain(on_changed);
+                self.mine.retain(on_changed);
+            }
             None => self.whole_branch = true,
         }
         self
@@ -140,7 +146,7 @@ pub(crate) async fn merge_diff(repo: &Repo<'_>, target: Bytes, source: Bytes) ->
     repo.diff(RevisionRef::Signature(target), RevisionRef::Signature(source)).await
 }
 
-/// The first page of the locks on the source branch, less those `session`'s user holds; none when the source branch
+/// The first page of the locks on the source branch, those `session`'s user holds apart; none when the source branch
 /// was not read, since `lore.locks` names a branch by name.
 async fn locks(portal: &Portal, session: &Session, token: &str, repository: &RepositoryId, source: Option<&str>) -> Option<Held> {
     let Some(source) = source else {
@@ -150,8 +156,8 @@ async fn locks(portal: &Portal, session: &Session, token: &str, repository: &Rep
     let page: Result<LockPage, OpError> = portal.gateway.locks(Some(token), repository, source, "").await;
     match page {
         Ok(page) => {
-            let others = page.locks.into_iter().filter(|lock| !is_mine(lock, &session.user_id)).collect();
-            Some(Held { others, more: !page.next.is_empty(), whole_branch: false })
+            let (mine, others): (Vec<Lock>, Vec<Lock>) = page.locks.into_iter().partition(|lock| is_mine(lock, &session.user_id));
+            Some(Held { others, mine, more: !page.next.is_empty(), whole_branch: false })
         }
         Err(error) => {
             tracing::warn!("the locks on {source:?} could not be read: {error}");
@@ -227,6 +233,11 @@ pub(crate) struct MergeBox {
     locks: Option<Check>,
     held: Vec<HeldRow>,
     held_more: bool,
+    /// The paths of the viewer's own locks on the changed files, for the sidebar only.
+    mine: Vec<String>,
+    /// The sidebar's "Locks in this merge request": some lock on a changed file is known, and `held` is not the
+    /// whole branch's.
+    held_side: bool,
     commands: Vec<Line>,
 }
 
@@ -346,9 +357,9 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// The `locked` head's detail for the locks others hold, `held` the ones read (`more`: the branch holds more), each
-/// holder named once in the order read and those accounts does not know as "others"; on the whole branch
-/// (`whole_branch`) the files are the branch's, not the changed ones. Empty when no lock read names its holder.
-fn locked_detail(held: &[HeldRow], more: bool, whole_branch: bool) -> String {
+/// holder named once in the order read and those accounts does not know as "others". Empty when no lock read names
+/// its holder.
+fn locked_detail(held: &[HeldRow], more: bool) -> String {
     let mut names: Vec<&str> = Vec::new();
     for row in held {
         if !row.handle.is_empty() && !names.contains(&row.handle.as_str()) {
@@ -369,13 +380,11 @@ fn locked_detail(held: &[HeldRow], more: bool, whole_branch: bool) -> String {
         None => String::new(),
     };
     let verb = if one_holder { "holds" } else { "hold" };
-    let files = if whole_branch { "files on the branch" } else { "changed files" };
     if held.len() == 1 && !more {
-        let file = if whole_branch { "a file on the branch" } else { "a changed file" };
-        return format!("{who} {verb} a lock on {file}. Ask them to release it; the merge push may wait on the lock.");
+        return format!("{who} {verb} a lock on a changed file. Ask them to release it; the merge push may wait on the lock.");
     }
     let count = if more { String::new() } else { format!("{} ", held.len()) };
-    format!("{who} {verb} locks on {count}{files}. Ask them to release them; the merge push may wait on the locks.")
+    format!("{who} {verb} locks on {count}changed files. Ask them to release them; the merge push may wait on the locks.")
 }
 
 /// What the box draws for `mr` with its branches `ends`, its `reviewers` and `approvals` text, with `reads` for an open one; `when` writes
@@ -418,6 +427,8 @@ pub(crate) fn merge_box(
         locks: None,
         held: Vec::new(),
         held_more: false,
+        mine: Vec::new(),
+        held_side: false,
         commands: Vec::new(),
     };
     match mr.state.as_str() {
@@ -451,7 +462,7 @@ pub(crate) fn merge_box(
             shown.locks = Some(Check { class: "muted", text });
             false
         }
-        Some(Held { others, more, whole_branch }) => {
+        Some(Held { others, mine, more, whole_branch }) => {
             let (none, one, many, scope) = if whole_branch {
                 ("No files locked by others", "file locked", "files locked", " on the branch; the changed files could not be read")
             } else {
@@ -475,7 +486,11 @@ pub(crate) fn merge_box(
                     handle: lock.owner_handle,
                 })
                 .collect();
-            shown.locked_detail = locked_detail(&shown.held, more, whole_branch);
+            shown.locked_detail = locked_detail(&shown.held, more);
+            if !whole_branch {
+                shown.mine = mine.into_iter().map(|lock| lock.path).collect();
+                shown.held_side = !shown.held.is_empty() || !shown.mine.is_empty();
+            }
             !shown.held.is_empty() || more
         }
     };
