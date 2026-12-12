@@ -13,7 +13,8 @@
 //! a purged user's id written as JSON null (the deleted mark `null-history-key` leaves) and never the id.
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
-//! without seeing the tombstone commits before the sweep reads that user's rows.
+//! without seeing the tombstone commits before the sweep reads that user's rows, then every item
+//! any entry may change in one id order, before the first entry.
 
 pub(crate) const PURGE_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION tracker.purge_entries()
@@ -152,12 +153,24 @@ DECLARE
     v_left bigint := p_per_fire;
     v_done bigint;
     v_total bigint := 0;
+    v_items_where text;
 BEGIN
     SELECT coalesce(array_agg(user_id ORDER BY user_id), '{}') INTO v_users
     FROM (SELECT user_id FROM tracker.purged_users WHERE swept_at IS NULL ORDER BY user_id LIMIT p_per_fire) pending;
     FOR v_key IN SELECT DISTINCT hashtext(u::text) FROM unnest(v_users) AS u ORDER BY 1 LOOP
         PERFORM pg_advisory_xact_lock(1953655669, v_key);
     END LOOP;
+    -- Every item an entry may change, locked once ORDER BY id FOR UPDATE before any entry runs, as a
+    -- vocabulary remap and tracker.delete_project lock items. Locking per entry would restart the id
+    -- order at each entry, and a remap holding a lower id than one entry locked would deadlock with
+    -- the next entry. The users' locks keep new rows from matching after this.
+    SELECT string_agg(format('(%s)', tracker.purge_predicate(e.col, e.action)), ' OR ' ORDER BY e.pos)
+        INTO v_items_where
+    FROM tracker.purge_entries() e WHERE e.tbl = 'items';
+    IF cardinality(v_users) > 0 THEN
+        EXECUTE format('SELECT 1 FROM tracker.items WHERE %s ORDER BY id FOR UPDATE', v_items_where)
+            USING v_users, v_users::text[];
+    END IF;
     FOR v_entry IN SELECT * FROM tracker.purge_entries() ORDER BY pos LOOP
         EXIT WHEN v_left <= 0;
         v_done := tracker.purge_entry(v_entry.tbl, v_entry.col, v_entry.action, v_users, v_left);

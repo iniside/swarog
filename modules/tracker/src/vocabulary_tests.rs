@@ -786,3 +786,84 @@ async fn a_rename_cut_off_after_its_first_transaction_leaves_a_state_remap_and_d
     assert_eq!((remapped, deleted, old_done), (Outcome::Remapped(1), Outcome::Ok, None));
     assert_eq!(items_done.iter().map(|it| it.2.as_str()).collect::<Vec<_>>(), ["vt-new"]);
 }
+
+#[tokio::test]
+async fn a_purge_sweep_and_a_remap_over_the_same_items_both_finish() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::purge::{sweep_tx, PER_FIRE};
+
+    const PURGED: &str = "00000000-0000-4000-8000-00000000d00e";
+    const LOW: &str = "00000000-0000-4000-8000-0000000000a1";
+    const MID: &str = "00000000-0000-4000-8000-0000000000a2";
+    const HIGH: &str = "00000000-0000-4000-8000-0000000000a3";
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-src", 40).await;
+    f.add_value(Kind::Type, "vt-dst", 41).await;
+    let p = f.voc_project().await;
+    f.insert_item(LOW, &p, 1, "bug").await;
+    f.insert_item(MID, &p, 2, "vt-src").await;
+    f.insert_item(HIGH, &p, 3, "vt-src").await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    // The old sweep locked HIGH through its owner entry, then LOW and MID through its delegate entry.
+    sqlx::query("UPDATE tracker.items SET delegate = $1::uuid WHERE id IN ($2::uuid, $3::uuid)")
+        .bind(PURGED)
+        .bind(LOW)
+        .bind(MID)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tracker.items SET owner = $1::uuid WHERE id = $2::uuid")
+        .bind(PURGED)
+        .bind(HIGH)
+        .execute(&pool)
+        .await
+        .unwrap();
+    f.archive_value(Kind::Type, "vt-src", true).await;
+    let version = f.value_version(Kind::Type, "vt-src").await;
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(PURGED).execute(&pool).await.unwrap();
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE").bind(LOW).execute(&mut *holder).await.unwrap();
+    let remap_done = AtomicBool::new(false);
+    let sweep = async {
+        let mut tx = pool.begin().await.unwrap();
+        let swept = sweep_tx(&mut tx, PER_FIRE).await;
+        if swept.is_ok() {
+            tx.commit().await.unwrap();
+        }
+        swept.map_err(|e| sqlstate(&e))
+    };
+    let remap = async {
+        lock_waiter("sweep_purged_users").await;
+        let remapped = store::remap(&f.pipe, Kind::Type, "vt-src", "vt-dst", version, OPERATOR).await;
+        remap_done.store(true, Ordering::SeqCst);
+        remapped.map_err(|e| format!("{e:?}"))
+    };
+    let release = async {
+        lock_waiter("sweep_purged_users").await;
+        // Until the remap waits for HIGH holding MID (the old sweep) or finishes (one id order).
+        for _ in 0..200 {
+            let (waiting,): (i64,) = sqlx::query_as(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%remap_value%'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting > 0 || remap_done.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        holder.rollback().await.unwrap();
+    };
+    let (swept, remapped, ()) = tokio::join!(sweep, remap, release);
+    let items = f.item_rows().await;
+    sqlx::query("DELETE FROM tracker.purged_users WHERE user_id = $1::uuid").bind(PURGED).execute(&pool).await.unwrap();
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert!(swept.is_ok(), "the sweep failed: {swept:?}");
+    assert_eq!(remapped, Ok(Outcome::Remapped(2)));
+    let types: Vec<&str> = items.iter().map(|it| it.2.as_str()).collect();
+    assert_eq!(types, ["bug", "vt-dst", "vt-dst"]);
+}
