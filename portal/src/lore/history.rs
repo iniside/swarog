@@ -4,12 +4,13 @@
 //! from the default branch since it forked. Every call is bounded and mapped like the rest of the
 //! client (D5b, D6).
 
-use lore_wire::lore::model::v1::Branch;
+use lore_wire::lore::model::v1::{Address, Branch};
+use lore_wire::lore::thin_client::v1::content_diff_response::Payload as ContentPayload;
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
 use lore_wire::lore::thin_client::v1::{
-    revision_diff_request, revision_info_request, Action, DiffChange, DiffConflict, Revision,
-    RevisionDiffRequest, RevisionInfoRequest,
+    revision_diff_request, revision_info_request, Action, ContentDiffHeader, ContentDiffRequest, DiffChange,
+    DiffConflict, Revision, RevisionDiffRequest, RevisionInfoRequest,
 };
 use lore_wire::urc::model::{BranchRevisionListRequest, Revision as ListedRevision};
 use lore_wire::urc::rpc_legacy::revision_service_client::RevisionServiceClient;
@@ -243,6 +244,36 @@ impl Lore {
         let (ahead, behind) =
             tokio::try_join!(self.history(repository, token, ahead), self.history(repository, token, behind))?;
         Ok(Some(Divergence { ahead: Count::of(&ahead), behind: Count::of(&behind) }))
+    }
+
+    /// The header of `ContentDiff` of the contents at `from` and `to`, 3-way over `base` when there is one: whether
+    /// they are binary and how many conflict regions the merge makes. The diff text is never read: the request caps
+    /// it at one byte, and the stream is dropped after its header.
+    pub(crate) async fn content_diff(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+        from: Address,
+        to: Address,
+        base: Option<Address>,
+    ) -> Result<ContentDiffHeader, LoreError> {
+        let message = ContentDiffRequest {
+            max_diff_size: Some(1),
+            address_from: Some(from),
+            address_to: Some(to),
+            address_base: base,
+            ..Default::default()
+        };
+        let request = self.request(message, Some(repository), token)?;
+        let mut client = ThinClientServiceClient::new(self.channel.clone());
+        self.bounded(async move {
+            let mut stream = client.content_diff(request).await?.into_inner();
+            match stream.message().await?.and_then(|answer| answer.payload) {
+                Some(ContentPayload::Header(header)) => Ok(header),
+                _ => Err(tonic::Status::data_loss("loreserver ContentDiff: the stream did not start with its header").into()),
+            }
+        })
+        .await
     }
 }
 

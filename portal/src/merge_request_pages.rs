@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
@@ -14,16 +15,21 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
+use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
-use crate::browse_pages::{failed, now_ms, page, signed_in};
+use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer};
 use crate::gateway::OpError;
-use crate::lore::browse::BrowseError;
+use crate::lore::browse::{not_found, BrowseError, Repo};
+use crate::lore::history::Count;
 use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_box::{self, MergeBox, Reads};
-use crate::pages::{ago, encode_path, rfc3339_ms};
+use crate::merge_request_files::{build, compare_from, Built, Shown as Files};
+use crate::merge_request_revisions::{fork_point, source_history};
+use crate::pages::{ago, encode_path, rfc3339_ms, size};
+use crate::pages_history::{unhex, Binary, Diffs, DIFF_CAP_LABEL};
 use crate::session::Session;
 use crate::views::{initials, User};
 use crate::{markdown, Portal};
@@ -178,6 +184,26 @@ struct May {
     comment: bool,
 }
 
+/// The Details panel's binary totals: what the asset files grew and shrank by.
+#[derive(Serialize)]
+struct BinaryLine {
+    added: String,
+    removed: String,
+}
+
+/// What the page counts of the merge request beside its comments, each none when its read failed or missed
+/// [`COUNT_BUDGET`], so the page leaves it out, never shows a wrong number.
+#[derive(Default)]
+struct Counts {
+    /// The source's revisions back to its fork point from the target branch: "18", or "100+" past one history page;
+    /// none without a fork point.
+    revisions: Option<String>,
+    /// The changed files the Files changed tab lists: "9", or "1,000+" past the diff's cap.
+    files: Option<String>,
+    /// The asset files' binary totals; none with no asset file, or when a changed file was not read.
+    binary: Option<BinaryLine>,
+}
+
 #[derive(Serialize)]
 struct ConversationPage {
     title: String,
@@ -188,6 +214,12 @@ struct ConversationPage {
     cursor: String,
     head: Head,
     tab: &'static str,
+    /// The tab counts and the Details lines; see [`Counts`].
+    files_count: Option<String>,
+    revisions_count: Option<String>,
+    /// The head's "18 revisions"; none when the revisions were not counted.
+    revisions_text: Option<String>,
+    binary: Option<BinaryLine>,
     threads: Vec<Thread>,
     later: Option<String>,
     first: Option<String>,
@@ -338,13 +370,14 @@ struct Input<'a> {
     view: MergeRequestView,
     ends: Ends,
     reads: Option<Reads>,
+    counts: Counts,
     kept: Kept,
     banner: Option<Banner>,
     now: u64,
 }
 
 fn conversation(input: Input<'_>) -> ConversationPage {
-    let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, kept, banner, now } = input;
+    let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, counts, kept, banner, now } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let open = mr.state == "open";
@@ -376,6 +409,12 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         cursor: cursor.to_string(),
         head,
         tab: "conversation",
+        files_count: counts.files,
+        revisions_text: counts.revisions.as_ref().map(|count| {
+            if count == "1" { "1 revision".to_string() } else { format!("{count} revisions") }
+        }),
+        revisions_count: counts.revisions,
+        binary: counts.binary,
         threads,
         later,
         first,
@@ -448,6 +487,71 @@ pub(crate) async fn read_merge_request(
     Ok(Read { repository, token, view, repo_name, ends })
 }
 
+/// The counts of `mr` with its branches `ends`, read together within [`COUNT_BUDGET`]: one history read from the
+/// source head back to the fork point, and the files diff the Files changed tab shows (from the fork point, else the
+/// base head) with the content of its first files for the binary totals.
+async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest, ends: &Ends) -> Counts {
+    let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
+    let read = async {
+        let source = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
+        let source = Bytes::from(source);
+        let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+        let fork = fork_point(ends);
+        let forked = fork.is_some();
+        let base = match fork.clone() {
+            Some(fork) => fork,
+            None => Bytes::from(unhex(&mr.base_head).ok_or_else(|| not_found(format_args!("base head {:?} is not hex", mr.base_head)))?),
+        };
+        let revisions = async {
+            let fork = fork?;
+            match tokio::time::timeout_at(deadline, source_history(&repo, ends.source.as_ref(), source.clone(), Some(fork))).await {
+                Ok(Ok(history)) => Some(Count { revisions: history.revisions.len(), more: history.more }.label()),
+                Ok(Err(error)) => {
+                    tracing::warn!("the revisions of merge request {} could not be counted: {error}", mr.id);
+                    None
+                }
+                Err(_) => {
+                    tracing::warn!("the revisions of merge request {} were not counted within {COUNT_BUDGET:?}", mr.id);
+                    None
+                }
+            }
+        };
+        let files = async {
+            let built = async { build(compare_from(&repo, base, source.clone(), forked, deadline).await?).await };
+            match tokio::time::timeout_at(deadline, built).await {
+                Ok(Ok(Files { built: Built { diffs: Diffs { binary, .. }, count, .. }, cut, .. })) => {
+                    let files = if cut { format!("{DIFF_CAP_LABEL}+") } else { count.to_string() };
+                    let binary = binary.filter(|binary| binary.files > 0).map(|Binary { added, removed, .. }| {
+                        BinaryLine { added: size(added), removed: size(removed) }
+                    });
+                    (Some(files), binary)
+                }
+                Ok(Err(error)) => {
+                    tracing::warn!("the files of merge request {} could not be counted: {error}", mr.id);
+                    (None, None)
+                }
+                Err(_) => {
+                    tracing::warn!("the files of merge request {} were not counted within {COUNT_BUDGET:?}", mr.id);
+                    (None, None)
+                }
+            }
+        };
+        let (revisions, (files, binary)) = tokio::join!(revisions, files);
+        Ok::<_, BrowseError>(Counts { revisions, files, binary })
+    };
+    match tokio::time::timeout_at(deadline, read).await {
+        Ok(Ok(counts)) => counts,
+        Ok(Err(error)) => {
+            tracing::warn!("merge request {} could not be counted: {error}", mr.id);
+            Counts::default()
+        }
+        Err(_) => {
+            tracing::warn!("merge request {} was not counted within {COUNT_BUDGET:?}", mr.id);
+            Counts::default()
+        }
+    }
+}
+
 /// The page `at` names, read again, with `status`.
 async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
     let Read { repository, token, view, repo_name, ends } =
@@ -456,7 +560,10 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
             Err(response) => return *response,
         };
     let hex = repository.hex();
-    let reads = merge_box::read(portal, session, &token, repository, &view.merge_request, &ends).await;
+    let (reads, counts) = tokio::join!(
+        merge_box::read(portal, session, &token, repository, &view.merge_request, &ends),
+        counts(portal, session, repository, &view.merge_request, &ends),
+    );
     let model = conversation(Input {
         session,
         user: signed_in(portal, Some(session)).await,
@@ -466,6 +573,7 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
         view,
         ends,
         reads,
+        counts,
         kept,
         banner,
         now: now_ms(),

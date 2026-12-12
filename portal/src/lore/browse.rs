@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use lore_wire::lore::model::v1::{Address, Branch};
-use lore_wire::lore::thin_client::v1::{Revision, TreeNode};
+use lore_wire::lore::thin_client::v1::{ContentDiffHeader, Revision, TreeNode};
 
 use super::content::Content;
 use super::history::{Diff, Divergence, History, HistoryQuery, RevisionRef};
@@ -226,6 +226,16 @@ impl<'a> Repo<'a> {
 
     pub(crate) async fn diff(&self, from: RevisionRef, to: RevisionRef) -> Result<Diff, BrowseError> {
         Ok(self.lore.diff(&self.id, &self.token, from, to).await?)
+    }
+
+    /// The header of the content diff of `from` and `to` over `base`; see [`Lore::content_diff`].
+    pub(crate) async fn content_diff(
+        &self,
+        from: Address,
+        to: Address,
+        base: Option<Address>,
+    ) -> Result<ContentDiffHeader, BrowseError> {
+        Ok(self.lore.content_diff(&self.id, &self.token, from, to, base).await?)
     }
 
     pub(crate) async fn history(&self, query: HistoryQuery) -> Result<History, BrowseError> {

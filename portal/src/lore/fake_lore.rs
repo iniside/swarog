@@ -3,7 +3,7 @@
 //! answers from its state, and can refuse every call with one status or take every call and
 //! never answer. Its `Get` answers from a blob map or a canned answer per hash, in a scripted
 //! order when given one. Its `BranchRevisionList` walks a revision graph the way loreserver's
-//! `list_revisions` does.
+//! `list_revisions` does. Its `ContentDiff` answers a canned header per `to` address.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -98,6 +98,12 @@ pub(crate) struct State {
     /// Every `BranchRevisionList` call that walks the branch with this id, or from the revision with this signature, is
     /// answered after this wait.
     pub(crate) late_history: Option<(Vec<u8>, Duration)>,
+    /// `ContentDiff`'s header for a request whose `address_to` has a hash here; any other request is `NOT_FOUND`.
+    pub(crate) content_diffs: HashMap<Vec<u8>, thin::ContentDiffHeader>,
+    /// The `ContentDiff` requests, in order.
+    pub(crate) content_diff_requests: Vec<thin::ContentDiffRequest>,
+    /// Every `ContentDiff` call is answered after this wait.
+    pub(crate) late_content_diff: Option<Duration>,
     /// The indexes in `trees` of the endless `RevisionTree` streams that have sent all of `tree`.
     pub(crate) drained: Vec<usize>,
     pub(crate) seen: Vec<Seen>,
@@ -386,8 +392,21 @@ impl ThinClientService for FakeLore {
         Ok(Response::new(Box::pin(level.chain(drained).chain(futures::stream::pending()))))
     }
 
-    async fn content_diff(&self, _: Request<thin::ContentDiffRequest>) -> Answer<Self::ContentDiffStream> {
-        unimplemented()
+    async fn content_diff(&self, request: Request<thin::ContentDiffRequest>) -> Answer<Self::ContentDiffStream> {
+        self.take("ContentDiff", &request).await?;
+        let (header, late) = {
+            let mut state = self.state.lock().unwrap();
+            state.content_diff_requests.push(request.get_ref().clone());
+            let to = request.get_ref().address_to.as_ref().map(|a| a.hash.to_vec()).unwrap_or_default();
+            (state.content_diffs.get(&to).cloned(), state.late_content_diff)
+        };
+        if let Some(wait) = late {
+            tokio::time::sleep(wait).await;
+        }
+        let header = header.ok_or_else(|| Status::not_found("no such content"))?;
+        Ok(Response::new(stream(vec![thin::ContentDiffResponse {
+            payload: Some(thin::content_diff_response::Payload::Header(header)),
+        }])))
     }
 
     async fn revision_info(&self, request: Request<thin::RevisionInfoRequest>) -> Answer<thin::RevisionInfoResponse> {
