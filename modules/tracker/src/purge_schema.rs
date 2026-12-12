@@ -4,7 +4,8 @@
 //! of that user left, so a user with more rows is finished by later fires. An item change bumps the
 //! item's `version` and writes a `purge` history row with a NULL actor that names the field
 //! cleared, never the id; `clear-item-deleted` and `clear-history-deleted` also set the column's
-//! `<col>_deleted` mark.
+//! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's or link's column (and
+//! the mark) with no item version or history: a NULL author or link creator already reads as deleted.
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
 //! without seeing the tombstone commits before the sweep reads that user's rows.
@@ -21,7 +22,11 @@ LANGUAGE sql IMMUTABLE AS $$
            (6, 'item_history', 'actor', 'clear-history'),
            (7, 'item_history', 'on_behalf_of', 'clear-history-deleted'),
            (8, 'item_history', 'owner', 'null-history-key'),
-           (9, 'item_history', 'delegate', 'null-history-key')
+           (9, 'item_history', 'delegate', 'null-history-key'),
+           (10, 'comments', 'author', 'clear-row'),
+           (11, 'comments', 'on_behalf_of', 'clear-row-deleted'),
+           (12, 'links', 'created_by', 'clear-row'),
+           (13, 'links', 'on_behalf_of', 'clear-row-deleted')
 $$;
 
 -- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].
@@ -66,6 +71,13 @@ BEGIN
             p_col,
             CASE WHEN p_action = 'clear-history-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
             v_where)
+            USING p_users, p_users::text[], p_limit;
+    ELSIF p_action IN ('clear-row', 'clear-row-deleted') THEN
+        EXECUTE format(
+            'UPDATE tracker.%I SET %I = NULL%s WHERE id IN (SELECT id FROM tracker.%I WHERE %s ORDER BY id LIMIT $3)',
+            p_tbl, p_col,
+            CASE WHEN p_action = 'clear-row-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
+            p_tbl, v_where)
             USING p_users, p_users::text[], p_limit;
     ELSIF p_action = 'null-history-key' THEN
         EXECUTE format(

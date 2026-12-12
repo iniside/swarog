@@ -1,14 +1,16 @@
 //! The item writes, each one transaction: lock the users of the write and check their tombstones,
-//! lock the item row, check `p_expected` against its version, then change it, bump the version and
+//! lock the project row `FOR KEY SHARE` (so `tracker.delete_project` waits for the write), lock the item row, check `p_expected` against its version, then change it, bump the version and
 //! write one history row with the changed fields. A write answers a status, a detail and, for
 //! `ok`, the item as `tracker.item_columns` reads it after the change.
 
 pub(crate) const ITEM_WRITE_DDL: &str = r#"
 -- NULL is a field not given; p_clear names the fields to clear. Only the flags a write adds
--- are checked live, so a flag archived while on the item may stay.
+-- are checked live, so a flag archived while on the item may stay. A changed body links the
+-- item keys p_keys/p_ns as mentions (tracker.add_mentions), named in the same history row.
 CREATE OR REPLACE FUNCTION tracker.set_item_fields(
-    p_item uuid, p_expected bigint, p_title text, p_body text, p_type text, p_priority text, p_flags text[],
-    p_area uuid, p_owner uuid, p_delegate uuid, p_clear text[], p_actor uuid, p_on_behalf_of uuid, p_model text)
+    p_item uuid, p_project uuid, p_expected bigint, p_title text, p_body text, p_type text, p_priority text, p_flags text[],
+    p_area uuid, p_owner uuid, p_delegate uuid, p_clear text[], p_actor uuid, p_on_behalf_of uuid, p_model text,
+    p_keys text[], p_ns bigint[], p_all boolean, p_readable uuid[])
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
               out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
@@ -22,12 +24,14 @@ DECLARE
     v_refusal text;
     v_live text;
     v_at timestamptz;
+    v_links jsonb;
 BEGIN
     v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]);
     IF v_user IS NOT NULL THEN
         out_status := 'purged'; out_detail := v_user::text; RETURN NEXT; RETURN;
     END IF;
-    SELECT * INTO v_old FROM tracker.items i WHERE i.id = p_item FOR UPDATE;
+    PERFORM 1 FROM tracker.projects WHERE id = p_project FOR KEY SHARE;
+    SELECT * INTO v_old FROM tracker.items i WHERE i.id = p_item AND i.project_id = p_project FOR UPDATE;
     IF NOT FOUND THEN
         out_status := 'gone'; RETURN NEXT; RETURN;
     END IF;
@@ -63,16 +67,25 @@ BEGIN
         flags = v_new.flags, area_id = v_new.area_id, owner = v_new.owner, delegate = v_new.delegate,
         version = version + 1, updated_at = now()
     WHERE id = p_item RETURNING version, updated_at INTO v_new.version, v_at;
+    IF v_changes ? 'body' THEN
+        v_links := tracker.add_mentions(p_item, p_keys, p_ns, p_all, p_readable, NULL, p_actor, p_on_behalf_of, p_model);
+        IF v_links IS NOT NULL THEN
+            v_changes := v_changes || jsonb_build_object('links', jsonb_build_array(NULL::jsonb, v_links));
+        END IF;
+    END IF;
     INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
     VALUES (p_item, v_new.version, p_actor, p_on_behalf_of, p_model, v_at, 'set-fields', v_changes);
     RETURN QUERY SELECT 'ok'::text, NULL::text, c.* FROM tracker.item_columns(p_item) c;
 END;
 $$;
 
--- p_may_decide: the actor holds decide on the item's project.
+-- p_may_decide: the actor holds decide on the item's project. duplicate needs an outgoing duplicates
+-- link, blocked an incoming blocks link from an item whose project the actor reads (granted and
+-- public, p_all, or in p_readable); the link row found stays locked FOR KEY SHARE, so no unlink
+-- commits under the transition. The link is checked at the transition only.
 CREATE OR REPLACE FUNCTION tracker.set_item_state(
-    p_item uuid, p_expected bigint, p_state text, p_subject text, p_may_decide boolean, p_actor uuid,
-    p_on_behalf_of uuid, p_model text)
+    p_item uuid, p_project uuid, p_expected bigint, p_state text, p_subject text, p_may_decide boolean, p_actor uuid,
+    p_on_behalf_of uuid, p_model text, p_all boolean, p_readable uuid[])
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
               out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
@@ -88,7 +101,8 @@ BEGIN
     IF v_user IS NOT NULL THEN
         out_status := 'purged'; out_detail := v_user::text; RETURN NEXT; RETURN;
     END IF;
-    SELECT * INTO v_old FROM tracker.items i WHERE i.id = p_item FOR UPDATE;
+    PERFORM 1 FROM tracker.projects WHERE id = p_project FOR KEY SHARE;
+    SELECT * INTO v_old FROM tracker.items i WHERE i.id = p_item AND i.project_id = p_project FOR UPDATE;
     IF NOT FOUND THEN
         out_status := 'gone'; RETURN NEXT; RETURN;
     END IF;
@@ -101,9 +115,23 @@ BEGIN
     IF v_old.state = 'needs-decision' AND p_state <> 'needs-decision' AND NOT p_may_decide THEN
         out_status := 'decide'; RETURN NEXT; RETURN;
     END IF;
-    -- No link exists yet, so neither state can be entered.
-    IF p_state IN ('duplicate', 'blocked') THEN
-        out_status := 'link'; out_detail := p_state; RETURN NEXT; RETURN;
+    IF p_state = 'duplicate' THEN
+        PERFORM 1 FROM tracker.links l
+        WHERE l.from_kind = 'item' AND l.from_id = p_item::text AND l.kind = 'duplicates'
+        LIMIT 1 FOR KEY SHARE;
+        IF NOT FOUND THEN
+            out_status := 'link'; out_detail := p_state; RETURN NEXT; RETURN;
+        END IF;
+    ELSIF p_state = 'blocked' THEN
+        PERFORM 1 FROM tracker.links l
+        JOIN tracker.items fi ON fi.id = l.from_id::uuid
+        JOIN tracker.projects fp ON fp.id = fi.project_id
+        WHERE l.to_kind = 'item' AND l.to_id = p_item::text AND l.kind = 'blocks' AND l.from_kind = 'item'
+          AND ((fp.granted AND fp.public) OR p_all OR fp.id = ANY(p_readable))
+        LIMIT 1 FOR KEY SHARE OF l;
+        IF NOT FOUND THEN
+            out_status := 'link'; out_detail := p_state; RETURN NEXT; RETURN;
+        END IF;
     END IF;
 
     v_new := v_old;

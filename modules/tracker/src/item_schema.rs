@@ -7,6 +7,12 @@
 //! `claimed_for`. `decision_subject` is set exactly while the item is `needs-decision`. `search` is
 //! the title and body under the `simple` text search configuration, which stems nothing.
 //!
+//! The create locks its project row `FOR NO KEY UPDATE`: it serializes the creates of the project
+//! and waits for `tracker.delete_project`'s `FOR UPDATE`, while a link write in another project
+//! that names an item here takes `FOR KEY SHARE` beside it, so two creates mentioning each other's
+//! projects never deadlock. The item keys of its body become `mentions` links (`link_schema.rs`)
+//! named in history row 1's changes as `"links": [null, added]`.
+//!
 //! A create without `distinct_because` reads the project's open items close to its title after it
 //! locks the project row, so of two creates of one title the second reads the first and answers it
 //! as a candidate; the open states, the similarity threshold (set local to the create's transaction)
@@ -157,7 +163,8 @@ $$;
 CREATE OR REPLACE FUNCTION tracker.create_item(
     p_project uuid, p_title text, p_body text, p_type text, p_priority text, p_flags text[], p_area uuid,
     p_owner uuid, p_delegate uuid, p_actor uuid, p_on_behalf_of uuid, p_model text, p_distinct_because text,
-    p_closed text[], p_threshold real, p_limit integer)
+    p_closed text[], p_threshold real, p_limit integer, p_keys text[], p_ns bigint[], p_all boolean,
+    p_readable uuid[])
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_key text, out_at text, out_title text,
               out_state text, out_score real)
 LANGUAGE plpgsql VOLATILE AS $$
@@ -170,6 +177,7 @@ DECLARE
     v_n bigint;
     v_id uuid := gen_random_uuid();
     v_at timestamptz;
+    v_links jsonb;
 BEGIN
     -- Of the users of the write the actor comes first, so a deleted caller is answered as such.
     v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]);
@@ -178,7 +186,7 @@ BEGIN
         RETURN;
     END IF;
 
-    SELECT p.key, p.granted INTO v_key, v_granted FROM tracker.projects p WHERE p.id = p_project FOR UPDATE;
+    SELECT p.key, p.granted INTO v_key, v_granted FROM tracker.projects p WHERE p.id = p_project FOR NO KEY UPDATE;
     IF NOT FOUND THEN
         RETURN QUERY SELECT 'gone'::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::real;
         RETURN;
@@ -213,6 +221,7 @@ BEGIN
     VALUES (v_id, p_project, v_n, p_title, p_body, p_type, p_priority, p_flags, p_area, p_owner, p_delegate,
             p_actor, p_on_behalf_of, p_model)
     RETURNING created_at INTO v_at;
+    v_links := tracker.add_mentions(v_id, p_keys, p_ns, p_all, p_readable, NULL, p_actor, p_on_behalf_of, p_model);
     INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
     VALUES (v_id, 1, p_actor, p_on_behalf_of, p_model, v_at, 'create', jsonb_build_object(
         'title', jsonb_build_array(NULL::text, p_title),
@@ -225,7 +234,9 @@ BEGIN
         'owner', jsonb_build_array(NULL::text, p_owner::text),
         'delegate', jsonb_build_array(NULL::text, p_delegate::text))
         || CASE WHEN p_distinct_because IS NULL THEN '{}'::jsonb
-                ELSE jsonb_build_object('distinct_because', jsonb_build_array(NULL::text, p_distinct_because)) END);
+                ELSE jsonb_build_object('distinct_because', jsonb_build_array(NULL::text, p_distinct_because)) END
+        || CASE WHEN v_links IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('links', jsonb_build_array(NULL::jsonb, v_links)) END);
     RETURN QUERY SELECT 'ok'::text, NULL::text, v_id::text, v_key || '-' || v_n, tracker.utc_text(v_at), NULL::text,
                         NULL::text, NULL::real;
 END;

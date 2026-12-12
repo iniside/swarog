@@ -34,7 +34,7 @@ async fn project(f: &Fixture, key: &str) -> String {
 
 async fn get(f: &Fixture, user: &str, key: &str) -> Result<trackerapi::Item, opsapi::Error> {
     let items: &dyn Items = &f.projects;
-    items.get_item(who(user), key.into()).await
+    items.get_item(who(user), key.into()).await.map(|detail| detail.item)
 }
 
 /// The vocabulary tables; one archived `test-archived` row each is planted and removed.

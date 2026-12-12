@@ -323,13 +323,14 @@ pub(crate) struct Fixture {
     _lock: tokio::sync::MutexGuard<'static, ()>,
 }
 
-/// An empty `tracker.items` and `tracker.projects`, held for the test against the schema tests' drops. `ALICE` holds
+/// An empty `tracker.links`, `tracker.items` (and so comments) and `tracker.projects`, held for the test against the schema tests' drops. `ALICE` holds
 /// the global create-project; ALICE, BOB and CAROL have handles.
 pub(crate) async fn fixture() -> Fixture {
     let lock = DB_LOCK.lock().await;
     assert!(!testdb::skip_allowed(), "tracker tests require strict testdb");
     let pool = testdb::test_pool().await.expect("live Postgres required");
     migrate(&pool).await.unwrap();
+    sqlx::query("DELETE FROM tracker.links").execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM tracker.items").execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM tracker.projects").execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM tracker.purged_users").execute(&pool).await.unwrap();

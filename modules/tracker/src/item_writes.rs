@@ -5,9 +5,10 @@
 
 use authzapi::Principal;
 use opsapi::Error;
-use trackerapi::{Item, CLEARABLE, DECIDE, MAX_SUBJECT_BYTES, STATES, STATE_NEEDS_DECISION, WRITE};
+use trackerapi::{Item, CLEARABLE, DECIDE, MAX_SUBJECT_BYTES, STATES, STATE_BLOCKED, STATE_NEEDS_DECISION, WRITE};
 
 use crate::item_store::{self, ItemRow, Written};
+use crate::link_store::{Mentions, Scope};
 use crate::items::{
     check_fields, check_handles, check_model, flag_set, id_of, item_of, purged, refused, GivenFields, Named, MAY_NOT_WRITE,
     UNKNOWN_ITEM,
@@ -119,7 +120,7 @@ fn landed(written: Written, caller: &Principal, stored: &[(&str, &str)]) -> Resu
         Written::MayNotDecide => Err(Error::forbidden(MAY_NOT_DECIDE)),
         Written::NeedsLink(state) => Err(Error::invalid(match state.as_str() {
             "duplicate" => "state: duplicate needs an outgoing duplicates link",
-            _ => "state: blocked needs an incoming blocks link",
+            _ => "state: blocked needs an incoming blocks link from an item the caller reads",
         })),
         Written::Refused { what, live } => Err(refused(what, &live)),
         Written::Unexpected(status) => {
@@ -143,12 +144,17 @@ impl Projects {
         let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of).await?;
         let owner = self.named_member("owner", &project.id, write.owner).await?;
         let delegate = self.named_member("delegate", &project.id, write.delegate).await?;
+        let mentions = match write.body.is_empty() {
+            true => Mentions::default(),
+            false => self.mentions(&caller, &held, &project.id, &write.body).await?,
+        };
         let mut handles = self.item_handles(&item).await?;
         for Named { id, handle } in [&owner, &delegate].into_iter().flatten().cloned() {
             handles.insert(id, handle);
         }
         let stored = item_store::FieldsWrite {
             item: item.id,
+            project: project.id.clone(),
             expected_version: write.expected_version,
             title: write.title,
             body: write.body,
@@ -162,6 +168,7 @@ impl Projects {
             actor: caller.id.clone(),
             on_behalf_of: id_of(&on_behalf_of),
             model: write.model,
+            mentions,
         };
         let written = item_store::set_fields(&self.pipe, &stored, &item.key, &project.id).await.map_err(internal)?;
         let named = [("on_behalf_of", &*stored.on_behalf_of), ("owner", &*stored.owner), ("delegate", &*stored.delegate)];
@@ -180,12 +187,18 @@ impl Projects {
             return Err(stale(item.version));
         }
         let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of).await?;
+        // Only blocks links from items the caller reads let it enter blocked.
+        let scope = match write.state == STATE_BLOCKED {
+            true => self.read_scope(&caller, &held, &project.id).await?,
+            false => Scope::default(),
+        };
         let mut handles = self.item_handles(&item).await?;
         if let Some(Named { id, handle }) = on_behalf_of.clone() {
             handles.insert(id, handle);
         }
         let stored = item_store::StateWrite {
             item: item.id,
+            project: project.id.clone(),
             expected_version: write.expected_version,
             state: write.state,
             subject: write.subject,
@@ -193,6 +206,7 @@ impl Projects {
             actor: caller.id.clone(),
             on_behalf_of: id_of(&on_behalf_of),
             model: write.model,
+            scope,
         };
         let written = item_store::set_state(&self.pipe, &stored, &item.key, &project.id).await.map_err(internal)?;
         let row = landed(written, &caller, &[("on_behalf_of", &*stored.on_behalf_of)])?;

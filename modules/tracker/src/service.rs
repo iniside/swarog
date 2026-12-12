@@ -158,7 +158,7 @@ impl Projects {
     }
 
     /// Every resource on which `caller` holds [`READ`]; `None` when its global role holds it.
-    async fn read_grants(&self, caller: &Principal) -> Result<Option<Vec<String>>, Error> {
+    pub(crate) async fn read_grants(&self, caller: &Principal) -> Result<Option<Vec<String>>, Error> {
         let mut ids = Vec::new();
         let mut cursor = None;
         loop {

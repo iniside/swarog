@@ -76,7 +76,7 @@ async fn set_state(f: &Fixture, user: &str, item: &Item, state: &str, subject: &
 
 async fn get(f: &Fixture, key: &str) -> Item {
     let items: &dyn Items = &f.projects;
-    items.get_item(who(ALICE), key.into()).await.unwrap()
+    items.get_item(who(ALICE), key.into()).await.unwrap().item
 }
 
 #[tokio::test]
@@ -276,7 +276,7 @@ async fn leaving_needs_decision_needs_decide_held_by_the_caller() {
 }
 
 #[tokio::test]
-async fn the_subject_goes_with_needs_decision_and_linked_states_are_refused() {
+async fn the_subject_goes_with_needs_decision_and_linked_states_need_their_links() {
     let f = fixture().await;
     let swg = project(&f).await;
     let item = f.create_item(ALICE, new_item(&swg, "t")).await.unwrap();
@@ -292,9 +292,21 @@ async fn the_subject_goes_with_needs_decision_and_linked_states_are_refused() {
     assert_refused(
         set_state(&f, BOB, &item, STATE_BLOCKED, "", "").await,
         Status::Invalid,
-        "state: blocked needs an incoming blocks link",
+        "state: blocked needs an incoming blocks link from an item the caller reads",
     );
     assert_eq!(get(&f, &item.key).await, item);
+
+    let items: &dyn Items = &f.projects;
+    let other = f.create_item(ALICE, new_item(&swg, "u")).await.unwrap();
+    let link = |from: &Item, kind: &str, to: &Item| {
+        items.link(who(BOB), from.key.clone(), kind.into(), String::new(), to.key.clone(), String::new(), String::new())
+    };
+    link(&item, "duplicates", &other).await.unwrap();
+    let item = get(&f, &item.key).await;
+    assert_eq!(set_state(&f, BOB, &item, STATE_DUPLICATE, "", "").await.unwrap().state, STATE_DUPLICATE);
+    link(&item, "blocks", &other).await.unwrap();
+    let other = get(&f, &other.key).await;
+    assert_eq!(set_state(&f, BOB, &other, STATE_BLOCKED, "", "").await.unwrap().state, STATE_BLOCKED);
 }
 
 #[tokio::test]

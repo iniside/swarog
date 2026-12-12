@@ -1,7 +1,8 @@
 //! The item create and read (`trackerapi::Items`; the other writes are `item_writes.rs`). Every
 //! handle a write names resolves, and its user's role on the project is checked, before the write's
 //! one statement (`tracker.create_item`), which locks the users, checks their tombstones, locks the
-//! project row and checks the vocabulary and the area.
+//! project row and checks the vocabulary and the area. The item keys its body mentions are linked
+//! in that statement (`links.rs`); `get` adds the comments and links (`link_store.rs`).
 
 #![allow(clippy::too_many_arguments)]
 
@@ -11,12 +12,14 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, CreateResult, Item, Items, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    check_key, Comment, CreateResult, Item, ItemDetail, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
     MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::item_writes::{SetFields, SetState};
+use crate::link_store;
+use crate::links::{comment_of, link_of, LinkWrite};
 use crate::members::UNKNOWN_USER_NAME;
 use crate::service::{authz, holds, internal, is_project_action, is_uuid, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED};
 use crate::store::ProjectRow;
@@ -115,7 +118,7 @@ fn check_create(new: &CreateItem) -> Result<(), Error> {
 }
 
 /// `KEY-n` as the project key and `n`; `None` for anything else.
-fn parse_key(key: &str) -> Option<(&str, i64)> {
+pub(crate) fn parse_key(key: &str) -> Option<(&str, i64)> {
     let (project, n) = key.rsplit_once('-')?;
     check_key(project).ok()?;
     if n.is_empty() || n.starts_with('0') || !n.bytes().all(|b| b.is_ascii_digit()) {
@@ -163,7 +166,7 @@ pub(crate) fn purged(user: &str, caller: &Principal, stored: &[(&str, &str)]) ->
     Error::invalid(format!("{field}: the user is deleted"))
 }
 
-fn shown(handles: &HashMap<String, String>, id: &Option<String>) -> String {
+pub(crate) fn shown(handles: &HashMap<String, String>, id: &Option<String>) -> String {
     match id {
         Some(id) => handles.get(id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
         None => String::new(),
@@ -203,6 +206,7 @@ impl Projects {
             Some(owner) => Some(owner),
             None => on_behalf_of.clone(),
         };
+        let mentions = self.mentions(&caller, &held, &row.id, &new.body).await?;
         let creator = self.handles(vec![caller.id.clone()]).await?.remove(&caller.id);
         let creator = Named { id: caller.id.clone(), handle: creator.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()) };
         let owner = owner.unwrap_or_else(|| creator.clone());
@@ -221,6 +225,7 @@ impl Projects {
             on_behalf_of: id_of(&on_behalf_of),
             model: new.model,
             distinct_because: new.distinct_because,
+            mentions,
         };
         let (id, key, at) = match item_store::create(&self.pipe, &stored).await.map_err(internal)? {
             Created::Item { id, key, at } => (id, key, at),
@@ -287,10 +292,31 @@ impl Projects {
         self.handles(ids).await
     }
 
-    pub(crate) async fn item_get(&self, caller: Principal, key: String) -> Result<Item, Error> {
-        let (_, _, item) = self.readable_item(&caller, &key).await?;
-        let handles = self.item_handles(&item).await?;
-        Ok(item_of(item, &handles))
+    /// The item with its newest comments and the links whose other end the caller reads, the
+    /// projects it reads looked up once.
+    pub(crate) async fn item_get(&self, caller: Principal, key: String) -> Result<ItemDetail, Error> {
+        let (project, held, item) = self.readable_item(&caller, &key).await?;
+        let scope = self.read_scope(&caller, &held, &project.id).await?;
+        let ((comments, more_comments), (links, more_links)) = tokio::try_join!(
+            link_store::comments(&self.pipe, &item.id),
+            link_store::links(&self.pipe, &item.id, &item.key, &scope),
+        )
+        .map_err(internal)?;
+        let users = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of].into_iter().cloned();
+        let users = users
+            .chain(comments.iter().flat_map(|c| [c.author.clone(), c.on_behalf_of.clone()]))
+            .chain(links.iter().flat_map(|l| [l.created_by.clone(), l.on_behalf_of.clone()]));
+        let mut ids: Vec<String> = users.flatten().collect();
+        ids.sort();
+        ids.dedup();
+        let handles = self.handles(ids).await?;
+        Ok(ItemDetail {
+            item: item_of(item, &handles),
+            comments: comments.into_iter().map(|c| comment_of(c, &handles)).collect(),
+            more_comments,
+            links: links.into_iter().map(|l| link_of(l, &handles)).collect(),
+            more_links,
+        })
     }
 }
 
@@ -360,8 +386,45 @@ impl Items for Projects {
         self.item_create(user(&identity)?, new).await
     }
 
-    async fn get_item(&self, identity: Identity, key: String) -> Result<Item, Error> {
+    async fn get_item(&self, identity: Identity, key: String) -> Result<ItemDetail, Error> {
         self.item_get(user(&identity)?, key).await
+    }
+
+    async fn comment(
+        &self,
+        identity: Identity,
+        key: String,
+        body: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Comment, Error> {
+        self.item_comment(user(&identity)?, key, body, on_behalf_of, model).await
+    }
+
+    async fn link(
+        &self,
+        identity: Identity,
+        key: String,
+        kind: String,
+        to_kind: String,
+        to: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Link, Error> {
+        self.item_link(user(&identity)?, LinkWrite { key, kind, to_kind, to, on_behalf_of, model }).await
+    }
+
+    async fn unlink(
+        &self,
+        identity: Identity,
+        key: String,
+        kind: String,
+        to_kind: String,
+        to: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<(), Error> {
+        self.item_unlink(user(&identity)?, LinkWrite { key, kind, to_kind, to, on_behalf_of, model }).await
     }
 
     async fn set_fields(

@@ -3,6 +3,7 @@ use sqlx::PgPool;
 
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
+use crate::link_schema::LINK_DDL;
 use crate::purge_schema::PURGE_DDL;
 
 /// `pg_trgm` lives in schema `tracker`, so `DROP SCHEMA tracker CASCADE` drops it with the
@@ -21,7 +22,8 @@ use crate::purge_schema::PURGE_DDL;
 /// waited for a lock.
 ///
 /// A project's delete is `tracker.delete_project`, so whatever refers to its items goes in that one
-/// transaction.
+/// transaction: their comments by cascade, and every link from or to one of them, which has no foreign
+/// key. Its `FOR UPDATE` waits for every write holding the row `FOR KEY SHARE` or `FOR NO KEY UPDATE`.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS tracker;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA tracker;
@@ -110,9 +112,14 @@ $$;
 CREATE OR REPLACE FUNCTION tracker.delete_project(p_id uuid)
 RETURNS boolean
 LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_items text[];
 BEGIN
     PERFORM 1 FROM tracker.projects WHERE id = p_id FOR UPDATE;
-    DELETE FROM tracker.items WHERE project_id = p_id;
+    WITH gone AS (DELETE FROM tracker.items WHERE project_id = p_id RETURNING id)
+    SELECT coalesce(array_agg(id::text), '{}') INTO v_items FROM gone;
+    DELETE FROM tracker.links
+    WHERE (from_kind = 'item' AND from_id = ANY(v_items)) OR (to_kind = 'item' AND to_id = ANY(v_items));
     DELETE FROM tracker.projects WHERE id = p_id;
     RETURN FOUND;
 END;
@@ -182,6 +189,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     Ddl::new(pool)
         .sql(SCHEMA_DDL)
         .sql(ITEM_DDL)
+        .sql(LINK_DDL)
         .sql(ITEM_WRITE_DDL)
         .sql(PURGE_DDL)
         .index(
@@ -218,6 +226,22 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index(
             "tracker.item_history_delegate_idx",
             "CREATE INDEX item_history_delegate_idx ON tracker.item_history USING gin ((changes -> 'delegate'))",
+        )
+        .index(
+            "tracker.links_edge_idx",
+            "CREATE UNIQUE INDEX links_edge_idx ON tracker.links (from_kind, from_id, kind, to_kind, to_id)",
+        )
+        .index("tracker.links_to_idx", "CREATE INDEX links_to_idx ON tracker.links (to_kind, to_id)")
+        .index("tracker.links_created_by_idx", "CREATE INDEX links_created_by_idx ON tracker.links (created_by)")
+        .index("tracker.links_on_behalf_of_idx", "CREATE INDEX links_on_behalf_of_idx ON tracker.links (on_behalf_of)")
+        .index(
+            "tracker.comments_item_idx",
+            "CREATE INDEX comments_item_idx ON tracker.comments (item_id, created_at, id)",
+        )
+        .index("tracker.comments_author_idx", "CREATE INDEX comments_author_idx ON tracker.comments (author)")
+        .index(
+            "tracker.comments_on_behalf_of_idx",
+            "CREATE INDEX comments_on_behalf_of_idx ON tracker.comments (on_behalf_of)",
         )
         .sql(VOCABULARY_SEED_DDL)
         .run()

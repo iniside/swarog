@@ -1,0 +1,391 @@
+//! The comment and link ops, the automatic mentions, link visibility and the project delete,
+//! against the local Postgres, the in-memory authz and the in-memory directory.
+
+use std::time::Duration;
+
+use opsapi::{Error, Status};
+use sqlx::PgPool;
+use trackerapi::{
+    Comment, Item, ItemDetail, Items, Link, CONTRIBUTOR_ROLE, MAX_SHOWN, OBJECT_GIT_COMMIT, SOURCE_MANUAL, SOURCE_MENTION,
+    STATE_BLOCKED,
+};
+
+use crate::items::UNKNOWN_ITEM;
+use crate::links::{mentioned, LINK_EXISTS, NO_LINK, SELF_LINK};
+use crate::members::UNKNOWN_USER_NAME;
+use crate::purge::sweep_tx;
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+
+async fn pool() -> PgPool {
+    testdb::test_pool().await.expect("live Postgres required")
+}
+
+fn items(f: &Fixture) -> &dyn Items {
+    &f.projects
+}
+
+async fn get(f: &Fixture, user: &str, key: &str) -> ItemDetail {
+    items(f).get_item(who(user), key.into()).await.unwrap()
+}
+
+async fn link(f: &Fixture, user: &str, from: &str, kind: &str, to_kind: &str, to: &str) -> Result<Link, Error> {
+    items(f).link(who(user), from.into(), kind.into(), to_kind.into(), to.into(), String::new(), String::new()).await
+}
+
+async fn unlink(f: &Fixture, user: &str, from: &str, kind: &str, to_kind: &str, to: &str) -> Result<(), Error> {
+    items(f).unlink(who(user), from.into(), kind.into(), to_kind.into(), to.into(), String::new(), String::new()).await
+}
+
+async fn comment(f: &Fixture, user: &str, key: &str, body: &str) -> Result<Comment, Error> {
+    items(f).comment(who(user), key.into(), body.into(), String::new(), String::new()).await
+}
+
+/// `key`'s body set to `body` at its current version, as `user`.
+async fn set_body(f: &Fixture, user: &str, key: &str, body: &str) -> Item {
+    let version = get(f, ALICE, key).await.item.version;
+    let none = String::new;
+    items(f)
+        .set_fields(who(user), key.into(), version, none(), body.into(), none(), none(), Vec::new(), none(), none(), none(), Vec::new(), none(), none())
+        .await
+        .unwrap()
+}
+
+/// An item of `project` titled `title` with `body`, created by ALICE.
+async fn item(f: &Fixture, project: &str, title: &str, body: &str) -> Item {
+    let mut new = new_item(project, title);
+    new.body = body.into();
+    new.distinct_because = "a test item".into();
+    f.create_item(ALICE, new).await.unwrap()
+}
+
+/// `(kind, to, source)` of each link `get` shows.
+fn edges(detail: &ItemDetail) -> Vec<(String, String, String, String)> {
+    detail.links.iter().map(|l| (l.from.clone(), l.kind.clone(), l.to.clone(), l.source.clone())).collect()
+}
+
+fn edge(from: &str, kind: &str, to: &str, source: &str) -> (String, String, String, String) {
+    (from.into(), kind.into(), to.into(), source.into())
+}
+
+/// `(reason, removed source, added source, added source_ref, added count)` of every history row of the
+/// item naming links, oldest first.
+async fn link_history(pool: &PgPool, item_id: &str) -> Vec<(String, Option<String>, Option<String>, Option<String>, i32)> {
+    sqlx::query_as(
+        "SELECT reason, changes #>> '{links,0,0,source}', changes #>> '{links,1,0,source}', \
+                changes #>> '{links,1,0,source_ref}', coalesce(jsonb_array_length(changes #> '{links,1}'), 0) \
+         FROM tracker.item_history WHERE item_id = $1::uuid AND changes ? 'links' ORDER BY version",
+    )
+    .bind(item_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn link_rows(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM tracker.links").fetch_one(pool).await.unwrap()
+}
+
+/// Waits until the backend `pid` waits on a lock while `task` runs.
+async fn wait_for_lock<T>(pool: &PgPool, pid: i32, task: &tokio::task::JoinHandle<T>) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let wait: Option<String> = sqlx::query_scalar("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1")
+            .bind(pid)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+            .flatten();
+        if wait.as_deref() == Some("Lock") {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "the write never waited on a lock");
+        assert!(!task.is_finished(), "the write finished without waiting");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[test]
+fn mentions_are_bounded_keys_deduplicated_and_capped() {
+    let (keys, ns) = mentioned("SWG-1, (AB-22) xSWG-3 SWG-4x SWG-01 A-1 ABCDEFGHIJK-1 SWG-1 swg-5 SWG- é SWG-6.");
+    assert_eq!(keys, ["SWG", "AB", "SWG"]);
+    assert_eq!(ns, [1, 22, 6]);
+    let many: String = (1..=30).map(|n| format!("SWG-{n} ")).collect();
+    let (keys, ns) = mentioned(&many);
+    assert_eq!(keys.len(), trackerapi::MAX_MENTIONS);
+    assert_eq!(ns, (1..=20).collect::<Vec<i64>>());
+}
+
+/// A link's other end in a project the caller cannot read is left out both ways, never counted, and
+/// nothing of it (key or count) shows; an external end always shows.
+#[tokio::test]
+async fn a_link_to_or_from_an_unreadable_item_is_hidden_both_ways() {
+    let f = fixture().await;
+    let public = f.create(ALICE, "PUB", true).await.unwrap().id;
+    let private = f.create(ALICE, "PRV", false).await.unwrap().id;
+    let shown = item(&f, &public, "shown", "").await;
+    let hidden = item(&f, &private, "hidden", "").await;
+    let blocker = item(&f, &private, "blocker", "").await;
+    link(&f, ALICE, &shown.key, "discovered-from", "", &hidden.key).await.unwrap();
+    link(&f, ALICE, &blocker.key, "blocks", "", &shown.key).await.unwrap();
+    let mentioner = item(&f, &private, "mentioner", &format!("see {}", shown.key)).await;
+    link(&f, ALICE, &shown.key, "originates-from", OBJECT_GIT_COMMIT, "abc123").await.unwrap();
+
+    let all = get(&f, ALICE, &shown.key).await;
+    assert_eq!(
+        edges(&all),
+        [
+            edge(&shown.key, "discovered-from", &hidden.key, SOURCE_MANUAL),
+            edge(&blocker.key, "blocks", &shown.key, SOURCE_MANUAL),
+            edge(&mentioner.key, "mentions", &shown.key, SOURCE_MENTION),
+            edge(&shown.key, "originates-from", "abc123", SOURCE_MANUAL),
+        ]
+    );
+    let outsider = get(&f, CAROL, &shown.key).await;
+    assert_eq!(edges(&outsider), [edge(&shown.key, "originates-from", "abc123", SOURCE_MANUAL)]);
+    assert!(!outsider.more_links);
+    assert!(!format!("{outsider:?}").contains("PRV"), "{outsider:?}");
+    assert_refused(items(&f).get_item(who(CAROL), hidden.key.clone()).await, Status::NotFound, UNKNOWN_ITEM);
+}
+
+/// A blocks link from an item the caller cannot read does not let it enter blocked.
+#[tokio::test]
+async fn only_a_readable_blocker_lets_an_item_enter_blocked() {
+    let f = fixture().await;
+    let public = f.create(ALICE, "PUB", true).await.unwrap().id;
+    let private = f.create(ALICE, "PRV", false).await.unwrap().id;
+    f.authz.grants(BOB, &public, CONTRIBUTOR_ROLE);
+    let target = item(&f, &public, "target", "").await;
+    let blocker = item(&f, &private, "blocker", "").await;
+    link(&f, ALICE, &blocker.key, "blocks", "", &target.key).await.unwrap();
+    let state = |user: &'static str| {
+        items(&f).set_state(who(user), target.key.clone(), 1, STATE_BLOCKED.into(), String::new(), String::new(), String::new())
+    };
+    assert_refused(state(BOB).await, Status::Invalid, "state: blocked needs an incoming blocks link from an item the caller reads");
+    assert_eq!(state(ALICE).await.unwrap().state, STATE_BLOCKED);
+}
+
+#[tokio::test]
+async fn link_and_unlink_check_the_pair_both_ends_and_write_history() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let other = f.create(ALICE, "OTH", false).await.unwrap().id;
+    f.authz.grants(BOB, &swg, CONTRIBUTOR_ROLE);
+    let a = item(&f, &swg, "a", "").await;
+    let b = item(&f, &swg, "b", "").await;
+    let unreadable = item(&f, &other, "c", "").await;
+
+    let err = link(&f, BOB, &a.key, "duplicates", OBJECT_GIT_COMMIT, "abc").await.unwrap_err();
+    assert!(err.status == Status::Invalid && err.msg.starts_with("kind: with this to_kind not one of "), "{err:?}");
+    assert!(err.msg.contains("originates-from -> git-commit"), "{err:?}");
+    let err = link(&f, BOB, &a.key, "relates", "", &b.key).await.unwrap_err();
+    assert!(err.status == Status::Invalid && err.msg.starts_with("kind: not one of "), "{err:?}");
+    let err = link(&f, BOB, &a.key, "mentions", "commit", "abc").await.unwrap_err();
+    assert!(err.status == Status::Invalid && err.msg.starts_with("to_kind: not one of "), "{err:?}");
+    assert_refused(link(&f, BOB, &a.key, "blocks", "", &a.key).await, Status::Invalid, SELF_LINK);
+    assert_refused(link(&f, BOB, &a.key, "blocks", "", &unreadable.key).await, Status::NotFound, UNKNOWN_ITEM);
+    assert_refused(link(&f, CAROL, &a.key, "blocks", "", &b.key).await, Status::NotFound, UNKNOWN_ITEM);
+
+    let made = link(&f, BOB, &a.key, "blocks", "item", &b.key).await.unwrap();
+    assert_eq!((made.from.as_str(), made.to.as_str(), made.created_by.as_str()), (a.key.as_str(), b.key.as_str(), "Bob#0002"));
+    assert_refused(link(&f, BOB, &a.key, "blocks", "", &b.key).await, Status::Invalid, LINK_EXISTS);
+    assert_eq!(get(&f, BOB, &a.key).await.item.version, 2);
+    assert_eq!(edges(&get(&f, BOB, &b.key).await), [edge(&a.key, "blocks", &b.key, SOURCE_MANUAL)]);
+
+    unlink(&f, BOB, &a.key, "blocks", "", &b.key).await.unwrap();
+    assert_refused(unlink(&f, BOB, &a.key, "blocks", "", &b.key).await, Status::NotFound, NO_LINK);
+    let after = get(&f, BOB, &a.key).await;
+    assert_eq!((after.links.len(), after.item.version), (0, 3));
+    assert_eq!(
+        link_history(&pool, &a.id).await,
+        [
+            ("link".into(), None, Some(SOURCE_MANUAL.into()), None, 1),
+            ("unlink".into(), Some(SOURCE_MANUAL.into()), None, None, 0),
+        ]
+    );
+    assert!(link_history(&pool, &b.id).await.is_empty(), "history goes on the from item");
+}
+
+/// A body's or comment's item keys link as mentions once, to readable items only, in the
+/// writing transaction's history; an unlinked mention returns at the next save of its text.
+#[tokio::test]
+async fn mentions_link_readable_items_once_and_return_after_an_unlink() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let private = f.create(ALICE, "PRV", false).await.unwrap().id;
+    f.authz.grants(BOB, &swg, CONTRIBUTOR_ROLE);
+    let target = item(&f, &swg, "target", "").await;
+    let secret = item(&f, &private, "secret", "").await;
+    let a = item(&f, &swg, "a", &format!("dup of {}", target.key)).await;
+    assert_eq!(edges(&get(&f, BOB, &a.key).await), [edge(&a.key, "mentions", &target.key, SOURCE_MENTION)]);
+    assert_eq!(link_history(&pool, &a.id).await, [("create".into(), None, Some(SOURCE_MENTION.into()), None, 1)]);
+
+    set_body(&f, BOB, &a.key, &format!("still {} and {}", target.key, secret.key)).await;
+    assert_eq!(get(&f, ALICE, &a.key).await.links.len(), 1, "a second save adds nothing; the unreadable key is not linked");
+    assert_eq!(link_history(&pool, &a.id).await.len(), 1);
+
+    unlink(&f, BOB, &a.key, "mentions", "", &target.key).await.unwrap();
+    assert!(get(&f, BOB, &a.key).await.links.is_empty());
+    set_body(&f, BOB, &a.key, &format!("again {}", target.key)).await;
+    assert_eq!(edges(&get(&f, BOB, &a.key).await), [edge(&a.key, "mentions", &target.key, SOURCE_MENTION)]);
+    let rows = link_history(&pool, &a.id).await;
+    assert_eq!(rows[1], ("unlink".into(), Some(SOURCE_MENTION.into()), None, None, 0));
+    assert_eq!(rows[2], ("set-fields".into(), None, Some(SOURCE_MENTION.into()), None, 1));
+
+    let version = get(&f, BOB, &a.key).await.item.version;
+    let plain = comment(&f, BOB, &a.key, "no keys here").await.unwrap();
+    assert_eq!((plain.author.as_str(), get(&f, BOB, &a.key).await.item.version), ("Bob#0002", version));
+    let b = item(&f, &swg, "b", "").await;
+    let said = comment(&f, BOB, &a.key, &format!("see {} and {}", b.key, secret.key)).await.unwrap();
+    let detail = get(&f, ALICE, &a.key).await;
+    assert_eq!(detail.item.version, version + 1);
+    let mention = detail.links.iter().find(|l| l.to == b.key).expect("the comment's mention");
+    assert_eq!((mention.source.as_str(), mention.source_ref.as_str()), (SOURCE_MENTION, said.id.as_str()));
+    assert!(detail.links.iter().all(|l| l.to != secret.key), "BOB cannot read the secret item");
+    assert_eq!(link_history(&pool, &a.id).await[3], ("mention".into(), None, Some(SOURCE_MENTION.into()), Some(said.id.clone()), 1));
+    assert_eq!(detail.comments.iter().map(|c| c.id.clone()).collect::<Vec<_>>(), [plain.id, said.id]);
+
+    // ALICE reads the secret item, so her comment links it.
+    comment(&f, ALICE, &a.key, &format!("{} too", secret.key)).await.unwrap();
+    assert!(get(&f, ALICE, &a.key).await.links.iter().any(|l| l.to == secret.key));
+    let err = comment(&f, BOB, &a.key, "").await.unwrap_err();
+    assert_eq!(err.status, Status::Invalid);
+}
+
+#[tokio::test]
+async fn get_shows_the_newest_comments_oldest_first_with_a_more_flag() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let a = item(&f, &swg, "a", "").await;
+    sqlx::query(
+        "INSERT INTO tracker.comments (id, item_id, author, body, created_at) \
+         SELECT gen_random_uuid(), $1::uuid, $2::uuid, 'c' || n, now() - make_interval(secs => 1000 - n) \
+         FROM generate_series(1, $3) AS n",
+    )
+    .bind(&a.id)
+    .bind(ALICE)
+    .bind(i32::try_from(MAX_SHOWN).unwrap() + 1)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let detail = get(&f, ALICE, &a.key).await;
+    assert!(detail.more_comments);
+    assert_eq!(detail.comments.len(), MAX_SHOWN);
+    assert_eq!((detail.comments[0].body.as_str(), detail.comments[MAX_SHOWN - 1].body.as_str()), ("c2", "c201"));
+}
+
+#[tokio::test]
+async fn a_project_delete_leaves_no_link_rows() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let keep = f.create(ALICE, "KEEP", false).await.unwrap().id;
+    let gone = f.create(ALICE, "GONE", false).await.unwrap().id;
+    let kept = item(&f, &keep, "kept", "").await;
+    let doomed = item(&f, &gone, "doomed", &format!("see {}", kept.key)).await;
+    link(&f, ALICE, &kept.key, "blocks", "", &doomed.key).await.unwrap();
+    link(&f, ALICE, &doomed.key, "originates-from", OBJECT_GIT_COMMIT, "abc").await.unwrap();
+    comment(&f, ALICE, &doomed.key, "a comment").await.unwrap();
+    assert_eq!(link_rows(&pool).await, 3);
+    sqlx::query("SELECT tracker.delete_project($1::uuid)").bind(&gone).execute(&pool).await.unwrap();
+    assert_eq!(link_rows(&pool).await, 0);
+    let comments: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.comments").fetch_one(&pool).await.unwrap();
+    assert_eq!(comments, 0);
+}
+
+/// A link and a create naming an item of a project being deleted wait on that project's row lock
+/// and, once the delete commits, store no link to it.
+#[tokio::test]
+async fn a_link_or_create_racing_a_project_delete_waits_and_leaves_no_orphan() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let keep = f.create(ALICE, "KEEP", false).await.unwrap().id;
+    let kept = item(&f, &keep, "kept", "").await;
+
+    for write in ["link", "create"] {
+        let gone = f.create(ALICE, "GONE", false).await.unwrap().id;
+        let doomed = item(&f, &gone, "doomed", "").await;
+        assert_eq!(doomed.key, "GONE-1");
+        let mut delete = pool.begin().await.unwrap();
+        sqlx::query("SELECT tracker.delete_project($1::uuid)").bind(&gone).execute(&mut *delete).await.unwrap();
+        let (racer, from, keep) = (pool.clone(), kept.id.clone(), keep.clone());
+        let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let mut conn = racer.acquire().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *conn).await.unwrap();
+            pid_tx.send(pid).unwrap();
+            let sql = match write {
+                "link" => "SELECT out_status FROM tracker.add_link($1::uuid, $2::uuid, 'blocks', 'item', $3, $4::uuid, \
+                           $5::uuid, NULL, '')",
+                _ => "SELECT out_status FROM tracker.create_item($2::uuid, 'racer', '', 'bug', NULL, '{}', NULL, $5::uuid, \
+                      NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, ARRAY['GONE'], ARRAY[1::bigint], false, \
+                      ARRAY[$4::uuid]) WHERE $1::text <> $3::text",
+            };
+            let status: String = sqlx::query_scalar(sql)
+                .bind(&from)
+                .bind(&keep)
+                .bind(&doomed.id)
+                .bind(&gone)
+                .bind(ALICE)
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+            status
+        });
+        let pid = pid_rx.await.unwrap();
+        wait_for_lock(&pool, pid, &task).await;
+        delete.commit().await.unwrap();
+        let status = task.await.unwrap();
+        assert_eq!(status, if write == "link" { "gone-to" } else { "ok" }, "{write}");
+        assert_eq!(link_rows(&pool).await, 0, "{write} left a link to a deleted item");
+    }
+}
+
+/// The sweep anonymises a deleted comment author and link creator, and marks a deleted
+/// on_behalf_of of either.
+#[tokio::test]
+async fn the_sweep_anonymises_comment_authors_and_link_creators() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    f.authz.grants(BOB, &swg, CONTRIBUTOR_ROLE);
+    f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
+    let a = item(&f, &swg, "a", "").await;
+    let b = item(&f, &swg, "b", "").await;
+    comment(&f, BOB, &a.key, "bob's").await.unwrap();
+    items(&f).comment(who(CAROL), a.key.clone(), "for bob".into(), "Bob#0002".into(), String::new()).await.unwrap();
+    link(&f, BOB, &a.key, "blocks", "", &b.key).await.unwrap();
+    items(&f)
+        .link(who(CAROL), b.key.clone(), "duplicates".into(), String::new(), a.key.clone(), "Bob#0002".into(), String::new())
+        .await
+        .unwrap();
+    let version = get(&f, ALICE, &a.key).await.item.version;
+
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(BOB).execute(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sweep_tx(&mut tx, 64).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let detail = get(&f, ALICE, &a.key).await;
+    let comments: Vec<(&str, &str)> = detail.comments.iter().map(|c| (c.author.as_str(), c.on_behalf_of.as_str())).collect();
+    assert_eq!(comments, [(UNKNOWN_USER_NAME, ""), ("Carol#0003", UNKNOWN_USER_NAME)]);
+    let links: Vec<(&str, &str)> = detail.links.iter().map(|l| (l.created_by.as_str(), l.on_behalf_of.as_str())).collect();
+    assert_eq!(links, [(UNKNOWN_USER_NAME, ""), ("Carol#0003", UNKNOWN_USER_NAME)]);
+    let naming: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM tracker.comments WHERE author = $1::uuid OR on_behalf_of = $1::uuid) \
+              + (SELECT count(*) FROM tracker.links WHERE created_by = $1::uuid OR on_behalf_of = $1::uuid)",
+    )
+    .bind(BOB)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(naming, 0);
+    let swept: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM tracker.purged_users WHERE user_id = $1::uuid")
+        .bind(BOB)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(swept);
+    assert_eq!(detail.item.version, version, "clearing a comment or link changes no item version");
+}

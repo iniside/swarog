@@ -7,6 +7,7 @@ use pgpipe::{Error, Pipe};
 
 use trackerapi::{Candidate, CLOSED_STATES, MAX_CANDIDATES, SIMILARITY_THRESHOLD};
 
+use crate::link_store::{Mentions, Scope};
 use crate::store::ProjectRow;
 
 /// What a create stores; an empty `priority`, `area`, `delegate` or `on_behalf_of` is none.
@@ -26,6 +27,8 @@ pub(crate) struct NewItem {
     pub(crate) model: String,
     /// Empty runs the duplicate check.
     pub(crate) distinct_because: String,
+    /// The item keys of `body`, linked as mentions.
+    pub(crate) mentions: Mentions,
 }
 
 /// What [`create`] answers.
@@ -115,6 +118,7 @@ impl ItemRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FieldsWrite {
     pub(crate) item: String,
+    pub(crate) project: String,
     pub(crate) expected_version: i64,
     pub(crate) title: String,
     pub(crate) body: String,
@@ -128,12 +132,15 @@ pub(crate) struct FieldsWrite {
     pub(crate) actor: String,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
+    /// The item keys of a given `body`, linked as mentions when the body changes.
+    pub(crate) mentions: Mentions,
 }
 
 /// What [`set_state`] stores; an empty `subject` or `on_behalf_of` is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StateWrite {
     pub(crate) item: String,
+    pub(crate) project: String,
     pub(crate) expected_version: i64,
     pub(crate) state: String,
     pub(crate) subject: String,
@@ -142,6 +149,8 @@ pub(crate) struct StateWrite {
     pub(crate) actor: String,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
+    /// The projects whose items' `blocks` links count for [`trackerapi::STATE_BLOCKED`].
+    pub(crate) scope: Scope,
 }
 
 /// What an item write answers.
@@ -200,14 +209,16 @@ fn written(row: &Row, key: &str, project: &str) -> Written {
 /// Changes the fields of the item `key` of `project` in `tracker.set_item_fields`'s one
 /// transaction (`item_write_schema.rs`).
 pub(crate) async fn set_fields(pipe: &Pipe, write: &FieldsWrite, key: &str, project: &str) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.set_item_fields($1::uuid, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), \
-               NULLIF($6, ''), NULLIF($7::text[], '{}'), NULLIF($8, '')::uuid, NULLIF($9, '')::uuid, \
-               NULLIF($10, '')::uuid, $11::text[], $12::uuid, NULLIF($13, '')::uuid, $14)";
+    let sql = "SELECT * FROM tracker.set_item_fields($1::uuid, $2::uuid, $3, NULLIF($4, ''), NULLIF($5, ''), \
+               NULLIF($6, ''), NULLIF($7, ''), NULLIF($8::text[], '{}'), NULLIF($9, '')::uuid, NULLIF($10, '')::uuid, \
+               NULLIF($11, '')::uuid, $12::text[], $13::uuid, NULLIF($14, '')::uuid, $15, $16::text[], $17::bigint[], \
+               $18, $19::text[]::uuid[])";
     let row = pipe
         .query_one(
             sql,
             &[
                 (&write.item, Type::TEXT),
+                (&write.project, Type::TEXT),
                 (&write.expected_version, Type::INT8),
                 (&write.title, Type::TEXT),
                 (&write.body, Type::TEXT),
@@ -221,6 +232,10 @@ pub(crate) async fn set_fields(pipe: &Pipe, write: &FieldsWrite, key: &str, proj
                 (&write.actor, Type::TEXT),
                 (&write.on_behalf_of, Type::TEXT),
                 (&write.model, Type::TEXT),
+                (&write.mentions.keys, Type::TEXT_ARRAY),
+                (&write.mentions.ns, Type::INT8_ARRAY),
+                (&write.mentions.scope.all, Type::BOOL),
+                (&write.mentions.scope.readable, Type::TEXT_ARRAY),
             ],
         )
         .await?;
@@ -229,13 +244,14 @@ pub(crate) async fn set_fields(pipe: &Pipe, write: &FieldsWrite, key: &str, proj
 
 /// Moves the item `key` of `project` in `tracker.set_item_state`'s one transaction.
 pub(crate) async fn set_state(pipe: &Pipe, write: &StateWrite, key: &str, project: &str) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.set_item_state($1::uuid, $2, $3, NULLIF($4, ''), $5, $6::uuid, \
-               NULLIF($7, '')::uuid, $8)";
+    let sql = "SELECT * FROM tracker.set_item_state($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), $6, $7::uuid, \
+               NULLIF($8, '')::uuid, $9, $10, $11::text[]::uuid[])";
     let row = pipe
         .query_one(
             sql,
             &[
                 (&write.item, Type::TEXT),
+                (&write.project, Type::TEXT),
                 (&write.expected_version, Type::INT8),
                 (&write.state, Type::TEXT),
                 (&write.subject, Type::TEXT),
@@ -243,6 +259,8 @@ pub(crate) async fn set_state(pipe: &Pipe, write: &StateWrite, key: &str, projec
                 (&write.actor, Type::TEXT),
                 (&write.on_behalf_of, Type::TEXT),
                 (&write.model, Type::TEXT),
+                (&write.scope.all, Type::BOOL),
+                (&write.scope.readable, Type::TEXT_ARRAY),
             ],
         )
         .await?;
@@ -257,7 +275,7 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
     let sql = "SELECT out_status, out_detail, out_id, out_key, out_at, out_title, out_state, out_score \
                FROM tracker.create_item($1::uuid, $2, $3, $4, NULLIF($5, ''), $6::text[], NULLIF($7, '')::uuid, \
                $8::uuid, NULLIF($9, '')::uuid, $10::uuid, NULLIF($11, '')::uuid, $12, NULLIF($13, ''), \
-               $14::text[], $15::real, $16::integer)";
+               $14::text[], $15::real, $16::integer, $17::text[], $18::bigint[], $19, $20::text[]::uuid[])";
     let closed = CLOSED_STATES.to_vec();
     let rows = pipe
         .query(
@@ -279,6 +297,10 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
                 (&closed, Type::TEXT_ARRAY),
                 (&SIMILARITY_THRESHOLD, Type::FLOAT4),
                 (&CANDIDATE_LIMIT, Type::INT4),
+                (&new.mentions.keys, Type::TEXT_ARRAY),
+                (&new.mentions.ns, Type::INT8_ARRAY),
+                (&new.mentions.scope.all, Type::BOOL),
+                (&new.mentions.scope.readable, Type::TEXT_ARRAY),
             ],
         )
         .await?;

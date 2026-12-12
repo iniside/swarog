@@ -66,7 +66,7 @@ async fn history_marks(pool: &PgPool, item_id: &str) -> Vec<bool> {
 
 async fn get(f: &Fixture, user: &str, key: &str) -> trackerapi::Item {
     let items: &dyn Items = &f.projects;
-    items.get_item(who(user), key.into()).await.unwrap()
+    items.get_item(who(user), key.into()).await.unwrap().item
 }
 
 #[tokio::test]
