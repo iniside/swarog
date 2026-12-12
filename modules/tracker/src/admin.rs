@@ -126,14 +126,12 @@ impl TrackerAdmin {
     }
 
     async fn vocabulary_panel(&self, kind: Kind) -> Result<PanelBody, Error> {
-        let internal =
-            |e: pgpipe::Error| Error::unavailable(format!("tracker vocabulary read failed: {e}"));
         let values = vocabulary_store::values(&self.pipe, kind)
             .await
-            .map_err(internal)?;
+            .map_err(|e| read_failed(kind, e))?;
         let counts = vocabulary_store::holder_counts(&self.pipe, kind)
             .await
-            .map_err(internal)?;
+            .map_err(|e| read_failed(kind, e))?;
         Ok(vocabulary_body(kind, &values, &counts))
     }
 
@@ -428,7 +426,7 @@ impl Provider for TrackerAdmin {
             Verb::Edit => {
                 let values = vocabulary_store::values(&self.pipe, kind)
                     .await
-                    .map_err(read_failed)?;
+                    .map_err(|e| read_failed(kind, e))?;
                 let row = values
                     .into_iter()
                     .find(|v| v.name == name)
@@ -439,7 +437,7 @@ impl Provider for TrackerAdmin {
             Verb::Remap => {
                 let values = vocabulary_store::values(&self.pipe, kind)
                     .await
-                    .map_err(read_failed)?;
+                    .map_err(|e| read_failed(kind, e))?;
                 let mut targets: Vec<String> = values
                     .into_iter()
                     .filter(|v| !v.archived && v.name != name)
@@ -508,12 +506,7 @@ pub(crate) fn answer(
     let (kind, name, verb) = (t.kind.as_str(), t.name, t.verb.as_str());
     let outcome = match result {
         Ok(outcome) => outcome,
-        Err(e) => {
-            tracing::warn!(kind, name, verb, error = %e, "tracker vocabulary write failed");
-            return Err(Error::unavailable(format!(
-                "The {verb} of {kind} {name} failed: retry"
-            )));
-        }
+        Err(e) => return Err(store_failed(format!("The {verb} of {kind} {name}"), &e)),
     };
     let refuse = |msg: String| {
         Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
@@ -603,8 +596,15 @@ fn gone(kind: Kind, name: &str) -> Error {
     ))
 }
 
-fn read_failed(e: pgpipe::Error) -> Error {
-    Error::unavailable(format!("tracker vocabulary read failed: {e}"))
+fn read_failed(kind: Kind, e: pgpipe::Error) -> Error {
+    store_failed(format!("The {} read", kind.as_str()), &e)
+}
+
+/// A database error as the operator sees it: logged with its text, answered Unavailable without
+/// it (the text can name tables, columns or values). `what` names the failed step.
+fn store_failed(what: String, e: &pgpipe::Error) -> Error {
+    tracing::warn!(error = %e, "tracker vocabulary: {what} failed");
+    Error::unavailable(format!("{what} failed: retry"))
 }
 
 /// A form's revision as a row version.

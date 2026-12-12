@@ -444,7 +444,41 @@ fn each_store_outcome_maps_to_its_portal_answer() {
         "{}",
         before_remap.msg
     );
+    assert_eq!(
+        message(answer(&t(Verb::Rename), Ok(Outcome::Ok))),
+        "Done: va-old"
+    );
+    assert_eq!(
+        message(answer(&t(Verb::Remap), Ok(Outcome::Ok))),
+        "Done: va-old"
+    );
+    assert_eq!(
+        message(answer(&t(Verb::Unarchive), Ok(Outcome::Ok))),
+        "Unarchived va-old"
+    );
+    assert_eq!(
+        answer(&t(Verb::Unarchive), Ok(Outcome::NoOp)).unwrap(),
+        InvokeOutcome::NoOp {
+            message: "va-old is already live".into()
+        }
+    );
+    let type_target = Target {
+        kind: Kind::Type,
+        ..t(Verb::Remap)
+    };
+    assert_eq!(
+        field_errors(answer(&type_target, Ok(Outcome::BadTarget))),
+        only(FIELD_TARGET, "Pick a live type.")
+    );
     let raw = "ERROR: relation tracker.flags does not exist".to_string();
+    let failed = answer(&t(Verb::Delete), Err(pgpipe::Error::Config(raw.clone()))).unwrap_err();
+    assert_eq!(
+        (failed.status, failed.msg.as_str()),
+        (
+            Status::Unavailable,
+            "The delete of flag va-old failed: retry"
+        )
+    );
     let after_remap = answer(
         &t(Verb::Rename),
         Ok(cut(Some(2), Outcome::Unexpected(raw.clone()))),
@@ -736,6 +770,121 @@ async fn rename_moves_the_items_writes_the_operator_and_a_full_table_refuses_it_
     assert_eq!((old, new.is_some()), (None, true));
     assert_eq!(add_refused[FIELD_NAME], full);
     assert_eq!(rename_refused[FIELD_NEW_NAME], full);
+}
+
+/// The conformance gate's two cp.invoke cap probes: within the cap neither is Invalid, one byte
+/// over both are, the second only while the cap runs before `parse_action`.
+#[test]
+fn the_cp_invoke_cap_probes_refuse_only_over_the_cap() {
+    use crate::conformance::{
+        conformance_cp_invoke_input_before_action_rejected, conformance_cp_invoke_input_rejected,
+        CP_INVOKE_INPUT_VALUE_BYTES as CAP,
+    };
+    for probe in [
+        conformance_cp_invoke_input_rejected as fn(usize) -> bool,
+        conformance_cp_invoke_input_before_action_rejected,
+    ] {
+        assert_eq!((probe(CAP), probe(CAP + 1)), (false, true));
+    }
+}
+
+#[tokio::test]
+async fn remap_to_none_clears_a_flag_and_a_priority_and_is_refused_on_a_type() {
+    let f = fixture().await;
+    f.clear_action_values().await;
+    let admin = TrackerAdmin::new(f.pipe.clone());
+    let added_flag = admin
+        .invoke(call(
+            action_id(Verb::Add, Kind::Flag),
+            None,
+            None,
+            &[(FIELD_NAME, "va-f0"), (FIELD_POSITION, "900")],
+        ))
+        .await;
+    let added_priority = admin
+        .invoke(call(
+            action_id(Verb::Add, Kind::Priority),
+            None,
+            None,
+            &[(FIELD_NAME, "va-p0"), (FIELD_POSITION, "900")],
+        ))
+        .await;
+    let project = f.create(ALICE, "VAREM", false).await.unwrap().id;
+    let mut item = new_item(&project, "va-cleared");
+    item.flags = vec!["va-f0".into()];
+    item.priority = "va-p0".into();
+    f.create_item(ALICE, item).await.unwrap();
+
+    // Archive, then remap onto (none), drawn at the version the archive left.
+    let mut cleared = Vec::new();
+    for (kind, table, name) in [
+        (Kind::Flag, "tracker.flags", "va-f0"),
+        (Kind::Priority, "tracker.priorities", "va-p0"),
+    ] {
+        let archived = admin
+            .invoke(call(
+                action_id(Verb::Archive, kind),
+                Some(row_item(name, 1)),
+                None,
+                &[],
+            ))
+            .await;
+        let version = f.version_of(table, name).await.unwrap();
+        let remapped = admin
+            .invoke(call(
+                action_id(Verb::Remap, kind),
+                Some(row_item(name, version)),
+                Some(version as u64),
+                &[(FIELD_TARGET, NO_TARGET)],
+            ))
+            .await;
+        let row = f
+            .pipe
+            .query_one(
+                "SELECT priority, flags FROM tracker.items WHERE title = 'va-cleared'",
+                &[],
+            )
+            .await
+            .unwrap();
+        let state: (Option<String>, Vec<String>) = (row.get(0), row.get(1));
+        cleared.push((
+            archived,
+            remapped,
+            state,
+            f.last_history("va-cleared").await,
+        ));
+    }
+    let type_refused = admin
+        .invoke(call(
+            action_id(Verb::Remap, Kind::Type),
+            Some(row_item("bug", 1)),
+            Some(1),
+            &[(FIELD_TARGET, NO_TARGET)],
+        ))
+        .await;
+    f.clear_action_values().await;
+
+    assert_eq!(message(added_flag), "Added flag va-f0");
+    assert_eq!(message(added_priority), "Added priority va-p0");
+    let history = (Some(OPERATOR.to_string()), "remap".to_string(), true);
+    let mut cleared = cleared.into_iter();
+    let (archived, remapped, state, last) = cleared.next().unwrap();
+    assert_eq!(message(archived), "Archived va-f0");
+    assert_eq!(message(remapped), "1 item moved");
+    assert_eq!(state, (Some("va-p0".to_string()), Vec::<String>::new()));
+    assert_eq!(last, history);
+    let (archived, remapped, state, last) = cleared.next().unwrap();
+    assert_eq!(message(archived), "Archived va-p0");
+    assert_eq!(message(remapped), "1 item moved");
+    assert_eq!(state, (None, Vec::<String>::new()));
+    assert_eq!(last, history);
+    assert_eq!(
+        field_errors(type_refused),
+        BTreeMap::from([(
+            FIELD_TARGET.to_string(),
+            "A type cannot be cleared: pick a live type.".to_string()
+        )])
+    );
 }
 
 #[tokio::test]

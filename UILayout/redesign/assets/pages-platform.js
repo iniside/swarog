@@ -119,7 +119,7 @@
   P.vocabMenu = (kind, name) => {
     const v = D.vocabulary[kind].find(x => x.name === name);
     const live = D.vocabulary[kind].filter(x => !x.archived && x !== v).map(x => x.name);
-    const none = kind !== "types"; // flags and priorities may be remapped to "none"
+    const none = kind !== "types"; // flags and priorities may be remapped to "(none)"
     return [{ c: { module: "tracker", point: "entity.vocabulary.row_action", prim: "MenuAction" }, label: name, items: [
       { label: "Edit", icon: "edit", run: `UI.toast('Saved ${name}')` },
       { label: v.archived ? "Unarchive" : "Archive", icon: v.archived ? "refresh" : "ban", run: `UI.toast('${v.archived ? "Unarchived" : "Archived"} ${name}')` },
@@ -132,7 +132,7 @@
   P.vocabRename = (kind, name) => UI.confirm({ c: vc, title: `Rename ${name}?`, icon: "edit",
     body: `<div style="font-size:12px;margin-bottom:4px">New name</div><input class="input mono" style="width:100%" placeholder="test-gap"><div class="muted" style="margin-top:8px;font-size:12px">Items holding ${name} are moved to the new name in three steps. If it stops half way: finish with Remap ${name} &rarr; new name, then Delete.</div>`,
     impact: [["Items moved", String(D.vocabulary[kind].find(x => x.name === name).items)]], confirm: "Rename", done: `${D.vocabulary[kind].find(x => x.name === name).items} items moved` });
-  P.vocabRemap = (kind, name) => { const live = D.vocabulary[kind].filter(x => !x.archived).map(x => x.name); if (kind !== "types") live.push("none");
+  P.vocabRemap = (kind, name) => { const live = D.vocabulary[kind].filter(x => !x.archived).map(x => x.name); if (kind !== "types") live.push("(none)");
     return UI.confirm({ c: vc, title: `Remap ${name}?`, icon: "right",
       body: `<div style="font-size:12px;margin-bottom:4px">Move its items onto</div><select class="select" style="width:100%">${live.map(x => `<option>${x}</option>`).join("")}</select>`,
       impact: [["Items moved", String(D.vocabulary[kind].find(x => x.name === name).items)]], confirm: "Remap", done: `${D.vocabulary[kind].find(x => x.name === name).items} items moved` }); };

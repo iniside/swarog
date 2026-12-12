@@ -234,8 +234,9 @@ accept file and no crawl); Weles (`weles/fleet.split.toml` is not edited); demos
 - (b) Needs steps 3-5 and 7.
 - (c) Actions: `vocabulary.add` (PanelTool form: name, description, position), `vocabulary.edit`,
   `vocabulary.archive` / `vocabulary.unarchive` (Confirm), `vocabulary.rename`,
-  `vocabulary.remap` and `vocabulary.delete` (`danger`, `ConfirmSpec`; remap and delete shown on
-  archived rows only), all `min_role` Operator. The form carries the row
+  `vocabulary.remap` (`danger` Forms whose title is the question, with a warning note, since a
+  `ConfirmSpec` carries no fields) and `vocabulary.delete` (`danger`, `ConfirmSpec`); remap and
+  delete shown on archived rows only; all `min_role` Operator. The form carries the row
   version as `revision`; `expected_revision` is compared in SQL. Outcome mapping: `Taken`,
   `CapReached`, `InUse` and bad input → `FieldErrors`; `Stale` → `Conflict`; `NoOp` → `NoOp`; remap
   reports the rewritten count in its success note. `InvokeCall.operator` goes to remap and rename.

@@ -704,7 +704,6 @@ pub fn conformance_decisions_cursor_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.decisions(id, NO_PROJECT.into(), String::new(), filler(len), 0).await })
 }
 
-
 /// The byte cap `TrackerAdmin::invoke` applies to every input value before anything else.
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
@@ -714,6 +713,29 @@ pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYT
 /// never a statement); one byte over, the cap's `Invalid` is the only refusal it can meet.
 #[doc(hidden)]
 pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
+    cp_invoke_invalid(
+        action_id(Verb::Add, Kind::Type),
+        BTreeMap::from([
+            (FIELD_NAME.to_string(), "conformance-probe".to_string()),
+            (FIELD_DESCRIPTION.to_string(), filler(len)),
+            (FIELD_POSITION.to_string(), "1".to_string()),
+        ]),
+    )
+}
+
+/// The same cap through an action `TrackerAdmin::invoke` does not know: at the cap the call meets
+/// the unknown action's NotFound, so the cap's `Invalid` one byte over is proof the cap runs
+/// before `parse_action` and outside `add`.
+#[doc(hidden)]
+pub fn conformance_cp_invoke_input_before_action_rejected(len: usize) -> bool {
+    cp_invoke_invalid(
+        "vocabulary.conformance-probe".to_string(),
+        BTreeMap::from([(FIELD_DESCRIPTION.to_string(), filler(len))]),
+    )
+}
+
+/// `TrackerAdmin::invoke` over a pipe that cannot connect answers `Invalid`.
+fn cp_invoke_invalid(action: String, input: BTreeMap<String, String>) -> bool {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -724,13 +746,9 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
     };
     let call = InvokeCall {
         module: "tracker".to_string(),
-        action: action_id(Verb::Add, Kind::Type),
+        action,
         entity: None,
-        input: BTreeMap::from([
-            (FIELD_NAME.to_string(), "conformance-probe".to_string()),
-            (FIELD_DESCRIPTION.to_string(), filler(len)),
-            (FIELD_POSITION.to_string(), "1".to_string()),
-        ]),
+        input,
         expected_revision: None,
         reason: None,
         operator: "conformance".to_string(),
