@@ -163,7 +163,9 @@ its order. Each phase still gets its own plan (research, one review, approval); 
 may split or merge the listed steps with a reason. Implementers write the tests in their
 own step to the bar "revert the change and the test fails"; `[test-author]` appears only for
 splitproof. Order: F1.0 (done) → F1.1 → F1.2 → F1.3/F1.4 (independent) → F1.5 → F1.6;
-F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
+F1.7 waits for the Lore review plan. Owner 2026-12-12 (decision G): F1.3 → agent accounts
+(feature-tracker row "Agent accounts (parent → agent)", its own plan) → F1.4 → F6 → F1.5 →
+F1.6 → F1.7.
 
 ### F1.0 Feasibility research (done 2026-12-10)
 - Findings: `docs/research/2026-12-10-2215-tracker-f1-0-feasibility.md`. Summary:
@@ -437,9 +439,12 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
   which subagent calls it). Unchecked whether accounts has `private_key_jwt` or a
   challenge login; if not, it is a new accounts login path with its own plan. F6 starts on apikeys keys with CLI profiles and decides
   on this once the research has priced it.
-- **Blocker:** Lore has no merge from a client yet: `docs/todo/lore.md` "Merge button in
-  the portal on Lore v0.15.0" (research done 2026-12-06, plan not written). F6 starts only
-  after that item lands.
+- **Merge (owner 2026-12-12):** the authoring agent merges locally like a human: `lore branch
+  merge` in its working copy (Lore CLI, `lore-client/src/cli/commands/branch.rs`, conflicts
+  resolved there), then a push to the target. `review` marks the merge request merged when that
+  push reaches its source head (`docs/reference/lore.md` "Merge detection"; needs the event
+  bridge; a squash is not detected). So the portal Merge button (`docs/todo/lore.md`) is not a
+  prerequisite; a protected target needs `push-protected` for the agent's account.
 - **Prerequisite (owner 2026-12-11):** the feature-tracker row "Agent accounts
   (parent → agent)", lifecycle variant (relation, parent-managed agents, cascade on parent
   delete/disable, server-known `on_behalf_of`); hierarchical permissions are not required.
@@ -478,6 +483,12 @@ F1.7 waits for the Lore review plan; F6 waits for the Lore merge worker.
 - **D. Weles is out of scope (owner 2026-12-11):** no tracker work plans, fixes or verifies
   anything under `weles/` (the fleet toml, the manifest, weles gates). Its gaps, such as
   review-svc missing from `weles/fleet.split.toml`, are not leftovers.
+- **F. Goldens and verifyctl (owner 2026-12-12):** no phase plan blesses goldens or runs
+  verifyctl; both run once after F1 is finished.
+- **G. F6 early (owner 2026-12-12):** F6 starts as soon as it can be used, for dogfooding.
+  Agent accounts land before it, before dogfooding starts: once agents use the tracker the
+  data is kept and schema changes become migrations, not `DROP SCHEMA`. Order: F1.3 → agent
+  accounts → F1.4 → F6 → F1.5 → F1.6 → F1.7.
 - **E. Red self-checks between steps (owner 2026-12-11):** a list or test that is red
   between steps of a plan (an svc without its checkmodules entry, say) is fine until the
   plan ends. It is neither a finding nor a reason to reorder steps.
