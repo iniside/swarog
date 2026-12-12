@@ -65,6 +65,14 @@ async fn revocations(pool: &PgPool, user_id: &str) -> i64 {
         .unwrap()
 }
 
+async fn suspensions(pool: &PgPool, user_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM accounts.suspensions WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 async fn families(pool: &PgPool, user_id: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
         .bind(user_id)
@@ -350,6 +358,12 @@ async fn agent_ops_refuse_a_foreign_agent_an_agent_caller_and_an_ineligible_clie
         not_found.push(status(svc.enable_agent(Identity::user(&caller), id.clone()).await));
         not_found.push(status(svc.issue_agent_session(Identity::user(&caller), id, client.clone()).await));
     }
+    let foreign_writes = (suspensions(&pool, &agent.id).await, revocations(&pool, &agent.id).await);
+    svc.disable_agent(Identity::user(&pid), agent.id.clone()).await.unwrap();
+    let disabled = (suspensions(&pool, &agent.id).await, revocations(&pool, &agent.id).await);
+    let foreign_enable = status(svc.enable_agent(Identity::user(&other), agent.id.clone()).await);
+    let after_foreign_enable = (suspensions(&pool, &agent.id).await, revocations(&pool, &agent.id).await);
+    svc.enable_agent(Identity::user(&pid), agent.id.clone()).await.unwrap();
     let agent_caller = svc.issue_agent_session(Identity::user(&agent.id), agent.id.clone(), client.clone()).await;
     let agent_disable = svc.disable_agent(Identity::user(&agent.id), agent.id.clone()).await;
     let issue = |client_id: String| svc.issue_agent_session(Identity::user(&pid), agent.id.clone(), client_id);
@@ -367,7 +381,10 @@ async fn agent_ops_refuse_a_foreign_agent_an_agent_caller_and_an_ineligible_clie
     }
 
     let missing = (Status::NotFound, AGENT_NOT_FOUND.to_string());
-    assert_eq!(not_found, vec![missing; 6]);
+    assert_eq!(not_found, vec![missing.clone(); 6]);
+    assert_eq!(foreign_writes, (0, 0), "another user's disable wrote a suspension or a revocation");
+    assert_eq!(foreign_enable, missing);
+    assert_eq!(after_foreign_enable, disabled, "another user's enable lifted the parent's suspension");
     let forbidden = (Status::Forbidden, AGENT_OWNS_NO_AGENTS.to_string());
     assert_eq!(status(agent_caller), forbidden);
     assert_eq!(status(agent_disable), forbidden);

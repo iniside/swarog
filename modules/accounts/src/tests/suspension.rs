@@ -265,3 +265,28 @@ async fn a_parents_suspension_refuses_its_agent() {
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
 }
+
+/// A suspender that is neither `operator:<login>` nor the parent is Invalid and writes no
+/// suspension and no revocation.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_suspender_is_refused_and_writes_nothing() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let (_, pid) = registered(&svc, "susp-bogus").await;
+    let bogus = svc.suspend_user(&pid, "bogus").await;
+    let blank_login = svc.suspend_user(&pid, "operator:").await;
+    let written: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM accounts.suspensions WHERE user_id = $1::uuid), \
+                (SELECT count(*) FROM accounts.token_revocations WHERE user_id = $1::uuid)",
+    )
+    .bind(&pid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    cleanup_user(&pool, &pid).await;
+
+    for (result, case) in [(bogus, "bogus"), (blank_login, "operator:")] {
+        assert_eq!(result.unwrap_err().status, Status::Invalid, "{case}");
+    }
+    assert_eq!(written, (0, 0), "a refused suspender wrote a suspension or a revocation");
+}

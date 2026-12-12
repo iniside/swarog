@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 
-use accountsapi::{grant_types, DEV_GAME_CLIENT_ID, MAX_CLIENT_ID_BYTES, SWAROG_AUDIENCE};
+use accountsapi::{grant_types, AgentAccounts as _, Auth as _, DEV_GAME_CLIENT_ID, MAX_CLIENT_ID_BYTES, SWAROG_AUDIENCE};
 use lifecycle::Module as _;
 use testdb::test_pool;
 
@@ -11,7 +11,8 @@ use super::{
     canonical_grants, canonical_scopes, dev_seed_from, listed_lines, migrate_dev_seed, new_client_id,
     redirect_uri_refusal, seed_dev_client, DEV_SEED_ENV, MAX_REDIRECT_URI_BYTES,
 };
-use crate::tests::{dev_kek, wired, GHOST_USER};
+use crate::tests::{cleanup_user, dev_kek, suffix, test_client, wired, GHOST_USER};
+use opsapi::Identity;
 use crate::Accounts;
 
 /// Held by every test here that touches the `dev-game` row, after `wired` (which takes
@@ -152,28 +153,44 @@ async fn the_dev_seed_inserts_the_dev_client_once_and_keeps_an_edited_row() {
     tx.rollback().await.unwrap();
 }
 
-/// The seeded dev client is a public client listing `refresh_token`, the client check
-/// `AgentAccounts::issue_agent_session` runs, so it can issue agent sessions. In one
-/// rolled-back transaction like the test above.
-#[tokio::test]
-async fn the_seeded_dev_client_qualifies_for_an_agent_session() {
+/// The seeded dev client passes `AgentAccounts::issue_agent_session`'s client check: a parent
+/// issues its agent a session under it. Seeds the row only when absent and deletes only a row
+/// it seeded, so a dev fleet's dev client is never touched.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_seeded_dev_client_issues_an_agent_session() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let _row = DEV_CLIENT_ROW.lock().await;
-    let mut tx = pool.begin().await.unwrap();
-    sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")
+    let present: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts.oidc_clients WHERE client_id = $1)")
         .bind(DEV_GAME_CLIENT_ID)
-        .execute(&mut *tx)
+        .fetch_one(&pool)
         .await
         .unwrap();
-    seed_dev_client(&mut *tx).await.unwrap();
-    let grants = svc
-        .store
-        .client_allows_tx(&mut tx, DEV_GAME_CLIENT_ID, Some(grant_types::REFRESH_TOKEN))
+    seed_dev_client(&pool).await.unwrap();
+    let pid = svc
+        .register(format!("dev-agent-{}@test.local", suffix()), "pw".into(), "DevAgentParent".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
+    let agent = svc.create_agent(Identity::user(&pid), "DevAgentBot".into()).await.unwrap();
+    let issued = svc
+        .issue_agent_session(Identity::user(&pid), agent.id.clone(), DEV_GAME_CLIENT_ID.to_string())
+        .await;
+    sqlx::query("DELETE FROM accounts.users WHERE id = $1::uuid")
+        .bind(&agent.id)
+        .execute(&pool)
         .await
         .unwrap();
-    tx.rollback().await.unwrap();
-    assert_eq!(grants.map(|g| g.refresh_token), Some(true));
+    cleanup_user(&pool, &pid).await;
+    if !present {
+        sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")
+            .bind(DEV_GAME_CLIENT_ID)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let issued = issued.map(|s| s.user_id);
+    assert!(matches!(&issued, Ok(id) if *id == agent.id), "{issued:?}");
 }
 
 /// The switch `migrate` passes `ACCOUNTS_DEV_SEED` to: off (the default) inserts nothing, on

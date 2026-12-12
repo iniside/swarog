@@ -121,6 +121,8 @@ admindiff, admincheck; goldens and verifyctl (run once after F1, owner ruling).
 - Lock order: parent user row, then its agents' user rows `ORDER BY id`, then families (the existing
   client → user → family order, `store.rs:1224`). Suspend, enable, delete and issue all take
   `lock_user_row_tx` on the parent first.
+- Erratum (step 4 review): `issue_agent_session` locks parent → agent → client (`FOR KEY SHARE`) →
+  family, beside the general client → user → family order; no cycle with either.
 - Caps: at most `accountsapi::MAX_AGENTS_PER_PARENT` = 32 agents per parent; an agent display name
   follows the existing display-name rules (the same validator `register` uses).
 - `Store::mint_access_tx` returns `Result<_, sqlx::Error>` and `sign_access` maps every error to
