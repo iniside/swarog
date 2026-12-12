@@ -1,6 +1,6 @@
 # Lore portal: visual fidelity (bucket A)
 
-Status: waiting for approval
+Status: approved by the owner 2026-12-12 ("ok to zaczynaj"; the open questions take their defaults)
 
 Parent: `docs/design/2026-12-12-0000-lore-portal-mockup-inventory.md`, section "Classification (2026-12-12)", bucket A.
 
