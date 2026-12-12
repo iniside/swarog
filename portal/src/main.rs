@@ -34,6 +34,7 @@ mod pages;
 mod pages_history;
 mod reasons;
 mod repository_names;
+mod request_id;
 mod review_pages;
 mod session;
 mod shell;
@@ -174,6 +175,8 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         .merge(assets::routes())
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(access_log))
+        // Outermost, so the access log line is inside the request's span.
+        .layer(middleware::from_fn(request_id::tag))
         .with_state(portal)
 }
 

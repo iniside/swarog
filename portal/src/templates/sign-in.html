@@ -32,7 +32,7 @@
     <div class="dim" style="font-size: 12px">Signing in sends you to <span class="mono">{{ issuer_host }}</span> and back. No access yet? Ask a lead in your studio.</div>
   </div>
   {%- if error %}
-  <div class="banner err" style="max-width: 820px; width: 100%">Sign-in failed: {{ error }} <a class="btn sm" href="{{ retry }}">Try again</a></div>
+  <div class="banner err" style="max-width: 820px; width: 100%">Sign-in failed: {{ error }}{% if failure %} The request failed with <span class="mono">{{ failure.status }}</span>.{% if failure.request_id %} Request id <span class="mono">{{ failure.request_id }}</span>.{% endif %}{% endif %} <a class="btn sm" href="{{ retry }}">Try again</a></div>
   {%- endif %}
 </div>
 </body>

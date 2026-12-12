@@ -35,6 +35,7 @@ use crate::notifications_pages;
 use crate::merge_request_pages::{query_value, token};
 use crate::pages::{self, FileInput, FolderInput, Lockable, RepoView, StateKind};
 use crate::pages_history::unhex;
+use crate::request_id;
 use crate::session::Session;
 use crate::shell;
 use crate::views::{Accounts, Bell, User, BELL_ROWS};
@@ -107,9 +108,14 @@ pub(crate) async fn failed(portal: &Portal, session: Option<&Session>, error: &B
     state_page(portal, session, kind, status).await
 }
 
-/// The state page of `kind`, answered with `status` once it rendered.
+/// The state page of `kind`, answered with `status` once it rendered; a 5xx page names the status code and the
+/// request id.
 async fn state_page(portal: &Portal, session: Option<&Session>, kind: StateKind, status: StatusCode) -> Response {
-    let mut response = page(portal, "state.html", &pages::state(signed_in(portal, session).await, kind));
+    let mut state = pages::state(signed_in(portal, session).await, kind);
+    if status.is_server_error() {
+        state = state.failed_with(status.as_u16(), request_id::current());
+    }
+    let mut response = page(portal, "state.html", &state);
     if response.status() == StatusCode::OK {
         *response.status_mut() = status;
     }

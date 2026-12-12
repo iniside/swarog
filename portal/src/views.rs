@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::config::Config;
 use crate::gateway::Gateway;
 use crate::lore::RepositoryId;
+use crate::pages::Failure;
 use crate::shell::ShellCounts;
 
 /// The signed-in user as the shell shows them, with the CSRF token its sign-out form posts.
@@ -167,11 +168,13 @@ impl Views {
         self.env.get_template(name)?.render(page)
     }
 
-    /// The sign-in page: its button signs in and returns to `return_to`, its banner shows `error`.
+    /// The sign-in page: its button signs in and returns to `return_to`, its banner shows `error` and, for a 5xx
+    /// answer, `failure`'s status code and request id.
     pub(crate) fn sign_in(
         &self,
         config: &Config,
         error: Option<&str>,
+        failure: Option<&Failure>,
         return_to: &str,
     ) -> Result<String, minijinja::Error> {
         let next: String = url::form_urlencoded::byte_serialize(return_to.as_bytes()).collect();
@@ -179,6 +182,7 @@ impl Views {
         self.env.get_template("sign-in.html")?.render(context! {
             issuer_host => config.issuer.host_str().unwrap_or_default(),
             error,
+            failure,
             next => return_to,
             retry,
             title => sign_in_title(config),

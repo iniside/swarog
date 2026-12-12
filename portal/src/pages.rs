@@ -14,6 +14,7 @@ use crate::gateway::{is_mine, Lock};
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::manage_pages::Banner;
 use crate::pages_history::hex;
+use crate::request_id::RequestTag;
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
@@ -836,6 +837,10 @@ pub(crate) struct StatePage {
     heading: &'static str,
     detail: &'static str,
     retry: bool,
+    /// The Retry link: the path and query of the request, or empty (the same page).
+    retry_href: String,
+    /// An unavailable or failed page: the status code and the request id it names (D6, the mockup's error cell).
+    failure: Option<Failure>,
     /// A signed-out visitor at a page not found: the Sign in button replaces the links.
     sign_in: bool,
     /// The lock icon and the "Repository" panel head of that state.
@@ -864,7 +869,7 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
             ("err", "Lore is not answering", "The server did not answer in time. Try again in a moment.", true)
         }
         StateKind::Failed => {
-            ("err", "Could not load this page", "The request failed. Try again, or ask a lead if it persists.", true)
+            ("err", "Could not load this page", "Try again, or ask a lead if it persists.", true)
         }
         StateKind::CannotServe => (
             "denied",
@@ -880,7 +885,40 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
             false,
         ),
     };
-    StatePage { title: heading, user, kind, heading, detail, retry, sign_in, lock, default_branch: None }
+    StatePage {
+        title: heading,
+        user,
+        kind,
+        heading,
+        detail,
+        retry,
+        retry_href: String::new(),
+        failure: None,
+        sign_in,
+        lock,
+        default_branch: None,
+    }
+}
+
+/// What an error page names of the request that failed: never the error's message.
+#[derive(Serialize)]
+pub(crate) struct Failure {
+    pub(crate) status: u16,
+    /// `req:<id>`, the portal's own id of the request; none outside a request (a unit test).
+    pub(crate) request_id: Option<String>,
+}
+
+impl StatePage {
+    /// This page answering `status` for `request`: the status code and request id, and the Retry link to it.
+    pub(crate) fn failed_with(mut self, status: u16, request: Option<RequestTag>) -> Self {
+        let (request_id, retry_href) = match request {
+            Some(tag) => (Some(format!("req:{}", tag.id)), tag.retry),
+            None => (None, String::new()),
+        };
+        self.retry_href = retry_href;
+        self.failure = Some(Failure { status, request_id });
+        self
+    }
 }
 
 /// The page of a `?branch=` the repository does not have, linking `default`, its default branch's page.
@@ -893,6 +931,8 @@ pub(crate) fn unknown_branch(user: Option<User>, default: BranchLink) -> StatePa
         heading,
         detail: "This repository has no branch with this name.",
         retry: false,
+        retry_href: String::new(),
+        failure: None,
         sign_in: false,
         lock: false,
         default_branch: Some(default),

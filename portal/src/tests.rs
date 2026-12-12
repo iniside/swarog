@@ -217,7 +217,7 @@ async fn the_sign_in_page_and_the_shell_name_the_deployment_or_show_a_dash() {
     let named = Portal::new(load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
     let unnamed = Portal::new(load(&complete()).unwrap(), Timeouts::DEFAULT).unwrap();
     for (portal, shown, h1) in [(named, "emberline-prod", "emberline-prod"), (unnamed, "—", "Lore")] {
-        let sign_in = portal.views.sign_in(&portal.config, None, "/").unwrap();
+        let sign_in = portal.views.sign_in(&portal.config, None, None, "/").unwrap();
         assert!(sign_in.contains(&format!(r#"font-size: 11px">{shown}</div>"#)), "{sign_in}");
         assert!(sign_in.contains(&format!(r#"margin: 0 0 6px">Sign in to {h1}</h1>"#)), "{sign_in}");
         let intro = "Browse repositories, review merge requests and see your locks. You sign in with your Swarog account.";

@@ -7,7 +7,8 @@
 //! `lore.locks` when `Query` is unavailable, "mine" by the user id, unknown past the page cap and when `lore.locks` fails; the Clone panel's
 //! "Connect a device" link to the configured issuer's device approval page; a Files tab page pinned by `?rev=` (read at
 //! that revision, `rev` over `branch`, Not found for an unknown or malformed one, no lock) and the History and
-//! Revision pages' links to it.
+//! Revision pages' links to it; an unavailable or failed page's status code and request id (the response's
+//! `x-request-id`, never the client's) and its Retry link.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -1156,4 +1157,54 @@ async fn history_rows_and_the_revision_page_link_the_files_tab_pinned_to_their_r
     assert_eq!(status, StatusCode::OK, "{body}");
     let body = super::branch_tests::unescaped(&body);
     assert!(body.contains(&format!("href=\"{r}?rev={m1}\">Browse files at this revision</a>")), "{body}");
+}
+
+
+/// The `x-request-id` of `response`.
+fn request_id(response: &Response) -> String {
+    response.headers()["x-request-id"].to_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn an_unavailable_or_failed_page_names_its_status_code_and_the_request_id_of_its_response() {
+    let path = format!("/r/{REPO}?branch=main");
+    for (code, status) in
+        [(tonic::Code::Unavailable, StatusCode::SERVICE_UNAVAILABLE), (tonic::Code::Internal, StatusCode::INTERNAL_SERVER_ERROR)]
+    {
+        let issuer = FakeIssuer::start().await;
+        let fake = lore(vec![node("README.txt", 0)]);
+        fake.state.lock().unwrap().refuse = Some(code);
+        let (app, cookie) = portal(&issuer, &fake).await;
+        // An incoming id is dropped: the portal's own is on the page and in the header.
+        let request = Request::get(&path)
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={cookie}"))
+            .header("x-request-id", "req-from-the-client");
+        let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), status);
+        let id = request_id(&response);
+        assert!(id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
+        let body = String::from_utf8(to_bytes(response.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
+        let named = format!(r#"The request failed with <span class="mono">{}</span>."#, status.as_u16());
+        assert!(body.contains(&named), "{body}");
+        assert!(body.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)), "{body}");
+        assert!(!body.contains("req-from-the-client"), "{body}");
+        assert!(!body.contains("refused by the fake"), "the error's message stays out: {body}");
+        assert!(body.contains(r#"<a class="btn sm" href="&#x2f;r&#x2f;0123456789abcdef0123456789abcdef?branch=main">Retry</a>"#), "{body}");
+
+        let again = get(&app, &path, &cookie).await;
+        assert_eq!(again.status(), status);
+        assert_ne!(request_id(&again), id, "each request gets its own id");
+    }
+}
+
+#[tokio::test]
+async fn a_not_found_page_names_no_request_id_but_its_response_carries_one() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(vec![node("README.txt", 0)]);
+    let (app, cookie) = portal(&issuer, &fake).await;
+    let response = get(&app, &format!("/r/{OTHER}"), &cookie).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let id = request_id(&response);
+    let body = String::from_utf8(to_bytes(response.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
+    assert!(!body.contains("Request id") && !body.contains(&id), "{body}");
 }

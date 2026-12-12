@@ -404,8 +404,28 @@ async fn the_sign_in_heading_uses_the_display_name_then_the_deployment_name() {
     vars.insert(config::DISPLAY_NAME, " Emberline ".to_string());
     let display = Portal::new(load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
     for (portal, h1) in [(display, "Emberline"), (deployment, "emberline-prod")] {
-        let page = portal.views.sign_in(&portal.config, None, "/").unwrap();
+        let page = portal.views.sign_in(&portal.config, None, None, "/").unwrap();
         assert!(page.contains(&format!(r#"margin: 0 0 6px">Sign in to {h1}</h1>"#)), "{page}");
         assert!(page.contains(r#"font-size: 11px">emberline-prod</div>"#), "the brand line keeps the deployment: {page}");
     }
+}
+
+
+#[tokio::test]
+async fn a_failed_sign_in_names_its_status_code_and_the_request_id_of_its_response() {
+    let fault = Faults { token_status: Some((StatusCode::SERVICE_UNAVAILABLE, None)), ..Faults::default() };
+    let (response, _portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let id = response.headers()["x-request-id"].to_str().unwrap().to_string();
+    let page = body(response).await;
+    assert!(page.contains(r#"The request failed with <span class="mono">503</span>."#), "{page}");
+    assert!(page.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)), "{page}");
+    assert!(page.contains(">Try again</a>"), "{page}");
+
+    // A refused sign-in (4xx) names neither.
+    let fault = Faults { token_status: Some((StatusCode::BAD_REQUEST, Some("invalid_grant"))), ..Faults::default() };
+    let (response, _portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;
+    assert!(response.status().is_client_error(), "{}", response.status());
+    let page = body(response).await;
+    assert!(page.contains("Sign-in failed") && !page.contains("Request id"), "{page}");
 }

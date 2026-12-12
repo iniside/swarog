@@ -19,6 +19,8 @@ use super::refresh::{keep_fresh, Fresh};
 use super::{deadline, AuthError};
 use crate::config::CALLBACK_PATH;
 use crate::limiter::client_ip;
+use crate::pages::Failure;
+use crate::request_id;
 use crate::session::{random_token, Login, PreLogin, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
 use crate::Portal;
 
@@ -65,8 +67,13 @@ fn cookie(portal: &Portal, name: &str, value: &str, max_age: Option<u64>) -> Hea
         .expect("cookie names and base64url values are header-safe")
 }
 
+/// The sign-in page answered with `status`; a 5xx one names the status code and the request id.
 fn page(portal: &Portal, status: StatusCode, error: Option<&str>, return_to: &str) -> Response {
-    match portal.views.sign_in(&portal.config, error, return_to) {
+    let failure = status.is_server_error().then(|| Failure {
+        status: status.as_u16(),
+        request_id: request_id::current().map(|tag| format!("req:{}", tag.id)),
+    });
+    match portal.views.sign_in(&portal.config, error, failure.as_ref(), return_to) {
         Ok(html) => (status, Html(html)).into_response(),
         Err(error) => {
             tracing::error!("render the sign-in page: {error:#}");
