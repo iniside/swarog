@@ -12,10 +12,11 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Comment, CreateResult, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    check_key, Claim, Comment, CreateResult, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
     MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
+use crate::claims::check_token;
 use crate::item_list::ListItems;
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::item_writes::{SetFields, SetState};
@@ -29,6 +30,7 @@ pub(crate) const UNKNOWN_ITEM: &str = "tracker: unknown item";
 pub(crate) const MAY_NOT_WRITE: &str = "tracker: this needs write on the project";
 pub(crate) const REPEATED_FLAG: &str = "flags: a flag is repeated";
 pub(crate) const MALFORMED_AREA: &str = "area: not an area id";
+pub(crate) const NO_ACTIVE_CLAIM: &str = "claim_token: no unlapsed claim of the caller on an item it reads";
 
 /// The arguments of [`Items::create_item`] after the identity.
 pub(crate) struct CreateItem {
@@ -44,6 +46,7 @@ pub(crate) struct CreateItem {
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
     pub(crate) distinct_because: String,
+    pub(crate) claim_token: String,
 }
 
 /// The item fields a write may give; an empty one is not given.
@@ -107,6 +110,7 @@ fn check_create(new: &CreateItem) -> Result<(), Error> {
     if new.distinct_because.len() > MAX_REASON_BYTES {
         return Err(Error::invalid(format!("distinct_because: at most {MAX_REASON_BYTES} bytes")));
     }
+    check_token("claim_token", &new.claim_token)?;
     let given = GivenFields {
         title: &new.title,
         body: &new.body,
@@ -207,7 +211,11 @@ impl Projects {
             Some(owner) => Some(owner),
             None => on_behalf_of.clone(),
         };
-        let mentions = self.mentions(&caller, &held, &row.id, &new.body).await?;
+        let mut mentions = self.mentions(&caller, &held, &row.id, &new.body).await?;
+        // The claimed item must be one the caller reads, as a mentioned one.
+        if !new.claim_token.is_empty() && mentions.keys.is_empty() {
+            mentions.scope = self.read_scope(&caller, &held, &row.id).await?;
+        }
         let creator = self.handles(vec![caller.id.clone()]).await?.remove(&caller.id);
         let creator = Named { id: caller.id.clone(), handle: creator.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()) };
         let owner = owner.unwrap_or_else(|| creator.clone());
@@ -227,6 +235,7 @@ impl Projects {
             model: new.model,
             distinct_because: new.distinct_because,
             mentions,
+            claim_token: new.claim_token,
         };
         let (id, key, at) = match item_store::create(&self.pipe, &stored).await.map_err(internal)? {
             Created::Item { id, key, at } => (id, key, at),
@@ -237,6 +246,7 @@ impl Projects {
             }
             Created::Gone => return Err(Error::not_found(UNKNOWN_PROJECT)),
             Created::Pending => return Err(Error::unavailable(REGISTRATION_PENDING)),
+            Created::NoClaim => return Err(Error::invalid(NO_ACTIVE_CLAIM)),
             Created::Refused { what, live } => return Err(refused(what, &live)),
             Created::Unexpected(status) => {
                 tracing::error!(status = %status, "tracker: create_item answered an unknown status");
@@ -264,6 +274,10 @@ impl Projects {
             model: stored.model,
             created_at: at.clone(),
             updated_at: at,
+            claimed_by: String::new(),
+            claimed_for: String::new(),
+            claim_model: String::new(),
+            claim_expires_at: String::new(),
         };
         Ok(CreateResult { created: Some(item), candidates: Vec::new() })
     }
@@ -286,7 +300,7 @@ impl Projects {
 
     /// The handles of every user `item` names.
     pub(crate) async fn item_handles(&self, item: &ItemRow) -> Result<HashMap<String, String>, Error> {
-        let ids = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of];
+        let ids = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of, &item.claimed_by, &item.claimed_for];
         let mut ids: Vec<String> = ids.into_iter().flatten().cloned().collect();
         ids.sort();
         ids.dedup();
@@ -303,7 +317,9 @@ impl Projects {
             link_store::links(&self.pipe, &item.id, &item.key, &scope),
         )
         .map_err(internal)?;
-        let users = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of].into_iter().cloned();
+        let users = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of, &item.claimed_by, &item.claimed_for]
+            .into_iter()
+            .cloned();
         let users = users
             .chain(comments.iter().flat_map(|c| [c.author.clone(), c.on_behalf_of.clone()]))
             .chain(links.iter().flat_map(|l| [l.created_by.clone(), l.on_behalf_of.clone()]));
@@ -334,6 +350,10 @@ pub(crate) fn item_of(row: ItemRow, handles: &HashMap<String, String>) -> Item {
             false => shown(handles, &row.on_behalf_of),
         },
         created_by,
+        claimed_by: shown(handles, &row.claimed_by),
+        claimed_for: shown(handles, &row.claimed_for),
+        claim_model: row.claim_model,
+        claim_expires_at: row.claim_expires_at,
         id: row.id,
         key: row.key,
         project: row.project,
@@ -369,6 +389,7 @@ impl Items for Projects {
         on_behalf_of: String,
         model: String,
         distinct_because: String,
+        claim_token: String,
     ) -> Result<CreateResult, Error> {
         let new = CreateItem {
             project,
@@ -383,6 +404,7 @@ impl Items for Projects {
             on_behalf_of,
             model,
             distinct_because,
+            claim_token,
         };
         self.item_create(user(&identity)?, new).await
     }
@@ -487,5 +509,32 @@ impl Items for Projects {
     ) -> Result<Item, Error> {
         let write = SetState { key, expected_version, state, subject, on_behalf_of, model };
         self.item_set_state(user(&identity)?, write).await
+    }
+
+    async fn ready(&self, identity: Identity, project: String, limit: i64) -> Result<ItemPage, Error> {
+        self.item_ready(user(&identity)?, project, limit).await
+    }
+
+    async fn claim(
+        &self,
+        identity: Identity,
+        key: String,
+        claimed_for: String,
+        model: String,
+        ttl_secs: i64,
+    ) -> Result<Claim, Error> {
+        self.item_claim(user(&identity)?, key, claimed_for, model, ttl_secs).await
+    }
+
+    async fn renew(&self, identity: Identity, key: String, token: String, ttl_secs: i64) -> Result<Item, Error> {
+        self.item_renew(user(&identity)?, key, token, ttl_secs).await
+    }
+
+    async fn unclaim(&self, identity: Identity, key: String, token: String) -> Result<Item, Error> {
+        self.item_unclaim(user(&identity)?, key, token).await
+    }
+
+    async fn my_claims(&self, identity: Identity, cursor: String, limit: i64) -> Result<ItemPage, Error> {
+        self.item_my_claims(user(&identity)?, cursor, limit).await
     }
 }

@@ -14,7 +14,8 @@ CREATE OR REPLACE FUNCTION tracker.set_item_fields(
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
               out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
-              out_version bigint, out_created_at text, out_updated_at text, out_decision_subject text)
+              out_version bigint, out_created_at text, out_updated_at text, out_decision_subject text,
+              out_claimed_by text, out_claimed_for text, out_claim_model text, out_claim_expires_at text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
     v_user uuid;
@@ -89,7 +90,8 @@ CREATE OR REPLACE FUNCTION tracker.set_item_state(
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
               out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
-              out_version bigint, out_created_at text, out_updated_at text, out_decision_subject text)
+              out_version bigint, out_created_at text, out_updated_at text, out_decision_subject text,
+              out_claimed_by text, out_claimed_for text, out_claim_model text, out_claim_expires_at text)
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
     v_user uuid;
@@ -140,7 +142,14 @@ BEGIN
     IF p_state = 'needs-decision' AND p_on_behalf_of IS NOT NULL THEN
         v_new.owner := p_on_behalf_of;
     END IF;
+    -- A claim lease lives only in in-progress, so leaving it releases the claim.
+    IF p_state <> 'in-progress' THEN
+        v_new.claimed_by := NULL; v_new.claimed_for := NULL; v_new.claim_model := ''; v_new.claim_token := NULL;
+        v_new.claim_expires_at := NULL;
+    END IF;
     UPDATE tracker.items SET state = v_new.state, decision_subject = v_new.decision_subject, owner = v_new.owner,
+        claimed_by = v_new.claimed_by, claimed_for = v_new.claimed_for, claim_model = v_new.claim_model,
+        claim_token = v_new.claim_token, claim_expires_at = v_new.claim_expires_at,
         version = version + 1, updated_at = now()
     WHERE id = p_item RETURNING version, updated_at INTO v_new.version, v_at;
     INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)

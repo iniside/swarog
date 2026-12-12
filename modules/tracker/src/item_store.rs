@@ -29,6 +29,8 @@ pub(crate) struct NewItem {
     pub(crate) distinct_because: String,
     /// The item keys of `body`, linked as mentions.
     pub(crate) mentions: Mentions,
+    /// The token of a claim the actor holds, whose item the new one is discovered from; empty for none.
+    pub(crate) claim_token: String,
 }
 
 /// What [`create`] answers.
@@ -43,6 +45,8 @@ pub(crate) enum Created {
     Gone,
     /// The project's registration is pending.
     Pending,
+    /// The claim token names no unlapsed claim of the actor on an item it reads.
+    NoClaim,
     /// `what` is no live row; `live` lists the live ones, empty when there are none.
     Refused { what: Refusal, live: String },
     /// A status `tracker.create_item` does not answer.
@@ -84,11 +88,16 @@ pub(crate) struct ItemRow {
     pub(crate) updated_at: String,
     /// Empty unless the state is `needs-decision`.
     pub(crate) decision_subject: String,
+    pub(crate) claimed_by: Option<String>,
+    pub(crate) claimed_for: Option<String>,
+    pub(crate) claim_model: String,
+    /// Empty without a claim.
+    pub(crate) claim_expires_at: String,
 }
 
 impl ItemRow {
     /// The `tracker.item_columns` of `row` from column `at` on.
-    fn from_row(row: &Row, at: usize, key: String, project: String) -> ItemRow {
+    pub(crate) fn from_row(row: &Row, at: usize, key: String, project: String) -> ItemRow {
         ItemRow {
             id: row.get(at),
             key,
@@ -110,6 +119,10 @@ impl ItemRow {
             created_at: row.get(at + 15),
             updated_at: row.get(at + 16),
             decision_subject: row.get(at + 17),
+            claimed_by: row.get(at + 18),
+            claimed_for: row.get(at + 19),
+            claim_model: row.get(at + 20),
+            claim_expires_at: row.get(at + 21),
         }
     }
 }
@@ -169,6 +182,16 @@ pub(crate) enum Written {
     MayNotDecide,
     /// Entering this state needs a link the item does not have.
     NeedsLink(String),
+    /// A claim's item is in this state, neither open nor in progress.
+    NotClaimable(String),
+    /// The item holds an unlapsed claim lease.
+    Claimed,
+    /// The token is not the item's claim token.
+    StaleToken,
+    /// The item holds no claim.
+    NoClaim,
+    /// A release without the token by neither the `claimed_for` user nor a project admin.
+    NotYours,
     Refused { what: Refusal, live: String },
     Unexpected(String),
 }
@@ -184,7 +207,7 @@ fn refusal(status: &str) -> Option<Refusal> {
     })
 }
 
-fn written(row: &Row, key: &str, project: &str) -> Written {
+pub(crate) fn written(row: &Row, key: &str, project: &str) -> Written {
     let status: String = row.get(0);
     let detail: Option<String> = row.get(1);
     let detail = detail.unwrap_or_default();
@@ -199,6 +222,11 @@ fn written(row: &Row, key: &str, project: &str) -> Written {
         "unchanged" => Written::Unchanged,
         "decide" => Written::MayNotDecide,
         "link" => Written::NeedsLink(detail),
+        "state" => Written::NotClaimable(detail),
+        "claimed" => Written::Claimed,
+        "stale-token" => Written::StaleToken,
+        "no-claim" => Written::NoClaim,
+        "not-yours" => Written::NotYours,
         other => match refusal(other) {
             Some(what) => Written::Refused { what, live: detail },
             None => Written::Unexpected(status),
@@ -275,7 +303,7 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
     let sql = "SELECT out_status, out_detail, out_id, out_key, out_at, out_title, out_state, out_score \
                FROM tracker.create_item($1::uuid, $2, $3, $4, NULLIF($5, ''), $6::text[], NULLIF($7, '')::uuid, \
                $8::uuid, NULLIF($9, '')::uuid, $10::uuid, NULLIF($11, '')::uuid, $12, NULLIF($13, ''), \
-               $14::text[], $15::real, $16::integer, $17::text[], $18::bigint[], $19, $20::text[]::uuid[])";
+               $14::text[], $15::real, $16::integer, $17::text[], $18::bigint[], $19, $20::text[]::uuid[], NULLIF($21, ''))";
     let closed = CLOSED_STATES.to_vec();
     let rows = pipe
         .query(
@@ -301,6 +329,7 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
                 (&new.mentions.ns, Type::INT8_ARRAY),
                 (&new.mentions.scope.all, Type::BOOL),
                 (&new.mentions.scope.readable, Type::TEXT_ARRAY),
+                (&new.claim_token, Type::TEXT),
             ],
         )
         .await?;
@@ -319,6 +348,7 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
         "purged" => Created::Purged(detail.unwrap_or_default()),
         "gone" => Created::Gone,
         "pending" => Created::Pending,
+        "claim" => Created::NoClaim,
         other => match refusal(other) {
             Some(what) => Created::Refused { what, live: detail.unwrap_or_default() },
             None => Created::Unexpected(status),
@@ -336,6 +366,7 @@ pub(crate) struct ListFilter {
     pub(crate) areas: Vec<String>,
     pub(crate) owners: Vec<String>,
     pub(crate) delegates: Vec<String>,
+    pub(crate) claimed_for: Vec<String>,
     pub(crate) on_behalf_of: Vec<String>,
     pub(crate) models: Vec<String>,
     pub(crate) has: Vec<String>,
@@ -358,7 +389,8 @@ pub(crate) async fn list(
     with_body: bool,
 ) -> Result<Vec<(i64, ItemRow)>, Error> {
     let sql = "SELECT * FROM tracker.list_items($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[]::uuid[], \
-               $11::text[]::uuid[], $12::text[]::uuid[], $13, $14, $15, $16, $17, $18, $19, $20, $21::text[]::uuid[])";
+               $11::text[]::uuid[], $12::text[]::uuid[], $13::text[]::uuid[], $14, $15, $16, $17, $18, $19, $20, $21, \
+               $22::text[]::uuid[])";
     let rows = pipe
         .query(
             sql,
@@ -374,6 +406,7 @@ pub(crate) async fn list(
                 (&filter.areas, Type::TEXT_ARRAY),
                 (&filter.owners, Type::TEXT_ARRAY),
                 (&filter.delegates, Type::TEXT_ARRAY),
+                (&filter.claimed_for, Type::TEXT_ARRAY),
                 (&filter.on_behalf_of, Type::TEXT_ARRAY),
                 (&filter.models, Type::TEXT_ARRAY),
                 (&filter.has, Type::TEXT_ARRAY),

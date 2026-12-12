@@ -18,6 +18,13 @@
 //! as a candidate; the open states, the similarity threshold (set local to the create's transaction)
 //! and the candidate cap are the caller's parameters. A create with one keeps the reason `create`
 //! and writes it into history row 1's changes as `"distinct_because": [null, reason]`.
+//!
+//! A claim lease (`claims.rs`, `claim_schema.rs`) is `claim_token`, `claimed_by` and
+//! `claim_expires_at`, set together and only while the item is `in-progress`; `claimed_for` and
+//! `claim_model` are set only with them. A lease stays on the row after it lapses, until a claim takes
+//! it over, its holder renews it or it is released. A create naming the token of an unlapsed claim
+//! its actor holds on a readable item links the new item `discovered-from` that item; it locks that
+//! item's project row `FOR KEY SHARE`, as a link write locks a far project, and the item `FOR SHARE`.
 
 pub(crate) const ITEM_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker.items (
@@ -45,8 +52,18 @@ CREATE TABLE IF NOT EXISTS tracker.items (
     updated_at   timestamptz NOT NULL DEFAULT now(),
     decision_subject text,
     search       tsvector    GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, title || ' ' || body)) STORED,
+    claimed_by   uuid,
+    claimed_for  uuid,
+    claim_model  text        NOT NULL DEFAULT ''
+                             CONSTRAINT items_claim_model_check CHECK (octet_length(claim_model) <= 64),
+    claim_token  uuid,
+    claim_expires_at timestamptz,
     CONSTRAINT items_decision_subject_check CHECK ((state = 'needs-decision') = (decision_subject IS NOT NULL)
-        AND octet_length(decision_subject) BETWEEN 1 AND 1024)
+        AND octet_length(decision_subject) BETWEEN 1 AND 1024),
+    CONSTRAINT items_claim_check CHECK (
+        (claim_token IS NULL) = (claimed_by IS NULL) AND (claim_token IS NULL) = (claim_expires_at IS NULL)
+        AND (claim_token IS NULL OR state = 'in-progress')
+        AND (claim_token IS NOT NULL OR (claimed_for IS NULL AND claim_model = '')))
 );
 
 CREATE TABLE IF NOT EXISTS tracker.item_history (
@@ -82,12 +99,14 @@ CREATE OR REPLACE FUNCTION tracker.item_columns(p_id uuid)
 RETURNS TABLE(out_id text, out_title text, out_body text, out_type text, out_priority text, out_flags text[],
               out_area text, out_state text, out_owner text, out_delegate text, out_created_by text,
               out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text, out_version bigint,
-              out_created_at text, out_updated_at text, out_decision_subject text)
+              out_created_at text, out_updated_at text, out_decision_subject text, out_claimed_by text,
+              out_claimed_for text, out_claim_model text, out_claim_expires_at text)
 LANGUAGE sql STABLE AS $$
     SELECT i.id::text, i.title, i.body, i.type, coalesce(i.priority, ''), i.flags, coalesce(i.area_id::text, ''),
            i.state, i.owner::text, i.delegate::text, i.created_by::text, i.on_behalf_of::text, i.on_behalf_of_deleted,
            i.model, i.version, tracker.utc_text(i.created_at), tracker.utc_text(i.updated_at),
-           coalesce(i.decision_subject, '')
+           coalesce(i.decision_subject, ''), i.claimed_by::text, i.claimed_for::text, i.claim_model,
+           coalesce(tracker.utc_text(i.claim_expires_at), '')
     FROM tracker.items i WHERE i.id = p_id
 $$;
 
@@ -166,7 +185,10 @@ LANGUAGE sql IMMUTABLE AS $$
         ('state', to_jsonb(p_old.state), to_jsonb(p_new.state)),
         ('decision_subject', to_jsonb(p_old.decision_subject), to_jsonb(p_new.decision_subject)),
         ('owner', to_jsonb(p_old.owner::text), to_jsonb(p_new.owner::text)),
-        ('delegate', to_jsonb(p_old.delegate::text), to_jsonb(p_new.delegate::text))
+        ('delegate', to_jsonb(p_old.delegate::text), to_jsonb(p_new.delegate::text)),
+        ('claimed_by', to_jsonb(p_old.claimed_by::text), to_jsonb(p_new.claimed_by::text)),
+        ('claimed_for', to_jsonb(p_old.claimed_for::text), to_jsonb(p_new.claimed_for::text)),
+        ('claim_model', to_jsonb(p_old.claim_model), to_jsonb(p_new.claim_model))
     ) AS c(f, o, n) WHERE o IS DISTINCT FROM n
 $$;
 
@@ -174,7 +196,7 @@ CREATE OR REPLACE FUNCTION tracker.create_item(
     p_project uuid, p_title text, p_body text, p_type text, p_priority text, p_flags text[], p_area uuid,
     p_owner uuid, p_delegate uuid, p_actor uuid, p_on_behalf_of uuid, p_model text, p_distinct_because text,
     p_closed text[], p_threshold real, p_limit integer, p_keys text[], p_ns bigint[], p_all boolean,
-    p_readable uuid[])
+    p_readable uuid[], p_claim_token text)
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_key text, out_at text, out_title text,
               out_state text, out_score real)
 LANGUAGE plpgsql VOLATILE AS $$
@@ -188,6 +210,8 @@ DECLARE
     v_id uuid := gen_random_uuid();
     v_at timestamptz;
     v_links jsonb;
+    v_claimed uuid;
+    v_claimed_project uuid;
 BEGIN
     -- Of the users of the write the actor comes first, so a deleted caller is answered as such.
     v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_owner, p_delegate]);
@@ -209,6 +233,22 @@ BEGIN
     IF v_refusal IS NOT NULL THEN
         RETURN QUERY SELECT v_refusal, v_live, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::real;
         RETURN;
+    END IF;
+    IF p_claim_token IS NOT NULL THEN
+        SELECT i.project_id INTO v_claimed_project FROM tracker.items i WHERE i.claim_token::text = p_claim_token;
+        IF v_claimed_project IS NOT NULL THEN
+            PERFORM 1 FROM tracker.projects WHERE id = v_claimed_project FOR KEY SHARE;
+            SELECT i.id INTO v_claimed FROM tracker.items i JOIN tracker.projects p ON p.id = i.project_id
+            WHERE i.claim_token::text = p_claim_token AND i.project_id = v_claimed_project AND i.claimed_by = p_actor
+              AND i.claim_expires_at >= now()
+              AND tracker.project_readable(p.granted, p.public, p.id, p_all, p_readable)
+            FOR SHARE OF i;
+        END IF;
+        IF v_claimed IS NULL THEN
+            RETURN QUERY SELECT 'claim'::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text,
+                                NULL::real;
+            RETURN;
+        END IF;
     END IF;
     IF p_distinct_because IS NULL THEN
         -- Local to the create's transaction, so no database or role setting moves the threshold.
@@ -232,6 +272,13 @@ BEGIN
             p_actor, p_on_behalf_of, p_model)
     RETURNING created_at INTO v_at;
     v_links := tracker.add_mentions(v_id, p_keys, p_ns, p_all, p_readable, NULL, p_actor, p_on_behalf_of, p_model);
+    IF v_claimed IS NOT NULL THEN
+        INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of, model)
+        VALUES (gen_random_uuid(), 'item', v_id::text, 'discovered-from', 'item', v_claimed::text, 'discovered', p_actor,
+                p_on_behalf_of, p_model);
+        v_links := coalesce(v_links, '[]'::jsonb)
+            || jsonb_build_array(tracker.link_entry('discovered-from', 'item', v_claimed::text, 'discovered', NULL));
+    END IF;
     INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
     VALUES (v_id, 1, p_actor, p_on_behalf_of, p_model, v_at, 'create', jsonb_build_object(
         'title', jsonb_build_array(NULL::text, p_title),

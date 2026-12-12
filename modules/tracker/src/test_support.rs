@@ -360,11 +360,11 @@ impl Fixture {
 
     /// `new` through `Items::create_item` as `user`.
     pub(crate) async fn create_checked(&self, user: &str, new: CreateItem) -> Result<trackerapi::CreateResult, Error> {
-        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because } =
+        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because, claim_token } =
             new;
         let items: &dyn Items = &self.projects;
         items
-            .create_item(who(user), project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because)
+            .create_item(who(user), project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because, claim_token)
             .await
     }
 
@@ -400,6 +400,7 @@ pub(crate) fn new_item(project: &str, title: &str) -> CreateItem {
         on_behalf_of: String::new(),
         model: String::new(),
         distinct_because: String::new(),
+        claim_token: String::new(),
     }
 }
 

@@ -24,7 +24,7 @@ pub(crate) struct ListItems {
     pub(crate) limit: i64,
 }
 
-fn summary_of(item: Item, fields: &[&str]) -> ItemSummary {
+pub(crate) fn summary_of(item: Item, fields: &[&str]) -> ItemSummary {
     let has = |field: &str| fields.contains(&field);
     ItemSummary {
         id: has("id").then_some(item.id),
@@ -44,6 +44,10 @@ fn summary_of(item: Item, fields: &[&str]) -> ItemSummary {
         model: has("model").then_some(item.model),
         created_at: has("created_at").then_some(item.created_at),
         updated_at: has("updated_at").then_some(item.updated_at),
+        claimed_by: has("claimed_by").then_some(item.claimed_by),
+        claimed_for: has("claimed_for").then_some(item.claimed_for),
+        claim_model: has("claim_model").then_some(item.claim_model),
+        claim_expires_at: has("claim_expires_at").then_some(item.claim_expires_at),
         key: item.key,
     }
 }
@@ -79,6 +83,7 @@ impl Projects {
         let filter = ListFilter {
             owners: self.user_ids("owner", parsed.owners).await?,
             delegates: self.user_ids("delegate", parsed.delegates).await?,
+            claimed_for: self.user_ids("claimed_for", parsed.claimed_for).await?,
             on_behalf_of: self.user_ids("on_behalf_of", parsed.on_behalf_of).await?,
             states: parsed.states,
             types: parsed.types,
@@ -101,11 +106,13 @@ impl Projects {
         } else {
             String::new()
         };
-        let users = ["owner", "delegate", "created_by", "on_behalf_of"];
+        let users = ["owner", "delegate", "created_by", "on_behalf_of", "claimed_by", "claimed_for"];
         let handles = if users.iter().any(|field| fields.contains(field)) {
             let mut ids: Vec<String> = rows
                 .iter()
-                .flat_map(|(_, item)| [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of])
+                .flat_map(|(_, item)| {
+                    [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of, &item.claimed_by, &item.claimed_for]
+                })
                 .flatten()
                 .cloned()
                 .collect();

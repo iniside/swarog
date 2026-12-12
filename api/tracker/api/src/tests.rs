@@ -60,8 +60,15 @@ fn contract_constants_are_pinned() {
     assert_eq!(OBJECT_KINDS, ["item", "lore-revision", "lore-review", "git-commit"]);
     assert_eq!((SOURCE_MANUAL, SOURCE_MENTION, SOURCE_DISCOVERED), ("manual", "mention", "discovered"));
     assert_eq!((MAX_QUERY_BYTES, MAX_QUERY_TOKENS, MAX_CURSOR_BYTES), (512, 16, 256));
-    assert_eq!(QUERY_FIELDS, ["state", "type", "priority", "flag", "area", "owner", "delegate", "on_behalf_of", "model"]);
-    assert_eq!(PRESENCE_FIELDS, ["priority", "flag", "area", "owner", "delegate", "on_behalf_of", "model"]);
+    assert_eq!(
+        QUERY_FIELDS,
+        ["state", "type", "priority", "flag", "area", "owner", "delegate", "claimed_for", "on_behalf_of", "model"]
+    );
+    assert_eq!(PRESENCE_FIELDS, ["priority", "flag", "area", "owner", "delegate", "claimed_for", "on_behalf_of", "model"]);
+    assert_eq!(
+        (MIN_CLAIM_TTL_SECS, MAX_CLAIM_TTL_SECS, DEFAULT_CLAIM_TTL_SECS, MAX_CLAIM_TOKEN_BYTES),
+        (60, 3600, 900, 36)
+    );
 }
 
 #[test]
@@ -69,7 +76,7 @@ fn list_fields_name_summary_fields() {
     for field in PRESENCE_FIELDS {
         assert!(QUERY_FIELDS.contains(&field), "{field}");
     }
-    for field in DEFAULT_SUMMARY_FIELDS {
+    for field in DEFAULT_SUMMARY_FIELDS.into_iter().chain(CLAIM_SUMMARY_FIELDS) {
         assert!(SUMMARY_FIELDS.contains(&field), "{field}");
     }
     let json = serde_json::to_value(ItemSummary { key: "AB-1".into(), title: Some("t".into()), ..ItemSummary::default() }).unwrap();

@@ -28,6 +28,7 @@ pub(crate) struct Query {
     pub(crate) areas: Vec<String>,
     pub(crate) owners: Vec<String>,
     pub(crate) delegates: Vec<String>,
+    pub(crate) claimed_for: Vec<String>,
     pub(crate) on_behalf_of: Vec<String>,
     pub(crate) models: Vec<String>,
     pub(crate) has: Vec<String>,
@@ -83,11 +84,12 @@ pub(crate) fn parse(query: &str) -> Result<Query, Error> {
             "priority" => parsed.priorities.push(value),
             "flag" => parsed.flags.push(value),
             "area" => parsed.areas.push(value),
-            "owner" | "delegate" | "on_behalf_of" if value.len() > MAX_HANDLE_BYTES => {
+            "owner" | "delegate" | "claimed_for" | "on_behalf_of" if value.len() > MAX_HANDLE_BYTES => {
                 return Err(Error::invalid(format!("{field}: at most {MAX_HANDLE_BYTES} bytes")));
             }
             "owner" => parsed.owners.push(value),
             "delegate" => parsed.delegates.push(value),
+            "claimed_for" => parsed.claimed_for.push(value),
             "on_behalf_of" => parsed.on_behalf_of.push(value),
             "model" => parsed.models.push(value),
             _ => {
@@ -134,9 +136,9 @@ pub(crate) fn check_cursor_cap(cursor: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// The `n` the page after `cursor` starts below; `None` for the first page. A cursor that is not
-/// one [`encode_cursor`] wrote, or one of a project other than `project`, is Invalid.
-pub(crate) fn decode_cursor(cursor: &str, project: &str) -> Result<Option<i64>, Error> {
+/// The scope and the `n` of a cursor [`encode_cursor`] wrote; `None` for the first page. The scope
+/// is everything before the last `|`, so it may hold `|` itself. Any other cursor is Invalid.
+pub(crate) fn decode_scoped(cursor: &str) -> Result<Option<(String, i64)>, Error> {
     if cursor.is_empty() {
         return Ok(None);
     }
@@ -144,10 +146,19 @@ pub(crate) fn decode_cursor(cursor: &str, project: &str) -> Result<Option<i64>, 
     let malformed = || Error::invalid(MALFORMED_CURSOR);
     let raw = B64.decode(cursor).map_err(|_| malformed())?;
     let text = String::from_utf8(raw).map_err(|_| malformed())?;
-    let (owner, digits) = text.split_once('|').ok_or_else(malformed)?;
+    let (scope, digits) = text.rsplit_once('|').ok_or_else(malformed)?;
     let n: i64 = match digits.parse::<i64>() {
         Ok(n) if n > 0 && n.to_string() == digits => n,
         _ => return Err(malformed()),
+    };
+    Ok(Some((scope.to_string(), n)))
+}
+
+/// The `n` the page after `cursor` starts below; `None` for the first page. A cursor that is not
+/// one [`encode_cursor`] wrote, or one of a project other than `project`, is Invalid.
+pub(crate) fn decode_cursor(cursor: &str, project: &str) -> Result<Option<i64>, Error> {
+    let Some((owner, n)) = decode_scoped(cursor)? else {
+        return Ok(None);
     };
     if owner != project {
         return Err(Error::invalid(FOREIGN_CURSOR));

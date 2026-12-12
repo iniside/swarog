@@ -95,13 +95,20 @@ pub const MAX_QUERY_BYTES: usize = 512;
 pub const MAX_QUERY_TOKENS: usize = 16;
 /// Bytes of a list cursor.
 pub const MAX_CURSOR_BYTES: usize = 256;
-/// The fields a list query filters on as `field:value`; `owner`, `delegate` and `on_behalf_of` take
-/// a handle, `area` an area id or name.
-pub const QUERY_FIELDS: [&str; 9] = ["state", "type", "priority", "flag", "area", "owner", "delegate", "on_behalf_of", "model"];
+/// The seconds a claim lease lasts at least, at most, and when a claim or renew names none.
+pub const MIN_CLAIM_TTL_SECS: i64 = 60;
+pub const MAX_CLAIM_TTL_SECS: i64 = 3600;
+pub const DEFAULT_CLAIM_TTL_SECS: i64 = 900;
+/// Bytes of a claim token: a uuid.
+pub const MAX_CLAIM_TOKEN_BYTES: usize = 36;
+/// The fields a list query filters on as `field:value`; `owner`, `delegate`, `claimed_for` and
+/// `on_behalf_of` take a handle, `area` an area id or name.
+pub const QUERY_FIELDS: [&str; 10] =
+    ["state", "type", "priority", "flag", "area", "owner", "delegate", "claimed_for", "on_behalf_of", "model"];
 /// The fields a list query names in `no:field` and `has:field`.
-pub const PRESENCE_FIELDS: [&str; 7] = ["priority", "flag", "area", "owner", "delegate", "on_behalf_of", "model"];
+pub const PRESENCE_FIELDS: [&str; 8] = ["priority", "flag", "area", "owner", "delegate", "claimed_for", "on_behalf_of", "model"];
 /// The fields of [`ItemSummary`] a list may select, beside `key`, which is always there.
-pub const SUMMARY_FIELDS: [&str; 17] = [
+pub const SUMMARY_FIELDS: [&str; 21] = [
     "id",
     "title",
     "body",
@@ -119,9 +126,28 @@ pub const SUMMARY_FIELDS: [&str; 17] = [
     "model",
     "created_at",
     "updated_at",
+    "claimed_by",
+    "claimed_for",
+    "claim_model",
+    "claim_expires_at",
 ];
 /// The fields a list that selects none answers.
 pub const DEFAULT_SUMMARY_FIELDS: [&str; 7] = ["title", "item_type", "priority", "state", "owner", "delegate", "updated_at"];
+/// The fields [`Items::ready`] and [`Items::my_claims`] answer.
+pub const CLAIM_SUMMARY_FIELDS: [&str; 12] = [
+    "title",
+    "item_type",
+    "priority",
+    "state",
+    "owner",
+    "delegate",
+    "version",
+    "updated_at",
+    "claimed_by",
+    "claimed_for",
+    "claim_model",
+    "claim_expires_at",
+];
 
 /// A link written by [`Items::link`].
 pub const SOURCE_MANUAL: &str = "manual";
@@ -169,6 +195,23 @@ pub struct Item {
     pub created_at: String,
     /// RFC 3339, UTC.
     pub updated_at: String,
+    /// The user holding the item's claim lease; empty when no claim is held, a lapsed lease
+    /// included until it is taken over or released. The lease's token is never shown.
+    pub claimed_by: String,
+    /// The user the claim is held for; empty when none was named.
+    pub claimed_for: String,
+    /// The model the claim named; empty when none was.
+    pub claim_model: String,
+    /// When the lease lapses, RFC 3339, UTC; empty without a claim.
+    pub claim_expires_at: String,
+}
+
+/// What [`Items::claim`] answers: the lease's token, which [`Items::renew`] and [`Items::unclaim`]
+/// name, and the claimed item.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Claim {
+    pub token: String,
+    pub item: Item,
 }
 
 /// The fields of an [`Item`] a list selected, each as there; an unselected one is `None` and left
@@ -210,9 +253,17 @@ pub struct ItemSummary {
     pub created_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_for: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_expires_at: Option<String>,
 }
 
-/// One page of [`Items::list_items`].
+/// One page of [`Items::list_items`], [`Items::ready`] or [`Items::my_claims`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemPage {
     pub items: Vec<ItemSummary>,
@@ -314,6 +365,10 @@ pub trait Items: Send + Sync {
     /// whose title and body hold every word of `title`, answers those items as candidates and
     /// creates nothing. With it (at most [`MAX_REASON_BYTES`], else Invalid) the item is created
     /// and the reason is recorded as `distinct_because` in its first history entry.
+    ///
+    /// A `claim_token` (at most [`MAX_CLAIM_TOKEN_BYTES`]) names an unlapsed claim the caller holds
+    /// on an item they read, and the new item gets a [`LINK_DISCOVERED_FROM`] link to that item with
+    /// source [`SOURCE_DISCOVERED`]; a token naming no such claim is Invalid.
     #[http(verb = "POST", path = "/tracker/projects/{id}/items", auth = "user", success = 200,
            path_args(project = "id"))]
     async fn create_item(
@@ -331,6 +386,7 @@ pub trait Items: Send + Sync {
         on_behalf_of: String,
         model: String,
         distinct_because: String,
+        claim_token: String,
     ) -> Result<CreateResult, Error>;
 
     /// The item `key` (`SWG-12`) with its comments and links; one the caller cannot read, or no
@@ -464,4 +520,53 @@ pub trait Items: Send + Sync {
         on_behalf_of: String,
         model: String,
     ) -> Result<Item, Error>;
+
+    /// The items of `project` an agent may claim: [`STATE_OPEN`], or [`STATE_IN_PROGRESS`] with
+    /// no claim or a lapsed one, by the position of their priority in the vocabulary (none last)
+    /// then by key number, with the fields of [`CLAIM_SUMMARY_FIELDS`]. At most `limit` items as at
+    /// [`Self::list_items`]; `next` is always empty. A project the caller cannot read is NotFound.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/items/ready", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn ready(&self, identity: Identity, project: String, limit: i64) -> Result<ItemPage, Error>;
+
+    /// Takes a lease on the item `key` for `ttl_secs` (0 for [`DEFAULT_CLAIM_TTL_SECS`], else
+    /// [`MIN_CLAIM_TTL_SECS`] to [`MAX_CLAIM_TTL_SECS`]), moving it to [`STATE_IN_PROGRESS`] and
+    /// bumping its version with one history entry; the caller holds it, for the `claimed_for` user
+    /// when named (a handle, checked as an `on_behalf_of` is), and names its `model`. Access is as at
+    /// [`Self::set_fields`]. An item in another state than [`STATE_OPEN`] or [`STATE_IN_PROGRESS`] is
+    /// Invalid; one with an unlapsed lease is Conflict, so of two claims one wins. A claim over a
+    /// lapsed lease takes it over with a new token.
+    #[http(verb = "POST", path = "/tracker/items/{key}/claim", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn claim(
+        &self,
+        identity: Identity,
+        key: String,
+        claimed_for: String,
+        model: String,
+        ttl_secs: i64,
+    ) -> Result<Claim, Error>;
+
+    /// Extends the lease `token` (at most [`MAX_CLAIM_TOKEN_BYTES`]) on the item `key` to `ttl_secs`
+    /// from now, as at [`Self::claim`]; a lapsed lease renews until it is taken over. Another token
+    /// is Conflict. It changes neither the version nor the history. Access is as at [`Self::set_fields`].
+    #[http(verb = "POST", path = "/tracker/items/{key}/renew", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn renew(&self, identity: Identity, key: String, token: String, ttl_secs: i64) -> Result<Item, Error>;
+
+    /// Releases the claim on the item `key`, moving it to [`STATE_OPEN`] and bumping its version with
+    /// one history entry. With `token` the caller needs [`crate::WRITE`] and the lease's token (else
+    /// Conflict); without, the caller must be the `claimed_for` user or a project admin (else
+    /// Forbidden). An item without a claim is Invalid; one the caller cannot read NotFound.
+    #[http(verb = "POST", path = "/tracker/items/{key}/unclaim", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn unclaim(&self, identity: Identity, key: String, token: String) -> Result<Item, Error>;
+
+    /// The claimed items, lapsed leases included, that the caller holds or that are held for them,
+    /// across the projects they read, by project then key number, with the fields of
+    /// [`CLAIM_SUMMARY_FIELDS`]. Paged as at [`Self::list_items`].
+    #[http(verb = "POST", path = "/tracker/my-claims", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn my_claims(&self, identity: Identity, cursor: String, limit: i64) -> Result<ItemPage, Error>;
 }

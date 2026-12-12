@@ -7,6 +7,7 @@ use authzapi::Principal;
 use opsapi::Error;
 use trackerapi::{Item, CLEARABLE, DECIDE, MAX_SUBJECT_BYTES, STATES, STATE_BLOCKED, STATE_NEEDS_DECISION, WRITE};
 
+use crate::claims::{CLAIMED, NOT_CLAIMABLE, NOT_YOURS, NO_CLAIM, STALE_TOKEN};
 use crate::item_store::{self, ItemRow, Written};
 use crate::link_store::{Mentions, Scope};
 use crate::items::{
@@ -110,7 +111,7 @@ fn check_set_state(write: &SetState) -> Result<(), Error> {
 }
 
 /// The answer of a write statement; `stored` names each user the write stores with its field.
-fn landed(written: Written, caller: &Principal, stored: &[(&str, &str)]) -> Result<ItemRow, Error> {
+pub(crate) fn landed(written: Written, caller: &Principal, stored: &[(&str, &str)]) -> Result<ItemRow, Error> {
     match written {
         Written::Item(row) => Ok(*row),
         Written::Purged(user) => Err(purged(&user, caller, stored)),
@@ -123,6 +124,11 @@ fn landed(written: Written, caller: &Principal, stored: &[(&str, &str)]) -> Resu
             _ => "state: blocked needs an incoming blocks link from an item the caller reads",
         })),
         Written::Refused { what, live } => Err(refused(what, &live)),
+        Written::NotClaimable(state) => Err(Error::invalid(format!("{NOT_CLAIMABLE}; the item is {state}"))),
+        Written::Claimed => Err(Error::conflict(CLAIMED)),
+        Written::StaleToken => Err(Error::conflict(STALE_TOKEN)),
+        Written::NoClaim => Err(Error::invalid(NO_CLAIM)),
+        Written::NotYours => Err(Error::forbidden(NOT_YOURS)),
         Written::Unexpected(status) => {
             tracing::error!(status = %status, "tracker: an item write answered an unknown status");
             Err(Error::internal(format!("tracker: an item write answered {status}")))

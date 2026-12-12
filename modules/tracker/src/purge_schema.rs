@@ -6,6 +6,9 @@
 //! cleared, never the id; `clear-item-deleted` and `clear-history-deleted` also set the column's
 //! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's or link's column (and
 //! the mark) with no item version or history: a NULL author or link creator already reads as deleted.
+//! `release-claim` releases a claim held by or for the user whole (no `claimed_for_deleted` mark):
+//! it clears every claim column and reopens the item, its history row naming the state and the
+//! claim users it cleared.
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
 //! without seeing the tombstone commits before the sweep reads that user's rows.
@@ -26,7 +29,11 @@ LANGUAGE sql IMMUTABLE AS $$
            (10, 'comments', 'author', 'clear-row'),
            (11, 'comments', 'on_behalf_of', 'clear-row-deleted'),
            (12, 'links', 'created_by', 'clear-row'),
-           (13, 'links', 'on_behalf_of', 'clear-row-deleted')
+           (13, 'links', 'on_behalf_of', 'clear-row-deleted'),
+           (14, 'items', 'claimed_by', 'release-claim'),
+           (15, 'items', 'claimed_for', 'release-claim'),
+           (16, 'item_history', 'claimed_by', 'null-history-key'),
+           (17, 'item_history', 'claimed_for', 'null-history-key')
 $$;
 
 -- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].
@@ -63,6 +70,22 @@ BEGIN
             v_where, p_col,
             CASE WHEN p_action = 'clear-item-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
             p_col)
+            USING p_users, p_users::text[], p_limit;
+    ELSIF p_action = 'release-claim' THEN
+        EXECUTE format(
+            'WITH picked AS (SELECT id, claimed_for FROM tracker.items WHERE %s ORDER BY id LIMIT $3 FOR UPDATE), '
+            || 'changed AS (UPDATE tracker.items i SET state = ''open'', claimed_by = NULL, claimed_for = NULL, '
+            || 'claim_model = '''', claim_token = NULL, claim_expires_at = NULL, version = i.version + 1, '
+            || 'updated_at = now() FROM picked WHERE i.id = picked.id '
+            || 'RETURNING i.id, i.version, i.updated_at, picked.claimed_for) '
+            || 'INSERT INTO tracker.item_history (item_id, version, at, reason, changes) '
+            || 'SELECT id, version, updated_at, ''purge'', jsonb_build_object('
+            || '''state'', jsonb_build_array(''in-progress'', ''open''), '
+            || '''claimed_by'', jsonb_build_array(NULL::text, NULL::text)) '
+            || '|| CASE WHEN claimed_for IS NULL THEN ''{}''::jsonb '
+            || 'ELSE jsonb_build_object(''claimed_for'', jsonb_build_array(NULL::text, NULL::text)) END '
+            || 'FROM changed',
+            v_where)
             USING p_users, p_users::text[], p_limit;
     ELSIF p_action IN ('clear-history', 'clear-history-deleted') THEN
         EXECUTE format(

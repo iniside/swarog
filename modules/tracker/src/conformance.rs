@@ -284,12 +284,13 @@ fn create_item_rejected(set: impl FnOnce(&mut CreateItem)) -> bool {
         on_behalf_of: String::new(),
         model: String::new(),
         distinct_because: String::new(),
+        claim_token: String::new(),
     };
     set(&mut new);
     invalid(|svc, id| async move {
-        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because } =
+        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because, claim_token } =
             new;
-        svc.create_item(id, project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because)
+        svc.create_item(id, project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because, claim_token)
             .await
     })
 }
@@ -536,4 +537,41 @@ pub fn conformance_unlink_model_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_unlink_on_behalf_of_rejected(len: usize) -> bool {
     link_rejected(true, |write| write.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `claim_token`, through `Items::create_item`.
+#[doc(hidden)]
+pub fn conformance_create_item_claim_token_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.claim_token = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `claimed_for`, through `Items::claim`.
+#[doc(hidden)]
+pub fn conformance_claim_claimed_for_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.claim(id, NO_ITEM.into(), filler(len), String::new(), 0).await })
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::claim`.
+#[doc(hidden)]
+pub fn conformance_claim_model_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.claim(id, NO_ITEM.into(), String::new(), filler(len), 0).await })
+}
+
+/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `token`, through `Items::renew`.
+#[doc(hidden)]
+pub fn conformance_renew_token_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.renew(id, NO_ITEM.into(), filler(len), 0).await })
+}
+
+/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `token`, through `Items::unclaim`.
+#[doc(hidden)]
+pub fn conformance_unclaim_token_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.unclaim(id, NO_ITEM.into(), filler(len)).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::my_claims`: only the cap is checked before the
+/// caller's read grants are asked for, so an at-cap filler reaches authz and answers Unavailable.
+#[doc(hidden)]
+pub fn conformance_my_claims_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.my_claims(id, filler(len), 0).await })
 }

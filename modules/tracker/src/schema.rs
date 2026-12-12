@@ -1,6 +1,7 @@
 use lifecycle::Ddl;
 use sqlx::PgPool;
 
+use crate::claim_schema::CLAIM_DDL;
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
@@ -157,11 +158,16 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
 ON CONFLICT (name) DO NOTHING;"#;
 
 /// Columns added to a table after its first release; `migrate` refuses a table without one.
-pub(crate) const ADDED_COLUMNS: [(&str, &str); 5] = [
+pub(crate) const ADDED_COLUMNS: [(&str, &str); 10] = [
     ("projects", "next_n"),
     ("items", "on_behalf_of_deleted"),
     ("items", "decision_subject"),
     ("items", "search"),
+    ("items", "claimed_by"),
+    ("items", "claimed_for"),
+    ("items", "claim_model"),
+    ("items", "claim_token"),
+    ("items", "claim_expires_at"),
     ("item_history", "on_behalf_of_deleted"),
 ];
 
@@ -198,6 +204,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(LINK_DDL)
         .sql(ITEM_WRITE_DDL)
         .sql(LIST_DDL)
+        .sql(CLAIM_DDL)
         .sql(PURGE_DDL)
         .index(
             "tracker.projects_key_idx",
@@ -221,6 +228,12 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index("tracker.items_delegate_idx", "CREATE INDEX items_delegate_idx ON tracker.items (delegate)")
         .index("tracker.items_created_by_idx", "CREATE INDEX items_created_by_idx ON tracker.items (created_by)")
         .index("tracker.items_on_behalf_of_idx", "CREATE INDEX items_on_behalf_of_idx ON tracker.items (on_behalf_of)")
+        .index("tracker.items_claimed_by_idx", "CREATE INDEX items_claimed_by_idx ON tracker.items (claimed_by)")
+        .index("tracker.items_claimed_for_idx", "CREATE INDEX items_claimed_for_idx ON tracker.items (claimed_for)")
+        .index(
+            "tracker.items_claim_token_idx",
+            "CREATE UNIQUE INDEX items_claim_token_idx ON tracker.items (claim_token) WHERE claim_token IS NOT NULL",
+        )
         .index("tracker.item_history_actor_idx", "CREATE INDEX item_history_actor_idx ON tracker.item_history (actor)")
         .index(
             "tracker.item_history_on_behalf_of_idx",
@@ -233,6 +246,14 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index(
             "tracker.item_history_delegate_idx",
             "CREATE INDEX item_history_delegate_idx ON tracker.item_history USING gin ((changes -> 'delegate'))",
+        )
+        .index(
+            "tracker.item_history_claimed_by_idx",
+            "CREATE INDEX item_history_claimed_by_idx ON tracker.item_history USING gin ((changes -> 'claimed_by'))",
+        )
+        .index(
+            "tracker.item_history_claimed_for_idx",
+            "CREATE INDEX item_history_claimed_for_idx ON tracker.item_history USING gin ((changes -> 'claimed_for'))",
         )
         .index(
             "tracker.links_edge_idx",
