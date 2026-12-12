@@ -3,7 +3,8 @@
 //! repository names from the one `lore.list` page, a repository's own list and its tab count, the cursor and its Older
 //! and Newer links, the Recently merged panel, side reads that fail or outlast their budget, the sidebar's Merge
 //! requests section, the retry page when `review.list` is unavailable, a query that names nothing known, the
-//! sign-in redirect, the Branches page's merge request buttons, and the New merge request button with its pick of the
+//! sign-in redirect, the Branches page's Merge request column and buttons (left out past the budget, no "none" past one
+//! page), and the New merge request button with its pick of the
 //! repositories the user writes to.
 
 use std::net::SocketAddr;
@@ -398,9 +399,22 @@ async fn a_branch_with_an_open_merge_request_or_draft_links_it_and_one_without_o
     }
     let (status, page) = f.page(&format!("/r/{REPO}/branches")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    let link = |id: &str, label: &str| format!(r#"<a class="btn sm" href="{}">{label}</a>"#, escaped(&format!("/r/{REPO}/mr/{id}")));
-    assert!(page.contains(&link(&mine, "View merge request")), "{page}");
-    assert!(page.contains(&link(&other, "Open draft")), "{page}");
+    let link = |id: &str| format!(r#"<a class="btn sm ghost" href="{}">Open</a>"#, escaped(&format!("/r/{REPO}/mr/{id}")));
+    assert!(page.contains(&link(&mine)) && page.contains(&link(&other)), "{page}");
+    assert_eq!(page.matches(">Open</a>").count(), 2, "{page}");
+    // The Merge request column: the number with an open or draft badge, "none" on a branch without one.
+    let number = |id: &str| {
+        let state = f.gateway.state.lock().unwrap();
+        state.reviews.merge_requests.iter().find(|m| m["id"] == id).unwrap()["number"].as_i64().unwrap()
+    };
+    assert!(page.contains("<th>Merge request</th>"), "{page}");
+    let cell = |id: &str, badge: &str| format!(r#"<td><span class="mr-id">!{}</span> {badge}</td>"#, number(id));
+    assert!(page.contains(&cell(&mine, r#"<span class="badge info">open</span>"#)), "{page}");
+    assert!(page.contains(&cell(&other, r#"<span class="badge plain">draft</span>"#)), "{page}");
+    let cells = crate::pages_history::tests::merge_cells(&page);
+    let (none, dash) = (r#"<td><span class="dim">none</span></td>"#, r#"<td><span class="dim">—</span></td>"#);
+    assert_eq!(cells.iter().filter(|cell| *cell == none).count(), 2, "{page}");
+    assert_eq!(cells[0], dash, "the default branch: {page}");
     // feature/done (merged) and feature/ask (closed) keep the form.
     assert_eq!(page.matches(&escaped("/mr/new?head=")).count(), 2, "{page}");
     let mut asked: Vec<(String, String, i64)> =
@@ -416,7 +430,34 @@ async fn the_branches_page_offers_a_new_merge_request_on_every_branch_while_revi
     let (status, page) = f.page(&format!("/r/{REPO}/branches")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page.matches(&escaped("/mr/new?head=")).count(), 4, "{page}");
-    assert!(!page.contains("View merge request") && !page.contains("Open draft"), "{page}");
+    assert!(!page.contains(">Open</a>") && !page.contains("Merge request</th>") && !page.contains(r#"class="mr-id""#), "{page}");
+}
+
+#[tokio::test]
+async fn the_branches_page_leaves_the_merge_request_column_out_when_review_list_misses_its_budget() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().review_delay = Some(COUNT_BUDGET * 5);
+    let started = Instant::now();
+    let (status, page) = f.page(&format!("/r/{REPO}/branches")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the read");
+    assert!(!page.contains("Merge request</th>") && !page.contains(">none<"), "{page}");
+    assert_eq!(page.matches(&escaped("/mr/new?head=")).count(), 4, "{page}");
+}
+
+#[tokio::test]
+async fn a_merge_request_read_past_its_first_page_shows_no_none_it_cannot_know() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        for n in 0..crate::gateway::REVIEW_PAGE {
+            state.reviews.add(REPO, &branch_hex("gone"), &branch_hex("main"), &format!("Filler {n}"), BOB, "open");
+        }
+    }
+    let (status, page) = f.page(&format!("/r/{REPO}/branches")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("<th>Merge request</th>"), "{page}");
+    assert!(!page.contains(r#"<span class="dim">none</span>"#), "{page}");
 }
 
 #[tokio::test]

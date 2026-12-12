@@ -10,25 +10,32 @@
     .ab .bar.l { justify-content: flex-end; border-right: 1px solid var(--border-strong); }
     .ab .bar.l i { background: var(--text-3); }
     .ab .bar.r i { background: var(--accent); }
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .seg a { display: inline-flex; align-items: center; background: var(--panel); padding: 0 10px; height: 26px; color: var(--text-2); border-right: 1px solid var(--border); text-decoration: none; }
+    .seg a:last-child { border-right: 0; }
+    .seg a.on { background: var(--selected); color: var(--accent-fg); font-weight: 500; }
   </style>
 {% endblock %}
 {% block body %}
       {%- if cut %}
       <div class="banner warn">Only the first {{ cap }} branches are shown: the listing was cut at {{ cap }}.</div>
       {%- endif %}
-      {%- if detail_cut %}
-      <div class="banner info">The head and the movement are read for the first {{ detail }} branches only.</div>
+      {%- if unread %}
+      <div class="banner warn">{{ unread }} {{ "branch is" if unread == 1 else "branches are" }} left out of this list: {{ "its head was" if unread == 1 else "their heads were" }} not read.</div>
       {%- endif %}
       {%- if late %}
       <div class="banner warn">Loreserver did not answer in time: some branches are shown without their head and movement.</div>
       {%- endif %}
       <div class="panel">
-        <div class="tbl-toolbar">
+        <form class="tbl-toolbar" method="get" action="{{ repo.href }}/branches" role="search">
+          <input class="input" style="width: 260px" type="search" name="q" value="{{ query }}" placeholder="Filter branches" aria-label="Filter branches">
+          {%- if show %}<input type="hidden" name="show" value="{{ show }}">{% endif %}
+          <div class="seg">{% for s in segments %}<a{% if s.on %} class="on"{% endif %} href="{{ s.href }}">{{ s.label }}{% if s.count %} {{ s.count }}{% endif %}</a>{% endfor %}</div>
           <span class="grow"></span>
           <span class="dim small">Behind / ahead of <span class="ref">{{ default_name }}</span>, since fork</span>
-        </div>
+        </form>
         <table class="tbl">
-          <thead><tr><th>Branch</th><th>Head</th><th>Pushed by</th><th>Updated</th><th>Behind · ahead</th><th></th></tr></thead>
+          <thead><tr><th>Branch</th><th>Head</th><th>Pushed by</th><th>Updated</th><th>Behind · ahead</th>{% if merge_column %}<th>Merge request</th>{% endif %}<th></th></tr></thead>
           <tbody>
             {%- for row in rows %}
             <tr>
@@ -41,13 +48,16 @@
               <td><span class="dim">—</span></td><td><span class="dim">—</span></td><td><span class="dim">—</span></td>
               {%- endif %}
               <td>{% if row.default %}<span class="dim small">base</span>{% elif row.ab %}<div class="ab"><span class="n">{{ row.ab.behind }}</span><span class="bar l"><i style="width: {{ row.ab.behind_width }}px"></i></span><span class="bar r"><i style="width: {{ row.ab.ahead_width }}px"></i></span><span class="n">{{ row.ab.ahead }}</span></div>{% else %}<span class="dim">—</span>{% endif %}</td>
-              <td>{% if not row.default %}<span class="row" style="gap: 6px; justify-content: flex-end"><a class="btn sm" href="{{ row.compare_href }}">Compare</a>{% if user %}{% if row.merge_request %}<a class="btn sm" href="{{ row.merge_request.href }}">{% if row.merge_request.draft %}Open draft{% else %}View merge request{% endif %}</a>{% else %}<a class="btn sm" href="{{ row.new_href }}">New merge request</a>{% endif %}{% endif %}</span>{% endif %}</td>
+              {%- if merge_column %}
+              <td>{% if row.merge_request %}<span class="mr-id">!{{ row.merge_request.number }}</span> {% if row.merge_request.draft %}<span class="badge plain">draft</span>{% else %}<span class="badge info">open</span>{% endif %}{% elif row.default or not merge_complete %}<span class="dim">—</span>{% else %}<span class="dim">none</span>{% endif %}</td>
+              {%- endif %}
+              <td style="text-align: right">{% if not row.default %}<span class="row" style="gap: 6px; justify-content: flex-end"><a class="btn sm" href="{{ row.compare_href }}">Compare</a>{% if user %}{% if row.merge_request %}<a class="btn sm ghost" href="{{ row.merge_request.href }}">Open</a>{% else %}<a class="btn sm" href="{{ row.new_href }}">New merge request</a>{% endif %}{% endif %}</span>{% endif %}</td>
             </tr>
             {%- else %}
-            <tr><td colspan="6" class="dim">No branches.</td></tr>
+            <tr><td colspan="{{ 7 if merge_column else 6 }}" class="dim">No branches.</td></tr>
             {%- endfor %}
           </tbody>
         </table>
-        <div class="panel-foot"><span class="dim small">Showing {{ count }} {{ "branch" if count == 1 else "branches" }}.</span></div>
+        <div class="panel-foot"><span class="dim small">Showing {{ count }} of {{ total }} {{ "branch" if total == "1" else "branches" }}.</span><span class="grow"></span><div class="pager">{% if previous %}<a class="btn sm" href="{{ previous }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
       </div>
 {% endblock %}

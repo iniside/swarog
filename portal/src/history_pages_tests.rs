@@ -1,17 +1,20 @@
-//! The page deadline of [`gather`]: past it the page keeps what was read and drops the rest; and the history
-//! pager over the route, Newer walking back one page at a time through the trail the URL carries.
+//! The page deadline of [`gather`]: past it the page keeps what was read and drops the rest; the history
+//! pager over the route, Newer walking back one page at a time through the trail the URL carries; and the branches
+//! page over the route: the `?q=` filter, the All, Mine, Active and Stale segments with their counts, a head not read
+//! leaving the Active and Stale counts out, and the pager with its "Showing N of M" foot.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use lore_wire::lore::model::v1::RevisionIdentifier;
+use lore_wire::lore::model::v1::{Branch, RevisionIdentifier};
+use tonic::codegen::Bytes;
 use lore_wire::lore::thin_client::v1::Revision;
 use lore_wire::urc::model::Revision as ListedRevision;
 
 use crate::browse_pages::tests::{lore, page as get_page, portal, sig, REPO};
-use crate::fake_issuer::FakeIssuer;
+use crate::fake_issuer::{FakeIssuer, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::pages_history::hex;
 
@@ -141,4 +144,202 @@ async fn a_trail_that_is_not_hex_is_not_found_and_a_trail_without_older_is_the_f
     assert_eq!(pager(&body, "Newer"), None, "{body}");
     let older = pager(&body, "Older").expect("an Older link");
     assert_eq!(older, format!("{r}/history?older={}", hex(&sig("r40"))), "the ignored trail is not carried on: {body}");
+}
+
+// ---------------------------------------------------------------- the branches page over the route
+
+const DAY: u64 = 86_400_000;
+
+/// `lore` whose branches are `main` (its head an hour old) and `branches`: each a name, its creator and the age in
+/// days of its head, none for a branch nothing was pushed to. A head of age `u64::MAX` names a revision lore lacks.
+fn with_branches(branches: &[(&str, &str, Option<u64>)]) -> FakeLore {
+    let fake = lore(Vec::new());
+    let now = crate::browse_pages::now_ms();
+    let mut state = fake.state.lock().unwrap();
+    let add = |state: &mut crate::lore::fake_lore::State, name: &str, creator: &str, age: Option<u64>| {
+        let id = Bytes::from(format!("{name}-id").into_bytes());
+        let latest = match age {
+            None => Bytes::from_static(&[0; 32]),
+            Some(u64::MAX) => sig(&format!("missing-{name}")),
+            Some(days) => {
+                let head = sig(&format!("head-{name}"));
+                let revision = Revision {
+                    signature: head.clone(),
+                    identifier: Some(RevisionIdentifier { branch_id: id.clone(), number: 1 }),
+                    commit_message: format!("commit {name}"),
+                    number: 1,
+                    timestamp: now - days * DAY - 3_600_000,
+                    ..Default::default()
+                };
+                state.revisions.insert(head.to_vec(), revision);
+                head
+            }
+        };
+        Branch { id, name: name.to_string(), creator: creator.to_string(), latest, ..Default::default() }
+    };
+    let main = add(&mut state, "main", "", Some(0));
+    let mut all = vec![Branch { id: state.branches[0].id.clone(), ..main }];
+    for (name, creator, age) in branches {
+        all.push(add(&mut state, name, creator, *age));
+    }
+    state.branches = all;
+    drop(state);
+    fake
+}
+
+/// The branch names of the rows of `body`, in order.
+fn branch_rows(body: &str) -> Vec<String> {
+    let marker = r#"<span class="ref" style="color: var(--text); font-size: 12.5px">"#;
+    body.split(marker).skip(1).map(|rest| rest[..rest.find('<').unwrap()].replace("&#x2f;", "/")).collect()
+}
+
+/// The segment links of `body`: (label with its count, href, on).
+fn segments(body: &str) -> Vec<(String, String, bool)> {
+    let body = body.replace("&#x2f;", "/").replace("&amp;", "&");
+    let seg = &body[body.find(r#"<div class="seg">"#).expect("the segments")..];
+    let seg = &seg[..seg.find("</div>").unwrap()];
+    seg.split("<a").skip(1)
+        .map(|link| {
+            let on = link.starts_with(r#" class="on""#);
+            let href = link.split("href=\"").nth(1).unwrap();
+            let (href, rest) = href.split_once('"').unwrap();
+            (rest[1..rest.find("</a>").unwrap()].to_string(), href.to_string(), on)
+        })
+        .collect()
+}
+
+/// The four branches besides `main` the segment tests read: two of the user's, one active and one stale, and two of
+/// others', one stale and one nothing was pushed to.
+fn segmented() -> FakeLore {
+    with_branches(&[
+        ("feature/fog", USER_ID, Some(1)),
+        ("feature/rain", "someone-else", Some(40)),
+        ("spike/old", USER_ID, Some(60)),
+        ("fresh", "someone-else", None),
+    ])
+}
+
+#[tokio::test]
+async fn the_segments_count_all_mine_active_and_stale_and_each_keeps_its_rows() {
+    let issuer = FakeIssuer::start().await;
+    let fake = segmented();
+    let (app, session) = portal(&issuer, &fake).await;
+    let base = format!("/r/{REPO}/branches");
+    let (status, body) = get_page(&app, &base, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let expected = |on: &str| {
+        [("All 5", base.clone()), ("Mine 2", format!("{base}?show=mine")), ("Active 2", format!("{base}?show=active")), ("Stale 2", format!("{base}?show=stale"))]
+            .map(|(label, href)| (label.to_string(), href, label.starts_with(on)))
+            .to_vec()
+    };
+    assert_eq!(segments(&body), expected("All"), "{body}");
+    assert_eq!(branch_rows(&body), ["main", "feature/fog", "feature/rain", "spike/old", "fresh"], "{body}");
+    assert!(body.contains("Showing 5 of 5 branches."), "{body}");
+    let heads = fake.seen().iter().filter(|seen| seen.method == "RevisionInfo").count();
+    assert_eq!(heads, 4, "one head read for each pushed branch, the page's rows and the counts together");
+
+    for (show, label, rows) in [
+        ("mine", "Mine", &["feature/fog", "spike/old"][..]),
+        ("active", "Active", &["main", "feature/fog"][..]),
+        ("stale", "Stale", &["feature/rain", "spike/old"][..]),
+    ] {
+        let (status, body) = get_page(&app, &format!("{base}?show={show}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{show}: {body}");
+        assert_eq!(branch_rows(&body), rows, "{show}: {body}");
+        assert_eq!(segments(&body), expected(label), "{show}: {body}");
+        assert!(body.contains(&format!("Showing 2 of 2 branches.")), "{show}: {body}");
+        assert!(body.contains(&format!(r#"<input type="hidden" name="show" value="{show}">"#)), "{show}: {body}");
+    }
+    let (_, body) = get_page(&app, &format!("{base}?show=nonsense"), &session).await;
+    assert_eq!(branch_rows(&body).len(), 5, "an unknown segment is All: {body}");
+    assert!(!body.contains(r#"name="show""#), "{body}");
+}
+
+#[tokio::test]
+async fn the_filter_keeps_the_branches_whose_name_holds_it_and_the_segments_count_and_carry_it() {
+    let issuer = FakeIssuer::start().await;
+    let fake = segmented();
+    let (app, session) = portal(&issuer, &fake).await;
+    let base = format!("/r/{REPO}/branches");
+    let (status, body) = get_page(&app, &format!("{base}?q=%20FEATURE%20"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(branch_rows(&body), ["feature/fog", "feature/rain"], "the filter ignores case and the spaces around it: {body}");
+    let labels: Vec<_> = segments(&body).into_iter().map(|(label, href, _)| (label, href)).collect();
+    let q = "q=+FEATURE+";
+    assert_eq!(
+        labels,
+        [
+            ("All 2".to_string(), format!("{base}?{q}")),
+            ("Mine 1".to_string(), format!("{base}?{q}&show=mine")),
+            ("Active 1".to_string(), format!("{base}?{q}&show=active")),
+            ("Stale 1".to_string(), format!("{base}?{q}&show=stale")),
+        ],
+        "{body}"
+    );
+    assert!(body.contains(r#"name="q" value=" FEATURE ""#) && body.contains("Filter branches"), "{body}");
+    assert!(body.contains("Showing 2 of 2 branches."), "{body}");
+
+    let (_, body) = get_page(&app, &format!("{base}?q=feature&show=stale"), &session).await;
+    assert_eq!(branch_rows(&body), ["feature/rain"], "{body}");
+    let (_, body) = get_page(&app, &format!("{base}?q=nothing-like-it"), &session).await;
+    assert!(branch_rows(&body).is_empty() && body.contains("No branches.") && body.contains("Showing 0 of 0 branches."), "{body}");
+    // A repeated `q` does not parse: the page lists every branch.
+    let (status, body) = get_page(&app, &format!("{base}?q=a&q=b"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(branch_rows(&body).len(), 5, "{body}");
+}
+
+#[tokio::test]
+async fn a_head_not_read_leaves_the_active_and_stale_counts_out_and_a_stale_list_names_what_it_left_out() {
+    let issuer = FakeIssuer::start().await;
+    let fake = with_branches(&[("feature/fog", USER_ID, Some(1)), ("spike/old", USER_ID, Some(60)), ("lost", "x", Some(u64::MAX))]);
+    let (app, session) = portal(&issuer, &fake).await;
+    let base = format!("/r/{REPO}/branches");
+    let (status, body) = get_page(&app, &base, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let labels: Vec<_> = segments(&body).into_iter().map(|(label, _, _)| label).collect();
+    assert_eq!(labels, ["All 4", "Mine 2", "Active", "Stale"], "never a wrong count: {body}");
+    assert!(!body.contains("left out of this list"), "{body}");
+    let (_, body) = get_page(&app, &format!("{base}?show=stale"), &session).await;
+    assert_eq!(branch_rows(&body), ["spike/old"], "{body}");
+    assert!(body.contains("1 branch is left out of this list: its head was not read."), "{body}");
+}
+
+#[tokio::test]
+async fn the_pager_shows_a_page_of_branches_at_a_time_and_says_how_many_of_how_many() {
+    let issuer = FakeIssuer::start().await;
+    let names: Vec<String> = (0..120).map(|n| format!("b{n:03}")).collect();
+    let branches: Vec<(&str, &str, Option<u64>)> = names.iter().map(|name| (name.as_str(), "x", None)).collect();
+    let fake = with_branches(&branches);
+    let (app, session) = portal(&issuer, &fake).await;
+    let base = format!("/r/{REPO}/branches");
+
+    let (status, first) = get_page(&app, &base, &session).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(branch_rows(&first).len(), BRANCH_PAGE, "{first}");
+    assert_eq!(branch_rows(&first)[1], "b000", "{first}");
+    assert!(first.contains(&format!("Showing {BRANCH_PAGE} of 121 branches.")), "{first}");
+    assert_eq!(pager(&first, "Previous"), None, "{first}");
+    assert!(first.contains(r#"<button class="btn sm" type="button" disabled>Previous</button>"#), "{first}");
+    assert_eq!(pager(&first, "Next").as_deref(), Some(format!("{base}?from={BRANCH_PAGE}").as_str()), "{first}");
+
+    let (_, last) = get_page(&app, &format!("{base}?from={}", 2 * BRANCH_PAGE), &session).await;
+    assert_eq!(branch_rows(&last).len(), 121 - 2 * BRANCH_PAGE, "{last}");
+    assert_eq!(branch_rows(&last)[0], format!("b{:03}", 2 * BRANCH_PAGE - 1), "{last}");
+    assert!(last.contains(&format!("Showing {} of 121 branches.", 121 - 2 * BRANCH_PAGE)), "{last}");
+    assert_eq!(pager(&last, "Next"), None, "{last}");
+    assert_eq!(pager(&last, "Previous").as_deref(), Some(format!("{base}?from={BRANCH_PAGE}").as_str()), "{last}");
+
+    // A place past the end lists nothing and links back.
+    let (status, past) = get_page(&app, &format!("{base}?from={}", usize::MAX), &session).await;
+    assert_eq!(status, StatusCode::OK, "{past}");
+    assert!(branch_rows(&past).is_empty() && pager(&past, "Next").is_none() && pager(&past, "Previous").is_some(), "{past}");
+
+    // The filter and the segment ride along the pager.
+    let (_, filtered) = get_page(&app, &format!("{base}?q=b&show=mine"), &session).await;
+    assert!(branch_rows(&filtered).is_empty(), "no branch is the user's: {filtered}");
+    let (_, filtered) = get_page(&app, &format!("{base}?q=b&from={BRANCH_PAGE}"), &session).await;
+    assert_eq!(branch_rows(&filtered)[0], format!("b{BRANCH_PAGE:03}"), "{filtered}");
+    assert_eq!(pager(&filtered, "Previous").as_deref(), Some(format!("{base}?q=b").as_str()), "{filtered}");
+    assert_eq!(pager(&filtered, "Next").as_deref(), Some(format!("{base}?q=b&from={}", 2 * BRANCH_PAGE).as_str()), "{filtered}");
 }

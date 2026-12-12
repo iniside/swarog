@@ -422,8 +422,37 @@ fn a_diff_past_a_row_cap_is_too_large_and_one_past_the_deadline_took_too_long() 
 
 /// The branches page of `inputs` against `main`, every author shown by id prefix, at `NOW`.
 fn branches_of(user: Option<User>, main: &Branch, inputs: &[BranchInput<'_>], cut: bool, late: bool) -> BranchesPage {
+    branches_with(user, main, inputs, cut, late, None)
+}
+
+/// [`branches_of`] with the open merge requests `merge_requests`, every branch of `inputs` kept and on one page.
+fn branches_with(
+    user: Option<User>,
+    main: &Branch,
+    inputs: &[BranchInput<'_>],
+    cut: bool,
+    late: bool,
+    merge_requests: Option<&OpenSources>,
+) -> BranchesPage {
     let names = Names::default();
-    pages_history::branches(BranchesInput { user, repo: view(), default: main, inputs, cut, late, names: &names, merge_requests: &HashMap::new(), now_ms: NOW })
+    let counts = BranchCounts { all: inputs.len(), ..BranchCounts::default() };
+    pages_history::branches(BranchesInput {
+        user,
+        repo: view(),
+        default: main,
+        inputs,
+        query: "",
+        show: Show::All,
+        counts,
+        total: inputs.len(),
+        from: 0,
+        unread: 0,
+        cut,
+        late,
+        names: &names,
+        merge_requests,
+        now_ms: NOW,
+    })
 }
 
 #[test]
@@ -481,7 +510,7 @@ fn the_branches_page_labels_since_fork_and_shows_none_for_an_unforked_branch() {
     assert!(page.contains(r#"<span class="n">3</span>"#) && page.contains(r#"<span class="n">100+</span>"#), "{page}");
     assert!(page.contains("base") && page.contains("default"), "{page}");
     assert_eq!(page.matches(r#"<div class="ab">"#).count(), 1, "{page}");
-    assert!(page.contains("cut at 1,000") && page.contains("Showing 3 branches"), "{page}");
+    assert!(page.contains("cut at 1,000") && page.contains("Showing 3 of 3+ branches"), "{page}");
     assert!(page.contains(r#"class="tab on" href="/r/"#) && page.contains(">Branches"), "{page}");
 }
 
@@ -520,6 +549,104 @@ fn the_repository_header_offers_a_new_merge_request_to_a_signed_in_user_only() {
     let page = render("branches.html", &branches_of(None, &main, &inputs, false, false));
     assert!(!page.contains("New merge request"), "{page}");
     assert!(page.contains(">Compare</a>"), "{page}");
+}
+
+/// The Merge request cell of each row of `page`: the cell before its action cell.
+pub(crate) fn merge_cells(page: &str) -> Vec<String> {
+    let parts: Vec<&str> = page.split(r#"<td style="text-align: right">"#).collect();
+    parts[..parts.len() - 1].iter().map(|part| { let part = part.trim_end(); part[part.rfind("<td>").unwrap()..].to_string() }).collect()
+}
+
+#[test]
+fn the_merge_request_column_shows_the_number_and_state_none_only_when_the_read_was_whole_and_is_left_out_unread() {
+    let main = branch(1, "main");
+    let (feature, spike, other) = (branch(2, "feature"), branch(3, "spike"), branch(4, "other"));
+    let inputs = [&main, &feature, &spike, &other].map(|branch| BranchInput { branch, head: None, divergence: None });
+    let mut sources = OpenSources { complete: true, ..OpenSources::default() };
+    sources.by_branch.insert(hex(&feature.id), SourceOf { id: "mr-a".to_string(), number: 42, draft: false });
+    sources.by_branch.insert(hex(&spike.id), SourceOf { id: "mr-b".to_string(), number: 39, draft: true });
+    // A merge request whose source is the default branch is not drawn on its row.
+    sources.by_branch.insert(hex(&main.id), SourceOf { id: "mr-c".to_string(), number: 7, draft: false });
+    let page = render("branches.html", &branches_with(user(), &main, &inputs, false, false, Some(&sources)));
+    assert!(page.contains("<th>Merge request</th>"), "{page}");
+    assert!(page.contains(r#"<td><span class="mr-id">!42</span> <span class="badge info">open</span></td>"#), "{page}");
+    assert!(page.contains(r#"<td><span class="mr-id">!39</span> <span class="badge plain">draft</span></td>"#), "{page}");
+    assert!(!page.contains("!7<"), "{page}");
+    let (none, dash) = (r#"<td><span class="dim">none</span></td>"#, r#"<td><span class="dim">—</span></td>"#);
+    let cells = merge_cells(&page);
+    assert_eq!((cells[0].as_str(), cells[3].as_str()), (dash, none), "the default row and other: {page}");
+    let open = |id: &str| format!(r#"<a class="btn sm ghost" href="{}/mr/{id}">Open</a>"#, href());
+    assert!(page.contains(&open("mr-a")) && page.contains(&open("mr-b")), "{page}");
+    assert_eq!(page.matches("New merge request</a>").count(), 2, "other and the header: {page}");
+
+    sources.complete = false;
+    let page = render("branches.html", &branches_with(user(), &main, &inputs, false, false, Some(&sources)));
+    assert!(!page.contains(">none<"), "a branch past the read page may have one: {page}");
+    assert_eq!(merge_cells(&page)[3], dash, "{page}");
+
+    let page = render("branches.html", &branches_with(user(), &main, &inputs, false, false, None));
+    assert!(!page.contains("Merge request</th>") && !page.contains(r#"class="mr-id""#), "{page}");
+    assert_eq!(page.matches("<th>").count(), 6, "{page}");
+    let page = render("branches.html", &branches_with(user(), &main, &[], false, false, Some(&sources)));
+    assert!(page.contains(r#"<td colspan="7" class="dim">No branches."#), "{page}");
+}
+
+#[test]
+fn the_toolbar_keeps_the_filter_and_segment_and_the_pager_links_the_pages_around_this_one() {
+    let main = branch(1, "main");
+    let inputs = [BranchInput { branch: &main, head: None, divergence: None }];
+    let names = Names::default();
+    let base = |query, show, counts, total, from, unread, cut| {
+        pages_history::branches(BranchesInput {
+            user: user(),
+            repo: view(),
+            default: &main,
+            inputs: &inputs,
+            query,
+            show,
+            counts,
+            total,
+            from,
+            unread,
+            cut,
+            late: false,
+            names: &names,
+            merge_requests: None,
+            now_ms: NOW,
+        })
+    };
+    let counts = BranchCounts { all: 120, mine: None, active: Some(9), stale: None };
+    let page = render("branches.html", &base("a&<b>", Show::Active, counts, 120, BRANCH_PAGE, 0, false)).replace("&amp;", "&");
+    let list = format!("{}/branches", href());
+    assert!(page.contains(&format!(r#"<form class="tbl-toolbar" method="get" action="{list}" role="search">"#)), "{page}");
+    assert!(page.contains(r#"name="q" value="a&&lt;b&gt;""#), "{page}");
+    assert!(page.contains(r#"<input type="hidden" name="show" value="active">"#), "{page}");
+    let q = "q=a%26%3Cb%3E";
+    let segments = format!(
+        r#"<div class="seg"><a href="{list}?{q}">All 120</a><a class="on" href="{list}?{q}&show=active">Active 9</a><a href="{list}?{q}&show=stale">Stale</a></div>"#
+    );
+    assert!(page.contains(&segments), "no Mine segment without a caller, Stale without a count: {page}");
+    assert!(page.contains(&format!(r#"<a class="btn sm" href="{list}?{q}&show=active">Previous</a>"#)), "{page}");
+    assert!(page.contains(&format!(r#"<a class="btn sm" href="{list}?{q}&show=active&from={}">Next</a>"#, 2 * BRANCH_PAGE)), "{page}");
+    assert!(page.contains("Showing 1 of 120 branches."), "{page}");
+
+    // Past a cut listing a count is a floor; the last page has no Next; a left-out branch is named.
+    let counts = BranchCounts { all: 1000, mine: Some(3), active: None, stale: None };
+    let page = render("branches.html", &base("", Show::All, counts, 1000, 999, 2, true)).replace("&amp;", "&");
+    assert!(page.contains(r#"<a class="on" href="/r/"#) && page.contains(">All 1000+</a>") && page.contains(">Mine 3+</a>"), "{page}");
+    assert!(page.contains("Showing 1 of 1000+ branches."), "{page}");
+    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Next</button>"#), "{page}");
+    assert!(page.contains(&format!(r#"href="{list}?from={}">Previous</a>"#, 999 - BRANCH_PAGE)), "{page}");
+    assert!(page.contains("2 branches are left out of this list: their heads were not read."), "{page}");
+    assert!(!page.contains(r#"name="show""#), "{page}");
+}
+
+#[test]
+fn a_head_older_than_the_stale_age_is_stale_and_a_newer_one_is_not() {
+    let at = |age: u64| Revision { timestamp: NOW - age, ..Default::default() };
+    assert!(!stale(&at(STALE_AFTER_MS), NOW));
+    assert!(stale(&at(STALE_AFTER_MS + 1), NOW));
+    assert!(!stale(&Revision { timestamp: NOW + 5, ..Default::default() }, NOW), "a head from the future is active");
 }
 
 #[test]
