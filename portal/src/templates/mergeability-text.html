@@ -1,0 +1,10 @@
+{#- The words and tone of whether a source merges into a target, as `merge` holds it (see mergeability.html), for the
+    merge box and the compare bar. `says` takes the text for a clean merge; `tone` takes the class for an unknown one. #}
+{%- macro says(merge, clean) %}
+{%- if merge.mergeable == "clean" %}{{ clean }}
+{%- elif merge.mergeable == "conflicts" %}{{ merge.conflicts_text }}
+{%- elif merge.unknown == "cut" %}Conflicts unknown: the comparison has more than 1,000 changes
+{%- else %}Conflicts unknown: the comparison could not be read right now
+{%- endif %}
+{%- endmacro %}
+{%- macro tone(merge, unknown) %}{{ "ok" if merge.mergeable == "clean" else ("err" if merge.mergeable == "conflicts" else unknown) }}{% endmacro %}

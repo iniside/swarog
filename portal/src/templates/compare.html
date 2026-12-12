@@ -18,6 +18,7 @@
 {%- endmacro %}
 {% block crumbs %}<a href="/">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur">Compare</span>{% endblock %}
 {% block content %}
+{%- from "mergeability-text.html" import says, tone %}
       <div class="page-head">
         <div class="grow">
           <h1>Compare changes</h1>
@@ -35,15 +36,7 @@
           <a class="btn sm ghost" href="{{ swap }}">Swap</a>
           <span class="grow"></span>
           {%- if merge %}
-          {%- if merge.mergeable == "clean" %}
-          <span class="badge ok">Can merge without conflicts</span>
-          {%- elif merge.mergeable == "conflicts" %}
-          <span class="badge err">{{ merge.conflicts_text }}</span>
-          {%- elif merge.unknown == "cut" %}
-          <span class="badge plain">Conflicts unknown: the comparison has more than 1,000 changes</span>
-          {%- else %}
-          <span class="badge plain">Conflicts unknown: the comparison could not be read right now</span>
-          {%- endif %}
+          <span class="badge {{ tone(merge, "plain") }}">{{ says(merge, "Can merge without conflicts") }}</span>
           {%- endif %}
           {%- if create %}
           <a class="btn primary" href="{{ create }}">Create merge request</a>

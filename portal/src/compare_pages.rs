@@ -49,7 +49,8 @@ struct Pick {
     href: String,
 }
 
-/// Whether `head` merges into `base`, as `templates/mergeability.html` draws it.
+/// Whether `head` merges into `base`: the compare bar draws it as a badge, its words and tone from
+/// `templates/mergeability-text.html`.
 #[derive(Serialize)]
 struct Merge {
     target: String,
