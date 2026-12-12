@@ -365,11 +365,11 @@ template `portal/src/templates/merge-request-new.html`.
 | Pending reviewer chips in the approvals row | 150 | 141 | ok |
 | Lock row "Frostreach_P.umap locked by diego.r · 6 h" | 150 | 147-152, a count check plus a list with path, holder and age | ok (layout differs) |
 | Lore client commands | 150-153 | 155-158 | ok |
-| Sidebar: Reviewers with Edit, rows, "1 approval"; Labels | 156-161 | 170-176 | ok |
+| Sidebar: Reviewers with Edit, rows, "1 approval"; Labels | 156-161 | 172-178 | ok |
 | Sidebar: "Locks in this merge request" | 162-165 | 179-187, your own locks as "you", others with holder and age | ok |
 | Details: Id `mr:42` | 168 | 191 | ok |
 | Details: Revisions and Binary rows | 169-170 | none | missing |
-| Details: Participants | 171 | 180 | ok |
+| Details: Participants | 171 | 192 | ok |
 | Error banners | none | 77-79 | extra |
 
 ## Merge request files
@@ -425,7 +425,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Stale badge | 112 | none | missing (recorded) |
 | "You cannot push to main" (protected target) state | 115 | none | missing |
 | Merged: title, detail | 115 | 120-121 | ok |
-| Merged foot "View merge revision" | 115 | 165, "View merged revision", links the source head | ok (the README renamed it) |
+| Merged foot "View merge revision" | 115 | 167, "View merged revision", links the source head | ok (the README renamed it) |
 | Closed: title, Reopen | 115 | 122-123, 159-163 | ok |
 | Closed detail "The source branch … still exists." | 115 | none | missing |
 | Draft and Mergeability unknown states, locks-unreadable check, linked-content conflicts | none | 124-125, 130-131 | extra |
