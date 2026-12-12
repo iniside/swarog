@@ -956,6 +956,42 @@ async fn a_lock_released_from_my_locks_is_gone_after_the_redirect_and_a_refusal_
     rows(&page, &["Mine.umap"], &["Mine.umap"]);
 }
 
+/// A `Query` answer far past `COUNT_BUDGET`.
+const LATE_QUERY: Duration = Duration::from_secs(10);
+
+impl Fixture {
+    /// Makes loreserver answer every `Query` after [`LATE_QUERY`].
+    fn late_query(&self) {
+        self.gateway.lore.state.lock().unwrap().late_query = Some(LATE_QUERY);
+    }
+}
+
+#[tokio::test]
+async fn a_late_query_leaves_the_repository_locks_page_on_time_with_its_lore_locks_rows_no_counts_and_no_holder_chip() {
+    let f = fixture(three()).await;
+    f.released_in_lore("Mine.umap");
+    f.late_query();
+    let started = Instant::now();
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert!(started.elapsed() < LATE_QUERY / 2, "the page waited for Query: {:?}", started.elapsed());
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &PATHS, &PATHS);
+    assert!(page.contains(">All</a>") && page.contains(">Mine</a>"), "{page}");
+    assert!(!page.contains("Holder"), "{page}");
+}
+
+#[tokio::test]
+async fn a_late_query_leaves_my_locks_on_time_with_its_lore_my_locks_rows() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false)]).await;
+    f.released_in_lore("Mine.umap");
+    f.late_query();
+    let started = Instant::now();
+    let (status, page) = f.page("/locks").await;
+    assert!(started.elapsed() < LATE_QUERY / 2, "the page waited for Query: {:?}", started.elapsed());
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine.umap"], &["Mine.umap"]);
+}
+
 #[tokio::test]
 async fn my_locks_without_query_keep_the_lore_my_locks_rows() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false)]).await;

@@ -120,6 +120,8 @@ pub(crate) struct State {
     pub(crate) locks: Vec<lock::Lock>,
     /// The owner `Lock` records, as loreserver records the caller's user id.
     pub(crate) lock_owner: String,
+    /// Every `Query` call is answered after this wait.
+    pub(crate) late_query: Option<Duration>,
     /// The `Query` requests, in order.
     pub(crate) lock_queries: Vec<lock::QueryRequest>,
     pub(crate) seen: Vec<Seen>,
@@ -706,6 +708,10 @@ impl LockService for FakeLore {
 
     async fn query(&self, request: Request<lock::QueryRequest>) -> Answer<lock::QueryResponse> {
         self.take("Query", &request).await?;
+        let late = self.state.lock().unwrap().late_query;
+        if let Some(wait) = late {
+            tokio::time::sleep(wait).await;
+        }
         let query = request.into_inner();
         let mut state = self.state.lock().unwrap();
         state.lock_queries.push(query.clone());

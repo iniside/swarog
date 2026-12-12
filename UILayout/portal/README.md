@@ -102,7 +102,7 @@ unsubscribe and required approvals are deferred.
   (`source_head`), not the merge revision Lore made, and a merge can be a fast
   forward with no merge revision at all.
 - Back on 2026-12-12 (owner): Release, as a small POST form button in a last
-  column, on the Repository locks rows the viewer may release (their own locks)
-  and on every My locks row; the portal locks and releases as the signed-in user.
+  column, on the Repository locks rows the viewer may release (a writer their own
+  locks, an admin or owner with write every lock) and on every My locks row; the portal locks and releases as the signed-in user.
   The Repository locks Holder chip opens a menu of holder names. Bulk release, the
   selection checkboxes, the release dialog and Ask to release stay removed.
