@@ -29,6 +29,7 @@
 {% endblock %}
 {% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur mono">!{{ head.number }}</span>{% endblock %}
 {% block content %}
+{%- import "merge-request-actions.html" as actions %}
       <div class="page-head mr-head">
         <div class="grow">
           <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">!{{ head.number }}</span></h1>
@@ -42,35 +43,10 @@
         <form method="post" action="{{ href }}/ready"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><button class="btn" type="submit">Mark ready</button></form>
         {%- endif %}
         {%- if may.edit %}
-        <details class="pop-anchor"{% if open == "edit" %} open{% endif %}>
-          <summary class="btn">Edit</summary>
-          <form class="popover review-pop" method="post" action="{{ href }}/edit" aria-label="Edit merge request">
-            <div class="popover-head">Edit merge request</div>
-            <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
-            <div style="padding: 10px 12px" class="stack">
-              <input class="input" name="title" aria-label="Title" value="{{ edit_title }}">
-              <textarea class="textarea" name="description" style="min-height: 80px; font-family: var(--font-sans)" aria-label="Description">{{ edit_description }}</textarea>
-            </div>
-            <div class="modal-foot" style="border-radius: 0 0 8px 8px"><button class="btn primary" type="submit">Save</button></div>
-          </form>
-        </details>
+        {{ actions.edit_pop(href, user.csrf, cursor, edit_title, edit_description, open == "edit") }}
         {%- endif %}
         {%- if may.review %}
-        <details class="pop-anchor"{% if open == "review" %} open{% endif %}>
-          <summary class="btn primary">Review<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
-          <form class="popover review-pop" method="post" action="{{ href }}/review" role="dialog" aria-label="Finish your review">
-            <div class="popover-head">Finish your review</div>
-            <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
-            <div style="padding: 10px 12px" class="stack">
-              <textarea class="textarea" name="body" style="min-height: 80px; font-family: var(--font-sans)" aria-label="Review summary">{{ review_body }}</textarea>
-              <div class="stack" style="gap: 6px; font-size: 12.5px">
-                <label class="row"><input type="radio" name="verdict" value="approve"{% if review_verdict != "request_changes" %} checked{% endif %}> <span><b>Approve</b></span></label>
-                <label class="row"><input type="radio" name="verdict" value="request_changes"{% if review_verdict == "request_changes" %} checked{% endif %}> <span><b>Request changes</b><span class="dim"> · blocks merge until you re-review</span></span></label>
-              </div>
-            </div>
-            <div class="modal-foot" style="border-radius: 0 0 8px 8px"><a class="btn" href="{{ cancel }}">Cancel</a><button class="btn primary" type="submit">Submit review</button></div>
-          </form>
-        </details>
+        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, open == "review", false) }}
         {%- endif %}
       </div>
       {% include "merge-request-tabs.html" %}

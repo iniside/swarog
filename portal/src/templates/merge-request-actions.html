@@ -1,0 +1,32 @@
+{#- The Edit and Review popovers of a merge request page's head, posting to the Conversation page's routes. -#}
+{% macro edit_pop(href, csrf, cursor, title, description, open) %}
+        <details class="pop-anchor"{% if open %} open{% endif %}>
+          <summary class="btn">Edit</summary>
+          <form class="popover review-pop" method="post" action="{{ href }}/edit" aria-label="Edit merge request">
+            <div class="popover-head">Edit merge request</div>
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
+            <div style="padding: 10px 12px" class="stack">
+              <input class="input" name="title" aria-label="Title" value="{{ title }}">
+              <textarea class="textarea" name="description" style="min-height: 80px; font-family: var(--font-sans)" aria-label="Description">{{ description }}</textarea>
+            </div>
+            <div class="modal-foot" style="border-radius: 0 0 8px 8px"><button class="btn primary" type="submit">Save</button></div>
+          </form>
+        </details>
+{%- endmacro %}
+{% macro review_pop(href, csrf, cursor, body, verdict, cancel, open, small) %}
+        <details class="pop-anchor"{% if open %} open{% endif %}>
+          <summary class="btn{{ " sm" if small else " primary" }}">Review<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
+          <form class="popover review-pop" method="post" action="{{ href }}/review" role="dialog" aria-label="Finish your review">
+            <div class="popover-head">Finish your review</div>
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
+            <div style="padding: 10px 12px" class="stack">
+              <textarea class="textarea" name="body" style="min-height: 80px; font-family: var(--font-sans)" aria-label="Review summary">{{ body }}</textarea>
+              <div class="stack" style="gap: 6px; font-size: 12.5px">
+                <label class="row"><input type="radio" name="verdict" value="approve"{% if verdict != "request_changes" %} checked{% endif %}> <span><b>Approve</b></span></label>
+                <label class="row"><input type="radio" name="verdict" value="request_changes"{% if verdict == "request_changes" %} checked{% endif %}> <span><b>Request changes</b><span class="dim"> · blocks merge until you re-review</span></span></label>
+              </div>
+            </div>
+            <div class="modal-foot" style="border-radius: 0 0 8px 8px"><a class="btn" href="{{ cancel }}">Cancel</a><button class="btn primary" type="submit">Submit review</button></div>
+          </form>
+        </details>
+{%- endmacro %}

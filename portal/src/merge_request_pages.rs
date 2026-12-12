@@ -5,6 +5,7 @@
 //! op's refusal as a banner over the values sent.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,6 +16,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
+use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
@@ -174,7 +176,7 @@ struct Person {
 
 /// The forms the caller may use.
 #[derive(Serialize)]
-struct May {
+pub(crate) struct May {
     edit: bool,
     ready: bool,
     review: bool,
@@ -373,15 +375,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let open = mr.state == "open";
-    let author = mr.author_id.eq_ignore_ascii_case(&session.user_id);
-    let may = May {
-        edit: author && open,
-        ready: author && open && mr.draft,
-        review: !author && open,
-        close: open,
-        reopen: mr.state == "closed",
-        comment: open,
-    };
+    let may = may(mr, session);
     let head = head(mr, &ends, &repo_href, now);
     let threads = threads(&view.comments, open, &kept, &repo_href, now);
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
@@ -402,9 +396,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         head,
         tab: "conversation",
         files_count: counts.files,
-        revisions_text: counts.revisions.as_ref().map(|count| {
-            if count == "1" { "1 revision".to_string() } else { format!("{count} revisions") }
-        }),
+        revisions_text: revisions_text(counts.revisions.as_deref()),
         revisions_count: counts.revisions,
         binary: counts.binary,
         threads,
@@ -427,6 +419,66 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         repo_href,
         href,
     }
+}
+
+/// The forms the caller of `session` may use on merge request `mr`: the author edits an open one and marks a draft
+/// ready, anyone else reviews it.
+pub(crate) fn may(mr: &MergeRequest, session: &Session) -> May {
+    let open = mr.state == "open";
+    let author = mr.author_id.eq_ignore_ascii_case(&session.user_id);
+    May {
+        edit: author && open,
+        ready: author && open && mr.draft,
+        review: !author && open,
+        close: open,
+        reopen: mr.state == "closed",
+        comment: open,
+    }
+}
+
+/// The Files changed tab's count of `count` changed files, `cut` when the diff stopped at its cap: "9", or "1,000+".
+pub(crate) fn files_label(count: usize, cut: bool) -> String {
+    if cut { format!("{DIFF_CAP_LABEL}+") } else { count.to_string() }
+}
+
+/// The head's "18 revisions" of the revision count `count`; none when the revisions were not counted.
+pub(crate) fn revisions_text(count: Option<&str>) -> Option<String> {
+    count.map(|count| if count == "1" { "1 revision".to_string() } else { format!("{count} revisions") })
+}
+
+/// What `read` answers by `deadline`; none, logged as the `what` of merge request `id`, when it failed or missed it.
+pub(crate) async fn counted<T>(
+    deadline: tokio::time::Instant,
+    what: &str,
+    id: &str,
+    read: impl Future<Output = Result<T, BrowseError>>,
+) -> Option<T> {
+    match tokio::time::timeout_at(deadline, read).await {
+        Ok(Ok(value)) => Some(value),
+        Ok(Err(error)) => {
+            tracing::warn!("the {what} of merge request {id} could not be counted: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("the {what} of merge request {id} were not counted within {COUNT_BUDGET:?}");
+            None
+        }
+    }
+}
+
+/// The revisions of merge request `id` with its branches `ends` from `source` back to the fork point `fork`, read by
+/// `deadline` in one history read: "18", or "100+" past one history page; none without a fork point.
+pub(crate) async fn revision_count(
+    repo: &Repo<'_>,
+    ends: &Ends,
+    fork: Option<Bytes>,
+    source: Bytes,
+    deadline: tokio::time::Instant,
+    id: &str,
+) -> Option<String> {
+    let fork = fork?;
+    let history = counted(deadline, "revisions", id, source_history(repo, ends.source.as_ref(), source, Some(fork))).await?;
+    Some(Count { revisions: history.revisions.len(), more: history.more }.label())
 }
 
 /// Merge request `mr` with comment page `cursor` as a page of repository `id` (as the URL wrote it) reads it.
@@ -489,36 +541,13 @@ async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr
         let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
         let fork = pair.forked.then(|| pair.base.clone());
         let source = pair.source.clone();
-        let revisions = async {
-            let fork = fork?;
-            match tokio::time::timeout_at(deadline, source_history(&repo, ends.source.as_ref(), source, Some(fork))).await {
-                Ok(Ok(history)) => Some(Count { revisions: history.revisions.len(), more: history.more }.label()),
-                Ok(Err(error)) => {
-                    tracing::warn!("the revisions of merge request {} could not be counted: {error}", mr.id);
-                    None
-                }
-                Err(_) => {
-                    tracing::warn!("the revisions of merge request {} were not counted within {COUNT_BUDGET:?}", mr.id);
-                    None
-                }
-            }
-        };
+        let revisions = revision_count(&repo, ends, fork, source, deadline, &mr.id);
         let files = async {
-            match tokio::time::timeout_at(deadline, compare(&repo, pair, deadline)).await {
-                Ok(Ok(compared)) => {
-                    let (count, cut, binary) = compared.totals();
-                    let files = if cut { format!("{DIFF_CAP_LABEL}+") } else { count.to_string() };
-                    (Some(files), binary_view(binary))
-                }
-                Ok(Err(error)) => {
-                    tracing::warn!("the files of merge request {} could not be counted: {error}", mr.id);
-                    (None, None)
-                }
-                Err(_) => {
-                    tracing::warn!("the files of merge request {} were not counted within {COUNT_BUDGET:?}", mr.id);
-                    (None, None)
-                }
-            }
+            let compared = counted(deadline, "files", &mr.id, compare(&repo, pair, deadline)).await;
+            compared.map_or((None, None), |compared| {
+                let (count, cut, binary) = compared.totals();
+                (Some(files_label(count, cut)), binary_view(binary))
+            })
         };
         let (revisions, (files, binary)) = tokio::join!(revisions, files);
         Ok::<_, BrowseError>(Counts { revisions, files, binary })

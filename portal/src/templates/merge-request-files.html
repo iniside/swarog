@@ -13,6 +13,11 @@
     .dfile-head form { display: inline; }
     .sizechg { font-size: 12px; font-variant-numeric: tabular-nums; }
     .fl-row:target { background: var(--selected); }
+    .textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--panel); color: var(--text); resize: vertical; box-sizing: border-box; }
+    .pop-anchor { position: relative; }
+    .review-pop { position: absolute !important; right: 0; top: 40px; width: 380px; z-index: 5; }
+    details > summary { list-style: none; }
+    details > summary::-webkit-details-marker { display: none; }
   </style>
 {% endblock %}
 {% macro show_thread(thread) %}
@@ -34,15 +39,22 @@
 {%- endmacro %}
 {% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur mono">!{{ head.number }}</span>{% endblock %}
 {% block content %}
+{%- import "merge-request-actions.html" as actions %}
       <div class="page-head mr-head">
         <div class="grow">
           <h1>{{ head.title }} <span class="mr-id" style="font-size: 16px">!{{ head.number }}</span></h1>
           <div class="row" style="margin-top: 6px; gap: 10px; font-size: 12.5px; color: var(--text-2)">
             <span class="badge {{ head.badge }}">{{ head.state }}</span>
-            <span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ head.initials }}</span>{{ head.author }}</span> wants to merge <span class="ref">{{ head.source }}</span> into <span class="ref">{{ head.target }}</span>
+            <span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ head.initials }}</span>{{ head.author }}</span> wants to merge {% if revisions_text %}{{ revisions_text }} from {% endif %}<span class="ref">{{ head.source }}</span> into <span class="ref">{{ head.target }}</span>
             <span class="dim">· opened {{ head.opened }}</span>
           </div>
         </div>
+        {%- if may.edit %}
+        {{ actions.edit_pop(href, user.csrf, cursor, edit_title, edit_description, false) }}
+        {%- endif %}
+        {%- if may.review %}
+        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, false, false) }}
+        {%- endif %}
       </div>
       {% include "merge-request-tabs.html" %}
       {%- if banner %}
@@ -81,12 +93,26 @@
         </div>
       </div>
       {%- endif %}
+      <div class="row" style="margin-bottom: 10px; gap: 10px">
+        <span class="small muted">{{ count }} {{ "file" if count == 1 else "files" }}{% if sections %} · <span class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span></span> lines{% endif %}{% if binary %} · binary <span class="chg"><span class="a">+{{ binary.added }}</span> <span class="d">−{{ binary.removed }}</span></span>{% endif %}</span>
+        <span class="grow"></span>
+        {%- if viewed_count %}
+        <span class="small muted">{{ viewed_count }}</span>
+        {%- endif %}
+        {%- if may.review %}
+        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, false, true) }}
+        {%- endif %}
+      </div>
       <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">
-        <div class="panel">
-          <div class="panel-head"><div class="panel-title">Changed files</div><div class="panel-meta">{{ count }} {{ "file" if count == 1 else "files" }}{% if sections %} · <span class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span> lines</span>{% endif %}</div></div>
-          <div class="panel-body flush" style="padding: 4px 0">
-            {%- set anchor_rows = true %}
-            {%- for file in files %}{% include "file-row.html" %}
+        <div class="panel" style="align-self: start" aria-label="Changed files">
+          <div class="ftree">
+            {%- for folder in tree %}
+            {%- if folder.dir %}
+            <div class="dir">{{ folder.dir }}</div>
+            {%- endif %}
+            {%- for row in folder.rows %}
+            <div class="fl-row" id="file-{{ row.index }}"><span class="st {{ row.status }}">{{ row.status }}</span><span class="p" title="{{ row.path }}"><a href="#file-{{ row.index }}" style="color: inherit">{{ row.name }}</a></span><span class="chg"><span class="a">{{ row.add }}</span> <span class="d">{{ row.del }}</span></span><span></span></div>
+            {%- endfor %}
             {%- else %}
             <div class="dim small" style="padding: 6px 12px">No files changed.</div>
             {%- endfor %}

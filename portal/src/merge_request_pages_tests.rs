@@ -1033,12 +1033,8 @@ async fn both_pages_show_the_tabs_with_their_own_on() {
     let (_, revisions) = f.revisions().await;
     for (page, on) in [(&conversation, "Conversation"), (&revisions, "Revisions")] {
         let tabs = tabs(page);
-        // Only the Conversation page counts the files and the revisions; the Revisions page keeps the bare labels.
-        let (files, revisions) = if on == "Conversation" {
-            (r#"Files changed <span class="count">0</span></a>"#, r#"Revisions <span class="count">1</span></a>"#)
-        } else {
-            ("Files changed</a>", "Revisions</a>")
-        };
+        // Both pages count the files and the revisions.
+        let (files, revisions) = (r#"Files changed <span class="count">0</span></a>"#, r#"Revisions <span class="count">1</span></a>"#);
         assert!(tabs.contains(&format!(r#"href="{href}/files">{files}"#)), "{on}: {tabs}");
         let conversation_on = tabs.contains(&format!(r#"<a class="tab on" href="{href}">Conversation"#));
         let revisions_on = tabs.contains(&format!(r#"<a class="tab on" href="{href}/revisions">{revisions}"#));
@@ -1047,6 +1043,30 @@ async fn both_pages_show_the_tabs_with_their_own_on() {
         assert!(revisions_on || revisions_off, "{on}: the revisions tab with its label: {tabs}");
     }
     assert!(conversation.contains("wants to merge 1 revision from"), "one revision, singular: {conversation}");
+    assert!(revisions.contains("wants to merge 1 revision from"), "one revision, singular: {revisions}");
+}
+
+#[tokio::test]
+async fn the_revisions_page_leaves_out_a_files_count_it_could_not_read_and_a_revision_count_without_a_fork_point() {
+    let f = fixture().await;
+    f.chain(2, 5);
+    f.source(5, Some(("main", 2)));
+    f.lore.state.lock().unwrap().refuse_method = Some(("RevisionDiff", Code::Unavailable));
+    let (status, body) = f.revisions().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tabs = tabs(&body);
+    assert!(tabs.contains("/files\">Files changed</a>"), "no files count: {tabs}");
+    assert!(tabs.contains(r#"Revisions <span class="count">3</span></a>"#), "the revisions are still counted: {tabs}");
+    assert!(body.contains("wants to merge 3 revisions from"), "{body}");
+
+    f.lore.state.lock().unwrap().refuse_method = None;
+    f.source(5, None);
+    let (status, body) = f.revisions().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bar = self::tabs(&body);
+    assert!(bar.contains(r#"Files changed <span class="count">0</span></a>"#), "{bar}");
+    assert!(bar.contains("/revisions\">Revisions</a>"), "no fork point, no revision count: {bar}");
+    assert!(body.contains(r#"wants to merge <span class="ref">feature&#x2f;mine</span>"#), "{body}");
 }
 
 /// The address of the test content under the hash `n`.

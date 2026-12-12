@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
-use crate::browse_pages::{now_ms, page, signed_in};
+use crate::browse_pages::{now_ms, page, signed_in, COUNT_BUDGET};
 use crate::gateway::review::{MergeRequest, NewComment, ReviewComment};
 use crate::gateway::{OpError, LOCK_PAGE};
 use crate::history_pages::{gather, read, READS_TIME};
@@ -37,10 +37,13 @@ use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
-use crate::merge_request_pages::{checked, head, read_merge_request, read_only_threads, query_value, refusal, token, when, Head, Read, Thread};
+use crate::merge_request_pages::{
+    checked, files_label, head, may, read_merge_request, read_only_threads, query_value, refusal, revision_count, revisions_text,
+    token, when, Head, May, Read, Thread,
+};
 use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
-use crate::pages_history::{self, Binary, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
+use crate::pages_history::{self, binary_view, Binary, BinaryView, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
@@ -131,6 +134,23 @@ struct Section {
     lock_mine: bool,
 }
 
+/// The changed files under one folder, in the order the diff lists them.
+#[derive(Serialize)]
+struct Folder {
+    /// The folder's path with its trailing slash ("Config/"); empty for the files at the repository's root.
+    dir: String,
+    rows: Vec<TreeRow>,
+}
+
+/// A changed file in its folder: its row with its file name and its 1-based place in the diff (its link target).
+#[derive(Serialize)]
+struct TreeRow {
+    index: usize,
+    name: String,
+    #[serde(flatten)]
+    file: FileRow,
+}
+
 #[derive(Serialize)]
 struct FilesPage {
     title: String,
@@ -140,6 +160,23 @@ struct FilesPage {
     href: String,
     head: Head,
     tab: &'static str,
+    /// The tab counts and the head's "18 revisions", each none when it was not counted.
+    files_count: Option<String>,
+    revisions_count: Option<String>,
+    revisions_text: Option<String>,
+    /// The asset files' binary totals; none with no asset file, or when a changed file was not read.
+    binary: Option<BinaryView>,
+    /// "3 of 9 viewed"; none when the marks were not all read, the diff was cut or no file changed.
+    viewed_count: Option<String>,
+    /// The Edit and Review popovers, as the Conversation page draws them; their forms post to its routes.
+    may: May,
+    cursor: &'static str,
+    open: &'static str,
+    edit_title: String,
+    edit_description: String,
+    review_body: &'static str,
+    review_verdict: &'static str,
+    cancel: String,
     /// The source head the diff shows: the revision a comment or a viewed mark from this page names.
     revision: String,
     banner: Option<Banner>,
@@ -154,7 +191,8 @@ struct FilesPage {
     count: usize,
     added: usize,
     removed: usize,
-    files: Vec<FileRow>,
+    /// The changed files grouped by folder.
+    tree: Vec<Folder>,
     sections: Vec<Section>,
     /// Threads on files this page shows no diff of.
     elsewhere: Vec<Thread>,
@@ -200,6 +238,12 @@ pub(crate) fn diff_pair(mr: &MergeRequest, ends: &Ends) -> Result<Pair, BrowseEr
         None => unhex(&mr.base_head, "base head")?,
     };
     Ok(Pair { base, source, forked })
+}
+
+/// The changed files of `pair`: how many, and whether the diff was cut at its cap; one diff read, no content.
+pub(crate) async fn changed(repo: &Repo<'_>, pair: Pair) -> Result<(usize, bool), BrowseError> {
+    let diff = repo.diff(RevisionRef::Signature(pair.base), RevisionRef::Signature(pair.source)).await?;
+    Ok((pages_history::file_changes(&diff).len(), diff.cut))
 }
 
 /// The diff of `pair` and the content of its first [`MAX_DIFFS`] changed files, both sides each, read until `deadline`.
@@ -248,6 +292,8 @@ fn unhex(text: &str, what: &str) -> Result<Bytes, BrowseError> {
 pub(crate) struct Built {
     pub(crate) diffs: Diffs,
     pub(crate) paths: Vec<(String, String)>,
+    /// The new path of every changed file, diffed or not, in the order of `diffs.files`.
+    pub(crate) changed: Vec<String>,
     pub(crate) count: usize,
 }
 
@@ -268,7 +314,8 @@ pub(crate) async fn build(compared: Compared) -> Result<Shown, BrowseError> {
         let changes = pages_history::file_changes(&diff);
         let diffs = pages_history::diffs(&changes, &reads, Instant::now() + DIFF_TIME);
         let paths = changes.iter().take(diffs.diffs.len()).map(|c| (c.path.clone(), c.path_from.clone())).collect();
-        Built { diffs, paths, count: changes.len() }
+        let changed = changes.iter().map(|c| c.path.clone()).collect();
+        Built { diffs, paths, changed, count: changes.len() }
     })
     .await;
     match built {
@@ -308,6 +355,22 @@ fn aim(sections: &mut [Section], paths: &[(String, String)], target: Target) {
         (hunk, row, target.side)
     };
     section.form = Some(LineForm { line: target.line, side, hunk, row, body: target.body });
+}
+
+/// The changed `files` (whose new paths `changed` holds) grouped by folder: each run of files under one folder, in the
+/// diff's order, under that folder's path.
+fn tree(files: Vec<FileRow>, changed: &[String]) -> Vec<Folder> {
+    let mut folders: Vec<Folder> = Vec::new();
+    for (at, (file, path)) in files.into_iter().zip(changed).enumerate() {
+        let path = path.trim_start_matches('/');
+        let (dir, name) = path.rfind('/').map_or(("", path), |slash| (&path[..=slash], &path[slash + 1..]));
+        let row = TreeRow { index: at + 1, name: name.to_string(), file };
+        match folders.last_mut() {
+            Some(folder) if folder.dir == dir => folder.rows.push(row),
+            _ => folders.push(Folder { dir: dir.to_string(), rows: vec![row] }),
+        }
+    }
+    folders
 }
 
 /// What a section shows of the caller's viewed mark on `file` (see [`Section::viewed`]), the marks read `marks`.
@@ -408,11 +471,22 @@ async fn render(
     let now = now_ms();
     let review = portal.gateway.review(&token);
     let source = ends.source.as_ref().map(|branch| branch.name.as_str());
-    let (compared, marks, locks) = tokio::join!(
+    let ((compared, revisions), marks, locks) = tokio::join!(
         async {
             let deadline = tokio::time::Instant::now() + READS_TIME;
-            let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
-            compare(&repo, diff_pair(mr, &ends)?, deadline).await
+            let opened = async {
+                let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+                Ok::<_, BrowseError>((repo, diff_pair(mr, &ends)?))
+            };
+            match opened.await {
+                Ok((repo, pair)) => {
+                    let fork = pair.forked.then(|| pair.base.clone());
+                    let counting = tokio::time::Instant::now() + COUNT_BUDGET;
+                    let revisions = revision_count(&repo, &ends, fork, pair.source.clone(), counting, &mr.id);
+                    tokio::join!(compare(&repo, pair, deadline), revisions)
+                }
+                Err(error) => (Err(error), None),
+            }
         },
         review.viewed_files(&mr.id, "", VIEWED_PAGE),
         held(portal, session, &token, &repository, source),
@@ -429,6 +503,8 @@ async fn render(
             (None, false)
         }
     };
+    // The binary totals of the sizes read, by the rule the Conversation page's Details line uses.
+    let binary = compared.as_ref().ok().and_then(|compared| binary_view(compared.totals().2));
     let built = match compared {
         Ok(compared) => build(compared).await,
         Err(error) => Err(error),
@@ -440,8 +516,21 @@ async fn render(
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
         head: head(mr, &ends, &repo_href, now),
-        repo_href,
         tab: "files",
+        files_count: None,
+        revisions_text: revisions_text(revisions.as_deref()),
+        revisions_count: revisions,
+        binary,
+        viewed_count: None,
+        may: may(mr, session),
+        cursor: "",
+        open: "",
+        edit_title: mr.title.clone(),
+        edit_description: mr.description.clone(),
+        review_body: "",
+        review_verdict: "",
+        cancel: format!("{repo_href}/mr/{}/files", encode_path(&mr.id)),
+        repo_href,
         revision: mr.source_head.clone(),
         banner,
         viewed_failed: marks.is_none(),
@@ -451,7 +540,7 @@ async fn render(
         count: 0,
         added: 0,
         removed: 0,
-        files: Vec::new(),
+        tree: Vec::new(),
         sections: Vec::new(),
         elsewhere: Vec::new(),
         undiffed: 0,
@@ -465,7 +554,7 @@ async fn render(
         lock_page: LOCK_PAGE,
     };
     let model = match built {
-        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed, .. }, paths, count }, late, forked, cut }) => {
+        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed, .. }, paths, changed, count }, late, forked, cut }) => {
             let mut sections: Vec<Section> = diffs
                 .into_iter()
                 .zip(&paths)
@@ -489,7 +578,28 @@ async fn render(
                 aim(&mut sections, &paths, target);
             }
             let undiffed = count.saturating_sub(sections.len());
-            FilesPage { fork_unknown: !forked, count, added, removed, files, sections, elsewhere, undiffed, late, cut, ..model }
+            // Counted only over marks all read and a diff not cut, so never a wrong number.
+            let viewed_count = marks.as_ref().filter(|_| !viewed_more && !cut && count > 0).map(|marks| {
+                let viewed = changed.iter().filter(|path| viewed_state(Some(marks), path, &mr.source_head) == "viewed").count();
+                format!("{viewed} of {count} viewed")
+            });
+            let tree = tree(files, &changed);
+            let files_count = Some(files_label(count, cut));
+            FilesPage {
+                fork_unknown: !forked,
+                files_count,
+                viewed_count,
+                count,
+                added,
+                removed,
+                tree,
+                sections,
+                elsewhere,
+                undiffed,
+                late,
+                cut,
+                ..model
+            }
         }
         Err(error) => {
             tracing::warn!("the diff of merge request {} could not be read: {error}", mr.id);

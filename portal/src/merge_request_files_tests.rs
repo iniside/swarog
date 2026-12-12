@@ -14,6 +14,7 @@ use crate::fake_issuer::{HANDLE, USER_ID};
 use crate::gateway::LOCK_PAGE;
 use crate::lore::history::DIFF_CAP;
 use crate::merge_request_pages::tests::{change, encoded, escaped, fixture, sig_hex, tabs, Fixture, BOB, BOB_HANDLE, OTHER, REPO};
+use crate::merge_request_files::VIEWED_PAGE;
 
 const OLD: u8 = 0xa1;
 const NEW: u8 = 0xb2;
@@ -184,6 +185,8 @@ async fn a_cut_diff_says_so() {
     let (status, body) = f.files().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Only the first 1,000 changes are shown: the diff was cut at 1,000."), "{body}");
+    assert!(tabs(&body).contains(r#"Files changed <span class="count">1,000+</span></a>"#), "{body}");
+    assert!(!body.contains(" viewed</span>"), "no viewed count of a cut diff: {body}");
 }
 
 #[tokio::test]
@@ -209,11 +212,15 @@ async fn the_files_of_an_unreadable_or_unnamed_repository_are_not_found() {
 #[tokio::test]
 async fn the_page_shows_the_tabs_with_files_changed_on() {
     let f = setup().await;
+    f.chain(2, 5);
     let (status, body) = f.files().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let href = escaped(&f.path(&f.mine));
     let tabs = tabs(&body);
-    assert!(tabs.contains(&format!(r#"<a class="tab on" href="{href}/files">Files changed</a>"#)), "{tabs}");
+    let on = format!(r#"<a class="tab on" href="{href}/files">Files changed <span class="count">1</span></a>"#);
+    assert!(tabs.contains(&on), "{tabs}");
+    assert!(tabs.contains(r#"Revisions <span class="count">3</span></a>"#), "{tabs}");
+    assert!(body.contains(r#"wants to merge 3 revisions from <span class="ref">feature&#x2f;mine</span>"#), "{body}");
     assert_eq!(tabs.matches(" on\"").count(), 1, "one tab on: {tabs}");
     let number = f.number_of(&f.mine);
     let crumb = format!(r#"<span class="sep">/</span><span class="cur mono">!{number}</span>"#);
@@ -386,6 +393,7 @@ async fn viewed_marks_that_cannot_be_read_are_a_notice() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Which files you viewed could not be read right now."), "{body}");
     assert!(viewed_form(&body).is_empty(), "no viewed state shown: {body}");
+    assert!(!body.contains(" viewed</span>"), "no viewed count: {body}");
     assert!(body.contains("L10 new"), "the diff still shows: {body}");
 }
 
@@ -454,7 +462,7 @@ async fn the_changed_files_rows_are_link_targets_marked_when_selected() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(".fl-row:target { background: var(--selected); }"), "{body}");
     assert!(body.contains(r#"<div class="fl-row" id="file-1">"#), "{body}");
-    assert!(body.contains(r##"<a href="#file-1" style="color: inherit">src&#x2f;a.txt</a>"##), "{body}");
+    assert!(body.contains(r##"<span class="p" title="src&#x2f;a.txt"><a href="#file-1" style="color: inherit">a.txt</a>"##), "{body}");
     assert!(!body.contains(r#"id="file-2""#), "one target per changed file: {body}");
 }
 
@@ -565,4 +573,120 @@ async fn locks_past_the_page_read_are_a_notice_beside_the_file_locks() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("The source branch holds more than the 100 locks read: files past them may be locked by others."), "{body}");
     assert!(file_part(&body).contains("Locked by Bob#5678 · "), "the locks read still show: {body}");
+}
+
+#[tokio::test]
+async fn without_a_fork_point_the_files_page_leaves_the_revision_count_out() {
+    let f = setup().await;
+    f.chain(1, 5);
+    f.source(5, None);
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"wants to merge <span class="ref">feature&#x2f;mine</span>"#), "{body}");
+    let tabs = tabs(&body);
+    assert!(tabs.contains("/revisions\">Revisions</a>"), "{tabs}");
+    assert!(tabs.contains(r#"Files changed <span class="count">1</span></a>"#), "{tabs}");
+    assert!(f.lore.state.lock().unwrap().histories.is_empty(), "no fork point, no walk");
+}
+
+/// The summary row over the changed files: from its first `<span class="small muted">` to the grid of files.
+fn summary(body: &str) -> &str {
+    let start = body.find(r#"<div class="row" style="margin-bottom: 10px; gap: 10px">"#).unwrap_or_else(|| panic!("no summary: {body}"));
+    &body[start..start + body[start..].find(r#"<div class="grid""#).unwrap()]
+}
+
+#[tokio::test]
+async fn the_summary_row_counts_the_files_and_lines_and_totals_the_asset_files() {
+    let f = setup().await;
+    let (_, body) = f.files().await;
+    let row = summary(&body);
+    assert!(row.contains(r#"1 file · <span class="chg"><span class="a">+1</span> <span class="d">−1</span></span> lines</span>"#), "{row}");
+    assert!(!row.contains("binary"), "no asset file, no binary total: {row}");
+
+    binary_blobs(&f, 2_048, 5_000);
+    let (_, body) = f.files().await;
+    let row = summary(&body);
+    let binary = format!(
+        r#" · binary <span class="chg"><span class="a">+{}</span> <span class="d">−{}</span></span></span>"#,
+        crate::pages::size(2_952),
+        crate::pages::size(0)
+    );
+    assert!(row.contains(&binary), "{binary} missing: {row}");
+}
+
+#[tokio::test]
+async fn the_summary_row_counts_the_files_viewed_at_the_rendered_head() {
+    let f = setup().await;
+    f.lore.state.lock().unwrap().diff = vec![modified("src/a.txt"), modified("src/b.txt"), modified("src/c.txt")];
+    let (_, body) = f.files().await;
+    assert!(summary(&body).contains(r#"<span class="small muted">0 of 3 viewed</span>"#), "{body}");
+
+    f.set_mark("src/a.txt", &sig_hex(5));
+    f.set_mark("src/b.txt", &sig_hex(4));
+    f.set_mark("elsewhere.txt", &sig_hex(5));
+    let (_, body) = f.files().await;
+    let row = summary(&body);
+    assert!(row.contains(r#"<span class="small muted">1 of 3 viewed</span>"#), "a mark at another head or on another file is not counted: {row}");
+}
+
+#[tokio::test]
+async fn viewed_marks_past_one_read_leave_the_viewed_count_out() {
+    let f = setup().await;
+    for i in 0..=VIEWED_PAGE {
+        f.set_mark(&format!("x{i:03}.txt"), &sig_hex(5));
+    }
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("You marked more files viewed than one read shows"), "{body}");
+    assert!(!body.contains(" viewed</span>"), "no viewed count: {body}");
+}
+
+#[tokio::test]
+async fn the_changed_files_are_grouped_by_folder_in_the_diffs_order() {
+    let f = setup().await;
+    f.lore.state.lock().unwrap().diff = vec![
+        modified("Config/DefaultEngine.ini"),
+        modified("Content/Maps/A.umap"),
+        modified("Content/Maps/B.umap"),
+        modified("README.md"),
+    ];
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let start = body.find(r#"<div class="ftree">"#).unwrap_or_else(|| panic!("no tree: {body}"));
+    let tree = &body[start..start + body[start..].find(r#"<div class="stack""#).unwrap()];
+    let order = [
+        r#"<div class="dir">Config&#x2f;</div>"#,
+        r##"<a href="#file-1" style="color: inherit">DefaultEngine.ini</a>"##,
+        r#"<div class="dir">Content&#x2f;Maps&#x2f;</div>"#,
+        r##"<a href="#file-2" style="color: inherit">A.umap</a>"##,
+        r##"<a href="#file-3" style="color: inherit">B.umap</a>"##,
+        r##"<a href="#file-4" style="color: inherit">README.md</a>"##,
+    ];
+    let mut at = 0;
+    for part in order {
+        let found = tree[at..].find(part).unwrap_or_else(|| panic!("{part} missing after {at}: {tree}"));
+        at += found + part.len();
+    }
+    assert_eq!(tree.matches(r#"<div class="dir">"#).count(), 2, "one head per folder, none for the root: {tree}");
+}
+
+#[tokio::test]
+async fn the_author_edits_and_anyone_else_reviews_from_the_files_page() {
+    let f = setup().await;
+    let href = escaped(&f.path(&f.mine));
+    let (_, body) = f.files().await;
+    assert!(body.contains(&format!(r#"action="{href}/edit" aria-label="Edit merge request""#)), "{body}");
+    assert!(body.contains(r#"<input class="input" name="title" aria-label="Title" value="Mine open">"#), "{body}");
+    assert!(!body.contains("/review\""), "the author does not review: {body}");
+
+    f.set(&f.mine, "author_id", json!(BOB));
+    let (_, body) = f.files().await;
+    assert!(!body.contains("/edit\""), "only the author edits: {body}");
+    let review = format!(r#"<form class="popover review-pop" method="post" action="{href}/review""#);
+    assert_eq!(body.matches(&review).count(), 2, "the head's and the summary row's: {body}");
+    let head = &body[..body.find(r#"<div class="tabs""#).unwrap()];
+    assert!(head.contains(r#"<summary class="btn primary">Review"#), "{head}");
+    assert!(summary(&body).contains(r#"<summary class="btn sm">Review"#), "{body}");
+    let cancel = format!(r#"<a class="btn" href="{}">Cancel</a>"#, escaped(&format!("{}/files", f.path(&f.mine))));
+    assert!(body.contains(&cancel), "Cancel stays on the files page: {body}");
 }

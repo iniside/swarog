@@ -14,7 +14,7 @@ use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 35] = [
+pub(crate) const TEMPLATES: [(&str, &str); 36] = [
     ("repositories.html", include_str!("templates/repositories.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
@@ -34,6 +34,7 @@ pub(crate) const TEMPLATES: [(&str, &str); 35] = [
     ("repo-merge-requests.html", include_str!("templates/repo-merge-requests.html")),
     ("merge-request.html", include_str!("templates/merge-request.html")),
     ("merge-request-tabs.html", include_str!("templates/merge-request-tabs.html")),
+    ("merge-request-actions.html", include_str!("templates/merge-request-actions.html")),
     ("merge-request-revisions.html", include_str!("templates/merge-request-revisions.html")),
     ("merge-request-files.html", include_str!("templates/merge-request-files.html")),
     ("mergeability.html", include_str!("templates/mergeability.html")),

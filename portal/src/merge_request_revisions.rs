@@ -20,7 +20,9 @@ use crate::gateway::review::MergeRequest;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Count, History, HistoryQuery, HISTORY_PAGE};
 use crate::lore::RepositoryId;
-use crate::merge_request_pages::{head, read_merge_request, token, Head, Read};
+use crate::browse_pages::COUNT_BUDGET;
+use crate::merge_request_files::{changed, diff_pair};
+use crate::merge_request_pages::{counted, files_label, head, read_merge_request, revisions_text, token, Head, Read};
 use crate::pages::{ago, encode_path};
 use crate::pages_history::{first_line, hex, unhex};
 use crate::session::Session;
@@ -51,6 +53,11 @@ struct RevisionsPage {
     href: String,
     head: Head,
     tab: &'static str,
+    /// The tab counts and the head's "18 revisions", each none when it was not counted (the revisions: without a fork
+    /// point).
+    files_count: Option<String>,
+    revisions_count: Option<String>,
+    revisions_text: Option<String>,
     rows: Vec<Row>,
     /// How many revisions the page lists: "3", or "100+" when the walk had more.
     count: String,
@@ -118,12 +125,27 @@ pub(crate) async fn authors(accounts: &Accounts<'_>, history: &History) -> Names
 }
 
 /// The source's history from its head back to the fork point of its branches `ends`: one history read.
-async fn walk(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest, ends: &Ends) -> Result<Walk, BrowseError> {
+async fn walk(repo: &Repo<'_>, mr: &MergeRequest, ends: &Ends) -> Result<Walk, BrowseError> {
     let head = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
-    let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
     let fork = fork_point(ends);
     let forked = fork.is_some();
-    Ok(Walk { history: source_history(&repo, ends.source.as_ref(), Bytes::from(head), fork).await?, forked })
+    Ok(Walk { history: source_history(repo, ends.source.as_ref(), Bytes::from(head), fork).await?, forked })
+}
+
+/// The history [`walk`] reads and, by [`COUNT_BUDGET`], the Files changed tab's count of the files diff the Files changed
+/// page shows (one diff read, no content).
+async fn read(
+    portal: &Portal,
+    session: &Session,
+    repository: RepositoryId,
+    mr: &MergeRequest,
+    ends: &Ends,
+) -> Result<(Walk, Option<String>), BrowseError> {
+    let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+    let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
+    let files = counted(deadline, "files", &mr.id, async { changed(&repo, diff_pair(mr, ends)?).await });
+    let (walked, files) = tokio::join!(walk(&repo, mr, ends), files);
+    Ok((walked?, files.map(|(count, cut)| files_label(count, cut))))
 }
 
 async fn view(
@@ -139,19 +161,21 @@ async fn view(
     let repo_href = format!("/r/{hex_id}");
     let mr = &view.merge_request;
     let now = now_ms();
-    let walked = walk(&portal, &session, repository, mr, &ends).await;
-    let (rows, count, fork_unknown, failed) = match walked {
-        Ok(Walk { history, forked }) => {
+    let walked = read(&portal, &session, repository, mr, &ends).await;
+    let (rows, count, fork_unknown, failed, files_count) = match walked {
+        Ok((Walk { history, forked }, files_count)) => {
             let accounts = Accounts { gateway: &portal.gateway, bearer: Some(token(&session).await), repository };
             let rows = rows(&history, &repo_href, &authors(&accounts, &history).await, now);
             let count = Count { revisions: history.revisions.len(), more: history.more }.label();
-            (rows, count, !forked, false)
+            (rows, count, !forked, false, files_count)
         }
         Err(error) => {
             tracing::warn!("the revisions of merge request {} could not be read: {error}", mr.id);
-            (Vec::new(), String::new(), false, true)
+            (Vec::new(), String::new(), false, true, None)
         }
     };
+    // Counted back to the fork point only, as the Conversation page counts them.
+    let revisions_count = (!fork_unknown && !failed).then(|| count.clone());
     let model = RevisionsPage {
         title: format!("Revisions · {}", mr.title),
         user: signed_in(&portal, Some(&session)).await,
@@ -160,6 +184,9 @@ async fn view(
         head: head(mr, &ends, &repo_href, now),
         repo_href,
         tab: "revisions",
+        files_count,
+        revisions_text: revisions_text(revisions_count.as_deref()),
+        revisions_count,
         rows,
         count,
         fork_unknown,
