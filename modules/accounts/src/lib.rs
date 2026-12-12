@@ -1170,6 +1170,9 @@ impl Service {
     ///
     /// The promotion decision is made HERE, from state read under those locks before
     /// the insert, and its event rides the same transaction as the identity row.
+    ///
+    /// An agent is `Forbidden` here, under the user lock and before any identity row: an
+    /// agent holds no login of its own, whichever path asks to link one.
     pub(crate) async fn link_identity(
         &self,
         user_id: &str,
@@ -1181,6 +1184,17 @@ impl Service {
             .lock_user_tx(&mut tx, user_id)
             .await
             .map_err(internal)?;
+        match self.store.parent_of_tx(&mut *tx, user_id).await {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                tx.rollback().await.ok();
+                return Err(Error::forbidden(AGENT_HAS_NO_CREDENTIALS));
+            }
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(internal(e));
+            }
+        }
         self.store
             .lock_identity_tx(&mut tx, provider, subject)
             .await
@@ -1896,7 +1910,6 @@ impl accountsapi::Auth for Service {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
-        self.refuse_agent(pid).await?;
         let verified = self.verify_credential(&provider, &credential).await?;
         self.link_identity(pid, &provider, &verified.subject).await?;
         self.me_view(pid).await

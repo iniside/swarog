@@ -549,6 +549,40 @@ async fn the_epic_start_refuses_an_oversized_client_before_the_lookup() {
     assert_eq!(states, 0, "a refused start writes no state");
 }
 
+/// An agent's session starts an Epic link like any bearer, and the callback refuses it at
+/// the link: the browser lands on the error page and no Epic identity is written, so the
+/// agent can never sign in without its parent.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_epic_link_is_refused_and_writes_no_identity() {
+    use accountsapi::AgentAccounts as _;
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let (pid, agents) = super::delete::agent_family(&svc, "EpicAgent").await;
+    let _cleanup = super::delete::family_cleanup(&pool, &pid, &agents);
+    let session = svc
+        .issue_agent_session(Identity::user(&pid), agents[0].id.clone(), test_client())
+        .await
+        .unwrap();
+    let subject = format!("epic-agent-{}", suffix());
+    let oauth = mock_epic(&pool, &subject).await;
+    let base = serve(Arc::clone(&svc), oauth).await;
+
+    let start = client()
+        .post(format!("{base}/accounts/epic/start"))
+        .header("Authorization", format!("Bearer {}", session.token))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(start.status(), 200, "the agent's bearer starts a link");
+    let binding = cookie_value(&set_cookie(&start, BINDING_COOKIE));
+    let body: serde_json::Value = start.json().await.unwrap();
+    let state = state_of(body["authorize_url"].as_str().unwrap());
+    let back = json_callback(&base, &state, &binding).await;
+
+    assert_eq!(location(&back), "/?epic=error", "the link is refused");
+    assert_eq!(epic_user(&pool, &subject).await, None, "no Epic identity is written");
+}
+
 /// A link start mints nothing, so it takes no client: a valid bearer is admitted without
 /// `client_id` and with an oversized one, and each start stores a link state carrying no
 /// client.

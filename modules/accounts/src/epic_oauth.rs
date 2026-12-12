@@ -224,6 +224,11 @@ async fn complete(svc: &Service, outcome: Outcome) -> Response {
             tracing::warn!(%user_id, "epic link: identity already linked to a different user");
             return Redirect::to("/?epic=error").into_response();
         }
+        // An agent's token started the link: an agent holds no login of its own.
+        Err(err) if err.status == opsapi::Status::Forbidden => {
+            tracing::warn!(%user_id, "epic link: an agent cannot link a login");
+            return Redirect::to("/?epic=error").into_response();
+        }
         Err(err) => {
             tracing::error!(%err, "epic link failed");
             return Redirect::to("/?epic=error").into_response();

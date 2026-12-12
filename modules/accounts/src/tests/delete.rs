@@ -19,7 +19,7 @@ where
     DbGuard(Some(Box::new(move || Box::pin(f()))))
 }
 
-struct DbGuard(Option<Box<dyn FnOnce() -> futures::future::BoxFuture<'static, ()> + Send>>);
+pub(super) struct DbGuard(Option<Box<dyn FnOnce() -> futures::future::BoxFuture<'static, ()> + Send>>);
 
 impl Drop for DbGuard {
     fn drop(&mut self) {
@@ -487,7 +487,7 @@ async fn delete_ticket_within_cap_rejects_over_cap_before_store_contact() {
 // agent can neither delete itself nor link a login.
 // ============================================================================
 
-async fn agent_family(svc: &Service, name: &str) -> (String, Vec<accountsapi::AgentSummary>) {
+pub(super) async fn agent_family(svc: &Service, name: &str) -> (String, Vec<accountsapi::AgentSummary>) {
     use accountsapi::AgentAccounts as _;
     let pid = svc
         .register(format!("{name}-{}@test.local", suffix()), "pw".into(), name.into(), test_client())
@@ -501,7 +501,7 @@ async fn agent_family(svc: &Service, name: &str) -> (String, Vec<accountsapi::Ag
     (pid, agents)
 }
 
-fn family_cleanup(pool: &PgPool, pid: &str, agents: &[accountsapi::AgentSummary]) -> DbGuard {
+pub(super) fn family_cleanup(pool: &PgPool, pid: &str, agents: &[accountsapi::AgentSummary]) -> DbGuard {
     let pool = pool.clone();
     let mut ids: Vec<String> = agents.iter().map(|a| a.id.clone()).collect();
     ids.push(pid.to_string());
@@ -614,11 +614,18 @@ async fn an_agent_cannot_delete_itself_or_link_a_login() {
 
     let begin = svc.begin_delete(agent.clone()).await.unwrap_err();
     let delete = svc.delete_account(agent.clone(), "any-ticket".into()).await.unwrap_err();
-    let link = svc.link(agent, "password".into(), "any-credential".into()).await.unwrap_err();
+    let subject = format!("agent-link-{}", suffix());
+    let link = svc.link_identity(&agents[0].id, "epic", &subject).await.unwrap_err();
     assert_eq!(
         [begin.status, delete.status, link.status],
         [opsapi::Status::Forbidden; 3],
         "an agent holds no login and is deleted only by its parent"
     );
     assert_eq!(user_row_count(&pool, &agents[0].id).await, 1);
+    let identities: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.identities WHERE subject = $1")
+        .bind(&subject)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(identities, 0, "the refused link writes no identity");
 }
