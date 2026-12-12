@@ -401,7 +401,7 @@ fn asset(path: &str, action: Action, from: Option<u8>, to: Option<u8>) -> Revisi
 
 impl Fixture {
     /// A binary (non-UTF-8) blob of `len` bytes under the hash `n`.
-    fn binary_blob(&self, n: u8, len: usize) {
+    pub(crate) fn binary_blob(&self, n: u8, len: usize) {
         let fragment = Fragment { flags: 0, size_payload: len as _, size_content: len as _ };
         self.lore.state.lock().unwrap().blobs.insert(vec![n; 2], (fragment, vec![0xff; len]));
     }

@@ -153,7 +153,7 @@ fn open() -> MergeRequest {
 fn conflicts_text(own: usize, linked: usize, cut: bool) -> String {
     let paths = if own == 0 { Vec::new() } else { vec!["a".to_string()] };
     let mergeability = Mergeability::Conflicts { paths, own, linked, cut };
-    let reads = Reads { mergeability, locks: None };
+    let reads = Reads { mergeability, kinds: Vec::new(), locks: None };
     merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).mergeable.conflicts_text
 }
 
@@ -167,7 +167,7 @@ fn conflicts_only_in_linked_content_are_named_without_a_file_count() {
 
 #[test]
 fn the_box_names_the_branches_read_by_id_and_never_shows_an_id() {
-    let reads = Reads { mergeability: Mergeability::Clean, locks: None };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
     let shown = merge_box(&open(), &ends("feature/fog", "main"), &[], "", Some(reads), "/r", |at| at.to_string());
     assert_eq!((shown.source.as_str(), shown.target.as_str()), ("feature/fog", "main"));
     let lines: Vec<&str> = shown.commands.iter().map(|line| line.text.as_str()).collect();
@@ -177,7 +177,7 @@ fn the_box_names_the_branches_read_by_id_and_never_shows_an_id() {
 #[test]
 fn a_branch_not_read_is_unknown_and_its_commands_are_a_note() {
     let unread = Ends { source: None, ..ends("feature", "main") };
-    let reads = Reads { mergeability: Mergeability::Clean, locks: None };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
     let shown = merge_box(&open(), &unread, &[], "", Some(reads), "/r", |at| at.to_string());
     assert_eq!((shown.source.as_str(), shown.target.as_str()), (UNKNOWN_BRANCH, "main"));
     assert_eq!(shown.commands.len(), 1);
@@ -197,7 +197,7 @@ fn the_merge_message_names_the_branch_and_keeps_only_quote_safe_title_characters
 
 fn both_sides(own: usize, linked: usize, cut: bool) -> String {
     let paths = if own == 0 { Vec::new() } else { vec!["a".to_string()] };
-    let reads = Reads { mergeability: Mergeability::Conflicts { paths, own, linked, cut }, locks: None };
+    let reads = Reads { mergeability: Mergeability::Conflicts { paths, own, linked, cut }, kinds: Vec::new(), locks: None };
     merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).mergeable.both_sides
 }
 
@@ -233,7 +233,7 @@ fn reviewer(handle: &str, state: &str) -> Reviewer {
 #[test]
 fn a_requested_reviewer_is_pending_and_one_without_a_handle_is_left_out() {
     let reviewers = [reviewer("ann", "requested"), reviewer("", "requested"), reviewer("bob", "approved"), reviewer("cy", "changes_requested")];
-    let reads = Reads { mergeability: Mergeability::Clean, locks: None };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
     let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, "", Some(reads), "/r", |at| at.to_string());
     assert_eq!(shown.pending, ["ann"]);
     assert_eq!((shown.approved.as_slice(), shown.changes.as_slice()), (&["bob".to_string()][..], &["cy".to_string()][..]));
@@ -246,7 +246,7 @@ fn mine(path: &str) -> Lock {
 
 /// The box's locks check and its rows for `held`.
 fn locks_shown(held: Held) -> (String, Vec<String>, Vec<(String, bool)>) {
-    let reads = Reads { mergeability: Mergeability::Clean, locks: Some(held) };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: Some(held) };
     let shown = merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string());
     let rows = |rows: &[HeldRow]| rows.iter().map(|row| (row.path.clone(), row.stale)).collect::<Vec<_>>();
     (shown.locks.map(|check| check.text).unwrap_or_default(), shown.held.iter().map(|row| row.path.clone()).collect(), rows(&shown.mine))

@@ -10,9 +10,9 @@ use axum::body::{to_bytes, Body};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
-use lore_wire::lore::model::v1::{Branch, BranchPoint, Repository};
+use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Repository};
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
-use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict, RevisionDiffResponse};
+use lore_wire::lore::thin_client::v1::{Action, ContentDiffHeader, DiffChange, DiffConflict, NodeType, RevisionDiffResponse};
 use lore_wire::urc::model::Revision as ListedRevision;
 use serde_json::{json, Value};
 use tonic::codegen::Bytes;
@@ -20,12 +20,15 @@ use tonic::Code;
 use tower::ServiceExt as _;
 
 use crate::auth::Timeouts;
+use crate::browse_pages::COUNT_BUDGET;
 use crate::config;
 use crate::fake_gateway::FakeGateway;
 use crate::fake_gateway::review::NOW;
 use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::history::DIFF_CAP;
+use crate::merge_box::KIND_CAP;
+use crate::pages::size;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -592,7 +595,9 @@ async fn a_merged_merge_request_names_its_merger_and_links_the_merged_revision_a
         assert!(shown.contains(&text), "{text} missing: {shown}");
     }
     assert!(!shown.contains("Run with the Lore client") && !shown.contains("mbox-checks"), "{shown}");
-    assert!(!f.lore_calls().contains(&"RevisionDiff"), "a merged request reads no diff: {:?}", f.lore_calls());
+    let diffs = f.lore_calls().into_iter().filter(|method| *method == "RevisionDiff").count();
+    assert_eq!(diffs, 1, "a merged request reads the files diff of its counts, never the merge diff: {:?}", f.lore_calls());
+    assert!(f.lore.state.lock().unwrap().content_diff_requests.is_empty(), "no conflict kinds without the merge diff");
     assert!(f.lock_calls().is_empty(), "a merged request reads no locks");
 }
 
@@ -624,7 +629,9 @@ async fn a_closed_merge_request_names_its_closer_and_offers_reopen_in_the_box() 
     assert_eq!(body.matches("Reopen merge request").count(), 1, "one Reopen: {body}");
     assert!(!shown.contains("Run with the Lore client"), "{shown}");
     assert!(!shown.contains("still exists"), "a source branch not read is never said to exist: {shown}");
-    assert!(!f.lore_calls().contains(&"RevisionDiff") && f.lock_calls().is_empty(), "a closed request reads nothing more");
+    let diffs = f.lore_calls().into_iter().filter(|method| *method == "RevisionDiff").count();
+    assert_eq!(diffs, 1, "a closed request reads the files diff of its counts, never the merge diff: {:?}", f.lore_calls());
+    assert!(f.lock_calls().is_empty(), "a closed request reads no locks");
 }
 
 #[tokio::test]
@@ -1026,10 +1033,250 @@ async fn both_pages_show_the_tabs_with_their_own_on() {
     let (_, revisions) = f.revisions().await;
     for (page, on) in [(&conversation, "Conversation"), (&revisions, "Revisions")] {
         let tabs = tabs(page);
-        assert!(tabs.contains(&format!(r#"href="{href}/files">Files changed</a>"#)), "{tabs}");
+        // Only the Conversation page counts the files and the revisions; the Revisions page keeps the bare labels.
+        let (files, revisions) = if on == "Conversation" {
+            (r#"Files changed <span class="count">0</span></a>"#, r#"Revisions <span class="count">1</span></a>"#)
+        } else {
+            ("Files changed</a>", "Revisions</a>")
+        };
+        assert!(tabs.contains(&format!(r#"href="{href}/files">{files}"#)), "{on}: {tabs}");
         let conversation_on = tabs.contains(&format!(r#"<a class="tab on" href="{href}">Conversation"#));
-        let revisions_on = tabs.contains(&format!(r#"<a class="tab on" href="{href}/revisions">Revisions</a>"#));
+        let revisions_on = tabs.contains(&format!(r#"<a class="tab on" href="{href}/revisions">{revisions}"#));
         assert_eq!((conversation_on, revisions_on), (on == "Conversation", on == "Revisions"), "{on}: {tabs}");
+        let revisions_off = tabs.contains(&format!(r#"<a class="tab" href="{href}/revisions">{revisions}"#));
+        assert!(revisions_on || revisions_off, "{on}: the revisions tab with its label: {tabs}");
+    }
+    assert!(conversation.contains("wants to merge 1 revision from"), "one revision, singular: {conversation}");
+}
+
+/// The address of the test content under the hash `n`.
+fn address(n: u8) -> Address {
+    Address { hash: Bytes::from(vec![n; 2]), context: Bytes::new() }
+}
+
+/// A file at `path` changed by `action`, its sides the blobs under the hashes `from` and `to`.
+fn file_change(path: &str, action: Action, from: Option<u8>, to: Option<u8>) -> RevisionDiffResponse {
+    let change = DiffChange {
+        path: path.to_string(),
+        action: action as i32,
+        node_type: NodeType::File as i32,
+        content_from: from.map(address),
+        content_to: to.map(address),
+        ..Default::default()
+    };
+    RevisionDiffResponse { payload: Some(Payload::Change(change)) }
+}
+
+/// A conflict on the file `path`: both sides changed the ancestor's content `base`, the target's to `base + 1`, the
+/// source's to `base + 2`, the hash the fake answers `ContentDiff` by.
+fn file_conflict(path: &str, base: u8) -> RevisionDiffResponse {
+    let half = |to: u8| DiffChange {
+        path: path.to_string(),
+        action: Action::Keep as i32,
+        node_type: NodeType::File as i32,
+        content_from: Some(address(base)),
+        content_to: Some(address(to)),
+        ..Default::default()
+    };
+    let conflict = DiffConflict { change_from: Some(half(base + 1)), change_to: Some(half(base + 2)) };
+    RevisionDiffResponse { payload: Some(Payload::Conflict(conflict)) }
+}
+
+impl Fixture {
+    /// `ContentDiff`'s header for the conflict `file_conflict(_, base)`.
+    fn content_diff(&self, base: u8, header: ContentDiffHeader) {
+        self.lore.state.lock().unwrap().content_diffs.insert(vec![base + 2; 2], header);
     }
 }
 
+/// The side panel's Details list of `body`.
+fn details(body: &str) -> &str {
+    let start = body.find(r#"<div class="k">Details</div>"#).expect("the page has its Details");
+    &body[start..start + body[start..].find("</dl>").unwrap()]
+}
+
+#[tokio::test]
+async fn the_head_the_tabs_and_details_count_the_revisions_back_to_the_fork_point_and_the_changed_files() {
+    let f = fixture().await;
+    f.chain(2, 5);
+    f.source(5, Some(("main", 2)));
+    f.lore.state.lock().unwrap().diff =
+        vec![file_change("Config/A.ini", Action::Add, None, Some(0x31)), file_change("Config/B.ini", Action::Delete, Some(0x32), None)];
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"wants to merge 3 revisions from <span class="ref">feature&#x2f;mine</span>"#), "{body}");
+    let tabs = tabs(&body);
+    assert!(tabs.contains(r#"Files changed <span class="count">2</span></a>"#), "{tabs}");
+    assert!(tabs.contains(r#"Revisions <span class="count">3</span></a>"#), "{tabs}");
+    let details = details(&body);
+    assert!(details.contains("<dt>Revisions</dt><dd>3</dd>"), "{details}");
+    assert!(!details.contains("<dt>Binary</dt>"), "no asset file read, no binary line: {details}");
+    let walked = f.lore.state.lock().unwrap().histories.clone();
+    assert_eq!(walked.len(), 1, "one history read");
+    assert_eq!((walked[0].source.clone(), walked[0].target.clone()), (Some(sig(5)), Some(sig(2))));
+}
+
+#[tokio::test]
+async fn a_source_with_no_fork_point_counts_its_files_and_not_its_revisions() {
+    let f = fixture().await;
+    f.chain(2, 4);
+    f.source(4, None);
+    f.lore.state.lock().unwrap().diff = vec![file_change("Config/A.ini", Action::Add, None, Some(0x31))];
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"wants to merge <span class="ref">feature&#x2f;mine</span>"#), "no count, no number: {body}");
+    let tabs = tabs(&body);
+    assert!(tabs.contains(r#"Files changed <span class="count">1</span></a>"#), "{tabs}");
+    assert!(tabs.contains("/revisions\">Revisions</a>"), "{tabs}");
+    assert!(!details(&body).contains("<dt>Revisions</dt>"), "{body}");
+    assert!(f.lore.state.lock().unwrap().histories.is_empty(), "no fork point, no walk");
+}
+
+#[tokio::test]
+async fn more_than_a_history_page_of_revisions_counts_with_a_plus() {
+    let f = fixture().await;
+    f.chain(2, 150);
+    f.source(150, Some(("main", 2)));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("wants to merge 100+ revisions from"), "{body}");
+    assert!(tabs(&body).contains(r#"Revisions <span class="count">100+</span></a>"#), "{body}");
+    assert!(details(&body).contains("<dt>Revisions</dt><dd>100+</dd>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_revision_walk_past_the_count_budget_is_left_out_and_the_page_renders() {
+    let f = fixture().await;
+    f.chain(2, 5);
+    f.source(5, Some(("main", 2)));
+    f.lore.state.lock().unwrap().late_history = Some((sig(5).to_vec(), COUNT_BUDGET * 5));
+    let started = Instant::now();
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the walk");
+    assert!(body.contains(r#"wants to merge <span class="ref">feature&#x2f;mine</span>"#), "{body}");
+    assert!(!details(&body).contains("<dt>Revisions</dt>"), "{body}");
+    let tabs = tabs(&body);
+    assert!(tabs.contains("/revisions\">Revisions</a>"), "{tabs}");
+    assert!(tabs.contains(r#"Files changed <span class="count">0</span></a>"#), "the files are counted in time: {tabs}");
+}
+
+#[tokio::test]
+async fn a_files_diff_past_its_cap_counts_with_a_plus() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = (0..=DIFF_CAP).map(|i| change(&format!("file{i}"))).collect();
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(tabs(&body).contains(r#"Files changed <span class="count">1,000+</span></a>"#), "{body}");
+}
+
+#[tokio::test]
+async fn details_sum_what_the_asset_files_grew_and_shrank_by() {
+    let f = fixture().await;
+    for (n, len) in [(0xa1, 2_048), (0xa2, 5_000), (0xa3, 3_000), (0xa4, 1_000), (0xa5, 700)] {
+        f.binary_blob(n, len);
+    }
+    f.lore.state.lock().unwrap().diff = vec![
+        file_change("Content/A.umap", Action::Keep, Some(0xa1), Some(0xa2)),
+        file_change("Content/B.uasset", Action::Add, None, Some(0xa3)),
+        file_change("Content/C.uasset", Action::Delete, Some(0xa4), None),
+        file_change("Content/D.uasset", Action::Keep, Some(0xa4), Some(0xa5)),
+    ];
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let line = format!(
+        r#"<dt>Binary</dt><dd class="chg"><span class="a">+{}</span> <span class="d">−{}</span></dd>"#,
+        size(2_952 + 3_000),
+        size(1_000 + 300)
+    );
+    let details = details(&body);
+    assert!(details.contains(&line), "{line} missing: {details}");
+    assert!(tabs(&body).contains(r#"Files changed <span class="count">4</span></a>"#), "{body}");
+}
+
+fn header(binary: bool, conflict_count: u32) -> ContentDiffHeader {
+    ContentDiffHeader { binary, has_conflicts: conflict_count > 0, conflict_count, ..Default::default() }
+}
+
+#[tokio::test]
+async fn each_conflicting_file_names_its_kind_from_one_content_diff_over_the_ancestor() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![file_conflict("Content/Map.umap", 0x10), file_conflict("Config/Game.ini", 0x20)];
+    f.content_diff(0x10, header(true, 0));
+    f.content_diff(0x20, header(false, 2));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    for text in [
+        r#"<li><span class="mono">Content&#x2f;Map.umap</span><span class="dim">binary · both sides changed</span></li>"#,
+        r#"<li><span class="mono">Config&#x2f;Game.ini</span><span class="dim">text · 2 hunks</span></li>"#,
+    ] {
+        assert!(shown.contains(text), "{text} missing: {shown}");
+    }
+    let requests = f.lore.state.lock().unwrap().content_diff_requests.clone();
+    assert_eq!(requests.len(), 2, "one ContentDiff per conflict");
+    for (request, base) in requests.iter().zip([0x10u8, 0x20]) {
+        let hash = |a: &Option<Address>| a.as_ref().map(|a| a.hash.to_vec());
+        assert_eq!(hash(&request.address_base), Some(vec![base; 2]), "over the ancestor's content");
+        assert_eq!(hash(&request.address_from), Some(vec![base + 1; 2]), "the target's side");
+        assert_eq!(hash(&request.address_to), Some(vec![base + 2; 2]), "the source's side");
+        assert_eq!(request.max_diff_size, Some(1), "the header alone");
+    }
+}
+
+#[tokio::test]
+async fn a_text_conflict_with_one_hunk_is_singular_and_a_merge_with_no_region_names_no_kind() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![file_conflict("A.ini", 0x10), file_conflict("B.ini", 0x20)];
+    f.content_diff(0x10, header(false, 1));
+    f.content_diff(0x20, header(false, 0));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains(r#"<span class="mono">A.ini</span><span class="dim">text · 1 hunk</span>"#), "{shown}");
+    assert!(shown.contains(r#"<span class="mono">B.ini</span></li>"#), "{shown}");
+}
+
+#[tokio::test]
+async fn only_the_first_kind_cap_conflicts_are_read_and_the_rest_are_listed_by_path_alone() {
+    let f = fixture().await;
+    let count = KIND_CAP as u8 + 1;
+    f.lore.state.lock().unwrap().diff = (0..count).map(|i| file_conflict(&format!("file{i:02}"), i * 4)).collect();
+    for i in 0..count {
+        f.content_diff(i * 4, header(true, 0));
+    }
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(f.lore.state.lock().unwrap().content_diff_requests.len(), KIND_CAP, "one read per conflict, at most the cap");
+    let shown = merge_box(&body);
+    assert_eq!(shown.matches("binary · both sides changed").count(), KIND_CAP, "{shown}");
+    let last = format!(r#"<span class="mono">file{:02}</span></li>"#, KIND_CAP);
+    assert!(shown.contains(&last), "the file past the cap is listed by path alone: {shown}");
+}
+
+#[tokio::test]
+async fn kinds_past_the_count_budget_are_left_out_and_the_page_renders() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![file_conflict("A.ini", 0x10)];
+    f.content_diff(0x10, header(false, 2));
+    f.lore.state.lock().unwrap().late_content_diff = Some(COUNT_BUDGET * 5);
+    let started = Instant::now();
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the read");
+    let shown = merge_box(&body);
+    assert!(shown.contains(r#"<span class="mono">A.ini</span></li>"#) && !shown.contains("hunks"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_failed_content_diff_names_no_kind_and_the_page_renders() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![file_conflict("A.ini", 0x10)];
+    f.content_diff(0x10, header(false, 2));
+    f.lore.state.lock().unwrap().refuse_method = Some(("ContentDiff", Code::Unavailable));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains("1 file has conflicts") || shown.contains("conflict"), "{shown}");
+    assert!(shown.contains(r#"<span class="mono">A.ini</span></li>"#) && !shown.contains("hunks"), "{shown}");
+}
