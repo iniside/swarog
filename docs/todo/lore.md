@@ -15,6 +15,11 @@ _None._
 - [ ] **Portal visual fidelity on the deployed portal**
   After the next Hetzner redeploy, check that Copy (clone URL, path, revision id) copies on the deployed portal, both
   themes still switch, and the account menu still opens.
+- [ ] **Portal locks, bell and Home on the deployed portal**
+  After the next Hetzner redeploy (lore-portal-portal-only step 11), sign in to the portal as a writer, lock a file
+  from its page and release it, and check that `lore` on the CLI shows the same lock state each time (this also
+  proves the portal's exchanged repository token carries write). Then open the bell (`boot.js` is not covered by any
+  test) and check that Home loads with its counts.
 - [ ] **Live Lore run against the split topology**
   Run the 2026-12-01 sequence (device-code login, repository create, push as a writer, reader clone allowed and
   push refused) with Swarog as `cmd/*-svc` processes behind gateway-svc. Only the monolith run has been done.
