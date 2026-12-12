@@ -315,3 +315,20 @@ async fn an_add_holds_the_table_lock_so_a_concurrent_add_waits() {
     f.clear_test_values().await;
     assert!(waited.is_err(), "{waited:?}");
 }
+
+#[tokio::test]
+async fn the_vocabulary_and_a_refusal_order_a_position_tie_bytewise() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    // A collation that skips the hyphen puts "vt-ab" first, a bytewise one "vt-a-c".
+    f.insert_value("tracker.types", "vt-ab", 2, false).await;
+    f.insert_value("tracker.types", "vt-a-c", 2, false).await;
+    let read = f.projects.vocabulary(who(BOB)).await;
+    let p = f.voc_project().await;
+    let refused = f.item_with(&p, "alpha hare", "no-such", "", &[]).await;
+    f.clear_test_values().await;
+    let types: Vec<String> = read.unwrap().types.into_iter().map(|v| v.name).collect();
+    assert_eq!(types[1..4], ["bug", "vt-a-c", "vt-ab"]);
+    let err = refused.unwrap_err();
+    assert!(err.msg.contains("feature, bug, vt-a-c, vt-ab, limit"), "{}", err.msg);
+}

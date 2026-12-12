@@ -146,7 +146,7 @@ BEGIN
         PERFORM 1 FROM tracker.types WHERE name = p_type AND NOT archived FOR SHARE;
         IF NOT FOUND THEN
             RETURN QUERY SELECT 'type'::text,
-                (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.types WHERE NOT archived);
+                (SELECT string_agg(name, ', ' ORDER BY position, name COLLATE "C") FROM tracker.types WHERE NOT archived);
             RETURN;
         END IF;
     END IF;
@@ -154,14 +154,14 @@ BEGIN
         PERFORM 1 FROM tracker.priorities WHERE name = p_priority AND NOT archived FOR SHARE;
         IF NOT FOUND THEN
             RETURN QUERY SELECT 'priority'::text,
-                (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.priorities WHERE NOT archived);
+                (SELECT string_agg(name, ', ' ORDER BY position, name COLLATE "C") FROM tracker.priorities WHERE NOT archived);
             RETURN;
         END IF;
     END IF;
     IF p_flags IS NOT NULL AND (SELECT count(*) FROM (SELECT 1 FROM tracker.flags WHERE name = ANY(p_flags)
                                                        AND NOT archived FOR SHARE) matched) <> cardinality(p_flags) THEN
         RETURN QUERY SELECT 'flags'::text,
-            (SELECT string_agg(name, ', ' ORDER BY position, name) FROM tracker.flags WHERE NOT archived);
+            (SELECT string_agg(name, ', ' ORDER BY position, name COLLATE "C") FROM tracker.flags WHERE NOT archived);
         RETURN;
     END IF;
     IF p_area IS NOT NULL THEN

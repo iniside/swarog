@@ -94,6 +94,8 @@ async fn second_migrate_changes_nothing_and_keeps_operator_edits() {
     assert_eq!(snapshot(&pool).await, before);
     let types: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.types").fetch_one(&pool).await.unwrap();
     assert_eq!(types, DEFAULT_TYPES.len() as i64);
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
 }
 
 #[tokio::test]
