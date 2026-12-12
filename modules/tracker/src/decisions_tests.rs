@@ -4,11 +4,14 @@
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 use trackerapi::{
-    Decision, Item, Items, CONTRIBUTOR_ROLE, MAINTAINER_ROLE, MAX_DECISION_BYTES, STATE_IN_PROGRESS, STATE_NEEDS_DECISION,
+    Decision, DecisionPage, Item, Items, CONTRIBUTOR_ROLE, MAINTAINER_ROLE, MAX_DECISION_BYTES, STATE_IN_PROGRESS, STATE_NEEDS_DECISION,
     STATE_OPEN,
 };
 
-use crate::decisions::{DECISION_NEEDED, DECISION_PARTS, DECISION_UNUSED};
+use crate::decisions::{DECISION_NEEDED, DECISION_PARTS, DECISION_UNUSED, FOREIGN_ITEM, NOT_AN_ITEM, UNKNOWN_TOKEN};
+use crate::members::UNKNOWN_USER_NAME;
+use crate::query::{encode_cursor, FOREIGN_CURSOR};
+use crate::service::{MALFORMED_CURSOR, NEGATIVE_LIMIT, UNKNOWN_PROJECT};
 use crate::item_writes::MAY_NOT_DECIDE;
 use crate::purge::sweep_tx;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
@@ -225,10 +228,94 @@ async fn the_sweep_anonymises_recorders_and_deciders() {
             (carol(), None, false, carol(), "c".into(), String::new()),
         ]
     );
+    let shown: Vec<(String, String, String)> = items(&f)
+        .get_item(who(ALICE), item.key.clone())
+        .await
+        .unwrap()
+        .decisions
+        .into_iter()
+        .map(|d| (d.recorded_by, d.on_behalf_of, d.decided_by))
+        .collect();
+    let (gone, carol) = (UNKNOWN_USER_NAME.to_string(), "Carol#0003".to_string());
+    assert_eq!(
+        shown,
+        [(gone.clone(), String::new(), carol.clone()), (carol.clone(), gone.clone(), gone), (carol.clone(), String::new(), carol)]
+    );
     let swept: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM tracker.purged_users WHERE user_id = $1::uuid")
         .bind(BOB)
         .fetch_one(&pool)
         .await
         .unwrap();
     assert!(swept);
+}
+
+async fn list(f: &Fixture, user: &str, project: &str, query: &str, cursor: &str, limit: i64) -> Result<DecisionPage, Error> {
+    items(f).decisions(who(user), project.into(), query.into(), cursor.into(), limit).await
+}
+
+fn whats(page: &DecisionPage) -> Vec<&str> {
+    page.decisions.iter().map(|d| d.what.as_str()).collect()
+}
+
+#[tokio::test]
+async fn decisions_list_newest_first_in_pages_and_get_lists_an_items_own() {
+    let f = fixture().await;
+    let swg = project(&f).await;
+    f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
+    let a = waiting(&f, &swg, "alpha").await;
+    let b = waiting(&f, &swg, "zebra quokka").await;
+    let one = record(&f, BOB, &a, "", "1").await.unwrap();
+    record(&f, BOB, &a, "", "2").await.unwrap();
+    record(&f, BOB, &b, "Carol#0003", "3").await.unwrap();
+
+    let first = list(&f, ALICE, &swg, "", "", 2).await.unwrap();
+    assert_eq!(whats(&first), ["3", "2"]);
+    assert_eq!(first.decisions[0].item, b.key);
+    let second = list(&f, ALICE, &swg, "", &first.next, 2).await.unwrap();
+    assert_eq!((whats(&second), second.next.as_str()), (vec!["1"], ""));
+    assert_eq!(second.decisions[0], one);
+
+    assert_eq!(whats(&list(&f, CAROL, &swg, &format!("item:{}", a.key), "", 0).await.unwrap()), ["2", "1"]);
+    assert_eq!(whats(&list(&f, CAROL, &swg, "decided_by:Carol#0003", "", 0).await.unwrap()), ["3"]);
+    let both = format!("item:{} decided_by:Carol#0003", a.key);
+    assert!(list(&f, CAROL, &swg, &both, "", 0).await.unwrap().decisions.is_empty());
+    let twice = format!("item:{} item:{}", a.key, b.key);
+    assert!(list(&f, CAROL, &swg, &twice, "", 0).await.unwrap().decisions.is_empty());
+
+    let got = items(&f).get_item(who(ALICE), a.key.clone()).await.unwrap();
+    assert_eq!(got.decisions.iter().map(|d| d.what.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+    assert!(!got.more_decisions);
+    assert_eq!(got.decisions[0], one);
+    let other = items(&f).get_item(who(ALICE), b.key.clone()).await.unwrap();
+    assert_eq!(other.decisions.iter().map(|d| d.decided_by.as_str()).collect::<Vec<_>>(), ["Carol#0003"]);
+}
+
+#[tokio::test]
+async fn decisions_refuse_a_bad_query_a_foreign_cursor_and_an_unreadable_project() {
+    let f = fixture().await;
+    let swg = project(&f).await;
+    let other = f.create(ALICE, "ABC", false).await.unwrap().id;
+    let a = waiting(&f, &swg, "t").await;
+    record(&f, BOB, &a, "", "1").await.unwrap();
+    record(&f, BOB, &a, "", "2").await.unwrap();
+    let first = list(&f, ALICE, &swg, "", "", 1).await.unwrap();
+    assert!(!first.next.is_empty());
+
+    assert_refused(list(&f, ALICE, &other, "", &first.next, 0).await, Status::Invalid, FOREIGN_CURSOR);
+    let items_cursor = encode_cursor(&swg, 1);
+    assert_refused(list(&f, ALICE, &swg, "", &items_cursor, 0).await, Status::Invalid, MALFORMED_CURSOR);
+    assert_refused(list(&f, ALICE, &swg, "", "", -1).await, Status::Invalid, NEGATIVE_LIMIT);
+    assert_refused(list(&f, ALICE, &swg, "ABC-1", "", 0).await, Status::Invalid, UNKNOWN_TOKEN);
+    assert_refused(list(&f, ALICE, &swg, "state:open", "", 0).await, Status::Invalid, UNKNOWN_TOKEN);
+    assert_refused(list(&f, ALICE, &swg, "item:SWG", "", 0).await, Status::Invalid, NOT_AN_ITEM);
+    assert_refused(list(&f, ALICE, &swg, "item:ABC-1", "", 0).await, Status::Invalid, FOREIGN_ITEM);
+    assert_refused(
+        list(&f, ALICE, &swg, "decided_by:Nobody#9999", "", 0).await,
+        Status::Invalid,
+        "decided_by: no user has the handle Nobody#9999",
+    );
+
+    assert_refused(list(&f, CAROL, &swg, "", "", 0).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(list(&f, CAROL, &swg, "", &first.next, 0).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(list(&f, ALICE, "not-a-project", "", "", 0).await, Status::NotFound, UNKNOWN_PROJECT);
 }

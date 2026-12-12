@@ -6,12 +6,12 @@
 use base64::Engine;
 use opsapi::Error;
 use trackerapi::{
-    DEFAULT_SUMMARY_FIELDS, MAX_CURSOR_BYTES, MAX_HANDLE_BYTES, MAX_QUERY_BYTES, MAX_QUERY_TOKENS, PRESENCE_FIELDS,
+    DEFAULT_PAGE_LIMIT, DEFAULT_SUMMARY_FIELDS, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_HANDLE_BYTES, MAX_QUERY_BYTES, MAX_QUERY_TOKENS, PRESENCE_FIELDS,
     QUERY_FIELDS, STATES, SUMMARY_FIELDS,
 };
 
 use crate::items::parse_key;
-use crate::service::MALFORMED_CURSOR;
+use crate::service::{MALFORMED_CURSOR, NEGATIVE_LIMIT};
 
 const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -49,7 +49,8 @@ fn presence(prefix: &str, field: &str) -> Result<String, Error> {
     Err(Error::invalid(format!("{prefix}: one of {}", PRESENCE_FIELDS.join(", "))))
 }
 
-pub(crate) fn parse(query: &str) -> Result<Query, Error> {
+/// The whitespace-separated tokens of a list query, held to [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`].
+pub(crate) fn tokens(query: &str) -> Result<Vec<&str>, Error> {
     if query.len() > MAX_QUERY_BYTES {
         return Err(Error::invalid(format!("query: at most {MAX_QUERY_BYTES} bytes")));
     }
@@ -57,6 +58,19 @@ pub(crate) fn parse(query: &str) -> Result<Query, Error> {
     if tokens.len() > MAX_QUERY_TOKENS {
         return Err(Error::invalid(format!("query: at most {MAX_QUERY_TOKENS} tokens")));
     }
+    Ok(tokens)
+}
+
+/// A page's `limit`: 0 is [`DEFAULT_PAGE_LIMIT`], at most [`MAX_PAGE_LIMIT`], negative Invalid.
+pub(crate) fn page_limit(limit: i64) -> Result<i64, Error> {
+    if limit < 0 {
+        return Err(Error::invalid(NEGATIVE_LIMIT));
+    }
+    Ok(if limit == 0 { DEFAULT_PAGE_LIMIT } else { limit.min(MAX_PAGE_LIMIT) })
+}
+
+pub(crate) fn parse(query: &str) -> Result<Query, Error> {
+    let tokens = tokens(query)?;
     let mut parsed = Query::default();
     for token in tokens {
         let Some((field, value)) = token.split_once(':').filter(|(field, _)| is_field_name(field)) else {

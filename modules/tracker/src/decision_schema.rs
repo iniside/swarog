@@ -5,6 +5,7 @@
 pub(crate) const DECISION_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker.decisions (
     id           uuid        CONSTRAINT decisions_pkey PRIMARY KEY,
+    n            bigint      NOT NULL GENERATED ALWAYS AS IDENTITY,
     project_id   uuid        NOT NULL REFERENCES tracker.projects (id) ON DELETE CASCADE,
     item_id      uuid        NOT NULL REFERENCES tracker.items (id) ON DELETE CASCADE,
     recorded_by  uuid,

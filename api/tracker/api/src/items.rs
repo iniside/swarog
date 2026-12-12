@@ -305,6 +305,14 @@ pub struct Decision {
     pub quote: String,
 }
 
+/// A page of [`Items::decisions`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionPage {
+    pub decisions: Vec<Decision>,
+    /// The cursor of the next page; empty on the last.
+    pub next: String,
+}
+
 /// A link from an item. Users are shown as in [`Item`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
@@ -340,6 +348,10 @@ pub struct ItemDetail {
     pub links: Vec<Link>,
     /// More such links exist.
     pub more_links: bool,
+    /// The newest [`MAX_SHOWN`] decisions, oldest first.
+    pub decisions: Vec<Decision>,
+    /// Older decisions exist.
+    pub more_decisions: bool,
 }
 
 /// An open item (not in [`CLOSED_STATES`]) of the project whose title is close to a new item's title
@@ -476,6 +488,24 @@ pub trait Items: Send + Sync {
         on_behalf_of: String,
         model: String,
     ) -> Result<Decision, Error>;
+
+    /// The decisions on the items of `project`, newest first; a project the caller cannot read is
+    /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
+    /// tokens) holds `item:KEY-n` for an item of the project and `decided_by:` a user's handle; every
+    /// token must hold. Any other token, a key of another project or a handle no user has is Invalid
+    /// naming it. `limit` is as at [`Self::list_items`] and `cursor` (at most [`MAX_CURSOR_BYTES`]) is
+    /// the `next` of the page before; one malformed, of another op or of another project is Invalid.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/decisions", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn decisions(
+        &self,
+        identity: Identity,
+        project: String,
+        query: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DecisionPage, Error>;
 
     /// Links the item `key` to `to`: an item key when `to_kind` is [`OBJECT_ITEM`] or empty, else a
     /// value of 1 to [`MAX_REF_BYTES`]. `kind` and `to_kind` must be one of [`LINK_PAIRS`], else Invalid

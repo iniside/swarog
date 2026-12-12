@@ -7,13 +7,13 @@ use std::collections::HashMap;
 
 use authzapi::Principal;
 use opsapi::Error;
-use trackerapi::{Item, ItemPage, ItemSummary, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
+use trackerapi::{Item, ItemPage, ItemSummary};
 
 use crate::item_store::{self, ListFilter};
 use crate::items::item_of;
 use crate::link_store::Scope;
-use crate::query::{self, check_cursor_cap, decode_cursor, encode_cursor};
-use crate::service::{internal, Projects, NEGATIVE_LIMIT, REGISTRATION_PENDING};
+use crate::query::{self, check_cursor_cap, decode_cursor, encode_cursor, page_limit};
+use crate::service::{internal, Projects, REGISTRATION_PENDING};
 
 /// The arguments of [`trackerapi::Items::list_items`] after the identity.
 pub(crate) struct ListItems {
@@ -54,7 +54,7 @@ pub(crate) fn summary_of(item: Item, fields: &[&str]) -> ItemSummary {
 
 impl Projects {
     /// The ids of `handles`, named for `field`; a handle no user has is Invalid naming it.
-    async fn user_ids(&self, field: &str, handles: Vec<String>) -> Result<Vec<String>, Error> {
+    pub(crate) async fn user_ids(&self, field: &str, handles: Vec<String>) -> Result<Vec<String>, Error> {
         let mut ids = Vec::with_capacity(handles.len());
         for handle in handles {
             match self.users.find_by_handle(handle.clone()).await? {
@@ -69,10 +69,7 @@ impl Projects {
         let parsed = query::parse(&list.query)?;
         let fields = query::selected(&list.fields)?;
         check_cursor_cap(&list.cursor)?;
-        if list.limit < 0 {
-            return Err(Error::invalid(NEGATIVE_LIMIT));
-        }
-        let limit = if list.limit == 0 { DEFAULT_PAGE_LIMIT } else { list.limit.min(MAX_PAGE_LIMIT) };
+        let limit = page_limit(list.limit)?;
         let (row, held) = self.visible(&caller, &list.project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));

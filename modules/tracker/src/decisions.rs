@@ -1,16 +1,23 @@
-//! The decision records: `trackerapi::Items::record_decision`, and the decision `set_state` records
-//! when an item leaves `needs-decision` (`item_writes.rs`). Table and writes: `decision_schema.rs`.
+//! The decision records: `trackerapi::Items::record_decision`, the decision `set_state` records
+//! when an item leaves `needs-decision` (`item_writes.rs`) and the `decisions` list. Table and
+//! writes: `decision_schema.rs`; reads: `decision_store.rs`. The list's cursor scope is the project
+//! id and `|decisions`, so a `list_items` cursor is malformed here.
+
+use std::collections::HashMap;
 
 use authzapi::Principal;
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::Pipe;
-use trackerapi::{Decision, MAX_DECISION_BYTES, WRITE};
+use trackerapi::{Decision, DecisionPage, MAX_DECISION_BYTES, MAX_HANDLE_BYTES, WRITE};
 
-use crate::items::{check_handles, check_model, id_of, purged, MAY_NOT_WRITE, UNKNOWN_ITEM};
+use crate::decision_store::{self, DecisionFilter, DecisionRow};
+use crate::items::{check_handles, check_model, id_of, parse_key, purged, MAY_NOT_WRITE, UNKNOWN_ITEM};
 use crate::link_store::{link_written, LinkWritten, Writer};
+use crate::links::person;
 use crate::members::UNKNOWN_USER_NAME;
-use crate::service::{holds, internal, Projects};
+use crate::query::{check_cursor_cap, decode_scoped, encode_cursor, page_limit, tokens, FOREIGN_CURSOR};
+use crate::service::{holds, internal, Projects, MALFORMED_CURSOR, REGISTRATION_PENDING};
 
 pub(crate) const DECISION_NEEDED: &str = "what: leaving needs-decision needs the decision";
 pub(crate) const DECISION_UNUSED: &str = "what: only when leaving needs-decision";
@@ -24,6 +31,81 @@ pub(crate) struct RecordDecision {
     pub(crate) quote: String,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
+}
+
+pub(crate) const NOT_AN_ITEM: &str = "item: not an item key";
+pub(crate) const FOREIGN_ITEM: &str = "item: not an item of the project";
+pub(crate) const UNKNOWN_TOKEN: &str = "query: only item:KEY-n and decided_by:handle";
+
+/// The arguments of [`trackerapi::Items::decisions`] after the identity.
+pub(crate) struct ListDecisions {
+    pub(crate) project: String,
+    pub(crate) query: String,
+    pub(crate) cursor: String,
+    pub(crate) limit: i64,
+}
+
+/// A parsed `decisions` query: item keys as project keys and numbers, deciders as handles.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DecisionQuery {
+    items: Vec<(String, i64)>,
+    deciders: Vec<String>,
+}
+
+fn parse_query(query: &str) -> Result<DecisionQuery, Error> {
+    let mut parsed = DecisionQuery::default();
+    for token in tokens(query)? {
+        match token.split_once(':') {
+            Some(("item", value)) => {
+                let (project, n) = parse_key(value).ok_or_else(|| Error::invalid(NOT_AN_ITEM))?;
+                parsed.items.push((project.to_string(), n));
+            }
+            Some(("decided_by", "")) => return Err(Error::invalid("decided_by: a value is needed")),
+            Some(("decided_by", value)) if value.len() > MAX_HANDLE_BYTES => {
+                return Err(Error::invalid(format!("decided_by: at most {MAX_HANDLE_BYTES} bytes")));
+            }
+            Some(("decided_by", value)) => parsed.deciders.push(value.to_string()),
+            _ => return Err(Error::invalid(UNKNOWN_TOKEN)),
+        }
+    }
+    Ok(parsed)
+}
+
+fn cursor_scope(project: &str) -> String {
+    format!("{project}|decisions")
+}
+
+/// The `n` the page after `cursor` starts below, `i64::MAX` for the first page.
+fn decode(cursor: &str, project: &str) -> Result<i64, Error> {
+    let Some((scope, n)) = decode_scoped(cursor)? else {
+        return Ok(i64::MAX);
+    };
+    if scope == cursor_scope(project) {
+        return Ok(n);
+    }
+    match scope.strip_suffix("|decisions") {
+        Some(_) => Err(Error::invalid(FOREIGN_CURSOR)),
+        None => Err(Error::invalid(MALFORMED_CURSOR)),
+    }
+}
+
+pub(crate) fn decision_of(row: DecisionRow, project_key: &str, handles: &HashMap<String, String>) -> Decision {
+    Decision {
+        item: format!("{project_key}-{}", row.item_n),
+        recorded_by: person(handles, &row.recorded_by, true, false),
+        on_behalf_of: person(handles, &row.on_behalf_of, false, row.on_behalf_of_deleted),
+        decided_by: person(handles, &row.decided_by, true, false),
+        id: row.id,
+        model: row.model,
+        decided_at: row.decided_at,
+        what: row.what,
+        quote: row.quote,
+    }
+}
+
+/// The ids of every user `rows` name.
+pub(crate) fn decision_users(rows: &[DecisionRow]) -> impl Iterator<Item = String> + '_ {
+    rows.iter().flat_map(|d| [d.recorded_by.clone(), d.on_behalf_of.clone(), d.decided_by.clone()]).flatten()
 }
 
 fn what_needed() -> Error {
@@ -81,6 +163,39 @@ impl Projects {
             Some(named) => named.id,
             None => caller.id.clone(),
         })
+    }
+
+    pub(crate) async fn item_decisions(&self, caller: Principal, list: ListDecisions) -> Result<DecisionPage, Error> {
+        let parsed = parse_query(&list.query)?;
+        check_cursor_cap(&list.cursor)?;
+        let limit = page_limit(list.limit)?;
+        let (row, _) = self.visible(&caller, &list.project).await?;
+        if !row.granted {
+            return Err(Error::unavailable(REGISTRATION_PENDING));
+        }
+        let before = decode(&list.cursor, &row.id)?;
+        let mut items = Vec::with_capacity(parsed.items.len());
+        for (project, n) in parsed.items {
+            if project != row.key {
+                return Err(Error::invalid(FOREIGN_ITEM));
+            }
+            items.push(n);
+        }
+        let filter = DecisionFilter { items, deciders: self.user_ids("decided_by", parsed.deciders).await? };
+        let mut rows =
+            decision_store::of_project(&self.pipe, &row.id, &filter, before, limit + 1).await.map_err(internal)?;
+        let next = if rows.len() as i64 > limit {
+            rows.truncate(limit as usize);
+            rows.last().map(|d| encode_cursor(&cursor_scope(&row.id), d.n)).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut ids: Vec<String> = decision_users(&rows).collect();
+        ids.sort();
+        ids.dedup();
+        let handles = self.handles(ids).await?;
+        let decisions = rows.into_iter().map(|d| decision_of(d, &row.key, &handles)).collect();
+        Ok(DecisionPage { decisions, next })
     }
 
     pub(crate) async fn item_record_decision(&self, caller: Principal, write: RecordDecision) -> Result<Decision, Error> {

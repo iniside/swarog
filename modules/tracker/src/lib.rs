@@ -14,6 +14,7 @@ mod claim_schema;
 mod claim_store;
 mod claims;
 mod decision_schema;
+mod decision_store;
 mod decisions;
 mod item_schema;
 mod item_list;

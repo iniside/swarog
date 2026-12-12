@@ -8,8 +8,8 @@
 use authzapi::Principal;
 use opsapi::Error;
 use trackerapi::{
-    Claim, Item, ItemPage, ADMIN, CLAIM_SUMMARY_FIELDS, DEFAULT_CLAIM_TTL_SECS, DEFAULT_PAGE_LIMIT, MAX_CLAIM_TOKEN_BYTES,
-    MAX_CLAIM_TTL_SECS, MAX_PAGE_LIMIT, MIN_CLAIM_TTL_SECS, WRITE,
+    Claim, Item, ItemPage, ADMIN, CLAIM_SUMMARY_FIELDS, DEFAULT_CLAIM_TTL_SECS, MAX_CLAIM_TOKEN_BYTES, MAX_CLAIM_TTL_SECS,
+    MIN_CLAIM_TTL_SECS, WRITE,
 };
 
 use crate::claim_store::{self, Target};
@@ -18,8 +18,8 @@ use crate::item_store::ItemRow;
 use crate::item_writes::landed;
 use crate::items::{check_handles, check_model, id_of, item_of, MAY_NOT_WRITE};
 use crate::link_store::Scope;
-use crate::query::{check_cursor_cap, decode_scoped, encode_cursor};
-use crate::service::{holds, internal, is_uuid, Projects, MALFORMED_CURSOR, NEGATIVE_LIMIT, REGISTRATION_PENDING};
+use crate::query::{check_cursor_cap, decode_scoped, encode_cursor, page_limit};
+use crate::service::{holds, internal, is_uuid, Projects, MALFORMED_CURSOR, REGISTRATION_PENDING};
 
 pub(crate) const NOT_CLAIMABLE: &str = "tracker: only an open or in-progress item may be claimed";
 pub(crate) const CLAIMED: &str = "tracker: the item holds an unlapsed claim";
@@ -48,13 +48,6 @@ pub(crate) fn check_token(field: &str, token: &str) -> Result<(), Error> {
         return Err(Error::invalid(format!("{field}: a canonical lowercase uuid")));
     }
     Ok(())
-}
-
-fn page_limit(limit: i64) -> Result<i64, Error> {
-    if limit < 0 {
-        return Err(Error::invalid(NEGATIVE_LIMIT));
-    }
-    Ok(if limit == 0 { DEFAULT_PAGE_LIMIT } else { limit.min(MAX_PAGE_LIMIT) })
 }
 
 impl Projects {

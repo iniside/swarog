@@ -2,7 +2,8 @@
 //! handle a write names resolves, and its user's role on the project is checked, before the write's
 //! one statement (`tracker.create_item`), which locks the users, checks their tombstones, locks the
 //! project row and checks the vocabulary and the area. The item keys its body mentions are linked
-//! in that statement (`links.rs`); `get` adds the comments and links (`link_store.rs`).
+//! in that statement (`links.rs`); `get` adds the comments and links (`link_store.rs`) and the
+//! decisions (`decision_store.rs`).
 
 #![allow(clippy::too_many_arguments)]
 
@@ -12,12 +13,13 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Claim, Comment, CreateResult, Decision, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    check_key, Claim, Comment, CreateResult, Decision, DecisionPage, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
     MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::claims::check_token;
-use crate::decisions::RecordDecision;
+use crate::decision_store;
+use crate::decisions::{decision_of, decision_users, ListDecisions, RecordDecision};
 use crate::item_list::ListItems;
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::item_writes::{SetFields, SetState};
@@ -308,14 +310,15 @@ impl Projects {
         self.handles(ids).await
     }
 
-    /// The item with its newest comments and the links whose other end the caller reads, the
-    /// projects it reads looked up once.
+    /// The item with its newest comments and decisions and the links whose other end the caller
+    /// reads, the projects it reads looked up once.
     pub(crate) async fn item_get(&self, caller: Principal, key: String) -> Result<ItemDetail, Error> {
         let (project, held, item) = self.readable_item(&caller, &key).await?;
         let scope = self.read_scope(&caller, &held, &project.id).await?;
-        let ((comments, more_comments), (links, more_links)) = tokio::try_join!(
+        let ((comments, more_comments), (links, more_links), (decisions, more_decisions)) = tokio::try_join!(
             link_store::comments(&self.pipe, &item.id),
             link_store::links(&self.pipe, &item.id, &item.key, &scope),
+            decision_store::of_item(&self.pipe, &item.id),
         )
         .map_err(internal)?;
         let users = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of, &item.claimed_by, &item.claimed_for]
@@ -324,7 +327,7 @@ impl Projects {
         let users = users
             .chain(comments.iter().flat_map(|c| [c.author.clone(), c.on_behalf_of.clone()]))
             .chain(links.iter().flat_map(|l| [l.created_by.clone(), l.on_behalf_of.clone()]));
-        let mut ids: Vec<String> = users.flatten().collect();
+        let mut ids: Vec<String> = users.flatten().chain(decision_users(&decisions)).collect();
         ids.sort();
         ids.dedup();
         let handles = self.handles(ids).await?;
@@ -334,6 +337,8 @@ impl Projects {
             more_comments,
             links: links.into_iter().map(|l| link_of(l, &handles)).collect(),
             more_links,
+            decisions: decisions.into_iter().map(|d| decision_of(d, &project.key, &handles)).collect(),
+            more_decisions,
         })
     }
 }
@@ -449,6 +454,17 @@ impl Items for Projects {
     ) -> Result<Decision, Error> {
         let write = RecordDecision { key, decided_by, what, quote, on_behalf_of, model };
         self.item_record_decision(user(&identity)?, write).await
+    }
+
+    async fn decisions(
+        &self,
+        identity: Identity,
+        project: String,
+        query: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DecisionPage, Error> {
+        self.item_decisions(user(&identity)?, ListDecisions { project, query, cursor, limit }).await
     }
 
     async fn link(

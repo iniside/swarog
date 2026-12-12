@@ -159,7 +159,7 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
 ON CONFLICT (name) DO NOTHING;"#;
 
 /// Columns added to a table after its first release; `migrate` refuses a table without one.
-pub(crate) const ADDED_COLUMNS: [(&str, &str); 10] = [
+pub(crate) const ADDED_COLUMNS: [(&str, &str); 11] = [
     ("projects", "next_n"),
     ("items", "on_behalf_of_deleted"),
     ("items", "decision_subject"),
@@ -170,6 +170,7 @@ pub(crate) const ADDED_COLUMNS: [(&str, &str); 10] = [
     ("items", "claim_token"),
     ("items", "claim_expires_at"),
     ("item_history", "on_behalf_of_deleted"),
+    ("decisions", "n"),
 ];
 
 /// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`]. An absent table passes;
@@ -275,11 +276,11 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         )
         .index(
             "tracker.decisions_item_idx",
-            "CREATE INDEX decisions_item_idx ON tracker.decisions (item_id, decided_at, id)",
+            "CREATE INDEX decisions_item_idx ON tracker.decisions (item_id, n)",
         )
         .index(
             "tracker.decisions_project_idx",
-            "CREATE INDEX decisions_project_idx ON tracker.decisions (project_id, decided_at, id)",
+            "CREATE INDEX decisions_project_idx ON tracker.decisions (project_id, n)",
         )
         .index("tracker.decisions_recorded_by_idx", "CREATE INDEX decisions_recorded_by_idx ON tracker.decisions (recorded_by)")
         .index(

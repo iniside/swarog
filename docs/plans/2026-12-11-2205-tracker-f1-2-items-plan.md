@@ -376,6 +376,21 @@ called.
 - Tests: a `write`-only caller records but cannot close; closing without a decision
   Invalid; a non-member `decided_by` Invalid; the record and the state change land
   together or not at all; purge anonymises recorder and decider.
+- Errata (2026-12-12, part 1): an empty `decided_by` is the caller. `record_decision` bumps no
+  `version` and writes no history; the history entry of a closing `set_state` carries
+  `"decision": [null, <id>]`. Codes: `DECISION_NEEDED` (leaving `needs-decision` without `what`),
+  `DECISION_UNUSED` (`what` with any other move), `DECISION_PARTS` (`decided_by` or `quote` without
+  `what`), all Invalid.
+- Errata (2026-12-12, part 2): a decision carries `n` (`bigint` identity, in `ADDED_COLUMNS`), which
+  orders both reads; the indexes are `(project_id, n)` and `(item_id, n)`, not `decided_at`.
+  `decisions(project, query, cursor, limit)` answers `DecisionPage` newest first; its query takes only
+  `item:KEY-n` and `decided_by:handle` and every token must hold (two `item:` tokens match nothing);
+  any other token is `UNKNOWN_TOKEN`, a key of another project `FOREIGN_ITEM`, an unknown handle
+  Invalid naming it. An unreadable project is NotFound and a pending one Unavailable, as at
+  `list_items`. Its cursor scope is `<project>|decisions`: a `list_items` cursor is malformed, one of
+  another project's decisions `FOREIGN_CURSOR`. `ItemDetail` gains `decisions` (the newest
+  `MAX_SHOWN`, oldest first) and `more_decisions`. `query::page_limit` is now the one limit rule of
+  `list_items`, `my_claims` and `decisions`.
 
 ### Step 8: public reads [core-implementer, opus]
 - Dispatch split (lead, 2026-12-12): part 1 = `public_projects` and `public_project`;

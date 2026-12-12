@@ -120,7 +120,7 @@ fn check_comment(body: &str, model: &str, on_behalf_of: &str) -> Result<(), Erro
 
 /// A user a comment or link stored: none is empty, a deleted one (`None` where one is always
 /// stored, or a set `_deleted` mark) the deleted user.
-fn person(handles: &HashMap<String, String>, id: &Option<String>, always: bool, deleted: bool) -> String {
+pub(crate) fn person(handles: &HashMap<String, String>, id: &Option<String>, always: bool, deleted: bool) -> String {
     if deleted || (always && id.is_none()) {
         return UNKNOWN_USER_NAME.to_string();
     }
