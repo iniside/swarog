@@ -1,7 +1,10 @@
 # Lore (done)
 
-Last updated: 2026-12-10
+Last updated: 2026-12-12
 
+- [x] **Repository header: access badge and Locks tab count** (2026-12-12, lore-portal-portal-only step 1)
+  The header shows the caller's highest access (owner, admin, write, read), a Read only chip without write, and the
+  Locks tab count when the bridge has one; About shows Your access and the size of the shown branch.
 - [x] **Repositories list misses mockup columns** (2026-12-10, lore-my-repositories step 10)
   The portal list, signed in and out, shows Last push ("6 min ago · handle", "—" with no push) and Locks ("—" with
   no count), a server-side name and description filter (`?q=`, no JS) and "Sorted by last push" (newest first, no

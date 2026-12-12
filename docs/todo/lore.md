@@ -447,10 +447,6 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   Mockup `index.html:42,47-50`; portal `shell.html:39,46-49` (handle only). The display name waits for
   "Profile fields beyond the handle" in `docs/todo/accounts.md` (owner, 2026-12-12): today's `display_name` is the
   handle's base, not a name the user sets. [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
-- [ ] **Repository header: access badge and Locks tab count** [B]
-  Mockup `repo-files.html:78,89`; portal `repo.html:25,38`. The portal derives only `manages()` from
-  `Repository.actions` (`portal/src/lore/mod.rs:139-140`), so a read/write/admin label needs a mapping;
-  `Repository.locks` is `None` without the bridge. [Repository header](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-header).
 - [ ] **Home page** [B, C: lore for recent activity, C: pins]
   Mockup `index.html:55-173`; the portal routes `/` to the Repositories list (`portal/src/browse_pages.rs:36`).
   Recent activity needs a read across repositories, pinned repositories a place to keep pins. [Home](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#home).

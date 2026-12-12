@@ -53,10 +53,10 @@ repository merge requests, repository locks, repository settings). Mockup lines 
 |---|---|---|---|
 | Crumbs Repositories / repo / branch | 61 | `repo.html:21` | ok |
 | h1 name + Public badge + description | 78-79 | `repo.html:25-26` | ok |
-| Caller's access badge in the h1 ("write"; "admin" at `repo-settings.html:78`) | 78 | none | missing |
+| Caller's access badge in the h1 ("write"; "admin" at `repo-settings.html:78`) | 78 | `repo.html` | ok (lore-portal-portal-only step 1) |
 | N branches button, New merge request button | 81-82 | `repo.html:28-31` (New merge request for any signed-in user) | ok |
 | Tabs Files, History, Branches (count), Merge requests (count) | 84-88 | `repo.html:33-37` | ok |
-| Locks tab count | 89 | `repo.html:38`, no count | missing |
+| Locks tab count | 89 | `repo.html:38`, count when the bridge has one | ok (lore-portal-portal-only step 1) |
 | Settings tab by level | none | `repo.html:39-41` | extra (allowed by the README) |
 
 ## Home
@@ -109,8 +109,8 @@ templates `repo.html` + `repo-files.html`. Header and tabs: [Repository header](
 | Copy button on the clone command | 144 | 56 | ok |
 | "Connect a device" link | 145 | 57, drawn when the issuer's device page is known | ok |
 | About: Default branch | 152 | 64 | ok |
-| About: Size on main, Revisions, Lead, Protected branches | 153-154, 156-157 | none | missing |
-| About: Your access (signed in) | 155 | only signed out, 65-67 | missing |
+| About: Size on main, Revisions, Lead, Protected branches | 153-154, 156-157 | Size on the shown branch (files page only, hidden when cut) (lore-portal-portal-only step 1); the rest none | differs |
+| About: Your access (signed in) | 155 | `repo-files.html` | ok (lore-portal-portal-only step 1) |
 | Open merge requests side panel | 161-173 | none | missing |
 | Anon: "Your access: none — sign in" | anon 129 | 66 | ok |
 | Anon: author names | anon 85-91 | id prefixes | differs (recorded) |
@@ -443,7 +443,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Path filter input | 99 | none | missing |
 | Columns File / Held by / Branch / Since, stale row and badge, holder cell | 103-112 | 22-25 | ok |
 | Lock id under the path | 105-112 | none | missing |
-| Footer "Showing 8 of 14 locks" | 116 | 37, "Showing N locks", no total | differs |
+| Footer "Showing 8 of 14 locks" | 116 | 37, "Showing N of M" when the bridge total is not below the rows (lore-portal-portal-only step 1); no pager | differs |
 | Footer "A lock is stale after 14 d. Only a lead can force-unlock it in Swarog Admin." | 116 | none | missing |
 | Pager Previous / Next | 116 | 37, First / Next | differs |
 | "Locks unknown", filter-empty and "No locks" states | none | 19, 30, 32, 34 | extra |
@@ -456,7 +456,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
 | Crumbs, heading, Browse files button | 79, 96, 99 | shell, 16, 19 | ok |
-| Subtitle "across the 6 repositories you can read. A lock older than 14 d is stale." | 97 | 17, no repository count, no 14 d rule | differs |
+| Subtitle "across the 6 repositories you can read. A lock older than 14 d is stale." | 97 | 17, repository count (lore-portal-portal-only step 1); no 14 d rule | differs |
 | Stale banner names the file and its age (16 d) | 101 | 22, the oldest stale lock's file and age on this page | ok |
 | Tab "Held by me" with count | 104 | 26 (no count when paged) | ok |
 | Columns File / Branch / Merge request / Locked, stale tint, repository under the path | 108-112 | 33-36 | ok |
