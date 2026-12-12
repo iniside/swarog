@@ -37,21 +37,14 @@
     }
   });
 
-  // Copy buttons, in the portal and the mockups: a button's data-copy value, else the command of the .clone box it
-  // sits in, else (a mockup's bare "Copy path") the path of the page's current crumb. On success the label turns into
-  // the design system's copied feedback (UI.copied). navigator.clipboard exists only on HTTPS or localhost: without
-  // it, or when the browser refuses, the button does nothing.
+  // Copy buttons: a button copies its data-copy value; one without it (a mockup's bare Copy) does nothing. On success
+  // the label turns into the design system's copied feedback (UI.copied). navigator.clipboard exists only on HTTPS or
+  // localhost: without it, or when the browser refuses, the button does nothing.
   var CHECK = '<path d="m5 12.5 4.5 4.5L19 7"></path>';
   document.addEventListener("click", function (e) {
     var btn = e.target.closest("button");
     if (!btn) return;
     var text = btn.getAttribute("data-copy");
-    if (text === null) {
-      var box = btn.closest(".clone");
-      var from = box ? box.querySelector(".mono")
-        : btn.textContent.trim() === "Copy path" ? document.querySelector(".crumbs .cur") : null;
-      text = from ? from.textContent : null;
-    }
     if (text === null || !navigator.clipboard) return;
     navigator.clipboard.writeText(text).then(function () {
       btn.innerHTML = icon(CHECK) + " Copied";
