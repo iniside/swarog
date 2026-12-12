@@ -1,0 +1,81 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+  </style>
+{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div>
+          <h1>Home</h1>
+          <div class="sub">Reviews, merge requests and locks across your {{ readable or "repositories" }}</div>
+        </div>
+      </div>
+
+      <div class="grid g-21">
+        <div class="stack">
+          <section class="panel">
+            <div class="panel-head"><div class="panel-title">Review requested from you</div>{% if review %}<div class="panel-meta">{{ review.open }} open</div>{% endif %}<div class="panel-tools"><a class="btn sm ghost" href="/merge-requests?tab=open&amp;who=review">View all</a></div></div>
+            <div class="panel-body flush">
+              {%- if review is none %}
+              <div class="state compact"><div class="state-title">Merge requests unknown</div><div class="state-detail">The merge requests asking for your review could not be read right now. Try again later.</div></div>
+              {%- elif review.rows %}
+              <table class="tbl">
+                <thead><tr><th>Merge request</th><th>Branches</th><th>Author</th><th>Updated</th></tr></thead>
+                <tbody>
+                  {%- for row in review.rows %}
+                  <tr><td><a href="{{ row.href }}">{{ row.title }}</a> <span class="mr-id">!{{ row.number }}</span></td><td><span class="ref">{{ row.source }} → {{ row.target }}</span></td><td>{% if row.author %}<span class="user-cell"><span class="avatar">{{ row.initials }}</span>{{ row.author }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td class="muted">{{ row.updated }}</td></tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+              {%- else %}
+              <div class="state compact"><div class="state-title">No reviews requested</div><div class="state-detail">No open merge request asks for your review.</div></div>
+              {%- endif %}
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><div class="panel-title">Your open merge requests</div>{% if mine %}<div class="panel-meta">{{ mine.open }} open</div>{% endif %}</div>
+            <div class="panel-body flush">
+              {%- if mine is none %}
+              <div class="state compact"><div class="state-title">Merge requests unknown</div><div class="state-detail">Your merge requests could not be read right now. Try again later.</div></div>
+              {%- elif mine.rows %}
+              <table class="tbl">
+                <thead><tr><th>Merge request</th><th>Repository</th><th>Updated</th></tr></thead>
+                <tbody>
+                  {%- for row in mine.rows %}
+                  <tr><td><a href="{{ row.href }}">{{ row.title }}</a> <span class="mr-id">!{{ row.number }}</span></td><td><span class="mono">{{ row.repository }}</span></td><td class="muted">{{ row.updated }}</td></tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+              {%- else %}
+              <div class="state compact"><div class="state-title">No open merge requests</div><div class="state-detail">You have no open merge request.</div></div>
+              {%- endif %}
+            </div>
+          </section>
+        </div>
+
+        <div class="stack">
+          <section class="panel">
+            <div class="panel-head"><div class="panel-title">Your locks</div>{% if locks %}<div class="panel-meta">{{ locks.held }} held</div>{% endif %}<div class="panel-tools"><a class="btn sm ghost" href="/locks">Manage</a></div></div>
+            <div class="panel-body flush">
+              {%- if locks is none %}
+              <div class="state compact"><div class="state-title">Locks unknown</div><div class="state-detail">Your locks could not be read right now. Try again later.</div></div>
+              {%- elif locks.rows %}
+              <table class="tbl">
+                <tbody>
+                  {%- for lock in locks.rows %}
+                  <tr><td class="wrap"><div class="mono small">{{ lock.path }}</div>{% if lock.stale %}<div class="row small" style="gap: 6px"><span class="badge warn">Stale</span><span class="dim">{{ lock.repository }}{% if lock.held %} · held {{ lock.held }}{% endif %}</span></div>{% else %}<div class="dim small">{{ lock.repository }}{% if lock.held %} · held {{ lock.held }}{% endif %}</div>{% endif %}</td></tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+              {%- else %}
+              <div class="state compact"><div class="state-title">No locks</div><div class="state-detail">You hold no lock.</div></div>
+              {%- endif %}
+            </div>
+          </section>
+        </div>
+      </div>
+{%- endblock %}

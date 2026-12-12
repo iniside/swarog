@@ -20,7 +20,7 @@
       <div class="banner warn">Only the first {{ cap }} repositories are shown: the list was cut at {{ cap }}.</div>
       {%- endif %}
       <div class="panel">
-        <form class="tbl-toolbar" method="get" action="/" role="search">
+        <form class="tbl-toolbar" method="get" action="/repositories" role="search">
           <input class="input" style="width: 280px" type="search" name="q" value="{{ filter }}" placeholder="Filter by name or description" aria-label="Filter repositories">
           <span class="grow"></span>
           <span class="dim small">Sorted by last push</span>

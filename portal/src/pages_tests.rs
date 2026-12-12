@@ -427,7 +427,7 @@ fn the_empty_repository_page_has_the_tabs_and_the_quick_start_from_login_to_push
         let mut listed = repo(1, "ashfall-game", "game");
         listed.actions = actions;
         let page = render("repo-empty.html", &pages::empty(user(), view(&listed), "lore.emberline.gg"));
-        assert!(page.contains("This repository is empty") && page.contains(r#"<a class="btn sm" href="/">Repositories</a>"#));
+        assert!(page.contains("This repository is empty") && page.contains(r#"<a class="btn sm" href="/repositories">Repositories</a>"#));
         assert!(page.contains(r#"<a class="tab on" href="/r/01010101010101010101010101010101">Files</a>"#), "{page}");
         assert!(page.contains(">History</a>"), "{page}");
         assert_eq!(page.contains(r#"href="/r/01010101010101010101010101010101/settings">Settings</a>"#), settings, "{page}");

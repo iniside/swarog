@@ -31,6 +31,7 @@ use crate::pages::{ago, rfc3339_ms};
 use crate::pages_history::day_label;
 use crate::review_pages::segment;
 use crate::session::Session;
+use crate::shell;
 use crate::views::{BellRow, User};
 use crate::Portal;
 
@@ -334,7 +335,8 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
     let filter = scope.filter();
     let tab = scope.tab;
     let inbox = portal.gateway.inbox(&token);
-    let (listed, names) = tokio::join!(inbox.list(&filter, cursor, PAGE), portal.gateway.repository_names(&token));
+    let (listed, names, counts) =
+        tokio::join!(inbox.list(&filter, cursor, PAGE), portal.gateway.repository_names(&token), shell::counts(&portal, &session));
     let (names, names_read) = match names {
         Ok((names, _)) => (names, true),
         Err(error) => {
@@ -361,7 +363,7 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
     let shows_unread = rows.iter().flatten().flat_map(|day| &day.rows).any(|row| row.unread);
     let model = NotificationsPage {
         title: "Notifications",
-        user: Some(User::new(&session.handle, &session.csrf).with_unread(unread)),
+        user: Some(User::new(&session.handle, &session.csrf).with_unread(unread).with_counts(counts)),
         nav: "notifications",
         tab,
         tabs,

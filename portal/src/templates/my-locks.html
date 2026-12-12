@@ -7,16 +7,13 @@
     .stale-row td { background: color-mix(in srgb, var(--warn) 6%, transparent); }
   </style>
 {% endblock %}
-{% block nav %}
-        <a class="nav-item" href="/"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
-{%- endblock %}
 {% block content %}
       <div class="page-head">
         <div class="grow">
           <h1>My locks</h1>
           <div class="sub">Locks you hold across the {% if repositories %}{{ repositories }} {% if repositories == "1" %}repository{% else %}repositories{% endif %}{% else %}repositories{% endif %} you can read.</div>
         </div>
-        <a class="btn" href="/">Browse files</a>
+        <a class="btn" href="/repositories">Browse files</a>
       </div>
       {%- if stale %}
       <div class="banner warn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 17h.01"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg><div class="grow"><b>{{ stale }} of your locks {% if stale == 1 %}is{% else %}are{% endif %} stale.</b>{% if stale_lock %} <span class="mono">{{ stale_lock.name }}</span> {% if stale_lock.held %}has been locked for {{ stale_lock.held }}{% else %}is held past its stale age{% endif %}{% if stale > 1 %}; {{ stale - 1 }} more {% if stale == 2 %}is{% else %}are{% endif %} stale{% endif %}.{% endif %} Release {% if stale == 1 %}it{% else %}them{% endif %} if you are no longer editing {% if stale == 1 %}it{% else %}them{% endif %}.</div></div>

@@ -4,7 +4,7 @@
     .small { font-size: 12px; }
   </style>
 {% endblock %}
-{% block crumbs %}<a href="/">Repositories</a><span class="sep">/</span><span class="cur">New repository</span>{% endblock %}
+{% block crumbs %}<a href="/repositories">Repositories</a><span class="sep">/</span><span class="cur">New repository</span>{% endblock %}
 {% block content %}
       <div class="page-head">
         <div class="grow">
@@ -31,7 +31,7 @@
                   <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="public"{% if public %} checked{% endif %}><span class="badge info">Public</span><span class="dim small">Anyone can browse it, signed in or not. Only members can push.</span></label>
                 </div>
                 <div class="form-actions">
-                  <a class="btn" href="/">Cancel</a>
+                  <a class="btn" href="/repositories">Cancel</a>
                   <button class="btn primary" type="submit">Create repository</button>
                 </div>
               </form>

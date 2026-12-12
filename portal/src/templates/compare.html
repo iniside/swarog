@@ -16,7 +16,7 @@
       <div class="banner err" style="margin-bottom: 12px"><div class="grow">The branch <span class="mono">{{ name }}</span> could not be read right now. Try again later.</div></div>
       {%- endif %}
 {%- endmacro %}
-{% block crumbs %}<a href="/">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur">Compare</span>{% endblock %}
+{% block crumbs %}<a href="/repositories">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur">Compare</span>{% endblock %}
 {% block content %}
 {%- from "mergeability-text.html" import says, tone %}
       <div class="page-head">

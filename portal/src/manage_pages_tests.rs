@@ -177,7 +177,7 @@ fn location(response: &Response) -> &str {
 #[tokio::test]
 async fn the_list_has_the_new_repository_button_and_the_form_posts_the_sessions_csrf_token() {
     let f = fixture(&["read"]).await;
-    let list = body(f.get("/").await).await;
+    let list = body(f.get("/repositories").await).await;
     assert!(list.contains(r#"<a class="btn primary" href="/new">New repository</a>"#), "{list}");
 
     let response = f.get("/new").await;
@@ -357,7 +357,7 @@ async fn a_delete_calls_the_op_with_the_typed_name_and_goes_back_to_the_list() {
     let f = fixture(&["read", "owner"]).await;
     let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=game")).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(location(&response), "/");
+    assert_eq!(location(&response), "/repositories");
     let writes = f.writes();
     assert_eq!(writes.len(), 1, "{writes:?}");
     assert_eq!(writes[0].path, format!("/lore/repositories/{REPO}/delete"));

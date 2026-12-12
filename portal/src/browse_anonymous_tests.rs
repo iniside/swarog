@@ -113,7 +113,7 @@ async fn an_anonymous_visitor_lists_only_the_public_repositories() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, "/", None).await;
+    let (status, body) = page(&app, "/repositories", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("shared-game") && body.contains("public-demo"), "{body}");
     assert!(!body.contains("private-tools"), "{body}");
@@ -135,7 +135,7 @@ async fn an_empty_public_list_lists_nothing_to_a_visitor() {
     let fake = lore();
     let (app, _, _, _) = portal(&issuer, &fake, true).await;
     fake.state.lock().unwrap().public.clear();
-    let (status, body) = page(&app, "/", None).await;
+    let (status, body) = page(&app, "/repositories", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("shared-game") && !body.contains("private-tools"), "{body}");
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
@@ -263,7 +263,7 @@ async fn a_signed_in_list_merges_the_public_one_with_one_row_per_repository() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     let (app, _, session, _) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, "/", Some(&session)).await;
+    let (status, body) = page(&app, "/repositories", Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body.matches(">shared-game<").count(), 1, "{body}");
     for name in ["shared-game", "private-tools", "public-demo"] {
@@ -276,7 +276,7 @@ async fn a_public_only_row_a_signed_in_user_cannot_read_shows_no_open_count() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, "/", Some(&session)).await;
+    let (status, body) = page(&app, "/repositories", Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // The Open merge requests cell of each row, the cell before Locks, by repository name.
     let rows = body.split("<tbody>").nth(1).unwrap().split("</tbody>").next().unwrap();
@@ -308,7 +308,7 @@ async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_reposi
     let fake = lore();
     let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().public_status = Some((StatusCode::SERVICE_UNAVAILABLE, String::new()));
-    let (status, body) = page(&app, "/", Some(&session)).await;
+    let (status, body) = page(&app, "/repositories", Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("shared-game") && body.contains("private-tools"), "{body}");
     assert!(!body.contains("public-demo"), "{body}");
@@ -336,7 +336,7 @@ async fn a_failing_public_list_gives_an_anonymous_visitor_its_error_page() {
         (StatusCode::INTERNAL_SERVER_ERROR, StatusCode::INTERNAL_SERVER_ERROR),
     ] {
         gateway.state.lock().unwrap().public_status = Some((answer, String::new()));
-        let (status, body) = page(&app, "/", None).await;
+        let (status, body) = page(&app, "/repositories", None).await;
         assert_eq!(status, shown, "{body}");
         assert!(!body.contains("shared-game"), "{body}");
     }
@@ -405,7 +405,7 @@ async fn with_no_anonymous_client_a_visitor_without_a_session_goes_to_login() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     let (app, _, _, _) = portal(&issuer, &fake, false).await;
-    for path in ["/".to_string(), format!("/r/{SHARED}")] {
+    for path in ["/".to_string(), "/repositories".to_string(), format!("/r/{SHARED}")] {
         let response = get(&app, &path, None).await;
         assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
         let location = response.headers()[header::LOCATION].to_str().unwrap();
@@ -421,13 +421,13 @@ async fn an_anonymous_visitor_over_the_limit_gets_429_and_can_still_sign_in() {
     let fake = lore();
     let (app, _, session, _) = portal(&issuer, &fake, true).await;
     for _ in 0..LOGIN_BURST {
-        assert_eq!(get(&app, "/", None).await.status(), StatusCode::OK);
+        assert_eq!(get(&app, "/repositories", None).await.status(), StatusCode::OK);
     }
-    let over = get(&app, "/", None).await;
+    let over = get(&app, "/repositories", None).await;
     assert_eq!(over.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(over.headers()[header::RETRY_AFTER], "1");
     // A session is not limited, and the sign-in limit is its own.
-    assert_eq!(get(&app, "/", Some(&session)).await.status(), StatusCode::OK);
+    assert_eq!(get(&app, "/repositories", Some(&session)).await.status(), StatusCode::OK);
     let sign_in = Request::post("/login")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from("next=%2F"))
@@ -461,4 +461,16 @@ async fn an_anonymous_token_lives_at_most_60_seconds_and_never_past_its_expiry()
     assert!(public::repo_token(&portal, PRIVATE, later).await.is_err());
     assert_eq!(issuer.anonymous(), 6);
     assert_eq!(portal.public_tokens.len(), 2);
+}
+
+#[tokio::test]
+async fn a_visitor_at_home_goes_to_the_repositories_list_and_a_signed_in_user_stays() {
+    let issuer = FakeIssuer::start().await;
+    let (app, _portal, session, _gateway) = portal(&issuer, &lore(), true).await;
+    let response = get(&app, "/", None).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/repositories");
+    let (status, body) = page(&app, "/", Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("<h1>Home</h1>"), "{body}");
 }

@@ -14,7 +14,7 @@ use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
-pub(crate) const TEMPLATES: [(&str, &str); 32] = [
+pub(crate) const TEMPLATES: [(&str, &str); 33] = [
     ("repositories.html", include_str!("templates/repositories.html")),
     ("repo.html", include_str!("templates/repo.html")),
     ("repo-files.html", include_str!("templates/repo-files.html")),
@@ -47,6 +47,7 @@ pub(crate) const TEMPLATES: [(&str, &str); 32] = [
     ("my-locks.html", include_str!("templates/my-locks.html")),
     ("notifications.html", include_str!("templates/notifications.html")),
     ("notification-icon.html", include_str!("templates/notification-icon.html")),
+    ("home.html", include_str!("templates/home.html")),
 ];
 
 /// `bytes` as "412 B", "0.4 KB", "96.4 MB", "412 MB".

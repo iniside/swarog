@@ -681,7 +681,7 @@ async fn delete(
     };
     let token = session.login.lock().await.access_token.clone();
     let (status, error) = match portal.gateway.delete(&token, &repository, &form.confirm_name).await {
-        Ok(()) => return Redirect::to("/").into_response(),
+        Ok(()) => return Redirect::to("/repositories").into_response(),
         Err(OpError::Invalid(reason)) if reason == NAME_MISMATCH || reason == MALFORMED_NAME => {
             (StatusCode::BAD_REQUEST, "Type the repository name exactly to delete it.".to_string())
         }

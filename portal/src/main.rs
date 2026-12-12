@@ -13,6 +13,7 @@ mod compare_pages;
 mod config;
 mod gateway;
 mod history_pages;
+mod home_pages;
 mod limiter;
 mod locks_pages;
 mod lore;
@@ -29,6 +30,7 @@ mod pages_history;
 mod reasons;
 mod review_pages;
 mod session;
+mod shell;
 mod views;
 
 use std::net::SocketAddr;
@@ -109,52 +111,57 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `routes` with the shell counts started inside the session layer added after it ([`shell::counting`]).
+fn counted(routes: Router<Arc<Portal>>, portal: &Arc<Portal>) -> Router<Arc<Portal>> {
+    routes.route_layer(middleware::from_fn_with_state(portal.clone(), shell::counting))
+}
+
 /// Every route the portal serves.
 pub(crate) fn router(portal: Arc<Portal>) -> Router {
     // With an anonymous client the browse pages also serve visitors without a session.
     let browse = match portal.config.public_client {
-        Some(_) => browse_pages::routes()
+        Some(_) => counted(browse_pages::routes(), &portal)
             .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::optional_session)),
-        None => browse_pages::routes()
+        None => counted(browse_pages::routes(), &portal)
             .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
     };
     Router::new()
         .route("/healthz", get(healthz))
         .merge(browse)
         .merge(
-            manage_pages::routes()
+            counted(manage_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
-            review_pages::routes()
+            counted(review_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
-            merge_request_pages::routes()
+            counted(merge_request_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
-            merge_request_revisions::routes()
+            counted(merge_request_revisions::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
-            merge_request_files::routes()
+            counted(merge_request_files::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
-            compare_pages::routes()
+            counted(compare_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
-            merge_request_new::routes()
+            counted(merge_request_new::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
-            locks_pages::routes()
+            counted(locks_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
-            notifications_pages::routes()
+            counted(notifications_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(auth::routes::routes())

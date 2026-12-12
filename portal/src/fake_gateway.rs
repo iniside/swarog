@@ -61,6 +61,8 @@ pub(crate) struct State {
     pub(crate) locks: Vec<serde_json::Value>,
     /// `lore.locks` answers this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
+    /// Every `lore.myLocks` call answers after this long.
+    pub(crate) my_locks_delay: Option<std::time::Duration>,
     /// The accounts `lore.users` knows (`id`, `handle`, `display_name`); it answers those whose `id` the request names.
     pub(crate) users: Vec<serde_json::Value>,
     /// `lore.users` answers this status, with `body` as its text.
@@ -267,9 +269,14 @@ fn on_branch(fake: &FakeGateway, body: &serde_json::Value) -> Vec<serde_json::Va
     state.locks.iter().filter(|row| branch.is_empty() || row["branch"] == branch).cloned().collect()
 }
 
-/// `lore.myLocks`: the rows of `locks` the review fake's caller holds, with `locks_status` as for `lore.locks`.
+/// `lore.myLocks`: the rows of `locks` the review fake's caller holds, with `locks_status` as for `lore.locks`, after
+/// `my_locks_delay`.
 async fn my_locks(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body): Json<serde_json::Value>) -> Response {
     let status = record(&fake, "/lore/my-locks/list".to_string(), &headers, &body);
+    let delay = fake.state.lock().unwrap().my_locks_delay;
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
     let (locks_status, rows) = {
         let state = fake.state.lock().unwrap();
         let held = |lock: &&serde_json::Value| lock["owner_id"] == state.reviews.caller_id.as_str();

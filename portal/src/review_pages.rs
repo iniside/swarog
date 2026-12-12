@@ -100,7 +100,7 @@ struct Link {
 }
 
 #[derive(Serialize)]
-struct Row {
+pub(crate) struct Row {
     title: String,
     href: String,
     /// The merge request's number, shown as `!number`.
@@ -192,7 +192,8 @@ fn when(text: &str, now: u64) -> String {
     rfc3339_ms(text).map_or_else(|| "—".to_string(), |ms| ago(ms, now))
 }
 
-fn row(mr: &MergeRequest, repository: Option<String>, branch: &dyn Fn(&str, &str) -> String, now: u64) -> Row {
+/// The list row of `mr` at `now`, in `repository` (none on a repository's own list), its branches named by `branch`.
+pub(crate) fn row(mr: &MergeRequest, repository: Option<String>, branch: &dyn Fn(&str, &str) -> String, now: u64) -> Row {
     let at = format!("/r/{}", segment(&mr.repository));
     Row {
         title: mr.title.clone(),

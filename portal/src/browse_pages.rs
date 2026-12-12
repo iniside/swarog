@@ -1,4 +1,4 @@
-//! The browse routes: the repositories list, a repository's folders and its files. Each page reads
+//! The browse routes: the repositories list `/repositories`, a repository's folders and its files, and Home `/`. Each page reads
 //! through [`Repo`] (one token per repository, the session's or the anonymous client's), builds a
 //! model in [`crate::pages`] and renders it; a Lore failure becomes the D6 page.
 
@@ -24,32 +24,38 @@ use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
 use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP};
 use crate::history_pages;
+use crate::home_pages;
 use crate::notifications_pages;
 use crate::merge_request_pages::{query_value, token};
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
 use crate::session::Session;
+use crate::shell;
 use crate::views::{Accounts, Bell, User, BELL_ROWS};
 use crate::Portal;
 
 /// The browse routes, behind the session layer `main` picks.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
-        .route("/", get(repositories))
+        .route("/repositories", get(repositories))
         .route("/r/{id}", get(root))
         .route("/r/{id}/tree/{*path}", get(folder))
         .route("/r/{id}/blob/{*path}", get(file))
         .merge(history_pages::routes())
+        .merge(home_pages::routes())
 }
 
 /// The shell's user: the session's, none for an anonymous visitor, who costs no call. A signed-in user carries the
 /// inbox's unread count and the bell's popover, the newest [`BELL_ROWS`] unread rows, from one `notifications.list`
 /// read (unread rows only), sent once; a failed read hides the count, draws the bell as a plain link and never fails
-/// the page. A page that lists the inbox itself takes its count from that list instead.
+/// the page. A page that lists the inbox itself takes its count from that list instead. The user carries the
+/// sidebar's [`shell::counts`] too, read beside that inbox read.
 pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Option<User> {
     let session = session?;
     let token = token(session).await;
     let filter = InboxFilter { unread_only: true, ..InboxFilter::default() };
-    let (unread, bell) = match portal.gateway.inbox(&token).list(&filter, "", BELL_ROWS).await {
+    let inbox = portal.gateway.inbox(&token);
+    let (listed, counts) = tokio::join!(inbox.list(&filter, "", BELL_ROWS), shell::counts(portal, session));
+    let (unread, bell) = match listed {
         Ok(listed) => {
             let now = now_ms();
             let rows = listed.items.into_iter().take(BELL_ROWS as usize).map(|n| notifications_pages::bell(n, now)).collect();
@@ -60,7 +66,7 @@ pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Opt
             (None, None)
         }
     };
-    Some(User::new(&session.handle, &session.csrf).with_unread(unread).with_bell(bell))
+    Some(User::new(&session.handle, &session.csrf).with_unread(unread).with_bell(bell).with_counts(counts))
 }
 
 pub(crate) fn now_ms() -> u64 {

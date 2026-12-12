@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::config::Config;
 use crate::gateway::Gateway;
 use crate::lore::RepositoryId;
+use crate::shell::ShellCounts;
 
 /// The signed-in user as the shell shows them, with the CSRF token its sign-out form posts.
 #[derive(Serialize)]
@@ -21,6 +22,8 @@ pub(crate) struct User {
     /// The bell's popover: the newest unread notifications. None draws the bell as a plain link to the notifications
     /// page (a failed read, or the notifications page itself).
     pub(crate) bell: Option<Bell>,
+    /// The sidebar's Review requested, Mine and My locks badges.
+    pub(crate) counts: ShellCounts,
 }
 
 /// The shell bell's popover: up to [`BELL_ROWS`] unread notifications, newest first.
@@ -53,12 +56,18 @@ pub(crate) struct BellRow {
 impl User {
     /// The user `handle` is, with the CSRF token their sign-out form posts.
     pub(crate) fn new(handle: &str, csrf: &str) -> Self {
-        User { handle: handle.to_string(), initials: initials(handle), csrf: csrf.to_string(), unread: None, bell: None }
+        User { handle: handle.to_string(), initials: initials(handle), csrf: csrf.to_string(), unread: None, bell: None, counts: ShellCounts::default() }
     }
 
     /// The user with the inbox's unread count `unread` (none: unknown).
     pub(crate) fn with_unread(mut self, unread: Option<i64>) -> Self {
         self.unread = unread;
+        self
+    }
+
+    /// The user with the sidebar's counts `counts`.
+    pub(crate) fn with_counts(mut self, counts: ShellCounts) -> Self {
+        self.counts = counts;
         self
     }
 

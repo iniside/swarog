@@ -62,7 +62,7 @@ async fn two_branches_show_a_clean_merge_their_files_and_the_revisions_since_the
     assert!(!body.contains("fork point unknown"), "{body}");
     let histories = f.lore.state.lock().unwrap().histories.clone();
     assert_eq!(histories.len(), 1, "one history read");
-    assert!(body.contains(r#"<nav class="crumbs" aria-label="Breadcrumbs"><a href="/">Repositories</a><span class="sep">/</span>"#), "{body}");
+    assert!(body.contains(r#"<nav class="crumbs" aria-label="Breadcrumbs"><a href="/repositories">Repositories</a><span class="sep">/</span>"#), "{body}");
     assert!(body.contains("<h1>Compare changes</h1>"), "{body}");
     assert!(body.contains(r#"What merging <span class="ref">topic</span> into <span class="ref">main</span> would bring in."#), "{body}");
     assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");

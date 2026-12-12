@@ -7,7 +7,7 @@
     .fl-row:target { background: var(--selected); }
   </style>
 {% endblock %}
-{% block crumbs %}<a href="/">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo.href }}">{{ repo.name }}</a><span class="sep">/</span><a href="{{ repo.href }}/history">History</a><span class="sep">/</span><span class="cur mono">rev:{{ number }}</span>{% endblock %}
+{% block crumbs %}<a href="/repositories">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo.href }}">{{ repo.name }}</a><span class="sep">/</span><a href="{{ repo.href }}/history">History</a><span class="sep">/</span><span class="cur mono">rev:{{ number }}</span>{% endblock %}
 {% block content %}
       <div class="page-head">
         <div class="grow">

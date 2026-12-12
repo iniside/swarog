@@ -491,19 +491,19 @@ fn counted(f: &Fixture) -> Vec<Vec<String>> {
 #[tokio::test]
 async fn the_repositories_list_counts_the_open_merge_requests_in_one_call() {
     let f = fixture_over(two_repositories()).await;
-    let (status, page) = f.page("/").await;
+    let (status, page) = f.page("/repositories").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"<th style="text-align: right">Open merge requests</th>"#), "{page}");
     // No push anywhere: the rows are by name, game then third.
     assert_eq!(open_cells(&page), ["2", "0"], "{page}");
     assert_eq!(counted(&f), [vec![REPO.to_string(), THIRD.to_string()]]);
-    assert!(f.lists().is_empty(), "{:?}", f.lists());
+    assert!(f.lists().iter().all(|c| c.body["limit"] == 1), "only the shell's counts: {:?}", f.lists());
 }
 
 #[tokio::test]
 async fn the_count_call_names_only_the_rows_the_filter_keeps() {
     let f = fixture_over(two_repositories()).await;
-    let (status, page) = f.page("/?q=thi").await;
+    let (status, page) = f.page("/repositories?q=thi").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(open_cells(&page), ["0"], "{page}");
     assert_eq!(counted(&f), [vec![THIRD.to_string()]]);
@@ -513,7 +513,7 @@ async fn the_count_call_names_only_the_rows_the_filter_keeps() {
 async fn a_repository_the_answer_leaves_out_shows_a_dash() {
     let f = fixture_over(two_repositories()).await;
     f.gateway.state.lock().unwrap().reviews.unreadable = vec![THIRD.to_string()];
-    let (status, page) = f.page("/").await;
+    let (status, page) = f.page("/repositories").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(open_cells(&page), ["2", "—"], "{page}");
     assert_eq!(counted(&f), [vec![REPO.to_string(), THIRD.to_string()]]);
@@ -523,7 +523,7 @@ async fn a_repository_the_answer_leaves_out_shows_a_dash() {
 async fn a_failed_count_call_shows_a_dash_for_every_repository() {
     let f = fixture_over(two_repositories()).await;
     f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
-    let (status, page) = f.page("/").await;
+    let (status, page) = f.page("/repositories").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(open_cells(&page), ["—", "—"], "{page}");
     assert_eq!(counted(&f).len(), 1);
@@ -535,7 +535,7 @@ async fn a_slow_review_service_leaves_every_count_a_dash_within_the_budget() {
     let delay = Duration::from_secs(5);
     f.gateway.state.lock().unwrap().review_delay = Some(delay);
     let started = Instant::now();
-    let (status, page) = f.page("/").await;
+    let (status, page) = f.page("/repositories").await;
     assert!(started.elapsed() < Duration::from_millis(1800), "{:?}", started.elapsed());
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(open_cells(&page), ["—", "—"], "{page}");
