@@ -30,6 +30,10 @@ pub const STATES: [&str; 8] = [
     STATE_OBSOLETE,
     STATE_DUPLICATE,
 ];
+/// The states of a closed item, which no create answers as a candidate.
+pub const CLOSED_STATES: [&str; 3] = [STATE_DONE, STATE_OBSOLETE, STATE_DUPLICATE];
+/// The trigram similarity, 0 to 1, from which an open item's title is close to a new item's.
+pub const SIMILARITY_THRESHOLD: f32 = 0.3;
 
 /// Bytes of an item title; an empty or longer one is Invalid.
 pub const MAX_TITLE_BYTES: usize = 255;
@@ -89,13 +93,13 @@ pub struct Item {
     pub updated_at: String,
 }
 
-/// An open item of the project whose title is close to a new item's title, or whose title and body
-/// hold every word of it.
+/// An open item (not in [`CLOSED_STATES`]) of the project whose title is close to a new item's title
+/// (similarity at least [`SIMILARITY_THRESHOLD`]), or whose title and body hold every word of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     pub key: String,
     pub title: String,
-    /// One of [`STATES`], never [`STATE_DONE`], [`STATE_OBSOLETE`] or [`STATE_DUPLICATE`].
+    /// One of [`STATES`], never one of [`CLOSED_STATES`].
     pub state: String,
     /// The trigram similarity of the two titles, 0 to 1.
     pub score: f32,
@@ -131,7 +135,7 @@ pub trait Items: Send + Sync {
     /// Without `distinct_because`, a project with an open item whose title is close to `title`, or
     /// whose title and body hold every word of `title`, answers those items as candidates and
     /// creates nothing. With it (at most [`MAX_REASON_BYTES`], else Invalid) the item is created
-    /// and the reason is the reason of its first history entry.
+    /// and the reason is recorded as `distinct_because` in its first history entry.
     #[http(verb = "POST", path = "/tracker/projects/{id}/items", auth = "user", success = 200,
            path_args(project = "id"))]
     async fn create_item(

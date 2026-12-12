@@ -5,7 +5,7 @@ use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
 
-use trackerapi::Candidate;
+use trackerapi::{Candidate, CLOSED_STATES, MAX_CANDIDATES, SIMILARITY_THRESHOLD};
 
 use crate::store::ProjectRow;
 
@@ -249,11 +249,16 @@ pub(crate) async fn set_state(pipe: &Pipe, write: &StateWrite, key: &str, projec
     Ok(written(&row, key, project))
 }
 
+/// [`MAX_CANDIDATES`] as the SQL `LIMIT` of the duplicate check.
+const CANDIDATE_LIMIT: i32 = MAX_CANDIDATES as i32;
+
 /// Creates the item in `tracker.create_item`'s one transaction (`item_schema.rs`).
 pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error> {
     let sql = "SELECT out_status, out_detail, out_id, out_key, out_at, out_title, out_state, out_score \
                FROM tracker.create_item($1::uuid, $2, $3, $4, NULLIF($5, ''), $6::text[], NULLIF($7, '')::uuid, \
-               $8::uuid, NULLIF($9, '')::uuid, $10::uuid, NULLIF($11, '')::uuid, $12, NULLIF($13, ''))";
+               $8::uuid, NULLIF($9, '')::uuid, $10::uuid, NULLIF($11, '')::uuid, $12, NULLIF($13, ''), \
+               $14::text[], $15::real, $16::integer)";
+    let closed = CLOSED_STATES.to_vec();
     let rows = pipe
         .query(
             sql,
@@ -271,6 +276,9 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
                 (&new.on_behalf_of, Type::TEXT),
                 (&new.model, Type::TEXT),
                 (&new.distinct_because, Type::TEXT),
+                (&closed, Type::TEXT_ARRAY),
+                (&SIMILARITY_THRESHOLD, Type::FLOAT4),
+                (&CANDIDATE_LIMIT, Type::INT4),
             ],
         )
         .await?;

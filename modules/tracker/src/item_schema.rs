@@ -9,7 +9,9 @@
 //!
 //! A create without `distinct_because` reads the project's open items close to its title after it
 //! locks the project row, so of two creates of one title the second reads the first and answers it
-//! as a candidate. A create with one writes it as the reason of history row 1.
+//! as a candidate; the open states, the similarity threshold (set local to the create's transaction)
+//! and the candidate cap are the caller's parameters. A create with one keeps the reason `create`
+//! and writes it into history row 1's changes as `"distinct_because": [null, reason]`.
 
 pub(crate) const ITEM_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker.items (
@@ -154,7 +156,8 @@ $$;
 
 CREATE OR REPLACE FUNCTION tracker.create_item(
     p_project uuid, p_title text, p_body text, p_type text, p_priority text, p_flags text[], p_area uuid,
-    p_owner uuid, p_delegate uuid, p_actor uuid, p_on_behalf_of uuid, p_model text, p_distinct_because text)
+    p_owner uuid, p_delegate uuid, p_actor uuid, p_on_behalf_of uuid, p_model text, p_distinct_because text,
+    p_closed text[], p_threshold real, p_limit integer)
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_key text, out_at text, out_title text,
               out_state text, out_score real)
 LANGUAGE plpgsql VOLATILE AS $$
@@ -190,13 +193,15 @@ BEGIN
         RETURN;
     END IF;
     IF p_distinct_because IS NULL THEN
+        -- Local to the create's transaction, so no database or role setting moves the threshold.
+        PERFORM set_config('pg_trgm.similarity_threshold', p_threshold::text, true);
         RETURN QUERY SELECT 'similar'::text, NULL::text, NULL::text, v_key || '-' || i.n, NULL::text, i.title, i.state,
                             tracker.similarity(i.title, p_title)
             FROM tracker.items i
-            WHERE i.project_id = p_project AND i.state NOT IN ('done', 'obsolete', 'duplicate')
+            WHERE i.project_id = p_project AND i.state <> ALL (p_closed)
               AND (i.title OPERATOR(tracker.%) p_title OR i.search @@ plainto_tsquery('simple'::regconfig, p_title))
             ORDER BY tracker.similarity(i.title, p_title) DESC, i.n
-            LIMIT 5;
+            LIMIT p_limit;
         IF FOUND THEN
             RETURN;
         END IF;
@@ -209,7 +214,7 @@ BEGIN
             p_actor, p_on_behalf_of, p_model)
     RETURNING created_at INTO v_at;
     INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
-    VALUES (v_id, 1, p_actor, p_on_behalf_of, p_model, v_at, coalesce(p_distinct_because, 'create'), jsonb_build_object(
+    VALUES (v_id, 1, p_actor, p_on_behalf_of, p_model, v_at, 'create', jsonb_build_object(
         'title', jsonb_build_array(NULL::text, p_title),
         'body', jsonb_build_array(NULL::text, p_body),
         'type', jsonb_build_array(NULL::text, p_type),
@@ -218,7 +223,9 @@ BEGIN
         'area', jsonb_build_array(NULL::text, p_area::text),
         'state', jsonb_build_array(NULL::text, 'open'),
         'owner', jsonb_build_array(NULL::text, p_owner::text),
-        'delegate', jsonb_build_array(NULL::text, p_delegate::text)));
+        'delegate', jsonb_build_array(NULL::text, p_delegate::text))
+        || CASE WHEN p_distinct_because IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('distinct_because', jsonb_build_array(NULL::text, p_distinct_because)) END);
     RETURN QUERY SELECT 'ok'::text, NULL::text, v_id::text, v_key || '-' || v_n, tracker.utc_text(v_at), NULL::text,
                         NULL::text, NULL::real;
 END;

@@ -1,7 +1,7 @@
 //! The member ops against the local Postgres and the in-memory authz and directory.
 
 use opsapi::Status;
-use trackerapi::{User, ADMIN_ROLE, MAINTAINER_ROLE, READ, VIEWER_ROLE};
+use trackerapi::{User, ADMIN_ROLE, CREATE_PROJECT, MAINTAINER_ROLE, READ, VIEWER_ROLE, WRITE};
 
 use crate::members::{
     ALREADY_MEMBER, LAST_ADMIN, MEMBER_CHANGED, UNKNOWN_HANDLE, UNKNOWN_USER_NAME,
@@ -155,4 +155,20 @@ async fn a_pending_project_has_no_members_yet() {
     let pending = f.pending("SWG", false).await;
     f.authz.grants(ALICE, &pending.id, CREATOR);
     assert_refused(f.projects.members(who(ALICE), pending.id.clone()).await, Status::Unavailable, REGISTRATION_PENDING);
+}
+
+/// A role's actions outside the project catalog (the global create-project, another kind's action)
+/// ask nothing of the granter: an `admin` holder grants it.
+#[tokio::test]
+async fn only_project_actions_of_a_role_are_asked_of_the_granter() {
+    let f = fixture().await;
+    let id = f.project().await;
+    f.add(ALICE, &id, "Bob#0002", ADMIN_ROLE).await.unwrap();
+    f.authz.roles.lock().unwrap().push(authzapi::RoleInfo {
+        name: "lead".into(),
+        actions: [READ, WRITE, CREATE_PROJECT, "deploy"].iter().map(|a| a.to_string()).collect(),
+    });
+    let added = f.add(BOB, &id, "Carol#0003", "lead").await.unwrap();
+    assert_eq!(added.role, "lead");
+    assert_eq!(f.authz.role_on(CAROL, &id).as_deref(), Some("lead"));
 }

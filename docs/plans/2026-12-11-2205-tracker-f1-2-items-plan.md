@@ -197,9 +197,14 @@ called.
   override creates and records the reason; the trigram index is used (EXPLAIN in a test is
   not required; the operator form is the check).
 - Errata (2026-12-12, implementation): `distinct_because` is capped at `MAX_REASON_BYTES`
-  (1024, Invalid over it, with its conformance entry and probe) and becomes the `reason` of
-  history row 1 in place of `create`; `create_item` answers 200 (was 201) for both outcomes,
-  as one op has one success status.
+  (1024, Invalid over it, with its conformance entry and probe) and is stored in history row
+  1's `changes` as `"distinct_because": [null, reason]`, the reason staying `create` (lead
+  decision, review round 1: `reason` is the server's closed tag set); `create_item` answers 200 (was 201) for both outcomes,
+  as one op has one success status. The closed states (`CLOSED_STATES`), the trigram threshold
+  (`SIMILARITY_THRESHOLD`, 0.3, set local to the create's transaction so no database or role
+  setting moves it) and the cap (`MAX_CANDIDATES`) are parameters of `tracker.create_item`.
+- Errata (2026-12-12, lead request in step 3): `members::covers` asks of the granter only a
+  role's project actions (`service::is_project_action`), not every action but `create-project`.
 
 ### Step 4: comments and links [core-implementer, opus]
 - (a) `api/tracker/api`, `modules/tracker/src/{schema,items,store,service,conformance}.rs`, a new
