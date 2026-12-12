@@ -214,7 +214,12 @@ async fn the_page_shows_the_tabs_with_files_changed_on() {
     let tabs = tabs(&body);
     assert!(tabs.contains(&format!(r#"<a class="tab on" href="{href}/files">Files changed</a>"#)), "{tabs}");
     assert_eq!(tabs.matches(" on\"").count(), 1, "one tab on: {tabs}");
-    crate::merge_request_pages::tests::assert_numbered(&body, "Mine open", f.number_of(&f.mine));
+    let number = f.number_of(&f.mine);
+    let crumb = format!(r#"<span class="sep">/</span><span class="cur mono">!{number}</span>"#);
+    assert!(body.contains(&crumb), "the crumbs end on the merge request: {body}");
+    assert!(!body.contains(r#"<span class="cur">Files changed</span>"#), "no Files changed crumb tail: {body}");
+    let header = format!(r#"Mine open <span class="mr-id" style="font-size: 16px">!{number}</span></h1>"#);
+    assert!(body.contains(&header), "the header {header} missing: {body}");
 }
 
 /// The form under a row, the row after the threads row when it has threads.
@@ -291,7 +296,7 @@ async fn a_comment_on_the_file_posts_line_zero() {
     let (status, body) = f.files().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let files = escaped(&format!("{}/files", f.path(&f.mine)));
-    let link = format!(r#"<a class="lnk" href="{files}?file={}&line=0#c">Comment on file</a>"#, encoded("src/a.txt"));
+    let link = format!(r#"<a class="btn sm ghost" href="{files}?file={}&line=0#c">Comment on file</a>"#, encoded("src/a.txt"));
     assert!(body.contains(&link), "{body}");
     let (status, body) = f.files_at("line=0").await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -343,12 +348,13 @@ async fn a_file_shows_viewed_changed_since_viewed_or_not() {
     let (_, body) = f.files().await;
     let form = viewed_form(&body);
     assert!(form.contains(r#"name="viewed" value="true""#) && form.contains("Mark viewed"), "{form}");
-    assert!(!form.contains("Viewed</span>") && !form.contains("Changed since viewed"), "{form}");
+    assert!(!form.contains("Viewed</button>") && !form.contains("Changed since viewed"), "{form}");
 
     f.set_mark("src/a.txt", &sig_hex(5));
     let (_, body) = f.files().await;
     let form = viewed_form(&body);
-    assert!(form.contains(r#"<span class="badge viewed">Viewed</span>"#) && form.contains(r#"name="viewed" value="false""#), "{form}");
+    assert!(form.contains(r#"<path d="M5 12l5 5 9-10"></path></svg>Viewed</button>"#) && form.contains(r#"name="viewed" value="false""#), "{form}");
+    assert!(!form.contains("Unmark viewed") && !form.contains("badge viewed"), "the button replaces the badge: {form}");
 
     f.set_mark("src/a.txt", &sig_hex(4));
     let (_, body) = f.files().await;
@@ -410,7 +416,8 @@ async fn a_renamed_file_comments_and_marks_viewed_on_its_new_path() {
     f.set_mark("b.txt", &sig_hex(5));
     let (_, body) = f.files().await;
     let form = viewed_form(&body);
-    assert!(form.contains(r#"<span class="badge viewed">Viewed</span>"#) && form.contains(r#"name="file" value="b.txt""#), "{form}");
+    assert!(form.contains(r#"<path d="M5 12l5 5 9-10"></path></svg>Viewed</button>"#) && form.contains(r#"name="file" value="b.txt""#), "{form}");
+    assert!(!form.contains("Unmark viewed") && !form.contains("badge viewed"), "the button replaces the badge: {form}");
 }
 
 #[tokio::test]
@@ -437,4 +444,59 @@ async fn the_fake_refuses_a_file_path_over_reviews_cap_as_review_does() {
     }
     assert!(f.gateway.state.lock().unwrap().reviews.comments.get(&f.mine).is_none_or(Vec::is_empty));
     assert_eq!(f.mark(&long), None);
+}
+
+#[tokio::test]
+async fn the_changed_files_rows_are_link_targets_marked_when_selected() {
+    let f = setup().await;
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(".fl-row:target { background: var(--selected); }"), "{body}");
+    assert!(body.contains(r#"<div class="fl-row" id="file-1">"#), "{body}");
+    assert!(body.contains(r##"<a href="#file-1" style="color: inherit">src&#x2f;a.txt</a>"##), "{body}");
+    assert!(!body.contains(r#"id="file-2""#), "one target per changed file: {body}");
+}
+
+/// Binary (non-UTF-8) blobs of `before` and `after` bytes under the hashes [`OLD`] and [`NEW`].
+fn binary_blobs(f: &Fixture, before: usize, after: usize) {
+    let mut state = f.lore.state.lock().unwrap();
+    for (hash, len) in [(OLD, before), (NEW, after)] {
+        let bytes = vec![0xff; len];
+        state.blobs.insert(vec![hash; 2], (Fragment { flags: 0, size_payload: len as _, size_content: len as _ }, bytes));
+    }
+}
+
+#[tokio::test]
+async fn a_modified_asset_shows_its_size_change_in_the_file_head() {
+    let f = setup().await;
+    binary_blobs(&f, 2_048, 5_000);
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let size = format!(r#"<span class="sizechg">{} → {}</span>"#, crate::pages::size(2_048), crate::pages::size(5_000));
+    assert!(body.contains(&size), "{size} missing: {body}");
+    assert!(!body.contains("sizechg chg"), "a modified asset is not new: {body}");
+}
+
+#[tokio::test]
+async fn a_new_asset_shows_new_and_its_size_in_the_file_head() {
+    let f = setup().await;
+    binary_blobs(&f, 1, 3_000);
+    let RevisionDiffResponse { payload: Some(Payload::Change(mut change)) } = modified("art/hero.psd") else { unreachable!() };
+    change.action = Action::Add as i32;
+    change.content_from = None;
+    f.lore.state.lock().unwrap().diff = vec![RevisionDiffResponse { payload: Some(Payload::Change(change)) }];
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let size = format!(r#"<span class="sizechg chg"><span class="a">new · {}</span></span>"#, crate::pages::size(3_000));
+    assert!(body.contains(&size), "{size} missing: {body}");
+}
+
+#[tokio::test]
+async fn the_files_past_the_diffed_ones_are_counted_below_them() {
+    let f = setup().await;
+    f.lore.state.lock().unwrap().diff = (0..21).map(|i| modified(&format!("file{i}.txt"))).collect();
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("1 more file below the first 20, listed in Changed files without a diff."), "{body}");
+    assert!(!body.contains("Diffs are shown for the first"), "the old banner is gone: {body}");
 }

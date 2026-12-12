@@ -8,9 +8,9 @@ use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict};
 use lore_wire::lore::model::v1::Branch;
 use tonic::codegen::Bytes;
 
-use super::{changed, commands, merge_box, merge_message, shell_safe, Held, Mergeability, Reads, Unknown, MERGE_SUBCOMMANDS};
+use super::{changed, commands, locked_detail, merge_box, merge_message, shell_safe, Held, HeldRow, Mergeability, Reads, Unknown, MERGE_SUBCOMMANDS};
 use crate::branch_names::{Ends, UNKNOWN_BRANCH};
-use crate::gateway::review::MergeRequest;
+use crate::gateway::review::{MergeRequest, Reviewer};
 use crate::gateway::Lock;
 use crate::lore::history::Diff;
 
@@ -193,4 +193,51 @@ fn the_merge_message_names_the_branch_and_keeps_only_quote_safe_title_characters
     assert_eq!(merge_message("fog", "\"$`!\""), "Merge fog");
     let long = merge_message("fog", &"a".repeat(200));
     assert_eq!(long, format!("Merge fog: {}", "a".repeat(72)));
+}
+
+fn both_sides(own: usize, linked: usize, cut: bool) -> String {
+    let paths = if own == 0 { Vec::new() } else { vec!["a".to_string()] };
+    let reads = Reads { mergeability: Mergeability::Conflicts { paths, own, linked, cut }, locks: None };
+    merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).mergeable.both_sides
+}
+
+#[test]
+fn the_conflicts_detail_counts_the_files_changed_on_both_sides() {
+    assert_eq!(both_sides(1, 0, false), "1 file changed on both sides.");
+    assert_eq!(both_sides(3, 0, true), "At least 3 files changed on both sides.");
+    assert_eq!(both_sides(0, 2, false), "Files changed on both sides.");
+}
+
+fn row(handle: &str) -> HeldRow {
+    HeldRow { path: "Maps/A.umap".to_string(), handle: handle.to_string(), initials: String::new(), when: String::new() }
+}
+
+#[test]
+fn the_locked_detail_names_each_holder_once_and_counts_the_locks() {
+    let tail_one = "Ask them to release it; the merge push may wait on the lock.";
+    let tail_many = "Ask them to release them; the merge push may wait on the locks.";
+    assert_eq!(locked_detail(&[row("bob")], false, false), format!("bob holds a lock on a changed file. {tail_one}"));
+    assert_eq!(locked_detail(&[row("bob"), row("bob")], false, false), format!("bob holds locks on 2 changed files. {tail_many}"));
+    let three = [row("bob"), row("cy"), row("dee"), row("cy")];
+    assert_eq!(locked_detail(&three, false, false), format!("bob, cy and dee hold locks on 4 changed files. {tail_many}"));
+    assert_eq!(locked_detail(&[row("bob"), row("")], false, false), format!("bob and others hold locks on 2 changed files. {tail_many}"));
+    assert_eq!(locked_detail(&[row("bob")], true, false), format!("bob holds locks on changed files. {tail_many}"), "more: no count");
+    assert_eq!(locked_detail(&[row("bob")], false, true), format!("bob holds a lock on a file on the branch. {tail_one}"));
+    assert_eq!(locked_detail(&[row("bob"), row("bob")], false, true), format!("bob holds locks on 2 files on the branch. {tail_many}"));
+    assert_eq!(locked_detail(&[row(""), row("")], false, false), "", "no holder named, no detail");
+    assert_eq!(locked_detail(&[], true, false), "");
+}
+
+fn reviewer(handle: &str, state: &str) -> Reviewer {
+    Reviewer { user_id: format!("id-{handle}"), handle: handle.to_string(), state: state.to_string() }
+}
+
+#[test]
+fn a_requested_reviewer_is_pending_and_one_without_a_handle_is_left_out() {
+    let reviewers = [reviewer("ann", "requested"), reviewer("", "requested"), reviewer("bob", "approved"), reviewer("cy", "changes_requested")];
+    let reads = Reads { mergeability: Mergeability::Clean, locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, "", Some(reads), "/r", |at| at.to_string());
+    assert_eq!(shown.pending, ["ann"]);
+    assert_eq!((shown.approved.as_slice(), shown.changes.as_slice()), (&["bob".to_string()][..], &["cy".to_string()][..]));
+    assert!(!shown.pending.iter().any(|h| h.starts_with("id-")), "names, never ids: {:?}", shown.pending);
 }

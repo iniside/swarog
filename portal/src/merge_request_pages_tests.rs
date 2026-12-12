@@ -669,7 +669,6 @@ async fn with_the_diff_unread_every_lock_others_hold_on_the_branch_counts_and_th
     let shown = merge_box(&body);
     for text in [
         "2 files locked by others on the branch; the changed files could not be read",
-        "Bob#5678 holds locks on 2 files on the branch. Ask them to release them; the merge push may wait on the locks.",
         "Theirs.umap",
         "Elsewhere.umap",
     ] {
