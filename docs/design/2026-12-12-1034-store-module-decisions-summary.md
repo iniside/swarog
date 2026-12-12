@@ -80,6 +80,38 @@ intermediary in sandbox mode.
 4. Minimal `shipping`.
 5. Demo storefront (a `demos/*` app: catalog, cart, checkout, my orders) and admin pages, with mockups.
 
+## ERP integration (proposed, not yet approved)
+
+**Why it matters:** a real customer will already have some stock/order system, and integrating with it will be
+the actual job. So the store is designed around external systems from the start, not as a self-contained shop
+with integrations bolted on later.
+
+- **Same pattern as payments:** one ERP adapter trait with implementations (`fake` for tests and split-proof,
+  then real ones). `store` itself does not change per ERP.
+- **With an ERP connected, the ERP is the source of truth** for products and stock: they reach `store` as a
+  projection (polling through `scheduler`, webhooks where the ERP has them). Reservations at order time stay in
+  `store`.
+- **Orders out:** after payment, a subscriber to the order-paid event pushes the order into the ERP as a sales
+  order, with an idempotency key. The ERP can send the shipment status back, replacing the manual "mark shipped"
+  in admin.
+- **Without an ERP**, `store` runs its own simple stock behind the same trait.
+
+Candidates, from our knowledge and not yet checked against current vendor docs:
+
+| System | API access | For the demo |
+|---|---|---|
+| Odoo Community | open source, Docker, external JSON/XML-RPC API (newer versions add a JSON API) | first adapter |
+| ERPNext (Frappe) | open source, REST API, Docker | alternative |
+| MS Dynamics 365 Business Central | REST/OData, trial and sandbox tenants | possible, trials expire |
+| SAP S/4HANA | OData; the public SAP Business Accelerator Hub sandbox is mostly read-only | real system needs a licence |
+| NetSuite | REST, needs an account (partner programme) | hard |
+| Comarch Optima/XL, Symfonia, enova365, Subiekt | mostly Windows, SDK/COM or paid add-ons (e.g. Sfera for Subiekt), usually done through vendor partners | effectively closed |
+| BaseLinker | open token API, common in Polish e-commerce | not an ERP but an order/stock hub; good demo value |
+
+**Demo scenario:** Odoo in Docker on the demo host next to Swarog. Change the slipper stock in Odoo and the shop
+shows the new count; a customer buys; a sales order appears in Odoo and its stock drops; mark it shipped in Odoo
+and the customer sees "shipped".
+
 ## Known hard parts
 
 - Refunds and chargebacks: revoking DLC and taking back items is easy; currency already spent is not, because
@@ -91,6 +123,8 @@ intermediary in sandbox mode.
 - Receipt validation needs outbound HTTP with operator secrets.
 
 ## Open questions for the owner
+
+- Which ERP adapter comes first (Odoo proposed) and where it sits in the order of work.
 
 - Which intermediary to start with (Stripe has the best test mode and supports BLIK; PayU or Przelewy24 are the
   local options).
