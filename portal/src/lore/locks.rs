@@ -10,12 +10,11 @@
 //! as a lock's path, so the path the pages show and the one sent here are one form. Paths arrive
 //! here as the pages route them; a leading `/` is dropped, as Lore's relative paths have none.
 
-use lore_wire::lore::model::v1::Branch;
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
 use lore_wire::urc::lock::{Lock, LockRequest, QueryRequest, Resource, UnlockRequest};
 use tonic::codegen::Bytes;
 
-use super::{Listing, Lore, LoreError, RepositoryId};
+use super::{Lore, LoreError, RepositoryId};
 
 /// `path` as Lore keeps a lock's description: no leading `/`.
 pub(crate) fn lock_path(path: &str) -> &str {
@@ -28,18 +27,6 @@ pub(crate) fn resource(branch: Bytes, path: &str) -> Resource {
     let path = lock_path(path);
     let hash = Bytes::copy_from_slice(blake3::hash(path.as_bytes()).as_bytes());
     Resource { branch, hash, description: path.to_string() }
-}
-
-/// The id of the branch named `name` in `branches`, the repository's branch listing; a name not
-/// there is not found.
-pub(crate) fn branch_named(branches: &Listing<Branch>, name: &str) -> Result<Bytes, LoreError> {
-    match branches.entries.iter().find(|branch| branch.name == name) {
-        Some(branch) => Ok(branch.id.clone()),
-        None => {
-            tracing::warn!("no branch named {name:?} in the repository's branch listing");
-            Err(LoreError::NotFound)
-        }
-    }
 }
 
 /// Whether the user `user_id` holds `lock`: the owner id against theirs, compared as

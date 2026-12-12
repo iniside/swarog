@@ -14,7 +14,7 @@ use tonic::codegen::Bytes;
 
 use super::content::Content;
 use super::history::{Diff, Divergence, History, HistoryQuery, RevisionRef};
-use super::locks::{branch_named, holds};
+use super::locks::holds;
 use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::auth::public;
@@ -258,10 +258,10 @@ impl<'a> Repo<'a> {
 /// The lock calls ([`super::locks`]) on the session's token for the repository.
 #[expect(dead_code, reason = "the lock pages call these from Step 9b of the lore-portal-portal-only plan")]
 impl Repo<'_> {
-    /// The id of the branch named `name`, from the repository's branch listing; a name not there is
-    /// not found.
+    /// The id of the branch named `name`, from `BranchGet` by name rather than the capped listing,
+    /// so a branch past [`super::LISTING_CAP`] resolves too; a name not there is not found.
     pub(crate) async fn branch_id(&self, name: &str) -> Result<Bytes, BrowseError> {
-        Ok(branch_named(&self.branches().await?, name)?)
+        Ok(self.branch(BranchQuery::Name(name.to_string())).await?.id)
     }
 
     /// The locks on the branch with id `branch`, of the path `description` alone when given; see

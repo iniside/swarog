@@ -4,7 +4,7 @@
 //! CA, and the session binding (the login token for the gateway's list, which loreserver's own list
 //! refuses, the exchanged token for a repository, no call for a repository the user may not read).
 //! The lock calls: the resource Lore's CLI builds, a release of the resource `Query` answered, a
-//! branch name resolved through the listing, and "mine" ignoring the owner id's case. The history
+//! branch name resolved through `BranchGet` by name, and "mine" ignoring the owner id's case. The history
 //! calls' own behaviour is in `history::tests`.
 
 use std::future::Future;
@@ -18,6 +18,7 @@ use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::{
     DiffPartition, NodeType, Revision, RevisionTreeHeader, RevisionTreeResponse, TreeNode, TreeRevision,
 };
+use lore_wire::urc::lock::{Lock as LoreLock, QueryRequest, Resource};
 use tonic::codegen::Bytes;
 use tonic::Code;
 use url::Url;
@@ -25,7 +26,6 @@ use url::Url;
 use super::browse::{repositories, BrowseError, Repo};
 use super::content::Content;
 use super::fake_lore::{FakeLore, Seen};
-use lore_wire::urc::lock::{Lock as LoreLock, QueryRequest, Resource};
 use super::history::{HistoryQuery, RevisionRef};
 use super::linked::Link;
 use super::{BranchQuery, Lookup, Lore, LoreError, RepositoryId, TreeEntry, TreeQuery, LISTING_CAP};
@@ -641,7 +641,7 @@ async fn a_release_of_a_path_nobody_holds_sends_no_unlock() {
 }
 
 #[tokio::test]
-async fn a_branch_name_becomes_its_id_through_the_listing_and_an_unknown_one_is_not_found() {
+async fn a_branch_name_becomes_its_id_through_branch_get_and_an_unknown_one_is_not_found() {
     let issuer = FakeIssuer::start().await;
     let fake = stocked();
     let (portal, session, _gateway) = signed_in(&issuer, &fake).await;
@@ -651,7 +651,7 @@ async fn a_branch_name_becomes_its_id_through_the_listing_and_an_unknown_one_is_
     let unknown = repo.branch_id("gone").await;
     assert!(matches!(unknown, Err(BrowseError::NotFound)), "{unknown:?}");
     let methods: Vec<_> = fake.seen().iter().map(|call| call.method).collect();
-    assert_eq!(methods, ["BranchList", "BranchList"]);
+    assert_eq!(methods, ["BranchGet", "BranchGet"], "by name, never the capped listing");
 }
 
 #[tokio::test]
