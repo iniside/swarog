@@ -1618,12 +1618,10 @@ impl Store {
                      OR (CASE WHEN EXISTS (SELECT 1 FROM accounts.agents ag WHERE ag.agent_id = p.id) \
                               THEN 'agent' ELSE 'user' END) = $11) \
                 AND ($12::text IS NULL \
-                     OR EXISTS (SELECT 1 FROM accounts.suspensions s \
-                                 WHERE s.user_id = p.id \
-                                    OR s.user_id = (SELECT parent_id FROM accounts.agents WHERE agent_id = p.id)) \
-                        = ($12 = 'suspended')) \
+                     OR {suspended} = ($12 = 'suspended')) \
               ORDER BY p.created_at DESC, p.id DESC \
-              LIMIT $9"
+              LIMIT $9",
+            suspended = agents::suspended_sql("p.id")
         )))
         .bind(needle)
         .bind(id)

@@ -1237,7 +1237,8 @@ impl AccountsAdmin {
     /// suspended by its own row is NoOp.
     async fn suspend(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let user = bound_user(req.entity.as_ref())?;
-        if self.state(user).await?.own_suspension.is_some() {
+        let own = self.state(user).await?.own_suspension;
+        if own.is_some_and(|by| by.starts_with("operator:")) {
             return Ok(InvokeOutcome::NoOp { message: "The account is already suspended".to_string() });
         }
         self.svc.suspend_user(user, &format!("operator:{}", req.operator)).await?;

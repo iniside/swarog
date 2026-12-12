@@ -38,6 +38,8 @@ pub(crate) struct AccountState {
     pub own_suspension: Option<String>,
     /// The `suspended_by` of its parent's suspension (an agent only).
     pub parent_suspension: Option<String>,
+    /// [`suspended_sql`] evaluated for the account: the one rule, read in the same statement.
+    pub is_suspended: bool,
 }
 
 impl AccountState {
@@ -47,8 +49,20 @@ impl AccountState {
 
     /// Suspended by its own row or its parent's: the predicate of [`Store::suspended_tx`].
     pub fn suspended(&self) -> bool {
-        self.own_suspension.is_some() || self.parent_suspension.is_some()
+        self.is_suspended
     }
+}
+
+/// The one suspension rule as a SQL boolean over a uuid expression: the account has a
+/// `suspensions` row, or its parent has one. `id_expr` must be a trusted literal.
+/// [`Store::suspended_tx`], the users page's status filter and
+/// [`Store::account_states`] all build on it.
+pub(crate) fn suspended_sql(id_expr: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM accounts.suspensions s \
+          WHERE s.user_id = {id_expr} \
+             OR s.user_id = (SELECT parent_id FROM accounts.agents WHERE agent_id = {id_expr}))"
+    )
 }
 
 impl Store {
@@ -58,27 +72,29 @@ impl Store {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows: Vec<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
-            sqlx::query_as(
-                "SELECT u.id::text, a.parent_id::text, p.display_name, p.discriminator, own.suspended_by, par.suspended_by \
+        let rows: Vec<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT u.id::text, a.parent_id::text, p.display_name, p.discriminator, own.suspended_by, par.suspended_by, \
+                        {} \
                    FROM accounts.users u \
                    LEFT JOIN accounts.agents a ON a.agent_id = u.id \
                    LEFT JOIN accounts.users p ON p.id = a.parent_id \
                    LEFT JOIN accounts.suspensions own ON own.user_id = u.id \
                    LEFT JOIN accounts.suspensions par ON par.user_id = a.parent_id \
                   WHERE u.id = ANY($1::uuid[])",
-            )
+                suspended_sql("u.id")
+            )))
             .bind(&ids)
             .fetch_all(&self.pool)
             .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, parent_id, name, discriminator, own_suspension, parent_suspension)| {
+            .map(|(id, parent_id, name, discriminator, own_suspension, parent_suspension, is_suspended)| {
                 let parent = parent_id.map(|pid| {
                     let handle = render_handle(name.as_deref().unwrap_or_default(), discriminator.as_deref().unwrap_or_default());
                     (pid, handle)
                 });
-                (id, AccountState { parent, own_suspension, parent_suspension })
+                (id, AccountState { parent, own_suspension, parent_suspension, is_suspended })
             })
             .collect())
     }
@@ -240,11 +256,7 @@ impl Store {
         if !is_canonical_uuid(user_id) {
             return Ok(false);
         }
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM accounts.suspensions s \
-              WHERE s.user_id = $1::uuid \
-                 OR s.user_id = (SELECT parent_id FROM accounts.agents WHERE agent_id = $1::uuid))",
-        )
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT {}", suspended_sql("$1::uuid"))))
         .bind(user_id)
         .fetch_one(&mut *conn)
         .await

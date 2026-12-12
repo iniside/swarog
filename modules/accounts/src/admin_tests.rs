@@ -236,7 +236,14 @@ async fn users_table_refuses_an_unknown_provider_an_overlong_search_and_a_bad_cu
     let admin = AccountsAdmin::new(svc);
     let long = "x".repeat(MAX_NEEDLE_BYTES + 1);
     let past_exact = format!("{}.{NO_USER}", (1_i64 << 53) + 1);
+    let filtered = |key: &str, value: &str| {
+        let mut q = users_query(None, None, None);
+        q.params.insert(key.to_string(), value.to_string());
+        q
+    };
     let cases = [
+        ("invalid kind", filtered("kind", "robot")),
+        ("invalid status", filtered("status", "banned")),
         ("unknown provider", users_query(None, Some("steam"), None)),
         ("overlong search", users_query(Some(&long), None, None)),
         ("cursor without a dot", users_query(None, None, Some("123".to_string()))),
@@ -560,6 +567,40 @@ async fn operator_suspend_and_enable_cover_agents_and_show_in_the_panels() {
     assert!(is_ok(&enabled));
     assert!(!after[&pid].suspended() && !after[&agent.id].suspended());
     assert!(matches!(enable_modal, Ok(Then::Confirm(_))));
+}
+
+/// An operator suspend of an agent its parent disabled takes the row over (`operator:<login>`),
+/// so the parent's enable no longer lifts it.
+#[tokio::test(flavor = "multi_thread")]
+async fn operator_suspend_takes_over_a_parents_suspension_of_its_agent() {
+    use accountsapi::AgentAccounts as _;
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let admin = AccountsAdmin::new(Arc::clone(&svc));
+    let pid = svc
+        .register(format!("adm-take-{}@test.local", suffix()), "pw".into(), "AdmTake".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
+    let agent = svc.create_agent(opsapi::Identity::user(&pid), "AdmTakeBot".into()).await.unwrap();
+    svc.disable_agent(opsapi::Identity::user(&pid), agent.id.clone()).await.unwrap();
+    let by_of = || sqlx::query_scalar::<_, String>("SELECT suspended_by FROM accounts.suspensions WHERE user_id = $1::uuid")
+        .bind(&agent.id)
+        .fetch_one(&pool);
+    let before = by_of().await.unwrap();
+    let suspended = admin.invoke(user_call("suspend", &agent.id, "ops")).await.unwrap();
+    let after = by_of().await.unwrap();
+    let again = admin.invoke(user_call("suspend", &agent.id, "ops")).await.unwrap();
+    let enable = svc.enable_agent(opsapi::Identity::user(&pid), agent.id.clone()).await;
+    let still = by_of().await.unwrap();
+    cleanup_family(&pool, &pid).await;
+
+    assert_eq!(before, "parent");
+    assert!(is_ok(&suspended), "the operator's suspend is not a NoOp over the parent's");
+    assert_eq!(after, "operator:ops");
+    assert!(matches!(again, InvokeOutcome::NoOp { .. }), "a second operator suspend");
+    assert!(enable.is_err(), "the parent's enable must not lift an operator's suspension");
+    assert_eq!(still, "operator:ops");
 }
 
 #[tokio::test]
