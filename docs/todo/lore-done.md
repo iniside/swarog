@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-12
 
+- [x] **Error pages name the status code and request id** (2026-12-12, lore-portal-portal-only step 10b)
+  The portal mints a request id per request (header `x-request-id`, the log span of the request); the Unavailable
+  and Failed pages and the sign-in 502/503 banner name the status code and that id, with Retry to the same URL.
 - [x] **Sign-in page details** (2026-12-12, lore-portal-portal-only step 10a)
   The callback answers a "Finishing sign-in" page (meta refresh and a link to the page asked for), and optional
   `PORTAL_DISPLAY_NAME` names the deployment in the sign-in h1.

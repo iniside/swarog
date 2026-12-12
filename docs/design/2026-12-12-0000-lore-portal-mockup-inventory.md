@@ -549,7 +549,7 @@ tokens. Roadmap Step 12c (`docs/plans/2026-11-24-0004-lore-integration-roadmap-p
 | Not found, signed out (lock icon, "Repository" head, Sign in) | 105 | `state.html:4-12` | ok |
 | Repository name in that panel head | 105 | none (on purpose) | missing (recorded) |
 | Empty | 105 | per page (`repositories.html:41`, `repo-empty.html`) | ok |
-| Error with status code and request id | 105 | "Lore is not answering" / "Could not load this page" + Retry | differs |
+| Error with status code and request id | 105 | `state.html`: "The request failed with 503. Request id req:…" + Retry (`browse_pages.rs` `state_page`, `request_id.rs`) | ok |
 | Denied ("You have no access to this repository", Maintainers list) | 105 | the generic not-found state | differs |
 | Loading | 105 | none (server-rendered pages) | missing |
 | Stale banner + Retry on a panel | 105 | none | missing |
@@ -821,7 +821,7 @@ The templates are in `modules/accounts/src/web/templates/`, so even A here chang
 | Item | Bucket | What it takes | Evidence |
 |---|---|---|---|
 | Repository name in the signed-out head | owner decision (recorded) | Left out: it reveals the repository exists | `portal/src/templates/state.html:4-6` |
-| Error status code; request id | B (C for a Swarog id) | `failed()` maps codes; the portal mints its own id | `portal/src/browse_pages.rs:75-80` |
+| Error status code; request id | done (lore-portal-portal-only step 10b) | The portal mints its own id per request; Unavailable and Failed pages name code and id | `portal/src/request_id.rs` |
 | Denied with Maintainers list | C: lore, review | A signed-in caller without read gets a denied answer; a public read of the maintainers (decision 2) | `.claude/rules/domain-modules.md` (lore, review) |
 | Loading | A, or drop | Server-rendered pages show no skeleton | |
 | Stale banner + Retry | B / C | B banner on a failed secondary read; "data from N min ago" needs a portal cache or an as-of time on lore's data (hypothesis) | `portal/src/templates/my-locks.html:21` |
