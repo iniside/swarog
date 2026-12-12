@@ -130,9 +130,6 @@ _None._
 - [ ] **The merge box reads the diff on every page view**
   Each view of an open merge request's Conversation page streams the whole `RevisionDiff` (up to 1,000 entries) to
   decide mergeability. A cache keyed by the two heads, or a conflicts-only read, would spare loreserver.
-- [ ] **No stale badge on the merge box's locks**
-  The portal's `Lock` carries the stale flag, but the merge box (`portal/src/merge_box.rs`) does not show it, so a stale
-  lock counts like a live one.
 - [ ] **The merge box's conflict list is not capped**
   Every conflicting path is listed, up to the diff's 1,000 entries; a long list has no "show more".
 - [ ] **The paths hidden in linked content are not capped**
@@ -195,7 +192,7 @@ _None._
 Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
 
 - [ ] **Compare page layout and details**
-  Lock badge, the summary strip's ahead/behind, binary and contributors, already-open banner, the revisions
+  The summary strip's ahead/behind, binary and contributors, already-open banner, the revisions
   table's Files column, Show all: mockup `compare.html:87,90-104`; portal `compare.html:34-88`. [Compare](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#compare).
 - [ ] **Merge request lists: New button and footer breakdown**
   Mockup `merge-requests.html:103,132`; portal lists line 26. Previous links the first page; a real one needs a
@@ -208,14 +205,9 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
 - [ ] **Merge request files: header, summary and file tree**
   Mockup `merge-request-files.html:103-135`; portal `merge-request-files.html:37-89`.
   [Merge request files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-files).
-- [ ] **Merge request files: lock info in diffs**
-  Mockup `merge-request-files.html:148-149`; portal `file-diff.html:6-58`.
-  [Merge request files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-files).
 - [ ] **Merge box states**
   Mockup `merge-box-states.html:105-115`; portal `merge-request.html:118-167`. The protected-target state needs
-  protection read back. Open: the changes detail quoting the verdict comment, the kind per conflicting file, "1 by
-  you" in the locks check (the sidebar lists your own locks as "you"), the stale badge on lock rows, the closed
-  "source branch still exists" detail. [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
+  protection read back. Open: the changes detail quoting the verdict comment and the kind per conflicting file. [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
 - [ ] **Revision comments** [C]
   Owner, 2026-12-12: line and file comments on a revision outside a merge request (mockup `revision.html`). Review
   comments belong to a merge request today; which module stores revision comments is decided in the plan.

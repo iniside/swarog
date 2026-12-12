@@ -277,7 +277,7 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | Base / Head refpickers in a compare bar | 81-83 | none; a "Pick a branch" list panel for the head only (55-66) | missing (recorded) |
 | Swap (ghost, in the bar) | 84 | 36 | ok |
 | "Can merge without conflicts" badge | 86 | 39 (`mergeability-text.html`) | ok |
-| "1 file locked by diego.r" badge | 87 | none | missing |
+| "1 file locked by diego.r" badge | 87 | `compare.html`, the head branch's locks on changed files under the count budget (lore-portal-portal-only step 4) | ok |
 | Create merge request (in the bar) | 88 | 42 | ok |
 | Summary strip (ahead, behind, files, binary ±, lines, contributors) | 90-98 | 46-51, files and lines only | differs |
 | "This branch already has an open merge request !42" banner | 100 | none | missing |
@@ -322,7 +322,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Heading "New merge request" | 100 | 14 | ok |
 | Line "Into ashfall-game" | 101 | 15 | ok |
 | Into / From branch pickers | 105-107 | 24-26, selects over the branch names; free-text inputs when the listing is cut | ok |
-| Badge "Can merge without conflicts" | 108 | none | missing (B: needs a merge read) |
+| Badge "Can merge without conflicts" | 108 | `merge-request-new.html`, after the From picker (lore-portal-portal-only step 4) | ok |
 | "Open full compare" link | 110 | 28 | ok |
 | Two-column layout, form with field labels | 112-117 | 30-55, labelled fields in one column; no right column | differs (the right column is the Change summary, B) |
 | Write / Preview switch and markdown preview | 120-130 | 37, plain textarea | missing |
@@ -333,7 +333,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Cancel button | 144 | 50 | ok |
 | Create merge request button | 145 | 51 | ok |
 | Change summary panel (ahead/behind, files, lines, binary, file list) | 151-167 | none | missing (B: no data in `NewPage`) |
-| "1 file is locked by someone else" panel | 168-171 | none | missing (B: no data in `NewPage`) |
+| "1 file is locked by someone else" panel | 168-171 | `merge-request-new.html`, under the form (no right column yet), no lock id (lore-portal-portal-only step 4) | differs |
 | Refusal / already-open banner with link | none | 18-20 | extra |
 
 ## Merge request
@@ -390,7 +390,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Review button in the summary row | 115 | none | missing |
 | "Filter changed files" box | 119 | none | missing |
 | File tree grouped by folder, selected row marked | 120-135 | 80-89, a flat list of full paths | differs |
-| Viewed check and lock icon per file in the list | 124-130 | `file-row.html:2`, ± instead | missing |
+| Viewed check and lock icon per file in the list | 124-130 | `file-row.html:2`, ± instead; the lock shows on each file's diff head (see the banner rows) | missing |
 | File header: status, path, ± | 138 | `file-diff.html:6` | ok |
 | "Comment on file" button | 138 | `file-diff.html:10` | ok |
 | Mark viewed button (POST) | 138, 149 | `file-diff.html:11-14` | ok |
@@ -399,8 +399,8 @@ template `portal/src/templates/merge-request-new.html`.
 | Line diff table, hunks, inline thread | 138-147 | `file-diff.html:34-49` | ok |
 | Size change in the asset file head ("93.3 MB → 96.4 MB", "new · 184.2 MB") | 148-150 | `file-diff.html:7-8` | ok |
 | Asset before/after thumbnails, asset facts, new-file strip | 148, 150 | `file-diff.html:54-58`, size and content hash | missing (recorded) |
-| Binary note "Locked by you, lock:L-2290" | 148 | `file-diff.html:58`, no lock info | missing |
-| File banner "Locked by diego.r · lock:L-2291 · 6 h. Ask before merging." | 149 | none | missing |
+| Binary note "Locked by you, lock:L-2290" | 148 | `file-diff.html`, "Locked by you.", no lock id (lore-portal-portal-only step 4) | ok |
+| File banner "Locked by diego.r · lock:L-2291 · 6 h. Ask before merging." | 149 | `file-diff.html`, holder, age and stale badge, no lock id (lore-portal-portal-only step 4) | ok |
 | "5 more files below…" | 151 | 94-96 | ok |
 | Fork-unknown, cut, late, viewed and more-comments banners; threads-elsewhere panel; outdated / whole-file / unplaced sections | none | 48-78, `file-diff.html:17-28` | extra |
 
@@ -421,13 +421,13 @@ template `portal/src/templates/merge-request-new.html`.
 | Conflicts detail "2 files changed on both sides" | 108 | 127 | ok |
 | Kind per conflicting file ("text · 2 hunks", "binary · both sides changed") | 108 | paths only | missing |
 | Locked: title, list of holders with age | 112 | 132-133, 151 | ok |
-| Check "1 file locked by others, 1 by you" and your own locks in the list | 112 | others only; the sidebar lists your own locks as "you" | missing |
-| Stale badge | 112 | none | missing (recorded) |
+| Check "1 file locked by others, 1 by you" and your own locks in the list | 112 | `merge_box.rs`, the split and your own locks after the others' (lore-portal-portal-only step 4) | ok |
+| Stale badge | 112 | lock rows carry a stale badge (lore-portal-portal-only step 4) | ok |
 | "You cannot push to main" (protected target) state | 115 | none | missing |
 | Merged: title, detail | 115 | 120-121 | ok |
 | Merged foot "View merge revision" | 115 | 167, "View merged revision", links the source head | ok (the README renamed it) |
 | Closed: title, Reopen | 115 | 122-123, 159-163 | ok |
-| Closed detail "The source branch … still exists." | 115 | none | missing |
+| Closed detail "The source branch … still exists." | 115 | shown when the source branch was read (lore-portal-portal-only step 4) | ok |
 | Draft and Mergeability unknown states, locks-unreadable check, linked-content conflicts | none | 124-125, 130-131 | extra |
 
 ## Repository locks
