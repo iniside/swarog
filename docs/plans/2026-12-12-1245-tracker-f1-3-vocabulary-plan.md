@@ -108,8 +108,11 @@ accept file and no crawl); Weles (`weles/fleet.split.toml` is not edited); demos
   its items `ORDER BY id FOR UPDATE` before its `DELETE`. Never hold a vocabulary row
   `FOR UPDATE` while waiting for an item.
 - Timeouts of a remap: it runs in a `Pipe::transaction` (no session `lock_timeout`) that sets
-  `SET LOCAL lock_timeout = '5s'` and `SET LOCAL statement_timeout = '5min'`; hitting either rolls
-  everything back (one transaction) and answers Unavailable ("items busy, retry"). While it runs, an
+  `SET LOCAL lock_timeout = '2s'` and `SET LOCAL statement_timeout = '7s'`, below the portal's
+  `controlplane::INVOKE_DEADLINE` (10 s); hitting either rolls everything back (one transaction)
+  and answers Unavailable ("items busy, retry"). A rename's three transactions share one 8 s budget
+  from its start, each setting `lock_timeout` min(2 s, remaining) and `statement_timeout` the
+  remaining time: a timeout in the first answers Busy, after it RenameUnfinished. While it runs, an
   item write touching a locked item waits its own 250 ms and answers Unavailable, as under any held
   item lock today; the page says a remap briefly blocks writes to the items it rewrites.
 - Every function that checks the count cap and writes takes `LOCK TABLE` first, before any row

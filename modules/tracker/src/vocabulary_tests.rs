@@ -1,5 +1,7 @@
 //! The vocabulary read against the local Postgres.
 
+use std::time::{Duration, Instant};
+
 use opsapi::{Identity, Status};
 use pgpipe::tokio_postgres::types::Type;
 use trackerapi::{Items, User, VocabularyValue, CONTRIBUTOR_ROLE};
@@ -7,6 +9,9 @@ use trackerapi::{Items, User, VocabularyValue, CONTRIBUTOR_ROLE};
 use crate::service::MISSING_USER;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB};
 use crate::vocabulary_store::{self as store, Kind, Outcome, ValueRow, MAX_PRIORITIES};
+
+/// A remap or rename step blocked on a lock answers once its 2 s lock wait runs out, so before this.
+const ANSWERED_WITHIN: Duration = Duration::from_millis(3500);
 
 /// Rows this file inserts, with every `vt-` name; deleted before and after each test, so the seeded
 /// vocabulary stays as `migrate` left it for the other tests.
@@ -601,13 +606,16 @@ async fn a_remap_blocked_past_its_lock_timeout_is_busy_and_writes_nothing() {
         .execute(&mut *holder)
         .await
         .unwrap();
+    let started = Instant::now();
     let busy = f.remap(Kind::Type, "vt-src", "vt-dst").await;
+    let took = started.elapsed();
     holder.rollback().await.unwrap();
     let items_after = f.item_rows().await;
     let history_after = f.history().await;
     f.clear_items().await;
     f.clear_test_values().await;
     assert_eq!(busy, Outcome::Busy);
+    assert!(took < ANSWERED_WITHIN, "the remap gave up after its 2 s lock wait, took {took:?}");
     assert_eq!((items_after, history_after), (items_before, history_before));
 }
 
@@ -766,7 +774,9 @@ async fn a_rename_cut_off_after_its_first_transaction_leaves_a_state_remap_and_d
         .execute(&mut *holder)
         .await
         .unwrap();
+    let started = Instant::now();
     let cut = f.rename(Kind::Type, "vt-old", "vt-new").await;
+    let took = started.elapsed();
     holder.rollback().await.unwrap();
     let old = f.value_row(Kind::Type, "vt-old").await;
     let new = f.value_row(Kind::Type, "vt-new").await;
@@ -779,12 +789,33 @@ async fn a_rename_cut_off_after_its_first_transaction_leaves_a_state_remap_and_d
     f.clear_items().await;
     f.clear_test_values().await;
     assert_eq!(cut, Outcome::RenameUnfinished { remapped: None, cause: Box::new(Outcome::Busy) });
+    assert!(took < ANSWERED_WITHIN, "the rename's remap gave up after its 2 s lock wait, took {took:?}");
     let (old, new) = (old.expect("the old value stays"), new.expect("the new value exists"));
     assert_eq!((old.archived, old.version), (true, 2));
     assert_eq!((new.archived, new.version, new.position), (false, 1, 42));
     assert_eq!((items_cut, history_cut), (items_before, history_before));
     assert_eq!((remapped, deleted, old_done), (Outcome::Remapped(1), Outcome::Ok, None));
     assert_eq!(items_done.iter().map(|it| it.2.as_str()).collect::<Vec<_>>(), ["vt-new"]);
+}
+
+#[tokio::test]
+async fn a_rename_blocked_in_its_first_transaction_is_busy_and_writes_nothing() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-old", 42).await;
+    let before = store::values(&f.pipe, Kind::Type).await.unwrap();
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.types WHERE name = 'vt-old' FOR UPDATE").execute(&mut *holder).await.unwrap();
+    let started = Instant::now();
+    let busy = f.rename(Kind::Type, "vt-old", "vt-new").await;
+    let took = started.elapsed();
+    holder.rollback().await.unwrap();
+    let after = store::values(&f.pipe, Kind::Type).await.unwrap();
+    f.clear_test_values().await;
+    assert_eq!(busy, Outcome::Busy);
+    assert!(took < ANSWERED_WITHIN, "begin_rename gave up after its 2 s lock wait, took {took:?}");
+    assert_eq!(after, before);
 }
 
 #[tokio::test]
