@@ -1,0 +1,141 @@
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use super::*;
+use crate::config::Settings;
+use crate::test_support::{profile, run, stub, Seen, TempDir};
+
+const WAIT: Duration = Duration::from_secs(5);
+const BOT: &str = r#"{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","created_at":"2026-12-12T00:00:00Z","suspended":false}"#;
+const BOT_SUSPENDED: &str = r#"{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","created_at":"2026-12-12T00:00:00Z","suspended":true}"#;
+const LIST: &str = r#"[{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","created_at":"2026-12-12T00:00:00Z","suspended":false}]"#;
+const SESSION: &str = r#"{"user_id":"agent-1","token":"agent-access","refresh_token":"agent-refresh","access_expires_in_secs":900}"#;
+
+/// A config root whose default profile `me` is logged in against `base`.
+fn caller(base: &str) -> TempDir {
+    let dir = TempDir::new();
+    let store = dir.store();
+    store.save_profile("me", &profile(base)).unwrap();
+    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
+    let tokens = Tokens { access_token: "parent-access".into(), refresh_token: Some("parent-refresh".into()), expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "me", &tokens).unwrap();
+    dir
+}
+
+fn next(seen: &Receiver<Seen>) -> (String, Value) {
+    let seen = seen.recv_timeout(WAIT).unwrap();
+    assert_eq!(seen.header("authorization"), Some("Bearer parent-access"));
+    assert_eq!(seen.header("x-api-key"), Some("key-1"));
+    let body = if seen.body.is_empty() { Value::Null } else { serde_json::from_str(&seen.body).unwrap() };
+    (seen.line, body)
+}
+
+#[test]
+fn create_posts_the_display_name() {
+    let (base, seen) = stub(vec![(201, BOT)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["agent", "create", "Bot"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim(), "agent Bot#0001 created: agent-1");
+    assert_eq!(next(&seen), ("POST /accounts/agents HTTP/1.1".into(), json!({ "displayName": "Bot" })));
+}
+
+#[test]
+fn list_gets_without_a_body() {
+    let (base, seen) = stub(vec![(200, LIST)]);
+    let dir = caller(&base);
+    let (code, out, _) = run(&dir.env(), &["--json", "agent", "list"]);
+    assert_eq!(code, 0);
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["agents"][0]["id"], "agent-1");
+    assert_eq!(next(&seen), ("GET /accounts/agents HTTP/1.1".into(), Value::Null));
+}
+
+#[test]
+fn disable_enable_and_delete_post_the_agent_id() {
+    let cases = [("disable", 200, BOT_SUSPENDED, "/accounts/agents/disable"), ("enable", 200, BOT, "/accounts/agents/enable"), ("delete", 204, "", "/accounts/agents/delete")];
+    for (verb, status, answer, path) in cases {
+        let (base, seen) = stub(vec![(status, answer)]);
+        let dir = caller(&base);
+        let (code, out, err) = run(&dir.env(), &["agent", verb, "agent-1"]);
+        assert_eq!(code, 0, "{verb}: {err}");
+        assert!(out.contains("agent-1"), "{verb}: {out}");
+        assert_eq!(next(&seen), (format!("POST {path} HTTP/1.1"), json!({ "agentId": "agent-1" })), "{verb}");
+    }
+}
+
+#[test]
+fn a_handle_is_resolved_through_the_list() {
+    let (base, seen) = stub(vec![(200, LIST), (200, BOT_SUSPENDED)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["agent", "disable", "Bot#0001"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("suspended"), "{out}");
+    assert_eq!(next(&seen).0, "GET /accounts/agents HTTP/1.1");
+    assert_eq!(next(&seen), ("POST /accounts/agents/disable HTTP/1.1".into(), json!({ "agentId": "agent-1" })));
+}
+
+#[test]
+fn a_refusal_prints_the_servers_text() {
+    let (base, _seen) = stub(vec![(403, "an agent cannot own agents")]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["agent", "create", "Bot"]);
+    assert_eq!((code, err.trim()), (1, "an agent cannot own agents"));
+}
+
+#[test]
+fn a_session_lands_in_a_new_target_profile_never_the_callers() {
+    let (base, seen) = stub(vec![(201, SESSION)]);
+    let dir = caller(&base);
+    let store = dir.store();
+    let (code, out, err) = run(&dir.env(), &["--json", "agent", "session", "agent-1", "--profile", "bot"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({ "profile": "bot", "agent": "agent-1", "profile_created": true }));
+    assert_eq!(next(&seen), ("POST /accounts/agents/session HTTP/1.1".into(), json!({ "agentId": "agent-1", "clientId": "tracker-cli" })));
+
+    let target = store.profile("bot").unwrap().unwrap();
+    assert_eq!((target.gateway.as_str(), target.api_key.as_str(), target.client_id.as_str()), (base.as_str(), "key-1", "tracker-cli"));
+    let tokens = auth::load(&store, "bot").unwrap().unwrap();
+    assert_eq!((tokens.access_token.as_str(), tokens.refresh_token.as_deref()), ("agent-access", Some("agent-refresh")));
+    assert!(tokens.expires_at >= auth::now_secs() + 890);
+    assert_eq!(auth::load(&store, "me").unwrap().unwrap().access_token, "parent-access", "the caller's tokens changed");
+    assert_eq!(store.settings().unwrap().default_profile.as_deref(), Some("me"));
+}
+
+#[test]
+fn a_session_for_an_existing_target_uses_its_client_id() {
+    let (base, seen) = stub(vec![(201, SESSION)]);
+    let dir = caller(&base);
+    let store = dir.store();
+    let mut target = profile(&base);
+    target.client_id = "other-cli".into();
+    store.save_profile("bot", &target).unwrap();
+    let (code, out, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile=bot", "--from", "me"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains("created"), "{out}");
+    assert_eq!(next(&seen).1, json!({ "agentId": "agent-1", "clientId": "other-cli" }));
+    assert_eq!(auth::load(&store, "bot").unwrap().unwrap().access_token, "agent-access");
+    assert_eq!(auth::load(&store, "me").unwrap().unwrap().access_token, "parent-access");
+}
+
+#[test]
+fn a_session_into_the_calling_profile_is_refused_before_any_request() {
+    let (base, seen) = stub(vec![(201, SESSION)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "me"]);
+    assert_eq!(code, 2, "{err}");
+    let (code, _, _) = run(&dir.env(), &["agent", "session", "agent-1"]);
+    assert_eq!(code, 2, "no target profile");
+    assert!(seen.try_recv().is_err());
+    assert_eq!(auth::load(&dir.store(), "me").unwrap().unwrap().access_token, "parent-access");
+}
+
+#[test]
+fn a_target_on_another_gateway_is_refused_before_any_request() {
+    let (base, seen) = stub(vec![(201, SESSION)]);
+    let dir = caller(&base);
+    dir.store().save_profile("bot", &profile("http://elsewhere.example")).unwrap();
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(seen.try_recv().is_err());
+    assert!(auth::load(&dir.store(), "bot").unwrap().is_none());
+}

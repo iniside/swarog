@@ -81,6 +81,21 @@ pub fn bearer(store: &Store, name: &str, profile: &Profile, http: &reqwest::bloc
     Ok(rotated.access_token)
 }
 
+/// Writes (`Some`) or deletes (`None`) the profile's tokens under its refresh lock, so a
+/// refresh already holding the lock with the old family finishes first, and one waiting for it
+/// re-reads the new tokens instead of refreshing the old family over them.
+pub fn replace(store: &Store, name: &str, tokens: Option<&Tokens>) -> Result<(), Fail> {
+    let _lock = Lock::acquire(&store.lock_path(name), LOCK_DEADLINE)?;
+    match tokens {
+        Some(tokens) => save(store, name, tokens),
+        None => match fs::remove_file(store.tokens_path(name)) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(Fail::failed(format!("{}: {err}", store.tokens_path(name).display()))),
+        },
+    }
+}
+
 #[derive(Deserialize)]
 struct TokenAnswer {
     access_token: String,
@@ -108,9 +123,15 @@ fn refresh_grant(http: &reqwest::blocking::Client, profile: &Profile, name: &str
             message: format!("token refresh refused for profile `{name}` (HTTP {status}): {}; run `tracker login --profile {name}`", text.trim_end()),
         });
     }
-    let answer: TokenAnswer = serde_json::from_str(&text)
+    token_answer(status, &text)
+}
+
+/// A successful `/token` answer as the tokens to store.
+pub fn token_answer(status: u16, text: &str) -> Result<Tokens, Fail> {
+    let answer: TokenAnswer = serde_json::from_str(text)
         .map_err(|err| Fail::Failed { status: Some(status), message: format!("unreadable token answer: {err}") })?;
-    Ok(Tokens { access_token: answer.access_token, refresh_token: answer.refresh_token, expires_at: now_secs() + answer.expires_in })
+    let refresh_token = answer.refresh_token.filter(|token| !token.is_empty());
+    Ok(Tokens { access_token: answer.access_token, refresh_token, expires_at: now_secs() + answer.expires_in })
 }
 
 /// The profile's refresh lock: a file created exclusively, holding `{pid, at, nonce}`. Dropping

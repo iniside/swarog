@@ -3,7 +3,7 @@
 
 use crate::Fail;
 
-const VALUE_FLAGS: &[&str] = &["profile", "gateway", "api-key-file", "client-id", "project"];
+const VALUE_FLAGS: &[&str] = &["profile", "gateway", "api-key-file", "client-id", "project", "from"];
 const BOOL_FLAGS: &[&str] = &["json"];
 /// Flags every command accepts.
 const GLOBAL_FLAGS: &[&str] = &["profile", "json"];

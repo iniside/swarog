@@ -1,10 +1,12 @@
 //! `tracker`: the agent tracker's command-line client. It speaks plain JSON over HTTP to the
 //! gateway and depends on no workspace crate.
 
+mod agent;
 mod args;
 mod auth;
 mod config;
 mod http;
+mod login;
 mod routes;
 
 #[cfg(test)]
@@ -51,6 +53,14 @@ commands:
   profile add <name> --gateway <origin> --api-key-file <path> [--client-id <id>] [--project <key>]
   profile list
   profile use <name>
+  login
+  logout
+  agent create <role>
+  agent list
+  agent session <agent> --profile <target> [--from <caller>] [--client-id <id>]
+  agent disable|enable|delete <agent>
+
+<agent> is an agent's id or its Name#1234 handle.
 ";
 
 fn main() {
@@ -66,13 +76,13 @@ pub fn run(argv: &[String], env: &config::Env, out: &mut dyn Write, err: &mut dy
         Err(fail) => return report(&fail, false, out, err),
     };
     let ctx = Ctx { env, json: args.json, profile: args.profile.clone() };
-    match dispatch(&ctx, &args, out) {
+    match dispatch(&ctx, &args, out, err) {
         Ok(()) => 0,
         Err(fail) => report(&fail, ctx.json, out, err),
     }
 }
 
-fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write) -> Result<(), Fail> {
+fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Fail> {
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     match words.as_slice() {
         [] | ["help"] => {
@@ -82,6 +92,12 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write) -> Result<(), Fai
         ["profile", "add", rest @ ..] => config::profile_add(ctx, args, rest, out),
         ["profile", "list", rest @ ..] => config::profile_list(ctx, args, rest, out),
         ["profile", "use", rest @ ..] => config::profile_use(ctx, args, rest, out),
+        ["login", rest @ ..] => login::login(ctx, args, rest, out, err),
+        ["logout", rest @ ..] => login::logout(ctx, args, rest, out),
+        ["agent", "create", rest @ ..] => agent::create(ctx, args, rest, out),
+        ["agent", "list", rest @ ..] => agent::list(ctx, args, rest, out),
+        ["agent", "session", rest @ ..] => agent::session(ctx, args, rest, out),
+        ["agent", verb @ ("disable" | "enable" | "delete"), rest @ ..] => agent::change(ctx, args, verb, rest, out),
         _ => Err(Fail::usage(format!("unknown command `{}`", words.join(" ")))),
     }
 }

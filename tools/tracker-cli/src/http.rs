@@ -15,7 +15,6 @@ use crate::{auth, Ctx, Fail};
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Method {
     Get,
     Post,
@@ -26,7 +25,6 @@ pub fn client() -> Result<reqwest::blocking::Client, Fail> {
 }
 
 /// The selected profile with its HTTP client.
-#[allow(dead_code)]
 pub struct Session {
     store: Store,
     name: String,
@@ -34,12 +32,19 @@ pub struct Session {
     http: reqwest::blocking::Client,
 }
 
-#[allow(dead_code)]
 impl Session {
     pub fn open(ctx: &Ctx) -> Result<Self, Fail> {
         let store = Store::open(ctx.env)?;
         let (name, profile) = config::select(ctx, &store)?;
         Ok(Session { store, name, profile, http: client()? })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn profile(&self) -> &Profile {
+        &self.profile
     }
 
     pub fn call(&self, route: &Route, path_args: &[(&str, &str)], body: Option<&Value>) -> Result<Value, Fail> {
