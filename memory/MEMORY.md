@@ -3,6 +3,7 @@
 ## Process / discipline / behavior
 - [Tests cover every touched crate](check-tests-cover-every-touched-crate.md) — match test runs to git show --stat (api/* too) before review; retry choices checked in the brief
 - [No per-step golden bless](no-per-step-golden-bless.md) — feature plans: per-step cargo test only; goldens + verifyctl once at the end
+- [Plan steps fit one agent](plan-steps-fit-one-agent.md) — steps overflowed in F1.2; cap a step at ~one op/mechanism, split big ones before dispatch
 - [Red between plan steps is OK](red-between-plan-steps-ok.md) — gates may be red mid-plan; green only at the plan's end
 - [Splitproof only after code is final](splitproof-only-after-code-is-final.md) — finish and review code steps before any splitproof run
 - [Verify repo state before resuming](verify-repo-state-before-resuming.md) — git log before acting after a gap
