@@ -335,6 +335,19 @@ called.
   `done` clears the claim, a non-member `claimed_for` refused, expiry then takeover, renew after expiry
   without takeover, release by `claimed_for` and by admin, foreign release refused,
   `discovered-from` with and without a token, purge release.
+- Errata (2026-12-12, implementation): `claimed_for` has no `_deleted` mark, since the purge
+  releases a purged user's claim rather than nulling the column alone (entries 14-17,
+  `release-claim`); `renew` bumps no `version` and writes no history, so a heartbeat never
+  makes a concurrent write stale; a claim's history row names `claimed_for` as its
+  `on_behalf_of`; `ready` and `my_claims` answer `CLAIM_SUMMARY_FIELDS` and `ready`'s `next`
+  is always empty. `create` with a `claim_token` locks the claimed item's project `FOR KEY
+  SHARE` and the item `FOR SHARE` before `add_mentions` locks far projects; the token must
+  name an unlapsed claim the caller holds. `unclaim` with a token needs `write` and the
+  lease's token (else Conflict); without one it needs `claimed_for` or project `admin` (else
+  Forbidden), and an item with no claim is Invalid. `my_claims` reads the caller's grants
+  before it decodes the cursor; its cursor is `<caller>|<project>|<n>` and every cursor now
+  splits on its last `|`, so a list cursor given to `my_claims` is malformed and no list test
+  depended on the old split. `claimed_for` is also a list query and presence field.
 
 ### Step 7: decision records [core-implementer, opus]
 - (a) `api/tracker/api`, `modules/tracker/src/{schema,items,store,conformance}.rs`, a new

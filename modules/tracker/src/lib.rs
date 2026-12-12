@@ -33,6 +33,8 @@ mod store;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
+mod claims_tests;
+#[cfg(test)]
 mod schema_tests;
 #[cfg(test)]
 mod areas_tests;

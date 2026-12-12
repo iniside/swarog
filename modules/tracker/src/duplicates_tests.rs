@@ -165,7 +165,7 @@ async fn candidates_are_capped_and_most_similar_first() {
 
 const RAW_CREATE: &str = "SELECT out_status, out_key FROM tracker.create_item($1::uuid, $2, '', 'bug', NULL, '{}'::text[], \
                           NULL, $3::uuid, NULL, $3::uuid, NULL, '', NULL, $4::text[], $5::real, $6::integer, \
-                          '{}'::text[], '{}'::bigint[], false, '{}'::uuid[])";
+                          '{}'::text[], '{}'::bigint[], false, '{}'::uuid[], NULL)";
 
 /// [`RAW_CREATE`] of `title` in `project` by `user` on `conn`.
 async fn raw_create(

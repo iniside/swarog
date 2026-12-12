@@ -65,6 +65,7 @@ async fn each_field_filter_keeps_only_the_items_holding_its_value() {
         .set_state(who(ALICE), full.key.clone(), version, STATE_IN_PROGRESS.into(), none(), none(), none())
         .await
         .unwrap();
+    items(&f).claim(who(ALICE), full.key.clone(), "Bob#0002".into(), String::new(), 0).await.unwrap();
     let only_full = vec![full.key.clone()];
     for query in [
         "state:in-progress",
@@ -76,6 +77,7 @@ async fn each_field_filter_keeps_only_the_items_holding_its_value() {
         "area:backend",
         "owner:Bob#0002",
         "delegate:Bob#0002",
+        "claimed_for:Bob#0002",
         "on_behalf_of:Bob#0002",
         "model:opus",
     ] {
@@ -103,11 +105,15 @@ async fn has_and_no_split_the_items_on_every_presence_field() {
             "area" => new.area = area.id.clone(),
             "owner" => {}
             "delegate" => new.delegate = "Bob#0002".into(),
+            "claimed_for" => {}
             "on_behalf_of" => new.on_behalf_of = "Bob#0002".into(),
             "model" => new.model = "opus".into(),
             other => panic!("no item sets the presence field {other}"),
         })
         .await;
+        if *field == "claimed_for" {
+            items(&f).claim(who(ALICE), item.key.clone(), "Bob#0002".into(), String::new(), 0).await.unwrap();
+        }
         if *field != "owner" {
             sqlx::query("UPDATE tracker.items SET owner = NULL WHERE id = $1::uuid").bind(&item.id).execute(&pool).await.unwrap();
         }
@@ -167,7 +173,7 @@ async fn a_session_similarity_threshold_does_not_change_the_words_match() {
     sqlx::query("SET LOCAL pg_trgm.similarity_threshold = 0.95").execute(&mut *tx).await.unwrap();
     let titles: Vec<String> = sqlx::query_scalar(
         "SELECT out_title FROM tracker.list_items($1::uuid, 9223372036854775807, 10, false, '{}', '{}', '{}', \
-         '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}'::bigint[], $2, $3, true, '{}')",
+         '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}'::bigint[], $2, $3, true, '{}')",
     )
     .bind(&p)
     .bind("login crashs on startp")
@@ -309,7 +315,7 @@ async fn the_caps_and_unknown_names_are_invalid() {
     assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "query: at most 16 tokens"));
     let err = refused("colour:red".into()).await;
     assert_eq!(err.status, Status::Invalid);
-    assert_eq!(err.msg, "query: unknown field colour; one of state, type, priority, flag, area, owner, delegate, on_behalf_of, model, no, has, linked");
+    assert_eq!(err.msg, "query: unknown field colour; one of state, type, priority, flag, area, owner, delegate, claimed_for, on_behalf_of, model, no, has, linked");
     let err = refused("owner:Nobody#9999".into()).await;
     assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "owner: no user has the handle Nobody#9999"));
     let err = refused("state:closed".into()).await;
