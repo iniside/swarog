@@ -552,7 +552,7 @@ tokens. Roadmap Step 12c (`docs/plans/2026-11-24-0004-lore-integration-roadmap-p
 | Error with status code and request id | 105 | `state.html`: "The request failed with 503. Request id req:…" + Retry (`browse_pages.rs` `state_page`, `request_id.rs`) | ok |
 | Denied ("You have no access to this repository", Maintainers list) | 105 | the generic not-found state | differs |
 | Loading | 105 | none (server-rendered pages) | missing |
-| Stale banner + Retry on a panel | 105 | none | missing |
+| Stale banner + Retry on a panel | 105 | `shell.html` banner + Retry (GET only) when a shell count or the lock Query missed (`request_id::left_out`); other budgeted reads do not set it yet | differs |
 | Read-only chip, disabled action with its reason | 105 | none (New merge request shows for any signed-in user, `repo.html:29-31`) | missing |
 | "Folder too large to search"; "Branch not found" + Open default branch; repo-empty Quick start | none | `pages.rs` | extra |
 
@@ -824,7 +824,7 @@ The templates are in `modules/accounts/src/web/templates/`, so even A here chang
 | Error status code; request id | done (lore-portal-portal-only step 10b) | The portal mints its own id per request; Unavailable and Failed pages name code and id | `portal/src/request_id.rs` |
 | Denied with Maintainers list | C: lore, review | A signed-in caller without read gets a denied answer; a public read of the maintainers (decision 2) | `.claude/rules/domain-modules.md` (lore, review) |
 | Loading | A, or drop | Server-rendered pages show no skeleton | |
-| Stale banner + Retry | B / C | B banner on a failed secondary read; "data from N min ago" needs a portal cache or an as-of time on lore's data (hypothesis) | `portal/src/templates/my-locks.html:21` |
+| Stale banner + Retry | done in part (lore-portal-portal-only step 10c) | Shell counts and the lock Query fallback mark the page; the other `COUNT_BUDGET` reads do not yet; no "N min ago" (no portal cache or as-of time) | `portal/src/request_id.rs` |
 | Read-only chip | B | `Repository.actions` without `write` | `portal/src/lore/mod.rs:126-152` |
 | New merge request disabled | C: review | `review.create` requires `write`; the portal disables the button with "Needs write access" (decision 3) | `portal/src/templates/repo.html:29-31` |
 
