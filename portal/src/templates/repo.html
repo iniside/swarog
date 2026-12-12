@@ -23,9 +23,12 @@
 {% block content %}
       <div class="page-head">
         <div class="grow">
-          <h1 class="row" style="gap: 10px"><span class="mono">{{ repo.name }}</span>{% if repo.public %}<span class="badge info">Public</span>{% endif %}</h1>
+          <h1 class="row" style="gap: 10px"><span class="mono">{{ repo.name }}</span>{% if user is defined and user %}<span class="badge {{ repo.access_tone }}">{{ repo.access }}</span>{% endif %}{% if repo.public %}<span class="badge info">Public</span>{% endif %}</h1>
           <div class="muted">{{ repo.description }}</div>
         </div>
+        {%- if user is defined and user and repo.read_only %}
+        <span class="ro-chip">Read only</span>
+        {%- endif %}
         <a class="btn" href="{{ repo.href }}/branches">{{ repo.branches }} {{ "branch" if repo.branches == "1" else "branches" }}</a>
         {%- if user is defined and user %}
         <a class="btn primary" href="{{ repo.href }}/compare">New merge request</a>
@@ -36,7 +39,7 @@
         <a class="tab{% if tab is defined and tab == "history" %} on{% endif %}" href="{{ repo.href }}/history{{ repo.on }}">History</a>
         <a class="tab{% if tab is defined and tab == "branches" %} on{% endif %}" href="{{ repo.href }}/branches">Branches <span class="count">{{ repo.branches }}</span></a>
         <a class="tab{% if tab is defined and tab == "merge-requests" %} on{% endif %}" href="{{ repo.href }}/merge-requests">Merge requests{% if repo.merge_requests is not none %} <span class="count">{{ repo.merge_requests }}</span>{% endif %}</a>
-        <a class="tab{% if tab is defined and tab == "locks" %} on{% endif %}" href="{{ repo.href }}/locks">Locks</a>
+        <a class="tab{% if tab is defined and tab == "locks" %} on{% endif %}" href="{{ repo.href }}/locks">Locks{% if repo.locks is not none %} <span class="count">{{ repo.locks }}</span>{% endif %}</a>
         {%- if repo.settings %}
         <a class="tab{% if tab is defined and tab == "settings" %} on{% endif %}" href="{{ repo.href }}/settings">Settings</a>
         {%- endif %}

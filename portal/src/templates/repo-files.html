@@ -62,7 +62,12 @@
             <div class="panel-body">
               <dl class="props">
                 <dt>Default branch</dt><dd class="mono">{{ repo.default_branch }}</dd>
-                {%- if not user %}
+                {%- if size_on %}
+                <dt>Size on {{ repo.branch }}</dt><dd>{{ size_on }}</dd>
+                {%- endif %}
+                {%- if user %}
+                <dt>Your access</dt><dd><span class="badge {{ repo.access_tone }}">{{ repo.access }}</span></dd>
+                {%- else %}
                 <dt>Your access</dt><dd>none — sign in</dd>
                 {%- endif %}
               </dl>

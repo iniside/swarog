@@ -14,7 +14,7 @@
       <div class="page-head">
         <div class="grow">
           <h1>My locks</h1>
-          <div class="sub">Locks you hold across the repositories you can read.</div>
+          <div class="sub">Locks you hold across the {% if repositories %}{{ repositories }} {% if repositories == "1" %}repository{% else %}repositories{% endif %}{% else %}repositories{% endif %} you can read.</div>
         </div>
         <a class="btn" href="/">Browse files</a>
       </div>

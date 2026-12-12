@@ -212,7 +212,7 @@ pub(crate) async fn open_counting<'a>(
 
 /// How long a page waits for its open merge request counts (a repository's Merge requests tab, the repositories
 /// list's column), a decoration the page renders without.
-const COUNT_BUDGET: Duration = Duration::from_secs(1);
+pub(crate) const COUNT_BUDGET: Duration = Duration::from_secs(1);
 
 const _: () = assert!(LISTING_CAP <= MAX_COUNTED_REPOSITORIES, "one review.openCounts call names every listed row");
 

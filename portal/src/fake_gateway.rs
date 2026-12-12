@@ -42,6 +42,8 @@ pub(crate) struct State {
     pub(crate) status: Option<(StatusCode, String)>,
     /// The most repositories one page holds, below the request's `limit`; 0 is no bound of its own.
     pub(crate) page: usize,
+    /// `lore.list` answers this status, with `body` as its text.
+    pub(crate) list_status: Option<(StatusCode, String)>,
     /// The caller's actions on every listed repository; none set answers `["read"]`.
     pub(crate) actions: Option<Vec<String>>,
     /// Fields added to every row of both lists (`last_push_at`, `locks`, ...).
@@ -214,7 +216,7 @@ async fn write(
 
 async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body): Json<serde_json::Value>) -> Response {
     let status = record(&fake, "/lore/repositories/list".to_string(), &headers, &body);
-    if let Some((status, text)) = status {
+    if let Some((status, text)) = status.or_else(|| fake.state.lock().unwrap().list_status.clone()) {
         return (status, text).into_response();
     }
     let actions = fake.state.lock().unwrap().actions.clone().unwrap_or_else(|| vec!["read".to_string()]);

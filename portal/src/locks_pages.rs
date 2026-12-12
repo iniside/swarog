@@ -16,7 +16,7 @@ use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::branch_names::names_by_repository;
-use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, COUNT_BUDGET};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage};
 use crate::gateway::{is_mine, Lock, OpError, LOCK_PAGE};
 use crate::lore::browse::BrowseError;
@@ -216,6 +216,9 @@ struct MyLocksPage {
     title: &'static str,
     user: Option<User>,
     nav: &'static str,
+    /// The subtitle's "N repositories you can read" ("1000+" past [`crate::lore::LISTING_CAP`]); none when
+    /// `lore.list` failed or outlasted [`COUNT_BUDGET`].
+    repositories: Option<String>,
     /// None when the locks could not be read.
     rows: Option<Vec<MyRow>>,
     stale: usize,
@@ -297,6 +300,25 @@ impl OpenMergeRequests {
     }
 }
 
+/// How many repositories the user whose access token is `token` reads, from one `lore.list` read under
+/// [`COUNT_BUDGET`]; none when it fails or runs late, never a wrong number.
+async fn readable_repositories(portal: &Portal, token: &str) -> Option<String> {
+    match tokio::time::timeout(COUNT_BUDGET, portal.gateway.repositories(token)).await {
+        Ok(Ok(listing)) => {
+            let count = listing.entries.len();
+            Some(if listing.cut { format!("{count}+") } else { count.to_string() })
+        }
+        Ok(Err(error)) => {
+            tracing::warn!("the repositories a user reads could not be counted: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("the repositories a user reads were not counted within {COUNT_BUDGET:?}");
+            None
+        }
+    }
+}
+
 /// The my locks page from `cursor` (empty: the first page).
 fn my_href(cursor: &str) -> String {
     if cursor.is_empty() {
@@ -318,13 +340,14 @@ async fn my_locks(
     let open = ListFilter { state: "open", author_id: &session.user_id, ..ListFilter::default() };
     let draft = ListFilter { state: "draft", author_id: &session.user_id, ..ListFilter::default() };
     let listed = async { tokio::try_join!(review.list(&open, "", MERGE_REQUEST_PAGE), review.list(&draft, "", MERGE_REQUEST_PAGE)) };
-    let (locks, listed) = tokio::join!(portal.gateway.my_locks(&token, &cursor, LOCK_PAGE), listed);
+    let (locks, listed, repositories) =
+        tokio::join!(portal.gateway.my_locks(&token, &cursor, LOCK_PAGE), listed, readable_repositories(&portal, &token));
     let first = (!cursor.is_empty()).then(|| my_href(""));
     let locks = match locks {
         Ok(locks) => locks,
         Err(error) => {
             tracing::warn!("the locks of {} could not be read: {error}", session.user_id);
-            let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: None, stale: 0, stale_lock: None, first, next: None };
+            let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", repositories, rows: None, stale: 0, stale_lock: None, first, next: None };
             return page(&portal, "my-locks.html", &model);
         }
     };
@@ -356,7 +379,7 @@ async fn my_locks(
         .collect();
     let stale = rows.iter().filter(|row| row.lock.stale).count();
     let next = (!locks.next.is_empty()).then(|| my_href(&locks.next));
-    let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: Some(rows), stale, stale_lock, first, next };
+    let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", repositories, rows: Some(rows), stale, stale_lock, first, next };
     page(&portal, "my-locks.html", &model)
 }
 

@@ -792,3 +792,44 @@ async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_the_ids_first_ei
         }
     }
 }
+
+/// A root level of `a.bin` (2 KB) and the folder `Content` (3 MB).
+fn sized() -> Vec<RevisionTreeResponse> {
+    let sized = |path: &str, node_type: NodeType, size: u64| {
+        let node = TreeNode { path: path.to_string(), node_type: node_type as i32, size, ..Default::default() };
+        RevisionTreeResponse { payload: Some(Payload::Node(node)) }
+    };
+    vec![sized("a.bin", NodeType::File, 2048), sized("Content", NodeType::Directory, 3 * 1024 * 1024)]
+}
+
+#[tokio::test]
+async fn a_writer_sees_the_write_badge_the_lock_count_and_the_branch_size_and_no_read_only_chip() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(sized());
+    let gateway = FakeGateway::over(&fake);
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.actions = Some(vec!["read".to_string(), "write".to_string()]);
+        state.row.insert("locks".to_string(), serde_json::json!(14));
+    }
+    let (app, cookie, _) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}"), &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<span class="mono">game</span><span class="badge accent">write</span>"#), "{body}");
+    assert!(body.contains(r#"<dt>Your access</dt><dd><span class="badge accent">write</span></dd>"#), "{body}");
+    assert!(body.contains(r#"Locks <span class="count">14</span></a>"#), "{body}");
+    assert!(body.contains("<dt>Size on main</dt><dd>3.0 MB</dd>"), "{body}");
+    assert!(!body.contains("ro-chip"), "{body}");
+}
+
+#[tokio::test]
+async fn a_reader_sees_the_read_badge_and_the_read_only_chip_and_no_bridge_leaves_the_locks_tab_uncounted() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(sized());
+    let (app, cookie) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}"), &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<span class="mono">game</span><span class="badge plain">read</span>"#), "{body}");
+    assert!(body.contains(r#"<span class="ro-chip">Read only</span>"#), "{body}");
+    assert!(body.contains(">Locks</a>"), "{body}");
+}

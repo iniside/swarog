@@ -643,3 +643,43 @@ async fn a_refused_read_past_a_cut_listing_shows_the_merge_request_unknown_never
     assert!(!page.contains("Game work") && !page.contains(r#"<span class="dim">None</span>"#), "{page}");
     assert_eq!(f.branch_reads(), 1, "one read, never retried");
 }
+
+#[tokio::test]
+async fn the_locks_foot_shows_the_page_of_the_repositorys_lock_count_and_the_tab_counts_it() {
+    let f = fixture(three()).await;
+    f.gateway.state.lock().unwrap().row.insert("locks".to_string(), json!(14));
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"Showing 3 of 14 locks in <span class="mono">game</span>."#), "{page}");
+    assert!(page.contains(r#"Locks <span class="count">14</span></a>"#), "{page}");
+}
+
+#[tokio::test]
+async fn without_the_bridges_count_the_locks_foot_has_no_total_and_the_tab_no_count() {
+    let f = fixture(three()).await;
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"Showing 3 locks in <span class="mono">game</span>."#), "{page}");
+    assert!(page.contains(">Locks</a>") && !page.contains(" of 14 "), "{page}");
+}
+
+#[tokio::test]
+async fn the_my_locks_subtitle_counts_the_repositories_lore_list_names() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false)]).await;
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Locks you hold across the 2 repositories you can read."), "{page}");
+    let f = fixture(vec![held(REPO, "game", "Mine.umap", "main", false)]).await;
+    let (_, page) = f.page("/locks").await;
+    assert!(page.contains("Locks you hold across the 1 repository you can read."), "{page}");
+}
+
+#[tokio::test]
+async fn a_failed_lore_list_leaves_the_my_locks_subtitle_without_a_count() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false)]).await;
+    f.gateway.state.lock().unwrap().list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Locks you hold across the repositories you can read."), "{page}");
+    assert!(page.contains("Mine.umap"), "the locks still list: {page}");
+}

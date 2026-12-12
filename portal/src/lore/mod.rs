@@ -150,6 +150,17 @@ impl ListedRepository {
     pub(crate) fn protects(&self) -> bool {
         self.actions.iter().any(|action| action == "set-protected")
     }
+
+    /// Whether the caller holds `write` there: loreserver's lock and push need it.
+    pub(crate) fn writes(&self) -> bool {
+        self.actions.iter().any(|action| action == "write")
+    }
+
+    /// The caller's access there as the pages label it, the highest of `owner`, `admin`, `write` and `read`
+    /// they hold; `read` for a row with none of them (a repository only the public list named).
+    pub(crate) fn access(&self) -> &'static str {
+        ["owner", "admin", "write"].into_iter().find(|level| self.actions.iter().any(|action| action == level)).unwrap_or("read")
+    }
 }
 
 /// Which folder `RevisionTree` reads: the direct children of `path_prefix` (the root when unset)

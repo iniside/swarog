@@ -243,6 +243,14 @@ pub(crate) struct RepoView {
     pub(crate) device: String,
     /// The caller holds `admin` or `owner` there: the Settings tab is drawn.
     settings: bool,
+    /// The caller's access label ([`ListedRepository::access`]): the header badge and About's "Your access".
+    pub(crate) access: &'static str,
+    /// The badge tone of [`RepoView::access`].
+    access_tone: &'static str,
+    /// The caller lacks `write` there: the header draws the Read only chip.
+    pub(crate) read_only: bool,
+    /// The locks held there as lore last saw them, the Locks tab's count; none without the bridge.
+    pub(crate) locks: Option<u32>,
     /// The open merge requests the Merge requests tab counts; none when unknown (no session, or the read failed).
     pub(crate) merge_requests: Option<i64>,
     default_branch: String,
@@ -275,6 +283,14 @@ impl RepoView {
             clone: format!("lore clone lore://{clone_host}/{}", repo.name),
             device: String::new(),
             settings: repo.manages(),
+            access: repo.access(),
+            access_tone: match repo.access() {
+                "owner" | "admin" => "ok",
+                "write" => "accent",
+                _ => "plain",
+            },
+            read_only: !repo.writes(),
+            locks: repo.locks,
             merge_requests: None,
             default_branch: repo.default_branch.clone(),
             on: String::new(),
@@ -452,6 +468,9 @@ pub(crate) struct FilesPage {
     /// The folder's level is cut and no README is among its listed entries: the page says the
     /// folder is too large to check for one, as the level past its cut is never searched for it.
     readme_unchecked: bool,
+    /// About's "Size on <branch>": the root level's sizes summed (a folder's size counts what is under it), at the
+    /// root only and only when that level was read whole.
+    size_on: Option<String>,
 }
 
 /// What a folder page is built from.
@@ -537,6 +556,7 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         summary,
         cap: CAP,
         cut: tree.listing.cut,
+        size_on: (folder.is_empty() && !tree.listing.cut).then(|| size(root_size(tree))),
         // A cut level may hold a README past its cut, so only a level read whole says it has none.
         no_readme: readme.is_none() && !tree.listing.cut,
         readme_unchecked: readme_node.is_none() && tree.listing.cut,
@@ -546,6 +566,15 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         user,
         repo,
     }
+}
+
+/// The bytes under the nodes of `tree`'s level: a folder node's size is cumulative, so at the root this is the
+/// branch's size; a link mount, another repository's content, adds nothing.
+fn root_size(tree: &Tree) -> u64 {
+    tree.listing.entries.iter().fold(0u64, |sum, entry| match entry {
+        TreeEntry::Node(node) => sum.saturating_add(node.size),
+        TreeEntry::Link(_) => sum,
+    })
 }
 
 fn plural(count: usize, word: &str) -> String {

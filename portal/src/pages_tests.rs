@@ -504,3 +504,75 @@ fn sizes_times_and_paths_read_as_the_mockup_shows_them() {
     assert_eq!(ago(NOW - 2 * 31_536_000_000, NOW), "2 y ago");
     assert_eq!(encode_path("a b/ü.txt"), "a%20b/%C3%BC.txt");
 }
+
+/// `known`'s first repository with `actions` and `locks`, its root page (`user` signed in or not) over `entries`.
+fn root_page(actions: &[&str], locks: Option<u32>, signed_in: bool, entries: Vec<TreeEntry>, cut: bool) -> String {
+    let mut listed = repo(1, "ashfall-game", "game");
+    listed.actions = actions.iter().map(|a| a.to_string()).collect();
+    listed.locks = locks;
+    let known = [listed];
+    let tree = tree(entries, cut);
+    let mut input = folder_input(&tree, "", &known, None);
+    if !signed_in {
+        input.user = None;
+    }
+    render("repo-files.html", &pages::files(input))
+}
+
+#[test]
+fn the_header_badge_and_your_access_name_the_highest_action_and_the_chip_shows_only_without_write() {
+    let cases: [(&[&str], &str, &str, bool); 6] = [
+        (&[], "read", "plain", true),
+        (&["read", "presign"], "read", "plain", true),
+        (&["read", "write"], "write", "accent", false),
+        (&["read", "admin"], "admin", "ok", true),
+        (&["read", "write", "admin"], "admin", "ok", false),
+        (&["read", "write", "admin", "owner"], "owner", "ok", false),
+    ];
+    for (actions, label, tone, read_only) in cases {
+        let page = root_page(actions, None, true, vec![node("a.txt", NodeType::File, 1, 0)], false);
+        let badge = format!(r#"<span class="badge {tone}">{label}</span>"#);
+        let h1 = format!(r#"<span class="mono">ashfall-game</span>{badge}"#);
+        assert!(page.contains(&h1), "{actions:?}: {page}");
+        assert!(page.contains(&format!("<dt>Your access</dt><dd>{badge}</dd>")), "{actions:?}: {page}");
+        assert_eq!(page.contains(r#"<span class="ro-chip">Read only</span>"#), read_only, "{actions:?}: {page}");
+    }
+    // Signed out: no badge, no chip, and About asks to sign in.
+    let page = root_page(&[], None, false, vec![node("a.txt", NodeType::File, 1, 0)], false);
+    assert!(page.contains(r#"<span class="mono">ashfall-game</span></h1>"#), "{page}");
+    assert!(!page.contains("ro-chip") && page.contains("<dt>Your access</dt><dd>none — sign in</dd>"), "{page}");
+}
+
+#[test]
+fn the_locks_tab_counts_the_locks_lore_last_saw_and_without_the_bridge_draws_no_count() {
+    let entries = || vec![node("a.txt", NodeType::File, 1, 0)];
+    let page = root_page(&["read"], Some(14), true, entries(), false);
+    assert!(page.contains(r#"/locks">Locks <span class="count">14</span></a>"#), "{page}");
+    let page = root_page(&["read"], None, true, entries(), false);
+    assert!(page.contains(r#"/locks">Locks</a>"#), "{page}");
+}
+
+#[test]
+fn about_sums_the_root_levels_sizes_on_the_pages_branch_and_hides_it_when_cut_or_below_the_root() {
+    let entries = || {
+        vec![
+            node("README.md", NodeType::File, 2048, 0),
+            node("Content", NodeType::Directory, 3 * 1024 * 1024, 0),
+            TreeEntry::Link(Link { path: "Engine".into(), repository: Some(id(9)), tracking: true }),
+        ]
+    };
+    let page = root_page(&["read"], None, true, entries(), false);
+    assert!(page.contains("<dt>Size on main</dt><dd>3.0 MB</dd>"), "{page}");
+    let page = root_page(&["read"], None, true, entries(), true);
+    assert!(!page.contains("Size on"), "a cut root level: {page}");
+    // On another branch the label names it.
+    let known = [repo(1, "ashfall-game", "game")];
+    let tree = tree(entries(), false);
+    let mut input = folder_input(&tree, "", &known, None);
+    input.repo.branch = "feature/x".to_string();
+    let page = render("repo-files.html", &pages::files(input));
+    assert!(page.contains("<dt>Size on feature/x</dt><dd>3.0 MB</dd>"), "{page}");
+    // A folder page reads its own level, not the root's.
+    let page = render("repo-folder.html", &pages::files(folder_input(&tree, "Content", &known, None)));
+    assert!(!page.contains("Size on"), "{page}");
+}
