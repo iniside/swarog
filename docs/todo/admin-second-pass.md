@@ -1,6 +1,6 @@
 # Admin second pass
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 The admin redesign ships mockup elements the backend cannot back as deterministic fakes
 (`// FAKE: <why>`, plan R1) and not-yet-possible actions as `implemented: false`, rendered
@@ -67,11 +67,16 @@ modules/accounts/src/admin.rs, as committed in admin-control-plane-redesign step
   modules/accounts/src/admin.rs:199 (`fake_client`) and :214 (`fake_ip`), hashes of the
   refresh family id, never the token: a refresh family stores neither. Replaced by: the
   client and address recorded when a family is born.
-- [ ] **Suspend account**
-  ADMIN2-27. Mockup: the row menu's "Suspend account…" and the user header's "Suspend".
-  Actions `SUSPEND` and `SUSPEND_HEADER`, `implemented: false`:
-  modules/accounts/src/admin.rs:410 and :413-421; no suspension exists, so every account's
-  status is the constant `active`. Replaced by: a suspension state the session checks honour.
+- [ ] **Suspend and Enable both shown**
+  ADMIN2-75. `ActionDecl` has no show-when, so the accounts user page declares Suspend and Enable
+  together (row menu and header) and the one that does not apply answers NoOp
+  (modules/accounts/src/admin.rs, the `SUSPEND` and `ENABLE` declarations). Replaced by: a
+  show-when field in the `controlplane` action contract.
+- [ ] **Agents panel "Create agent…" has no action**
+  ADMIN2-76. Mockup (agent-accounts step 8): the user page's Agents panel has a "Create agent…" tool.
+  No admin action backs it; an agent is created only by `accounts.createAgent`
+  (`POST /accounts/agents`, the parent's own session). Replaced by: an operator action that creates
+  an agent for the bound user, or dropping the tool from the mockup.
 - [ ] **Delete account by an operator**
   ADMIN2-28. Mockup: the row menu's "Delete account…". Action `DELETE_ACCOUNT`,
   `implemented: false`: modules/accounts/src/admin.rs:412; deletion is the user's own

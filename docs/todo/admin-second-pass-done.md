@@ -1,6 +1,12 @@
 # Admin second pass — done
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
+
+- [x] **Suspend account** (2026-12-12, agent-accounts step 9a)
+  ADMIN2-27. `SUSPEND`, `SUSPEND_HEADER`, `ENABLE` and `ENABLE_HEADER` are implemented
+  (modules/accounts/src/admin.rs): an operator suspension is an `accounts.suspensions` row that every
+  mint and live token honours, and the users page status reads it. Both buttons are always declared
+  (ADMIN2-75 in `docs/todo/admin-second-pass.md`).
 
 - [x] **Copy payload** (2026-11-24, admin-second-pass step 18)
   ADMIN2-16. `POISON_COPY` is an implemented `Then::Copy` tool on the poison panel

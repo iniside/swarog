@@ -365,6 +365,30 @@ _None._
   key, so signing fails until a restart with the new KEK. Only the usage text says "with accounts
   stopped". A re-run finishes a mixed table (`d1adf62e`).
 
+### Known limits (agent-accounts step 10)
+
+- [ ] **Per-session attribution**
+  Tracker history names the agent account, never the token family (`sid`) that wrote; an agent
+  running parallel sessions is one actor.
+  Source: docs/plans/2026-12-12-1915-agent-accounts-plan.md, Exclusions.
+- [ ] **Hierarchical permissions**
+  An agent holds its own authz grants and resource claims; nothing caps them at its parent's. The
+  parent or a project admin grants roles explicitly. Deferred by the owner: about five separate authz
+  queries plus resource claims frozen in tokens at mint.
+  Source: docs/plans/2026-12-12-1915-agent-accounts-plan.md, Exclusions.
+- [ ] **Portal "my agents" page**
+  A parent manages agents only through `/accounts/agents` and the admin users page; the Lore portal
+  has no page for it (portal code is out of that plan).
+  Source: docs/plans/2026-12-12-1915-agent-accounts-plan.md, Exclusions.
+
+### Known limits (accounts tests)
+
+- [ ] **Prune test races other prune deliveries**
+  `prune_deletes_only_expired_refresh_tokens_for_prune_name` (modules/accounts/src/tests/prune.rs)
+  can fail when another `accounts-sessions-prune` delivery on the shared Postgres deletes its
+  expired token before the test's own assertion. Pre-existing, not from agent accounts. Replaced by:
+  a test that cannot see another run's prune, or a prune scoped to the test's rows.
+
 ### Portal mockup fidelity
 
 - [ ] **Device approval screens differ from the portal mockup** [A (accounts templates), C: accounts, D]

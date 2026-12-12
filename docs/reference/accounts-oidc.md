@@ -220,6 +220,12 @@ a client (a token with `is_service_account` is a client's), or no subject for an
 and the row are read from the store on every call, not from the gateway's 5 s pull; an unreadable store is
 `Unavailable`.
 
+## Linking a login
+
+`Auth::link` verifies the federated credential first, then `Service::link_identity` refuses an agent
+(`Forbidden`: an agent holds no login of its own), so a bad credential answers its own error before the
+agent refusal. The Epic callback maps that `Forbidden` to `/?epic=error`.
+
 ## Relying parties outside Swarog (Lore)
 
 loreserver verifies access tokens itself against the JWKS.

@@ -1234,7 +1234,7 @@ impl AccountsAdmin {
     }
 
     /// Suspends the bound account as `operator:<login>` ([`Service::suspend_user`]); one already
-    /// suspended by its own row is NoOp.
+    /// suspended by an operator's row is NoOp.
     async fn suspend(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let user = bound_user(req.entity.as_ref())?;
         let own = self.state(user).await?.own_suspension;

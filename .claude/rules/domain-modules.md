@@ -48,7 +48,14 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`accountsapi::ClientDirectory`, wire-only) lets authz check a client principal; `accounts.service_tokens`
   (`accountsapi::ServiceTokens`, wire-only, no `#[http]` so the gateway never takes a client secret) mints that
   same token for a client id, secret and audience (lore's bridge); a wrong secret or unknown client is
-  `Unauthorized`, a client without access to the audience `Forbidden`. The ID token is `typ=JWT`, which the
+  `Unauthorized`, a client without access to the audience `Forbidden`. An agent is a user row plus an
+  `accounts.agents` row naming its parent (`accountsapi::AgentAccounts`: create, list, disable, enable,
+  delete and issue a session, all the parent's own, at most `MAX_AGENTS_PER_PARENT` = 32; another's agent
+  is `NotFound`, an agent calling them `Forbidden`); it emits no `user.registered`, holds no login
+  (`link` is `Forbidden`) and a parent's delete deletes it with its own `user.deleted`. An account is
+  suspended when it, or its parent, has an `accounts.suspensions` row (`suspended_sql`, one predicate):
+  every mint is `Unauthorized` `ACCOUNT_SUSPENDED` and live tokens are revoked. `accounts.agents`
+  (`accountsapi::Agents`, wire-only `parents_of`) lets tracker treat an agent as its parent. The ID token is `typ=JWT`, which the
   verifiers refuse as an access token. Endpoints, errors and the Lore relying-party advice:
   `docs/reference/accounts-oidc.md`. `wallet` grants starter
   currency on `user.promoted` (and non-guest `user.registered`) when configured.
