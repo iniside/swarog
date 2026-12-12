@@ -29,7 +29,7 @@ use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
 use crate::pages::{ago, rfc3339_ms};
 use crate::pages_history::day_label;
-use crate::repository_names::name_of;
+use crate::repository_names::Names;
 use crate::review_pages::segment;
 use crate::session::Session;
 use crate::shell;
@@ -220,14 +220,14 @@ fn review(kind: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// The row of `n` and the label of its day.
-fn row(n: Notification, names: &HashMap<String, String>, now: u64) -> (String, Row) {
+fn row(n: Notification, names: &Names, now: u64) -> (String, Row) {
     let at = rfc3339_ms(&n.created_at);
     let day = at.map(|at| day_label(at, now)).unwrap_or_default();
     let when = at.map(|at| ago(at, now)).unwrap_or_default();
     let (repository, repository_href) = if n.repository.is_empty() {
         (String::new(), String::new())
     } else {
-        let name = name_of(names, &n.repository);
+        let name = names.name_of(&n.repository);
         (name, format!("/r/{}", segment(&n.repository)))
     };
     let unread = n.read_at.is_empty();
@@ -276,7 +276,7 @@ fn row(n: Notification, names: &HashMap<String, String>, now: u64) -> (String, R
 }
 
 /// The rows of `items`, newest first, grouped by the day they fall on.
-fn days(items: Vec<Notification>, names: &HashMap<String, String>, now: u64) -> Vec<Day> {
+fn days(items: Vec<Notification>, names: &Names, now: u64) -> Vec<Day> {
     let mut days: Vec<Day> = Vec::new();
     for n in items {
         let (label, row) = row(n, names, now);
@@ -339,10 +339,10 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
     let (listed, names, counts) =
         tokio::join!(inbox.list(&filter, cursor, PAGE), portal.gateway.repository_names(&token), shell::counts(&portal, &session));
     let (names, names_read) = match names {
-        Ok((names, _)) => (names, true),
+        Ok((by_id, more)) => (Names { by_id, more }, true),
         Err(error) => {
             tracing::warn!("the repository names of the notifications page could not be read: {error}");
-            (HashMap::new(), false)
+            (Names::default(), false)
         }
     };
     let first = (!cursor.is_empty()).then(|| href(scope, ""));
@@ -368,7 +368,7 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
         nav: "notifications",
         tab,
         tabs,
-        chips: chips(scope, &names, names_read),
+        chips: chips(scope, &names.by_id, names_read),
         repository: scope.repository.to_string(),
         kind: scope.kind.to_string(),
         banner,

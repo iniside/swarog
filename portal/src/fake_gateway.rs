@@ -86,6 +86,8 @@ pub(crate) struct State {
     pub(crate) locks_delay: Option<std::time::Duration>,
     /// Every `lore.myLocks` call answers after this long.
     pub(crate) my_locks_delay: Option<std::time::Duration>,
+    /// When set, `my_locks_delay` spares the shell's `lore.myLocks` count, so a page's own locks read is slow alone.
+    pub(crate) my_locks_delay_spares_shell: bool,
     /// The accounts `lore.users` knows (`id`, `handle`, `display_name`); it answers those whose `id` the request names.
     pub(crate) users: Vec<serde_json::Value>,
     /// `lore.users` answers this status, with `body` as its text.
@@ -309,7 +311,11 @@ fn on_branch(fake: &FakeGateway, body: &serde_json::Value) -> Vec<serde_json::Va
 /// `my_locks_delay`.
 async fn my_locks(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body): Json<serde_json::Value>) -> Response {
     let status = record(&fake, "/lore/my-locks/list".to_string(), &headers, &body);
-    let delay = fake.state.lock().unwrap().my_locks_delay;
+    let delay = {
+        let state = fake.state.lock().unwrap();
+        let shell = body["cursor"] == "" && body["limit"] == crate::shell::COUNT_CAP;
+        state.my_locks_delay.filter(|_| !(state.my_locks_delay_spares_shell && shell))
+    };
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;
     }

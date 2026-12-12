@@ -237,15 +237,18 @@ async fn a_failed_locks_read_alone_leaves_its_panel_unknown_and_the_page_partial
 }
 
 #[tokio::test]
-async fn a_locks_read_past_the_count_budget_leaves_its_panel_unknown_and_the_page_partial() {
+async fn a_slow_locks_read_that_answers_shows_its_locks_and_leaves_the_page_whole() {
     let f = fixture(vec![lock("Maps/Fresh.umap", USER_ID, false)]).await;
-    f.gateway.state.lock().unwrap().my_locks_delay = Some(crate::browse_pages::COUNT_BUDGET * 5);
-    let started = std::time::Instant::now();
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.my_locks_delay = Some(crate::browse_pages::COUNT_BUDGET * 2);
+        state.my_locks_delay_spares_shell = true;
+    }
     let (status, page) = f.home().await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(started.elapsed() < crate::browse_pages::COUNT_BUDGET * 4, "the page waits for the budget, not the read");
-    assert!(panel(&page, "Your locks").contains("Locks unknown"), "{page}");
-    assert!(page.contains(crate::browse_pages::tests::STALE), "locks past the budget are partial: {page}");
+    let locks = panel(&page, "Your locks");
+    assert!(locks.contains("Maps/Fresh.umap") && !locks.contains("Locks unknown"), "{locks}");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "a slow read that answers is no miss: {page}");
 }
 
 #[tokio::test]

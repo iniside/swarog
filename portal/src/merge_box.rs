@@ -157,6 +157,8 @@ async fn mergeability(
     };
     match read.await {
         Ok(read) => read,
+        // A target branch or source head that is gone is an answer, not a miss: no banner a Retry could never clear.
+        Err(BrowseError::NotFound) => (Mergeability::Unknown(Unknown::Failed), Vec::new(), None),
         Err(error) => {
             read_budget::failed(&format!("the mergeability of merge request {}", mr.id), &error);
             (Mergeability::Unknown(Unknown::Failed), Vec::new(), None)

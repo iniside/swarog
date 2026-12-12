@@ -3,24 +3,43 @@
 use std::collections::HashMap;
 
 use crate::gateway::{Lock, OpError};
+use crate::read_budget;
 
 /// What a page shows for a repository whose name it could not read.
 pub(crate) const UNKNOWN_REPOSITORY: &str = "unknown repository";
 
+/// The repository names the first `lore.list` page holds, by id, and whether the list goes on past it.
+#[derive(Default)]
+pub(crate) struct Names {
+    pub(crate) by_id: HashMap<String, String>,
+    pub(crate) more: bool,
+}
+
+impl Names {
+    /// Repository `id`'s name, else [`UNKNOWN_REPOSITORY`]; an id the page does not hold while the list goes on
+    /// past it may be named on a later page, so its name is left out and the page marked partial.
+    pub(crate) fn name_of(&self, id: &str) -> String {
+        if self.more && !self.by_id.contains_key(id) {
+            read_budget::missed(&format!("the name of repository {id}, past the first page of names"));
+        }
+        name_of(&self.by_id, id)
+    }
+}
+
 /// The names `gateway.repository_names` read and the "6 repositories" line of their count ("6+" when the list goes on
 /// past its first page); no names and no line when the read failed, which marks the page partial as the names of
 /// `whose`.
-pub(crate) fn readable(read: Result<(HashMap<String, String>, bool), OpError>, whose: &str) -> (HashMap<String, String>, Option<String>) {
+pub(crate) fn readable(read: Result<(HashMap<String, String>, bool), OpError>, whose: &str) -> (Names, Option<String>) {
     match read {
-        Ok((names, more)) => {
-            let count = names.len();
+        Ok((by_id, more)) => {
+            let count = by_id.len();
             let noun = if count == 1 && !more { "repository" } else { "repositories" };
             let readable = format!("{count}{} {noun}", if more { "+" } else { "" });
-            (names, Some(readable))
+            (Names { by_id, more }, Some(readable))
         }
         Err(error) => {
-            crate::read_budget::failed(&format!("the repository names of {whose}"), &error);
-            (HashMap::new(), None)
+            read_budget::failed(&format!("the repository names of {whose}"), &error);
+            (Names::default(), None)
         }
     }
 }

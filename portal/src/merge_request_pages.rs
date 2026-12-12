@@ -32,7 +32,7 @@ use crate::merge_request_revisions::source_history;
 use crate::pages::{ago, encode_path, rfc3339_ms};
 use crate::pages_history::{binary_view, BinaryView, DIFF_CAP_LABEL};
 use crate::read_budget;
-use crate::repository_names::{name_of, UNKNOWN_REPOSITORY};
+use crate::repository_names::{Names, UNKNOWN_REPOSITORY};
 use crate::session::Session;
 use crate::views::{initials, User};
 use crate::{markdown, Portal};
@@ -514,7 +514,7 @@ pub(crate) async fn read_merge_request(
         Err(error) => return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await)),
     };
     let repo_name = match names {
-        Ok((names, _)) => name_of(&names, &hex),
+        Ok((by_id, more)) => Names { by_id, more }.name_of(&hex),
         Err(error) => {
             read_budget::failed("the repository name", &error);
             UNKNOWN_REPOSITORY.to_string()

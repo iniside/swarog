@@ -539,7 +539,7 @@ async fn across(
         Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
     };
     let (names, readable) = readable(names, "the merge request list");
-    let name = |id: &str| Some(name_of(&names, id));
+    let name = |id: &str| Some(names.name_of(id));
     let shown = ends_of(listed.items.iter().chain(merged.iter().flatten()));
     let branches = names_by_repository(&portal, &session, shown).await;
     let branch = |repository: &str, id: &str| name_in(branches.get(repository).map(|named| &named.names), id);
@@ -551,7 +551,7 @@ async fn across(
         })
         .collect();
     let total = of(&listed.counts, asked.tab);
-    let place = (!picked.repository.is_empty()).then(|| name_of(&names, &picked.repository));
+    let place = (!picked.repository.is_empty()).then(|| names.name_of(&picked.repository));
     let elsewhere = across.map(|across| (across - total).max(0));
     let lists = lists(Input {
         asked: &asked,
@@ -561,7 +561,7 @@ async fn across(
         merged,
         place,
         elsewhere,
-        names: Some(&names),
+        names: Some(&names.by_id),
         me: (me, &session.handle),
         name: &name,
         branch: &branch,

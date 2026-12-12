@@ -1381,6 +1381,31 @@ async fn a_failed_content_diff_names_no_kind_and_the_page_renders() {
 }
 
 #[tokio::test]
+async fn a_repository_past_the_first_page_of_names_is_unknown_never_the_id_and_the_page_is_partial() {
+    let f = fixture().await;
+    {
+        let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&OTHER[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let other = Repository { id: Bytes::from(id), name: "other".to_string(), ..Default::default() };
+        f.lore.state.lock().unwrap().repositories.insert(0, other);
+    }
+    f.gateway.state.lock().unwrap().page = 1;
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a name past the first page is partial: {body}");
+}
+
+#[tokio::test]
+async fn a_merge_request_whose_target_branch_is_gone_is_unknown_and_the_page_is_whole() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().branches.retain(|branch| branch.id != branch_id("main"));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(merge_box(&body).contains("Mergeability unknown"), "{body}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a gone branch is an answer, no banner Retry could clear: {body}");
+}
+
+#[tokio::test]
 async fn a_repository_name_that_cannot_be_read_is_unknown_never_the_id_and_the_page_is_partial() {
     let f = fixture().await;
     f.gateway.state.lock().unwrap().list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));

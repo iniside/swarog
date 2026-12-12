@@ -12,12 +12,12 @@ use axum::{Extension, Router};
 use serde::Serialize;
 
 use crate::branch_names::{ends_of, name_in, names_by_repository};
-use crate::browse_pages::{now_ms, page, signed_in, COUNT_BUDGET};
+use crate::browse_pages::{now_ms, page, signed_in};
 use crate::gateway::review::{ListFilter, MergeRequestPage};
 use crate::gateway::{Lock, LockPage};
 use crate::pages::{ago, rfc3339_ms};
 use crate::read_budget;
-use crate::repository_names::{lock_repository, name_of, readable};
+use crate::repository_names::{lock_repository, readable};
 use crate::review_pages::{row, Row};
 use crate::session::Session;
 use crate::views::User;
@@ -103,11 +103,10 @@ async fn home(State(portal): State<Arc<Portal>>, Extension(session): Extension<O
     let me = session.user_id.as_str();
     let asked = ListFilter { state: "open", reviewer_id: me, ..ListFilter::default() };
     let mine = ListFilter { state: "open", author_id: me, ..ListFilter::default() };
-    let locks_of = format!("the locks of {}'s home", session.user_id);
     let (asked, mine, held, names, user) = tokio::join!(
         review.list(&asked, "", ROWS),
         review.list(&mine, "", ROWS),
-        read_budget::within(COUNT_BUDGET, &locks_of, portal.gateway.my_locks(&token, "", ROWS)),
+        portal.gateway.my_locks(&token, "", ROWS),
         portal.gateway.repository_names(&token),
         signed_in(&portal, Some(&session)),
     );
@@ -126,9 +125,15 @@ async fn home(State(portal): State<Arc<Portal>>, Extension(session): Extension<O
     let now = now_ms();
     let panel = |listed: MergeRequestPage| Panel {
         open: listed.counts.open,
-        rows: listed.items.iter().map(|mr| row(mr, Some(name_of(&names, &mr.repository)), &branch, now)).collect(),
+        rows: listed.items.iter().map(|mr| row(mr, Some(names.name_of(&mr.repository)), &branch, now)).collect(),
     };
-    let locks = held.map(|page| locks(page, now));
+    let locks = match held {
+        Ok(held) => Some(locks(held, now)),
+        Err(error) => {
+            read_budget::failed(&format!("the locks of {}'s home", session.user_id), &error);
+            None
+        }
+    };
     let model = HomePage { title: "Home", user, nav: "home", readable, review: asked.map(panel), mine: mine.map(panel), locks };
     page(&portal, "home.html", &model)
 }
