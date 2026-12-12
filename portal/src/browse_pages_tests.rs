@@ -944,6 +944,36 @@ async fn a_count_that_misses_the_budget_is_not_shown_and_the_page_waits_for_it_b
     assert_eq!(badges(&body), [Some("2".into()), Some("3".into()), None]);
 }
 
+/// The stale banner's text.
+pub(super) const STALE: &str = "Some of this page could not be read, so it may be incomplete or out of date.";
+
+/// The stale banner's Retry link back to `path`, as minijinja escapes it in an attribute.
+pub(super) fn retry_link(path: &str) -> String {
+    format!(r#"<a class="btn sm" href="{}">Retry</a>"#, path.replace('&', "&amp;").replace('/', "&#x2f;"))
+}
+
+#[tokio::test]
+async fn a_shell_count_that_misses_the_budget_or_fails_shows_the_stale_banner_and_none_when_all_are_read() {
+    let (_issuer, app, cookie, gateway) = counted(2, 3, 4).await;
+    let (_, body) = page(&app, "/repositories", &cookie).await;
+    assert!(!body.contains(STALE) && !body.contains(r#"class="banner warn""#), "every count was read: {body}");
+    gateway.state.lock().unwrap().my_locks_delay = Some(Duration::from_secs(5));
+    let (status, body) = page(&app, "/repositories", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<div class="banner warn">"#) && body.contains(STALE), "{body}");
+    assert!(body.contains(&retry_link("/repositories")), "{body}");
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.my_locks_delay = None;
+        state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    }
+    let (_, body) = page(&app, "/locks", &cookie).await;
+    assert!(body.contains(STALE) && body.contains(&retry_link("/locks")), "a failed count is partial too: {body}");
+    gateway.state.lock().unwrap().locks_status = None;
+    let (_, body) = page(&app, "/repositories", &cookie).await;
+    assert!(!body.contains(STALE), "the flag is the request's, not the portal's: {body}");
+}
+
 #[tokio::test]
 async fn a_failed_count_call_hides_only_its_count() {
     let (_issuer, app, cookie, gateway) = counted(2, 3, 4).await;

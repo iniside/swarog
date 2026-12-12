@@ -18,6 +18,7 @@ use serde::Serialize;
 use crate::browse_pages::COUNT_BUDGET;
 use crate::gateway::review::ListFilter;
 use crate::gateway::OpError;
+use crate::request_id;
 use crate::session::Session;
 use crate::Portal;
 
@@ -47,16 +48,19 @@ fn capped(count: usize) -> String {
     if count > COUNT_CAP { format!("{COUNT_CAP}+") } else { count.to_string() }
 }
 
-/// What `call` answers within [`COUNT_BUDGET`]; none when it fails or runs late.
+/// What `call` answers within [`COUNT_BUDGET`]; none when it fails or runs late, which marks the page partial
+/// ([`request_id::left_out`]), so it shows the stale banner.
 async fn within<T>(what: &str, call: impl Future<Output = Result<T, OpError>>) -> Option<T> {
     match tokio::time::timeout(COUNT_BUDGET, call).await {
         Ok(Ok(answer)) => Some(answer),
         Ok(Err(error)) => {
             tracing::warn!("the shell's {what} count could not be read: {error}");
+            request_id::left_out();
             None
         }
         Err(_) => {
             tracing::warn!("the shell's {what} count was not read within {COUNT_BUDGET:?}");
+            request_id::left_out();
             None
         }
     }

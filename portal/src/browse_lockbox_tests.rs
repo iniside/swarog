@@ -15,7 +15,7 @@ use lore_wire::urc::lock::Lock as HeldLock;
 use serde_json::json;
 use tower::ServiceExt as _;
 
-use super::tests::{lore, node, page, signed_in_over, REPO};
+use super::tests::{lore, node, page, retry_link, signed_in_over, REPO, STALE};
 use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{FakeIssuer, USER_ID};
 use crate::lore::fake_lore::FakeLore;
@@ -253,13 +253,16 @@ async fn a_failed_or_late_query_falls_back_to_lore_locks() {
     // Query is the authority: loreserver holds no lock, whatever the bridge still lists.
     let body = f.page(&file()).await;
     assert!(body.contains("Not locked"), "{body}");
+    assert!(!body.contains(STALE), "Query answered: {body}");
     f.refuse("Query", tonic::Code::Unavailable);
     let body = f.page(&file()).await;
     assert!(body.contains("Locked by you") && body.contains(&form_tag("release")), "{body}");
+    // The lore.locks copy may lag loreserver: the page says so and offers a Retry of the same page.
+    assert!(body.contains(STALE) && body.contains(&retry_link(&file())), "{body}");
     f.fake.state.lock().unwrap().refuse_method = None;
     f.fake.state.lock().unwrap().late_query = Some(LATE_QUERY);
     let started = Instant::now();
     let body = f.page(&file()).await;
     assert!(started.elapsed() < LATE_QUERY / 2, "the page waited for Query: {:?}", started.elapsed());
-    assert!(body.contains("Locked by you"), "{body}");
+    assert!(body.contains("Locked by you") && body.contains(STALE) && body.contains(&retry_link(&file())), "{body}");
 }

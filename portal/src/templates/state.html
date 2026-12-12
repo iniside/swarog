@@ -1,4 +1,6 @@
 {% extends "shell.html" %}
+{#- A state page has its own Retry; the stale banner is for a page that shows data. #}
+{% block stale %}{% endblock %}
 {% block content %}
       <div class="panel">
         {%- if lock %}

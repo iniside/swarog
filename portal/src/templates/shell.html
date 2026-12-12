@@ -109,6 +109,12 @@
   </header>
   <main class="main">
     <div class="page">
+      {%- block stale %}
+      {%- set retry_partial = partial() %}
+      {%- if retry_partial %}
+      <div class="banner warn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><div class="grow small">Some of this page could not be read, so it may be incomplete or out of date.</div><a class="btn sm" href="{{ retry_partial }}">Retry</a></div>
+      {%- endif %}
+      {%- endblock %}
       {%- block content %}{% endblock %}
     </div>
   </main>
