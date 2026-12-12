@@ -254,14 +254,15 @@ async fn head_of(repo: &Repo<'_>, branch: &Branch) -> HeadRead {
         return Ok(None);
     }
     repo.revision(RevisionRef::Signature(branch.latest.clone())).await.map(Some).map_err(|error| {
-        tracing::warn!("a branch head could not be read: {error}");
+        read_budget::failed(&format!("the head of {:?}", branch.name), &error);
     })
 }
 
-/// How far `branch` moved from `default` since it forked; none when it did not fork from it or the read failed.
+/// How far `branch` moved from `default` since it forked; none when it did not fork from it (an answer), or when the
+/// read failed, which marks the page partial.
 async fn divergence_of(repo: &Repo<'_>, branch: &Branch, default: &Branch) -> Option<Divergence> {
     repo.divergence(branch, default).await.unwrap_or_else(|error| {
-        tracing::warn!("a branch's movement could not be read: {error}");
+        read_budget::failed(&format!("the movement of {:?}", branch.name), &error);
         None
     })
 }
@@ -382,6 +383,10 @@ async fn branches(
         let activity = activity(&heads, now).filter(|_| aged);
         if aged && activity.is_none() {
             read_budget::missed("the Active and Stale counts");
+        }
+        // The page's own notice says what the deadline left out; the shell's banner marks the page partial too.
+        if late {
+            read_budget::late("the branches' heads and movement", READS_TIME);
         }
         let counts = BranchCounts {
             all: listed.len(),

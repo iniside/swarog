@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use lore_wire::lore::model::v1::{Branch, RevisionIdentifier};
+use lore_wire::lore::model::v1::{Branch, BranchPoint, RevisionIdentifier};
 use tonic::codegen::Bytes;
 use lore_wire::lore::thin_client::v1::Revision;
 use lore_wire::urc::model::Revision as ListedRevision;
@@ -333,6 +333,72 @@ async fn a_failed_merge_request_read_leaves_the_column_out_and_shows_the_stale_b
     assert!(body.contains(STALE), "a column left out is partial: {body}");
 }
 
+/// Forks `fake`'s branch `name` from `main` at the revision `at`, so the page reads its movement.
+fn fork(fake: &FakeLore, name: &str, at: Bytes) {
+    let mut state = fake.state.lock().unwrap();
+    let main = state.branches[0].id.clone();
+    let branch = state.branches.iter_mut().find(|branch| branch.name == name).unwrap();
+    branch.stack = vec![BranchPoint { branch_id: main, revision_signature: at }];
+}
+
+#[tokio::test]
+async fn a_failed_movement_read_leaves_the_row_without_it_and_shows_the_stale_banner() {
+    let issuer = FakeIssuer::start().await;
+    let fake = with_branches(&[("feature/fog", USER_ID, Some(1))]);
+    let (app, session) = portal(&issuer, &fake).await;
+    let base = format!("/r/{REPO}/branches");
+    let (status, body) = get_page(&app, &base, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(STALE), "a branch that did not fork from main has no movement to read: {body}");
+    // Neither walk of the movement is in the fake's graph, so its read fails.
+    fork(&fake, "feature/fog", sig("nowhere"));
+    let (status, body) = get_page(&app, &base, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(branch_rows(&body), ["main", "feature/fog"], "{body}");
+    assert!(body.contains("Active 2"), "the heads were read: {body}");
+    assert!(body.contains(STALE), "a movement left out is partial: {body}");
+}
+
+#[tokio::test]
+async fn a_movement_read_past_the_page_deadline_keeps_the_pages_notice_and_shows_the_stale_banner() {
+    let issuer = FakeIssuer::start().await;
+    // Each read answers within the request bound, but READS_AT_ONCE at a time, three rounds run past READS_TIME.
+    let names: Vec<String> = (0..READS_AT_ONCE * 3).map(|n| format!("b{n:02}")).collect();
+    let branches: Vec<(&str, &str, Option<u64>)> = names.iter().map(|name| (name.as_str(), "x", Some(1))).collect();
+    let fake = with_branches(&branches);
+    let main_latest = fake.state.lock().unwrap().branches[0].latest.clone();
+    for name in &names {
+        // Forked at main's head: the behind walk is empty, the ahead walk the branch's head alone.
+        fork(&fake, name, main_latest.clone());
+        let head = sig(&format!("head-{name}"));
+        fake.state.lock().unwrap().graph.insert(head.to_vec(), ListedRevision { id: head, number: 1, ..Default::default() });
+    }
+    // The behind walk starts at main's head.
+    fake.state.lock().unwrap().late_history = Some((main_latest.to_vec(), READS_TIME * 2 / 5));
+    let (app, session) = portal(&issuer, &fake).await;
+    // Active reads every head first, so only the movement misses the deadline.
+    let (status, body) = get_page(&app, &format!("/r/{REPO}/branches?show=active"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!("Active {}", names.len() + 1)), "the heads were read: {body}");
+    assert!(body.contains("did not answer in time"), "the page's own notice stays: {body}");
+    assert!(body.contains(STALE), "a movement left out is partial: {body}");
+}
+
+#[tokio::test]
+async fn a_failed_head_read_of_a_row_past_the_head_scan_cap_shows_the_stale_banner() {
+    let issuer = FakeIssuer::start().await;
+    let names: Vec<String> = (0..HEAD_SCAN_CAP).map(|n| format!("b{n:03}")).collect();
+    let mut branches: Vec<(&str, &str, Option<u64>)> = names.iter().map(|name| (name.as_str(), "x", None)).collect();
+    branches[0].2 = Some(u64::MAX);
+    let fake = with_branches(&branches);
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = get_page(&app, &format!("/r/{REPO}/branches"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(branch_rows(&body).contains(&"b000".to_string()), "{body}");
+    // Past the cap no count needs the head, so only the row's own read marks the page.
+    assert!(body.contains(STALE), "a row without its head is partial: {body}");
+}
+
 #[tokio::test]
 async fn a_slow_head_of_a_branch_off_the_page_leaves_the_counts_out_within_the_count_budget() {
     let issuer = FakeIssuer::start().await;
@@ -384,6 +450,7 @@ async fn a_list_longer_than_the_head_scan_cap_offers_no_active_or_stale_and_read
     let (status, body) = get_page(&app, &base, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(head_reads(&fake) - before, BRANCH_PAGE, "only the page's rows read their heads");
+    assert!(!body.contains(STALE), "every row's head was read: {body}");
     let all = format!("All {}", HEAD_SCAN_CAP + 1);
     let expected = vec![(all.clone(), base.clone(), true), ("Mine 0".to_string(), format!("{base}?show=mine"), false)];
     assert_eq!(segments(&body), expected, "{body}");

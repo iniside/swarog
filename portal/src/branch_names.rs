@@ -11,6 +11,7 @@ use crate::gateway::review::MergeRequest;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::pages_history::{hex, unhex};
+use crate::read_budget;
 use crate::session::Session;
 use crate::Portal;
 
@@ -123,7 +124,7 @@ pub(crate) async fn name_past_the_cut<'i>(repo: &Repo<'_>, names: &mut HashMap<S
                 names.insert(id.to_string(), branch.name);
             }
             Err(BrowseError::NotFound) => {}
-            Err(error) => tracing::warn!("branch {id}, past its repository's cut listing, could not be read: {error}"),
+            Err(error) => read_budget::failed(&format!("branch {id}, past its repository's cut listing,"), &error),
         }
     }
 }
@@ -131,7 +132,8 @@ pub(crate) async fn name_past_the_cut<'i>(repo: &Repo<'_>, names: &mut HashMap<S
 /// The branch names of each repository (hex) in `shown`, pairs of a repository and a branch id a page shows, as
 /// `session`'s user reads it: one branch listing per distinct repository, all at once. When a listing is cut, the shown
 /// ids it lacks are read by id ([`name_past_the_cut`]). A repository whose listing could not be read has no entry; a
-/// cut listing still says so, since a branch it misses that could not be read by id may exist.
+/// cut listing still says so, since a branch it misses that could not be read by id may exist. Either failure marks the
+/// page partial ([`read_budget::failed`]); a branch id not found is an answer.
 pub(crate) async fn names_by_repository<'r>(
     portal: &Portal,
     session: &Session,
@@ -154,7 +156,7 @@ pub(crate) async fn names_by_repository<'r>(
         match listed.await {
             Ok(named) => Some((hex.to_string(), named)),
             Err(error) => {
-                tracing::warn!("the branches of repository {hex} could not be listed: {error}");
+                read_budget::failed(&format!("the branches of repository {hex}"), &error);
                 None
             }
         }

@@ -267,10 +267,15 @@ async fn a_page_with_more_behind_it_links_next_and_the_next_page_reads_from_the_
 async fn an_unavailable_read_shows_the_locks_unknown_and_never_that_there_are_none() {
     for filter in ["all", "mine", "stale"] {
         let f = fixture(three()).await;
-        f.gateway.state.lock().unwrap().locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "no bridge".to_string()));
+        {
+            let mut state = f.gateway.state.lock().unwrap();
+            state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "no bridge".to_string()));
+            state.locks_status_spares_shell = true;
+        }
         let (status, page) = f.page(&format!("/r/{REPO}/locks?filter={filter}")).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert!(page.contains("Locks unknown"), "{filter}: {page}");
+        assert!(page.contains(crate::browse_pages::tests::STALE), "{filter}: unknown locks are partial: {page}");
         for none in ["No locks", "None of the locks", "Showing", "<table"] {
             assert!(!page.contains(none), "{filter}: unread locks read as {none:?}: {page}");
         }
@@ -278,6 +283,7 @@ async fn an_unavailable_read_shows_the_locks_unknown_and_never_that_there_are_no
     let f = fixture(Vec::new()).await;
     let (_, empty) = f.page(&format!("/r/{REPO}/locks")).await;
     assert!(empty.contains("No locks") && !empty.contains("Locks unknown"), "a read with no rows: {empty}");
+    assert!(!empty.contains(crate::browse_pages::tests::STALE), "no rows is an answer: {empty}");
 }
 
 #[tokio::test]
@@ -570,19 +576,31 @@ async fn an_unavailable_locks_read_shows_locks_unknown_never_no_locks() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Locks unknown"), "{page}");
     assert!(!page.contains("No locks"), "{page}");
+    // The shell counts the first page alone, so a later page's read fails by itself.
+    f.gateway.state.lock().unwrap().locks_status_spares_shell = true;
+    let (status, page) = f.page("/locks?cursor=1").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Locks unknown"), "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "unknown locks are partial: {page}");
 }
 
 #[tokio::test]
 async fn a_failed_review_list_still_lists_the_locks_with_the_merge_request_unknown() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
     f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
-    f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        // The page's draft list; the shell's counts read open ones only.
+        state.review_status_when = Some(|body| body["state"] == "draft");
+    }
     let (status, page) = f.page("/locks").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     rows(&page, &["Mine.umap"], &["Mine.umap"]);
     assert!(page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
     assert!(!page.contains("Game work") && !page.contains(r#"<span class="dim">None</span>"#), "{page}");
     assert!(f.branch_lists().is_empty());
+    assert!(page.contains(crate::browse_pages::tests::STALE), "an unknown merge request column is partial: {page}");
 }
 
 #[tokio::test]
@@ -596,6 +614,7 @@ async fn a_failed_branch_listing_shows_the_merge_request_unknown_never_none() {
     assert!(page.contains(r#"<span class="dim">Unknown</span>"#), "{page}");
     assert!(!page.contains("Game work") && !page.contains(r#"<span class="dim">None</span>"#), "{page}");
     assert_eq!(f.branch_lists(), [REPO], "the listing was asked for and refused");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "an unknown merge request is partial: {page}");
 }
 
 #[tokio::test]

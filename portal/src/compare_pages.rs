@@ -130,7 +130,7 @@ fn resolved(read: Result<Branch, BrowseError>, name: &str) -> Result<Branch, &'s
         Ok(branch) => Ok(branch),
         Err(BrowseError::NotFound) => Err("missing"),
         Err(error) => {
-            tracing::warn!("the branch {name:?} could not be read: {error}");
+            read_budget::failed(&format!("the branch {name:?}"), &error);
             Err("failed")
         }
     }
@@ -244,7 +244,7 @@ async fn compared(
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
         Err(error) => {
-            tracing::warn!("the mergeability of {:?} into {:?} could not be read: {error}", source.name, target.name);
+            read_budget::failed(&format!("the mergeability of {:?} into {:?}", source.name, target.name), &error);
             (Mergeability::Unknown(Unknown::Failed), None)
         }
     };
@@ -268,7 +268,7 @@ async fn compared(
             ComparePage { rows, revisions, contributors, ahead, behind, ..model }
         }
         Err(error) => {
-            tracing::warn!("the revisions of {:?} could not be read: {error}", source.name);
+            read_budget::failed(&format!("the revisions of {:?}", source.name), &error);
             ComparePage { history_failed: true, ..model }
         }
     };
@@ -279,7 +279,7 @@ async fn compared(
             ComparePage { count, added, removed, files, sections: diffs, undiffed, late, cut, binary, ..model }
         }
         Err(error) => {
-            tracing::warn!("the diff of {:?} from {:?} could not be read: {error}", source.name, target.name);
+            read_budget::failed(&format!("the diff of {:?} from {:?}", source.name, target.name), &error);
             ComparePage { files_failed: true, ..model }
         }
     }

@@ -191,7 +191,7 @@ async fn locks(
             Ok(page) => Some(page),
             Err(OpError::NotFound) => return Err(BrowseError::NotFound),
             Err(error) => {
-                tracing::warn!("the locks of repository {} could not be read: {error}", repository.hex());
+                read_budget::failed(&format!("the locks of repository {}", repository.hex()), &error);
                 None
             }
         };
@@ -455,7 +455,7 @@ async fn my_locks(
     let mut locks = match locks {
         Ok(locks) => locks,
         Err(error) => {
-            tracing::warn!("the locks of {} could not be read: {error}", session.user_id);
+            read_budget::failed(&format!("the locks of {}", session.user_id), &error);
             let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", repositories, rows: None, stale: 0, stale_lock: None, first, next: None, back, banner };
             return page(&portal, "my-locks.html", &model);
         }
@@ -464,7 +464,7 @@ async fn my_locks(
         match listed {
             Ok((open, draft)) => Some(OpenMergeRequests::read(&portal, &session, [open, draft], &locks.locks).await),
             Err(error) => {
-                tracing::warn!("the open merge requests of {} could not be read: {error}", session.user_id);
+                read_budget::failed(&format!("the open merge requests of {}", session.user_id), &error);
                 None
             }
         }

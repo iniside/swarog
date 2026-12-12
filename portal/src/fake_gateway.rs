@@ -77,8 +77,11 @@ pub(crate) struct State {
     /// The rows `lore.locks` and `lore.publicLocks` page: those whose `branch` the request names, or every row
     /// when it names none.
     pub(crate) locks: Vec<serde_json::Value>,
-    /// `lore.locks` answers this status, with `body` as its text.
+    /// `lore.locks`, `lore.publicLocks` and `lore.myLocks` answer this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
+    /// When set, `locks_status` spares the shell's `lore.myLocks` count ([`Call::is_shell_call`]), so a page's own
+    /// locks read fails alone.
+    pub(crate) locks_status_spares_shell: bool,
     /// Every `lore.locks` call answers after this long.
     pub(crate) locks_delay: Option<std::time::Duration>,
     /// Every `lore.myLocks` call answers after this long.
@@ -313,7 +316,9 @@ async fn my_locks(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(
     let (locks_status, rows) = {
         let state = fake.state.lock().unwrap();
         let held = |lock: &&serde_json::Value| lock["owner_id"] == state.reviews.caller_id.as_str();
-        (state.locks_status.clone(), state.locks.iter().filter(held).cloned().collect::<Vec<_>>())
+        let shell = body["cursor"] == "" && body["limit"] == crate::shell::COUNT_CAP;
+        let locks_status = state.locks_status.clone().filter(|_| !(state.locks_status_spares_shell && shell));
+        (locks_status, state.locks.iter().filter(held).cloned().collect::<Vec<_>>())
     };
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();

@@ -518,14 +518,14 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
         }
         // Only the listed entries are looked at for a README: searching a cut level past its cut
         // would cost every view of the folder a scan of the whole level. A README that cannot be
-        // read leaves the folder without one; it never fails the page.
+        // read leaves the folder without one and marks the page partial; it never fails the page.
         let readme_node = pages::readme_node(&tree);
         let mut readme = None;
         if let Some(address) = readme_node.and_then(|n| n.address.clone()) {
             match opened.repo.content(address).await {
                 Ok(Content::Bytes(bytes)) => readme = text(bytes).ok(),
                 Ok(_) => {}
-                Err(error) => tracing::warn!("the README could not be read: {error}"),
+                Err(error) => read_budget::failed("the README", &error),
             }
         }
         let names = opened.accounts(portal, session).await.names(pages::authors(&tree)).await;

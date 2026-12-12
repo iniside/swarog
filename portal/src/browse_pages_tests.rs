@@ -366,6 +366,24 @@ pub(super) async fn redirect(app: &Router, path: &str, session: &str) -> String 
 }
 
 #[tokio::test]
+async fn a_readme_that_fails_to_read_leaves_the_folder_without_it_and_shows_the_stale_banner() {
+    let issuer = FakeIssuer::start().await;
+    let fake = rooted(lore(Vec::new()), vec![node("README.md", 0)]);
+    let blob = Fragment { flags: 0, size_payload: 9, size_content: 9 };
+    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, b"Read me 1".to_vec()));
+    let (app, session) = portal(&issuer, &fake).await;
+    let path = format!("/r/{REPO}");
+    let (status, body) = page(&app, &path, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Read me 1") && !body.contains(STALE), "the README was read: {body}");
+    fake.state.lock().unwrap().refuse_method = Some(("Get", tonic::Code::Unavailable));
+    let (status, body) = page(&app, &path, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("Read me 1"), "{body}");
+    assert!(body.contains(STALE) && body.contains(&retry_link(&path)), "a README left out is partial: {body}");
+}
+
+#[tokio::test]
 async fn a_readme_link_to_a_folder_without_a_trailing_slash_redirects_to_the_folder_page() {
     let issuer = FakeIssuer::start().await;
     let root = vec![node("README.md", 0), typed("d", NodeType::Directory, 0), typed("Engine", NodeType::Link, 1)];

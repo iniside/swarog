@@ -203,6 +203,7 @@ async fn a_history_that_cannot_be_read_is_a_notice_beside_the_files() {
     assert!(body.contains("The revisions could not be read right now"), "{body}");
     assert!(body.contains(r#"<span class="path grow">src&#x2f;a.txt</span>"#), "{body}");
     assert!(body.contains("Can merge without conflicts"), "{body}");
+    assert!(body.contains(STALE), "revisions left out are partial: {body}");
 }
 
 #[tokio::test]
@@ -280,12 +281,14 @@ async fn locks_that_could_not_be_read_leave_the_badge_out_and_keep_the_compariso
         let mut state = f.gateway.state.lock().unwrap();
         state.locks = vec![lock("src/a.txt", (BOB, BOB_HANDLE))];
         state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        state.locks_status_spares_shell = true;
     }
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("locked by"), "unread locks are left out, never shown as none: {body}");
     assert!(!bar(&body).contains(r#"badge warn"#), "{body}");
     assert!(body.contains("Can merge without conflicts"), "{body}");
+    assert!(body.contains(STALE), "locks that failed are partial: {body}");
 }
 
 #[tokio::test]
