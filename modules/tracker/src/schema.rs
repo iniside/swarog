@@ -8,6 +8,7 @@ use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
 use crate::list_schema::LIST_DDL;
 use crate::purge_schema::PURGE_DDL;
+use crate::vocabulary_schema::VOCABULARY_DDL;
 
 /// `pg_trgm` lives in schema `tracker`, so `DROP SCHEMA tracker CASCADE` drops it with the
 /// tables. An extension exists once per database: a `pg_trgm` another schema created first
@@ -226,6 +227,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(LIST_DDL)
         .sql(CLAIM_DDL)
         .sql(PURGE_DDL)
+        .sql(VOCABULARY_DDL)
         .index(
             "tracker.projects_key_idx",
             "CREATE UNIQUE INDEX projects_key_idx ON tracker.projects (key)",

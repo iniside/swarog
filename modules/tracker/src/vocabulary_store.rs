@@ -1,7 +1,9 @@
-//! The global vocabulary an operator edits: its caps, its kinds and the read of a kind's values. A
+//! The global vocabulary an operator edits: its caps, its kinds, the read of a kind's values and the
+//! writes of `vocabulary_schema.rs`. A
 //! kind maps to its own table, so a table name never comes from input. The name and description caps repeat the `CHECK`s of the
 //! vocabulary tables (`schema.rs`); the count caps count archived rows too.
 
+use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
 
@@ -97,4 +99,105 @@ pub(crate) async fn values(pipe: &Pipe, kind: Kind) -> Result<Vec<ValueRow>, Err
     );
     let rows = pipe.query(&sql, &[]).await?;
     Ok(rows.iter().map(ValueRow::from_row).collect())
+}
+
+/// What a vocabulary write answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Ok,
+    /// An add of a name the kind already has, archived or not.
+    Taken,
+    /// An add to a kind already at its count cap.
+    CapReached,
+    /// The value is at this version, not the one the write names.
+    Stale(i32),
+    /// No such value.
+    Gone,
+    /// The value is already as the write asks.
+    NoOp,
+    /// A delete of a value an item holds.
+    InUse,
+    /// A delete of a value not archived.
+    Live,
+    Unexpected(String),
+}
+
+fn outcome(row: &Row) -> Outcome {
+    let status: String = row.get(0);
+    let version: Option<i32> = row.get(1);
+    match (status.as_str(), version) {
+        ("ok", _) => Outcome::Ok,
+        ("taken", _) => Outcome::Taken,
+        ("cap", _) => Outcome::CapReached,
+        ("stale", Some(version)) => Outcome::Stale(version),
+        ("gone", _) => Outcome::Gone,
+        ("noop", _) => Outcome::NoOp,
+        ("in-use", _) => Outcome::InUse,
+        ("live", _) => Outcome::Live,
+        _ => Outcome::Unexpected(status),
+    }
+}
+
+/// Adds a live value to `kind` at version 1, refused at the kind's count cap.
+pub(crate) async fn add(pipe: &Pipe, kind: Kind, name: &str, description: &str, position: i16) -> Result<Outcome, Error> {
+    let cap = kind.cap() as i32;
+    let row = pipe
+        .query_one(
+            "SELECT * FROM tracker.add_value($1, $2, $3, $4, $5)",
+            &[
+                (&kind.as_str(), Type::TEXT),
+                (&name, Type::TEXT),
+                (&description, Type::TEXT),
+                (&position, Type::INT2),
+                (&cap, Type::INT4),
+            ],
+        )
+        .await?;
+    Ok(outcome(&row))
+}
+
+/// Sets the description and position of a value at `version`.
+pub(crate) async fn edit(
+    pipe: &Pipe,
+    kind: Kind,
+    name: &str,
+    version: i32,
+    description: &str,
+    position: i16,
+) -> Result<Outcome, Error> {
+    let row = pipe
+        .query_one(
+            "SELECT * FROM tracker.edit_value($1, $2, $3, $4, $5)",
+            &[
+                (&kind.as_str(), Type::TEXT),
+                (&name, Type::TEXT),
+                (&version, Type::INT4),
+                (&description, Type::TEXT),
+                (&position, Type::INT2),
+            ],
+        )
+        .await?;
+    Ok(outcome(&row))
+}
+
+/// Archives or unarchives a value at `version`.
+pub(crate) async fn set_archived(pipe: &Pipe, kind: Kind, name: &str, version: i32, archived: bool) -> Result<Outcome, Error> {
+    let row = pipe
+        .query_one(
+            "SELECT * FROM tracker.set_value_archived($1, $2, $3, $4)",
+            &[(&kind.as_str(), Type::TEXT), (&name, Type::TEXT), (&version, Type::INT4), (&archived, Type::BOOL)],
+        )
+        .await?;
+    Ok(outcome(&row))
+}
+
+/// Deletes an archived value at `version` that no item holds.
+pub(crate) async fn delete(pipe: &Pipe, kind: Kind, name: &str, version: i32) -> Result<Outcome, Error> {
+    let row = pipe
+        .query_one(
+            "SELECT * FROM tracker.delete_value($1, $2, $3)",
+            &[(&kind.as_str(), Type::TEXT), (&name, Type::TEXT), (&version, Type::INT4)],
+        )
+        .await?;
+    Ok(outcome(&row))
 }
