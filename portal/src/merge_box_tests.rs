@@ -209,7 +209,7 @@ fn the_conflicts_detail_counts_the_files_changed_on_both_sides() {
 }
 
 fn row(handle: &str) -> HeldRow {
-    HeldRow { path: "Maps/A.umap".to_string(), handle: handle.to_string(), initials: String::new(), when: String::new() }
+    HeldRow { path: "Maps/A.umap".to_string(), handle: handle.to_string(), initials: String::new(), when: String::new(), stale: false }
 }
 
 #[test]
@@ -238,4 +238,49 @@ fn a_requested_reviewer_is_pending_and_one_without_a_handle_is_left_out() {
     assert_eq!(shown.pending, ["ann"]);
     assert_eq!((shown.approved.as_slice(), shown.changes.as_slice()), (&["bob".to_string()][..], &["cy".to_string()][..]));
     assert!(!shown.pending.iter().any(|h| h.starts_with("id-")), "names, never ids: {:?}", shown.pending);
+}
+
+fn mine(path: &str) -> Lock {
+    Lock { owner_id: "p1".to_string(), owner_handle: "ann".to_string(), stale: true, ..lock(path) }
+}
+
+/// The box's locks check and its rows for `held`.
+fn locks_shown(held: Held) -> (String, Vec<String>, Vec<(String, bool)>) {
+    let reads = Reads { mergeability: Mergeability::Clean, locks: Some(held) };
+    let shown = merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string());
+    let rows = |rows: &[HeldRow]| rows.iter().map(|row| (row.path.clone(), row.stale)).collect::<Vec<_>>();
+    (shown.locks.map(|check| check.text).unwrap_or_default(), shown.held.iter().map(|row| row.path.clone()).collect(), rows(&shown.mine))
+}
+
+#[test]
+fn the_locks_check_splits_the_changed_files_locked_by_others_from_those_locked_by_you() {
+    let held = Held { others: vec![lock("Maps/A.umap")], mine: vec![mine("Maps/B.umap")], more: false, whole_branch: false };
+    let (text, others, yours) = locks_shown(held);
+    assert_eq!(text, "1 changed file locked by others, 1 by you");
+    assert_eq!(others, ["Maps/A.umap"]);
+    assert_eq!(yours, [("Maps/B.umap".to_string(), true)], "the viewer's own lock is a row of its own, its stale flag kept");
+    let only_yours = Held { others: Vec::new(), mine: vec![mine("Maps/B.umap"), mine("Maps/C.umap")], more: false, whole_branch: false };
+    assert_eq!(locks_shown(only_yours).0, "No changed files locked by others, 2 by you");
+    let alone = Held { others: vec![lock("Maps/A.umap")], mine: Vec::new(), more: false, whole_branch: false };
+    assert_eq!(locks_shown(alone).0, "1 changed file locked by others", "no lock of yours, no split");
+}
+
+#[test]
+fn the_whole_branchs_locks_are_never_split_as_yours() {
+    let held = Held { others: vec![lock("Maps/A.umap")], mine: vec![mine("Maps/B.umap")], more: false, whole_branch: true };
+    let (text, _, yours) = locks_shown(held);
+    assert_eq!(text, "1 file locked by others on the branch; the changed files could not be read");
+    assert!(yours.is_empty(), "{yours:?}");
+}
+
+fn closed() -> MergeRequest {
+    MergeRequest { state: "closed".to_string(), ..open() }
+}
+
+#[test]
+fn a_closed_merge_request_says_its_source_branch_still_exists_only_when_it_was_read() {
+    let shown = merge_box(&closed(), &ends("feature", "main"), &[], "", None, "/r", |at| at.to_string());
+    assert!(shown.source_exists);
+    let gone = Ends { source: None, ..ends("feature", "main") };
+    assert!(!merge_box(&closed(), &gone, &[], "", None, "/r", |at| at.to_string()).source_exists);
 }

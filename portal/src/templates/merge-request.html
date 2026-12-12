@@ -120,7 +120,7 @@
               {%- if merge.kind == "merged" %}
               <div class="mbox-title">Merged{% if merge.by %} by {{ merge.by }}{% endif %}{% if merge.revision %} in <a class="mono" href="{{ merge.revision }}">rev:{{ merge.revision_short }}</a>{% endif %}</div><div class="mbox-detail">Detected from the push to <span class="ref">{{ merge.target }}</span> {{ merge.when }}.</div>
               {%- elif merge.kind == "closed" %}
-              <div class="mbox-title">Closed without merging</div><div class="mbox-detail">Closed{% if merge.by %} by {{ merge.by }}{% endif %} {{ merge.when }}.</div>
+              <div class="mbox-title">Closed without merging</div><div class="mbox-detail">Closed{% if merge.by %} by {{ merge.by }}{% endif %} {{ merge.when }}.{% if merge.source_exists %} The source branch <span class="ref">{{ merge.source }}</span> still exists.{% endif %}</div>
               {%- elif merge.kind == "draft" %}
               <div class="mbox-title">Draft</div><div class="mbox-detail">The author marks it ready when it is done.</div>
               {%- elif merge.kind == "conflicts" %}
@@ -147,8 +147,8 @@
               {%- if merge.locks %}
               <div class="mbox-check {{ merge.locks.class }}">{% if merge.locks.class == "ok" %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg>{% elif merge.locks.class == "err" %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>{% elif merge.locks.class == "warn" %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 17h.01"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg>{% else %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle></svg>{% endif %}<span class="grow">{{ merge.locks.text }}</span></div>
               {%- endif %}
-              {%- if merge.held %}
-              <ul class="mbox-files">{% for lock in merge.held %}<li><span class="mono">{{ lock.path }}</span>{% if lock.handle %}<span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ lock.initials }}</span>{{ lock.handle }}</span>{% else %}<span class="dim">unknown holder</span>{% endif %}<span class="dim">{{ lock.when }}</span></li>{% endfor %}</ul>
+              {%- if merge.held or merge.mine %}
+              <ul class="mbox-files">{% for lock in merge.held + merge.mine %}<li><span class="mono">{{ lock.path }}</span>{% if lock.handle %}<span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ lock.initials }}</span>{{ lock.handle }}</span>{% else %}<span class="dim">unknown holder</span>{% endif %}<span class="dim">{{ lock.when }}</span>{% if lock.stale %}<span class="badge warn">stale</span>{% endif %}</li>{% endfor %}</ul>
               {%- endif %}
             </div>
             {%- endif %}
@@ -178,8 +178,8 @@
           <div class="side-sec"><div class="k">Labels</div><div class="row">{% for label in head.labels %}<span class="lbl-chip">{{ label }}</span> {% endfor %}</div></div>
           {%- if merge.held_side %}
           <div class="side-sec"><div class="k">Locks in this merge request</div>
-            {%- for path in merge.mine %}
-            <div class="rv-row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; color: var(--accent)"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span class="grow mono small">{{ path }}</span><span class="dim small">you</span></div>
+            {%- for lock in merge.mine %}
+            <div class="rv-row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; color: var(--accent)"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span class="grow mono small">{{ lock.path }}</span><span class="dim small">you</span></div>
             {%- endfor %}
             {%- for lock in merge.held %}
             <div class="rv-row"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px; color: var(--warn)"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span class="grow mono small">{{ lock.path }}</span><span class="dim small">{% if lock.handle %}{{ lock.handle }}{% else %}unknown holder{% endif %} · {{ lock.when }}</span></div>

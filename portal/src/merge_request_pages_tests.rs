@@ -623,11 +623,23 @@ async fn a_closed_merge_request_names_its_closer_and_offers_reopen_in_the_box() 
     assert!(shown.contains(&action), "Reopen in the box: {shown}");
     assert_eq!(body.matches("Reopen merge request").count(), 1, "one Reopen: {body}");
     assert!(!shown.contains("Run with the Lore client"), "{shown}");
+    assert!(!shown.contains("still exists"), "a source branch not read is never said to exist: {shown}");
     assert!(!f.lore_calls().contains(&"RevisionDiff") && f.lock_calls().is_empty(), "a closed request reads nothing more");
 }
 
 #[tokio::test]
-async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_and_the_viewers_own_only_in_the_sidebar() {
+async fn a_closed_merge_request_whose_source_branch_was_read_says_it_still_exists() {
+    let f = fixture().await;
+    f.set(&f.mine, "state", json!("closed"));
+    f.set(&f.mine, "closed_at", json!(NOW));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains(r#"The source branch <span class="ref">feature&#x2f;mine</span> still exists."#), "{shown}");
+}
+
+#[tokio::test]
+async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_then_the_viewers_own_split_in_the_check() {
     let f = fixture().await;
     f.gateway.state.lock().unwrap().locks =
         vec![lock("Content/Mine.umap", ann()), lock("/Content/Theirs.umap", bob()), lock("Content/Elsewhere.umap", bob())];
@@ -638,7 +650,7 @@ async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_an
     for text in [
         "Files are locked by others",
         "Bob#5678 holds a lock on a changed file. Ask them to release it; the merge push may wait on the lock.",
-        "1 changed file locked by others<",
+        "1 changed file locked by others, 1 by you<",
         "Content&#x2f;Theirs.umap",
         "Bob#5678",
     ] {
@@ -652,7 +664,9 @@ async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_an
     assert!(side.contains(you), "the viewer's own lock on a changed file is a \"you\" row: {side}");
     assert!(!side.contains("Elsewhere.umap"), "{side}");
     let in_box = &shown[..shown.find(r#"<div class="panel" style="align-self: start">"#).unwrap()];
-    assert!(!in_box.contains("Mine.umap"), "the viewer's own lock is not another user's: {in_box}");
+    let list = &in_box[in_box.find(r#"<ul class="mbox-files">"#).unwrap_or_else(|| panic!("no lock rows: {in_box}"))..];
+    let (theirs, own) = (list.find("Theirs.umap").unwrap(), list.find("Mine.umap").unwrap_or_else(|| panic!("no own row: {list}")));
+    assert!(theirs < own, "the viewer's own lock is listed after the others': {list}");
     assert!(!shown.contains("Elsewhere.umap"), "a lock on a path the merge does not change does not hold it: {shown}");
     assert!(!body.contains(BOB), "a user id is never shown: {body}");
 }

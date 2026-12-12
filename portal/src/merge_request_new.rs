@@ -15,14 +15,18 @@ use axum::routing::get;
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
+use lore_wire::lore::model::v1::Branch;
+
 use crate::branch_names::id_of;
-use crate::browse_pages::{failed, open_counting, page, signed_in, Opened};
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, Opened};
 use crate::gateway::review::NewMergeRequest;
-use crate::gateway::OpError;
+use crate::gateway::{OpError, LOCK_PAGE};
 use crate::lore::browse::BrowseError;
 use crate::lore::{BranchQuery, RepositoryId};
+use crate::lock_rows::{changed, held_within, HeldRow};
 use crate::manage_pages::Banner;
-use crate::merge_request_pages::{checked, comma_list, query_value, refusal, token};
+use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
+use crate::merge_request_pages::{checked, comma_list, query_value, refusal, token, when};
 use crate::pages::encode_path;
 use crate::session::Session;
 use crate::views::User;
@@ -79,35 +83,95 @@ struct NewPage {
     compare_href: String,
     /// The labels `labels` holds, one chip each.
     label_chips: Vec<String>,
+    /// Whether `head` merges into `base`, when both name branches that differ: the mergeable badge.
+    merge: Option<Mergeable>,
+    /// The locks others hold on the files the merge changes; none when none is locked, the branches were not both
+    /// read or the locks were not read in time.
+    locked: Option<Locked>,
 }
 
-/// The id review keeps for the branch named `name` of `opened`: from its listing, else, when the listing is cut, one
-/// read by name; none for a name no branch has.
-async fn branch_named(opened: &Opened<'_>, name: &str) -> Result<Option<String>, BrowseError> {
+/// The locked panel: the files others hold locks on that merging `head` into `base` changes.
+#[derive(Serialize)]
+struct Locked {
+    /// "1 file is locked by someone else", "3 files are locked by others" ("3+" when the branch holds more locks than
+    /// the page read).
+    title: String,
+    rows: Vec<HeldRow>,
+    /// The diff was cut short or not read: `rows` are every lock others hold on the branch.
+    whole_branch: bool,
+}
+
+/// The branch named `name` of `opened`: from its listing, else, when the listing is cut, one read by name; none for a
+/// name no branch has.
+async fn branch_of(opened: &Opened<'_>, name: &str) -> Result<Option<Branch>, BrowseError> {
     let listed = opened.branches.entries.iter().chain([&opened.default_branch]).find(|branch| branch.name == name);
     if let Some(branch) = listed {
-        return Ok(Some(id_of(branch)));
+        return Ok(Some(branch.clone()));
     }
     if !opened.branches.cut || name.is_empty() {
         return Ok(None);
     }
     match opened.repo.branch(BranchQuery::Name(name.to_string())).await {
-        Ok(branch) => Ok(Some(id_of(&branch))),
+        Ok(branch) => Ok(Some(branch)),
         Err(BrowseError::NotFound) => Ok(None),
         Err(error) => Err(error),
     }
 }
 
+/// The id review keeps for the branch named `name` of `opened`: from its listing, else, when the listing is cut, one
+/// read by name; none for a name no branch has.
+async fn branch_named(opened: &Opened<'_>, name: &str) -> Result<Option<String>, BrowseError> {
+    Ok(branch_of(opened, name).await?.map(|branch| id_of(&branch)))
+}
+
+/// Whether `head` merges into `base` (I8 is [`Mergeability::of`], as in the merge box) and the locks others hold on the
+/// files it changes, read at once; none of either when the two do not name branches that differ.
+async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_>, base: &str, head: &str) -> (Option<Mergeable>, Option<Locked>) {
+    if head.is_empty() || head == base {
+        return (None, None);
+    }
+    let (target, source) = match tokio::join!(branch_of(opened, base), branch_of(opened, head)) {
+        (Ok(Some(target)), Ok(Some(source))) => (target, source),
+        _ => return (None, None),
+    };
+    let held = async {
+        let repository = RepositoryId::parse(id)?;
+        held_within(portal, session, &repository, &source.name).await
+    };
+    let (merged, held) = tokio::join!(merge_diff(&opened.repo, target.latest.clone(), source.latest.clone()), held);
+    let (mergeability, changed) = match merged {
+        Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
+        Err(error) => {
+            tracing::warn!("the mergeability of {head:?} into {base:?} could not be read: {error}");
+            (Mergeability::Unknown(Unknown::Failed), None)
+        }
+    };
+    let locked = held.map(|held| held.on(changed.as_ref())).filter(|held| !held.others.is_empty() || held.more).map(|held| {
+        let n = held.others.len();
+        let title = match (n, held.more) {
+            (1, false) => "1 file is locked by someone else".to_string(),
+            (n, false) => format!("{n} files are locked by others"),
+            (0, true) => format!("Files past the first {LOCK_PAGE} locks may be locked by others"),
+            (n, true) => format!("{n}+ files are locked by others"),
+        };
+        let now = now_ms();
+        let rows = held.others.into_iter().map(|lock| HeldRow::of(lock, |text| when(text, now))).collect();
+        Locked { title, rows, whole_branch: held.whole_branch }
+    });
+    (Some(Mergeable::from(mergeability)), locked)
+}
+
 /// The form for repository `id` over `model`'s values, with `status`; a repository the user cannot read is its page.
 async fn render(portal: &Portal, session: &Session, id: &str, model: NewPage, status: StatusCode) -> Response {
     match open_counting(portal, Some(session), id, false).await {
-        Ok(opened) => filled(portal, session, &opened, model, status).await,
+        Ok(opened) => filled(portal, session, id, &opened, model, status).await,
         Err(error) => failed(portal, Some(session), &error).await,
     }
 }
 
-/// The form for `opened` over `model`'s values, with `status`.
-async fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: NewPage, status: StatusCode) -> Response {
+/// The form for `opened` (repository `id`) over `model`'s values, with `status`, the mergeable badge and the locked
+/// panel of its branches.
+async fn filled(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_>, model: NewPage, status: StatusCode) -> Response {
     let base = if model.base.is_empty() { opened.default_branch.name.clone() } else { model.base.clone() };
     let view = opened.view(portal);
     let default_name = &opened.default_branch.name;
@@ -116,6 +180,7 @@ async fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: 
         .collect();
     let compare_href = format!("{}/compare?base={}&head={}", view.href, query_value(&base), query_value(&model.head));
     let label_chips = comma_list(&model.labels);
+    let (merge, locked) = merging(portal, session, id, opened, &base, &model.head).await;
     let model = NewPage {
         title: format!("New merge request · {}", view.name),
         user: signed_in(portal, Some(session)).await,
@@ -126,6 +191,8 @@ async fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: 
         cut: opened.branches.cut,
         compare_href,
         label_chips,
+        merge,
+        locked,
         ..model
     };
     let mut response = page(portal, "merge-request-new.html", &model);
@@ -168,7 +235,7 @@ async fn create(
             let unknown = if source.is_none() { &form.head } else { &form.base };
             let banner = Banner::err(format!("There is no branch named \"{unknown}\"."));
             let model = kept(form, Some(banner), String::new());
-            return filled(&portal, &session, &opened, model, StatusCode::BAD_REQUEST).await;
+            return filled(&portal, &session, &id, &opened, model, StatusCode::BAD_REQUEST).await;
         }
     };
     let (labels, reviewers) = (comma_list(&form.labels), comma_list(&form.reviewers));
@@ -195,7 +262,7 @@ async fn create(
         Ok(refused) => refused,
         Err(page) => return *page,
     };
-    filled(&portal, &session, &opened, kept(form, Some(banner), open_href), status).await
+    filled(&portal, &session, &id, &opened, kept(form, Some(banner), open_href), status).await
 }
 
 /// The form over the values `form` sent, with `banner` and `open_href`.

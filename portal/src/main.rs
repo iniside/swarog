@@ -15,6 +15,7 @@ mod gateway;
 mod history_pages;
 mod home_pages;
 mod limiter;
+mod lock_rows;
 mod locks_pages;
 mod lore;
 mod manage_pages;

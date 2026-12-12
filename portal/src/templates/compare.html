@@ -38,6 +38,9 @@
           {%- if merge %}
           <span class="badge {{ tone(merge, "plain") }}">{{ says(merge, "Can merge without conflicts") }}</span>
           {%- endif %}
+          {%- if locked %}
+          <span class="badge warn">{{ locked }}</span>
+          {%- endif %}
           {%- if create %}
           <a class="btn primary" href="{{ create }}">Create merge request</a>
           {%- endif %}

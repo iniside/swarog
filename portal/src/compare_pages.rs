@@ -20,7 +20,8 @@ use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
 use crate::history_pages::READS_TIME;
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
-use crate::lore::BranchQuery;
+use crate::lock_rows::{changed, held_within};
+use crate::lore::{BranchQuery, RepositoryId};
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_files::{build, compare_from, Built, Shown};
 use crate::merge_request_pages::query_value;
@@ -82,6 +83,9 @@ struct ComparePage {
     /// Both branches were read and differ: the page shows the comparison.
     compared: bool,
     merge: Option<Merge>,
+    /// The badge for the files others hold locks on that the merge changes; none when none is locked or the locks
+    /// were not read in time.
+    locked: Option<String>,
     /// The diff could not be read: the page says so in place of the files.
     files_failed: bool,
     /// `head` has no fork point from `base`: the diff starts at `base`'s latest revision.
@@ -168,7 +172,9 @@ async fn view(
             (Ok(target), Ok(source)) => {
                 model.create = format!("{repo_href}/mr/new?base={}&head={}", query_value(&base), query_value(&head));
                 let accounts = opened.accounts(&portal, Some(&session)).await;
-                model = compared(repo, &accounts, &target, &source, &repo_href, model).await;
+                let repository = RepositoryId::parse(&id);
+                let locks = Locks { portal: &portal, session: &session, repository: repository.as_ref() };
+                model = compared(repo, &accounts, &target, &source, &repo_href, locks, model).await;
             }
             (target, source) => {
                 model.base_notice = target.err().unwrap_or("");
@@ -180,14 +186,23 @@ async fn view(
     page(&portal, "compare.html", &model)
 }
 
-/// `model` with the comparison of `source` into `target`: the mergeability diff, the files diff with its content reads
-/// and one history read, all at once, each failing alone.
+/// Where the compare page reads the locks on its head branch.
+struct Locks<'a> {
+    portal: &'a Portal,
+    session: &'a Session,
+    repository: Option<&'a RepositoryId>,
+}
+
+/// `model` with the comparison of `source` into `target`: the mergeability diff, the files diff with its content reads,
+/// one history read and the locks on `source`, all at once, each failing alone; the locks kept to the paths the merge
+/// changes.
 async fn compared(
     repo: &Repo<'_>,
     accounts: &Accounts<'_>,
     target: &Branch,
     source: &Branch,
     repo_href: &str,
+    locks: Locks<'_>,
     model: ComparePage,
 ) -> ComparePage {
     let deadline = tokio::time::Instant::now() + READS_TIME;
@@ -195,22 +210,28 @@ async fn compared(
     let forked = fork.is_some();
     let from = fork.clone().unwrap_or_else(|| target.latest.clone());
     let files = async { build(compare_from(repo, from, source.latest.clone(), forked, deadline).await?).await };
-    let (merged, files, history) = tokio::join!(
+    let held = async {
+        let repository = locks.repository?;
+        held_within(locks.portal, locks.session, repository, &source.name).await
+    };
+    let (merged, files, history, held) = tokio::join!(
         merge_diff(repo, target.latest.clone(), source.latest.clone()),
         files,
         source_history(repo, Some(source), source.latest.clone(), fork),
+        held,
     );
-    let mergeability = match merged {
-        Ok(diff) => Mergeability::of(&diff),
+    let (mergeability, changed) = match merged {
+        Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
         Err(error) => {
             tracing::warn!("the mergeability of {:?} into {:?} could not be read: {error}", source.name, target.name);
-            Mergeability::Unknown(Unknown::Failed)
+            (Mergeability::Unknown(Unknown::Failed), None)
         }
     };
     let model = ComparePage {
         compared: true,
         fork_unknown: !forked,
         merge: Some(Merge { target: target.name.clone(), mergeable: Mergeable::from(mergeability) }),
+        locked: held.and_then(|held| held.on(changed.as_ref()).badge()),
         ..model
     };
     let model = match history {

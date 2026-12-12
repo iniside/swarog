@@ -539,3 +539,19 @@ async fn with_a_chip_set_mark_all_follows_the_shown_rows_and_the_counts_say_they
     let (_, page) = f.page("/notifications?tab=unread").await;
     assert!(page.contains(r#"<div class="tbl-foot">4 unread<div"#), "unfiltered, the footer is the plain count: {page}");
 }
+
+#[tokio::test]
+async fn a_row_in_a_repository_with_no_name_read_shows_unknown_repository_never_its_id() {
+    let f = fixture().await;
+    let unnamed = "ffffffffffffffffffffffffffffffff";
+    let mail = f.inbox_notify("operator.mail", "Unnamed repository mail", false);
+    f.inbox_amend(&mail, json!({ "repository": unnamed }));
+    let named = f.inbox_notify("operator.mail", "Named repository mail", false);
+    f.inbox_amend(&named, json!({ "repository": REPO }));
+    let (status, page) = f.page("/notifications?tab=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let link = |id: &str, name: &str| format!(r#"<a class="mono" href="{}">{name}</a>"#, escaped(&format!("/r/{id}")));
+    assert!(page.contains(&link(unnamed, "unknown repository")), "{page}");
+    assert!(page.contains(&link(REPO, "game")), "a named repository keeps its name: {page}");
+    assert!(!page.contains(&format!(">{unnamed}<")), "the id is never shown: {page}");
+}

@@ -216,7 +216,7 @@ struct Shown<'a> {
 }
 
 /// How long ago the RFC3339 `text` was; "—" for none.
-fn when(text: &str, now: u64) -> String {
+pub(crate) fn when(text: &str, now: u64) -> String {
     rfc3339_ms(text).map_or_else(|| "—".to_string(), |ms| ago(ms, now))
 }
 

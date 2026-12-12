@@ -29,6 +29,7 @@ use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
 use crate::pages::{ago, rfc3339_ms};
 use crate::pages_history::day_label;
+use crate::repository_names::name_of;
 use crate::review_pages::segment;
 use crate::session::Session;
 use crate::shell;
@@ -160,7 +161,7 @@ struct Row {
     /// Start review's link, the merge request's files: a review request only.
     review_href: String,
     body: String,
-    /// The repository's name, else its id; empty when the kind names none.
+    /// The repository's name, else "unknown repository", never its id; empty when the kind names none.
     repository: String,
     repository_href: String,
     file: String,
@@ -226,7 +227,7 @@ fn row(n: Notification, names: &HashMap<String, String>, now: u64) -> (String, R
     let (repository, repository_href) = if n.repository.is_empty() {
         (String::new(), String::new())
     } else {
-        let name = names.get(&n.repository).cloned().unwrap_or_else(|| n.repository.clone());
+        let name = name_of(names, &n.repository);
         (name, format!("/r/{}", segment(&n.repository)))
     };
     let unread = n.read_at.is_empty();

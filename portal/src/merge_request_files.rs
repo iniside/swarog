@@ -32,11 +32,12 @@ use crate::browse_pages::{now_ms, page, signed_in};
 use crate::gateway::review::{MergeRequest, NewComment, ReviewComment};
 use crate::gateway::OpError;
 use crate::history_pages::{gather, read, READS_TIME};
+use crate::lock_rows::{held, Held, HeldRow};
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
-use crate::merge_request_pages::{checked, head, read_merge_request, read_only_threads, query_value, refusal, token, Head, Read, Thread};
+use crate::merge_request_pages::{checked, head, read_merge_request, read_only_threads, query_value, refusal, token, when, Head, Read, Thread};
 use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
 use crate::pages_history::{self, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
@@ -124,6 +125,10 @@ struct Section {
     /// The caller's mark: "viewed" at the rendered source head, "changed" at another revision, "none", or "unknown"
     /// when the marks could not be read.
     viewed: &'static str,
+    /// The lock on the file on the source branch, another user's before the viewer's; none for no lock read.
+    lock: Option<HeldRow>,
+    /// `lock` is the viewer's own.
+    lock_mine: bool,
 }
 
 #[derive(Serialize)]
@@ -162,6 +167,8 @@ struct FilesPage {
     cap: &'static str,
     /// The comments go on past the first page: the threads of the later pages are not placed here.
     more_comments: bool,
+    /// The source branch was read but its locks could not be: the files show no lock.
+    locks_failed: bool,
 }
 
 /// What was read for the page: the diff, both sides of its first files and whether it starts at a fork point.
@@ -295,6 +302,24 @@ fn viewed_state(marks: Option<&HashMap<String, String>>, file: &str, source_head
     }
 }
 
+/// The lock `held` holds on the file at `path` (or `from`, the path it moved from), another user's before the
+/// viewer's, and whether it is the viewer's; none for no lock or locks not read.
+fn lock_on(held: Option<&Held>, path: &str, from: &str, now: u64) -> (Option<HeldRow>, bool) {
+    let Some(held) = held else { return (None, false) };
+    let path = path.trim_start_matches('/');
+    let from = from.trim_start_matches('/');
+    let on = |lock: &&crate::gateway::Lock| {
+        let locked = lock.path.trim_start_matches('/');
+        locked == path || (!from.is_empty() && locked == from)
+    };
+    let row = |lock: &crate::gateway::Lock| HeldRow::of(lock.clone(), |text| when(text, now));
+    match (held.others.iter().find(on), held.mine.iter().find(on)) {
+        (Some(lock), _) => (Some(row(lock)), false),
+        (None, Some(lock)) => (Some(row(lock)), true),
+        (None, None) => (None, false),
+    }
+}
+
 /// Places each thread with a file in `comments` on `sections` (whose new and old paths are `paths`), on the rendered
 /// `source_head`; answers the threads on files no section shows.
 fn place(
@@ -364,7 +389,13 @@ async fn render(
     let mr = &view.merge_request;
     let now = now_ms();
     let review = portal.gateway.review(&token);
-    let (compared, marks) = tokio::join!(compare(portal, session, repository, mr, &ends), review.viewed_files(&mr.id, "", VIEWED_PAGE));
+    let source = ends.source.as_ref().map(|branch| branch.name.as_str());
+    let (compared, marks, locks) = tokio::join!(
+        compare(portal, session, repository, mr, &ends),
+        review.viewed_files(&mr.id, "", VIEWED_PAGE),
+        held(portal, session, &token, &repository, source),
+    );
+    let locks_failed = source.is_some() && locks.is_none();
     let (marks, viewed_more) = match marks {
         Ok(page) => {
             let more = !page.next_cursor.is_empty();
@@ -406,13 +437,16 @@ async fn render(
         cut: false,
         cap: DIFF_CAP_LABEL,
         more_comments: !view.next_cursor.is_empty(),
+        locks_failed,
     };
     let model = match built {
         Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed }, paths, count }, late, forked, cut }) => {
             let mut sections: Vec<Section> = diffs
                 .into_iter()
                 .zip(&paths)
-                .map(|(diff, (path, _))| Section {
+                .map(|(diff, (path, from))| {
+                    let (lock, lock_mine) = lock_on(locks.as_ref(), path, from, now);
+                    Section {
                     diff,
                     outdated: Vec::new(),
                     file_level: Vec::new(),
@@ -421,7 +455,9 @@ async fn render(
                     line_href: format!("{}/files?file={}", model.href, query_value(path)),
                     form: None,
                     viewed: viewed_state(marks.as_ref(), path, &mr.source_head),
-                })
+                    lock,
+                    lock_mine,
+                }})
                 .collect();
             let elsewhere = place(&view.comments, threads, &mut sections, &paths, &mr.source_head);
             if let Some(target) = target {

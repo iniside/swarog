@@ -2,7 +2,7 @@
     carries `line_href`: with it the head gets the comment link and the viewed control, an asset's head
     its size change ("before → after", or "new · size"; a page that sets no `line_href` keeps the size
     delta), the table a comment column, and threads and the comment form (that page's macros) are drawn
-    where they sit. #}
+    where they sit. A `diff.lock` (that page's too) draws the file's lock under the head. #}
           <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span>
             {%- if diff.line_href and diff.kind == "asset" and diff.before and diff.after and diff.before.size and diff.after.size %}<span class="sizechg">{{ diff.before.size }} → {{ diff.after.size }}</span>
             {%- elif diff.line_href and diff.kind == "asset" and not diff.before and diff.after and diff.after.size %}<span class="sizechg chg"><span class="a">new · {{ diff.after.size }}</span></span>
@@ -14,6 +14,13 @@
               {%- endif %}</form>
             {%- endif %}
             {%- endif %}</div>
+            {%- if diff.lock %}
+            {%- if diff.lock_mine %}
+            <div class="above lock dim small"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg> Locked by you{% if diff.lock.stale %} <span class="badge warn">stale</span>{% endif %}.</div>
+            {%- else %}
+            <div class="banner warn lock" style="border-bottom: 0"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg> Locked by {% if diff.lock.handle %}{{ diff.lock.handle }}{% else %}an unknown holder{% endif %} · {{ diff.lock.when }}{% if diff.lock.stale %} <span class="badge warn">stale</span>{% endif %}. Ask before merging.</div>
+            {%- endif %}
+            {%- endif %}
             {%- if diff.outdated %}
             <div class="above outdated"><div class="lbl">Outdated: on another revision of this file</div>{% for thread in diff.outdated %}{{ show_thread(thread) }}{% endfor %}</div>
             {%- endif %}

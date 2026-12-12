@@ -10,15 +10,14 @@ use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::gateway::review::{MergeRequest, Reviewer};
-use crate::gateway::{is_mine, Lock, LockPage, OpError, LOCK_PAGE};
+use crate::gateway::LOCK_PAGE;
 use crate::lore::browse::{not_found, BrowseError, Repo};
+use crate::lock_rows::{changed, held, plural, Held, HeldRow};
 use crate::lore::history::{Diff, RevisionRef, DIFF_CAP};
-use crate::lore::linked::under;
 use crate::lore::RepositoryId;
 use crate::pages::encode_path;
 use crate::pages_history::unhex;
 use crate::session::Session;
-use crate::views::initials;
 use crate::Portal;
 
 const _: () = assert!(DIFF_CAP == 1000, "the merge box's cut note names 1,000");
@@ -64,56 +63,11 @@ impl Mergeability {
     }
 }
 
-/// The paths `diff` changes in this repository (changes and both halves of each conflict, with the paths they moved
-/// from, link mounts, the paths no kept entry names), each without a leading `/` and none empty; `None` for a diff
-/// cut short, whose changed paths are not all known.
-fn changed(diff: &Diff) -> Option<HashSet<String>> {
-    if diff.cut {
-        return None;
-    }
-    let conflicts = diff.conflicts.iter().flat_map(|conflict| conflict.change_from.iter().chain(&conflict.change_to));
-    let entries = diff.changes.iter().chain(conflicts);
-    let entries = entries.flat_map(|change| [change.path.as_str(), change.path_from.as_str()]);
-    let links = diff.links.iter().map(|change| change.link.path.as_str());
-    let paths = entries.chain(links).chain(diff.other_paths.iter().map(String::as_str));
-    Some(paths.map(|path| path.trim_start_matches('/')).filter(|path| !path.is_empty()).map(str::to_string).collect())
-}
-
 /// What the box reads for an open merge request: mergeability, and the locks others hold on the source branch,
 /// `None` when `lore.locks` could not be read.
 pub(crate) struct Reads {
     mergeability: Mergeability,
     locks: Option<Held>,
-}
-
-struct Held {
-    others: Vec<Lock>,
-    /// The locks `session`'s user holds, kept to the same paths as `others`; drawn only in the sidebar.
-    mine: Vec<Lock>,
-    /// The branch holds more locks than the one page read.
-    more: bool,
-    /// `others` holds every lock others hold on the branch, not only those on the paths the merge changes: the
-    /// diff was cut short or not read.
-    whole_branch: bool,
-}
-
-impl Held {
-    /// Keeps the locks on a path in `changed` or under one (a changed directory or link mount); with no `changed`,
-    /// keeps them all and says so.
-    fn on(mut self, changed: Option<&HashSet<String>>) -> Held {
-        match changed {
-            Some(changed) => {
-                let on_changed = |lock: &Lock| {
-                    let path = lock.path.trim_start_matches('/');
-                    changed.contains(path) || changed.iter().any(|changed| under(path, changed))
-                };
-                self.others.retain(on_changed);
-                self.mine.retain(on_changed);
-            }
-            None => self.whole_branch = true,
-        }
-        self
-    }
 }
 
 /// The diff from the target branch's head to the merge request's source head, as `session`'s user reads
@@ -146,26 +100,6 @@ pub(crate) async fn merge_diff(repo: &Repo<'_>, target: Bytes, source: Bytes) ->
     repo.diff(RevisionRef::Signature(target), RevisionRef::Signature(source)).await
 }
 
-/// The first page of the locks on the source branch, those `session`'s user holds apart; none when the source branch
-/// was not read, since `lore.locks` names a branch by name.
-async fn locks(portal: &Portal, session: &Session, token: &str, repository: &RepositoryId, source: Option<&str>) -> Option<Held> {
-    let Some(source) = source else {
-        tracing::warn!("the locks on the source branch could not be read: the branch was not read");
-        return None;
-    };
-    let page: Result<LockPage, OpError> = portal.gateway.locks(Some(token), repository, source, "").await;
-    match page {
-        Ok(page) => {
-            let (mine, others): (Vec<Lock>, Vec<Lock>) = page.locks.into_iter().partition(|lock| is_mine(lock, &session.user_id));
-            Some(Held { others, mine, more: !page.next.is_empty(), whole_branch: false })
-        }
-        Err(error) => {
-            tracing::warn!("the locks on {source:?} could not be read: {error}");
-            None
-        }
-    }
-}
-
 /// The box's reads for `mr` with its branches `ends`, both at once, the locks kept to the paths the merge changes;
 /// `None` for a merge request that is not open, which reads nothing.
 pub(crate) async fn read(
@@ -182,7 +116,7 @@ pub(crate) async fn read(
     let ((mergeability, changed), locks) =
         tokio::join!(
         mergeability(portal, session, repository, mr, ends),
-        locks(portal, session, token, &repository, ends.source.as_ref().map(|branch| branch.name.as_str())),
+        held(portal, session, token, &repository, ends.source.as_ref().map(|branch| branch.name.as_str())),
     );
     Some(Reads { mergeability, locks: locks.map(|held| held.on(changed.as_ref())) })
 }
@@ -191,15 +125,6 @@ pub(crate) async fn read(
 struct Check {
     class: &'static str,
     text: String,
-}
-
-#[derive(Serialize)]
-struct HeldRow {
-    path: String,
-    /// Empty for a holder accounts does not know.
-    handle: String,
-    initials: String,
-    when: String,
 }
 
 #[derive(Serialize)]
@@ -218,6 +143,8 @@ pub(crate) struct MergeBox {
     target: String,
     /// The merger or the closer, by handle; empty for none known.
     by: String,
+    /// A closed merge request's source branch was read: it still exists.
+    source_exists: bool,
     when: String,
     revision: Option<String>,
     revision_short: String,
@@ -233,8 +160,8 @@ pub(crate) struct MergeBox {
     locks: Option<Check>,
     held: Vec<HeldRow>,
     held_more: bool,
-    /// The paths of the viewer's own locks on the changed files, for the sidebar only.
-    mine: Vec<String>,
+    /// The viewer's own locks on the changed files: listed after `held` in the box, and as "you" in the sidebar.
+    mine: Vec<HeldRow>,
     /// The sidebar's "Locks in this merge request": some lock on a changed file is known, and `held` is not the
     /// whole branch's.
     held_side: bool,
@@ -352,10 +279,6 @@ fn commands(mr: &MergeRequest, ends: &Ends, conflicts: bool) -> Vec<Line> {
     ]
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
-}
-
 /// The `locked` head's detail for the locks others hold, `held` the ones read (`more`: the branch holds more), each
 /// holder named once in the order read and those accounts does not know as "others". Empty when no lock read names
 /// its holder.
@@ -415,6 +338,7 @@ pub(crate) fn merge_box(
         source: ends.source_name(),
         target: ends.target_name(),
         by: String::new(),
+        source_exists: false,
         when: String::new(),
         revision: None,
         revision_short: String::new(),
@@ -446,6 +370,7 @@ pub(crate) fn merge_box(
             (shown.kind, shown.icon) = ("closed", "muted");
             shown.by = mr.closed_by_handle.clone();
             shown.when = when(&mr.closed_at);
+            shown.source_exists = ends.source.is_some();
             return shown;
         }
         _ => {}
@@ -468,27 +393,22 @@ pub(crate) fn merge_box(
             } else {
                 ("No changed files locked by others", "changed file locked", "changed files locked", "")
             };
+            // The whole branch's locks are not the viewer's locks in this merge request: the split counts only the
+            // changed files.
+            let yours = if whole_branch || mine.is_empty() { String::new() } else { format!(", {} by you", mine.len()) };
             shown.locks = Some(match others.len() {
-                0 if !more => Check { class: "ok", text: none.to_string() },
+                0 if !more => Check { class: "ok", text: format!("{none}{yours}") },
                 n => {
                     let past = if more { format!("; the branch holds more than the {LOCK_PAGE} locks read") } else { String::new() };
-                    let text = format!("{} by others{scope}{past}", plural(n, one, many));
+                    let text = format!("{} by others{yours}{scope}{past}", plural(n, one, many));
                     Check { class: "warn", text }
                 }
             });
             shown.held_more = more;
-            shown.held = others
-                .into_iter()
-                .map(|lock| HeldRow {
-                    initials: initials(&lock.owner_handle),
-                    when: lock.locked_at.as_deref().map(&when).unwrap_or_else(|| "—".to_string()),
-                    path: lock.path,
-                    handle: lock.owner_handle,
-                })
-                .collect();
+            shown.held = others.into_iter().map(|lock| HeldRow::of(lock, &when)).collect();
             shown.locked_detail = locked_detail(&shown.held, more);
             if !whole_branch {
-                shown.mine = mine.into_iter().map(|lock| lock.path).collect();
+                shown.mine = mine.into_iter().map(|lock| HeldRow::of(lock, &when)).collect();
                 shown.held_side = !shown.held.is_empty() || !shown.mine.is_empty();
             }
             !shown.held.is_empty() || more

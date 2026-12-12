@@ -9,6 +9,7 @@
 {%- endmacro %}
 {% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><span class="cur">New</span>{% endblock %}
 {% block content %}
+{%- from "mergeability-text.html" import says, tone %}
       <div class="page-head">
         <div class="grow">
           <h1>New merge request</h1>
@@ -24,6 +25,9 @@
           {{- branch("base", "Into", "Target branch", base, names, cut) }}
           <span class="dim">←</span>
           {{- branch("head", "From", "Source branch", head, names, cut) }}
+          {%- if merge %}
+          <span class="badge {{ tone(merge, "plain") }}">{{ says(merge, "Can merge without conflicts") }}</span>
+          {%- endif %}
           <span class="grow"></span>
           <a class="btn sm ghost" href="{{ compare_href }}">Open full compare</a>
         </div>
@@ -54,4 +58,18 @@
           </div>
         </div>
       </form>
+      {%- if locked %}
+      <div class="panel" aria-label="Locked files" style="margin-top: 12px">
+        <div class="banner warn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg> {{ locked.title }}</div>
+        <div class="panel-body small muted">
+          {%- for lock in locked.rows %}
+          <div><span class="mono">{{ lock.path }}</span> is locked by {% if lock.handle %}{{ lock.handle }}{% else %}an unknown holder{% endif %} ({{ lock.when }}){% if lock.stale %} <span class="badge warn">stale</span>{% endif %}.</div>
+          {%- endfor %}
+          {%- if locked.whole_branch %}
+          <div>The changed files could not be read: these are the locks others hold anywhere on the branch.</div>
+          {%- endif %}
+          <div>You can open the merge request. Ask them to release {{ "it" if locked.rows | length == 1 else "them" }} before you merge.</div>
+        </div>
+      </div>
+      {%- endif %}
 {% endblock %}
