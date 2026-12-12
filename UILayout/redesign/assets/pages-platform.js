@@ -130,7 +130,7 @@
   };
   for (const [k] of vocabKinds) UI.defineMenu("vocab-" + k, name => P.vocabMenu(k, name));
   P.vocabRename = (kind, name) => UI.confirm({ c: vc, title: `Rename ${name}?`, icon: "edit",
-    body: `<div style="font-size:12px;margin-bottom:4px">New name</div><input class="input mono" style="width:100%" placeholder="new_name"><div class="muted" style="margin-top:8px;font-size:12px">Items holding ${name} are moved to the new name in three steps. If it stops half way: finish with Remap ${name} &rarr; new name, then Delete.</div>`,
+    body: `<div style="font-size:12px;margin-bottom:4px">New name</div><input class="input mono" style="width:100%" placeholder="test-gap"><div class="muted" style="margin-top:8px;font-size:12px">Items holding ${name} are moved to the new name in three steps. If it stops half way: finish with Remap ${name} &rarr; new name, then Delete.</div>`,
     impact: [["Items moved", String(D.vocabulary[kind].find(x => x.name === name).items)]], confirm: "Rename", done: `${D.vocabulary[kind].find(x => x.name === name).items} items moved` });
   P.vocabRemap = (kind, name) => { const live = D.vocabulary[kind].filter(x => !x.archived).map(x => x.name); if (kind !== "types") live.push("none");
     return UI.confirm({ c: vc, title: `Remap ${name}?`, icon: "right",
@@ -138,9 +138,9 @@
       impact: [["Items moved", String(D.vocabulary[kind].find(x => x.name === name).items)]], confirm: "Remap", done: `${D.vocabulary[kind].find(x => x.name === name).items} items moved` }); };
   P.vocabDelete = (kind, name) => UI.confirm({ c: vc, title: `Delete ${name}?`, body: "Refused while any item still holds it; remap its items first.", confirm: "Delete", done: "Value deleted" });
   P.vocabNew = (kind, label) => UI.modal(frag(pg("tracker", "Form"), `<div class="modal-head"><div class="modal-icon ok">${icon("plus")}</div><div><h2>New ${label}</h2></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
-    { label: "Name", required: true, mono: true, placeholder: "snake_case" },
+    { label: "Name", required: true, mono: true, placeholder: "test-gap" },
     { label: "Description" },
-    { label: "Position", value: "0", mono: true, typeName: "i16" },
+    { label: "Position", value: "1", mono: true, typeName: "i16" },
   ] })}</div><div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.toast('Value created');UI.closeModal()">Create</button></div>`, { left: true }));
   P.trackerVocabulary = {
     meta: { nav: "tracker-vocabulary", crumbs: [plat, ["Tracker vocabulary"]] },
@@ -170,7 +170,7 @@
       ];
       const m = panel({ c: pg("tracker", "PropertyList"), title: "Refusals and results the page shows", meta: "spec", body: props(msgs.map(([k, v]) => [k, v])) });
       return P.head("Tracker vocabulary", "Types, flags and priorities the tracker's items may hold. Viewer reads, Operator writes.", "") +
-        `<div class="banner err">${icon("alert")} Busy: items busy, retry.</div><div class="stack">${panels}${m}</div>`;
+        `${new URLSearchParams(location.search).get("busy") ? `<div class="banner err">${icon("alert")} Busy: items busy, retry.</div>` : ""}<div class="stack">${panels}${m}</div>`;
     },
   };
 
