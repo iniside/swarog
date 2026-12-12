@@ -341,7 +341,7 @@ async fn forwarded_for_names_the_client_behind_a_trusted_proxy() {
 }
 
 /// The finishing sign-in page `response` answers: the shared parts every one shows (state, handle,
-/// no script), checked here; its body with minijinja's escaped slashes read back as `/`.
+/// no script but boot.js, which applies the theme), checked here; its body with minijinja's escaped slashes read back as `/`.
 async fn finishing(response: Response) -> String {
     assert_eq!(response.status(), StatusCode::OK);
     let page = body(response).await.replace("&#x2f;", "/");
@@ -349,7 +349,9 @@ async fn finishing(response: Response) -> String {
     assert!(page.contains("Verifying your Swarog session and loading your repositories."), "{page}");
     assert_eq!(page.matches(r#"<div class="sk""#).count(), 2, "{page}");
     assert!(page.contains(&format!(r#"Signed in as <span class="mono">{HANDLE}</span>. You will land on "#)), "{page}");
-    assert!(!page.to_ascii_lowercase().contains("<script"), "no script on the finishing page: {page}");
+    let lower = page.to_ascii_lowercase();
+    assert_eq!(lower.matches("<script").count(), 1, "one script on the finishing page: {page}");
+    assert!(lower.contains(r#"<script src="/assets/boot.js" defer></script>"#), "boot.js applies the theme: {page}");
     page
 }
 
