@@ -192,10 +192,11 @@ fn lock_reads(gateway: &FakeGateway) -> Vec<(String, Option<String>)> {
 }
 
 #[tokio::test]
-async fn an_anonymous_file_page_reads_its_lock_through_lore_public_locks() {
+async fn without_query_an_anonymous_file_page_reads_its_lock_through_lore_public_locks() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     with_binary_file(&fake);
+    fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
     let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().locks = vec![hero_lock(SHARED)];
     let (status, body) = page(&app, &format!("/r/{SHARED}/blob/hero.psd"), None).await;
@@ -205,10 +206,11 @@ async fn an_anonymous_file_page_reads_its_lock_through_lore_public_locks() {
 }
 
 #[tokio::test]
-async fn a_signed_in_file_page_opened_with_the_anonymous_token_reads_its_lock_through_lore_public_locks() {
+async fn without_query_a_signed_in_file_page_opened_with_the_anonymous_token_reads_its_lock_through_lore_public_locks() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     with_binary_file(&fake);
+    fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
     let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().locks = vec![hero_lock(PUBLIC_ONLY)];
     let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}/blob/hero.psd"), Some(&session)).await;

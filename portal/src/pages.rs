@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::file_types;
 use crate::gateway::{is_mine, Lock};
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
+use crate::manage_pages::Banner;
 use crate::pages_history::hex;
 use crate::views::{initials, Names, User};
 
@@ -623,6 +624,54 @@ pub(crate) struct LockView {
     /// The owner's handle; empty when it has none, shown as a bare "Locked".
     owner: String,
     since: Option<String>,
+    /// The Lock and Release forms the viewer may send ([`LockView::with_forms`]); none draws no button.
+    forms: Option<LockForms>,
+}
+
+/// The lockbox's forms on a branch head page, as the viewer's access allows them. loreserver checks each again.
+#[derive(Serialize)]
+pub(crate) struct LockForms {
+    /// Lock: the file is not locked and the viewer has write.
+    lock: bool,
+    /// Release: the viewer has write, and holds the lock or is an admin or owner (another user's lock).
+    release: bool,
+    /// Why a signed-in viewer without write sees no Lock: "You have read access to <repository>, …".
+    note: Option<String>,
+    /// The branch's name the forms send.
+    branch: String,
+    /// The page the forms come back to.
+    back: String,
+    /// Why the last Lock or Release from this page did not happen.
+    banner: Option<Banner>,
+}
+
+/// What the lockbox's forms are drawn from: the signed-in viewer's access to the repository and the page.
+pub(crate) struct Lockable<'a> {
+    pub(crate) writes: bool,
+    pub(crate) manages: bool,
+    pub(crate) repository: &'a str,
+    pub(crate) branch: &'a str,
+    pub(crate) back: String,
+    pub(crate) banner: Option<Banner>,
+}
+
+impl LockView {
+    /// `self` with the forms `viewer` may send on it; an unknown lock state offers neither.
+    pub(crate) fn with_forms(mut self, viewer: Lockable<'_>) -> LockView {
+        let lock = viewer.writes && self.state == "free";
+        let release = viewer.writes && (self.state == "mine" || (self.state == "other" && viewer.manages));
+        let note = (!viewer.writes && self.state == "free")
+            .then(|| format!("You have read access to {}, so you cannot lock files.", viewer.repository));
+        self.forms = Some(LockForms {
+            lock,
+            release,
+            note,
+            branch: viewer.branch.to_string(),
+            back: viewer.back,
+            banner: viewer.banner,
+        });
+        self
+    }
 }
 
 /// The lock on the file at `path` among `held`, read only; `None` held list means it could not be read.
@@ -631,14 +680,15 @@ pub(crate) struct LockView {
 /// owner shown is the handle alone, never the id (`lore.publicLocks` answers none).
 pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, user_id: Option<&str>, now_ms: u64) -> LockView {
     let Some(held) = held else {
-        return LockView { state: "unknown", owner: String::new(), since: None };
+        return LockView { state: "unknown", owner: String::new(), since: None, forms: None };
     };
     match held.iter().find(|l| l.path == path) {
-        None => LockView { state: "free", owner: String::new(), since: None },
+        None => LockView { state: "free", owner: String::new(), since: None, forms: None },
         Some(lock) => LockView {
             state: if user_id.is_some_and(|id| is_mine(lock, id)) { "mine" } else { "other" },
             owner: lock.owner_handle.clone(),
             since: lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now_ms)),
+            forms: None,
         },
     }
 }

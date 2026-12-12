@@ -4,7 +4,7 @@
 //! head, a history page continued from a revision that is not the default branch's, an empty
 //! repository, a folder a `/blob/` URL names, redirected to its folder page, and the list's `?q=`
 //! filter, a query that does not parse filtering nothing; the file page's lock read through
-//! `lore.locks`, "mine" by the user id, unknown past the page cap and when `lore.locks` fails; the Clone panel's
+//! `lore.locks` when `Query` is unavailable, "mine" by the user id, unknown past the page cap and when `lore.locks` fails; the Clone panel's
 //! "Connect a device" link to the configured issuer's device approval page; a Files tab page pinned by `?rev=` (read at
 //! that revision, `rev` over `branch`, Not found for an unknown or malformed one, no lock) and the History and
 //! Revision pages' links to it.
@@ -620,9 +620,10 @@ fn lock_row(path: &str, owner_id: &str) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_user_id() {
+async fn without_query_the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_user_id() {
     let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("hero.psd", 0)]);
+    fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
     let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
     fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
     let gateway = FakeGateway::over(&fake);
@@ -658,10 +659,12 @@ async fn the_file_page_reads_its_lock_through_lore_locks_and_knows_its_own_by_us
     assert!(body.contains("Lock state unavailable"), "{body}");
 }
 
-/// The fakes of a signed-in file page on the binary `hero.psd`, one lock row per `lore.locks` page.
+/// The fakes of a signed-in file page on the binary `hero.psd`, one lock row per `lore.locks` page, loreserver's
+/// `Query` unavailable so the page walks `lore.locks`.
 async fn lock_page_fixture() -> (Router, String, FakeGateway, FakeIssuer) {
     let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("hero.psd", 0)]);
+    fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
     let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
     fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
     let gateway = FakeGateway::over(&fake);
@@ -1052,10 +1055,12 @@ async fn a_files_page_pinned_by_rev_reads_that_revision_keeps_it_on_every_link_a
 
     let (_, pinned) = page(&app, &format!("{r}/blob/hero.psd{on}"), &cookie).await;
     assert!(!pinned.contains("lockbox") && pinned.contains("Photoshop image · binary, not diffable as text"), "{pinned}");
-    assert_eq!(repository_lock_reads(&gateway), 0, "a pinned page reads no lock");
+    assert!(!pinned.contains("/locks/lock") && !pinned.contains("/locks/release"), "{pinned}");
+    let queries = || fake.seen().iter().filter(|seen| seen.method == "Query").count();
+    assert_eq!((repository_lock_reads(&gateway), queries()), (0, 0), "a pinned page reads no lock");
     let (_, head) = page(&app, &format!("{r}/blob/hero.psd"), &cookie).await;
     assert!(head.contains("lockbox") && head.contains(r#"<span class="k">Branch</span>main"#), "{head}");
-    assert_eq!(repository_lock_reads(&gateway), 1, "the branch head's page reads its lock");
+    assert_eq!((repository_lock_reads(&gateway), queries()), (0, 1), "the branch head's page reads its lock from Query");
 }
 
 #[tokio::test]

@@ -15,7 +15,6 @@ pub(crate) mod content;
 pub(crate) mod fake_lore;
 pub(crate) mod history;
 pub(crate) mod linked;
-#[cfg_attr(not(test), expect(dead_code, reason = "the lock pages call these from Step 9b of the lore-portal-portal-only plan"))]
 pub(crate) mod locks;
 #[cfg(test)]
 mod tests;

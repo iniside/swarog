@@ -22,16 +22,18 @@ use crate::file_highlight;
 use crate::file_types::{self, Serve};
 use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
-use crate::gateway::Lock;
+use crate::gateway::{owned_by, Lock};
+use crate::lock_release::{self, Current};
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
+use crate::lore::locks::lock_path;
 use crate::lore::history::RevisionRef;
 use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP};
 use crate::history_pages;
 use crate::home_pages;
 use crate::notifications_pages;
 use crate::merge_request_pages::{query_value, token};
-use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
+use crate::pages::{self, FileInput, FolderInput, Lockable, RepoView, StateKind};
 use crate::pages_history::unhex;
 use crate::session::Session;
 use crate::shell;
@@ -244,6 +246,10 @@ pub(crate) async fn open_counting<'a>(
 struct FilesParam {
     branch: Option<String>,
     rev: Option<String>,
+    /// Why a release from a file page's lockbox did not happen ([`lock_release::banner`]).
+    release: Option<String>,
+    /// Why a lock from a file page's lockbox was not taken ([`lock_release::lock_banner`]).
+    lock: Option<String>,
 }
 
 /// Repository `id` opened for a Files tab page on `params`' branch ([`open_on`]), pinned to its revision when it
@@ -588,6 +594,7 @@ async fn file(
             names: &names,
             now_ms: now_ms(),
         };
+        let back = input.repo.link(&route);
         let (reason, whole) = match content {
             Content::Bytes(bytes) => match text(bytes) {
                 Ok(text) => {
@@ -603,9 +610,22 @@ async fn file(
         let lock = match opened.pinned {
             Some(_) => None,
             None => {
-                let held = file_locks(&portal, &opened, session.as_deref(), &path).await;
+                let held = branch_locks(&portal, &opened, session.as_deref(), &path).await;
                 let user_id = session.as_deref().map(|s| s.user_id.as_str());
-                Some(pages::lock_view(held.as_deref(), &path, user_id, now_ms()))
+                let view = pages::lock_view(held.as_deref(), &path, user_id, now_ms());
+                // Only a signed-in viewer may send a form: the lock routes take the session's token and CSRF token.
+                Some(match session.is_some() {
+                    true => view.with_forms(Lockable {
+                        writes: opened.writes(),
+                        manages: opened.manages(),
+                        repository: &opened.listed.name,
+                        branch: &opened.branch.name,
+                        back,
+                        banner: lock_release::banner(params.release.as_deref())
+                            .or_else(|| lock_release::lock_banner(params.lock.as_deref())),
+                    }),
+                    false => view,
+                })
             }
         };
         Ok(Built::Asset(pages::file_asset(input, reason, lock, whole)))
@@ -725,8 +745,36 @@ async fn content_of(
 /// The most `lore.locks` pages the file page reads looking for its file's lock.
 const LOCK_PAGES: usize = 10;
 
-/// The locks on `path` on the branch the page of `opened` reads, read with [`Opened::bearer`]; `None`, shown as
-/// "unknown", when the read failed or did not reach the last page.
+/// The locks on `path` on the branch the page of `opened` reads: those loreserver's `Query` answers within
+/// [`COUNT_BUDGET`], so a lock taken or released from the page shows right after its redirect, their holders named by
+/// one `lore.users` read; when `Query` fails or runs late, the `lore.locks` walk ([`file_locks`]), which lags a lock or
+/// a release until the bridge reconciles. `None`, shown as "unknown", when neither could be read.
+async fn branch_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Session>, path: &str) -> Option<Vec<Lock>> {
+    let query = opened.repo.query(opened.branch.id.clone(), Some(path));
+    let Some(current) = Current::read(query, HashMap::new()).await else {
+        return file_locks(portal, opened, session, path).await;
+    };
+    let viewer = session.map(|session| session.user_id.as_str());
+    let others = current.locks.iter().map(|held| held.owner.as_str()).filter(|owner| viewer.is_none_or(|id| !owned_by(owner, id)));
+    let names = opened.accounts(portal, session).await.names(others).await;
+    let held = current.locks.iter().filter_map(|held| {
+        let resource = held.resource.as_ref()?;
+        Some(Lock {
+            repository: String::new(),
+            repository_name: String::new(),
+            branch: opened.branch.name.clone(),
+            stale: false,
+            path: lock_path(&resource.description).to_string(),
+            owner_id: held.owner.clone(),
+            owner_handle: names.of(&held.owner),
+            locked_at: held.locked_at.as_ref().map(ToString::to_string),
+        })
+    });
+    Some(held.collect())
+}
+
+/// The locks on `path` on the branch the page of `opened` reads, read from `lore.locks` with [`Opened::bearer`];
+/// `None` when the read failed or did not reach the last page.
 async fn file_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Session>, path: &str) -> Option<Vec<Lock>> {
     let token = opened.bearer(session).await;
     let (id, branch) = (&opened.listed.id, &opened.branch.name);
@@ -789,3 +837,6 @@ mod raw_tests;
 #[cfg(test)]
 #[path = "browse_highlight_tests.rs"]
 mod highlight_tests;
+#[cfg(test)]
+#[path = "browse_lockbox_tests.rs"]
+mod lockbox_tests;

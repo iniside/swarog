@@ -655,7 +655,7 @@ async fn a_branch_name_becomes_its_id_through_branch_get_and_an_unknown_one_is_n
 }
 
 #[tokio::test]
-async fn mine_reads_every_lock_of_the_repository_and_ignores_the_owner_ids_case() {
+async fn query_repo_reads_every_lock_of_the_repository_and_holds_ignores_the_owner_ids_case() {
     let issuer = FakeIssuer::start().await;
     let fake = stocked();
     let upper = USER_ID.to_ascii_uppercase();
@@ -666,7 +666,9 @@ async fn mine_reads_every_lock_of_the_repository_and_ignores_the_owner_ids_case(
     let (portal, session, _gateway) = signed_in(&issuer, &fake).await;
     let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now()).await.unwrap();
 
-    assert_eq!(repo.mine(USER_ID).await.unwrap(), vec![mine]);
+    let held = repo.query_repo().await.unwrap();
+    let mine_only: Vec<_> = held.into_iter().filter(|lock| super::locks::holds(lock, USER_ID)).collect();
+    assert_eq!(mine_only, vec![mine]);
     let queries = fake.state.lock().unwrap().lock_queries.clone();
     assert_eq!(queries, vec![QueryRequest { branch: None, owner: None, description: None }], "no exact owner match");
 }

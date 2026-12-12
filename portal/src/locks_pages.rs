@@ -37,11 +37,12 @@ use crate::Portal;
 /// The filters, in the order drawn.
 const FILTERS: [(&str, &str); 3] = [("all", "All"), ("mine", "Mine"), ("stale", "Stale only")];
 
-/// `GET /r/{id}/locks`, `POST /r/{id}/locks/release` and `GET /locks`.
+/// `GET /r/{id}/locks`, `POST /r/{id}/locks/release`, `POST /r/{id}/locks/lock` and `GET /locks`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/r/{id}/locks", get(locks))
         .route("/r/{id}/locks/release", post(lock_release::release))
+        .route("/r/{id}/locks/lock", post(lock_release::lock))
         .route("/locks", get(my_locks))
 }
 

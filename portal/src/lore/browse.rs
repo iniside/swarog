@@ -14,7 +14,6 @@ use tonic::codegen::Bytes;
 
 use super::content::Content;
 use super::history::{Diff, Divergence, History, HistoryQuery, RevisionRef};
-use super::locks::holds;
 use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::auth::public;
@@ -256,7 +255,6 @@ impl<'a> Repo<'a> {
 }
 
 /// The lock calls ([`super::locks`]) on the session's token for the repository.
-#[expect(dead_code, reason = "the lock pages call these from Step 9b of the lore-portal-portal-only plan")]
 impl Repo<'_> {
     /// The id of the branch named `name`, from `BranchGet` by name rather than the capped listing,
     /// so a branch past [`super::LISTING_CAP`] resolves too; a name not there is not found.
@@ -273,12 +271,6 @@ impl Repo<'_> {
     /// Every lock of the repository, on any branch.
     pub(crate) async fn query_repo(&self) -> Result<Vec<Lock>, BrowseError> {
         Ok(self.lore.locks(&self.id, &self.token, None, None).await?)
-    }
-
-    /// The repository's locks the user `user_id` holds: [`Repo::query_repo`] filtered by
-    /// [`holds`], which ignores the owner id's case as `Query`'s exact owner match would not.
-    pub(crate) async fn mine(&self, user_id: &str) -> Result<Vec<Lock>, BrowseError> {
-        Ok(self.query_repo().await?.into_iter().filter(|lock| holds(lock, user_id)).collect())
     }
 
     /// Takes the lock of `path` on the branch with id `branch`; see [`Lore::lock`].

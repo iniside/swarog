@@ -399,6 +399,45 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
 }
 
 #[test]
+fn the_lockbox_offers_lock_to_a_writer_release_to_the_holder_or_an_admin_and_tells_a_reader_why_not() {
+    let known = [repo(1, "ashfall-game", "game")];
+    let tree = tree(vec![node("hero.psd", NodeType::File, 3, 1)], false);
+    let node = first_node(&tree);
+    let held = |owner_id: &str| Lock {
+        repository: String::new(),
+        repository_name: String::new(),
+        branch: "main".to_string(),
+        stale: false,
+        path: "hero.psd".to_string(),
+        owner_id: owner_id.to_string(),
+        owner_handle: "marta.k".to_string(),
+        locked_at: None,
+    };
+    let page = |locks: Option<&[Lock]>, writes: bool, manages: bool, banner: Option<crate::manage_pages::Banner>| {
+        let viewer = pages::Lockable { writes, manages, repository: "ashfall-game", branch: "feat/x", back: "/back".to_string(), banner };
+        let lock = pages::lock_view(locks, "hero.psd", Some(USER), NOW).with_forms(viewer);
+        render("file-asset.html", &pages::file_asset(file_input(&tree, node, "hero.psd", &known), "binary", Some(lock), true))
+    };
+    let lock_form = r#"/locks/lock" style="margin: 0">"#;
+    let release_form = r#"/locks/release" style="margin: 0">"#;
+    let free = page(Some(&[]), true, false, None);
+    assert!(free.contains(lock_form) && free.contains("Lock it before you edit") && !free.contains(release_form), "{free}");
+    assert!(free.contains(r#"name="branch" value="feat/x""#) && free.contains(r#"name="back" value="/back""#), "{free}");
+    let reader = page(Some(&[]), false, true, None);
+    assert!(!reader.contains(lock_form) && reader.contains("You have read access to ashfall-game, so you cannot lock files."), "{reader}");
+    let mine = page(Some(&[held(USER)]), true, false, None);
+    assert!(mine.contains(release_form) && !mine.contains(lock_form), "{mine}");
+    assert!(!page(Some(&[held(USER)]), false, true, None).contains(release_form), "release needs write");
+    assert!(!page(Some(&[held("user-9")]), true, false, None).contains(release_form), "another user's lock needs an admin");
+    assert!(page(Some(&[held("user-9")]), true, true, None).contains(release_form), "an admin releases another user's lock");
+    let unknown = page(None, true, true, None);
+    assert!(!unknown.contains(lock_form) && !unknown.contains(release_form) && !unknown.contains("read access"), "{unknown}");
+    let refused = page(Some(&[]), true, false, crate::lock_release::lock_banner(Some("refused")));
+    assert!(refused.contains(r#"<div class="banner err""#) && refused.contains("Lore refused to lock the file."), "{refused}");
+    assert!(crate::lock_release::lock_banner(Some("other")).is_none() && crate::lock_release::lock_banner(None).is_none());
+}
+
+#[test]
 fn a_lock_is_matched_by_its_path_and_mine_by_the_user_id_never_the_handle() {
     let held = |path: &str, owner_id: &str| Lock {
         repository: String::new(),
