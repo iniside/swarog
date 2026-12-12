@@ -18,6 +18,8 @@
 //!     createGuest/refresh/me/link/beginDelete/deleteAccount, ALL contributed as gateway
 //!     operations UNCONDITIONALLY — the dev/provider gating lives at the impl (see
 //!     `ops.rs`).
+//!   - `accounts.agent_accounts` ([`accountsapi::AgentAccounts`]) — create and list the caller's
+//!     agent accounts under `/accounts/agents`, contributed as gateway operations like `Auth`.
 //!   - `accounts.directory` ([`accountsapi::Directory`]) — wire-only user lookup by
 //!     id or `Name#1234` handle, for a consumer that renders or validates a user
 //!     other than its own caller.
@@ -1907,6 +1909,80 @@ impl accountsapi::Auth for Service {
     }
 }
 
+/// The agent accounts of the calling user. Both ops refuse an agent caller with `Forbidden`
+/// before any write; `create_agent` checks the caller and its suspension under the caller's
+/// user row lock, the lock [`Store::insert_agent_user_tx`] counts the cap under.
+#[async_trait]
+impl accountsapi::AgentAccounts for Service {
+    async fn create_agent(&self, identity: Identity, display_name: String) -> Result<accountsapi::AgentSummary, Error> {
+        let parent = identity
+            .user_id()
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
+        if display_name.is_empty() {
+            return Err(Error::invalid("display name is required"));
+        }
+        if !display_name_within_cap(&display_name) {
+            return Err(Error::invalid("display name too long"));
+        }
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        if !store::is_canonical_uuid(parent) || !self.store.lock_user_row_tx(&mut tx, parent).await.map_err(internal)? {
+            return Err(Error::not_found("user not found"));
+        }
+        if self.store.parent_of_tx(&mut tx, parent).await.map_err(internal)?.is_some() {
+            return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS));
+        }
+        if self.store.suspended_tx(&mut tx, parent).await.map_err(internal)? {
+            return Err(Error::unauthorized(accountsapi::ACCOUNT_SUSPENDED));
+        }
+        let id = match self.store.insert_agent_user_tx(&mut tx, parent, &display_name).await.map_err(internal)? {
+            store::AgentInsert::Created(user) => user.id,
+            store::AgentInsert::CapReached => return Err(Error::conflict("agent limit reached")),
+            store::AgentInsert::NoParent => return Err(Error::not_found("user not found")),
+            store::AgentInsert::ParentIsAgent => return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS)),
+        };
+        let row = self
+            .store
+            .agents_of_tx(&mut tx, parent)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .find(|a| a.id == id)
+            .ok_or_else(|| Error::internal("created agent not listed"))?;
+        tx.commit().await.map_err(internal)?;
+        Ok(agent_summary(row, false))
+    }
+
+    async fn list_agents(&self, identity: Identity) -> Result<Vec<accountsapi::AgentSummary>, Error> {
+        let parent = identity
+            .user_id()
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
+        let mut conn = self.store.pool.acquire().await.map_err(internal)?;
+        if self.store.parent_of_tx(&mut conn, parent).await.map_err(internal)?.is_some() {
+            return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS));
+        }
+        let rows = self.store.agents_of_tx(&mut conn, parent).await.map_err(internal)?;
+        let mut agents = Vec::with_capacity(rows.len());
+        for row in rows {
+            let suspended = self.store.suspended_tx(&mut conn, &row.id).await.map_err(internal)?;
+            agents.push(agent_summary(row, suspended));
+        }
+        Ok(agents)
+    }
+}
+
+/// The `Forbidden` message of an agent op called by an agent.
+const AGENT_OWNS_NO_AGENTS: &str = "an agent cannot own agents";
+
+fn agent_summary(row: store::AgentRow, suspended: bool) -> accountsapi::AgentSummary {
+    accountsapi::AgentSummary {
+        id: row.id,
+        handle: row.handle,
+        display_name: row.display_name,
+        created_at: row.created_at,
+        suspended,
+    }
+}
+
 // ============================================================================
 // Durable prune reaction — refresh tokens, token families, delete tickets, browser sessions
 // and revocations all carry a TTL filtered on read, so accounts reacts to the seeded daily
@@ -2309,6 +2385,7 @@ impl Accounts {
                 accountsrpc::client_directory_rpc::register_server(server, svc.clone());
                 accountsrpc::token_verifier_rpc::register_server(server, svc.clone());
                 accountsrpc::service_tokens_rpc::register_server(server, svc.clone());
+                accountsrpc::agent_accounts_rpc::register_server(server, svc.clone());
                 accountsrpc::auth_rpc::register_server(server, svc);
             }),
         );
@@ -2317,13 +2394,15 @@ impl Accounts {
         // pure DATA, contributed UNCONDITIONALLY (topology-blind). `app::run` concats
         // every module's manifest and serves the union under the ONE reserved
         // `__describe` op iff this process serves an edge. `auth_rpc` carries the
-        // register/login/loginFederated/me HTTP ops; `token_state_rpc`, `directory_rpc`,
+        // register/login/loginFederated/me HTTP ops and `agent_accounts_rpc` the
+        // `/accounts/agents` ones; `token_state_rpc`, `directory_rpc`,
         // `client_directory_rpc`, `token_verifier_rpc` and `service_tokens_rpc` are wire-only (empty
         // `describe()`) — concatenated so a future `#[http]` op on any of them flows through.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([
                 accountsrpc::auth_rpc::describe(),
+                accountsrpc::agent_accounts_rpc::describe(),
                 accountsrpc::token_state_rpc::describe(),
                 accountsrpc::directory_rpc::describe(),
                 accountsrpc::client_directory_rpc::describe(),
@@ -2342,9 +2421,9 @@ impl Module for Accounts {
     }
 
     /// Phase 1, BEFORE any `init`: builds the store-backed service and offers it
-    /// under all six capability keys — `accounts.token_state` (the gateway's verifier
-    /// resolves it), `accounts.auth`, `accounts.directory`, `accounts.client_directory`,
-    /// `accounts.token_verifier` and `accounts.service_tokens` — so a dependent's `require` resolves regardless of
+    /// under all seven capability keys — `accounts.token_state` (the gateway's verifier
+    /// resolves it), `accounts.auth`, `accounts.agent_accounts`, `accounts.directory`,
+    /// `accounts.client_directory`, `accounts.token_verifier` and `accounts.service_tokens` — so a dependent's `require` resolves regardless of
     /// registration order.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
         let issuer = signing_keys::oidc_issuer(std::env::var_os(signing_keys::ISSUER_ENV))?;
@@ -2379,6 +2458,10 @@ impl Module for Accounts {
         );
         ctx.registry()
             .provide::<dyn accountsapi::Auth>(accountsapi::auth_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry().provide::<dyn accountsapi::AgentAccounts>(
+            accountsapi::agent_accounts_rpc::REGISTRY_KEY,
+            svc.clone(),
+        );
         ctx.registry().provide::<dyn accountsapi::Directory>(
             accountsapi::directory_rpc::REGISTRY_KEY,
             svc.clone(),

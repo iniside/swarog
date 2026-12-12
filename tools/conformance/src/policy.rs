@@ -140,6 +140,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         exposure,
     };
     vec![
+        (key("accounts.createAgent", "displayName", External), Validated { cap: accountsapi::MAX_DISPLAY_NAME_BYTES, basis: "accounts::display_name_within_cap is checked in AgentAccounts::create_agent right after the caller identity, before the transaction opens, the same validator Service::register applies. The \"accounts create agent display name\" CapCase drives create_agent ITSELF against a pool that cannot connect, so at the cap the name reaches the store and answers Internal and over it the guard answers Invalid first" }),
         (key("accounts.createGuest", "clientId", External), Validated { cap: accountsapi::MAX_CLIENT_ID_BYTES, basis: "accounts::client_id_within_cap is the first check of Service::create_guest, before a guest ticket is minted or the store is touched, so an over-cap id is never bound to a statement; it answers the same Unauthorized(\"invalid client\") an unknown client gets. The \"accounts create guest client id\" CapCase drives Service::create_guest itself against a pool that cannot connect, so the Unauthorized it asserts is reachable only ahead of the store: with the guard deleted an over-cap id reaches the store and answers another status instead" }),
         (key("accounts.deleteAccount", "ticket", External), Validated { cap: accounts::conformance::MAX_DELETE_TICKET_BYTES, basis: "accounts::delete_ticket_within_cap is the ONLY shape check accountsapi::Auth::delete_account applies, and it runs before Service::delete_user_atomic opens its transaction, so no over-cap ticket reaches a statement. The \"accounts delete ticket\" CapCase drives that op ITSELF against a pool that cannot connect and discriminates on STATUS: at the cap the ticket passes the guard, reaches the store and answers Internal; over the cap the guard answers Invalid first. A live pool could not decide this row — an unknown ticket is the same NotFound as a live one, by design, so the dead pool is what makes the cap executable" }),
         (key("accounts.findByHandle", "handle", Wire), Validated { cap: accountsapi::MAX_HANDLE_BYTES, basis: "accounts::handle_within_cap runs as the FIRST statement of Directory::find_by_handle, before the store round-trip — the same authority friends::User::request checks before resolving a target and the one input_policies() names for friends' target_handle, so a caller of either op meets the identical bound. The \"accounts directory find by handle\" CapCase drives Directory::find_by_handle ITSELF against a pool that cannot connect with a well-formed Name#1234 handle, so at the cap it answers Internal and over it Invalid" }),
@@ -630,6 +631,15 @@ fn accounts() -> Entry {
                         credential: None,
                         proves: &[("accounts.register", "password")],
                         probe: Arc::new(accounts::conformance::conformance_register_password_rejected),
+                    },
+                    CapCase {
+                        name: "accounts create agent display name",
+                        cap: 128,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("accounts.createAgent", "displayName")],
+                        probe: Arc::new(accounts::conformance::conformance_create_agent_display_name_rejected),
                     },
                     CapCase {
                         name: "accounts register display name",

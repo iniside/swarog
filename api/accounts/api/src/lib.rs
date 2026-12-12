@@ -557,3 +557,34 @@ pub trait Auth: Send + Sync {
     #[retry_safe]
     async fn delete_account(&self, identity: Identity, ticket: String) -> Result<DeleteReceipt, Error>;
 }
+
+/// One agent account as its parent sees it: the agent's user `id`, its `"Name#1234"`
+/// `handle`, its `display_name`, when it was created (RFC3339) and whether it is
+/// `suspended` (its own suspension or its parent's).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSummary {
+    pub id: String,
+    pub handle: String,
+    pub display_name: String,
+    pub created_at: String,
+    pub suspended: bool,
+}
+
+/// The agent accounts a user owns: non-human user accounts (no identity, no
+/// `user.registered`) the parent creates and lists. Both ops are `auth = "user"`; a caller
+/// that is itself an agent is `Forbidden` ("an agent cannot own agents").
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait AgentAccounts: Send + Sync {
+    /// Creates an agent owned by the caller. The display name is required and capped at
+    /// [`MAX_DISPLAY_NAME_BYTES`] (`Invalid`, 400); a caller owning
+    /// [`MAX_AGENTS_PER_PARENT`] agents is `Conflict` (409); a suspended caller is
+    /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. 201.
+    #[http(verb = "POST", path = "/accounts/agents", auth = "user", success = 201, body_names(display_name = "displayName"))]
+    async fn create_agent(&self, identity: Identity, display_name: String) -> Result<AgentSummary, Error>;
+
+    /// The caller's agents, ordered by id. 200.
+    #[http(verb = "GET", path = "/accounts/agents", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn list_agents(&self, identity: Identity) -> Result<Vec<AgentSummary>, Error>;
+}

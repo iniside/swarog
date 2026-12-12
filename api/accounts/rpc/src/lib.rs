@@ -27,6 +27,7 @@ accountsapi::accounts_directory_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_client_directory_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_token_verifier_meta!(rpc_macro::generate_glue);
 accountsapi::accounts_service_tokens_meta!(rpc_macro::generate_glue);
+accountsapi::accounts_agent_accounts_meta!(rpc_macro::generate_glue);
 
 /// The accounts provider's client-registration closures for a process where the
 /// provider lives in a PEER process (accounts-svc). Consumed by [`remote::Stub`]:
@@ -45,7 +46,9 @@ accountsapi::accounts_service_tokens_meta!(rpc_macro::generate_glue);
 ///   - `accounts.token_verifier` — the [`TokenVerifier`] client, the wire-only access-token
 ///     check a resource server's module verifies its callers through; no route bindings either,
 ///   - `accounts.service_tokens` — the [`ServiceTokens`] client, the wire-only service-token mint
-///     a module calling a resource server as a confidential client uses; no route bindings either.
+///     a module calling a resource server as a confidential client uses; no route bindings either,
+///   - `accounts.agent_accounts` — the [`AgentAccounts`] client, PLUS its ops' `route_bindings()`
+///     into the gateway slots, as for `accounts.auth`.
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
     vec![
         Box::new(|ctx, caller| token_state_rpc::provide_remote(ctx.registry(), caller)),
@@ -56,6 +59,13 @@ pub fn remote_factories() -> Vec<remote::RemoteFactory> {
         Box::new(|ctx, caller| {
             auth_rpc::provide_remote(ctx.registry(), caller);
             for rb in auth_rpc::route_bindings() {
+                ctx.contribute(opsapi::SLOT, rb.operation);
+                ctx.contribute(opsapi::BINDING_SLOT, rb.binding);
+            }
+        }),
+        Box::new(|ctx, caller| {
+            agent_accounts_rpc::provide_remote(ctx.registry(), caller);
+            for rb in agent_accounts_rpc::route_bindings() {
                 ctx.contribute(opsapi::SLOT, rb.operation);
                 ctx.contribute(opsapi::BINDING_SLOT, rb.binding);
             }
@@ -94,3 +104,6 @@ mod token_verifier_tests;
 
 #[cfg(test)]
 mod service_tokens_tests;
+
+#[cfg(test)]
+mod agent_accounts_tests;

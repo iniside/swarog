@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{Auth as _, ClientDirectory as _, Directory as _, ServiceTokens as _, TokenVerifier as _};
+use accountsapi::{AgentAccounts as _, Auth as _, ClientDirectory as _, Directory as _, ServiceTokens as _, TokenVerifier as _};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -320,6 +320,19 @@ pub fn conformance_register_display_name_rejected(len: usize) -> bool {
         "a".repeat(len),
         "display name too long",
     )
+}
+
+/// `accounts.createAgent`'s display-name cap, executed through `AgentAccounts::create_agent`
+/// itself over [`dead_pool`]: at the cap the name passes the guard and the op answers
+/// `Internal` from the store, over it only the guard answers `Invalid`.
+#[doc(hidden)]
+pub fn conformance_create_agent_display_name_rejected(len: usize) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.create_agent(Identity::user("00000000-0000-4000-8000-000000000000"), "a".repeat(len))
+            .await
+            .map(drop)
+    });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "display name too long")
 }
 
 /// Whether `accountsapi::Auth::refresh` answers 401 for a refresh token of `len` bytes,

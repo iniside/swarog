@@ -2,6 +2,7 @@ use super::*;
 use accountsapi::Auth as _;
 use base64::Engine as _;
 
+mod agent_accounts;
 mod agents;
 mod authorize;
 mod browser_session;

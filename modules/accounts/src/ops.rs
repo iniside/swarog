@@ -1,6 +1,6 @@
 //! Contributes the accounts user operations to the gateway slots (port of Go's
 //! `modules/accounts/ops.go`). Route, HTTP↔wire binding and in-process invoker are
-//! all GENERATED from `accountsapi::Auth` + its `#[http]` bindings, so the gateway's
+//! all GENERATED from `accountsapi::Auth` and `accountsapi::AgentAccounts` + their `#[http]` bindings, so the gateway's
 //! LocalBackend and RemoteBackend consume the SAME wire envelopes.
 //!
 //! EVERY op is contributed UNCONDITIONALLY — the monolith slot set and the
@@ -18,8 +18,12 @@ use crate::Service;
 
 pub(crate) fn register_user_ops(ctx: &Context, svc: Arc<Service>) {
     // Hand the service to the generated glue AS the pure capability trait.
+    let agents: Arc<dyn accountsapi::AgentAccounts> = svc.clone();
     let auth: Arc<dyn accountsapi::Auth> = svc;
-    for op in accountsapi::auth_rpc::operations(auth) {
+    let ops = accountsapi::auth_rpc::operations(auth)
+        .into_iter()
+        .chain(accountsapi::agent_accounts_rpc::operations(agents));
+    for op in ops {
         ctx.contribute(opsapi::SLOT, op.operation);
         ctx.contribute(opsapi::BINDING_SLOT, op.binding);
         ctx.contribute(opsapi::LOCAL_SLOT, op.local);

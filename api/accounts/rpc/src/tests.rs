@@ -93,10 +93,11 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
         "bundled path still provides accounts.auth"
     );
 
-    // And it still contributes exactly the auth #[http] route Operations — the behavior
-    // the current gateway-svc (a non-D2 consumer) relies on.
+    // And it still contributes exactly the auth and agent-accounts #[http] route Operations,
+    // the behavior a non-D2 consumer relies on.
     let expected: Vec<String> = accountsapi::auth_rpc::route_bindings()
         .into_iter()
+        .chain(accountsapi::agent_accounts_rpc::route_bindings())
         .map(|rb| rb.operation.method)
         .collect();
     assert!(!expected.is_empty(), "auth has #[http] ops to contribute");
@@ -105,7 +106,7 @@ fn remote_factories_still_bundles_provide_and_auth_routes() {
     let op_methods: Vec<String> = ops.into_iter().map(|o| o.method).collect();
     assert_eq!(
         op_methods, expected,
-        "bundled path contributes the auth route Operations"
+        "bundled path contributes the auth and agent-accounts route Operations"
     );
     let bindings: Vec<opsapi::OpBinding> = ctx.contributions(opsapi::BINDING_SLOT);
     assert_eq!(
@@ -132,6 +133,7 @@ fn registry_key_is_the_key_provide_remote_uses() {
         registry::key("accounts", "token_verifier")
     );
     assert_eq!(accountsapi::service_tokens_rpc::REGISTRY_KEY, registry::key("accounts", "service_tokens"));
+    assert_eq!(accountsapi::agent_accounts_rpc::REGISTRY_KEY, registry::key("accounts", "agent_accounts"));
 
     // And the generated `provide_remote` provides each client under that same key.
     let ctx = apply(crate::remote_factories());

@@ -108,6 +108,13 @@ type RpcModule = (
 fn rpc_modules() -> Vec<RpcModule> {
     vec![
         (
+            "accountsapi::agent_accounts_rpc",
+            accountsapi::agent_accounts_rpc::route_bindings(),
+            accountsapi::agent_accounts_rpc::wire_ops(),
+            accountsapi::agent_accounts_rpc::body_shapes(),
+            accountsapi::agent_accounts_rpc::describe().ops,
+        ),
+        (
             "accountsapi::auth_rpc",
             accountsapi::auth_rpc::route_bindings(),
             accountsapi::auth_rpc::wire_ops(),
