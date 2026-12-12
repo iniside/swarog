@@ -130,7 +130,7 @@ for what they show: Go to file and folder file counts (whole-tree walks), per-ro
 
 ### Step 5a — Compare [mockup-implementer, opus, medium]
 
-- (a) `compare_pages.rs`, `compare.html`: ahead/behind from `Repo::divergence`; base picker over the branch names
+- (a) `compare_pages.rs`, `compare.html`: ahead/behind from `Repo::divergence` (erratum 2026-12-12, Step 5a review: "ahead" reuses the head history count the Revisions panel already reads; only "behind" walks, under `COUNT_BUDGET`); base picker over the branch names
   already loaded (free text when the listing is cut, as in visual-fidelity Step 2); binary files' ± sizes;
   contributors from the compare rows' authors (the implementer reads the row type first; if it has no author the row
   goes back to the lead).

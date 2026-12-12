@@ -274,12 +274,12 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 |---|---|---|---|
 | Crumbs Repositories / repo / Compare | 58 | 19 | ok |
 | h1 "Compare changes" + subtitle | 75-76 | 24-25 | ok |
-| Base / Head refpickers in a compare bar | 81-83 | none; a "Pick a branch" list panel for the head only (55-66) | missing (recorded) |
+| Base / Head refpickers in a compare bar | 81-83 | `compare.html` GET form with Base and Head selects (free text when the listing is cut) and a Compare button, shared `branch-select.html` (lore-portal-portal-only step 5a) | ok |
 | Swap (ghost, in the bar) | 84 | 36 | ok |
 | "Can merge without conflicts" badge | 86 | 39 (`mergeability-text.html`) | ok |
 | "1 file locked by diego.r" badge | 87 | `compare.html`, the head branch's locks on changed files under the count budget (lore-portal-portal-only step 4) | ok |
 | Create merge request (in the bar) | 88 | 42 | ok |
-| Summary strip (ahead, behind, files, binary ±, lines, contributors) | 90-98 | 46-51, files and lines only | differs |
+| Summary strip (ahead, behind, files, binary ±, lines, contributors) | 90-98 | `compare.html`: ahead (the revisions count), behind under the count budget, files, binary added/removed (hidden when any size is unknown), lines, contributors (lore-portal-portal-only step 5a) | ok |
 | "This branch already has an open merge request !42" banner | 100 | none | missing |
 | Revisions as a table (Revision, Message, Author, Files, When) above the diffs | 101-103 | 77-88, no Files column | differs |
 | "Show all 18" foot | 104 | none | missing |

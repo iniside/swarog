@@ -192,8 +192,7 @@ _None._
 Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
 
 - [ ] **Compare page layout and details**
-  The summary strip's ahead/behind, binary and contributors, already-open banner, the revisions
-  table's Files column, Show all: mockup `compare.html:87,90-104`; portal `compare.html:34-88`. [Compare](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#compare).
+  The already-open banner, the revisions table's Files column, Show all: mockup `compare.html:87,90-104`; portal `compare.html:34-88`. [Compare](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#compare).
 - [ ] **Merge request lists: New button and footer breakdown**
   Mockup `merge-requests.html:103,132`; portal lists line 26. Previous links the first page; a real one needs a
   cursor trail.
