@@ -85,6 +85,9 @@ fn days_are_named_in_utc() {
     assert_eq!(day_label(at, at + 3_600_000), "Today · 23 Nov 2026");
     assert_eq!(day_label(at, at + 86_400_000), "Yesterday · 23 Nov 2026");
     assert_eq!(day_label(at, at + 3 * 86_400_000), "23 Nov 2026");
+    assert_eq!(day_and_time(at, at + 3_600_000), "today at 13:58");
+    assert_eq!(day_and_time(at, at + 86_400_000), "yesterday at 13:58");
+    assert_eq!(day_and_time(at, at + 3 * 86_400_000), "on 23 Nov 2026 at 13:58");
 }
 
 #[test]
@@ -110,6 +113,10 @@ fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
     let rev = format!("{}/rev/{}", href(), "0a0a0a0a");
     assert!(page.contains(&format!(r#"<a href="{rev}" style="color: var(--text); font-weight: 500">"#)), "{page}");
     assert!(page.contains("rev:42") && page.contains("rev:41") && page.contains("rev:40"), "{page}");
+    let copy = |id: &str| format!(r#"<button class="btn sm ghost" type="button" aria-label="Copy revision id" data-copy="{id}">Copy</button>"#);
+    for full in ["0a0a0a0a", "09090909", "08080808"] {
+        assert!(page.contains(&copy(full)), "the full revision id {full} is copied: {page}");
+    }
     assert!(page.contains("Today ·") && page.contains("diego.r") && page.contains("head of main"), "{page}");
     assert_eq!(page.matches("head of main").count(), 1, "{page}");
     assert!(page.contains("· merge") && page.contains("Merge of the &lt;b&gt;feature&lt;/b&gt;"), "{page}");
@@ -206,7 +213,12 @@ fn the_revision_page_shows_a_line_diff_sizes_links_and_a_cut_note() {
     let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &known)));
     assert!(page.contains("<h1>Hub &lt;Ashgate&gt;: vendor stalls</h1>"), "{page}");
     assert!(page.contains("Adds &lt;i&gt;six&lt;/i&gt; stalls."), "{page}");
-    assert!(page.contains("rev:38") && page.contains("marta.k") && page.contains("committed 1 d ago"), "{page}");
+    assert!(page.contains("rev:38") && page.contains("marta.k") && page.contains("committed yesterday at 11:06"), "{page}");
+    assert!(!page.contains("UTC") && !page.contains(" ago"), "the commit time is a day and a clock time: {page}");
+    assert!(page.contains(r#"<button class="btn" type="button" data-copy="9b31">Copy id</button>"#), "{page}");
+    assert!(page.contains(".fl-row:target { background: var(--selected); }"), "{page}");
+    assert!(page.contains(r#"<div class="fl-row" id="file-1">"#) && page.contains(r##"<a href="#file-1" style="color: inherit">Source/&lt;Vendor&gt;.cpp</a>"##), "{page}");
+    assert!(page.contains(r#"<div class="fl-row" id="file-5">"#) && !page.contains(r#"id="file-6""#), "one marker target per changed file: {page}");
     assert!(page.contains("<span>merge</span>"), "{page}");
     assert!(page.contains(&format!(r#"href="{}/rev/d3">rev:37</a>"#, href())), "{page}");
     assert!(page.contains(&format!(r#"href="{}/rev/4c7a">rev:4c7a"#, href())), "{page}");

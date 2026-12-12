@@ -81,13 +81,28 @@ fn clock(ms: u64) -> String {
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
+/// How many UTC days before `now_ms` the day `ms` falls on is.
+fn days_before(ms: u64, now_ms: u64) -> u64 {
+    (now_ms / DAY_MS).saturating_sub(ms / DAY_MS)
+}
+
 /// The heading of the day `ms` falls on: "Today · 23 Nov 2026", "Yesterday · ...", or the date.
 fn day_label(ms: u64, now_ms: u64) -> String {
-    match (now_ms / DAY_MS).saturating_sub(ms / DAY_MS) {
+    match days_before(ms, now_ms) {
         0 => format!("Today · {}", date(ms)),
         1 => format!("Yesterday · {}", date(ms)),
         _ => date(ms),
     }
+}
+
+/// When `ms` was, for "committed ...": "today at 13:58", "yesterday at 16:04" or "on 21 Nov 2026 at 17:30".
+fn day_and_time(ms: u64, now_ms: u64) -> String {
+    let day = match days_before(ms, now_ms) {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        _ => format!("on {}", date(ms)),
+    };
+    format!("{day} at {}", clock(ms))
 }
 
 fn short(bytes: &[u8]) -> String {
@@ -106,6 +121,8 @@ struct HistoryRow {
     initials: String,
     author: String,
     number: u64,
+    /// The full revision id, for Copy.
+    id: String,
 }
 
 #[derive(Serialize)]
@@ -161,6 +178,7 @@ pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
             initials: initials(&names.of(&revision.created_by)),
             author: names.of(&revision.created_by),
             number: revision.number,
+            id: hex(&revision.id),
         };
         if let Some(day) = days.last_mut() {
             day.rows.push(row);
@@ -292,12 +310,13 @@ pub(crate) struct RevisionPage {
     user: Option<User>,
     repo: RepoView,
     number: u64,
+    /// The full revision id, for Copy id.
+    id: String,
     headline: String,
     body: Option<String>,
     initials: String,
     author: String,
     committed: String,
-    stamp: String,
     merge: bool,
     parents: Vec<ParentView>,
     /// The revision has no parent: there is nothing to diff against.
@@ -621,8 +640,8 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
         body: body.map(str::to_string),
         initials: initials(&names.of(&revision.created_by)),
         author: names.of(&revision.created_by),
-        committed: ago(revision.timestamp, now_ms),
-        stamp: format!("{} {} UTC", date(revision.timestamp), clock(revision.timestamp)),
+        id: hex(&revision.signature),
+        committed: day_and_time(revision.timestamp, now_ms),
         merge: revision.parent_other.is_some(),
         parents,
         no_parent: revision.parent_self.is_none(),
