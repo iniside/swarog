@@ -148,6 +148,11 @@ for what they show: Go to file and folder file counts (whole-tree walks), per-ro
 
 ### Step 6 — Merge request page and files changed [mockup-implementer, opus, medium]
 
+Split by the lead (2026-12-12) to fit one agent each:
+
+- **Step 6a** — the merge request page: revision and tab counts, Details Revisions and Binary, conflict kinds.
+- **Step 6b** — files changed: Edit and Review buttons, binary total, "N of M viewed", folder tree.
+
 - (a) `merge_request_pages.rs`, `merge_request_files.rs` (`FilesPage` :130): revision and tab counts; Details
   Revisions and Binary lines; Edit and Review buttons on the files page; binary total; "N of M viewed"; folder tree over
   the changed paths; the kind of each conflicting file from one `ContentDiff` per conflict, capped at 20 conflicts and

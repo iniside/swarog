@@ -198,7 +198,7 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
   cursor trail.
   [Merge request lists](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-lists).
 - [ ] **Merge request page details**
-  Revision count, tab counts, "Resolved by", Revisions/Binary details: mockup `merge-request.html:107-171`;
+  Tab counts on the Files changed and Revisions pages, "Resolved by": mockup `merge-request.html:107-171`;
   portal `merge-request.html:37-195`.
   [Merge request](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request).
 - [ ] **Merge request files: header, summary and file tree**
@@ -206,7 +206,7 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
   [Merge request files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-files).
 - [ ] **Merge box states**
   Mockup `merge-box-states.html:105-115`; portal `merge-request.html:118-167`. The protected-target state needs
-  protection read back. Open: the changes detail quoting the verdict comment and the kind per conflicting file. [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
+  protection read back. Open: the changes detail quoting the verdict comment. [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
 - [ ] **Revision comments** [C]
   Owner, 2026-12-12: line and file comments on a revision outside a merge request (mockup `revision.html`). Review
   comments belong to a merge request today; which module stores revision comments is decided in the plan.

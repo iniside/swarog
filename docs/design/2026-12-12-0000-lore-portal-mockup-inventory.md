@@ -347,13 +347,13 @@ template `portal/src/templates/merge-request-new.html`.
 |---|---|---|---|
 | Breadcrumbs, title and !id | 86, 104 | 30, 34 | ok |
 | State badge, author, "opened 2 d ago" | 106-108 | 36-38 | ok |
-| "wants to merge **18 revisions** from X into Y" | 107 | 37, no revision count | differs |
+| "wants to merge **18 revisions** from X into Y" | 107 | `merge-request.html`, revisions to the fork point ("100+"; left out with no fork point or past the count budget) (lore-portal-portal-only step 6a) | ok |
 | Edit button and popover | 111 | 44-57 | ok |
 | Review button and popover (summary, Approve / Request changes, Submit) | 112-125 | 58-73 | ok |
 | Cancel in the review popover | 124 | 71 | ok |
 | Mark ready button | none | 41-43 | extra |
 | Conversation tab count | 114 | `merge-request-tabs.html:1` | ok |
-| Files changed (9) and Revisions (18) tab counts | 114 | `merge-request-tabs.html:1`, no counts | missing |
+| Files changed (9) and Revisions (18) tab counts | 114 | `merge-request-tabs.html`, on the Conversation page (lore-portal-portal-only step 6a); the Files and Revisions pages show none yet (step 6b) | differs |
 | Description comment | 130-136 | 82-85 | ok |
 | Timeline rows (review requests, pushes, approved) | 138-141 | none | missing (recorded) |
 | Resolved thread header "Resolved by jonas.l · file" | 140 | 91, no "by" | differs |
@@ -369,7 +369,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Sidebar: Reviewers with Edit, rows, "1 approval"; Labels | 156-161 | 172-178 | ok |
 | Sidebar: "Locks in this merge request" | 162-165 | 179-187, your own locks as "you", others with holder and age | ok |
 | Details: Id `mr:42` | 168 | 191 | ok |
-| Details: Revisions and Binary rows | 169-170 | none | missing |
+| Details: Revisions and Binary rows | 169-170 | `merge-request.html` Details, Binary left out with no asset or an unread size (lore-portal-portal-only step 6a) | ok |
 | Details: Participants | 171 | 192 | ok |
 | Error banners | none | 77-79 | extra |
 
@@ -420,7 +420,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Foot "Push a fix and ask jonas.l to review again." | 108 | 165 | ok |
 | Conflicts: title, file list, commands | 108-112 | 126-127, `mergeability.html` | ok |
 | Conflicts detail "2 files changed on both sides" | 108 | 127 | ok |
-| Kind per conflicting file ("text · 2 hunks", "binary · both sides changed") | 108 | paths only | missing |
+| Kind per conflicting file ("text · 2 hunks", "binary · both sides changed") | 108 | `mergeability.html`, one header-only ContentDiff per conflict, first 20, under the count budget (lore-portal-portal-only step 6a) | ok |
 | Locked: title, list of holders with age | 112 | 132-133, 151 | ok |
 | Check "1 file locked by others, 1 by you" and your own locks in the list | 112 | `merge_box.rs`, the split and your own locks after the others' (lore-portal-portal-only step 4) | ok |
 | Stale badge | 112 | lock rows carry a stale badge (lore-portal-portal-only step 4) | ok |
