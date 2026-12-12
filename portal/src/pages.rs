@@ -393,7 +393,7 @@ fn last_change(revision: &Revision, now_ms: u64, repo_href: &str, names: &Names)
 }
 
 /// The revision of this repository that last changed `node`, when the stream attributed it.
-fn revision_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a Revision> {
+pub(crate) fn revision_of<'a>(tree: &'a Tree, node: &TreeNode) -> Option<&'a Revision> {
     if node.last_revision_index == 0 {
         return None;
     }
@@ -653,7 +653,9 @@ pub(crate) struct FileTextPage {
     path: String,
     history: String,
     last: Option<LastChange>,
-    lines: Vec<String>,
+    lines: Vec<TextLine>,
+    /// Some line is marked changed: the footer says what the marks mean.
+    highlighted: bool,
     size: String,
     /// The language of the file's extension ([`file_types::type_of`]); none for one the table does not hold.
     language: Option<&'static str>,
@@ -711,12 +713,27 @@ impl FileInput<'_> {
     }
 }
 
-/// The text file page: `text` split into lines, no attribution column.
-pub(crate) fn file_text(input: FileInput<'_>, text: &str) -> FileTextPage {
+/// One line of a text file page; `changed` marks a line the file's latest revision changed.
+#[derive(Serialize)]
+pub(crate) struct TextLine {
+    text: String,
+    changed: bool,
+}
+
+/// The text file page: `text` split into lines, no attribution column; `changed` marks, by line index, the lines the
+/// file's latest revision changed ([`crate::file_highlight`]), none when it is None.
+pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bool>>) -> FileTextPage {
     let (crumbs, name, history, last) = input.parts();
+    let changed = changed.unwrap_or_default();
+    let lines: Vec<TextLine> = text
+        .lines()
+        .enumerate()
+        .map(|(i, line)| TextLine { text: line.to_string(), changed: changed.get(i).copied().unwrap_or(false) })
+        .collect();
     FileTextPage {
         title: name.clone(),
-        lines: text.lines().map(str::to_string).collect(),
+        highlighted: lines.iter().any(|line| line.changed),
+        lines,
         size: size(input.node.size),
         language: file_types::type_of(&name),
         code: input.file_link("/blob"),

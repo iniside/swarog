@@ -31,10 +31,13 @@
           <table class="cv" aria-label="File contents">
             <tbody>
               {%- for line in lines %}
-              <tr><td class="ln">{{ loop.index }}</td><td class="src">{{ line }}</td></tr>
+              <tr{% if line.changed %} class="hl"{% endif %}><td class="ln">{{ loop.index }}</td><td class="src">{{ line.text }}</td></tr>
               {%- endfor %}
             </tbody>
           </table>
+          {%- if highlighted %}
+          <div style="padding: 10px 14px; border-top: 1px solid var(--border)" class="dim small">Highlighted lines changed in the latest revision for this file.</div>
+          {%- endif %}
         </div>
       </div>
 {% endblock %}

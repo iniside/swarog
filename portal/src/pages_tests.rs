@@ -318,7 +318,7 @@ fn the_text_file_page_numbers_and_escapes_lines_and_has_no_attribution_column() 
     let known = [repo(1, "ashfall-game", "game")];
     let tree = tree(vec![node("Source/a<b>.cpp", NodeType::File, 4700, 1)], false);
     let input = file_input(&tree, first_node(&tree), "Source/a<b>.cpp", &known);
-    let model = pages::file_text(input, "int x = 1 < 2;\n\nreturn;\n");
+    let model = pages::file_text(input, "int x = 1 < 2;\n\nreturn;\n", None);
     let page = render("file-text.html", &model);
     assert!(page.contains(r#"<td class="ln">1</td><td class="src">int x = 1 &lt; 2;</td>"#), "{page}");
     assert!(page.contains(r#"<td class="ln">3</td><td class="src">return;</td>"#), "{page}");
@@ -329,6 +329,23 @@ fn the_text_file_page_numbers_and_escapes_lines_and_has_no_attribution_column() 
     assert!(page.contains(r#"<button class="btn sm" type="button" data-copy="Source/a&lt;b&gt;.cpp">Copy path</button>"#), "{page}");
     assert!(page.contains("rev:42") && page.contains("diego.r"), "{page}");
     assert!(!page.contains(r#"class="att""#) && !page.contains("attribution") && !page.contains("<script>"), "{page}");
+    assert!(!page.contains(r#"class="hl""#) && !page.contains("Highlighted lines"), "no highlight: {page}");
+}
+
+#[test]
+fn the_text_file_page_marks_the_changed_lines_and_says_what_the_marks_mean() {
+    let known = [repo(1, "ashfall-game", "game")];
+    let tree = tree(vec![node("a.txt", NodeType::File, 12, 1)], false);
+    let input = file_input(&tree, first_node(&tree), "a.txt", &known);
+    let page = render("file-text.html", &pages::file_text(input, "one\ntwo\nthree\n", Some(vec![false, true, false])));
+    assert!(page.contains(r#"<tr><td class="ln">1</td><td class="src">one</td></tr>"#), "{page}");
+    assert!(page.contains(r#"<tr class="hl"><td class="ln">2</td><td class="src">two</td></tr>"#), "{page}");
+    assert_eq!(page.matches(r#"class="hl""#).count(), 1, "{page}");
+    assert!(page.contains("Highlighted lines changed in the latest revision for this file."), "{page}");
+    // Marks that mark nothing draw no footer.
+    let input = file_input(&tree, first_node(&tree), "a.txt", &known);
+    let page = render("file-text.html", &pages::file_text(input, "one\n", Some(vec![false])));
+    assert!(!page.contains("Highlighted lines"), "{page}");
 }
 
 #[test]

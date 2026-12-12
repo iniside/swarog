@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
 use crate::branch_switch::{open_on, refused, view_at, Opening};
+use crate::file_highlight;
 use crate::file_types::{self, Serve};
 use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
@@ -123,7 +124,7 @@ fn clean(path: &str) -> Option<String> {
 }
 
 /// The text a file's bytes are (D7): valid UTF-8 with no NUL; the bytes back when they are not.
-fn text(bytes: Vec<u8>) -> Result<String, Vec<u8>> {
+pub(crate) fn text(bytes: Vec<u8>) -> Result<String, Vec<u8>> {
     match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => Ok(text),
         Ok(text) => Err(text.into_bytes()),
@@ -584,7 +585,10 @@ async fn file(
         };
         let (reason, whole) = match content {
             Content::Bytes(bytes) => match text(bytes) {
-                Ok(text) => return Ok(Built::Text(pages::file_text(input, &text))),
+                Ok(text) => {
+                    let changed = file_highlight::changed_lines(&opened.repo, tree, node, &path, &text).await;
+                    return Ok(Built::Text(pages::file_text(input, &text, changed)));
+                }
                 Err(_) => ("binary, not diffable as text", true),
             },
             Content::TooLarge { .. } => ("larger than 1 MiB, not shown as text", false),
@@ -777,3 +781,6 @@ mod branch_tests;
 #[cfg(test)]
 #[path = "browse_raw_tests.rs"]
 mod raw_tests;
+#[cfg(test)]
+#[path = "browse_highlight_tests.rs"]
+mod highlight_tests;
