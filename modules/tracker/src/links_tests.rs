@@ -10,11 +10,11 @@ use trackerapi::{
     STATE_BLOCKED,
 };
 
-use crate::items::UNKNOWN_ITEM;
+use crate::items::{AGENTS_UNAVAILABLE, AGENT_FOR_OWNER, UNKNOWN_ITEM};
 use crate::links::{mentioned, LINK_EXISTS, NO_LINK, SELF_LINK};
 use crate::members::UNKNOWN_USER_NAME;
 use crate::purge::sweep_tx;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
 
 pub(crate) async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -533,4 +533,31 @@ async fn the_sweep_anonymises_comment_authors_and_link_creators() {
         .unwrap();
     assert!(swept);
     assert_eq!(detail.item.version, version, "clearing a comment or link changes no item version");
+}
+
+async fn comment_for(f: &Fixture, user: &str, key: &str, on_behalf_of: &str) -> Result<Comment, Error> {
+    items(f).comment(who(user), key.into(), "a comment".into(), on_behalf_of.into(), String::new()).await
+}
+
+#[tokio::test]
+async fn an_agent_comments_on_behalf_of_its_owner_only() {
+    let f = fixture().await;
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    f.authz.grants(BOB, &swg, CONTRIBUTOR_ROLE);
+    f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
+    f.agents.owns(BOB, AGENT);
+    let key = item(&f, &swg, "t", "").await.key;
+    let unnamed = comment_for(&f, AGENT, &key, "").await.unwrap();
+    assert_eq!((unnamed.author.as_str(), unnamed.on_behalf_of.as_str()), ("Agent#0004", "Bob#0002"));
+    assert_eq!(comment_for(&f, AGENT, &key, "Bob#0002").await.unwrap().on_behalf_of, "Bob#0002");
+    assert_refused(comment_for(&f, AGENT, &key, "Alice#0001").await, Status::Invalid, &format!("on_behalf_of: {AGENT_FOR_OWNER}"));
+    // A human caller is unchanged.
+    assert_eq!(comment_for(&f, BOB, &key, "Alice#0001").await.unwrap().on_behalf_of, "Alice#0001");
+    assert_eq!(comment_for(&f, BOB, &key, "").await.unwrap().on_behalf_of, "");
+
+    f.agents.owns(CAROL, AGENT);
+    assert_refused(comment_for(&f, AGENT, &key, "").await, Status::Invalid, "on_behalf_of: holds no role on the project");
+    f.agents.go_down();
+    assert_refused(comment_for(&f, AGENT, &key, "").await, Status::Unavailable, AGENTS_UNAVAILABLE);
+    assert_refused(comment_for(&f, BOB, &key, "").await, Status::Unavailable, AGENTS_UNAVAILABLE);
 }

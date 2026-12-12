@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use accountsapi::Directory;
+use accountsapi::{Agents, Directory};
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resources};
 use opsapi::{Error, Identity, Status};
@@ -42,6 +42,8 @@ pub(crate) struct Projects {
     pub(crate) query: Arc<dyn AuthzQuery>,
     pub(crate) write: Arc<dyn AuthzWrite>,
     pub(crate) users: Arc<dyn Directory>,
+    /// Which callers are agents, and whose: [`Projects::effective_member`].
+    pub(crate) agents: Arc<dyn Agents>,
 }
 
 pub(crate) fn user(identity: &Identity) -> Result<Principal, Error> {

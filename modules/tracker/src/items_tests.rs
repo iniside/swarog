@@ -4,9 +4,9 @@ use opsapi::Status;
 use sqlx::PgPool;
 use trackerapi::{Items, User, CONTRIBUTOR_ROLE, CREATE_PROJECT, READ, STATE_OPEN, VIEWER_ROLE, WRITE};
 
-use crate::items::{MAY_NOT_WRITE, UNKNOWN_ITEM};
+use crate::items::{AGENTS_UNAVAILABLE, AGENT_FOR_OWNER, MAY_NOT_WRITE, UNKNOWN_ITEM};
 use crate::service::{REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED};
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -284,4 +284,54 @@ async fn deleting_a_project_deletes_its_items_in_areas() {
         .unwrap();
     assert_eq!(left, 0);
     assert!(history(&pool, &item.id).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_creates_on_behalf_of_its_owner_only() {
+    let f = fixture().await;
+    let swg = project(&f, "SWG").await;
+    f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
+    f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
+    f.agents.owns(BOB, AGENT);
+    let unnamed = f.create_item(AGENT, distinct(&swg, "unnamed")).await.unwrap();
+    let shown = (unnamed.on_behalf_of.as_str(), unnamed.owner.as_str(), unnamed.created_by.as_str());
+    assert_eq!(shown, ("Bob#0002", "Bob#0002", "Agent#0004"));
+    let mut new = distinct(&swg, "named");
+    new.on_behalf_of = "Bob#0002".into();
+    assert_eq!(f.create_item(AGENT, new).await.unwrap().on_behalf_of, "Bob#0002");
+    for other in ["Carol#0003", "Agent#0004", "Nobody#9999"] {
+        let mut new = distinct(&swg, "other");
+        new.on_behalf_of = other.into();
+        assert_refused(f.create_item(AGENT, new).await, Status::Invalid, &format!("on_behalf_of: {AGENT_FOR_OWNER}"));
+    }
+    // owner and delegate are not on_behalf_of: an agent names any member there.
+    let mut new = distinct(&swg, "for carol");
+    new.owner = "Carol#0003".into();
+    new.delegate = "Carol#0003".into();
+    let item = f.create_item(AGENT, new).await.unwrap();
+    assert_eq!((item.owner.as_str(), item.delegate.as_str(), item.on_behalf_of.as_str()), ("Carol#0003", "Carol#0003", "Bob#0002"));
+    // A human caller is unchanged.
+    let mut new = distinct(&swg, "human");
+    new.on_behalf_of = "Carol#0003".into();
+    assert_eq!(f.create_item(BOB, new).await.unwrap().on_behalf_of, "Carol#0003");
+}
+
+#[tokio::test]
+async fn an_agents_owner_needs_a_role_and_a_failed_agent_lookup_is_unavailable() {
+    let f = fixture().await;
+    let swg = project(&f, "SWG").await;
+    f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
+    f.agents.owns(CAROL, AGENT);
+    assert_refused(f.create_item(AGENT, distinct(&swg, "t")).await, Status::Invalid, "on_behalf_of: holds no role on the project");
+    f.agents.go_down();
+    assert_refused(f.create_item(AGENT, distinct(&swg, "t")).await, Status::Unavailable, AGENTS_UNAVAILABLE);
+    // Never read as a human caller: a human's create fails closed too.
+    assert_refused(f.create_item(BOB, distinct(&swg, "t")).await, Status::Unavailable, AGENTS_UNAVAILABLE);
+}
+
+/// [`new_item`] that skips the duplicate check.
+fn distinct(project: &str, title: &str) -> crate::items::CreateItem {
+    let mut new = new_item(project, title);
+    new.distinct_because = "a test item".into();
+    new
 }

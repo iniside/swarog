@@ -31,6 +31,8 @@ use crate::store::ProjectRow;
 
 pub(crate) const UNKNOWN_ITEM: &str = "tracker: unknown item";
 pub(crate) const MAY_NOT_WRITE: &str = "tracker: this needs write on the project";
+pub(crate) const AGENT_FOR_OWNER: &str = "an agent writes on behalf of its owner";
+pub(crate) const AGENTS_UNAVAILABLE: &str = "tracker: the agent lookup is unavailable";
 pub(crate) const REPEATED_FLAG: &str = "flags: a flag is repeated";
 pub(crate) const MALFORMED_AREA: &str = "area: not an area id";
 pub(crate) const NO_ACTIVE_CLAIM: &str = "claim_token: no unlapsed claim of the caller on an item it reads";
@@ -199,6 +201,36 @@ impl Projects {
         Ok(Some(Named { id: found.user_id, handle: found.handle }))
     }
 
+    /// [`Self::named_member`] for a field an agent caller fills for its parent (`on_behalf_of`): for an
+    /// agent an empty handle names the parent, the parent's handle is accepted and any other handle is
+    /// Invalid; the parent must then hold a role on `project`. A human caller's handle goes to
+    /// `named_member` unchanged. A failed agent lookup is Unavailable, never read as a human caller.
+    pub(crate) async fn effective_member(
+        &self,
+        field: &str,
+        project: &str,
+        caller: &Principal,
+        handle: String,
+    ) -> Result<Option<Named>, Error> {
+        let parents = self.agents.parents_of(vec![caller.id.clone()]).await.map_err(|e| {
+            tracing::warn!(error = %e, caller = %caller.id, "tracker: the agent lookup failed");
+            Error::unavailable(AGENTS_UNAVAILABLE)
+        })?;
+        let Some(parent) = parents.into_iter().find(|p| p.agent_id == caller.id).map(|p| p.parent_id) else {
+            return self.named_member(field, project, handle).await;
+        };
+        let for_owner = || Error::invalid(format!("{field}: {AGENT_FOR_OWNER}"));
+        let handle = if handle.is_empty() {
+            self.handles(vec![parent.clone()]).await?.remove(&parent).ok_or_else(for_owner)?
+        } else {
+            match self.users.find_by_handle(handle.clone()).await? {
+                Some(found) if found.user_id == parent => handle,
+                _ => return Err(for_owner()),
+            }
+        };
+        self.named_member(field, project, handle).await
+    }
+
     pub(crate) async fn item_create(&self, caller: Principal, new: CreateItem) -> Result<CreateResult, Error> {
         check_create(&new)?;
         let (row, held) = self.visible(&caller, &new.project).await?;
@@ -208,7 +240,7 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.named_member("on_behalf_of", &row.id, new.on_behalf_of).await?;
+        let on_behalf_of = self.effective_member("on_behalf_of", &row.id, &caller, new.on_behalf_of).await?;
         let delegate = self.named_member("delegate", &row.id, new.delegate).await?;
         let owner = match self.named_member("owner", &row.id, new.owner).await? {
             Some(owner) => Some(owner),

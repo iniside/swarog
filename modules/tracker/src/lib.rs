@@ -176,6 +176,7 @@ impl Module for Tracker {
         let write = registry.require::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY);
         let query = registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY);
         let users = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
+        let agents = registry.require::<dyn accountsapi::Agents>(accountsapi::agents_rpc::REGISTRY_KEY);
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("tracker.init ran twice"))?;
@@ -186,6 +187,7 @@ impl Module for Tracker {
             query,
             write,
             users,
+            agents,
         });
         let ops = trackerapi::user_rpc::operations(projects.clone())
             .into_iter()

@@ -215,7 +215,7 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.named_member("on_behalf_of", &project.id, on_behalf_of).await?;
+        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, on_behalf_of).await?;
         let mentions = self.mentions(&caller, &held, &project.id, &body).await?;
         let handles = self.handles(vec![caller.id.clone()]).await?;
         let obo = id_of(&on_behalf_of);

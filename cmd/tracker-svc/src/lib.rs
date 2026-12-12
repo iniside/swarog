@@ -10,7 +10,7 @@ use lifecycle::{Module, ProcessWiring};
 /// tracker-svc hosts tracker and fills its `authz` and `accounts` dependencies with
 /// `remote::Stub`s that dial authz-svc and accounts-svc over the QUIC edge: `Tracker::requires`
 /// declares both and its `init` resolves the authz catalog, write and query capabilities and
-/// accounts' user directory under the keys those stubs `provide`.
+/// accounts' user directory and agent lookup under the keys those stubs `provide`.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer

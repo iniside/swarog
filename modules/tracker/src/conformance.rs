@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use accountsapi::{Directory, UserSummary};
+use accountsapi::{AgentParent, Agents, Directory, UserSummary};
 use async_trait::async_trait;
 use authzapi::{
     Actions, AuthzQuery, AuthzWrite, GrantsPage, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo,
@@ -111,6 +111,13 @@ impl AuthzQuery for Unreachable {
 }
 
 #[async_trait]
+impl Agents for Unreachable {
+    async fn parents_of(&self, _: Vec<String>) -> Result<Vec<AgentParent>, Error> {
+        Err(down())
+    }
+}
+
+#[async_trait]
 impl Directory for Unreachable {
     async fn users_by_id(&self, _: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         Err(down())
@@ -134,7 +141,8 @@ fn projects() -> Projects {
         pipe: Pipe::new(DEAD_DSN, config).expect("a handle from a well-formed DSN"),
         query: unreachable.clone(),
         write: unreachable.clone(),
-        users: unreachable,
+        users: unreachable.clone(),
+        agents: unreachable,
     }
 }
 

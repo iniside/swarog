@@ -2,9 +2,10 @@
 //! in-memory accounts directory.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use accountsapi::{Directory, UserSummary, MAX_LOOKUP_IDS};
+use accountsapi::{AgentParent, Agents, Directory, UserSummary, MAX_LOOKUP_IDS};
 use async_trait::async_trait;
 use authzapi::{
     Actions, AuthzQuery, AuthzWrite, GrantsPage, Holder, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources,
@@ -23,6 +24,8 @@ use crate::store::{self, ProjectRow};
 pub(crate) const ALICE: &str = "00000000-0000-4000-8000-00000000000a";
 pub(crate) const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 pub(crate) const CAROL: &str = "00000000-0000-4000-8000-00000000000c";
+/// A user with a handle who is nobody's agent until a test calls [`FakeAgents::owns`].
+pub(crate) const AGENT: &str = "00000000-0000-4000-8000-00000000000d";
 pub(crate) const PROJECT_ACTIONS: [&str; 4] = ["read", "write", "decide", "admin"];
 
 /// Global actions and per-project roles by user id, and the kind's roles. `grant_answers` answers
@@ -316,6 +319,36 @@ impl Directory for FakeDirectory {
     }
 }
 
+/// Agents by id with their parents; with `down` set every lookup answers Unavailable.
+#[derive(Default)]
+pub(crate) struct FakeAgents {
+    pub(crate) parents: Mutex<HashMap<String, String>>,
+    pub(crate) down: AtomicBool,
+}
+
+impl FakeAgents {
+    pub(crate) fn owns(&self, parent: &str, agent: &str) {
+        self.parents.lock().unwrap().insert(agent.into(), parent.into());
+    }
+
+    pub(crate) fn go_down(&self) {
+        self.down.store(true, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl Agents for FakeAgents {
+    async fn parents_of(&self, user_ids: Vec<String>) -> Result<Vec<AgentParent>, Error> {
+        assert!(user_ids.len() <= MAX_LOOKUP_IDS);
+        if self.down.load(Ordering::SeqCst) {
+            return Err(Error::unavailable("accounts down"));
+        }
+        let parents = self.parents.lock().unwrap();
+        let found = user_ids.iter().filter_map(|id| parents.get(id).map(|p| AgentParent { agent_id: id.clone(), parent_id: p.clone() }));
+        Ok(found.collect())
+    }
+}
+
 fn summary(id: &str, handle: &str) -> UserSummary {
     UserSummary { user_id: id.into(), handle: handle.into(), ..UserSummary::default() }
 }
@@ -323,6 +356,7 @@ fn summary(id: &str, handle: &str) -> UserSummary {
 pub(crate) struct Fixture {
     pub(crate) projects: Projects,
     pub(crate) authz: Arc<FakeAuthz>,
+    pub(crate) agents: Arc<FakeAgents>,
     pub(crate) pipe: Pipe,
     _lock: tokio::sync::MutexGuard<'static, ()>,
 }
@@ -342,11 +376,12 @@ pub(crate) async fn fixture() -> Fixture {
     let authz = Arc::new(FakeAuthz::default());
     authz.holds_globally(ALICE, &[CREATE_PROJECT]);
     let users = Arc::new(FakeDirectory::default());
-    for (id, handle) in [(ALICE, "Alice#0001"), (BOB, "Bob#0002"), (CAROL, "Carol#0003")] {
+    for (id, handle) in [(ALICE, "Alice#0001"), (BOB, "Bob#0002"), (CAROL, "Carol#0003"), (AGENT, "Agent#0004")] {
         users.knows(id, handle);
     }
-    let projects = Projects { pipe: pipe.clone(), query: authz.clone(), write: authz.clone(), users };
-    Fixture { projects, authz, pipe, _lock: lock }
+    let agents = Arc::new(FakeAgents::default());
+    let projects = Projects { pipe: pipe.clone(), query: authz.clone(), write: authz.clone(), users, agents: agents.clone() };
+    Fixture { projects, authz, agents, pipe, _lock: lock }
 }
 
 pub(crate) fn who(user: &str) -> Identity {
