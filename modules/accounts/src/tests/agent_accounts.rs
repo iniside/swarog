@@ -1,6 +1,7 @@
-//! `AgentAccounts` (create and list) against the live database: the summary a parent gets
-//! back and lists, the refusals (an agent caller, a suspended parent, the cap, the display
-//! name), no `user.registered` for an agent, and the ops the monolith serves in-process and
+//! `AgentAccounts` against the live database: the summary a parent gets back and lists, the
+//! refusals (an agent caller, a suspended parent, the cap, the display name, a foreign agent,
+//! an operator's suspension, an ineligible client), no `user.registered` for an agent,
+//! disable, enable and agent sessions, and the ops the monolith serves in-process and
 //! describes for gateway-svc. A child of `tests` so it reuses that module's live-DB harness.
 
 use std::collections::BTreeMap;
@@ -8,7 +9,10 @@ use std::collections::BTreeMap;
 use accountsapi::agent_accounts_rpc::{
     CreateAgentRequest, CreateAgentResponse, ListAgentsResponse, METHOD_CREATE_AGENT, METHOD_LIST_AGENTS,
 };
-use accountsapi::{AgentAccounts as _, AgentSummary, ACCOUNT_SUSPENDED, MAX_AGENTS_PER_PARENT, MAX_DISPLAY_NAME_BYTES};
+use accountsapi::grant_types::{PASSWORD, REFRESH_TOKEN};
+use accountsapi::{
+    AgentAccounts as _, AgentSummary, ACCOUNT_SUSPENDED, MAX_AGENTS_PER_PARENT, MAX_CLIENT_ID_BYTES, MAX_DISPLAY_NAME_BYTES,
+};
 use opsapi::Status;
 
 use super::*;
@@ -47,6 +51,22 @@ async fn registered_events(pool: &PgPool, user_id: &str) -> i64 {
 
 async fn identities(pool: &PgPool, user_id: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM accounts.identities WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn revocations(pool: &PgPool, user_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM accounts.token_revocations WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn families(pool: &PgPool, user_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
         .bind(user_id)
         .fetch_one(pool)
         .await
@@ -223,4 +243,136 @@ async fn the_monolith_serves_and_describes_both_ops() {
             (METHOD_LIST_AGENTS.to_string(), "GET".to_string(), "/accounts/agents".to_string()),
         ]
     );
+}
+
+
+/// A parent issues independent sessions for its agent; disable cuts the agent once (a repeat
+/// writes no second revocation) and refuses its sessions; enable lets it mint again.
+#[tokio::test(flavor = "multi_thread")]
+async fn disable_cuts_an_agent_once_and_enable_lets_it_mint_again() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = parent(&svc, "AgOpsDis").await;
+    let client = insert_client(&pool, &[REFRESH_TOKEN]).await;
+    let agent = svc.create_agent(Identity::user(&pid), "AgOpsDisBot".into()).await.unwrap();
+    let issue = || svc.issue_agent_session(Identity::user(&pid), agent.id.clone(), client.clone());
+
+    let first = issue().await;
+    let disabled = svc.disable_agent(Identity::user(&pid), agent.id.clone()).await;
+    let after_disable = revocations(&pool, &agent.id).await;
+    let again = svc.disable_agent(Identity::user(&pid), agent.id.clone()).await;
+    let after_repeat = revocations(&pool, &agent.id).await;
+    let refused = issue().await;
+    let listed = svc.list_agents(Identity::user(&pid)).await.unwrap();
+    let enabled = svc.enable_agent(Identity::user(&pid), agent.id.clone()).await;
+    let second = issue().await;
+    let enabled_again = svc.enable_agent(Identity::user(&pid), agent.id.clone()).await;
+    let family_count = families(&pool, &agent.id).await;
+    cleanup_family(&pool, &pid).await;
+    delete_client(&pool, &client).await;
+
+    let first = first.expect("issue");
+    let second = second.expect("issue after enable");
+    assert_eq!((first.user_id.as_str(), second.user_id.as_str()), (agent.id.as_str(), agent.id.as_str()));
+    assert!(!first.token.is_empty() && !first.refresh_token.is_empty(), "the client lists refresh_token");
+    assert_ne!(first.refresh_token, second.refresh_token);
+    assert_eq!(family_count, 2, "each issue is its own family; the refused one wrote none");
+    assert!(disabled.unwrap().suspended && again.unwrap().suspended);
+    assert!(after_disable >= 1, "disable writes the agent's revocation");
+    assert_eq!(after_repeat, after_disable, "a repeat disable writes no second revocation");
+    assert_eq!(status(refused), (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string()));
+    assert_eq!(listed.iter().map(|a| a.suspended).collect::<Vec<_>>(), vec![true]);
+    assert!(!enabled.unwrap().suspended && !enabled_again.unwrap().suspended);
+}
+
+/// An operator's suspension of an agent is Forbidden to its parent's enable and kept by its
+/// disable; a suspended parent can neither enable an agent nor issue it a session.
+#[tokio::test(flavor = "multi_thread")]
+async fn enable_refuses_an_operator_suspension_and_a_suspended_parent() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = parent(&svc, "AgOpsEn").await;
+    let client = insert_client(&pool, &[REFRESH_TOKEN]).await;
+    let by_operator = svc.create_agent(Identity::user(&pid), "AgOpsEnOp".into()).await.unwrap();
+    let by_parent = svc.create_agent(Identity::user(&pid), "AgOpsEnPa".into()).await.unwrap();
+    let live = svc.create_agent(Identity::user(&pid), "AgOpsEnLive".into()).await.unwrap();
+
+    svc.suspend_user(&by_operator.id, OPERATOR).await.unwrap();
+    let operator_enable = svc.enable_agent(Identity::user(&pid), by_operator.id.clone()).await;
+    let parent_disable = svc.disable_agent(Identity::user(&pid), by_operator.id.clone()).await;
+    let operator_enable_again = svc.enable_agent(Identity::user(&pid), by_operator.id.clone()).await;
+    svc.disable_agent(Identity::user(&pid), by_parent.id.clone()).await.unwrap();
+    svc.suspend_user(&pid, OPERATOR).await.unwrap();
+    let suspended_enable = svc.enable_agent(Identity::user(&pid), by_parent.id.clone()).await;
+    let suspended_issue = svc.issue_agent_session(Identity::user(&pid), live.id.clone(), client.clone()).await;
+    let live_families = families(&pool, &live.id).await;
+    svc.enable_user(&pid).await.unwrap();
+    let enabled = svc.enable_agent(Identity::user(&pid), by_parent.id.clone()).await;
+    let live_issue = svc.issue_agent_session(Identity::user(&pid), live.id.clone(), client.clone()).await;
+    cleanup_family(&pool, &pid).await;
+    delete_client(&pool, &client).await;
+
+    let operator = (Status::Forbidden, "an operator suspended this agent".to_string());
+    assert_eq!(status(operator_enable), operator);
+    assert!(parent_disable.unwrap().suspended, "a parent's disable leaves the operator's suspension");
+    assert_eq!(status(operator_enable_again), operator, "the operator's suspension survives the parent's disable");
+    let suspended = (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string());
+    assert_eq!(status(suspended_enable), suspended);
+    assert_eq!(status(suspended_issue), suspended, "a suspended parent's agent mints nothing");
+    assert_eq!(live_families, 0);
+    assert!(!enabled.unwrap().suspended);
+    assert!(live_issue.is_ok(), "{live_issue:?}");
+}
+
+/// Another user's agent and a malformed id are NotFound on every op, an agent caller is
+/// Forbidden, and a client that is unknown, over the cap, lacks refresh_token or is
+/// confidential is Invalid; none of them mints a family.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_ops_refuse_a_foreign_agent_an_agent_caller_and_an_ineligible_client() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = parent(&svc, "AgOpsRef").await;
+    let other = parent(&svc, "AgOpsRefOther").await;
+    let client = insert_client(&pool, &[REFRESH_TOKEN]).await;
+    let no_refresh = insert_client(&pool, &[PASSWORD]).await;
+    let confidential = insert_client(&pool, &[REFRESH_TOKEN]).await;
+    sqlx::query("UPDATE accounts.oidc_clients SET secret_digest = 'digest' WHERE client_id = $1")
+        .bind(&confidential)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let agent = svc.create_agent(Identity::user(&pid), "AgOpsRefBot".into()).await.unwrap();
+
+    let mut not_found = Vec::new();
+    for id in [agent.id.clone(), "not-a-uuid".to_string()] {
+        let caller = if id == agent.id { other.clone() } else { pid.clone() };
+        not_found.push(status(svc.disable_agent(Identity::user(&caller), id.clone()).await));
+        not_found.push(status(svc.enable_agent(Identity::user(&caller), id.clone()).await));
+        not_found.push(status(svc.issue_agent_session(Identity::user(&caller), id, client.clone()).await));
+    }
+    let agent_caller = svc.issue_agent_session(Identity::user(&agent.id), agent.id.clone(), client.clone()).await;
+    let agent_disable = svc.disable_agent(Identity::user(&agent.id), agent.id.clone()).await;
+    let issue = |client_id: String| svc.issue_agent_session(Identity::user(&pid), agent.id.clone(), client_id);
+    let mut invalid = Vec::new();
+    for client_id in [format!("t-none-{}", suffix()), "a".repeat(MAX_CLIENT_ID_BYTES + 1), no_refresh.clone(), confidential.clone()] {
+        invalid.push(status(issue(client_id).await));
+    }
+    let anonymous = svc.issue_agent_session(Identity::none(), agent.id.clone(), client.clone()).await;
+    let family_count = families(&pool, &agent.id).await;
+    let suspended = svc.list_agents(Identity::user(&pid)).await.unwrap()[0].suspended;
+    cleanup_family(&pool, &pid).await;
+    cleanup_user(&pool, &other).await;
+    for c in [&client, &no_refresh, &confidential] {
+        delete_client(&pool, c).await;
+    }
+
+    let missing = (Status::NotFound, AGENT_NOT_FOUND.to_string());
+    assert_eq!(not_found, vec![missing; 6]);
+    let forbidden = (Status::Forbidden, AGENT_OWNS_NO_AGENTS.to_string());
+    assert_eq!(status(agent_caller), forbidden);
+    assert_eq!(status(agent_disable), forbidden);
+    assert_eq!(invalid, vec![(Status::Invalid, AGENT_SESSION_CLIENT.to_string()); 4]);
+    assert_eq!(status(anonymous).0, Status::Invalid, "no caller identity");
+    assert_eq!(family_count, 0, "no refused issue mints a family");
+    assert!(!suspended, "another user's disable left the agent alone");
 }

@@ -152,6 +152,30 @@ async fn the_dev_seed_inserts_the_dev_client_once_and_keeps_an_edited_row() {
     tx.rollback().await.unwrap();
 }
 
+/// The seeded dev client is a public client listing `refresh_token`, the client check
+/// `AgentAccounts::issue_agent_session` runs, so it can issue agent sessions. In one
+/// rolled-back transaction like the test above.
+#[tokio::test]
+async fn the_seeded_dev_client_qualifies_for_an_agent_session() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let _row = DEV_CLIENT_ROW.lock().await;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")
+        .bind(DEV_GAME_CLIENT_ID)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    seed_dev_client(&mut *tx).await.unwrap();
+    let grants = svc
+        .store
+        .client_allows_tx(&mut tx, DEV_GAME_CLIENT_ID, Some(grant_types::REFRESH_TOKEN))
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(grants.map(|g| g.refresh_token), Some(true));
+}
+
 /// The switch `migrate` passes `ACCOUNTS_DEV_SEED` to: off (the default) inserts nothing, on
 /// inserts the dev client. In one rolled-back transaction like the test above.
 #[tokio::test]

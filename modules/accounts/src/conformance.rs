@@ -335,6 +335,24 @@ pub fn conformance_create_agent_display_name_rejected(len: usize) -> bool {
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "display name too long")
 }
 
+/// `accounts.issueAgentSession`'s client-id cap, executed through
+/// `AgentAccounts::issue_agent_session` itself over [`dead_pool`]: at the cap the id passes
+/// the guard and the op answers `Internal` from the store, over it only the guard answers
+/// `Invalid`.
+#[doc(hidden)]
+pub fn conformance_issue_agent_session_client_id_rejected(len: usize) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.issue_agent_session(
+            Identity::user("00000000-0000-4000-8000-000000000000"),
+            "00000000-0000-4000-8000-000000000001".into(),
+            "a".repeat(len),
+        )
+        .await
+        .map(drop)
+    });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "invalid client")
+}
+
 /// Whether `accountsapi::Auth::refresh` answers 401 for a refresh token of `len` bytes,
 /// driven through the op on a pool that CANNOT connect.
 ///

@@ -571,8 +571,10 @@ pub struct AgentSummary {
 }
 
 /// The agent accounts a user owns: non-human user accounts (no identity, no
-/// `user.registered`) the parent creates and lists. Both ops are `auth = "user"`; a caller
-/// that is itself an agent is `Forbidden` ("an agent cannot own agents").
+/// `user.registered`) the parent creates, lists, disables, enables and issues sessions for.
+/// Every op is `auth = "user"`; a caller that is itself an agent is `Forbidden` ("an agent
+/// cannot own agents"), and an `agent_id` that is not one of the caller's agents is `NotFound`
+/// (404), never `Forbidden`.
 #[rpc(prefix = "accounts")]
 #[async_trait]
 pub trait AgentAccounts: Send + Sync {
@@ -587,4 +589,25 @@ pub trait AgentAccounts: Send + Sync {
     #[http(verb = "GET", path = "/accounts/agents", auth = "user", success = 200)]
     #[retry_safe]
     async fn list_agents(&self, identity: Identity) -> Result<Vec<AgentSummary>, Error>;
+
+    /// Suspends the caller's agent, cutting its live access tokens; its sessions are kept for
+    /// [`AgentAccounts::enable_agent`]. An agent already suspended, by its parent or an
+    /// operator, is left as it is. Answers the agent's summary. 200.
+    #[http(verb = "POST", path = "/accounts/agents/disable", auth = "user", success = 200, body_names(agent_id = "agentId"))]
+    #[retry_safe]
+    async fn disable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error>;
+
+    /// Lifts the suspension the caller placed on its agent; an agent not suspended is left as
+    /// it is. An operator's suspension of the agent is `Forbidden` (403); a suspended caller is
+    /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. Answers the agent's summary. 200.
+    #[http(verb = "POST", path = "/accounts/agents/enable", auth = "user", success = 200, body_names(agent_id = "agentId"))]
+    #[retry_safe]
+    async fn enable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error>;
+
+    /// Mints a session for the caller's agent under `client_id`, a public client listing
+    /// `refresh_token`; any other client is `Invalid` (400). Each call is a new token family,
+    /// independent of the agent's other sessions. A suspended agent or caller is
+    /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. 201.
+    #[http(verb = "POST", path = "/accounts/agents/session", auth = "user", success = 201, body_names(agent_id = "agentId", client_id = "clientId"))]
+    async fn issue_agent_session(&self, identity: Identity, agent_id: String, client_id: String) -> Result<Session, Error>;
 }

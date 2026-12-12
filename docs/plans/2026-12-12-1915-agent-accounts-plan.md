@@ -203,6 +203,14 @@ sessions are independent (rule 5). (b) Rule 2: an agent gets tokens. (c) `api/ac
 `CapCase`s in `modules/accounts/src/conformance.rs`, `tests/agents.rs`. (d)
 core-implementer, opus, effort medium.
 
+Errata (step 4): the ops are `disable_agent`, `enable_agent` and `issue_agent_session` (wire
+`accounts.disableAgent`, `accounts.enableAgent`, `accounts.issueAgentSession`, POST under
+`/accounts/agents/{disable,enable,session}`); disable and enable answer the agent's `AgentSummary`.
+`Service::suspend_user` now refuses a `by` that is neither `operator:<login>` nor `parent`, and writes
+revocations only when the suspension row was written, so a repeat suspend or disable cuts nothing
+twice. The op tests live in `modules/accounts/src/tests/agent_accounts.rs`, the dev-client check in
+`clients_tests.rs`.
+
 ### Step 5: delete an agent, and a parent's delete covers its agents [opus]
 
 (a) `AgentAccounts::delete(identity, agent_id) -> ()`: lock parent, then agent, then

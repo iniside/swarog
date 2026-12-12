@@ -1,11 +1,11 @@
 //! `AgentAccounts` through the client `remote_factories()` provides, over a live edge to the
 //! generated server adapter: the caller's identity and the display name arrive as sent, the
 //! summaries or the error status come back as the peer gave them, and the factory contributes
-//! both ops' routes under `/accounts/agents`.
+//! every op's route under `/accounts/agents`.
 
 use std::sync::{Arc, Mutex};
 
-use accountsapi::{AgentAccounts, AgentSummary};
+use accountsapi::{AgentAccounts, AgentSummary, Session};
 use async_trait::async_trait;
 use lifecycle::Context;
 use opsapi::{Caller, Error, Identity, Status};
@@ -26,6 +26,26 @@ impl AgentAccounts for Served {
     async fn list_agents(&self, identity: Identity) -> Result<Vec<AgentSummary>, Error> {
         self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), None));
         self.answer.clone().map(|a| vec![a])
+    }
+
+    async fn disable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error> {
+        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("disable {agent_id}"))));
+        self.answer.clone()
+    }
+
+    async fn enable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error> {
+        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("enable {agent_id}"))));
+        self.answer.clone()
+    }
+
+    async fn issue_agent_session(&self, identity: Identity, agent_id: String, client_id: String) -> Result<Session, Error> {
+        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("issue {agent_id} {client_id}"))));
+        self.answer.clone().map(|a| Session {
+            user_id: a.id,
+            token: "at".into(),
+            refresh_token: "rt".into(),
+            access_expires_in_secs: 900,
+        })
     }
 }
 
@@ -84,6 +104,37 @@ async fn create_and_list_round_trip_over_the_edge_with_the_caller() {
 }
 
 #[tokio::test]
+async fn disable_enable_and_issue_carry_the_agent_and_client_over_the_edge() {
+    let peer = served(Ok(summary()));
+    let (agents, _ctx, running) = over_edge(peer.clone()).await;
+    let agent = summary().id;
+
+    let disabled = agents.disable_agent(Identity::user(PARENT), agent.clone()).await;
+    let enabled = agents.enable_agent(Identity::user(PARENT), agent.clone()).await;
+    let issued = agents.issue_agent_session(Identity::user(PARENT), agent.clone(), "dev-game".into()).await;
+    running.close();
+
+    assert_eq!(disabled.unwrap(), summary());
+    assert_eq!(enabled.unwrap(), summary());
+    let issued = issued.unwrap();
+    assert_eq!(
+        (issued.user_id.as_str(), issued.token.as_str(), issued.refresh_token.as_str(), issued.access_expires_in_secs),
+        (agent.as_str(), "at", "rt", 900)
+    );
+    let seen = peer.seen.lock().unwrap().clone();
+    let caller = Some(PARENT.to_string());
+    assert_eq!(
+        seen,
+        vec![
+            (caller.clone(), Some(format!("disable {agent}"))),
+            (caller.clone(), Some(format!("enable {agent}"))),
+            (caller, Some(format!("issue {agent} dev-game"))),
+        ],
+        "the peer receives the caller, the agent id and the client id as sent"
+    );
+}
+
+#[tokio::test]
 async fn an_agent_accounts_error_comes_back_with_its_status() {
     for status in [Status::Forbidden, Status::Unauthorized, Status::Conflict, Status::Invalid] {
         let error = Error { status, msg: "refused".into() };
@@ -96,14 +147,14 @@ async fn an_agent_accounts_error_comes_back_with_its_status() {
 }
 
 #[tokio::test]
-async fn remote_factories_routes_both_ops_under_accounts_agents() {
+async fn remote_factories_routes_every_op_under_accounts_agents() {
     let (_agents, ctx, running) = over_edge(served(Ok(summary()))).await;
     running.close();
 
     let ops: Vec<opsapi::Operation> = ctx.contributions(opsapi::SLOT);
     let mut agent_ops: Vec<(String, String, String)> = ops
         .into_iter()
-        .filter(|o| o.method.starts_with("accounts.") && o.path == "/accounts/agents")
+        .filter(|o| o.method.starts_with("accounts.") && o.path.starts_with("/accounts/agents"))
         .map(|o| (o.method, o.verb.to_string(), o.path))
         .collect();
     agent_ops.sort();
@@ -111,6 +162,9 @@ async fn remote_factories_routes_both_ops_under_accounts_agents() {
         agent_ops,
         vec![
             (accountsapi::agent_accounts_rpc::METHOD_CREATE_AGENT.to_string(), "POST".to_string(), "/accounts/agents".to_string()),
+            (accountsapi::agent_accounts_rpc::METHOD_DISABLE_AGENT.to_string(), "POST".to_string(), "/accounts/agents/disable".to_string()),
+            (accountsapi::agent_accounts_rpc::METHOD_ENABLE_AGENT.to_string(), "POST".to_string(), "/accounts/agents/enable".to_string()),
+            (accountsapi::agent_accounts_rpc::METHOD_ISSUE_AGENT_SESSION.to_string(), "POST".to_string(), "/accounts/agents/session".to_string()),
             (accountsapi::agent_accounts_rpc::METHOD_LIST_AGENTS.to_string(), "GET".to_string(), "/accounts/agents".to_string()),
         ]
     );

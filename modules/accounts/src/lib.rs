@@ -18,8 +18,9 @@
 //!     createGuest/refresh/me/link/beginDelete/deleteAccount, ALL contributed as gateway
 //!     operations UNCONDITIONALLY — the dev/provider gating lives at the impl (see
 //!     `ops.rs`).
-//!   - `accounts.agent_accounts` ([`accountsapi::AgentAccounts`]) — create and list the caller's
-//!     agent accounts under `/accounts/agents`, contributed as gateway operations like `Auth`.
+//!   - `accounts.agent_accounts` ([`accountsapi::AgentAccounts`]) — create, list, disable and
+//!     enable the caller's agent accounts and issue their sessions under `/accounts/agents`,
+//!     contributed as gateway operations like `Auth`.
 //!   - `accounts.directory` ([`accountsapi::Directory`]) — wire-only user lookup by
 //!     id or `Name#1234` handle, for a consumer that renders or validates a user
 //!     other than its own caller.
@@ -1243,28 +1244,41 @@ impl Service {
     }
 
     /// Suspends `user_id` on behalf of `by` (`operator:<login>` or
-    /// [`store::SUSPENDED_BY_PARENT`]): under the user row lock and then its agents' rows in
-    /// id order, writes the suspension and one user revocation for the user and each agent,
-    /// which cuts every live access token; families and refresh tokens are kept for
-    /// [`Service::enable_user`]. A repeat is a no-op apart from fresh revocations; an
-    /// unknown user is `NotFound`.
+    /// [`store::SUSPENDED_BY_PARENT`], else `Invalid`) under the user row lock
+    /// ([`Service::suspend_locked_tx`]); an unknown user is `NotFound`.
     pub async fn suspend_user(&self, user_id: &str, by: &str) -> Result<(), Error> {
+        let operator = by.strip_prefix("operator:").is_some_and(|login| !login.is_empty());
+        if !operator && by != store::SUSPENDED_BY_PARENT {
+            return Err(Error::invalid("unknown suspender"));
+        }
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         if !store::is_canonical_uuid(user_id) || !self.store.lock_user_row_tx(&mut tx, user_id).await.map_err(internal)? {
             return Err(Error::not_found("user not found"));
         }
-        let agents = self.store.agents_of_tx(&mut tx, user_id).await.map_err(internal)?;
+        self.suspend_locked_tx(&mut tx, user_id, by).await?;
+        tx.commit().await.map_err(internal)
+    }
+
+    /// Suspends `user_id`, whose row the caller holds locked: takes its agents' rows in id
+    /// order, writes the suspension and, only when that wrote a row, one user revocation for
+    /// the user and each agent, which cuts every live access token (a suspended account mints
+    /// none, so a repeat has nothing to cut); families and refresh tokens are kept for
+    /// [`Service::enable_user`].
+    async fn suspend_locked_tx(&self, conn: &mut PgConnection, user_id: &str, by: &str) -> Result<(), Error> {
+        let agents = self.store.agents_of_tx(conn, user_id).await.map_err(internal)?;
         for agent in &agents {
-            self.store.lock_user_row_tx(&mut tx, &agent.id).await.map_err(internal)?;
+            self.store.lock_user_row_tx(conn, &agent.id).await.map_err(internal)?;
         }
-        self.store.suspend_tx(&mut tx, user_id, by).await.map_err(internal)?;
+        if !self.store.suspend_tx(conn, user_id, by).await.map_err(internal)? {
+            return Ok(());
+        }
         for id in std::iter::once(user_id).chain(agents.iter().map(|a| a.id.as_str())) {
             self.store
-                .insert_revocation_tx(&mut tx, store::Revocation::User(id))
+                .insert_revocation_tx(conn, store::Revocation::User(id))
                 .await
                 .map_err(internal)?;
         }
-        tx.commit().await.map_err(internal)
+        Ok(())
     }
 
     /// Lifts `user_id`'s own suspension under its row lock, whoever placed it; a parent's
@@ -1912,9 +1926,10 @@ impl accountsapi::Auth for Service {
     }
 }
 
-/// The agent accounts of the calling user. Both ops refuse an agent caller with `Forbidden`
+/// The agent accounts of the calling user. Every op refuses an agent caller with `Forbidden`
 /// before any write; `create_agent` checks the caller and its suspension under the caller's
-/// user row lock, the lock [`Store::insert_agent_user_tx`] counts the cap under.
+/// user row lock, the lock [`Store::insert_agent_user_tx`] counts the cap under, and the ops
+/// on one agent take the caller's row, then the agent's ([`Service::lock_own_agent_tx`]).
 #[async_trait]
 impl accountsapi::AgentAccounts for Service {
     async fn create_agent(&self, identity: Identity, display_name: String) -> Result<accountsapi::AgentSummary, Error> {
@@ -1973,7 +1988,116 @@ impl accountsapi::AgentAccounts for Service {
         }
         Ok(agents)
     }
+
+    async fn disable_agent(&self, identity: Identity, agent_id: String) -> Result<accountsapi::AgentSummary, Error> {
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        let parent = self.lock_own_agent_tx(&mut tx, &identity, &agent_id).await?;
+        self.suspend_locked_tx(&mut tx, &agent_id, store::SUSPENDED_BY_PARENT).await?;
+        let summary = self.agent_summary_tx(&mut tx, parent, &agent_id).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(summary)
+    }
+
+    async fn enable_agent(&self, identity: Identity, agent_id: String) -> Result<accountsapi::AgentSummary, Error> {
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        let parent = self.lock_own_agent_tx(&mut tx, &identity, &agent_id).await?;
+        if self.store.suspended_tx(&mut tx, parent).await.map_err(internal)? {
+            return Err(account_suspended());
+        }
+        let lifted = self
+            .store
+            .unsuspend_tx(&mut tx, &agent_id, Some(store::SUSPENDED_BY_PARENT))
+            .await
+            .map_err(internal)?;
+        // The parent is not suspended, so a suspension left here is the agent's own, an operator's.
+        if !lifted && self.store.suspended_tx(&mut tx, &agent_id).await.map_err(internal)? {
+            return Err(Error::forbidden("an operator suspended this agent"));
+        }
+        let summary = self.agent_summary_tx(&mut tx, parent, &agent_id).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(summary)
+    }
+
+    async fn issue_agent_session(
+        &self,
+        identity: Identity,
+        agent_id: String,
+        client_id: String,
+    ) -> Result<accountsapi::Session, Error> {
+        if !client_id_within_cap(&client_id) {
+            return Err(Error::invalid(AGENT_SESSION_CLIENT));
+        }
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        self.lock_own_agent_tx(&mut tx, &identity, &agent_id).await?;
+        let Some(grants) = self
+            .store
+            .client_allows_tx(&mut tx, &client_id, Some(REFRESH_TOKEN))
+            .await
+            .map_err(internal)?
+        else {
+            return Err(Error::invalid(AGENT_SESSION_CLIENT));
+        };
+        let (session, _) = self.mint_session_tx(&mut tx, &agent_id, &client_id, grants, None).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(session)
+    }
 }
+
+impl Service {
+    /// Takes the caller's user row, then the row of its agent `agent_id`, FOR UPDATE on
+    /// `conn`, answering the caller's id: no caller identity is `Invalid`, an agent caller
+    /// `Forbidden`, and an `agent_id` that is not the caller's agent `NotFound`.
+    async fn lock_own_agent_tx<'a>(
+        &self,
+        conn: &mut PgConnection,
+        identity: &'a Identity,
+        agent_id: &str,
+    ) -> Result<&'a str, Error> {
+        let parent = identity
+            .user_id()
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
+        if !store::is_canonical_uuid(agent_id) {
+            return Err(Error::not_found(AGENT_NOT_FOUND));
+        }
+        if !store::is_canonical_uuid(parent) || !self.store.lock_user_row_tx(conn, parent).await.map_err(internal)? {
+            return Err(Error::not_found("user not found"));
+        }
+        if self.store.parent_of_tx(conn, parent).await.map_err(internal)?.is_some() {
+            return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS));
+        }
+        if self.store.parent_of_tx(conn, agent_id).await.map_err(internal)?.as_deref() != Some(parent) {
+            return Err(Error::not_found(AGENT_NOT_FOUND));
+        }
+        self.store.lock_user_row_tx(conn, agent_id).await.map_err(internal)?;
+        Ok(parent)
+    }
+
+    /// The summary of `parent`'s agent `agent_id` read on `conn`.
+    async fn agent_summary_tx(
+        &self,
+        conn: &mut PgConnection,
+        parent: &str,
+        agent_id: &str,
+    ) -> Result<accountsapi::AgentSummary, Error> {
+        let row = self
+            .store
+            .agents_of_tx(conn, parent)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .find(|a| a.id == agent_id)
+            .ok_or_else(|| Error::not_found(AGENT_NOT_FOUND))?;
+        let suspended = self.store.suspended_tx(conn, agent_id).await.map_err(internal)?;
+        Ok(agent_summary(row, suspended))
+    }
+}
+
+/// The `NotFound` message of an agent id that is not one of the caller's agents.
+const AGENT_NOT_FOUND: &str = "agent not found";
+
+/// The `Invalid` message of an agent session asked under a client that is not a public client
+/// listing `refresh_token`.
+const AGENT_SESSION_CLIENT: &str = "invalid client";
 
 /// The `Forbidden` message of an agent op called by an agent.
 const AGENT_OWNS_NO_AGENTS: &str = "an agent cannot own agents";
