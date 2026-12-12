@@ -200,3 +200,21 @@ async fn empty_panels_say_so() {
     assert!(panel(&page, "Your locks").contains("No locks"), "{page}");
     assert!(panel(&page, "Your locks").contains(r#"<div class="panel-meta">0 held</div>"#), "{page}");
 }
+
+#[tokio::test]
+async fn a_repository_with_no_name_read_shows_the_placeholder_never_its_id() {
+    let mut nameless = lock("Maps/Fresh.umap", USER_ID, false);
+    nameless["repository_name"] = json!("");
+    let f = fixture(vec![nameless]).await;
+    f.gateway.state.lock().unwrap().list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("locks across your repositories</div>"), "no repository count without the names: {page}");
+    let mine = panel(&page, "Your open merge requests");
+    assert!(mine.contains(r#"<span class="mono">unknown repository</span>"#), "{mine}");
+    let locks = panel(&page, "Your locks");
+    assert!(locks.contains("Maps/Fresh.umap</div><div class=\"dim small\">unknown repository · held "), "{locks}");
+    for shown in [mine, locks, panel(&page, "Review requested from you")] {
+        assert!(!shown.contains(&format!(">{REPO}<")) && !shown.contains(&format!("{REPO} ·")), "{shown}");
+    }
+}

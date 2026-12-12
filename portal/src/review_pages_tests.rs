@@ -215,11 +215,12 @@ async fn the_tabs_count_the_asked_filter_and_each_filter_button_counts_the_asked
 }
 
 #[tokio::test]
-async fn a_cross_row_names_its_repository_from_the_one_list_page_or_shows_its_id() {
+async fn a_cross_row_names_its_repository_from_the_one_list_page_or_shows_unknown_repository() {
     let f = fixture().await;
     let (_, page) = f.page("/merge-requests?tab=open&who=all").await;
     assert!(page.contains(r#"<span class="mono">game</span> · "#), "{page}");
-    assert!(page.contains(&format!(r#"<span class="mono">{OTHER}</span> · "#)), "{page}");
+    assert!(page.contains(r#"<span class="mono">unknown repository</span> · "#), "{page}");
+    assert!(!page.contains(&format!(r#"<span class="mono">{OTHER}</span> · "#)), "a repository past the page never shows its id: {page}");
     assert!(!page.contains(&format!(r#"<span class="mono">{REPO}</span> · "#)), "{page}");
     let names: Vec<Call> = f.gateway.calls().into_iter().filter(|c| c.path == "/lore/repositories/list").collect();
     assert_eq!(names.len(), 1, "{names:?}");

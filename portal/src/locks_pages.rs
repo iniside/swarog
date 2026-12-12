@@ -22,6 +22,7 @@ use crate::gateway::{is_mine, Lock, OpError, LOCK_PAGE};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::{ago, rfc3339_ms, RepoView};
+use crate::repository_names::lock_repository;
 use crate::review_pages::segment;
 use crate::session::Session;
 use crate::views::{initials, Names, User};
@@ -202,7 +203,7 @@ struct MergeRequestLink {
 struct MyRow {
     #[serde(flatten)]
     lock: Row,
-    /// The repository's name, else its id.
+    /// The repository's name, else "unknown repository".
     repository: String,
     repository_href: String,
     /// The user's open merge request, draft or not, from the lock's branch.
@@ -365,7 +366,7 @@ async fn my_locks(
         .into_iter()
         .map(|lock| {
             let found = open.as_ref().map_or(Err(()), |open| open.of(&lock));
-            let repository = if lock.repository_name.is_empty() { lock.repository.clone() } else { lock.repository_name.clone() };
+            let repository = lock_repository(&lock);
             let repository_href = format!("/r/{}", segment(&lock.repository));
             MyRow {
                 merge_request_known: found.is_ok(),

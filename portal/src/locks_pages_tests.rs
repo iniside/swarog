@@ -400,7 +400,7 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
     assert!(locks.iter().all(|call| call.body == json!({ "cursor": "", "limit": 100 })), "{locks:?}");
     let lists = f.calls_to("/review/merge-requests/list");
     let mut asked: Vec<(Value, Value, Value)> =
-        lists.iter().filter(|c| c.body["limit"] != 1).map(|c| (c.body["author_id"].clone(), c.body["state"].clone(), c.body["repository"].clone())).collect();
+        lists.iter().filter(|c| !c.is_shell_count(USER_ID)).map(|c| (c.body["author_id"].clone(), c.body["state"].clone(), c.body["repository"].clone())).collect();
     asked.sort_by_key(|a| a.1.to_string());
     assert_eq!(asked, [(json!(USER_ID), json!("draft"), json!("")), (json!(USER_ID), json!("open"), json!(""))], "one list of the open ones, one of the drafts");
     assert_eq!(f.branch_lists(), [REPO, OTHER], "one listing per distinct repository");

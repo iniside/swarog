@@ -3,7 +3,6 @@
 //! repository. Each is a `review.list` page of one state tab with the counts of every tab; a failed list becomes the
 //! D6 page.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
@@ -19,6 +18,7 @@ use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review,
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::{ago, encode_path, rfc3339_ms, RepoView};
+use crate::repository_names::{name_of, readable};
 use crate::session::Session;
 use crate::views::{initials, User};
 use crate::Portal;
@@ -107,7 +107,7 @@ pub(crate) struct Row {
     number: i64,
     draft: bool,
     labels: Vec<String>,
-    /// The repository's name, or its id when the one `lore.list` page did not hold it; none on a repository's
+    /// The repository's name, or "unknown repository" when the one `lore.list` page did not hold it; none on a repository's
     /// own list.
     repository: Option<String>,
     source: String,
@@ -327,19 +327,8 @@ async fn across(
         Ok(listed) => listed,
         Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
     };
-    let (names, readable) = match names {
-        Ok((names, more)) => {
-            let count = names.len();
-            let noun = if count == 1 && !more { "repository" } else { "repositories" };
-            let readable = format!("{count}{} {noun}", if more { "+" } else { "" });
-            (names, Some(readable))
-        }
-        Err(error) => {
-            tracing::warn!("the repository names of the merge request list could not be read: {error}");
-            (HashMap::new(), None)
-        }
-    };
-    let name = |id: &str| Some(names.get(id).cloned().unwrap_or_else(|| id.to_string()));
+    let (names, readable) = readable(names, "the merge request list");
+    let name = |id: &str| Some(name_of(&names, id));
     let shown = ends_of(listed.items.iter().chain(merged.iter().flatten()));
     let branches = names_by_repository(&portal, &session, shown).await;
     let branch = |repository: &str, id: &str| name_in(branches.get(repository).map(|named| &named.names), id);

@@ -208,11 +208,7 @@ impl Fixture {
     /// The paths of the review calls a page made itself: [`Fixture::review_calls`] without the shell's counts, the
     /// one-row `review.list` of the user's open merge requests as reviewer or as author.
     fn page_review_calls(&self) -> Vec<String> {
-        let shell = |c: &crate::fake_gateway::Call| {
-            let mine = c.body["reviewer_id"] == USER_ID || c.body["author_id"] == USER_ID;
-            c.path.ends_with("/merge-requests/list") && c.body["limit"] == 1 && c.body["state"] == "open" && mine
-        };
-        let calls = self.gateway.calls().into_iter().filter(|c| c.path.starts_with("/review/") && !shell(c));
+        let calls = self.gateway.calls().into_iter().filter(|c| c.path.starts_with("/review/") && !c.is_shell_count(USER_ID));
         calls.map(|c| c.path).collect()
     }
 

@@ -3,7 +3,6 @@
 //! they read. A visitor with no session goes to the repositories list. A panel whose read fails says so; it never
 //! fails the page.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -17,6 +16,7 @@ use crate::browse_pages::{now_ms, page, signed_in};
 use crate::gateway::review::{ListFilter, MergeRequestPage};
 use crate::gateway::{Lock, LockPage};
 use crate::pages::{ago, rfc3339_ms};
+use crate::repository_names::{lock_repository, name_of, readable};
 use crate::review_pages::{row, Row};
 use crate::session::Session;
 use crate::views::User;
@@ -42,7 +42,7 @@ struct Panel {
 #[derive(Serialize)]
 struct HeldLock {
     path: String,
-    /// The repository's name, else its id.
+    /// The repository's name, else "unknown repository".
     repository: String,
     /// How long it has been held ("7 h"); empty when lore sent no time.
     held: String,
@@ -85,7 +85,7 @@ fn locks(page: LockPage, now: u64) -> Locks {
         .into_iter()
         .map(|lock| HeldLock {
             held: held(&lock, now),
-            repository: if lock.repository_name.is_empty() { lock.repository.clone() } else { lock.repository_name.clone() },
+            repository: lock_repository(&lock),
             path: lock.path,
             stale: lock.stale,
         })
@@ -117,25 +117,14 @@ async fn home(State(portal): State<Arc<Portal>>, Extension(session): Extension<O
         }
     };
     let (asked, mine) = (read("review requested", asked), read("open merge requests", mine));
-    let (names, readable) = match names {
-        Ok((names, more)) => {
-            let count = names.len();
-            let noun = if count == 1 && !more { "repository" } else { "repositories" };
-            (names, Some(format!("{count}{} {noun}", if more { "+" } else { "" })))
-        }
-        Err(error) => {
-            tracing::warn!("the repository names of {}'s home could not be read: {error}", session.user_id);
-            (HashMap::new(), None)
-        }
-    };
+    let (names, readable) = readable(names, &format!("{}'s home", session.user_id));
     let shown = ends_of(asked.iter().chain(mine.iter()).flat_map(|listed| &listed.items));
     let branches = names_by_repository(&portal, &session, shown).await;
     let branch = |repository: &str, id: &str| name_in(branches.get(repository).map(|named| &named.names), id);
     let now = now_ms();
-    let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string());
     let panel = |listed: MergeRequestPage| Panel {
         open: listed.counts.open,
-        rows: listed.items.iter().map(|mr| row(mr, Some(name(&mr.repository)), &branch, now)).collect(),
+        rows: listed.items.iter().map(|mr| row(mr, Some(name_of(&names, &mr.repository)), &branch, now)).collect(),
     };
     let locks = match held {
         Ok(page) => Some(locks(page, now)),

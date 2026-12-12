@@ -76,12 +76,19 @@ async fn read(portal: &Portal, session: &Session) -> ShellCounts {
         within("my locks", portal.gateway.my_locks(&token, "", COUNT_CAP as u32)),
     );
     let open = |page: crate::gateway::review::MergeRequestPage| capped(usize::try_from(page.counts.open).unwrap_or(0));
-    let locks = locks.map(|page| match (page.next.is_empty(), page.locks.len()) {
-        (true, held) => capped(held),
-        (false, held) if held >= COUNT_CAP => capped(COUNT_CAP + 1),
-        (false, held) => format!("{held}+"),
-    });
+    let locks = locks.and_then(|page| held(page.locks.len(), !page.next.is_empty()));
     ShellCounts { review: asked.map(open), mine: mine.map(open), locks }
+}
+
+/// The My locks badge of one page of `count` locks, `more` when lore holds more past it: "3", "3+", "100+"; none for an
+/// empty page, which holds no count to show even with more past it.
+fn held(count: usize, more: bool) -> Option<String> {
+    match (more, count) {
+        (_, 0) => None,
+        (false, held) => Some(capped(held)),
+        (true, held) if held >= COUNT_CAP => Some(capped(COUNT_CAP + 1)),
+        (true, held) => Some(format!("{held}+")),
+    }
 }
 
 /// The shell counts of `session`'s user: the ones [`counting`] started for this request, else read now.
@@ -105,5 +112,20 @@ pub(crate) async fn counting(State(portal): State<Arc<Portal>>, request: Request
     match futures::future::select(page, started).await {
         Either::Left((response, _)) => response,
         Either::Right((_, page)) => page.await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{held, COUNT_CAP};
+
+    #[test]
+    fn the_my_locks_badge_counts_a_page_and_hides_an_empty_one() {
+        assert_eq!(held(3, false).as_deref(), Some("3"));
+        assert_eq!(held(3, true).as_deref(), Some("3+"));
+        assert_eq!(held(COUNT_CAP, true).as_deref(), Some("100+"));
+        assert_eq!(held(COUNT_CAP + 1, false).as_deref(), Some("100+"));
+        assert_eq!(held(0, false), None);
+        assert_eq!(held(0, true), None, "an empty page with a next cursor is no count");
     }
 }

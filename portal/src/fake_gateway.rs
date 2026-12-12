@@ -36,6 +36,15 @@ pub(crate) struct Call {
     pub(crate) body: serde_json::Value,
 }
 
+impl Call {
+    /// One of the shell's review counts for `user`: the one-row `review.list` of their open merge requests as
+    /// reviewer or as author.
+    pub(crate) fn is_shell_count(&self, user: &str) -> bool {
+        let mine = self.body["reviewer_id"] == user || self.body["author_id"] == user;
+        self.path.ends_with("/merge-requests/list") && self.body["limit"] == 1 && self.body["state"] == "open" && mine
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     /// Every call answers this status, with `body` as its text.

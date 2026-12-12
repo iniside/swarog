@@ -28,6 +28,7 @@ mod notifications_pages;
 mod pages;
 mod pages_history;
 mod reasons;
+mod repository_names;
 mod review_pages;
 mod session;
 mod shell;
