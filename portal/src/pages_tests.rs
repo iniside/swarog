@@ -10,6 +10,7 @@ use crate::pages;
 use crate::gateway::Lock;
 use crate::lore::linked::Link;
 use crate::lore::RepositoryId;
+use crate::request_id::RequestTag;
 use crate::views::Views;
 
 /// The fixtures' authors, each named by `lore.users` as its id.
@@ -476,9 +477,12 @@ fn the_state_pages_say_what_failed_and_the_shell_has_the_account_menu() {
         (StateKind::Failed, "Could not load this page", true),
         (StateKind::PastCut, "This folder is too large to search", false),
     ] {
-        let page = render("state.html", &pages::state(user(), kind));
+        let tag = RequestTag { id: "0123456789ab".to_string(), retry: Some("/r/x?branch=main".to_string()), partial: Default::default() };
+        let page = render("state.html", &pages::state(user(), kind).failed_with(503, Some(tag)));
         assert!(page.contains(heading), "{page}");
-        assert_eq!(page.contains(">Retry<"), retry, "{page}");
+        let form = r#"<form method="get" action="/r/x"><input type="hidden" name="branch" value="main"><button class="btn sm" type="submit">Retry</button></form>"#;
+        assert_eq!(page.contains(form), retry, "{page}");
+        assert_eq!(page.matches(">Retry<").count(), usize::from(retry), "{page}");
     }
     let page = render("state.html", &pages::state(user(), StateKind::NotFound));
     assert!(page.contains(r#"aria-label="Account menu""#) && page.contains("Signed in as"), "{page}");

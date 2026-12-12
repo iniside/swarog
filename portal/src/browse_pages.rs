@@ -99,8 +99,8 @@ pub(crate) fn page(portal: &Portal, template: &str, model: &impl Serialize) -> R
 pub(crate) const STATE_TEMPLATE: &str = "state.html";
 
 /// The answer to a page that did not render: the Failed state page `state` renders, naming the 500 and the request
-/// id, signed out in the shell as the user was in the model that failed; a plain-text body naming them when `state`
-/// does not render either.
+/// id, in a signed-out shell (the model that failed is not read for its user); a plain-text body naming them when
+/// `state` does not render either.
 pub(crate) fn render_failed(views: &crate::views::Views, state: &str) -> Response {
     let status = StatusCode::INTERNAL_SERVER_ERROR;
     let request = request_id::current();

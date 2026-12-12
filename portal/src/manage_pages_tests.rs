@@ -614,7 +614,7 @@ async fn a_post_that_draws_a_page_over_a_missed_shell_count_offers_no_retry_of_t
         } else {
             assert!(page.contains("Lore is not answering"), "{page}");
         }
-        assert!(!page.contains(">Retry</a>"), "{reason}: {page}");
+        assert!(!page.contains(">Retry<"), "{reason}: {page}");
     }
 }
 

@@ -14,7 +14,7 @@ use crate::gateway::{is_mine, Lock};
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::manage_pages::Banner;
 use crate::pages_history::hex;
-use crate::request_id::RequestTag;
+use crate::request_id::{retry_form, RequestTag, RetryForm};
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
@@ -836,9 +836,12 @@ pub(crate) struct StatePage {
     kind: &'static str,
     heading: &'static str,
     detail: &'static str,
-    retry: bool,
-    /// The Retry link: the request's [`RequestTag::retry`], or empty (the same page) outside a request.
-    retry_href: String,
+    /// The kind offers a Retry: [`StatePage::failed_with`] gives it the request's form.
+    #[serde(skip)]
+    retries: bool,
+    /// The Retry form, a GET form to the request's [`RequestTag::retry`]; none for a kind that offers no Retry, a
+    /// request a link cannot repeat (a POST), or outside a request.
+    retry: Option<RetryForm>,
     /// An unavailable or failed page: the status code and the request id it names (D6, the mockup's error cell).
     failure: Option<Failure>,
     /// A signed-out visitor at a page not found: the Sign in button replaces the links.
@@ -891,8 +894,8 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
         kind,
         heading,
         detail,
-        retry,
-        retry_href: String::new(),
+        retries: retry,
+        retry: None,
         failure: None,
         sign_in,
         lock,
@@ -909,19 +912,15 @@ pub(crate) struct Failure {
 }
 
 impl StatePage {
-    /// This page answering `status` for `request`: the status code and request id, and the Retry link to it; no
-    /// Retry for a request a link cannot repeat (a POST).
+    /// This page answering `status` for `request`: the status code and request id, and the Retry form to it when the
+    /// kind offers one; no Retry for a request a link cannot repeat (a POST).
     pub(crate) fn failed_with(mut self, status: u16, request: Option<RequestTag>) -> Self {
-        let request_id = match request {
-            Some(tag) => {
-                match tag.retry {
-                    Some(retry) => self.retry_href = retry,
-                    None => self.retry = false,
-                }
-                Some(format!("req:{}", tag.id))
+        let request_id = request.map(|tag| {
+            if self.retries {
+                self.retry = tag.retry.as_deref().map(retry_form);
             }
-            None => None,
-        };
+            format!("req:{}", tag.id)
+        });
         self.failure = Some(Failure { status, request_id });
         self
     }
@@ -936,8 +935,8 @@ pub(crate) fn unknown_branch(user: Option<User>, default: BranchLink) -> StatePa
         kind: "denied",
         heading,
         detail: "This repository has no branch with this name.",
-        retry: false,
-        retry_href: String::new(),
+        retries: false,
+        retry: None,
         failure: None,
         sign_in: false,
         lock: false,

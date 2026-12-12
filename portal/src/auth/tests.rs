@@ -412,6 +412,22 @@ async fn the_sign_in_heading_uses_the_display_name_then_the_deployment_name() {
 
 
 #[tokio::test]
+async fn a_sign_in_page_that_does_not_render_is_the_failed_page_with_its_500_and_request_id() {
+    let issuer = FakeIssuer::start().await;
+    let mut portal = Portal::new(config_for(&issuer.issuer), Timeouts::DEFAULT).unwrap();
+    portal.views = portal.views.without("sign-in.html");
+    let (app, _portal) = app_with(portal);
+    let response = get(&app, "/login", None).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let id = response.headers()["x-request-id"].to_str().unwrap().to_string();
+    let page = body(response).await;
+    assert!(page.contains("Could not load this page"), "{page}");
+    assert!(page.contains(r#"The request failed with <span class="mono">500</span>."#), "{page}");
+    assert!(page.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)), "{page}");
+    assert!(page.contains(&crate::browse_pages::tests::retry_button("/login")), "{page}");
+}
+
+#[tokio::test]
 async fn a_failed_sign_in_names_its_status_code_and_the_request_id_of_its_response() {
     let fault = Faults { token_status: Some((StatusCode::SERVICE_UNAVAILABLE, None)), ..Faults::default() };
     let (response, _portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;

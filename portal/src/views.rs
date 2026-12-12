@@ -168,12 +168,20 @@ impl Views {
         env.set_auto_escape_callback(|_| AutoEscape::Html);
         env.set_undefined_behavior(UndefinedBehavior::SemiStrict);
         env.add_template("shell.html", include_str!("templates/shell.html"))?;
+        env.add_template("retry-form.html", include_str!("templates/retry-form.html"))?;
         env.add_template("sign-in.html", include_str!("templates/sign-in.html"))?;
         env.add_template("finishing-sign-in.html", include_str!("templates/finishing-sign-in.html"))?;
         for (name, source) in crate::pages::TEMPLATES {
             env.add_template(name, source)?;
         }
         Ok(Views { env })
+    }
+
+    /// These templates without `name`, so a page rendering it fails.
+    #[cfg(test)]
+    pub(crate) fn without(mut self, name: &str) -> Self {
+        self.env.remove_template(name);
+        self
     }
 
     /// The template `name` rendered over `page`, a serializable view model.

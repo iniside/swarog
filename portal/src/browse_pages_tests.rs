@@ -976,7 +976,7 @@ pub(crate) const STALE: &str = "Some of this page could not be read, so it may b
 
 /// The stale banner's Retry back to `path` (plain query pairs, nothing to decode): a GET form to its path with one
 /// hidden input per pair, as minijinja escapes them.
-pub(super) fn retry_button(path: &str) -> String {
+pub(crate) fn retry_button(path: &str) -> String {
     let (action, query) = path.split_once('?').unwrap_or((path, ""));
     let inputs: String = query
         .split('&')
@@ -1062,7 +1062,8 @@ async fn an_error_page_over_a_missed_shell_count_shows_its_own_retry_and_no_stal
     assert!(body.contains("Lore is not answering"), "{body}");
     assert_eq!(badges(&body)[2], None, "the My locks count missed its budget: {body}");
     assert!(!body.contains(STALE) && !body.contains(r#"class="banner warn""#), "the state page carries its own Retry: {body}");
-    assert_eq!(body.matches(">Retry</a>").count(), 1, "{body}");
+    assert_eq!(body.matches(">Retry</button>").count(), 1, "{body}");
+    assert!(body.contains(&retry_button(&format!("/r/{REPO}"))), "the state page's Retry is a GET form: {body}");
 }
 
 #[tokio::test]
@@ -1310,7 +1311,7 @@ async fn an_unavailable_or_failed_page_names_its_status_code_and_the_request_id_
         assert!(body.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)), "{body}");
         assert!(!body.contains("req-from-the-client"), "{body}");
         assert!(!body.contains("refused by the fake"), "the error's message stays out: {body}");
-        assert!(body.contains(r#"<a class="btn sm" href="&#x2f;r&#x2f;0123456789abcdef0123456789abcdef?branch=main">Retry</a>"#), "{body}");
+        assert!(body.contains(&retry_button(&path)), "{body}");
 
         let again = get(&app, &path, &cookie).await;
         assert_eq!(again.status(), status);
