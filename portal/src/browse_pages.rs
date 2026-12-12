@@ -35,6 +35,7 @@ use crate::notifications_pages;
 use crate::merge_request_pages::{query_value, token};
 use crate::pages::{self, FileInput, FolderInput, Lockable, RepoView, StateKind};
 use crate::pages_history::unhex;
+use crate::read_budget;
 use crate::request_id;
 use crate::session::Session;
 use crate::shell;
@@ -56,8 +57,8 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
 
 /// The shell's user: the session's, none for an anonymous visitor, who costs no call. A signed-in user carries the
 /// inbox's unread count and the bell's popover, the newest [`BELL_ROWS`] unread rows, from one `notifications.list`
-/// read (unread rows only), sent once; a failed read hides the count, draws the bell as a plain link and never fails
-/// the page. A page that lists the inbox itself takes its count from that list instead. The user carries the
+/// read (unread rows only), sent once; a failed read hides the count, draws the bell as a plain link, marks the page
+/// partial and never fails it. A page that lists the inbox itself takes its count from that list instead. The user carries the
 /// sidebar's [`shell::counts`] too, read beside that inbox read.
 pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Option<User> {
     let session = session?;
@@ -72,7 +73,7 @@ pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Opt
             (Some(listed.unread), Some(Bell { rows, newest: listed.newest }))
         }
         Err(error) => {
-            tracing::warn!("the unread count of {} could not be read: {error}", session.user_id);
+            read_budget::failed(&format!("the unread count of {}", session.user_id), &error);
             (None, None)
         }
     };
@@ -302,17 +303,9 @@ async fn open_counts(portal: &Portal, session: Option<&Session>, ids: &[String])
         return HashMap::new();
     };
     let token = session_token(session).await;
-    match tokio::time::timeout(COUNT_BUDGET, portal.gateway.review(&token).open_counts(ids)).await {
-        Ok(Ok(counts)) => counts.into_iter().map(|c| (c.repository, c.open)).collect(),
-        Ok(Err(error)) => {
-            tracing::warn!("the open merge requests of the listed repositories could not be counted: {error}");
-            HashMap::new()
-        }
-        Err(_) => {
-            tracing::warn!("the open merge requests of the listed repositories were not counted within {COUNT_BUDGET:?}");
-            HashMap::new()
-        }
-    }
+    let review = portal.gateway.review(&token);
+    let counts = read_budget::within(COUNT_BUDGET, "the open merge requests of the listed repositories", review.open_counts(ids)).await;
+    counts.unwrap_or_default().into_iter().map(|c| (c.repository, c.open)).collect()
 }
 
 /// The open merge requests of repository `hex` the bearer's user may read; none when the read fails or outlasts
@@ -323,19 +316,10 @@ async fn open_merge_requests(portal: &Portal, token: &str, hex: &str) -> Option<
 }
 
 /// The state counts of the merge requests `filter` keeps (`review.list`, one row read) within [`COUNT_BUDGET`]; none
-/// when the read fails or runs late, so the page leaves the count out, never shows a wrong one.
+/// when the read fails or runs late, so the page leaves the count out, never shows a wrong one, and is marked partial.
 pub(crate) async fn budgeted_counts(review: &Review<'_>, filter: &ListFilter<'_>) -> Option<StateCounts> {
-    match tokio::time::timeout(COUNT_BUDGET, review.list(filter, "", 1)).await {
-        Ok(Ok(page)) => Some(page.counts),
-        Ok(Err(error)) => {
-            tracing::warn!("a merge request count could not be read: {error}");
-            None
-        }
-        Err(_) => {
-            tracing::warn!("a merge request count was not read within {COUNT_BUDGET:?}");
-            None
-        }
-    }
+    let page = read_budget::within(COUNT_BUDGET, "a merge request count", review.list(filter, "", 1)).await?;
+    Some(page.counts)
 }
 
 impl Opened<'_> {

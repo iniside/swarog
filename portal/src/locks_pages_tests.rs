@@ -751,6 +751,7 @@ async fn a_cut_lore_list_counts_the_my_locks_subtitle_as_the_cap_and_more() {
     assert_eq!(status, StatusCode::OK, "{page}");
     let cap = crate::lore::LISTING_CAP;
     assert!(page.contains(&format!("Locks you hold across the {cap}+ repositories you can read.")), "{page}");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "every read made it: {page}");
 }
 
 #[tokio::test]
@@ -761,6 +762,7 @@ async fn a_failed_lore_list_leaves_the_my_locks_subtitle_without_a_count() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Locks you hold across the repositories you can read."), "{page}");
     assert!(page.contains("Mine.umap"), "the locks still list: {page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "a count left out is partial: {page}");
 }
 
 #[tokio::test]

@@ -27,6 +27,7 @@ use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Divergence, HistoryQuery, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::pages;
+use crate::read_budget;
 use crate::pages_history::{
     self, BranchCounts, BranchInput, BranchesInput, HistoryInput, OpenSources, Read, RevisionInput, SourceOf, BRANCH_PAGE,
     DIFF_TIME, MAX_DIFFS,
@@ -222,7 +223,7 @@ async fn revision(
 
 /// The open merge requests of repository `hex` by source branch ([`OpenSources`]): one `review.list` page of the open
 /// ones and one of the drafts, within [`COUNT_BUDGET`]. None for a visitor not signed in and when a read fails or runs
-/// late, so the page leaves its Merge request column out.
+/// late, so the page leaves its Merge request column out and is marked partial.
 async fn merge_requests(portal: &Portal, session: Option<&Session>, hex: &str) -> Option<OpenSources> {
     let session = session?;
     let token = session.login.lock().await.access_token.clone();
@@ -230,17 +231,7 @@ async fn merge_requests(portal: &Portal, session: Option<&Session>, hex: &str) -
     let open = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
     let draft = ListFilter { repository: hex, state: "draft", ..ListFilter::default() };
     let both = async { tokio::try_join!(review.list(&open, "", REVIEW_PAGE), review.list(&draft, "", REVIEW_PAGE)) };
-    let (open, draft) = match tokio::time::timeout(COUNT_BUDGET, both).await {
-        Ok(Ok(pages)) => pages,
-        Ok(Err(error)) => {
-            tracing::warn!("the open merge requests of the branches could not be read: {error}");
-            return None;
-        }
-        Err(_) => {
-            tracing::warn!("the open merge requests of the branches were not read within {COUNT_BUDGET:?}");
-            return None;
-        }
-    };
+    let (open, draft) = read_budget::within(COUNT_BUDGET, "the open merge requests of the branches", both).await?;
     let complete = open.next_cursor.is_empty() && draft.next_cursor.is_empty();
     let mut newest: HashMap<String, (String, SourceOf)> = HashMap::new();
     for mr in open.items.into_iter().chain(draft.items) {
@@ -389,6 +380,9 @@ async fn branches(
             0
         };
         let activity = activity(&heads, now).filter(|_| aged);
+        if aged && activity.is_none() {
+            read_budget::missed("the Active and Stale counts");
+        }
         let counts = BranchCounts {
             all: listed.len(),
             mine: session.map(|_| listed.iter().filter(|branch| mine(branch)).count()),

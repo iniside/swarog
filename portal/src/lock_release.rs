@@ -23,6 +23,7 @@ use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::locks::lock_path;
 use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
+use crate::read_budget;
 use crate::session::Session;
 use crate::Portal;
 
@@ -178,21 +179,10 @@ pub(crate) struct Current {
 impl Current {
     /// The locks `query` answers within [`COUNT_BUDGET`]; none when it fails or runs late, and the list keeps its rows
     /// (a file page walks `lore.locks`), which may lag loreserver, so the page is marked partial
-    /// ([`crate::request_id::left_out`]).
+    /// ([`read_budget::within`]).
     pub(crate) async fn read(query: impl Future<Output = Result<Vec<Held>, BrowseError>>, ids: HashMap<String, Bytes>) -> Option<Current> {
-        match tokio::time::timeout(COUNT_BUDGET, query).await {
-            Ok(Ok(locks)) => Some(Current { locks, ids }),
-            Ok(Err(error)) => {
-                tracing::warn!("the locks loreserver holds could not be read: {error}");
-                crate::request_id::left_out();
-                None
-            }
-            Err(_) => {
-                tracing::warn!("the locks loreserver holds were not read within {COUNT_BUDGET:?}");
-                crate::request_id::left_out();
-                None
-            }
-        }
+        let locks = read_budget::within(COUNT_BUDGET, "the locks loreserver holds", query).await?;
+        Some(Current { locks, ids })
     }
 
     /// Whether loreserver still holds `lock`: a lock of its holder on its path, on its branch when the branch's id is

@@ -4,7 +4,6 @@
 //! page's own calls. A count past [`COUNT_CAP`] shows "100+"; one whose call fails or misses the budget is left out,
 //! never a wrong number.
 
-use std::future::Future;
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
@@ -17,8 +16,7 @@ use serde::Serialize;
 
 use crate::browse_pages::COUNT_BUDGET;
 use crate::gateway::review::ListFilter;
-use crate::gateway::OpError;
-use crate::request_id;
+use crate::read_budget::within;
 use crate::session::Session;
 use crate::Portal;
 
@@ -48,24 +46,6 @@ fn capped(count: usize) -> String {
     if count > COUNT_CAP { format!("{COUNT_CAP}+") } else { count.to_string() }
 }
 
-/// What `call` answers within [`COUNT_BUDGET`]; none when it fails or runs late, which marks the page partial
-/// ([`request_id::left_out`]), so it shows the stale banner.
-async fn within<T>(what: &str, call: impl Future<Output = Result<T, OpError>>) -> Option<T> {
-    match tokio::time::timeout(COUNT_BUDGET, call).await {
-        Ok(Ok(answer)) => Some(answer),
-        Ok(Err(error)) => {
-            tracing::warn!("the shell's {what} count could not be read: {error}");
-            request_id::left_out();
-            None
-        }
-        Err(_) => {
-            tracing::warn!("the shell's {what} count was not read within {COUNT_BUDGET:?}");
-            request_id::left_out();
-            None
-        }
-    }
-}
-
 /// The three counts of `session`'s user, read together.
 async fn read(portal: &Portal, session: &Session) -> ShellCounts {
     let token = session.login.lock().await.access_token.clone();
@@ -75,9 +55,9 @@ async fn read(portal: &Portal, session: &Session) -> ShellCounts {
     let mine = ListFilter { state: "open", author_id: me, ..ListFilter::default() };
     // One row of each list: its counts carry the total. One page of locks: a next cursor says there are more.
     let (asked, mine, locks) = tokio::join!(
-        within("review requested", review.list(&asked, "", 1)),
-        within("mine", review.list(&mine, "", 1)),
-        within("my locks", portal.gateway.my_locks(&token, "", COUNT_CAP as u32)),
+        within(COUNT_BUDGET, "the shell's review requested count", review.list(&asked, "", 1)),
+        within(COUNT_BUDGET, "the shell's mine count", review.list(&mine, "", 1)),
+        within(COUNT_BUDGET, "the shell's my locks count", portal.gateway.my_locks(&token, "", COUNT_CAP as u32)),
     );
     let open = |page: crate::gateway::review::MergeRequestPage| capped(usize::try_from(page.counts.open).unwrap_or(0));
     let locks = locks.and_then(|page| held(page.locks.len(), !page.next.is_empty()));

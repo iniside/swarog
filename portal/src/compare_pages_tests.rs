@@ -11,6 +11,7 @@ use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, RevisionDiffResponse};
 use tonic::codegen::Bytes;
 
+use crate::browse_pages::tests::STALE;
 use crate::browse_pages::COUNT_BUDGET;
 use crate::fake_issuer::{HANDLE, USER_ID};
 use crate::lore::history::DIFF_CAP;
@@ -301,6 +302,7 @@ async fn locks_read_past_the_budget_leave_the_badge_out_and_keep_the_comparison(
     assert!(!bar(&body).contains(r#"badge warn"#), "{body}");
     assert!(body.contains("Can merge without conflicts"), "{body}");
     assert_eq!(lock_reads(&f).len(), 1, "the locks were asked for");
+    assert!(body.contains(STALE), "locks left out are partial: {body}");
 }
 
 /// The summary strip of `body`.
@@ -317,6 +319,7 @@ async fn the_strip_counts_the_revisions_ahead_and_behind_and_the_contributors_in
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let strip = strip(&body);
+    assert!(!body.contains(STALE), "every read made it: {body}");
     let order = [
         "<div><b>3</b><span>revisions ahead</span></div>",
         "<div><b>5</b><span>revisions behind</span></div>",
@@ -361,6 +364,7 @@ async fn ahead_and_behind_past_the_budget_are_left_out_and_the_comparison_stays(
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("ahead") && !body.contains("behind"), "late counts are left out, never a wrong number: {body}");
     assert!(strip(&body).contains("<span>file changed</span>") && body.contains("Change 5"), "{body}");
+    assert!(body.contains(STALE), "counts left out are partial: {body}");
 }
 
 #[tokio::test]

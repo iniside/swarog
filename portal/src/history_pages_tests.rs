@@ -13,7 +13,8 @@ use tonic::codegen::Bytes;
 use lore_wire::lore::thin_client::v1::Revision;
 use lore_wire::urc::model::Revision as ListedRevision;
 
-use crate::browse_pages::tests::{lore, page as get_page, portal, sig, REPO};
+use crate::browse_pages::tests::{lore, page as get_page, portal, portal_over, sig, REPO, STALE};
+use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{FakeIssuer, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::pages_history::hex;
@@ -233,6 +234,7 @@ async fn the_segments_count_all_mine_active_and_stale_and_each_keeps_its_rows() 
             .to_vec()
     };
     assert_eq!(segments(&body), expected("All"), "{body}");
+    assert!(!body.contains(STALE), "every read made it: {body}");
     assert_eq!(branch_rows(&body), ["main", "feature/fog", "feature/rain", "spike/old", "fresh"], "{body}");
     assert!(body.contains("Showing 5 of 5 branches."), "{body}");
     let heads = fake.seen().iter().filter(|seen| seen.method == "RevisionInfo").count();
@@ -310,6 +312,28 @@ async fn a_head_not_read_leaves_the_active_and_stale_counts_out_and_a_stale_list
 }
 
 #[tokio::test]
+async fn a_failed_merge_request_read_leaves_the_column_out_and_shows_the_stale_banner_and_none_when_read() {
+    let issuer = FakeIssuer::start().await;
+    let fake = segmented();
+    let gateway = FakeGateway::over(&fake);
+    let (app, session) = portal_over(&issuer, &fake, &gateway).await;
+    let base = format!("/r/{REPO}/branches");
+    let (status, body) = get_page(&app, &base, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(STALE), "every read made it: {body}");
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        // The column's draft page; the shell's counts read open ones only.
+        state.review_status_when = Some(|body| body["state"] == "draft");
+    }
+    let (status, body) = get_page(&app, &base, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Active 2"), "the counts were read: {body}");
+    assert!(body.contains(STALE), "a column left out is partial: {body}");
+}
+
+#[tokio::test]
 async fn a_slow_head_of_a_branch_off_the_page_leaves_the_counts_out_within_the_count_budget() {
     let issuer = FakeIssuer::start().await;
     let names: Vec<String> = (0..BRANCH_PAGE).map(|n| format!("b{n:03}")).collect();
@@ -328,6 +352,7 @@ async fn a_slow_head_of_a_branch_off_the_page_leaves_the_counts_out_within_the_c
     let labels: Vec<_> = segments(&body).into_iter().map(|(label, _, _)| label).collect();
     assert_eq!(labels, [format!("All {}", BRANCH_PAGE + 2), "Mine 0".to_string(), "Active".to_string(), "Stale".to_string()], "{body}");
     assert!(!body.contains("did not answer in time"), "the page's own rows were read: {body}");
+    assert!(body.contains(STALE), "counts left out are partial: {body}");
 }
 
 /// The head reads `fake` took.

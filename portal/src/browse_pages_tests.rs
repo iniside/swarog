@@ -104,6 +104,12 @@ async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore, scan_bound: usize) -> (
     signed_in_over(issuer, fake, &FakeGateway::over(fake), scan_bound).await
 }
 
+/// [`portal`] through `gateway`.
+pub(crate) async fn portal_over(issuer: &FakeIssuer, fake: &FakeLore, gateway: &FakeGateway) -> (Router, String) {
+    let (app, id, _) = signed_in_over(issuer, fake, gateway, SCAN_BOUND).await;
+    (app, id)
+}
+
 /// [`signed_in`] through `gateway`.
 pub(super) async fn signed_in_over(
     issuer: &FakeIssuer,
@@ -945,7 +951,7 @@ async fn a_count_that_misses_the_budget_is_not_shown_and_the_page_waits_for_it_b
 }
 
 /// The stale banner's text.
-pub(super) const STALE: &str = "Some of this page could not be read, so it may be incomplete or out of date.";
+pub(crate) const STALE: &str = "Some of this page could not be read, so it may be incomplete or out of date.";
 
 /// The stale banner's Retry link back to `path`, as minijinja escapes it in an attribute.
 pub(super) fn retry_link(path: &str) -> String {
@@ -972,6 +978,43 @@ async fn a_shell_count_that_misses_the_budget_or_fails_shows_the_stale_banner_an
     gateway.state.lock().unwrap().locks_status = None;
     let (_, body) = page(&app, "/repositories", &cookie).await;
     assert!(!body.contains(STALE), "the flag is the request's, not the portal's: {body}");
+}
+
+#[tokio::test]
+async fn a_missed_open_count_merge_request_tab_count_or_bell_read_shows_the_stale_banner_and_none_when_read() {
+    let (_issuer, app, cookie, gateway) = counted(1, 1, 0).await;
+    let repository = format!("/r/{REPO}");
+    for path in ["/repositories", repository.as_str()] {
+        let (status, body) = page(&app, path, &cookie).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(!body.contains(STALE), "every read made it: {path}: {body}");
+    }
+    let down = || Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let fails: [(&str, fn(&serde_json::Value) -> bool); 2] = [
+        // review.openCounts, the repositories list's column: the only review read with no limit.
+        ("/repositories", |body| body["limit"].is_null()),
+        // The repository's Merge requests tab: one row of its open ones; the shell's counts name no repository.
+        (repository.as_str(), |body| body["limit"] == 1 && body["repository"] != ""),
+    ];
+    for (path, when) in fails {
+        {
+            let mut state = gateway.state.lock().unwrap();
+            state.review_status = down();
+            state.review_status_when = Some(when);
+        }
+        let (status, body) = page(&app, path, &cookie).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(badges(&body), [Some("1".into()), Some("1".into()), None], "the shell's counts were read: {path}");
+        assert!(body.contains(STALE) && body.contains(&retry_link(path)), "a count left out is partial: {path}: {body}");
+    }
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.review_status = None;
+        state.inbox_list_status = down();
+    }
+    let (status, body) = page(&app, "/repositories", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(STALE), "a bell left unread is partial: {body}");
 }
 
 #[tokio::test]

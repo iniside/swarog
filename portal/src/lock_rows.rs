@@ -11,6 +11,7 @@ use crate::lore::history::Diff;
 use crate::lore::linked::under;
 use crate::lore::RepositoryId;
 use crate::merge_request_pages::token;
+use crate::read_budget;
 use crate::session::Session;
 use crate::views::initials;
 use crate::Portal;
@@ -79,7 +80,8 @@ pub(crate) fn changed(diff: &Diff) -> Option<HashSet<String>> {
 }
 
 /// The first page of the locks on branch `branch` of `repository`, those `session`'s user holds apart; none when the
-/// branch was not read, since `lore.locks` names a branch by name, or when the page could not be read.
+/// branch was not read, since `lore.locks` names a branch by name, or when the page could not be read, which marks the
+/// page partial ([`read_budget::failed`]; a branch not read was the miss of the read that named it).
 pub(crate) async fn held(portal: &Portal, session: &Session, token: &str, repository: &RepositoryId, branch: Option<&str>) -> Option<Held> {
     let Some(branch) = branch else {
         tracing::warn!("the locks on a branch could not be read: the branch was not read");
@@ -92,23 +94,19 @@ pub(crate) async fn held(portal: &Portal, session: &Session, token: &str, reposi
             Some(Held { others, mine, more: !page.next.is_empty(), whole_branch: false })
         }
         Err(error) => {
-            tracing::warn!("the locks on {branch:?} could not be read: {error}");
+            read_budget::failed(&format!("the locks on {branch:?}"), &error);
             None
         }
     }
 }
 
 /// [`held`] for a page that shows the locks beside reads of its own (the compare page, the new merge request form):
-/// within [`COUNT_BUDGET`], none when the read fails or runs late, so the page leaves them out, never shows none.
+/// within [`COUNT_BUDGET`], none when the read fails or runs late, so the page leaves them out, never shows none, and
+/// is marked partial.
 pub(crate) async fn held_within(portal: &Portal, session: &Session, repository: &RepositoryId, branch: &str) -> Option<Held> {
     let token = token(session).await;
-    match tokio::time::timeout(COUNT_BUDGET, held(portal, session, &token, repository, Some(branch))).await {
-        Ok(held) => held,
-        Err(_) => {
-            tracing::warn!("the locks on {branch:?} were not read within {COUNT_BUDGET:?}");
-            None
-        }
-    }
+    let read = held(portal, session, &token, repository, Some(branch));
+    read_budget::in_time(COUNT_BUDGET, &format!("the locks on {branch:?}"), read).await.flatten()
 }
 
 /// One lock as a page lists it, by its holder's handle, never an id.

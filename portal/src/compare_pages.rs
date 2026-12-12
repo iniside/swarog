@@ -29,6 +29,7 @@ use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_files::{build, compare_from, Built, Shown};
 use crate::merge_request_pages::query_value;
 use crate::merge_request_revisions::{authors, fork_of, rows, source_history, Row};
+use crate::read_budget;
 use crate::pages_history::{binary_view, BinaryView, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
 use crate::session::Session;
 use crate::views::{Accounts, User};
@@ -286,21 +287,13 @@ async fn compared(
 
 /// `target`'s revisions since `fork`, `head`'s fork point from it, walked from `target`'s latest within
 /// [`COUNT_BUDGET`]; none without a fork point, or when the walk failed or ran late, so the page leaves the strip's
-/// ahead and behind out.
+/// ahead and behind out, and the page is marked partial; no fork point is an answer, not a miss.
 async fn behind_within(repo: &Repo<'_>, target: &Branch, fork: Option<Bytes>) -> Option<Count> {
     let fork = fork?;
     let query = HistoryQuery { source: Some(target.latest.clone()), target: Some(fork), limit: HISTORY_PAGE, ..Default::default() };
-    match tokio::time::timeout(COUNT_BUDGET, repo.history(query)).await {
-        Ok(Ok(history)) => Some(Count { revisions: history.revisions.len(), more: history.more }),
-        Ok(Err(error)) => {
-            tracing::warn!("how far {:?} moved since the fork could not be read: {error}", target.name);
-            None
-        }
-        Err(_) => {
-            tracing::warn!("how far {:?} moved since the fork was not read within {COUNT_BUDGET:?}", target.name);
-            None
-        }
-    }
+    let what = format!("how far {:?} moved since the fork", target.name);
+    let history = read_budget::within(COUNT_BUDGET, &what, repo.history(query)).await?;
+    Some(Count { revisions: history.revisions.len(), more: history.more })
 }
 
 #[cfg(test)]

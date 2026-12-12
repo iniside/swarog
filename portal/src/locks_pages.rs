@@ -28,6 +28,7 @@ use crate::lore::locks::holds;
 use crate::manage_pages::Banner;
 use crate::lore::RepositoryId;
 use crate::pages::{ago, rfc3339_ms, RepoView};
+use crate::read_budget;
 use crate::repository_names::lock_repository;
 use crate::review_pages::segment;
 use crate::session::Session;
@@ -418,22 +419,11 @@ impl OpenMergeRequests {
 }
 
 /// How many repositories the user whose access token is `token` reads, from one `lore.list` read under
-/// [`COUNT_BUDGET`]; none when it fails or runs late, never a wrong number.
+/// [`COUNT_BUDGET`]; none when it fails or runs late, never a wrong number, and the page is marked partial.
 async fn readable_repositories(portal: &Portal, token: &str) -> Option<String> {
-    match tokio::time::timeout(COUNT_BUDGET, portal.gateway.repositories(token)).await {
-        Ok(Ok(listing)) => {
-            let count = listing.entries.len();
-            Some(if listing.cut { format!("{count}+") } else { count.to_string() })
-        }
-        Ok(Err(error)) => {
-            tracing::warn!("the repositories a user reads could not be counted: {error}");
-            None
-        }
-        Err(_) => {
-            tracing::warn!("the repositories a user reads were not counted within {COUNT_BUDGET:?}");
-            None
-        }
-    }
+    let listing = read_budget::within(COUNT_BUDGET, "the repositories a user reads", portal.gateway.repositories(token)).await?;
+    let count = listing.entries.len();
+    Some(if listing.cut { format!("{count}+") } else { count.to_string() })
 }
 
 /// The my locks page from `cursor` (empty: the first page).
