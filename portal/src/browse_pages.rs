@@ -108,11 +108,11 @@ pub(crate) async fn failed(portal: &Portal, session: Option<&Session>, error: &B
     state_page(portal, session, kind, status).await
 }
 
-/// The state page of `kind`, answered with `status` once it rendered; a 5xx page names the status code and the
-/// request id.
+/// The state page of `kind`, answered with `status` once it rendered; an unavailable or failed page names the
+/// status code and the request id, a refusal (Cannot serve) does not.
 async fn state_page(portal: &Portal, session: Option<&Session>, kind: StateKind, status: StatusCode) -> Response {
     let mut state = pages::state(signed_in(portal, session).await, kind);
-    if status.is_server_error() {
+    if matches!(kind, StateKind::Unavailable | StateKind::Failed) {
         state = state.failed_with(status.as_u16(), request_id::current());
     }
     let mut response = page(portal, "state.html", &state);

@@ -123,6 +123,7 @@ async fn a_file_past_the_content_cap_is_not_served_and_its_page_draws_download_d
         let (status, body) = page(&app, &format!("{r}/{route}/Frost.umap"), &session).await;
         assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}: {body}");
         assert!(body.contains("The portal cannot serve this file"), "{route}: {body}");
+        assert!(!body.contains("failed with") && !body.contains("Request id"), "a refusal is no failure: {route}: {body}");
     }
     let (status, body) = page(&app, &format!("{r}/blob/Frost.umap"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
