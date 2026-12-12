@@ -1,12 +1,19 @@
 # Tracker
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (tracker-f1-2-items step 2)
+
+- [ ] **History reads must show the deleted-user mark**
+  `item_history.on_behalf_of_deleted` is stored and tested at the database level only;
+  no op reads history yet. The first op that returns history rows must show a marked
+  `on_behalf_of` as "a deleted user", not as none.
 
 ### Known limits (tracker-f1-2-items step 1)
 
