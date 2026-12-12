@@ -303,7 +303,7 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
     let sql = "SELECT out_status, out_detail, out_id, out_key, out_at, out_title, out_state, out_score \
                FROM tracker.create_item($1::uuid, $2, $3, $4, NULLIF($5, ''), $6::text[], NULLIF($7, '')::uuid, \
                $8::uuid, NULLIF($9, '')::uuid, $10::uuid, NULLIF($11, '')::uuid, $12, NULLIF($13, ''), \
-               $14::text[], $15::real, $16::integer, $17::text[], $18::bigint[], $19, $20::text[]::uuid[], NULLIF($21, ''))";
+               $14::text[], $15::real, $16::integer, $17::text[], $18::bigint[], $19, $20::text[]::uuid[], NULLIF($21, '')::uuid)";
     let closed = CLOSED_STATES.to_vec();
     let rows = pipe
         .query(

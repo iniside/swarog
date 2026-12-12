@@ -45,7 +45,7 @@ pub(crate) async fn claim(
 
 /// Moves the lease `token`'s end in `tracker.renew_claim`'s one transaction.
 pub(crate) async fn renew(pipe: &Pipe, target: &Target<'_>, actor: &str, token: &str, ttl_secs: i64) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.renew_claim($1::uuid, $2::uuid, $3::uuid, $4, $5)";
+    let sql = "SELECT * FROM tracker.renew_claim($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5)";
     let row = pipe
         .query_one(
             sql,
@@ -64,7 +64,7 @@ pub(crate) async fn renew(pipe: &Pipe, target: &Target<'_>, actor: &str, token: 
 /// Releases the claim in `tracker.release_claim`'s one transaction; an empty `token` is a release
 /// without it.
 pub(crate) async fn release(pipe: &Pipe, target: &Target<'_>, actor: &str, token: &str, may_admin: bool) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.release_claim($1::uuid, $2::uuid, $3::uuid, NULLIF($4, ''), $5)";
+    let sql = "SELECT * FROM tracker.release_claim($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, $5)";
     let row = pipe
         .query_one(
             sql,
@@ -95,7 +95,7 @@ pub(crate) async fn ready(pipe: &Pipe, project: &ProjectRow, limit: i64) -> Resu
     let sql = "SELECT i.n, c.* FROM tracker.items i LEFT JOIN tracker.priorities pr ON pr.name = i.priority \
                CROSS JOIN LATERAL tracker.item_columns(i.id) c \
                WHERE i.project_id = $1::uuid AND (i.state = 'open' OR (i.state = 'in-progress' \
-                     AND (i.claim_token IS NULL OR i.claim_expires_at < now()))) \
+                     AND NOT tracker.lease_live(i.claim_token, i.claim_expires_at))) \
                ORDER BY pr.position NULLS LAST, i.n LIMIT $2";
     let rows = pipe.query(sql, &[(&project.id, Type::TEXT), (&limit, Type::INT8)]).await?;
     Ok(rows

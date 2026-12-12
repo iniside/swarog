@@ -16,7 +16,10 @@ _None._
   so a database not wiped keeps the older `tracker.create_item`, `set_item_fields` and
   `set_item_state` copies (one `create_item` writes the caller's reason into
   `item_history.reason`; the old `set_item_state` always refuses `duplicate`/`blocked`). Nothing calls them today; the check should
-  also refuse, or drop, a tracker function whose signature is not the current one.
+  also refuse, or drop, a tracker function whose signature is not the current one. Step 6
+  (tracker-f1-2-items) changed the `create_item` and `list_items` signatures again, and its
+  review fix made the token a `uuid` parameter of `create_item`, `renew_claim` and
+  `release_claim`, so a database not wiped keeps the older overloads of those too.
 
 ### Known limits (tracker-f1-2-items step 2)
 

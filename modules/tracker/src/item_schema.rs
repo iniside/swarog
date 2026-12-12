@@ -192,11 +192,18 @@ LANGUAGE sql IMMUTABLE AS $$
     ) AS c(f, o, n) WHERE o IS DISTINCT FROM n
 $$;
 
+-- The one rule of a live (unlapsed) claim lease: a token whose end is now or later. claim_item, the
+-- token check of create_item and claim_store::ready all ask it. STABLE, not IMMUTABLE: it reads now().
+CREATE OR REPLACE FUNCTION tracker.lease_live(p_token uuid, p_expires_at timestamptz) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    SELECT p_token IS NOT NULL AND coalesce(p_expires_at >= now(), false)
+$$;
+
 CREATE OR REPLACE FUNCTION tracker.create_item(
     p_project uuid, p_title text, p_body text, p_type text, p_priority text, p_flags text[], p_area uuid,
     p_owner uuid, p_delegate uuid, p_actor uuid, p_on_behalf_of uuid, p_model text, p_distinct_because text,
     p_closed text[], p_threshold real, p_limit integer, p_keys text[], p_ns bigint[], p_all boolean,
-    p_readable uuid[], p_claim_token text)
+    p_readable uuid[], p_claim_token uuid)
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_key text, out_at text, out_title text,
               out_state text, out_score real)
 LANGUAGE plpgsql VOLATILE AS $$
@@ -235,12 +242,12 @@ BEGIN
         RETURN;
     END IF;
     IF p_claim_token IS NOT NULL THEN
-        SELECT i.project_id INTO v_claimed_project FROM tracker.items i WHERE i.claim_token::text = p_claim_token;
+        SELECT i.project_id INTO v_claimed_project FROM tracker.items i WHERE i.claim_token = p_claim_token;
         IF v_claimed_project IS NOT NULL THEN
             PERFORM 1 FROM tracker.projects WHERE id = v_claimed_project FOR KEY SHARE;
             SELECT i.id INTO v_claimed FROM tracker.items i JOIN tracker.projects p ON p.id = i.project_id
-            WHERE i.claim_token::text = p_claim_token AND i.project_id = v_claimed_project AND i.claimed_by = p_actor
-              AND i.claim_expires_at >= now()
+            WHERE i.claim_token = p_claim_token AND i.project_id = v_claimed_project AND i.claimed_by = p_actor
+              AND tracker.lease_live(i.claim_token, i.claim_expires_at)
               AND tracker.project_readable(p.granted, p.public, p.id, p_all, p_readable)
             FOR SHARE OF i;
         END IF;

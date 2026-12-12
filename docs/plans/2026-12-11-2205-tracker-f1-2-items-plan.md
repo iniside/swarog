@@ -348,6 +348,15 @@ called.
   before it decodes the cursor; its cursor is `<caller>|<project>|<n>` and every cursor now
   splits on its last `|`, so a list cursor given to `my_claims` is malformed and no list test
   depended on the old split. `claimed_for` is also a list query and presence field.
+- Errata (2026-12-12, review fix): a non-empty token (`create`'s `claim_token`, `renew`,
+  `unclaim`) must be a canonical lowercase uuid, else Invalid before any I/O
+  (`claims::check_token`); SQL takes it as `uuid` and compares `claim_token = p_token`, so
+  `items_claim_token_idx` serves it. `tracker.lease_live(claim_token, claim_expires_at)` (STABLE)
+  is the single liveness rule, used by `claim_item`, `create_item`'s token check and `ready`.
+  The purge `release-claim` history names the previous `claimed_by`, `claimed_for` and
+  `claim_model` (old value to null/empty), a purged user as JSON null. `claim` is deliberately
+  not `#[retry_safe]`: a lost answer loses the token until the lease lapses or `claimed_for` or
+  an admin releases it.
 
 ### Step 7: decision records [core-implementer, opus]
 - Dispatch split (lead, 2026-12-12): part 1 = the `decisions` table, its purge entries,

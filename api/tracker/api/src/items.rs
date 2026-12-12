@@ -366,7 +366,8 @@ pub trait Items: Send + Sync {
     /// creates nothing. With it (at most [`MAX_REASON_BYTES`], else Invalid) the item is created
     /// and the reason is recorded as `distinct_because` in its first history entry.
     ///
-    /// A `claim_token` (at most [`MAX_CLAIM_TOKEN_BYTES`]) names an unlapsed claim the caller holds
+    /// A `claim_token` (empty, or a canonical lowercase uuid of [`MAX_CLAIM_TOKEN_BYTES`], else
+    /// Invalid) names an unlapsed claim the caller holds
     /// on an item they read, and the new item gets a [`LINK_DISCOVERED_FROM`] link to that item with
     /// source [`SOURCE_DISCOVERED`]; a token naming no such claim is Invalid.
     #[http(verb = "POST", path = "/tracker/projects/{id}/items", auth = "user", success = 200,
@@ -548,7 +549,7 @@ pub trait Items: Send + Sync {
         ttl_secs: i64,
     ) -> Result<Claim, Error>;
 
-    /// Extends the lease `token` (at most [`MAX_CLAIM_TOKEN_BYTES`]) on the item `key` to `ttl_secs`
+    /// Extends the lease `token` (a canonical lowercase uuid, else Invalid) on the item `key` to `ttl_secs`
     /// from now, as at [`Self::claim`]; a lapsed lease renews until it is taken over. Another token
     /// is Conflict. It changes neither the version nor the history. Access is as at [`Self::set_fields`].
     #[http(verb = "POST", path = "/tracker/items/{key}/renew", auth = "user", success = 200,
@@ -556,7 +557,8 @@ pub trait Items: Send + Sync {
     async fn renew(&self, identity: Identity, key: String, token: String, ttl_secs: i64) -> Result<Item, Error>;
 
     /// Releases the claim on the item `key`, moving it to [`STATE_OPEN`] and bumping its version with
-    /// one history entry. With `token` the caller needs [`crate::WRITE`] and the lease's token (else
+    /// one history entry. With `token` (a canonical lowercase uuid, else Invalid) the caller needs
+    /// [`crate::WRITE`] and the lease's token (else
     /// Conflict); without, the caller must be the `claimed_for` user or a project admin (else
     /// Forbidden). An item without a claim is Invalid; one the caller cannot read NotFound.
     #[http(verb = "POST", path = "/tracker/items/{key}/unclaim", auth = "user", success = 200,

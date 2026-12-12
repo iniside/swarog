@@ -157,6 +157,16 @@ fn filler(len: usize) -> String {
     "a".repeat(len)
 }
 
+/// A claim token of `len` bytes: a canonical uuid at its one admitted length
+/// (`trackerapi::MAX_CLAIM_TOKEN_BYTES`), else no uuid, which `claims::check_token` refuses.
+fn token_filler(len: usize) -> String {
+    if len == trackerapi::MAX_CLAIM_TOKEN_BYTES {
+        A_USER.into()
+    } else {
+        filler(len)
+    }
+}
+
 /// `User::create` with authz unreachable: its first capability call answers Unavailable (nothing is
 /// allowed while authz is down).
 #[doc(hidden)]
@@ -539,10 +549,11 @@ pub fn conformance_unlink_on_behalf_of_rejected(len: usize) -> bool {
     link_rejected(true, |write| write.on_behalf_of = filler(len))
 }
 
-/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `claim_token`, through `Items::create_item`.
+/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `claim_token`, through `Items::create_item`: a non-empty
+/// token is a canonical uuid, so only a uuid at the cap passes the guard.
 #[doc(hidden)]
 pub fn conformance_create_item_claim_token_rejected(len: usize) -> bool {
-    create_item_rejected(|new| new.claim_token = filler(len))
+    create_item_rejected(|new| new.claim_token = token_filler(len))
 }
 
 /// `trackerapi::MAX_HANDLE_BYTES` on `claimed_for`, through `Items::claim`.
@@ -557,16 +568,16 @@ pub fn conformance_claim_model_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.claim(id, NO_ITEM.into(), String::new(), filler(len), 0).await })
 }
 
-/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `token`, through `Items::renew`.
+/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `token`, through `Items::renew`: a uuid at the cap only.
 #[doc(hidden)]
 pub fn conformance_renew_token_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.renew(id, NO_ITEM.into(), filler(len), 0).await })
+    invalid(|svc, id| async move { svc.renew(id, NO_ITEM.into(), token_filler(len), 0).await })
 }
 
-/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `token`, through `Items::unclaim`.
+/// `trackerapi::MAX_CLAIM_TOKEN_BYTES` on `token`, through `Items::unclaim`: a uuid at the cap only.
 #[doc(hidden)]
 pub fn conformance_unclaim_token_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.unclaim(id, NO_ITEM.into(), filler(len)).await })
+    invalid(|svc, id| async move { svc.unclaim(id, NO_ITEM.into(), token_filler(len)).await })
 }
 
 /// `trackerapi::MAX_CURSOR_BYTES`, through `Items::my_claims`: only the cap is checked before the

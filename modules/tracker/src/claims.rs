@@ -38,9 +38,14 @@ pub(crate) fn lease_secs(ttl_secs: i64) -> Result<i64, Error> {
     }
 }
 
+/// A lease token: empty, or a canonical lowercase uuid (as `claim` answers it), so SQL compares it as
+/// a uuid on `items_claim_token_idx`; any other value is Invalid before any I/O.
 pub(crate) fn check_token(field: &str, token: &str) -> Result<(), Error> {
     if token.len() > MAX_CLAIM_TOKEN_BYTES {
         return Err(Error::invalid(format!("{field}: at most {MAX_CLAIM_TOKEN_BYTES} bytes")));
+    }
+    if !token.is_empty() && !is_uuid(token) {
+        return Err(Error::invalid(format!("{field}: a canonical lowercase uuid")));
     }
     Ok(())
 }

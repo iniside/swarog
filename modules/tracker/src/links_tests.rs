@@ -323,9 +323,9 @@ async fn a_link_or_create_racing_a_project_delete_waits_and_leaves_no_orphan() {
                            $5::uuid, NULL, '')",
                 "create" => "SELECT out_status FROM tracker.create_item($2::uuid, 'racer', '', 'bug', NULL, '{}', NULL, \
                              $5::uuid, NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, ARRAY['GONE'], ARRAY[1::bigint], \
-                             false, ARRAY[$4::uuid], NULL) WHERE $1::text <> $3::text",
+                             false, ARRAY[$4::uuid], NULL::uuid) WHERE $1::text <> $3::text",
                 "own-create" => "SELECT out_status FROM tracker.create_item($4::uuid, 'racer', '', 'bug', NULL, '{}', NULL, \
-                                 $5::uuid, NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, '{}', '{}', false, '{}', NULL) \
+                                 $5::uuid, NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, '{}', '{}', false, '{}', NULL::uuid) \
                                  WHERE $1::text <> $2::text AND $3::text <> ''",
                 "own-comment" => "SELECT out_status FROM tracker.add_comment($3::uuid, $4::uuid, 'racer', $5::uuid, NULL, '', \
                                   ARRAY['KEEP'], ARRAY[1::bigint], false, ARRAY[$2::uuid]) WHERE $1::text <> ''",
@@ -368,7 +368,7 @@ async fn a_link_or_create_racing_a_project_delete_waits_and_leaves_no_orphan() {
 /// A create in project `$1` by `$3` whose body mentions item 1 of the project keyed `$2`, read through global read.
 const MENTIONING_CREATE: &str = "SELECT out_status FROM tracker.create_item($1::uuid, 'mentioner', 'see', 'bug', NULL, '{}', NULL, \
                                  $3::uuid, NULL, $3::uuid, NULL, '', 'distinct', '{}', 0.3, 5, ARRAY[$2::text], \
-                                 ARRAY[1::bigint], true, '{}', NULL)";
+                                 ARRAY[1::bigint], true, '{}', NULL::uuid)";
 
 /// Two creates whose bodies mention an item of each other's project never wait on each other: the
 /// first, still open, holds its own project `FOR NO KEY UPDATE` and the other's `FOR KEY SHARE`, and the

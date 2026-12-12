@@ -1,5 +1,5 @@
 //! The claim lease writes (`claims.rs`), each one transaction under `tracker.lock_item_write`'s
-//! lock order. A lease is unlapsed while `claim_expires_at >= now()`. `claim` takes an item that is
+//! lock order. A lease is unlapsed while `tracker.lease_live` holds (`item_schema.rs`). `claim` takes an item that is
 //! `open`, or `in-progress` with no unlapsed lease, with a new token; `renew` moves a lease's end
 //! while its token is still the item's, lapsed or not, and writes neither the version nor history, so
 //! a heartbeat never makes a concurrent write stale; `release` clears the lease and reopens the item.
@@ -31,7 +31,7 @@ BEGIN
     IF v_old.state NOT IN ('open', 'in-progress') THEN
         out_status := 'state'; out_detail := v_old.state; RETURN NEXT; RETURN;
     END IF;
-    IF v_old.claim_token IS NOT NULL AND v_old.claim_expires_at >= now() THEN
+    IF tracker.lease_live(v_old.claim_token, v_old.claim_expires_at) THEN
         out_status := 'claimed'; RETURN NEXT; RETURN;
     END IF;
     v_new := v_old;
@@ -51,7 +51,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION tracker.renew_claim(p_item uuid, p_project uuid, p_actor uuid, p_token text, p_ttl_secs bigint)
+CREATE OR REPLACE FUNCTION tracker.renew_claim(p_item uuid, p_project uuid, p_actor uuid, p_token uuid, p_ttl_secs bigint)
 RETURNS TABLE(out_status text, out_detail text, out_token text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
               out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
@@ -68,7 +68,7 @@ BEGIN
         out_status := v_status; out_detail := v_detail; RETURN NEXT; RETURN;
     END IF;
     UPDATE tracker.items SET claim_expires_at = now() + make_interval(secs => p_ttl_secs)
-    WHERE id = p_item AND claim_token::text = p_token;
+    WHERE id = p_item AND claim_token = p_token;
     IF NOT FOUND THEN
         out_status := 'stale-token'; RETURN NEXT; RETURN;
     END IF;
@@ -78,7 +78,7 @@ $$;
 
 -- p_token NULL: a release without the token, which only the claimed_for user (p_actor) or a holder of
 -- admin on the project (p_may_admin) may make.
-CREATE OR REPLACE FUNCTION tracker.release_claim(p_item uuid, p_project uuid, p_actor uuid, p_token text,
+CREATE OR REPLACE FUNCTION tracker.release_claim(p_item uuid, p_project uuid, p_actor uuid, p_token uuid,
                                                  p_may_admin boolean)
 RETURNS TABLE(out_status text, out_detail text, out_token text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
@@ -102,7 +102,7 @@ BEGIN
     IF v_old.claim_token IS NULL THEN
         out_status := 'no-claim'; RETURN NEXT; RETURN;
     END IF;
-    IF p_token IS NOT NULL AND v_old.claim_token::text <> p_token THEN
+    IF p_token IS NOT NULL AND v_old.claim_token <> p_token THEN
         out_status := 'stale-token'; RETURN NEXT; RETURN;
     END IF;
     IF p_token IS NULL AND v_old.claimed_for IS DISTINCT FROM p_actor AND NOT p_may_admin THEN

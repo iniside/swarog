@@ -7,8 +7,9 @@
 //! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's or link's column (and
 //! the mark) with no item version or history: a NULL author or link creator already reads as deleted.
 //! `release-claim` releases a claim held by or for the user whole (no `claimed_for_deleted` mark):
-//! it clears every claim column and reopens the item, its history row naming the state and the
-//! claim users it cleared.
+//! it clears every claim column and reopens the item, its history row naming the state, the claim
+//! users and the claim model it cleared with their previous values as `unclaim`'s `item_changes` does,
+//! a purged user's id written as JSON null (the deleted mark `null-history-key` leaves) and never the id.
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
 //! without seeing the tombstone commits before the sweep reads that user's rows.
@@ -73,17 +74,22 @@ BEGIN
             USING p_users, p_users::text[], p_limit;
     ELSIF p_action = 'release-claim' THEN
         EXECUTE format(
-            'WITH picked AS (SELECT id, claimed_for FROM tracker.items WHERE %s ORDER BY id LIMIT $3 FOR UPDATE), '
+            'WITH picked AS (SELECT id, claimed_by, claimed_for, claim_model FROM tracker.items WHERE %s '
+            || 'ORDER BY id LIMIT $3 FOR UPDATE), '
             || 'changed AS (UPDATE tracker.items i SET state = ''open'', claimed_by = NULL, claimed_for = NULL, '
             || 'claim_model = '''', claim_token = NULL, claim_expires_at = NULL, version = i.version + 1, '
             || 'updated_at = now() FROM picked WHERE i.id = picked.id '
-            || 'RETURNING i.id, i.version, i.updated_at, picked.claimed_for) '
+            || 'RETURNING i.id, i.version, i.updated_at, picked.claimed_by, picked.claimed_for, picked.claim_model) '
             || 'INSERT INTO tracker.item_history (item_id, version, at, reason, changes) '
             || 'SELECT id, version, updated_at, ''purge'', jsonb_build_object('
             || '''state'', jsonb_build_array(''in-progress'', ''open''), '
-            || '''claimed_by'', jsonb_build_array(NULL::text, NULL::text)) '
+            || '''claimed_by'', jsonb_build_array(CASE WHEN claimed_by = ANY($1) THEN NULL ELSE claimed_by::text END, '
+            || 'NULL::text)) '
             || '|| CASE WHEN claimed_for IS NULL THEN ''{}''::jsonb '
-            || 'ELSE jsonb_build_object(''claimed_for'', jsonb_build_array(NULL::text, NULL::text)) END '
+            || 'ELSE jsonb_build_object(''claimed_for'', jsonb_build_array('
+            || 'CASE WHEN claimed_for = ANY($1) THEN NULL ELSE claimed_for::text END, NULL::text)) END '
+            || '|| CASE WHEN claim_model = '''' THEN ''{}''::jsonb '
+            || 'ELSE jsonb_build_object(''claim_model'', jsonb_build_array(claim_model, '''')) END '
             || 'FROM changed',
             v_where)
             USING p_users, p_users::text[], p_limit;
