@@ -555,3 +555,37 @@ async fn a_row_in_a_repository_with_no_name_read_shows_unknown_repository_never_
     assert!(page.contains(&link(REPO, "game")), "a named repository keeps its name: {page}");
     assert!(!page.contains(&format!(">{unnamed}<")), "the id is never shown: {page}");
 }
+
+#[tokio::test]
+async fn repository_names_that_cannot_be_read_mark_the_notifications_page_partial() {
+    let f = fixture().await;
+    let mail = f.inbox_notify("operator.mail", "Named repository mail", false);
+    f.inbox_amend(&mail, json!({ "repository": REPO }));
+    let (status, page) = f.page("/notifications").await;
+    assert!(status == StatusCode::OK && !page.contains(crate::browse_pages::tests::STALE), "whole when read: {page}");
+    f.gateway.state.lock().unwrap().list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/notifications").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Repositories could not be read."), "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "unread names are partial: {page}");
+}
+
+#[tokio::test]
+async fn notifications_that_cannot_be_read_mark_the_notifications_page_partial() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().inbox_list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/notifications").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "an unread inbox is partial: {page}");
+}
+
+#[tokio::test]
+async fn a_row_in_a_repository_past_the_first_page_of_names_shows_its_name_read_by_id() {
+    let f = crate::merge_request_pages::tests::past_the_first_page_of_names().await;
+    let mail = f.inbox_notify("operator.mail", "Past the first page", false);
+    f.inbox_amend(&mail, json!({ "repository": REPO }));
+    let (status, page) = f.page("/notifications").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(">game<") && !page.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{page}");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "{page}");
+}

@@ -1381,7 +1381,37 @@ async fn a_failed_content_diff_names_no_kind_and_the_page_renders() {
 }
 
 #[tokio::test]
-async fn a_repository_past_the_first_page_of_names_is_unknown_never_the_id_and_the_page_is_partial() {
+async fn a_repository_past_the_first_page_of_names_is_named_by_its_own_read_and_the_page_is_whole() {
+    let f = past_the_first_page_of_names().await;
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("game") && !body.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{body}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a name read by id is no miss: {body}");
+    assert!(f.lore.seen().iter().any(|seen| seen.method == "RepositoryGet"), "read by id");
+}
+
+#[tokio::test]
+async fn a_failed_name_read_past_the_first_page_is_unknown_never_the_id_and_the_page_is_partial() {
+    let f = past_the_first_page_of_names().await;
+    f.lore.state.lock().unwrap().refuse_method = Some(("RepositoryGet", Code::Unavailable));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a failed name read is partial: {body}");
+}
+
+#[tokio::test]
+async fn a_name_past_the_first_page_lore_does_not_find_is_unknown_and_the_page_is_whole() {
+    let f = past_the_first_page_of_names().await;
+    f.lore.state.lock().unwrap().refuse_method = Some(("RepositoryGet", Code::NotFound));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{body}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "not found is an answer, no banner Retry could clear: {body}");
+}
+
+/// [`fixture`] whose first `lore.list` page of names holds `OTHER` alone, with `REPO` past it.
+pub(crate) async fn past_the_first_page_of_names() -> Fixture {
     let f = fixture().await;
     {
         let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&OTHER[i * 2..i * 2 + 2], 16).unwrap()).collect();
@@ -1389,10 +1419,7 @@ async fn a_repository_past_the_first_page_of_names_is_unknown_never_the_id_and_t
         f.lore.state.lock().unwrap().repositories.insert(0, other);
     }
     f.gateway.state.lock().unwrap().page = 1;
-    let (status, body) = f.page(&f.path(&f.mine)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{body}");
-    assert!(body.contains(crate::browse_pages::tests::STALE), "a name past the first page is partial: {body}");
+    f
 }
 
 #[tokio::test]

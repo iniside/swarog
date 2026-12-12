@@ -479,18 +479,19 @@ fn lists(input: Input<'_>) -> Lists {
     }
 }
 
-/// The counts `filter` keeps (`review.list`, one row read); none when the read fails.
+/// The counts `filter` keeps (`review.list`, one row read); none when the read fails, which marks the page partial.
 async fn counts(review: &Review<'_>, filter: ListFilter<'_>) -> Option<StateCounts> {
     match review.list(&filter, "", 1).await {
         Ok(page) => Some(page.counts),
         Err(error) => {
-            tracing::warn!("a merge request filter could not be counted: {error}");
+            crate::read_budget::failed("the counts of a merge request filter", &error);
             None
         }
     }
 }
 
-/// The Recently merged panel's rows `filter` keeps, read on the Open tab only; none when the read fails.
+/// The Recently merged panel's rows `filter` keeps, read on the Open tab only; none when the read fails, which marks
+/// the page partial.
 async fn recent(review: &Review<'_>, tab: &str, filter: ListFilter<'_>) -> Option<Vec<MergeRequest>> {
     if tab != "open" {
         return None;
@@ -498,7 +499,7 @@ async fn recent(review: &Review<'_>, tab: &str, filter: ListFilter<'_>) -> Optio
     match review.list(&filter, "", RECENT).await {
         Ok(page) => Some(page.items),
         Err(error) => {
-            tracing::warn!("the recently merged merge requests could not be read: {error}");
+            crate::read_budget::failed("the recently merged merge requests", &error);
             None
         }
     }
@@ -538,10 +539,11 @@ async fn across(
         Ok(listed) => listed,
         Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
     };
-    let (names, readable) = readable(names, "the merge request list");
+    let (mut names, readable) = readable(names, "the merge request list");
+    let rows = || listed.items.iter().chain(merged.iter().flatten());
+    let named = names.complete(&portal, &session, rows().map(|mr| mr.repository.as_str()).chain([picked.repository.as_str()]));
+    let ((), branches) = tokio::join!(named, names_by_repository(&portal, &session, ends_of(rows())));
     let name = |id: &str| Some(names.name_of(id));
-    let shown = ends_of(listed.items.iter().chain(merged.iter().flatten()));
-    let branches = names_by_repository(&portal, &session, shown).await;
     let branch = |repository: &str, id: &str| name_in(branches.get(repository).map(|named| &named.names), id);
     let who = Who::EVERY
         .into_iter()

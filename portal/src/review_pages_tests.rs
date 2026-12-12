@@ -1012,3 +1012,51 @@ async fn a_failed_listing_is_the_retry_page() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
     assert!(!page.contains("lore down") && !page.contains("<table"), "{page}");
 }
+
+#[tokio::test]
+async fn a_filter_count_that_fails_leaves_its_tab_uncounted_and_marks_the_list_partial() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "review backend down".to_string()));
+        // The All open count alone: the shell's counts name the user as reviewer or author.
+        state.review_status_when = Some(|body| body["limit"] == 1 && body["author_id"] == "" && body["reviewer_id"] == "");
+    }
+    let (status, page) = f.page("/merge-requests?tab=open&who=mine").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(">All open</a>"), "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "an uncounted filter is partial: {page}");
+}
+
+#[tokio::test]
+async fn recently_merged_that_cannot_be_read_leaves_the_panel_out_and_marks_the_list_partial() {
+    let f = fixture().await;
+    let (status, page) = f.page("/merge-requests?tab=open&who=mine").await;
+    assert!(status == StatusCode::OK && !page.contains(crate::browse_pages::tests::STALE), "whole when read: {page}");
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "review backend down".to_string()));
+        state.review_status_when = Some(|body| body["state"] == "merged");
+    }
+    let (status, page) = f.page("/merge-requests?tab=open&who=mine").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains("Recently merged"), "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "a left-out panel is partial: {page}");
+}
+
+#[tokio::test]
+async fn a_row_in_a_repository_past_the_first_page_of_names_shows_its_name_read_by_id() {
+    let fake = lore();
+    {
+        let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&OTHER[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let tools = Repository { id: Bytes::from(id), name: "tools".to_string(), default_branch_name: "main".to_string(), ..Default::default() };
+        fake.state.lock().unwrap().repositories.push(tools);
+    }
+    let f = fixture_over(fake).await;
+    f.gateway.state.lock().unwrap().page = 1;
+    let (status, page) = f.page("/merge-requests?tab=open&who=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Review open") && page.contains("tools"), "{page}");
+    assert!(!page.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{page}");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "{page}");
+}

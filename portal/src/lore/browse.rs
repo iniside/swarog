@@ -105,7 +105,7 @@ pub(crate) async fn repositories(portal: &Portal, session: Option<&Session>) -> 
         }
         Ok(None) => false,
         Err(error) if session.is_some() => {
-            tracing::warn!("the public repositories are left out of a signed-in user's list: {error}");
+            crate::read_budget::failed("the public repositories of a signed-in user's list", &error);
             false
         }
         Err(error) => return Err(error),

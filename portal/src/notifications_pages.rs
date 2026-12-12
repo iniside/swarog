@@ -338,13 +338,17 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
     let inbox = portal.gateway.inbox(&token);
     let (listed, names, counts) =
         tokio::join!(inbox.list(&filter, cursor, PAGE), portal.gateway.repository_names(&token), shell::counts(&portal, &session));
-    let (names, names_read) = match names {
+    let (mut names, names_read) = match names {
         Ok((by_id, more)) => (Names { by_id, more }, true),
         Err(error) => {
-            tracing::warn!("the repository names of the notifications page could not be read: {error}");
+            crate::read_budget::failed("the repository names of the notifications page", &error);
             (Names::default(), false)
         }
     };
+    if let Ok(listed) = &listed {
+        let shown = listed.items.iter().map(|n| n.repository.as_str()).chain([scope.repository]);
+        names.complete(portal, session, shown).await;
+    }
     let first = (!cursor.is_empty()).then(|| href(scope, ""));
     let (rows, newest, unread, next) = match listed {
         Ok(listed) => {
@@ -353,7 +357,7 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
             (Some(days(listed.items, &names, now)), listed.newest, Some(listed.unread), next)
         }
         Err(error) => {
-            tracing::warn!("the notifications of {} could not be read: {error}", session.user_id);
+            crate::read_budget::failed(&format!("the notifications of {}", session.user_id), &error);
             (None, String::new(), None, None)
         }
     };

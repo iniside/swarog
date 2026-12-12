@@ -1,12 +1,23 @@
 //! The repository a page names: lore keeps each as a 32-hex id, the pages show its name, never the id.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::time::Instant;
 
+use futures::stream::{self, StreamExt as _};
+
+use crate::browse_pages::COUNT_BUDGET;
 use crate::gateway::{Lock, OpError};
+use crate::lore::browse::{BrowseError, Repo};
+use crate::lore::RepositoryId;
 use crate::read_budget;
+use crate::session::Session;
+use crate::Portal;
 
 /// What a page shows for a repository whose name it could not read.
 pub(crate) const UNKNOWN_REPOSITORY: &str = "unknown repository";
+
+/// The most by-id name reads [`Names::complete`] runs at once.
+const NAME_READS_AT_ONCE: usize = 8;
 
 /// The repository names the first `lore.list` page holds, by id, and whether the list goes on past it.
 #[derive(Default)]
@@ -16,14 +27,50 @@ pub(crate) struct Names {
 }
 
 impl Names {
-    /// Repository `id`'s name, else [`UNKNOWN_REPOSITORY`]; an id the page does not hold while the list goes on
-    /// past it may be named on a later page, so its name is left out and the page marked partial.
+    /// Repository `id`'s name, else [`UNKNOWN_REPOSITORY`].
     pub(crate) fn name_of(&self, id: &str) -> String {
-        if self.more && !self.by_id.contains_key(id) {
-            read_budget::missed(&format!("the name of repository {id}, past the first page of names"));
-        }
         name_of(&self.by_id, id)
     }
+
+    /// Reads the names of `ids` the first page does not hold while the list goes on past it, each by id
+    /// (`RepositoryGet` through [`Repo::record`]) as `session`'s user, all under one [`COUNT_BUDGET`] deadline. A
+    /// repository the user may not read is an answer and stays [`UNKNOWN_REPOSITORY`]; a read that fails or runs past
+    /// the deadline leaves its name out and marks the page partial.
+    pub(crate) async fn complete<'i>(&mut self, portal: &Portal, session: &Session, ids: impl IntoIterator<Item = &'i str>) {
+        if !self.more {
+            return;
+        }
+        let missing: BTreeSet<&str> = ids.into_iter().filter(|id| !id.is_empty() && !self.by_id.contains_key(*id)).collect();
+        let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
+        // Collected first: a lazy iterator held across the awaits would make the handler not Send.
+        let reads: Vec<_> = missing
+            .into_iter()
+            .filter_map(|id| RepositoryId::parse(id).map(|parsed| name_by_id(portal, session, id.to_string(), parsed, deadline)))
+            .collect();
+        let named: Vec<(String, Option<String>)> = stream::iter(reads).buffer_unordered(NAME_READS_AT_ONCE).collect().await;
+        self.by_id.extend(named.into_iter().filter_map(|(id, name)| name.map(|name| (id, name))));
+    }
+}
+
+/// Repository `id`'s name read by id by `deadline`; none when the user may not read it (an answer) or when the read
+/// fails or runs late, which marks the page partial.
+async fn name_by_id(
+    portal: &Portal,
+    session: &Session,
+    id: String,
+    parsed: RepositoryId,
+    deadline: tokio::time::Instant,
+) -> (String, Option<String>) {
+    let what = format!("the name of repository {id}");
+    let named = async {
+        match Repo::open(portal, Some(session), parsed, Instant::now()).await?.record().await {
+            Ok(listed) => Ok(Some(listed.name)),
+            Err(BrowseError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    let name = read_budget::by(deadline, &what, named).await.flatten();
+    (id, name)
 }
 
 /// The names `gateway.repository_names` read and the "6 repositories" line of their count ("6+" when the list goes on

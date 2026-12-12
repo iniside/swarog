@@ -259,3 +259,20 @@ async fn repository_names_that_cannot_be_read_mark_the_home_partial() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(crate::browse_pages::tests::STALE), "unread names are partial: {page}");
 }
+
+#[tokio::test]
+async fn a_repository_past_the_first_page_of_names_is_named_by_its_own_read_and_the_home_is_whole() {
+    let f = fixture(Vec::new()).await;
+    {
+        let other = "fedcba9876543210fedcba9876543210";
+        let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&other[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let tools = Repository { id: Bytes::from(id), name: "tools".to_string(), ..Default::default() };
+        f.gateway.lore.state.lock().unwrap().repositories.insert(0, tools);
+    }
+    f.gateway.state.lock().unwrap().page = 1;
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Asked of me") && page.contains("game"), "{page}");
+    assert!(!page.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{page}");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "a name read by id is no miss: {page}");
+}

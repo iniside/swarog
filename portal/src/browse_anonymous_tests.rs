@@ -339,6 +339,7 @@ async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_reposi
     assert!(!body.contains("public-demo"), "{body}");
     // The list cannot tell a public repository from a private one: no Visibility column.
     assert!(!body.contains("<th>Visibility</th>"), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "the public part left out is partial: {body}");
     let paths: Vec<_> = gateway.calls().into_iter().map(|c| c.path).collect();
     assert!(paths.contains(&"/lore/public/repositories/list".to_string()), "{paths:?}");
     let (status, body) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;

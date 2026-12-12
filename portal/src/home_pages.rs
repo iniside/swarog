@@ -118,9 +118,10 @@ async fn home(State(portal): State<Arc<Portal>>, Extension(session): Extension<O
         }
     };
     let (asked, mine) = (read("review requested", asked), read("open merge requests", mine));
-    let (names, readable) = readable(names, &format!("{}'s home", session.user_id));
-    let shown = ends_of(asked.iter().chain(mine.iter()).flat_map(|listed| &listed.items));
-    let branches = names_by_repository(&portal, &session, shown).await;
+    let (mut names, readable) = readable(names, &format!("{}'s home", session.user_id));
+    let listed = || asked.iter().chain(mine.iter()).flat_map(|listed| &listed.items);
+    let named = names.complete(&portal, &session, listed().map(|mr| mr.repository.as_str()));
+    let ((), branches) = tokio::join!(named, names_by_repository(&portal, &session, ends_of(listed())));
     let branch = |repository: &str, id: &str| name_in(branches.get(repository).map(|named| &named.names), id);
     let now = now_ms();
     let panel = |listed: MergeRequestPage| Panel {

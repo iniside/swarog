@@ -105,7 +105,7 @@ pub(crate) struct Accounts<'a> {
 
 impl Accounts<'_> {
     /// The names of `ids`: one `lore.users` call for their distinct non-empty ones, the first [`USERS_CAP`]. With no
-    /// bearer or no id there is no call; a failed call is logged and names no one, never failing the page.
+    /// bearer or no id there is no call; a failed call names no one and marks the page partial, never failing it.
     pub(crate) async fn names<'i>(&self, ids: impl IntoIterator<Item = &'i str>) -> Names {
         let ids: BTreeSet<&str> = ids.into_iter().filter(|id| !id.is_empty()).collect();
         let Some(bearer) = self.bearer.as_deref().filter(|_| !ids.is_empty()) else {
@@ -115,7 +115,7 @@ impl Accounts<'_> {
         match self.gateway.users(bearer, &self.repository, &ids).await {
             Ok(accounts) => Names(accounts.into_iter().map(|account| (account.id, account.handle)).collect()),
             Err(error) => {
-                tracing::warn!("the account names of repository {} could not be read: {error}", self.repository.hex());
+                crate::read_budget::failed(&format!("the account names of repository {}", self.repository.hex()), &error);
                 Names::default()
             }
         }

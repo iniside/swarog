@@ -514,7 +514,11 @@ pub(crate) async fn read_merge_request(
         Err(error) => return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await)),
     };
     let repo_name = match names {
-        Ok((by_id, more)) => Names { by_id, more }.name_of(&hex),
+        Ok((by_id, more)) => {
+            let mut names = Names { by_id, more };
+            names.complete(portal, session, [hex.as_str()]).await;
+            names.name_of(&hex)
+        }
         Err(error) => {
             read_budget::failed("the repository name", &error);
             UNKNOWN_REPOSITORY.to_string()

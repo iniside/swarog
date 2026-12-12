@@ -815,11 +815,12 @@ async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_the_ids_first_ei
     let failing = |state: &mut crate::fake_gateway::State| {
         state.users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
     };
-    let setups: [&dyn Fn(&mut crate::fake_gateway::State); 2] = [&left_out, &failing];
-    for setup in setups {
+    let setups: [(&dyn Fn(&mut crate::fake_gateway::State), bool); 2] = [(&left_out, false), (&failing, true)];
+    for (setup, partial) in setups {
         for (path, body) in open_authored(setup).await {
             assert!(body.contains(&MARTA[..8]), "{path}: {body}");
             assert!(!body.contains(MARTA) && !body.contains(MARTA_HANDLE), "{path}: {body}");
+            assert_eq!(body.contains(STALE), partial, "only a failed lore.users call is partial: {path}: {body}");
         }
     }
 }
