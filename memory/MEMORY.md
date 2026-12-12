@@ -18,4 +18,5 @@
 ## Project / architecture / decisions
 - [Hetzner test host](hetzner-test-host.md) — ssh hetzner, profile-lore + portal, redeploy with host profile, what not to touch
 - [Player→user rename now](decision-player-to-user-rename.md) — 2026-12-11: full scope, wipe OK, before tracker/sweep; player only for real game domain
+- [DROP SCHEMA rule stays for now](drop-schema-rule-stays-for-now.md) — owner will say when to switch to migrations; keep adding features
 - [Local Postgres](reference_local_postgres.md) — role/db/DSN; tests use local PG, never Docker
