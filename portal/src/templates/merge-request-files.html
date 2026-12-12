@@ -10,8 +10,9 @@
     .above .lbl { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
     .dv td.k { width: 1%; padding: 0 6px; font-size: 11px; }
     .dv tr.line-form td { padding: 8px 14px; background: var(--surface-2); }
-    .dfile-head form { display: inline; margin-left: 8px; }
-    .dfile-head .lnk { margin-left: 8px; font-size: 12px; }
+    .dfile-head form { display: inline; }
+    .sizechg { font-size: 12px; font-variant-numeric: tabular-nums; }
+    .fl-row:target { background: var(--selected); }
   </style>
 {% endblock %}
 {% macro show_thread(thread) %}
@@ -31,7 +32,7 @@
             <div class="row" style="margin-top: 6px; gap: 8px"><button class="btn primary" type="submit">Comment</button><a class="btn" href="{{ href }}/files">Cancel</a></div>
           </form>
 {%- endmacro %}
-{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><a class="mono" href="{{ href }}">!{{ head.number }}</a><span class="sep">/</span><span class="cur">Files changed</span>{% endblock %}
+{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur mono">!{{ head.number }}</span>{% endblock %}
 {% block content %}
       <div class="page-head mr-head">
         <div class="grow">
@@ -58,8 +59,6 @@
       {%- endif %}
       {%- if late %}
       <div class="banner warn">Loreserver did not answer in time: {{ sections | length }} {{ "changed file is" if sections | length == 1 else "changed files are" }} diffed, the other {{ undiffed }} are only listed.</div>
-      {%- elif undiffed %}
-      <div class="banner info">Diffs are shown for the first {{ max_diffs }} changed files; the other {{ undiffed }} are only listed.</div>
       {%- endif %}
       {%- if viewed_failed %}
       <div class="banner warn">Which files you viewed could not be read right now.</div>
@@ -81,6 +80,7 @@
         <div class="panel">
           <div class="panel-head"><div class="panel-title">Changed files</div><div class="panel-meta">{{ count }} {{ "file" if count == 1 else "files" }}{% if sections %} · <span class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span> lines</span>{% endif %}</div></div>
           <div class="panel-body flush" style="padding: 4px 0">
+            {%- set anchor_rows = true %}
             {%- for file in files %}{% include "file-row.html" %}
             {%- else %}
             <div class="dim small" style="padding: 6px 12px">No files changed.</div>
@@ -91,6 +91,9 @@
           {%- for diff in sections %}
           {%- include "file-diff.html" %}
           {%- endfor %}
+          {%- if undiffed and not late %}
+          <div class="panel"><div class="panel-body small muted">{{ undiffed }} more {{ "file" if undiffed == 1 else "files" }} below the first {{ max_diffs }}, listed in Changed files without a diff.</div></div>
+          {%- endif %}
         </div>
       </div>
       {%- endif %}

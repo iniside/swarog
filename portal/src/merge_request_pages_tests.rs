@@ -260,6 +260,39 @@ async fn edit_and_ready_are_hidden_from_a_non_author_who_may_review() {
     assert!(!body.contains(&format!(r#"action="{mr}/reviewers""#)), "reviewers form shown to a non-author: {body}");
     assert!(!body.contains(&format!(r#"action="{mr}/ready""#)), "Mark ready shown to a non-author: {body}");
     assert!(body.contains(&format!(r#"action="{mr}/review""#)), "a reader reviews: {body}");
+    let cancel = format!(r#"<a class="btn" href="{mr}">Cancel</a><button class="btn primary" type="submit">Submit review</button>"#);
+    assert!(body.contains(&cancel), "Cancel in the review popover reloads the page: {body}");
+    let (_, body) = f.page(&format!("{}?cursor=50", f.path(&f.theirs))).await;
+    let cancel = format!(r#"<a class="btn" href="{}">Cancel</a>"#, escaped(&format!("{}?cursor=50", f.path(&f.theirs))));
+    assert!(body.contains(&cancel), "Cancel keeps the comment page: {body}");
+}
+
+#[tokio::test]
+async fn the_details_id_is_mr_and_the_number() {
+    let f = fixture().await;
+    let number = f.merge_request(&f.mine)["number"].clone();
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&format!(r#"<dt>Id</dt><dd class="mono">mr:{number}</dd>"#)), "{body}");
+    assert!(!body.contains(r#"<dt>Id</dt><dd class="mono">!"#), "the old !N id is gone: {body}");
+}
+
+#[tokio::test]
+async fn reviewers_who_have_not_reviewed_are_pending_chips_beside_the_approvals() {
+    let f = fixture().await;
+    let reviewers = vec![
+        json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved" }),
+        json!({ "user_id": "carl-id", "handle": "Carl#9012", "state": "requested" }),
+    ];
+    f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), reviewers);
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    let row = &shown[..shown.find("No changes requested").unwrap_or_else(|| panic!("{shown}"))];
+    assert!(row.contains(r#"<span class="rs approved">"#) && row.contains("Bob#5678</span>"), "{row}");
+    let pending = r#"<span class="rs pending"><span class="dot"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle></svg></span>Carl#9012</span>"#;
+    assert!(row.contains(pending), "the pending reviewer's chip in the approvals row: {row}");
+    assert!(!body.contains("carl-id"), "a user id is never shown: {body}");
 }
 
 #[tokio::test]
@@ -489,6 +522,7 @@ async fn conflicts_are_listed_by_path_with_the_commands_that_bring_the_target_in
     for text in [
         r#"Conflicts with <span class="ref">main</span>"#,
         "2 files have conflicts",
+        "2 files changed on both sides. Bring",
         r#"<li><span class="mono">Content&#x2f;Maps&#x2f;A.umap</span></li><li><span class="mono">Source&#x2f;&lt;b&gt;.cpp</span></li></ul>"#,
         "<pre>lore branch switch -- feature&#x2f;mine\nlore branch merge -- main\n<span class=\"note\">resolve the conflicts</span>\nlore commit &quot;Merge main&quot;\nlore push</pre>",
     ] {
@@ -594,9 +628,20 @@ async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_an
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    for text in ["Files are locked by others", "1 changed file locked by others<", "Content&#x2f;Theirs.umap", "Bob#5678"] {
+    for text in [
+        "Files are locked by others",
+        "Bob#5678 holds a lock on a changed file. Ask them to release it; the merge push may wait on the lock.",
+        "1 changed file locked by others<",
+        "Content&#x2f;Theirs.umap",
+        "Bob#5678",
+    ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
+    assert!(!shown.contains("Others hold locks on"), "the unnamed detail is gone when a holder is named: {shown}");
+    let side = &body[body.find(r#"<div class="k">Locks in this merge request</div>"#).unwrap_or_else(|| panic!("no locks sidebar: {body}"))..];
+    let side = &side[..side.find(r#"<div class="side-sec"><div class="k">Details"#).unwrap()];
+    assert!(side.contains(r#"<span class="grow mono small">&#x2f;Content&#x2f;Theirs.umap</span><span class="dim small">Bob#5678 · "#), "{side}");
+    assert!(!side.contains("Mine.umap") && !side.contains("Elsewhere.umap"), "{side}");
     assert!(!shown.contains("Mine.umap"), "the viewer's own lock is not another user's: {shown}");
     assert!(!shown.contains("Elsewhere.umap"), "a lock on a path the merge does not change does not hold it: {shown}");
     assert!(!body.contains(BOB), "a user id is never shown: {body}");
@@ -622,9 +667,26 @@ async fn with_the_diff_unread_every_lock_others_hold_on_the_branch_counts_and_th
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    for text in ["2 files locked by others on the branch; the changed files could not be read", "Theirs.umap", "Elsewhere.umap"] {
+    for text in [
+        "2 files locked by others on the branch; the changed files could not be read",
+        "Bob#5678 holds locks on 2 files on the branch. Ask them to release them; the merge push may wait on the locks.",
+        "Theirs.umap",
+        "Elsewhere.umap",
+    ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
+}
+
+#[tokio::test]
+async fn with_the_diff_unread_and_no_lock_others_hold_the_box_says_no_files_locked_by_others() {
+    let f = fixture().await;
+    f.set(&f.mine, "source_head", json!("not hex"));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains("No files locked by others<"), "{shown}");
+    assert!(!shown.contains("No changed files locked by others"), "the whole branch is not the changed files: {shown}");
+    assert!(!body.contains("Locks in this merge request"), "no lock rows, no sidebar section: {body}");
 }
 
 #[tokio::test]
@@ -638,7 +700,11 @@ async fn a_page_of_only_the_viewers_own_locks_with_more_behind_it_still_warns() 
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    for text in ["Files are locked by others", "0 changed files locked by others; the branch holds more than the 100 locks read"] {
+    for text in [
+        "Files are locked by others",
+        r#"Others hold locks on <span class="ref">feature&#x2f;mine</span>; the merge push may wait on them."#,
+        "0 changed files locked by others; the branch holds more than the 100 locks read",
+    ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
     assert!(!shown.contains("Mine0.umap") && !shown.contains("Ready to merge"), "{shown}");
@@ -666,7 +732,11 @@ async fn changes_requested_heads_the_box_with_no_merge_commands() {
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    for text in [r#"<div class="mbox-title">Changes requested</div>"#, "Bob#5678 requested changes."] {
+    for text in [
+        r#"<div class="mbox-title">Changes requested</div>"#,
+        "Bob#5678 requested changes.",
+        r#"<div class="mbox-foot"><span class="dim small">Push a fix and ask Bob#5678 to review again.</span></div>"#,
+    ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
     assert!(!shown.contains("Run with the Lore client") && !shown.contains("Ready to merge"), "{shown}");

@@ -138,7 +138,7 @@ async fn merge_requests_show_their_number_in_the_repository_and_never_the_id() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"<span class="cur mono">!2</span>"#), "the crumb: {page}");
     assert!(page.contains(r#"Theirs open <span class="mr-id" style="font-size: 16px">!2</span></h1>"#), "the header: {page}");
-    assert!(page.contains(r#"<dt>Id</dt><dd class="mono">!2</dd>"#), "the sidebar: {page}");
+    assert!(page.contains(r#"<dt>Id</dt><dd class="mono">mr:2</dd>"#), "the sidebar: {page}");
     assert!(!shown_as_id(&page, &theirs), "the page shows the id: {page}");
 
     let commented = f.inbox_notify("review.commented", "Theirs open", false);

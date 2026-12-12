@@ -1,10 +1,15 @@
 {#- One changed file's diff, drawn for the loop variable `diff`. Only the Files changed model
-    carries `line_href`: with it the head gets the comment link and the viewed control, the table a
-    comment column, and threads and the comment form (that page's macros) are drawn where they sit. #}
-          <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span><span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span>
-            {%- if diff.line_href %}<a class="lnk" href="{{ diff.line_href }}&line=0#c">Comment on file</a>
+    carries `line_href`: with it the head gets the comment link and the viewed control, an asset's head
+    its size change ("before → after", or "new · size"; a page that sets no `line_href` keeps the size
+    delta), the table a comment column, and threads and the comment form (that page's macros) are drawn
+    where they sit. #}
+          <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span>
+            {%- if diff.line_href and diff.kind == "asset" and diff.before and diff.after and diff.before.size and diff.after.size %}<span class="sizechg">{{ diff.before.size }} → {{ diff.after.size }}</span>
+            {%- elif diff.line_href and diff.kind == "asset" and not diff.before and diff.after and diff.after.size %}<span class="sizechg chg"><span class="a">new · {{ diff.after.size }}</span></span>
+            {%- else %}<span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span>{% endif %}
+            {%- if diff.line_href %}<a class="btn sm ghost" href="{{ diff.line_href }}&line=0#c">Comment on file</a>
             {%- if diff.viewed != "unknown" %}<form method="post" action="{{ href }}/files/viewed" aria-label="Viewed {{ diff.path }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="file" value="{{ diff.file }}"><input type="hidden" name="revision" value="{{ revision }}">
-              {%- if diff.viewed == "viewed" %}<span class="badge viewed">Viewed</span><input type="hidden" name="viewed" value="false"><button class="btn sm" type="submit">Unmark viewed</button>
+              {%- if diff.viewed == "viewed" %}<input type="hidden" name="viewed" value="false"><button class="btn sm" type="submit"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px"><path d="M5 12l5 5 9-10"></path></svg>Viewed</button>
               {%- else %}{% if diff.viewed == "changed" %}<span class="badge changed">Changed since viewed</span>{% endif %}<input type="hidden" name="viewed" value="true"><button class="btn sm" type="submit">Mark viewed</button>
               {%- endif %}</form>
             {%- endif %}

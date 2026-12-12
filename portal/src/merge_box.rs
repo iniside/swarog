@@ -219,7 +219,11 @@ pub(crate) struct MergeBox {
     mergeable: Mergeable,
     approvals: Check,
     approved: Vec<String>,
+    /// The reviewers who have not reviewed yet, by handle.
+    pending: Vec<String>,
     changes: Vec<String>,
+    /// The `locked` head's detail naming who holds the locks; empty when no lock shown names its holder.
+    locked_detail: String,
     locks: Option<Check>,
     held: Vec<HeldRow>,
     held_more: bool,
@@ -234,6 +238,8 @@ pub(crate) struct Mergeable {
     unknown: &'static str,
     conflicts: Vec<String>,
     conflicts_text: String,
+    /// The conflicts head's count of the files changed on both sides, as a sentence.
+    both_sides: String,
 }
 
 impl From<Mergeability> for Mergeable {
@@ -249,7 +255,12 @@ impl From<Mergeability> for Mergeable {
                 } else {
                     format!("{least}{} conflicts", plural(own, "file has", "files have"))
                 };
-                Mergeable { mergeable: "conflicts", unknown: "", conflicts: paths, conflicts_text }
+                let both_sides = if own == 0 {
+                    "Files changed on both sides.".to_string()
+                } else {
+                    format!("{least}{} changed on both sides.", plural(own, "file", "files"))
+                };
+                Mergeable { mergeable: "conflicts", unknown: "", conflicts: paths, conflicts_text, both_sides }
             }
             Mergeability::Unknown(why) => {
                 let unknown = match why {
@@ -334,6 +345,39 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
 
+/// The `locked` head's detail for the locks others hold, `held` the ones read (`more`: the branch holds more), each
+/// holder named once in the order read and those accounts does not know as "others"; on the whole branch
+/// (`whole_branch`) the files are the branch's, not the changed ones. Empty when no lock read names its holder.
+fn locked_detail(held: &[HeldRow], more: bool, whole_branch: bool) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for row in held {
+        if !row.handle.is_empty() && !names.contains(&row.handle.as_str()) {
+            names.push(&row.handle);
+        }
+    }
+    if names.is_empty() {
+        return String::new();
+    }
+    let unnamed = held.iter().any(|row| row.handle.is_empty());
+    let one_holder = names.len() == 1 && !unnamed;
+    if unnamed {
+        names.push("others");
+    }
+    let who = match names.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    let verb = if one_holder { "holds" } else { "hold" };
+    let files = if whole_branch { "files on the branch" } else { "changed files" };
+    if held.len() == 1 && !more {
+        let file = if whole_branch { "a file on the branch" } else { "a changed file" };
+        return format!("{who} {verb} a lock on {file}. Ask them to release it; the merge push may wait on the lock.");
+    }
+    let count = if more { String::new() } else { format!("{} ", held.len()) };
+    format!("{who} {verb} locks on {count}{files}. Ask them to release them; the merge push may wait on the locks.")
+}
+
 /// What the box draws for `mr` with its branches `ends`, its `reviewers` and `approvals` text, with `reads` for an open one; `when` writes
 /// an RFC3339 time as how long ago it was.
 pub(crate) fn merge_box(
@@ -349,6 +393,12 @@ pub(crate) fn merge_box(
         reviewers.iter().filter(|r| r.state == state).map(|r| r.handle.clone()).filter(|h| !h.is_empty()).collect()
     };
     let (approved, changes) = (handles("approved"), handles("changes_requested"));
+    let pending: Vec<String> = reviewers
+        .iter()
+        .filter(|r| !matches!(r.state.as_str(), "approved" | "changes_requested"))
+        .map(|r| r.handle.clone())
+        .filter(|h| !h.is_empty())
+        .collect();
     let changes_requested = reviewers.iter().any(|r| r.state == "changes_requested");
     let mut shown = MergeBox {
         kind: "ready",
@@ -362,7 +412,9 @@ pub(crate) fn merge_box(
         mergeable: Mergeable::default(),
         approvals: Check { class: if approved.is_empty() { "muted" } else { "ok" }, text: approvals.to_string() },
         approved,
+        pending,
         changes,
+        locked_detail: String::new(),
         locks: None,
         held: Vec::new(),
         held_more: false,
@@ -423,6 +475,7 @@ pub(crate) fn merge_box(
                     handle: lock.owner_handle,
                 })
                 .collect();
+            shown.locked_detail = locked_detail(&shown.held, more, whole_branch);
             !shown.held.is_empty() || more
         }
     };

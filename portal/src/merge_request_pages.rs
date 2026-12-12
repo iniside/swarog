@@ -191,6 +191,8 @@ struct ConversationPage {
     threads: Vec<Thread>,
     later: Option<String>,
     first: Option<String>,
+    /// The page as it is, its comment page kept: the review popover's Cancel, which reloads it with no popover open.
+    cancel: String,
     reviewers: Vec<ReviewerRow>,
     approvals: String,
     participants: Vec<Person>,
@@ -359,6 +361,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     let threads = threads(&view.comments, open, &kept, &repo_href, now);
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
+    let cancel = if cursor.is_empty() { href.clone() } else { format!("{href}?cursor={}", query_value(cursor)) };
     let approvals = match view.approvals {
         1 => "1 approval".to_string(),
         n => format!("{n} approvals"),
@@ -376,6 +379,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         threads,
         later,
         first,
+        cancel,
         reviewers: view.reviewers.iter().map(reviewer_row).collect(),
         approvals,
         participants: participants(mr, &view.comments),

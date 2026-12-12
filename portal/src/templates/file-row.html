@@ -1,4 +1,4 @@
 {#- One changed file in the Changed files list, drawn for the loop variable `file`. A page that sets
-    `anchor_rows` (only the revision page, whose `:target` rule marks the selected file) makes the row
-    its own link target. #}
+    `anchor_rows` (the revision and Files changed pages, whose `:target` rule marks the selected file;
+    never compare) makes the row its own link target. #}
 <div class="fl-row"{% if anchor_rows %} id="file-{{ loop.index }}"{% endif %}><span class="st {{ file.status }}">{{ file.status }}</span><span class="p">{% if anchor_rows %}<a href="#file-{{ loop.index }}" style="color: inherit">{{ file.path }}</a>{% else %}{{ file.path }}{% endif %}</span><span class="chg"><span class="a">{{ file.add }}</span> <span class="d">{{ file.del }}</span></span><span></span></div>
