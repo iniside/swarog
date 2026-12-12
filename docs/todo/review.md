@@ -215,6 +215,14 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
 - [ ] **Merge box states**
   Mockup `merge-box-states.html:105-115`; portal `merge-request.html:118-167`. The protected-target state needs
   protection read back. [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
+- [ ] **Revision comments** [C]
+  Owner, 2026-12-12: line and file comments on a revision outside a merge request (mockup `revision.html`). Review
+  comments belong to a merge request today; which module stores revision comments is decided in the plan.
+  [Revision](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#revision).
+- [ ] **New merge request needs write** [C: review]
+  Owner, 2026-12-12: `review.create` requires `write` on the repository (every op asks for `read` today), and the
+  portal disables New merge request with "Needs write access" (portal `repo.html:29-31`).
+  [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
 
 ### Deferred
 

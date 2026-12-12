@@ -429,60 +429,76 @@ _None._
 
 Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` unless a path is given.
 
-- [ ] **Shell: Home item, repository sub-items and search**
+- [ ] **Shell: Home item, repository sub-items and search** [B, C: pins, D]
+  Lore has no search RPC (its thin-client service is ContentDiff, RevisionInfo, RevisionDiff, RevisionTree).
   Mockup `index.html:30,32-34,56`; portal `shell.html:29,53-56`. No search read is designed.
   [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
-- [ ] **Shell: My locks count and display name**
+- [ ] **Shell: My locks count and display name** [B]
   Mockup `index.html:42,47-50`; portal `shell.html:39,46-49` (handle only). `loreapi::UserProfile` already returns
   `display_name` (`api/lore/api/src/lib.rs:141-147`); the portal's account keeps only id and handle
   (`portal/src/gateway.rs:156`). [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
-- [ ] **Repository header: access badge and Locks tab count**
+- [ ] **Repository header: access badge and Locks tab count** [B]
   Mockup `repo-files.html:78,89`; portal `repo.html:25,38`. The portal derives only `manages()` from
   `Repository.actions` (`portal/src/lore/mod.rs:139-140`), so a read/write/admin label needs a mapping;
   `Repository.locks` is `None` without the bridge. [Repository header](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-header).
-- [ ] **Home page**
+- [ ] **Home page** [B, C: lore for recent activity, C: pins]
   Mockup `index.html:55-173`; the portal routes `/` to the Repositories list (`portal/src/browse_pages.rs:36`).
   Recent activity needs a read across repositories, pinned repositories a place to keep pins. [Home](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#home).
-- [ ] **Repository files: sidebar and file actions**
+- [ ] **Repository files: sidebar and file actions** [A/B, C: lore for Lead, D]
+  Lore has no revision count RPC and no branch protection read (only BranchProtect/BranchUnprotect).
   Go to file, Copy, "Connect a device", About rows, Your access, Open merge requests panel: mockup
   `repo-files.html:98,144-145,153-157,161-173`; portal `repo-files.html:56-67`. Protected branches depends on
   "The Protection switch always starts off". [Repository files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-files).
-- [ ] **Folder listing: crumbs, file counts and lock chips**
+- [ ] **Folder listing: crumbs, file counts and lock chips** [A/B]
   Mockup `repo-folder.html:61,113-117,122`. Crumbs stop at the branch (`repo.html:21` is not overridden); folder
   rows show a byte size (`portal/src/pages.rs:486`). Lock chips depend on "File page lock state past 1000 locks".
   [Repository folder](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-folder).
-- [ ] **File text: language, highlighting and file actions**
+- [ ] **File text: language, highlighting and file actions** [A/B]
   Language label, syntax colours, Code/Raw, Copy path, Download, changed-line highlight: mockup
   `file-text.html:94,97-99,104-135`; portal `file-text.html:22-35`. The highlight depends on "No per-line
   attribution in the portal's file view" or a diff with the previous revision. [File text](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-text).
-- [ ] **File asset: layout, lock details and file history**
+- [ ] **File asset: layout, lock details and file history** [A/B, C: lore for lock id, D]
+  Lore has no preview RPC, no lockable attribute, no machine on `Lock`, and BranchRevisionList takes no path
+  filter. Lock button: open question (owner, 2026-12-12): whether the portal locks and releases through Lore's
+  LockService (Lock/Unlock) with the user's token; the 2026-12-10 ruling kept locks read-only for now.
   Mockup `file-asset.html:81-167`; portal `file-asset.html:10-36`. `loreapi::Lock` has no lock id and no machine
   (`api/lore/api/src/lib.rs:159-175`); file history needs a revision list filtered by path, which Lore's list
   cannot do. [File asset](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-asset).
-- [ ] **History: filters, totals, row details and paging**
+- [ ] **History: filters, totals, row details and paging** [A/B, C: review for MR id, D]
+  BranchRevisionList takes no path, author or merge filter and Lore returns no revision count.
   Mockup `history.html:82-86,91-100,103`; portal `history.html:12-32`. Browse files needs file pages that accept a
   revision (they pin the branch head, `portal/src/browse_pages.rs:310,335-353`); the merge request id needs a link
   from the merge revision, but review records only the source head. [History](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#history).
-- [ ] **Revision page details**
+- [ ] **Revision page details** [A/B, C: lore for "contained in", C for revision comments, D]
+  Lore has no preview RPC for asset thumbnails. Revision comments: "Revision comments" in `docs/todo/review.md`.
   Mockup `revision.html:74-86,93,105-119`; portal `revision.html:13-25`. The portal's review calls offer no
   revision comments. [Revision](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#revision).
-- [ ] **Branches: filter, segments, foot text and pager**
+- [ ] **Branches: filter, segments, foot text and pager** [A/B, D]
+  Lore has no branch protection read (only BranchProtect/BranchUnprotect).
   Mockup `branches.html:87-88,96`; portal `branches.html:26-50`. [Branches](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#branches).
-- [ ] **Repository locks: path filter and lock ids**
+- [ ] **Repository locks: path filter and lock ids** [B, C: lore]
   Mockup `repo-locks.html:95-99,105-112,116`; portal `repo-locks.html:15-37`. Needs a path filter and a lock id
   from lore. [Repository locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-locks).
-- [ ] **My locks: subtitle, stale banner, lock id and machine**
+- [ ] **My locks: subtitle, stale banner, lock id and machine** [A/B, C: lore for lock id, D]
+  Lore's `Lock` carries no machine (resource, owner, `locked_at` only).
   Mockup `my-locks.html:97,101,110-112`; portal `my-locks.html:17,22,36`. `Lock` has no lock id or machine.
-  Footer "Releasing a lock does not discard your local changes" (mockup :116): check whether it went with the
-  removed Release control. [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
-- [ ] **Sign-in page details**
+  Footer "Releasing a lock does not discard your local changes" (mockup :116): open question (owner, 2026-12-12)
+  as on the asset page's Lock button. [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
+- [ ] **Sign-in page details** [A/B]
   Mockup `sign-in.html:29-30,38-55`; portal `sign-in.html:25-26`. [Sign-in](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#sign-in).
-- [ ] **State panels**
+- [ ] **State panels** [A/B, C: lore, review]
   Mockup `states.html:105`; portal `state.html`, `repo.html:29-31`. [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
-- [ ] **Profile page**
+- [ ] **Profile page** [A/B, C: accounts, authz, D]
+  Lore's CLI sends no hostname or OS (its User-Agent carries only `lore/{version}` after app and product).
   Mockup `profile.html:79-178`; the portal has no route. Step 12c of
   `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (own refresh families, PAT create/list/revoke).
+  Groups row: "Teams for repository access" in `docs/todo/authz.md`.
   [Profile](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#profile).
+- [ ] **Denied state for a signed-in caller without read** [C: lore, review]
+  Owner, 2026-12-12: build the mockup's Denied panel with its Maintainers list (`states.html:105`). lore and review
+  answer NotFound to a caller without `read`; a signed-in caller without read gets a denied answer instead, and
+  readers need a public read of a repository's maintainers (`lore.members` needs `admin` or `owner`).
+  [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
 
 ### Deferred
 

@@ -1,6 +1,6 @@
 # Authz
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## In progress
 
@@ -369,3 +369,8 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
   subscriber (`ALLOW_UNSUBSCRIBED` is empty), the audit sink and the contract-golden entries.
   Source: owner answer 4 on the authz research (2026-11-28); roadmap
   docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md Step 5a lists the events crate.
+
+- [ ] **Teams for repository access**
+  Future feature (owner, 2026-12-12): studio teams as authz principals, so a repository member can be a team and the
+  portal's Profile "Groups" row (`UILayout/portal/profile.html:111`) lists the user's teams. Today authz grants
+  per user and `modules/groups` is game-side social groups (guilds, chat; `api/groups/api/src/lib.rs:136,144`).

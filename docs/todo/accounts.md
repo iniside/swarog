@@ -361,7 +361,9 @@ _None._
 
 ### Portal mockup fidelity
 
-- [ ] **Device approval screens differ from the portal mockup**
+- [ ] **Device approval screens differ from the portal mockup** [A (accounts templates), C: accounts, D]
+  Lore's CLI sends no OS: its User-Agent names only app, product and `lore/{version}`, and the device request
+  carries only `client_id` and `scope`.
   Against `UILayout/portal/device-approval.html`, in `modules/accounts/src/web/templates/`: subtitle
   (`device_enter.html.tmpl:5`, mockup :28), scope text (`device_confirm.html.tmpl:6`, :51), device OS/version line
   (`:11`, :55), "revoke in Profile" (:57), approved screen (`device_result.html.tmpl:7-8`, :66-71).

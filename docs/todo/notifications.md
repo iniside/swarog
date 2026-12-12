@@ -49,11 +49,12 @@ _None._
 
 ### Portal mockup fidelity
 
-- [ ] **Notifications page details**
+- [ ] **Notifications page details** [B, C: notifications for the subtitle and merged row detail, D for lock ids]
+  Lore's `Lock` has no id (resource, owner, `locked_at` only).
   Subtitle, Repository/Reason chips, day groups, icon per kind, Start review, merged row detail: mockup
   `UILayout/portal/notifications.html:97,108-121`; portal `portal/src/templates/notifications.html:31,51,57`.
   [Notifications](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#notifications).
-- [ ] **Bell popover**
+- [ ] **Bell popover** [B]
   The mockup's topbar bell is a button that opens a menu (`notifications.html:127-140`, `index.html:57`); the
   portal's bell is a link (`portal/src/templates/shell.html:56`). [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
 

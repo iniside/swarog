@@ -460,7 +460,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Lock id under the path (`lock:L-2252`) | 110-112 | none | missing |
 | Workstation in the Locked cell ("· WS-AIKO-01") | 110-112 | relative time only | missing |
 | Footer "3 locks." | 116 | 44 | ok |
-| Footer "Releasing a lock does not discard your local changes." | 116 | none | missing (not classified: it may have gone with the removed Release control) |
+| Footer "Releasing a lock does not discard your local changes." | 116 | none | missing (open question, owner 2026-12-12) |
 | First / Next pager, "Locks unknown" and "No locks" states | none | 30, 41, 44 | extra |
 
 ## Notifications
@@ -549,6 +549,318 @@ tokens. Roadmap Step 12c (`docs/plans/2026-11-24-0004-lore-integration-roadmap-p
 | Stale banner + Retry on a panel | 105 | none | missing |
 | Read-only chip, disabled action with its reason | 105 | none (New merge request shows for any signed-in user, `repo.html:29-31`) | missing |
 | "Folder too large to search"; "Branch not found" + Open default branch; repo-empty Quick start | none | `pages.rs` | extra |
+
+## Classification (2026-12-12)
+
+Three read-only passes (2026-12-12) put every gap of the page tables above into one bucket: **A** visual
+(template/CSS only, the data is already in the template), **B** portal (portal Rust only, using existing Swarog ops
+and Lore calls), **C** swarog (a change in a Swarog module or contract) or **D** blocked by Lore (Lore has no API for
+it). Rows marked "hypothesis" were not confirmed in code. The portal reads trees, content, revisions, diffs and
+branches straight from loreserver (`portal/src/lore/mod.rs:1-9`), so one more Lore read RPC is B; Lore's
+thin-client service has four RPCs, none for search, blame, per-path history or previews
+(`G:/References/lore/lore-proto/proto/lore/thin_client/v1/thin_client.proto:12-23`). Repositories and Repository
+settings hold only rows recorded before this inventory and were not classified; New repository has no gaps.
+
+### Shell frame
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Home nav item | B | A `/` Home route (see Home) | `portal/src/browse_pages.rs:36` |
+| Repository sub-items | C | Stored pins (module: owner's call); B fallback: first N rows of `lore.list` (hypothesis: meaning) | `UILayout/portal/index.html:32-34` |
+| Review requested / Mine counts | B | Two `review.list` calls with `reviewer_id` / `author_id` | `api/review/api/src/lib.rs:259-268` |
+| My locks count | B | Walk the `lore.myLocks` pages (C for a count op) | `portal/src/gateway.rs:381` |
+| Display name + login | B | `accounts.me` at sign-in, name kept in the session | `api/accounts/api/src/lib.rs:510`; `portal/src/session.rs:50` |
+| Search | D | No search RPC in Lore; MR text query and people lookup would be C | `thin_client.proto:12-23` |
+| Bell menu | B | Newest `notifications.list` rows in a dropdown | `portal/src/browse_pages.rs:44-57` |
+
+### Repository header
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Access badge | B | Map `ListedRepository.actions` to a label in `RepoView` | `portal/src/lore/mod.rs:127-140`, `portal/src/pages.rs:231-249` |
+| Locks tab count | B | Copy `ListedRepository.locks` into `RepoView` (`None` without the bridge) | `portal/src/lore/mod.rs:136` |
+
+### Home
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| `/` opens Home; crumb, h1, repository count | B | New route and view over `lore.list` | `portal/src/browse_pages.rs:36` |
+| Review requested panel | B | `review.list` by `reviewer_id`; Other reviewers needs one `review.get` per row, or C (reviewers on list items) | `api/review/api/src/lib.rs:226,259` |
+| Your open merge requests panel | B | `review.list` by `author_id`; the Merge column needs a merge-box diff per row (cost: hypothesis) | `portal/src/merge_box.rs` |
+| Recent activity | C: lore | A user op reading `lore.events` for readable repositories (hypothesis) | `modules/lore/src/event_log.rs` |
+| Your locks panel | B | `lore.myLocks`; `stale` is in the DTO | `api/lore/api/src/lib.rs:175,380` |
+| Pinned repositories | C | Stored pins plus ops | none exists |
+
+### Repository files
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Go to file | B (costly) | Whole-tree RevisionTree walk filtered in the portal; a cheap version needs a Lore path search (D) | `thin_client.proto` `max_depth` |
+| Folder size as a file count | B (costly) | Subtree walk; `TreeNode.size` is bytes | `thin_client/v1/model.proto:138-139` |
+| Copy on clone command | A | `clone` field plus clipboard JS | `portal/src/pages.rs:239` |
+| "Connect a device" link | A | Link the existing text (hypothesis: target URL) | `portal/src/templates/repo-files.html:57` |
+| About: Size on main | B | Sum the root's `TreeNode.size` | `model.proto:139` |
+| About: Revisions | D | No count RPC; the tip `Revision.number` only approximates | `portal/src/pages.rs:325` |
+| About: Lead | C: lore | `lore.members` needs admin or owner; a reader-callable read | `api/lore/api/src/lib.rs:299` |
+| About: Protected branches | D | No protection read-back, only BranchProtect/Unprotect; owner 2026-12-01: leave as is | `G:/References/lore/lore-server/src/legacy/proto/revision.proto:26-27` |
+| About: Your access | B | As the header access badge | `portal/src/lore/mod.rs:127` |
+| Open merge requests panel | B | `review.list` by repository, open | `api/review/api/src/lib.rs:259` |
+| Anonymous author names | C | A public names op (recorded) | |
+
+### Repository folder
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Crumbs per folder segment | A | Override `crumb_tail`; `crumbs` is in the context | `portal/src/pages.rs:434,527` |
+| Go to file | B (costly) | As on Repository files | |
+| Lock chips on files | B | Page `lore.locks` as the file page does (1000 cap); a path filter on `lore.locks` is C | `api/lore/api/src/lib.rs:367` |
+| Folder file counts, footer recursive count | B (costly) | Subtree walks | `model.proto:139` |
+
+### File text
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Language label | B | Extension-to-language map | `portal/src/pages.rs:588` |
+| Attribution + column | D | No blame RPC (recorded) | `thin_client.proto:12-23` |
+| Code/Raw, Download | B | Raw and download routes streaming `Lore::content` | `portal/src/lore/content.rs:74` |
+| Copy path | A | `path` field plus clipboard JS | `portal/src/pages.rs:589` |
+| Syntax colours | B | A highlighter crate in the portal | `portal/src/pages.rs:592` |
+| Lines changed in the latest revision | B | Read the file at the last revision and its `parent_self`, diff with `similar` | `thin_client/v1/model.proto:181-182` |
+
+### File asset
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Two-column grid with sidebar | A | Template/CSS | `portal/src/templates/file-asset.html:10` |
+| Copy path / Download | A / B | Copy is A; Download is the File text route | `portal/src/pages.rs:603` |
+| Thumbnail | D | No preview RPC; previews owner-deferred 2026-11-23 | |
+| Type line | B | Extension-to-type table plus the binary flag | `portal/src/pages.rs:606-607` |
+| Lockable | D | No lockable attribute in Lore (hypothesis: grep lower bound) | |
+| Revisions count and stored size | D | No path-filtered revision list; one RevisionDiff per revision is O(history) | `G:/References/lore/lore-proto/proto/model.proto:248-253` |
+| Lock id, machine, branch | C: lore / D / B | Lock id: the stored hash (see Repository locks); machine: Lore's `Lock` is resource, owner, `locked_at`; branch: `loreapi::Lock.branch` | `G:/References/lore/lore-proto/proto/lock.proto:21-31`; `api/lore/api/src/lib.rs:159` |
+| Stale lockbox state | B | Keep `Lock.stale` in `LockView`; 14 d is `STALE_LOCK_DAYS` | `portal/src/pages.rs:556-561`; `api/lore/api/src/lib.rs:53` |
+| Lock button, read-only text | open question (owner) | Lore's `LockService.Lock` exists; see Open question below | `lock.proto:39` |
+| History of this file panel | D | As Revisions | `model.proto:248-253` |
+| Referenced in panel | D | No asset dependency graph in Lore (hypothesis) | |
+
+### History
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Path filter, Author select, Merges only | D | `BranchRevisionListRequest` has only branch, limit, source, target; client-side filters break paging | `model.proto:248-253` |
+| Revision total, foot "of N" | D | No count; the tip `number` approximates | |
+| MR id on merge rows | C: review | Record the merge revision; B workaround matches `parent_other` to `source_head`, missing fast-forwards (hypothesis) | `portal/src/gateway/review.rs:22` |
+| Files changed and size per row | B (costly) | One RevisionDiff per row; sizes need tree lookups | `G:/References/lore/lore-proto/proto/lore/model/v1/model.proto:17-22` |
+| Copy revision id | A | The row has its signature | `portal/src/templates/history.html:25` |
+| Browse files per row | B | Revision-aware file pages | `portal/src/browse_pages.rs:310,335-353` |
+| Pager Newer | B | Carry the previous page's source in the URL | `portal/src/lore/history.rs:203-222` |
+
+### Revision
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Committed time wording | A | Format `timestamp` | `portal/src/templates/revision.html:15` |
+| "merge of !38 into main" | C: review / B | `!38` as the MR id on History; "into main" from `identifier.branch_id` (hypothesis) | |
+| Browse files at this revision | B | Revision-aware file pages | `portal/src/browse_pages.rs:310` |
+| Copy id; selected-file marker | A | Signature on the page; `:target` CSS | `portal/src/templates/revision.html:13`; `file-row.html:2` |
+| Parents with branch names; ±MB; size delta | B | `Parent.identifier.branch_id` through BranchList; sums of the asset diffs' sizes | `thin_client/v1/model.proto:189-196`; `file-diff.html:49-52` |
+| "Contained in main · not in …" | C: lore | A user op over the ancestry check (`Revisions::merged_heads` is wire-only); B fallback: capped walks (hypothesis) | `api/lore/api/src/lib.rs:235` |
+| Line and file comment threads | C | Revision comments: new storage and ops, module decided in the plan (decision 1); review comments belong to a merge request today | `api/review/api/src/lib.rs:358` |
+| Asset thumbnails, engine metadata | D | Previews owner-deferred | |
+
+### Branches
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Filter branches | B | Server-side `?q=` | `portal/src/templates/repositories.html:23-27` |
+| Segments with counts | B; Protected D | Mine from `Branch.creator`, Active/Stale from head times; protection cannot be read back | `lore/model/v1/model.proto:136` |
+| "protected" badge | D | No protection read | |
+| MR column / Open action | B | Map `review.list` to branch names (recorded) | `api/review/api/src/lib.rs:259` |
+| Foot count / protected sentence | B / A | Total from the listing; static text | `portal/src/lore/mod.rs:52` |
+| Pager | B | Page the streamed list (1000 cap) | `portal/src/lore/mod.rs:52` |
+
+### Compare
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Crumbs, h1, subtitle, Swap/Create placement, mergeable badge, files/lines summary | A | All in `ComparePage` | `portal/src/compare_pages.rs:54,61`; `templates/compare.html:18` |
+| Base picker | B | A base picker from the same branch list | `portal/src/compare_pages.rs:47,61` |
+| Locked-file badge | B | The merge box locks helper on the head branch | `portal/src/merge_box.rs:145-161` |
+| Ahead / behind | B | Call `Repo::divergence` | `portal/src/lore/browse.rs:236` |
+| Binary ±, contributors | B | Sum asset sizes; distinct authors (hypothesis) | `file-diff.html:50-51` |
+| "Already has an open MR" banner | B | `review.list` (repository, open), match the branches | `portal/src/locks_pages.rs:227-240` |
+| Revisions table with Files, "Show all" | B | Layout A; Files is one diff per revision (hypothesis) | |
+| Asset thumbnails, metadata | D | No preview or metadata RPC | |
+
+### Merge request lists
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| New MR on the cross-repo list | B | A pick-a-repository step from `lore.list` | `portal/src/merge_request_new.rs` |
+| Repository / Author / Reviewer filters | B | `list` already takes them | `api/review/api/src/lib.rs:259-268` |
+| Label / Target branch / text filters | C: review | New `list` parameters | same signature |
+| Reviewers column | C: review | Reviewers on list items; B workaround: one `get` per row | |
+| Footer breakdowns | B / A | `open_counts`; the repo footer is wording | `api/review/api/src/lib.rs:276`; `portal/src/review_pages.rs:134-136` |
+| Pager labels | A (B for a real Previous) | Relabel; a cursor trail for Previous | `portal/src/review_pages.rs:274-275` |
+
+### New merge request
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Crumbs, "Into" line, pickers, full-compare link, columns, labels, Cancel, help | A | All in `NewPage` | `portal/src/merge_request_new.rs:58` |
+| Mergeable badge | B | `merge_box::merge_diff` plus `Mergeability::of` | `portal/src/merge_box.rs:49,139` |
+| Write / Preview | B | Server-side render through `portal/src/markdown.rs` (hypothesis) | |
+| Reviewer chips + Add reviewer | C: lore | A readers list a reader may call (hypothesis) | |
+| Label chips | A | Free-text labels, no catalog (hypothesis) | |
+| Change summary, locked-file panel | B | Compare's diff and divergence reads; the locks helper | `portal/src/merge_box.rs:145` |
+
+### Merge request
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| "wants to merge N revisions", tab counts, Details Revisions/Binary | B | The revisions tab's walk and the files diff on this page | `portal/src/merge_request_revisions.rs` |
+| Popover Cancel, lock holder names, pending reviewer chips, Locks sidebar, Id | A | Template over `merge.held`, `reviewers`, `head.number` (chips: hypothesis) | `portal/src/merge_box.rs:191,348-351` |
+| Timeline rows | C: review | A timeline read (pushes, reviewer changes, verdict times) | `api/review/api/src/lib.rs` `MergeRequestView` |
+| "Resolved by" | C: review | Store and return `resolved_by` | `modules/review/src/store.rs:330` |
+
+### Merge request files
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Crumbs, Comment on file, Viewed state, asset size change, "N more files" | A | Template; sizes are in the context | `portal/src/templates/file-diff.html:50-51` |
+| Revision count, tab counts | B | Revision walk | |
+| Edit / Review buttons | B | Add `May` and its forms to `FilesPage` | `portal/src/merge_request_pages.rs:172` |
+| Binary total, viewed count, filter box, folder tree, per-file viewed and lock icons | B | View-model work; locks via the locks helper (filter box: hypothesis) | `portal/src/merge_request_files.rs`; `portal/src/pages_history.rs:266` |
+| Lock id in the lock banners | C: lore | Lock state is B; the id needs lore's stored hash | `api/lore/api/src/lib.rs:159-176` |
+| Asset thumbnails, facts | D | No preview RPC | |
+
+### Merge box states
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| "No files locked by others", pending chips, push-a-fix foot, conflicts count | A | Strings and context already there | `portal/src/merge_box.rs:232,348,404-406` |
+| Changes detail quoting the verdict comment | C: review | Return the verdict's comment on `Reviewer` | `modules/review/src/service.rs:702-718` |
+| Kind per conflicting file | B | `node_type` of the halves; hunk counts need a 3-way read (hypothesis) | |
+| "1 by others, 1 by you", stale badge | B | Keep own locks; add `stale` to `HeldRow` | `portal/src/merge_box.rs:153,191` |
+| Protected target | D | No protection read-back (metadata decode workaround: hypothesis) | `G:/References/lore/lore-proto/proto/model.proto:162-168` |
+| Closed "source branch still exists" | B | Expose `ends.source.is_some()` | `portal/src/merge_box.rs:356,382-386` |
+
+### Repository locks
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Counts on All / Mine / Stale | C: lore | Counts on `lore.locks`; All alone is B via `ListedRepository.locks` | `portal/src/lore/mod.rs:136` |
+| Holder and Path chips, path input | C: lore | Owner and path-prefix parameters on `lore.locks` | `modules/lore/src/locks.rs:72-75`; `modules/lore/src/admin_reads.rs:414` |
+| Lock id | C: lore | Return the stored `hash` as the id; an "L-2290" number does not exist in Lore (D for that form) | `modules/lore/src/lib.rs:176-184` |
+| "Showing 8 of 14", pager | B | Total from `ListedRepository.locks` (hypothesis); a cursor trail | `portal/src/locks_pages.rs:148-152` |
+| Footer stale rule | A | `STALE_LOCK_DAYS` | `api/lore/api/src/lib.rs:53` |
+
+### My locks
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Subtitle repository count + 14 d rule | B / A | Count readable repositories (hypothesis); the rule is A | `portal/src/locks_pages.rs:287-335` |
+| Stale banner names file and age | A | Rows carry `stale` and `since`; a lock on another page needs B | `portal/src/locks_pages.rs:64,333` |
+| Lock id | C: lore | As Repository locks | |
+| Workstation | D | Lore's `Lock` has no machine | `lock.proto:21-31` |
+| Footer "Releasing a lock does not discard…" | open question (owner) | Goes with release from the portal; see Open question below | |
+
+### Notifications
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Subtitle "…and locks" | C: notifications | True once lock notifications exist | `modules/notifications/src/review.rs` |
+| Subtitle "Kept for 90 d." | C: notifications (A for fixed text) | Retention is module env; a field on `Page` or an op | `modules/notifications/src/projection.rs:93-115` |
+| Repository and Reason chips | B | Pass `repository` and `kind` to `InboxFilter` | `api/notifications/api/src/lib.rs:117-132` |
+| Day groups, icon per kind, Start review | B | Group by `created_at` (UTC); carry `kind` in `Row` | `portal/src/notifications_pages.rs:72-101,147` |
+| Lock kind "asked you to release" | C | A new ask-to-release op (likely modules/lore) with a durable event, plus a notifications kind; Lore has no such RPC | `lock.proto:38-51` |
+| Lock kind "released… You asked" | C: notifications | Subscribe to `lore.lock_changed` joined with the stored ask | `api/lore/events/src/lib.rs:85-92` |
+| Lock meta `lock:L-2290` | D | Lore's `Lock` has no id; the stored hash is the C alternative | `lock.proto:21-31` |
+| Merged row "into main", "as rev:…" | C: notifications (B workaround) | New `Notification` fields from `reviewevents::Merged`; `target_head` is not the merge revision | `modules/notifications/src/review.rs:254-263`; `api/review/events/src/lib.rs:159-179` |
+| Bell popover | B | Raise the shell's inbox read to about 4 rows; toggle in `boot.js` (hypothesis) | `portal/src/browse_pages.rs:44-57` |
+
+### Profile
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Route, crumbs, heading, "Open Swarog account", display name, identity | B | New route; `accounts.me`; `config.issuer`; `session.user_id` | `portal/src/session.rs:49`; `portal/src/config.rs:55` |
+| Avatar, handle, theme switch | A | In context; `boot.js` | `portal/src/views.rs:26` |
+| Groups row | C: authz (future) | Studio teams as authz principals (decision 4) | `UILayout/portal/profile.html:111` |
+| Devices list, Revoke, Kind, Last used, revoke confirm | C: accounts | Own-sessions ops over `FamilyRow` and `kill_family_tx` | `modules/accounts/src/store.rs:361-373,1139-1148` |
+| Device name, version, IP | C: accounts | Copy User-Agent and IP from the device code onto the family | `modules/accounts/src/web/device.rs:104-105` |
+| Device hostname, OS | D | Lore's CLI sends neither | `G:/References/lore/lore-transport/src/lib.rs:88-93` |
+| "this browser" | B, once the ops exist | Know the session's family id (`sid`) (hypothesis) | `api/accounts/api/src/lib.rs:349` |
+| PAT panel and dialogs | C: accounts, authz | PATs are unbuilt (roadmap Step 5d) | `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md:344-350` |
+
+### Sign-in
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| h1 names the deployment; intro copy | A | `deployment` is in the template | `portal/src/templates/sign-in.html:22,25-26` |
+| "Finishing sign-in" screen | B | An interim page before the 303 | `portal/src/auth/routes.rs:137-169` |
+
+### Device approval
+
+The templates are in `modules/accounts/src/web/templates/`, so even A here changes modules/accounts.
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Subtitle "after `lore login`", approved copy | A (accounts) | Copy; the enter view knows no client, so "lore login" is an owner choice | `modules/accounts/src/web/device.rs:124-127` |
+| Expiry countdown, scope text, Lore version | C: accounts | View fields: age and TTL, per-client wording, `lore/{version}` parsed from the User-Agent (countdown place: hypothesis) | `modules/accounts/src/web/device.rs:105,129-139` |
+| Device OS | D | Lore sends no OS | `G:/References/lore/lore-transport/src/auth/oidc/device.rs:68-70` |
+| "revoke in Profile", View devices | C: accounts | True once the own-sessions ops and Profile exist | `device_result.html.tmpl:8` |
+
+### States
+
+| Item | Bucket | What it takes | Evidence |
+|---|---|---|---|
+| Repository name in the signed-out head | owner decision (recorded) | Left out: it reveals the repository exists | `portal/src/templates/state.html:4-6` |
+| Error status code; request id | B (C for a Swarog id) | `failed()` maps codes; the portal mints its own id | `portal/src/browse_pages.rs:75-80` |
+| Denied with Maintainers list | C: lore, review | A signed-in caller without read gets a denied answer; a public read of the maintainers (decision 2) | `.claude/rules/domain-modules.md` (lore, review) |
+| Loading | A, or drop | Server-rendered pages show no skeleton | |
+| Stale banner + Retry | B / C | B banner on a failed secondary read; "data from N min ago" needs a portal cache or an as-of time on lore's data (hypothesis) | `portal/src/templates/my-locks.html:21` |
+| Read-only chip | B | `Repository.actions` without `write` | `portal/src/lore/mod.rs:126-152` |
+| New merge request disabled | C: review | `review.create` requires `write`; the portal disables the button with "Needs write access" (decision 3) | `portal/src/templates/repo.html:29-31` |
+
+### Cross-cutting prerequisites
+
+- **`RepoView` actions and locks (B):** copying `ListedRepository.actions` and `.locks` gives the access badge, Your
+  access, the read-only chip and the Locks tab count.
+- **The merge box locks helper (B):** `gateway.locks(branch)` filtered to changed paths (`portal/src/merge_box.rs:145-181`),
+  own locks kept, `stale` carried; serves Compare, New merge request, the MR sidebar, MR files and the merge box.
+- **Revision walk and divergence on more pages (B):** `merge_request_revisions.rs` and `Repo::divergence` give the
+  revision counts and Compare's ahead/behind.
+- **One revision-aware file route (B):** Browse files on History and Revision, Raw, Download, the changed-line highlight.
+- **Existing `review.list` filters (B):** shell counts, both Home panels, the files-page panel, the Branches MR column.
+- **Accounts own-sessions ops (C: accounts):** list and revoke own refresh families, with client, User-Agent and IP on
+  the family; serve Profile devices and the device-approval Profile texts.
+- **Lock id from the stored hash (C: lore):** one additive `loreapi::Lock` field for every lock id on the pages.
+- **`lore.locks` parameters (C: lore):** path prefix, owner and per-filter counts.
+- **Review read-model additions (C: review):** `resolved_by`, the verdict comment on `Reviewer`, reviewers on list
+  items, label/target/text filters, a timeline read.
+- **Merge revision recording (C: review):** the MR id on History rows and "merge of !N" on Revision.
+- **Pins storage (C):** the shell sub-items and Home pinned repositories.
+- **Lock notifications (C: lore, notifications):** an ask-to-release op and a `lore.lock_changed` subscription.
+- **Lore has no API (D):** per-path history and counts, search, blame, protection read-back, lock id and machine,
+  lockable, previews and metadata, client OS and hostname.
+
+### Owner decisions (2026-12-12)
+
+1. Revision comments (line and file comments on a revision outside a merge request): do it. Bucket C. Which
+   module stores them is decided in the plan.
+2. Denied state with a Maintainers list: do it. This changes the rule that lore and review answer NotFound to a
+   caller without read: a signed-in caller without read gets a denied answer, and readers need a public read of
+   the maintainers. Bucket C (lore, review).
+3. New merge request needs write: do it. `review.create` must require write (review policy change, bucket C),
+   and the portal disables the button with "Needs write access".
+4. Profile "Groups" row: keep it in the mockup. It means studio teams that grant repository access. Today
+   `modules/groups` is game-side social groups (guilds, chat; `api/groups/api/src/lib.rs:136,144`) and authz has
+   no group principal: access is granted per user. Future feature: "Teams for repository access"
+   (`docs/todo/authz.md`).
+
+Open question (owner, 2026-12-12): whether the portal locks and releases through Lore's LockService (Lock/Unlock)
+with the user's token; the 2026-12-10 ruling kept locks read-only for now. This covers the asset page's Lock button
+and the My locks footer "Releasing a lock does not discard your local changes".
 
 ## Corrections
 
