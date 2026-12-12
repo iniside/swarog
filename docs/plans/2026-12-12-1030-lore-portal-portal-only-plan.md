@@ -176,7 +176,7 @@ Split by the lead (2026-12-12) to fit one agent each:
 
 - **Step 7a** — MR lists: the Repository, Author and Reviewer filters, the footer breakdown, Previous through a cursor trail. Erratum 2026-12-12 (Step 7a): the footer follows the mockup, a breakdown by repository, not by state.
 - **Step 7b** — History: Newer from the carried source.
-- **Step 7c** — Branches: `?q=`, the segments with counts, the foot, the pager and the MR column.
+- **Step 7c** — Branches: `?q=`, the segments with counts, the foot, the pager and the MR column. Erratum 2026-12-12 (Step 7c review): no page had a stale age, so Stale is new: a head older than 30 days (`STALE_AFTER_MS`). Active/Stale read a head per branch, so past 200 branches after `?q=` (`HEAD_SCAN_CAP`) they are not offered and their counts are not read. The MR column keeps two `review.list` calls (open and draft).
 
 ### Step 8 — Revision-aware file routes [core-implementer, opus, medium]
 

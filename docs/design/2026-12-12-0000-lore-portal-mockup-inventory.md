@@ -252,16 +252,16 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| "Filter branches" input | 87 | none | missing |
-| Segments All / Mine / Active / Stale / Protected with counts | 88 | none | missing |
+| "Filter branches" input | 87 | `?q=`, name contains, case ignored (lore-portal-portal-only step 7c) | ok |
+| Segments All / Mine / Active / Stale / Protected with counts | 88 | All / Mine / Active / Stale with counts; Stale = head older than 30 days; Active/Stale not offered past 200 branches (`HEAD_SCAN_CAP`); Protected dropped (no read-back) (lore-portal-portal-only step 7c) | differs (recorded) |
 | "Behind / ahead of main" caption | 90 | 28 (adds ", since fork") | ok (recorded) |
 | Branch name + default badge | 94 | 35 | ok |
 | "protected" badge | 94 | none | missing (recorded: protection cannot be read back) |
 | Head rev + message, Pushed by, Updated, behind · ahead bars | 94 | 37-43 | ok |
-| "Merge request" column (!42 + open/draft badge) | 93-94 | folded into the row button (44) | differs (recorded) |
-| Row action "Open" / "New merge request" | 94 | "Compare" + MR button (44) | differs (recorded) |
-| Foot "Showing 7 of 23 branches. Protected branches accept changes only through a merge request." | 96 | "Showing N branches." | differs |
-| Pager Previous / Next | 96 | none (full list up to a cap) | missing |
+| "Merge request" column (!42 + open/draft badge) | 93-94 | number with an open/draft badge, "none" only after a full read, left out past the budget (lore-portal-portal-only step 7c) | ok |
+| Row action "Open" / "New merge request" | 94 | "Open" for a branch with a merge request, else "New merge request"; Compare kept as an extra (lore-portal-portal-only step 7c) | ok |
+| Foot "Showing 7 of 23 branches. Protected branches accept changes only through a merge request." | 96 | "Showing N of M branches." ("M+" when cut or heads unread); the protected sentence dropped (lore-portal-portal-only step 7c) | ok (recorded) |
+| Pager Previous / Next | 96 | Previous / Next, 50 a page (`?from=`) (lore-portal-portal-only step 7c) | ok |
 | Cut/detail/late banners, Compare button, "No branches." row | none | 16-24, 44, 47 | extra |
 
 ## Compare
