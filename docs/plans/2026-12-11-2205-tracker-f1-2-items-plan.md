@@ -350,6 +350,9 @@ called.
   depended on the old split. `claimed_for` is also a list query and presence field.
 
 ### Step 7: decision records [core-implementer, opus]
+- Dispatch split (lead, 2026-12-12): part 1 = the `decisions` table, its purge entries,
+  `record_decision` and the `set_state` gate with tests; part 2 = the `decisions` list op,
+  `get` listing them, conformance rows and probes, errata. One agent per part.
 - (a) `api/tracker/api`, `modules/tracker/src/{schema,items,store,conformance}.rs`, a new
   `modules/tracker/src/decisions.rs`, tests, conformance policy.
 - (b) Needs step 2's state rules; one mechanism after them, as the roadmap split it.
@@ -366,6 +369,8 @@ called.
   together or not at all; purge anonymises recorder and decider.
 
 ### Step 8: public reads [core-implementer, opus]
+- Dispatch split (lead, 2026-12-12): part 1 = `public_projects` and `public_project`;
+  part 2 = `public_item` and `public_items`; each with its tests and conformance rows.
 - (a) `api/tracker/api`, `modules/tracker/src/{service,items,lib,conformance}.rs`, tests,
   conformance policy. No loadgen change (its test checks only the ops loadgen calls,
   `tools/loadgen/src/mix_tests.rs:26-35`); no gateway change (routes come through
