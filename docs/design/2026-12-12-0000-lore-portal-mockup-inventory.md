@@ -301,13 +301,13 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | New merge request button on the cross-repository list | 103 | `merge-requests.html` page head, opens the repository picker `GET /merge-requests/new` (`merge-request-pick.html`, mockup `merge-request-pick.html`) (lore-portal-portal-only step 5b) | ok |
 | Tabs Open / Merged / Closed with counts | 106-110; repo 122-126 | lists 2-6 | ok (a Drafts tab is extra) |
 | Review requested / Mine / All open with counts | 112 | lists 9 | ok |
-| Filter chips (Repository, Author, Reviewer, Label, Target branch) and the title / !id box | 113-119; repo 128-133 | none | missing (recorded) |
+| Filter chips (Repository, Author, Reviewer, Label, Target branch) and the title / !id box | 113-119; repo 128-133 | Repository, Author and Reviewer selects with a Filter button (GET form, no script); Reviewer options are the caller and the page's authors (rows carry no reviewers); Label, Target branch and the title box not built (lore-portal-portal-only step 7a) | differs |
 | Merge request column: title, labels, draft, !id and branches | 123-128 | lists 18 (the repository name before !id is extra) | ok |
 | Reviewers column | 123; repo 137 | none | missing (recorded) |
 | Author, Comments, Updated columns | 123 | lists 15 | ok |
-| Footer "Showing 4 of 6 open in ashfall-game. The other 2 are in …" | 132 | lists 26, no per-repository breakdown | differs |
+| Footer "Showing 4 of 6 open in ashfall-game. The other 2 are in …" | 132 | lists 26, with a Repository filter: "Showing N of M … The other K are in other repositories." (past one page: "K more are in other repositories."); the other repositories are not named (needs per-repository counts with filters) (lore-portal-portal-only step 7a) | differs |
 | Repo footer "4 open in ashfall-game." | repo 146 | lists 26 | ok |
-| Pager Previous / Next | 132; repo 146 | lists 26; Previous links the first page | differs |
+| Pager Previous / Next | 132; repo 146 | lists 26; Previous through a cursor trail carried in `trail=` (lore-portal-portal-only step 7a) | ok |
 | Empty state "No open merge requests" | none | lists 23 | extra |
 | Recently merged panel (Merged by, Source revision, Merged) | 135-146 | lists 28-46 | ok |
 

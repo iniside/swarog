@@ -156,9 +156,9 @@ _None._
 - [ ] **No reviewers column in the merge request lists**
   The mockup's Reviewers column (who reviews and their state) is not drawn: `review.list` rows carry no reviewers.
   Needs reviewers on the list row (contract change) or one extra read per row.
-- [ ] **No repository, label or target-branch filters, no title search in the lists**
-  The mockup's filter chips (Repository, Author, Reviewer, Label, Target branch) and the title/!id search box are
-  not drawn; only who=review/mine/all exists. Needs these filters in `review.list`.
+- [ ] **No label or target-branch filters, no title search in the lists**
+  Repository, Author and Reviewer selects exist (lore-portal-portal-only step 7a); the mockup's Label and Target
+  branch chips and the title/!id search box are not drawn. Needs these filters in `review.list`.
 
 ### Known limits (lore-portal-review step 3)
 
@@ -193,10 +193,10 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
 
 - [ ] **Compare page layout and details**
   The already-open banner, the revisions table's Files column, Show all: mockup `compare.html:87,90-104`; portal `compare.html:34-88`. [Compare](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#compare).
-- [ ] **Merge request lists: footer breakdown**
-  Mockup `merge-requests.html:132`; portal lists line 26. Previous links the first page; a real one needs a
-  cursor trail.
-  [Merge request lists](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-lists).
+- [ ] **Merge request lists: name the other repositories in the footer**
+  Mockup `merge-requests.html:132` names them ("The other 2 are in `ashfall-art` and `tools-pipeline`"); the portal
+  says "other repositories". Needs per-repository counts under the state and author/reviewer filters;
+  `review.openCounts` takes no filter. [Merge request lists](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-lists).
 - [ ] **Merge request page details**
   "Resolved by": mockup `merge-request.html:107-171`;
   portal `merge-request.html:37-195`.

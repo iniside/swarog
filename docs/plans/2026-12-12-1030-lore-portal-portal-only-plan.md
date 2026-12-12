@@ -174,7 +174,7 @@ Split by the lead (2026-12-12) to fit one agent each:
 
 Split by the lead (2026-12-12) to fit one agent each:
 
-- **Step 7a** — MR lists: the Repository, Author and Reviewer filters, the footer breakdown, Previous through a cursor trail.
+- **Step 7a** — MR lists: the Repository, Author and Reviewer filters, the footer breakdown, Previous through a cursor trail. Erratum 2026-12-12 (Step 7a): the footer follows the mockup, a breakdown by repository, not by state.
 - **Step 7b** — History: Newer from the carried source.
 - **Step 7c** — Branches: `?q=`, the segments with counts, the foot, the pager and the MR column.
 

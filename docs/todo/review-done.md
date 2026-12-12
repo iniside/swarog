@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-12
 
+- [x] **Merge request lists: Previous and the filtered footer** (2026-12-12, lore-portal-portal-only step 7a)
+  Previous walks a cursor trail; Repository, Author and Reviewer filters; with a Repository filter the footer
+  counts the merge requests in other repositories.
 - [x] **Merge request files: header, summary and folder tree** (2026-12-12, lore-portal-portal-only step 6b)
   "wants to merge N revisions", Edit/Review buttons, tab counts on every merge request page, binary total,
   "N of M viewed" and a folder tree (root files first, each folder once).
