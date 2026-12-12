@@ -209,6 +209,8 @@ Split by the lead (2026-12-12) to fit one agent each:
   `BranchId`s through the repository's branch listing the portal already reads; a name not found answers NotFound.
   "Mine" is not `Query{owner}` (exact match, while `is_mine`, `gateway.rs:145-147`, compares ignoring case): it is
   `query_repo` filtered with `is_mine`.
+  Erratum (lead, 2026-12-12, step 9a review): names become ids through BranchGet
+  (`repo.branch(BranchQuery::Name(..))`), not the capped branch listing, which answers NotFound past 1000 branches.
 - (b) After Steps 1 and 4; before 9b.
 - (c) `lore/fake_lore.rs` gains a `LockService` (Lock, Query, Unlock) whose `Seen` (:40-45) also records the
   `Resource` each call received.
