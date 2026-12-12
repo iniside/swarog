@@ -16,6 +16,8 @@
 
 
     .stale-row td { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+    .tbl td.act { text-align: right; }
+    .tbl td.act form { margin: 0; }
     .n-row { display: grid; grid-template-columns: 10px 26px 1fr auto; gap: 10px; align-items: start; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
     .n-row:last-child { border-bottom: 0; }
     .n-row .u { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-top: 8px; }
@@ -105,11 +107,11 @@
         </div>
         <div class="panel-body flush">
           <table class="tbl">
-            <thead><tr><th>File</th><th>Branch</th><th>Merge request</th><th class="sorted">Locked</th></tr></thead>
+            <thead><tr><th>File</th><th>Branch</th><th>Merge request</th><th class="sorted">Locked</th><th></th></tr></thead>
             <tbody>
-              <tr class="stale-row"><td><span class="mono">Content/Audio/Frostreach_Audio.umap</span> <span class="badge warn">stale</span><div class="dim small mono">ashfall-game · lock:L-2252</div></td><td><span class="ref">feature/frostreach-audio</span></td><td><span class=dim>None</span></td><td>16 d ago · WS-AIKO-01</td></tr>
-              <tr><td><span class="mono">Characters/Warden/SK_Warden_Body.blend</span><div class="dim small mono">ashfall-art · lock:L-2284</div></td><td><span class="ref">main</span></td><td><span class="mr-id">!12</span> <a href="#">Warden body retopo</a></td><td>22 h ago · WS-AIKO-01</td></tr>
-              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_Lighting.umap</span><div class="dim small mono">ashfall-game · lock:L-2290</div></td><td><span class="ref">feature/frostreach-lighting</span></td><td><span class="mr-id">!42</span> <a href="merge-request.html">Frostreach lighting pass v3</a></td><td>7 h ago · WS-AIKO-01</td></tr>
+              <tr class="stale-row"><td><span class="mono">Content/Audio/Frostreach_Audio.umap</span> <span class="badge warn">stale</span><div class="dim small mono">ashfall-game · lock:L-2252</div></td><td><span class="ref">feature/frostreach-audio</span></td><td><span class=dim>None</span></td><td>16 d ago · WS-AIKO-01</td><td class="act"><form method="post" action="#"><button class="btn sm" type="submit">Release</button></form></td></tr>
+              <tr><td><span class="mono">Characters/Warden/SK_Warden_Body.blend</span><div class="dim small mono">ashfall-art · lock:L-2284</div></td><td><span class="ref">main</span></td><td><span class="mr-id">!12</span> <a href="#">Warden body retopo</a></td><td>22 h ago · WS-AIKO-01</td><td class="act"><form method="post" action="#"><button class="btn sm" type="submit">Release</button></form></td></tr>
+              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_Lighting.umap</span><div class="dim small mono">ashfall-game · lock:L-2290</div></td><td><span class="ref">feature/frostreach-lighting</span></td><td><span class="mr-id">!42</span> <a href="merge-request.html">Frostreach lighting pass v3</a></td><td>7 h ago · WS-AIKO-01</td><td class="act"><form method="post" action="#"><button class="btn sm" type="submit">Release</button></form></td></tr>
             </tbody>
           </table>
         </div>

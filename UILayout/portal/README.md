@@ -71,8 +71,8 @@ Aiko Tanaka (`aiko.tanaka`). Public repositories (Public badge, browsable withou
 ## Review screens scope (2026-12-10)
 
 Edited for `docs/plans/2026-12-10-1300-lore-portal-review-plan.md` Step 1, so the
-review, lock and notification mockups show only what that plan builds. Locks are
-read-only in the portal; there is no live push; notification preferences,
+review, lock and notification mockups show only what that plan builds. ~~Locks are
+read-only in the portal~~ (no longer true, see the 2026-12-12 line below); there is no live push; notification preferences,
 unsubscribe and required approvals are deferred.
 
 - Removed: the pending-review batch ("3 pending comments" in the review popover,
@@ -101,3 +101,8 @@ unsubscribe and required approvals are deferred.
   column to "Source revision". Review records the source branch head it saw merge
   (`source_head`), not the merge revision Lore made, and a merge can be a fast
   forward with no merge revision at all.
+- Back on 2026-12-12 (owner): Release, as a small POST form button in a last
+  column, on the Repository locks rows the viewer may release (their own locks)
+  and on every My locks row; the portal locks and releases as the signed-in user.
+  The Repository locks Holder chip opens a menu of holder names. Bulk release, the
+  selection checkboxes, the release dialog and Ask to release stay removed.

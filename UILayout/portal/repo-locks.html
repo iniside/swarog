@@ -23,6 +23,10 @@
     .clone .mono { padding: 6px 10px; font-size: 12px; flex-grow: 1; background: var(--bg-sunken); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .clone .btn { border: 0; border-left: 1px solid var(--border); border-radius: 0; }
     .stale-row td { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+    .tbl td.act { text-align: right; }
+    .tbl td.act form { margin: 0; }
+    .tbl-toolbar .menu { max-height: 320px; overflow-y: auto; min-width: 200px; }
+    .tbl-toolbar .menu-item { text-decoration: none; }
   </style>
   <script src="assets/boot.js" defer></script>
 </head>
@@ -94,23 +98,34 @@
       <div class="panel">
         <div class="tbl-toolbar">
           <div class="seg"><button type="button" class="on">All 14</button><button type="button">Mine 2</button><button type="button">Stale only 3</button></div>
-          <span class="filter-chip add">Holder</span>
+          <div data-pop>
+            <button class="filter-chip add" type="button" data-pop-toggle aria-haspopup="menu" aria-expanded="false">Holder</button>
+            <div class="menu" role="menu">
+              <a class="menu-item" role="menuitem" href="#">aiko</a>
+              <a class="menu-item" role="menuitem" href="#">diego.r</a>
+              <a class="menu-item" role="menuitem" href="#">jonas.l</a>
+              <a class="menu-item" role="menuitem" href="#">marta.k</a>
+              <a class="menu-item" role="menuitem" href="#">priya.n</a>
+              <a class="menu-item" role="menuitem" href="#">sam.o</a>
+              <a class="menu-item" role="menuitem" href="#">tomasz.w</a>
+            </div>
+          </div>
           <span class="filter-chip add">Path</span>
           <span class="grow"></span>
           <input class="input mono" style="width: 240px" placeholder="Path, for example Content/Maps" aria-label="Filter by path">
         </div>
         <div class="panel-body flush">
           <table class="tbl">
-            <thead><tr><th>File</th><th>Held by</th><th>Branch</th><th class="sorted">Since</th></tr></thead>
+            <thead><tr><th>File</th><th>Held by</th><th>Branch</th><th class="sorted">Since</th><th></th></tr></thead>
             <tbody>
-              <tr class="stale-row"><td><span class="mono">Content/Maps/Hub/Hub_Ashgate.umap</span> <span class="badge warn">stale</span><div class="dim small mono">lock:L-2238</div></td><td><span class="user-cell"><span class="avatar" style="background: #65a30d; width: 20px; height: 20px; font-size: 9px">SO</span>sam.o</span></td><td><span class="ref">feature/hub-lighting</span></td><td>22 d ago</td></tr>
-              <tr class="stale-row"><td><span class="mono">Content/Audio/Frostreach_Audio.umap</span> <span class="badge warn">stale</span><div class="dim small mono">lock:L-2252</div></td><td><span class="user-cell"><span class="avatar" style="background: #d9488a; width: 20px; height: 20px; font-size: 9px">AT</span>aiko (you)</span></td><td><span class="ref">feature/frostreach-audio</span></td><td>16 d ago</td></tr>
-              <tr class="stale-row"><td><span class="mono">Content/Blueprints/BP_WardenSpawner.uasset</span> <span class="badge warn">stale</span><div class="dim small mono">lock:L-2261</div></td><td><span class="user-cell"><span class="avatar" style="background: #7c3aed; width: 20px; height: 20px; font-size: 9px">PN</span>priya.n</span></td><td><span class="ref">feature/warden-bt</span></td><td>15 d ago</td></tr>
-              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_Geo.umap</span><div class="dim small mono">lock:L-2279</div></td><td><span class="user-cell"><span class="avatar" style="background: #4f5bd5; width: 20px; height: 20px; font-size: 9px">MK</span>marta.k</span></td><td><span class="ref">feature/frostreach-cliffs</span></td><td>5 d ago</td></tr>
-              <tr><td><span class="mono">Content/UI/WBP_InventoryGrid.uasset</span><div class="dim small mono">lock:L-2283</div></td><td><span class="user-cell"><span class="avatar" style="background: #2563eb; width: 20px; height: 20px; font-size: 9px">TW</span>tomasz.w</span></td><td><span class="ref">feature/inventory-drag</span></td><td>1 d ago</td></tr>
-              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_Lighting.umap</span><div class="dim small mono">lock:L-2290</div></td><td><span class="user-cell"><span class="avatar" style="background: #d9488a; width: 20px; height: 20px; font-size: 9px">AT</span>aiko (you)</span></td><td><span class="ref">feature/frostreach-lighting</span></td><td>7 h ago</td></tr>
-              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_P.umap</span><div class="dim small mono">lock:L-2291</div></td><td><span class="user-cell"><span class="avatar" style="background: #c2630f; width: 20px; height: 20px; font-size: 9px">DR</span>diego.r</span></td><td><span class="ref">feature/frostreach-gate</span></td><td>6 h ago</td></tr>
-              <tr><td><span class="mono">Content/Characters/Warden/SK_Warden.uasset</span><div class="dim small mono">lock:L-2294</div></td><td><span class="user-cell"><span class="avatar" style="background: #0f9488; width: 20px; height: 20px; font-size: 9px">JL</span>jonas.l</span></td><td><span class="ref">main</span></td><td>2 h ago</td></tr>
+              <tr class="stale-row"><td><span class="mono">Content/Maps/Hub/Hub_Ashgate.umap</span> <span class="badge warn">stale</span><div class="dim small mono">lock:L-2238</div></td><td><span class="user-cell"><span class="avatar" style="background: #65a30d; width: 20px; height: 20px; font-size: 9px">SO</span>sam.o</span></td><td><span class="ref">feature/hub-lighting</span></td><td>22 d ago</td><td class="act"></td></tr>
+              <tr class="stale-row"><td><span class="mono">Content/Audio/Frostreach_Audio.umap</span> <span class="badge warn">stale</span><div class="dim small mono">lock:L-2252</div></td><td><span class="user-cell"><span class="avatar" style="background: #d9488a; width: 20px; height: 20px; font-size: 9px">AT</span>aiko (you)</span></td><td><span class="ref">feature/frostreach-audio</span></td><td>16 d ago</td><td class="act"><form method="post" action="#"><button class="btn sm" type="submit">Release</button></form></td></tr>
+              <tr class="stale-row"><td><span class="mono">Content/Blueprints/BP_WardenSpawner.uasset</span> <span class="badge warn">stale</span><div class="dim small mono">lock:L-2261</div></td><td><span class="user-cell"><span class="avatar" style="background: #7c3aed; width: 20px; height: 20px; font-size: 9px">PN</span>priya.n</span></td><td><span class="ref">feature/warden-bt</span></td><td>15 d ago</td><td class="act"></td></tr>
+              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_Geo.umap</span><div class="dim small mono">lock:L-2279</div></td><td><span class="user-cell"><span class="avatar" style="background: #4f5bd5; width: 20px; height: 20px; font-size: 9px">MK</span>marta.k</span></td><td><span class="ref">feature/frostreach-cliffs</span></td><td>5 d ago</td><td class="act"></td></tr>
+              <tr><td><span class="mono">Content/UI/WBP_InventoryGrid.uasset</span><div class="dim small mono">lock:L-2283</div></td><td><span class="user-cell"><span class="avatar" style="background: #2563eb; width: 20px; height: 20px; font-size: 9px">TW</span>tomasz.w</span></td><td><span class="ref">feature/inventory-drag</span></td><td>1 d ago</td><td class="act"></td></tr>
+              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_Lighting.umap</span><div class="dim small mono">lock:L-2290</div></td><td><span class="user-cell"><span class="avatar" style="background: #d9488a; width: 20px; height: 20px; font-size: 9px">AT</span>aiko (you)</span></td><td><span class="ref">feature/frostreach-lighting</span></td><td>7 h ago</td><td class="act"><form method="post" action="#"><button class="btn sm" type="submit">Release</button></form></td></tr>
+              <tr><td><span class="mono">Content/Maps/Frostreach/Frostreach_P.umap</span><div class="dim small mono">lock:L-2291</div></td><td><span class="user-cell"><span class="avatar" style="background: #c2630f; width: 20px; height: 20px; font-size: 9px">DR</span>diego.r</span></td><td><span class="ref">feature/frostreach-gate</span></td><td>6 h ago</td><td class="act"></td></tr>
+              <tr><td><span class="mono">Content/Characters/Warden/SK_Warden.uasset</span><div class="dim small mono">lock:L-2294</div></td><td><span class="user-cell"><span class="avatar" style="background: #0f9488; width: 20px; height: 20px; font-size: 9px">JL</span>jonas.l</span></td><td><span class="ref">main</span></td><td>2 h ago</td><td class="act"></td></tr>
             </tbody>
           </table>
         </div>
