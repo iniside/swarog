@@ -95,6 +95,9 @@ pub(crate) struct State {
     /// Every `RevisionTree` call is answered after the first wait, and its stream sends `tree` after
     /// the second.
     pub(crate) late_tree: Option<(Duration, Duration)>,
+    /// Every `BranchRevisionList` call that walks the branch with this id, or from the revision with this signature, is
+    /// answered after this wait.
+    pub(crate) late_history: Option<(Vec<u8>, Duration)>,
     /// The indexes in `trees` of the endless `RevisionTree` streams that have sent all of `tree`.
     pub(crate) drained: Vec<usize>,
     pub(crate) seen: Vec<Seen>,
@@ -419,6 +422,10 @@ impl LegacyRevisionService for FakeLore {
     ) -> Answer<urc::BranchRevisionListResponse> {
         self.take("BranchRevisionList", &request).await?;
         let asked = request.into_inner();
+        let late = self.state.lock().unwrap().late_history.clone();
+        if let Some((_, wait)) = late.filter(|(id, _)| [asked.branch.as_deref(), asked.source.as_deref()].contains(&Some(id.as_slice()))) {
+            tokio::time::sleep(wait).await;
+        }
         let mut state = self.state.lock().unwrap();
         state.histories.push(asked.clone());
         let branch = match &asked.branch {

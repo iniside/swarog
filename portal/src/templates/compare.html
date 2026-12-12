@@ -16,6 +16,14 @@
       <div class="banner err" style="margin-bottom: 12px"><div class="grow">The branch <span class="mono">{{ name }}</span> could not be read right now. Try again later.</div></div>
       {%- endif %}
 {%- endmacro %}
+{% macro refpicker(name, label, value, names, cut) %}
+          <label class="refpicker"><span class="k">{{ label }}</span>
+          {%- if cut %}<input class="input mono" name="{{ name }}" aria-label="{{ label }}" value="{{ value }}">
+          {%- else %}<select class="select mono" name="{{ name }}" aria-label="{{ label }}">
+            {%- if not value %}<option value="" selected>Choose a branch</option>{% elif value not in names %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+            {%- for option in names %}<option value="{{ option }}"{% if option == value %} selected{% endif %}>{{ option }}</option>{% endfor %}</select>
+          {%- endif %}</label>
+{%- endmacro %}
 {% block crumbs %}<a href="/repositories">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur">Compare</span>{% endblock %}
 {% block content %}
 {%- from "mergeability-text.html" import says, tone %}
@@ -30,10 +38,16 @@
       {%- if same %}
       <div class="banner info" style="margin-bottom: 12px"><div class="grow">Both sides are <span class="mono">{{ base }}</span>: there is nothing to compare.</div></div>
       {%- endif %}
-      {%- if swap %}
       <div class="panel" aria-label="Compare">
+        <form method="get" action="{{ repo_href }}/compare">
         <div class="cmp-bar">
+          {{- refpicker("base", "Base", base, names, names_cut) }}
+          <span class="dim">…</span>
+          {{- refpicker("head", "Head", head, names, names_cut) }}
+          <button class="btn sm" type="submit">Compare</button>
+          {%- if swap %}
           <a class="btn sm ghost" href="{{ swap }}">Swap</a>
+          {%- endif %}
           <span class="grow"></span>
           {%- if merge %}
           <span class="badge {{ tone(merge, "plain") }}">{{ says(merge, "Can merge without conflicts") }}</span>
@@ -45,16 +59,29 @@
           <a class="btn primary" href="{{ create }}">Create merge request</a>
           {%- endif %}
         </div>
-        {%- if compared and not files_failed %}
+        </form>
+        {%- if compared and (not files_failed or ahead or contributors) %}
         <div class="sumstrip">
+          {%- if ahead %}
+          <div><b>{{ ahead }}</b><span>{{ "revision ahead" if ahead == "1" else "revisions ahead" }}</span></div>
+          <div><b>{{ behind }}</b><span>{{ "revision behind" if behind == "1" else "revisions behind" }}</span></div>
+          {%- endif %}
+          {%- if not files_failed %}
           <div><b>{{ count }}</b><span>{{ "file changed" if count == 1 else "files changed" }}</span></div>
+          {%- if binary %}
+          <div><b class="chg"><span class="a">+{{ binary.added }}</span></b><span>binary added</span></div>
+          <div><b class="chg"><span class="d">−{{ binary.removed }}</span></b><span>binary removed</span></div>
+          {%- endif %}
           {%- if sections %}
           <div><b class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span></b><span>lines</span></div>
+          {%- endif %}
+          {%- endif %}
+          {%- if contributors %}
+          <div><b>{{ contributors }}</b><span>{{ "contributor" if contributors == "1" else "contributors" }}</span></div>
           {%- endif %}
         </div>
         {%- endif %}
       </div>
-      {%- endif %}
       {%- if picker is not none %}
       <div class="panel" aria-label="Branches">
         <div class="panel-head"><div class="panel-title">Pick a branch to compare with <span class="ref">{{ base }}</span></div></div>

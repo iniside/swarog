@@ -446,7 +446,7 @@ async fn render(
         lock_page: LOCK_PAGE,
     };
     let model = match built {
-        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed }, paths, count }, late, forked, cut }) => {
+        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed, .. }, paths, count }, late, forked, cut }) => {
             let mut sections: Vec<Section> = diffs
                 .into_iter()
                 .zip(&paths)

@@ -482,12 +482,31 @@ fn line_ending(text: &str) -> Option<&'static str> {
     }
 }
 
-/// What one shown file diff came to: the diff, its added and removed lines and the rows it shows.
+/// What one shown file diff came to: the diff, its added and removed lines, the rows it shows and what it adds to the
+/// binary totals.
 struct Shown {
     diff: FileDiff,
     added: usize,
     removed: usize,
     rows: usize,
+    sized: AssetSize,
+}
+
+/// What one shown file diff adds to the binary totals: nothing for a file compared line by line, the bytes an asset
+/// grew or shrank by, or unknown when a side's size was not read.
+#[derive(Clone, Copy)]
+enum AssetSize {
+    Text,
+    Asset { grew: u64, shrank: u64 },
+    Unknown,
+}
+
+/// The bytes the asset files of a diff grew and shrank by in total, and how many asset files there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Binary {
+    pub(crate) files: usize,
+    pub(crate) added: u64,
+    pub(crate) removed: u64,
 }
 
 /// The shown diff of one changed file from what was read of its two sides; a line diff shows at
@@ -506,9 +525,10 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
         after: None,
         note,
     };
-    let only = |diff| Shown { diff, added: 0, removed: 0, rows: 0 };
+    let only = |diff| Shown { diff, added: 0, removed: 0, rows: 0, sized: AssetSize::Text };
     if matches!(from, Read::Failed) || matches!(to, Read::Failed) {
-        return only(base("unread", "The content of this file could not be read.".to_string()));
+        let diff = base("unread", "The content of this file could not be read.".to_string());
+        return Shown { sized: AssetSize::Unknown, ..only(diff) };
     }
     if let (Some(old), Some(new)) = (read_text(from), read_text(to)) {
         // Lines are compared without their CR, so a file whose line endings changed shows only its real edits, and
@@ -524,7 +544,7 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
                 shown.add = if added > 0 { format!("+{added}") } else { String::new() };
                 shown.del = if removed > 0 { format!("−{removed}") } else { String::new() };
                 shown.hunks = hunks;
-                Shown { diff: shown, added, removed, rows }
+                Shown { diff: shown, added, removed, rows, sized: AssetSize::Text }
             }
             given_up @ (LineDiff::TooLarge | LineDiff::TooSlow) => {
                 let (before, after) = (old.lines().count(), new.lines().count());
@@ -544,16 +564,24 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
         Read::Content(content) => Some(content_size(content)),
         _ => None,
     };
-    match (change.action(), sized(from), sized(to)) {
-        (Action::Add, _, Some(after)) => shown.add = format!("+{}", size(after)),
-        (Action::Delete, Some(before), _) => shown.del = format!("−{}", size(before)),
-        (Action::Add | Action::Delete, _, _) => {}
+    let sized = match (change.action(), sized(from), sized(to)) {
+        (Action::Add, _, Some(after)) => AssetSize::Asset { grew: after, shrank: 0 },
+        (Action::Delete, Some(before), _) => AssetSize::Asset { grew: 0, shrank: before },
+        (Action::Add | Action::Delete, _, _) => AssetSize::Unknown,
         // A modified file shows how much it grew or shrank.
-        (_, Some(before), Some(after)) if after >= before => shown.add = format!("+{}", size(after - before)),
-        (_, Some(before), Some(after)) => shown.del = format!("−{}", size(before - after)),
+        (_, Some(before), Some(after)) => {
+            AssetSize::Asset { grew: after.saturating_sub(before), shrank: before.saturating_sub(after) }
+        }
+        _ => AssetSize::Unknown,
+    };
+    match (change.action(), sized) {
+        (Action::Add, AssetSize::Asset { grew, .. }) => shown.add = format!("+{}", size(grew)),
+        (Action::Delete, AssetSize::Asset { shrank, .. }) => shown.del = format!("−{}", size(shrank)),
+        (_, AssetSize::Asset { grew, shrank: 0 }) => shown.add = format!("+{}", size(grew)),
+        (_, AssetSize::Asset { shrank, .. }) => shown.del = format!("−{}", size(shrank)),
         _ => {}
     }
-    only(shown)
+    Shown { sized, ..only(shown) }
 }
 
 fn parent_view(repo: &RepoView, parent: &lore_wire::lore::thin_client::v1::revision::Parent) -> ParentView {
@@ -589,22 +617,35 @@ pub(crate) struct Diffs {
     pub(crate) files: Vec<FileRow>,
     pub(crate) added: usize,
     pub(crate) removed: usize,
+    /// The binary totals of the asset files; none when a change was not read or an asset's size is unknown, so a page
+    /// leaves them out, never shows a wrong number.
+    pub(crate) binary: Option<Binary>,
 }
 
 /// A diff of each of `changes` that has its two sides in `reads` (in order) and a row for each, the line diffs under
 /// [`MAX_FILE_ROWS`] each and [`MAX_PAGE_ROWS`] together and given up at `deadline`.
 pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: Instant) -> Diffs {
     let (mut diffs, mut added, mut removed, mut rows) = (Vec::new(), 0, 0, 0);
+    let mut binary = Some(Binary::default());
     let mut files = Vec::new();
     for (index, change) in changes.iter().enumerate() {
         match reads.get(index) {
             Some((from, to)) => {
                 let max_rows = MAX_FILE_ROWS.min(MAX_PAGE_ROWS - rows);
-                let Shown { diff: shown, added: a, removed: d, rows: r } =
+                let Shown { diff: shown, added: a, removed: d, rows: r, sized } =
                     file_diff(change, from, to, deadline, max_rows);
                 added += a;
                 removed += d;
                 rows += r;
+                binary = match (binary, sized) {
+                    (Some(total), AssetSize::Text) => Some(total),
+                    (Some(total), AssetSize::Asset { grew, shrank }) => Some(Binary {
+                        files: total.files + 1,
+                        added: total.added + grew,
+                        removed: total.removed + shrank,
+                    }),
+                    _ => None,
+                };
                 files.push(FileRow {
                     status: shown.status,
                     path: shown.path.clone(),
@@ -614,19 +655,20 @@ pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: I
                 diffs.push(shown);
             }
             None => {
+                binary = None;
                 let (path, add, del) = (path_of(change), String::new(), String::new());
                 files.push(FileRow { status: status(change), path, add, del })
             }
         }
     }
-    Diffs { diffs, files, added, removed }
+    Diffs { diffs, files, added, removed, binary }
 }
 
 /// The revision page: its header, the changed files and a diff of each of the first [`MAX_DIFFS`].
 pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
     let RevisionInput { user, repo, revision, diff, reads, late, deadline, known, names, now_ms } = input;
     let changes = diff.map(file_changes).unwrap_or_default();
-    let Diffs { diffs, files, added, removed } = diffs(&changes, &reads, deadline);
+    let Diffs { diffs, files, added, removed, .. } = diffs(&changes, &reads, deadline);
     let links = diff
         .map(|d| d.links.iter().map(|l| link_row(&l.link, l.action, known)).collect())
         .unwrap_or_default();

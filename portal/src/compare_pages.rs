@@ -6,6 +6,7 @@
 //! repository's default branch; a missing `head` is a branch picker. A branch that is not there or a read that
 //! failed is a notice on the page, never an error page; only a repository the user cannot read is.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
@@ -16,17 +17,18 @@ use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
 use serde::{Deserialize, Serialize};
 
-use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, COUNT_BUDGET};
 use crate::history_pages::READS_TIME;
 use crate::lore::browse::{BrowseError, Repo};
-use crate::lore::history::Count;
+use crate::lore::history::{Count, Divergence};
 use crate::lock_rows::{changed, held_within};
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_files::{build, compare_from, Built, Shown};
 use crate::merge_request_pages::query_value;
 use crate::merge_request_revisions::{authors, fork_of, rows, source_history, Row};
-use crate::pages_history::{Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
+use crate::pages::size;
+use crate::pages_history::{Binary, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
 use crate::session::Session;
 use crate::views::{Accounts, User};
 use crate::Portal;
@@ -59,6 +61,13 @@ struct Merge {
     mergeable: Mergeable,
 }
 
+/// The summary strip's binary totals: the bytes the asset files grew and shrank by, sized for reading.
+#[derive(Serialize)]
+struct BinaryView {
+    added: String,
+    removed: String,
+}
+
 #[derive(Default, Serialize)]
 struct ComparePage {
     title: String,
@@ -71,6 +80,10 @@ struct ComparePage {
     /// not be read; empty when it was read.
     base_notice: &'static str,
     head_notice: &'static str,
+    /// The Base and Head pickers' branch names, the default branch first.
+    names: Vec<String>,
+    /// The repository lists more branches than `names` holds: the pickers are free-text inputs.
+    names_cut: bool,
     /// No head was named: the branches to compare with `base`.
     picker: Option<Vec<Pick>>,
     /// The repository lists more branches than the picker shows.
@@ -83,6 +96,14 @@ struct ComparePage {
     /// Both branches were read and differ: the page shows the comparison.
     compared: bool,
     merge: Option<Merge>,
+    /// `head`'s revisions since it forked from `base` and `base`'s since then ("100+" past a walk's page); none when
+    /// `head` did not fork from `base` or the walks failed or missed [`COUNT_BUDGET`].
+    ahead: Option<String>,
+    behind: Option<String>,
+    /// The asset files' size totals; none when there is no asset file or a size is not known.
+    binary: Option<BinaryView>,
+    /// The distinct authors of the revisions listed ("3+" when the walk had more); none when the history failed.
+    contributors: Option<String>,
     /// The badge for the files others hold locks on that the merge changes; none when none is locked or the locks
     /// were not read in time.
     locked: Option<String>,
@@ -134,8 +155,14 @@ async fn view(
     let view = opened.view(&portal);
     let repo_href = view.href;
     let href = |base: &str, head: &str| format!("{repo_href}/compare?base={}&head={}", query_value(base), query_value(head));
+    let default_name = &opened.default_branch.name;
+    let names = std::iter::once(default_name.clone())
+        .chain(opened.branches.entries.iter().map(|branch| branch.name.clone()).filter(|name| name != default_name))
+        .collect();
     let mut model = ComparePage {
         title: format!("Compare · {}", view.name),
+        names,
+        names_cut: opened.branches.cut,
         user: signed_in(&portal, Some(&session)).await,
         repo_name: view.name,
         swap: if head.is_empty() { String::new() } else { href(&head, &base) },
@@ -214,11 +241,12 @@ async fn compared(
         let repository = locks.repository?;
         held_within(locks.portal, locks.session, repository, &source.name).await
     };
-    let (merged, files, history, held) = tokio::join!(
+    let (merged, files, history, held, divergence) = tokio::join!(
         merge_diff(repo, target.latest.clone(), source.latest.clone()),
         files,
         source_history(repo, Some(source), source.latest.clone(), fork),
         held,
+        divergence_within(repo, source, target),
     );
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
@@ -232,13 +260,17 @@ async fn compared(
         fork_unknown: !forked,
         merge: Some(Merge { target: target.name.clone(), mergeable: Mergeable::from(mergeability) }),
         locked: held.and_then(|held| held.on(changed.as_ref()).badge()),
+        ahead: divergence.map(|moved| moved.ahead.label()),
+        behind: divergence.map(|moved| moved.behind.label()),
         ..model
     };
     let model = match history {
         Ok(history) => {
             let revisions = Count { revisions: history.revisions.len(), more: history.more }.label();
             let names = authors(accounts, &history).await;
-            ComparePage { rows: rows(&history, repo_href, &names, now_ms()), revisions, ..model }
+            let distinct = history.revisions.iter().map(|revision| revision.created_by.as_str()).collect::<HashSet<_>>();
+            let contributors = Some(Count { revisions: distinct.len(), more: history.more }.label());
+            ComparePage { rows: rows(&history, repo_href, &names, now_ms()), revisions, contributors, ..model }
         }
         Err(error) => {
             tracing::warn!("the revisions of {:?} could not be read: {error}", source.name);
@@ -246,13 +278,32 @@ async fn compared(
         }
     };
     match files {
-        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed }, count, .. }, late, cut, .. }) => {
+        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed, binary }, count, .. }, late, cut, .. }) => {
             let undiffed = count.saturating_sub(diffs.len());
-            ComparePage { count, added, removed, files, sections: diffs, undiffed, late, cut, ..model }
+            let binary = binary.filter(|binary| binary.files > 0).map(|Binary { added, removed, .. }| {
+                BinaryView { added: size(added), removed: size(removed) }
+            });
+            ComparePage { count, added, removed, files, sections: diffs, undiffed, late, cut, binary, ..model }
         }
         Err(error) => {
             tracing::warn!("the diff of {:?} from {:?} could not be read: {error}", source.name, target.name);
             ComparePage { files_failed: true, ..model }
+        }
+    }
+}
+
+/// How far `source` has moved from `target` since it forked from it, read within [`COUNT_BUDGET`]; none when it did
+/// not fork from `target`, or the walks failed or ran late, so the page leaves the counts out.
+async fn divergence_within(repo: &Repo<'_>, source: &Branch, target: &Branch) -> Option<Divergence> {
+    match tokio::time::timeout(COUNT_BUDGET, repo.divergence(source, target)).await {
+        Ok(Ok(divergence)) => divergence,
+        Ok(Err(error)) => {
+            tracing::warn!("how far {:?} moved from {:?} could not be read: {error}", source.name, target.name);
+            None
+        }
+        Err(_) => {
+            tracing::warn!("how far {:?} moved from {:?} was not read within {COUNT_BUDGET:?}", source.name, target.name);
+            None
         }
     }
 }
