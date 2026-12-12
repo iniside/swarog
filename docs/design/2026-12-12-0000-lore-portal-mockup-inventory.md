@@ -158,7 +158,7 @@ The "Lock states of this card" panel (131-159) is a gallery of lockbox states, n
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| Two-column grid with a right sidebar | 85, 130 | 11-43, the right column empty (42) | differs — right column empty, pending the owner's decision (revert the grid until Referenced in exists?) |
+| Two-column grid with a right sidebar | 85, 130 | 11-43, the right column empty (42) | differs — right column empty until Referenced in exists; the owner keeps the grid (2026-12-12) |
 | Copy path | 81 | 9 | ok |
 | Download | 82 | none | missing |
 | History button | none | 8 | extra |

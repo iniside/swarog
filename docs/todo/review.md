@@ -226,6 +226,12 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
   Owner, 2026-12-12: `review.create` requires `write` on the repository (every op asks for `read` today), and the
   portal disables New merge request with "Needs write access" (portal `repo.html:29-31`).
   [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
+- [ ] **Mentions in merge request descriptions** [C: review]
+  The new merge request help says "Markdown supported." (portal `merge-request-new.html:38`); the mockup's says
+  "Markdown. Mention people with @ and merge requests with !." (`new-merge-request.html:131`). `create` and `edit`
+  resolve no mentions in the description (only `comment` and `review` call `resolve_mentions`,
+  `modules/review/src/service.rs:627,700`), and nothing links `!N` in a body. The help text follows once both exist.
+  [New merge request](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#new-merge-request).
 
 ### Deferred
 

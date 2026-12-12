@@ -470,7 +470,7 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   Lore has no preview RPC, no lockable attribute, no machine on `Lock`, and BranchRevisionList takes no path
   filter. Lock button: decided (owner, 2026-12-12), see "Lock and release from the portal".
   The two-column grid has an empty right column (`file-asset.html:42`): the mockup's holds only the lock-states gallery
-  and Referenced in (D); the owner decides whether to revert the grid until Referenced in exists. Download (B); the
+  and Referenced in (D); the owner keeps the grid (2026-12-12). Download (B); the
   portal keeps a History button the mockup lacks.
   Mockup `file-asset.html:82-167`; portal `file-asset.html:8-43`. `loreapi::Lock` has no lock id and no machine
   (`api/lore/api/src/lib.rs:159-175`); file history needs a revision list filtered by path, which Lore's list
