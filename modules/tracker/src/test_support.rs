@@ -68,6 +68,10 @@ impl FakeAuthz {
         self.on.lock().unwrap().insert((user.into(), project.into()), role.into());
     }
 
+    pub(crate) fn revokes(&self, user: &str, project: &str) {
+        self.on.lock().unwrap().remove(&(user.to_string(), project.to_string()));
+    }
+
     pub(crate) fn role_on(&self, user: &str, project: &str) -> Option<String> {
         self.on.lock().unwrap().get(&(user.to_string(), project.to_string())).cloned()
     }

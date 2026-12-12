@@ -54,8 +54,6 @@ async fn each_field_filter_keeps_only_the_items_holding_its_value() {
         new.flags = vec!["security".into(), "unconfirmed".into()];
         new.area = area.id.clone();
         new.owner = "Bob#0002".into();
-        new.delegate = "Bob#0002".into();
-        new.on_behalf_of = "Bob#0002".into();
         new.model = "opus".into();
     })
     .await;
@@ -65,7 +63,6 @@ async fn each_field_filter_keeps_only_the_items_holding_its_value() {
         .set_state(who(ALICE), full.key.clone(), version, STATE_IN_PROGRESS.into(), none(), none(), none())
         .await
         .unwrap();
-    items(&f).claim(who(ALICE), full.key.clone(), "Bob#0002".into(), String::new(), 0).await.unwrap();
     let only_full = vec![full.key.clone()];
     for query in [
         "state:in-progress",
@@ -76,9 +73,6 @@ async fn each_field_filter_keeps_only_the_items_holding_its_value() {
         &format!("area:{}", area.id),
         "area:backend",
         "owner:Bob#0002",
-        "delegate:Bob#0002",
-        "claimed_for:Bob#0002",
-        "on_behalf_of:Bob#0002",
         "model:opus",
     ] {
         assert_eq!(keys(&f, &p, query).await, only_full, "{query}");
@@ -87,6 +81,38 @@ async fn each_field_filter_keeps_only_the_items_holding_its_value() {
     assert_eq!(keys(&f, &p, "owner:Alice#0001").await, vec![plain.key.clone()]);
     assert_eq!(keys(&f, &p, "state:open type:feature").await, Vec::<String>::new());
     assert_eq!(keys(&f, &p, "").await, vec![full.key.clone(), plain.key.clone()]);
+}
+
+#[tokio::test]
+async fn each_user_field_filter_reads_its_own_column() {
+    let f = fixture().await;
+    let p = project(&f, "LSU", true).await;
+    // One item per user field, BOB in that field alone.
+    let owner = create(&f, &p, "owner wombat", |new| new.owner = "Bob#0002".into()).await;
+    let delegate = create(&f, &p, "delegate quokka", |new| new.delegate = "Bob#0002".into()).await;
+    // An on_behalf_of item is owned by that user unless an owner is named.
+    let on_behalf_of = create(&f, &p, "behalf numbat", |new| {
+        new.on_behalf_of = "Bob#0002".into();
+        new.owner = "Alice#0001".into();
+    })
+    .await;
+    let claimed_for = create(&f, &p, "claimed bilby", |_| {}).await;
+    items(&f).claim(who(ALICE), claimed_for.key.clone(), "Bob#0002".into(), String::new(), 0).await.unwrap();
+    for (field, item) in [("owner", &owner), ("delegate", &delegate), ("on_behalf_of", &on_behalf_of), ("claimed_for", &claimed_for)] {
+        assert_eq!(keys(&f, &p, &format!("{field}:Bob#0002")).await, vec![item.key.clone()], "{field}");
+    }
+}
+
+#[tokio::test]
+async fn has_claimed_for_needs_claimed_for_not_only_a_claim() {
+    let f = fixture().await;
+    let p = project(&f, "PRC", true).await;
+    let own = create(&f, &p, "own claim", |_| {}).await;
+    items(&f).claim(who(ALICE), own.key.clone(), String::new(), String::new(), 0).await.unwrap();
+    let for_bob = create(&f, &p, "claim for bob", |_| {}).await;
+    items(&f).claim(who(ALICE), for_bob.key.clone(), "Bob#0002".into(), String::new(), 0).await.unwrap();
+    assert_eq!(keys(&f, &p, "has:claimed_for").await, vec![for_bob.key.clone()]);
+    assert_eq!(keys(&f, &p, "no:claimed_for").await, vec![own.key.clone()]);
 }
 
 #[tokio::test]
