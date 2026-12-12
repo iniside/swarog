@@ -1,0 +1,11 @@
+{#- A branch picker for a GET or POST form, `names` from branch_names::picker_names: a select over the names, the value
+    kept selected when it is not one of them, or a free-text input when the listing is cut. `required` marks the
+    select as required. Used by the compare bar and the new merge request form. #}
+{%- macro branch(name, label, aria, value, names, cut, required) %}
+          <label class="refpicker"><span class="k">{{ label }}</span>
+          {%- if cut %}<input class="input mono" name="{{ name }}" aria-label="{{ aria }}" value="{{ value }}">
+          {%- else %}<select class="select mono" name="{{ name }}" aria-label="{{ aria }}"{% if required %} required{% endif %}>
+            {%- if not value %}<option value="" selected>Choose a branch</option>{% elif value not in names %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+            {%- for option in names %}<option value="{{ option }}"{% if option == value %} selected{% endif %}>{{ option }}</option>{% endfor %}</select>
+          {%- endif %}</label>
+{%- endmacro %}

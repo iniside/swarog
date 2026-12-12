@@ -16,11 +16,13 @@ use axum::routing::get;
 use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
 use serde::{Deserialize, Serialize};
+use tonic::codegen::Bytes;
 
+use crate::branch_names::picker_names;
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, COUNT_BUDGET};
 use crate::history_pages::READS_TIME;
 use crate::lore::browse::{BrowseError, Repo};
-use crate::lore::history::{Count, Divergence};
+use crate::lore::history::{Count, HistoryQuery, HISTORY_PAGE};
 use crate::lock_rows::{changed, held_within};
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
@@ -96,8 +98,9 @@ struct ComparePage {
     /// Both branches were read and differ: the page shows the comparison.
     compared: bool,
     merge: Option<Merge>,
-    /// `head`'s revisions since it forked from `base` and `base`'s since then ("100+" past a walk's page); none when
-    /// `head` did not fork from `base` or the walks failed or missed [`COUNT_BUDGET`].
+    /// `head`'s revisions since it forked from `base` (the Revisions panel's count) and `base`'s since then ("100+"
+    /// past a walk's page); both none when `head` did not fork from `base`, the history failed, or the behind walk
+    /// failed or missed [`COUNT_BUDGET`].
     ahead: Option<String>,
     behind: Option<String>,
     /// The asset files' size totals; none when there is no asset file or a size is not known.
@@ -155,10 +158,7 @@ async fn view(
     let view = opened.view(&portal);
     let repo_href = view.href;
     let href = |base: &str, head: &str| format!("{repo_href}/compare?base={}&head={}", query_value(base), query_value(head));
-    let default_name = &opened.default_branch.name;
-    let names = std::iter::once(default_name.clone())
-        .chain(opened.branches.entries.iter().map(|branch| branch.name.clone()).filter(|name| name != default_name))
-        .collect();
+    let names = picker_names(&opened.default_branch, &opened.branches.entries);
     let mut model = ComparePage {
         title: format!("Compare · {}", view.name),
         names,
@@ -241,12 +241,12 @@ async fn compared(
         let repository = locks.repository?;
         held_within(locks.portal, locks.session, repository, &source.name).await
     };
-    let (merged, files, history, held, divergence) = tokio::join!(
+    let (merged, files, history, held, behind) = tokio::join!(
         merge_diff(repo, target.latest.clone(), source.latest.clone()),
         files,
-        source_history(repo, Some(source), source.latest.clone(), fork),
+        source_history(repo, Some(source), source.latest.clone(), fork.clone()),
         held,
-        divergence_within(repo, source, target),
+        behind_within(repo, target, fork),
     );
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
@@ -260,8 +260,6 @@ async fn compared(
         fork_unknown: !forked,
         merge: Some(Merge { target: target.name.clone(), mergeable: Mergeable::from(mergeability) }),
         locked: held.and_then(|held| held.on(changed.as_ref()).badge()),
-        ahead: divergence.map(|moved| moved.ahead.label()),
-        behind: divergence.map(|moved| moved.behind.label()),
         ..model
     };
     let model = match history {
@@ -270,7 +268,11 @@ async fn compared(
             let names = authors(accounts, &history).await;
             let distinct = history.revisions.iter().map(|revision| revision.created_by.as_str()).collect::<HashSet<_>>();
             let contributors = Some(Count { revisions: distinct.len(), more: history.more }.label());
-            ComparePage { rows: rows(&history, repo_href, &names, now_ms()), revisions, contributors, ..model }
+            // Ahead is the Revisions panel's count; the strip shows it only beside a behind count.
+            let ahead = behind.is_some().then(|| revisions.clone());
+            let behind = behind.map(|behind| behind.label());
+            let rows = rows(&history, repo_href, &names, now_ms());
+            ComparePage { rows, revisions, contributors, ahead, behind, ..model }
         }
         Err(error) => {
             tracing::warn!("the revisions of {:?} could not be read: {error}", source.name);
@@ -292,17 +294,20 @@ async fn compared(
     }
 }
 
-/// How far `source` has moved from `target` since it forked from it, read within [`COUNT_BUDGET`]; none when it did
-/// not fork from `target`, or the walks failed or ran late, so the page leaves the counts out.
-async fn divergence_within(repo: &Repo<'_>, source: &Branch, target: &Branch) -> Option<Divergence> {
-    match tokio::time::timeout(COUNT_BUDGET, repo.divergence(source, target)).await {
-        Ok(Ok(divergence)) => divergence,
+/// `target`'s revisions since `fork`, `head`'s fork point from it, walked from `target`'s latest within
+/// [`COUNT_BUDGET`]; none without a fork point, or when the walk failed or ran late, so the page leaves the strip's
+/// ahead and behind out.
+async fn behind_within(repo: &Repo<'_>, target: &Branch, fork: Option<Bytes>) -> Option<Count> {
+    let fork = fork?;
+    let query = HistoryQuery { source: Some(target.latest.clone()), target: Some(fork), limit: HISTORY_PAGE, ..Default::default() };
+    match tokio::time::timeout(COUNT_BUDGET, repo.history(query)).await {
+        Ok(Ok(history)) => Some(Count { revisions: history.revisions.len(), more: history.more }),
         Ok(Err(error)) => {
-            tracing::warn!("how far {:?} moved from {:?} could not be read: {error}", source.name, target.name);
+            tracing::warn!("how far {:?} moved since the fork could not be read: {error}", target.name);
             None
         }
         Err(_) => {
-            tracing::warn!("how far {:?} moved from {:?} was not read within {COUNT_BUDGET:?}", source.name, target.name);
+            tracing::warn!("how far {:?} moved since the fork was not read within {COUNT_BUDGET:?}", target.name);
             None
         }
     }

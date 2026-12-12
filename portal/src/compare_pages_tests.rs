@@ -68,7 +68,7 @@ async fn two_branches_show_a_clean_merge_their_files_and_the_revisions_since_the
     assert!(!body.contains("Change 2"), "the fork point is not the head's own revision: {body}");
     assert!(!body.contains("fork point unknown"), "{body}");
     let histories = f.lore.state.lock().unwrap().histories.clone();
-    assert_eq!(histories.len(), 3, "one history read for the revisions, one each for ahead and behind");
+    assert_eq!(histories.len(), 2, "one history read for the revisions and ahead, one for behind");
     assert!(!body.contains("binary added") && !body.contains("binary removed"), "no asset file, no binary totals: {body}");
     assert!(body.contains(r#"<nav class="crumbs" aria-label="Breadcrumbs"><a href="/repositories">Repositories</a><span class="sep">/</span>"#), "{body}");
     assert!(body.contains("<h1>Compare changes</h1>"), "{body}");
@@ -370,6 +370,19 @@ async fn a_history_that_fails_leaves_the_contributors_out() {
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("contributor"), "{body}");
+    assert!(!body.contains("ahead") && !body.contains("behind"), "no history, no ahead and so no behind: {body}");
+}
+
+#[tokio::test]
+async fn a_behind_walk_that_fails_leaves_ahead_and_behind_out_and_keeps_the_revisions() {
+    let f = setup("topic").await;
+    // The behind walk starts at main's latest revision, which the fake has no revision for.
+    f.lore.state.lock().unwrap().branches[0].latest = sig(9);
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("ahead") && !body.contains("behind"), "a failed count is left out, never a wrong number: {body}");
+    assert!(body.contains("Change 5") && body.contains("3 revisions"), "the Revisions panel keeps its count: {body}");
+    assert!(strip(&body).contains("<span>file changed</span>"), "{body}");
 }
 
 /// An asset at `path` changed by `action`, its sides the blobs under the hashes `from` and `to`.

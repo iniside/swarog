@@ -16,17 +16,10 @@
       <div class="banner err" style="margin-bottom: 12px"><div class="grow">The branch <span class="mono">{{ name }}</span> could not be read right now. Try again later.</div></div>
       {%- endif %}
 {%- endmacro %}
-{% macro refpicker(name, label, value, names, cut) %}
-          <label class="refpicker"><span class="k">{{ label }}</span>
-          {%- if cut %}<input class="input mono" name="{{ name }}" aria-label="{{ label }}" value="{{ value }}">
-          {%- else %}<select class="select mono" name="{{ name }}" aria-label="{{ label }}">
-            {%- if not value %}<option value="" selected>Choose a branch</option>{% elif value not in names %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
-            {%- for option in names %}<option value="{{ option }}"{% if option == value %} selected{% endif %}>{{ option }}</option>{% endfor %}</select>
-          {%- endif %}</label>
-{%- endmacro %}
 {% block crumbs %}<a href="/repositories">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur">Compare</span>{% endblock %}
 {% block content %}
 {%- from "mergeability-text.html" import says, tone %}
+{%- from "branch-select.html" import branch %}
       <div class="page-head">
         <div class="grow">
           <h1>Compare changes</h1>
@@ -41,9 +34,9 @@
       <div class="panel" aria-label="Compare">
         <form method="get" action="{{ repo_href }}/compare">
         <div class="cmp-bar">
-          {{- refpicker("base", "Base", base, names, names_cut) }}
+          {{- branch("base", "Base", "Base", base, names, names_cut, false) }}
           <span class="dim">…</span>
-          {{- refpicker("head", "Head", head, names, names_cut) }}
+          {{- branch("head", "Head", "Head", head, names, names_cut, false) }}
           <button class="btn sm" type="submit">Compare</button>
           {%- if swap %}
           <a class="btn sm ghost" href="{{ swap }}">Swap</a>

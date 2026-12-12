@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use lore_wire::lore::model::v1::Branch;
 
-use crate::branch_names::id_of;
+use crate::branch_names::{id_of, picker_names};
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, Opened};
 use crate::gateway::review::NewMergeRequest;
 use crate::gateway::{OpError, LOCK_PAGE};
@@ -174,10 +174,7 @@ async fn render(portal: &Portal, session: &Session, id: &str, model: NewPage, st
 async fn filled(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_>, model: NewPage, status: StatusCode) -> Response {
     let base = if model.base.is_empty() { opened.default_branch.name.clone() } else { model.base.clone() };
     let view = opened.view(portal);
-    let default_name = &opened.default_branch.name;
-    let names = std::iter::once(default_name.clone())
-        .chain(opened.branches.entries.iter().map(|branch| branch.name.clone()).filter(|name| name != default_name))
-        .collect();
+    let names = picker_names(&opened.default_branch, &opened.branches.entries);
     let compare_href = format!("{}/compare?base={}&head={}", view.href, query_value(&base), query_value(&model.head));
     let label_chips = comma_list(&model.labels);
     let (merge, locked) = merging(portal, session, id, opened, &base, &model.head).await;
