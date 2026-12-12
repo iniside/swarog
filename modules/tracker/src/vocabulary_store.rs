@@ -102,6 +102,18 @@ pub(crate) async fn values(pipe: &Pipe, kind: Kind) -> Result<Vec<ValueRow>, Err
     Ok(rows.iter().map(ValueRow::from_row).collect())
 }
 
+/// How many items hold each value of `kind`, by value name; a value no item holds is absent. An exact
+/// `count(*)` over `tracker.items` per value: no index serves it, so it scans the items table.
+pub(crate) async fn holder_counts(pipe: &Pipe, kind: Kind) -> Result<std::collections::HashMap<String, i64>, Error> {
+    let sql = match kind {
+        Kind::Type => "SELECT type, count(*) FROM tracker.items GROUP BY type",
+        Kind::Priority => "SELECT priority, count(*) FROM tracker.items WHERE priority IS NOT NULL GROUP BY priority",
+        Kind::Flag => "SELECT f, count(*) FROM tracker.items, unnest(flags) AS f GROUP BY f",
+    };
+    let rows = pipe.query(sql, &[]).await?;
+    Ok(rows.iter().map(|row| (row.get::<_, String>(0), row.get::<_, i64>(1))).collect())
+}
+
 /// What a vocabulary write answers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {

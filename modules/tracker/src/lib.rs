@@ -6,6 +6,7 @@
 //! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
 //! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`, the vocabulary read `vocabulary.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
 
+mod admin;
 mod area_store;
 mod areas;
 pub mod conformance;
@@ -35,8 +36,9 @@ mod service;
 mod store;
 mod vocabulary;
 mod vocabulary_schema;
-#[cfg_attr(not(test), expect(dead_code, reason = "the vocabulary provider is not written yet"))]
 mod vocabulary_store;
+#[cfg(test)]
+mod admin_tests;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
@@ -187,6 +189,9 @@ impl Module for Tracker {
             opsapi::DESCRIBE_SLOT,
             opsapi::DescribeManifest::concat([trackerrpc::user_rpc::describe(), trackerrpc::items_rpc::describe()]),
         );
+        // The vocabulary page, contributed unconditionally: whichever process hosts tracker serves it.
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::TrackerAdmin::new(self.store().pipe.clone()));
+        ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         ctx.bus().on_tx(purge::USER_DELETED_SUB, &accountsevents::USER_DELETED, purge::on_user_deleted);
         ctx.bus().on_tx(purge::PURGE_SWEEP_SUB, &schedulerevents::FIRED, purge::on_fired);
         Ok(())

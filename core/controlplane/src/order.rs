@@ -9,6 +9,7 @@ pub mod platform_nav {
     pub const MAIL: i32 = 20;
     pub const SCHEDULER: i32 = 30;
     pub const CONFIG: i32 = 40;
+    pub const TRACKER: i32 = 45;
     pub const AUDIT: i32 = 50;
     pub const EVENTS: i32 = 60;
 }

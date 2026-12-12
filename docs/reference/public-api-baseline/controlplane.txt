@@ -217,6 +217,7 @@ pub const controlplane::order::platform_nav::CONFIG: i32
 pub const controlplane::order::platform_nav::EVENTS: i32
 pub const controlplane::order::platform_nav::MAIL: i32
 pub const controlplane::order::platform_nav::SCHEDULER: i32
+pub const controlplane::order::platform_nav::TRACKER: i32
 pub mod controlplane::order::user_column
 pub const controlplane::order::user_column::CHARACTERS: i32
 pub const controlplane::order::user_column::WALLET: i32
