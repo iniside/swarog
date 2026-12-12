@@ -250,7 +250,7 @@ Split by the lead (2026-12-12) to fit one agent each:
 - Docs: `PORTAL_DISPLAY_NAME` in `scripts/lib/portal.sh` env docs and `docs/reference` where portal env vars are listed.
 - Tests: `auth/tests.rs`, `browse_pages_tests.rs`.
 - **Step 10 split (2026-12-12).** The portal has no request id yet (no `x-request-id` anywhere in `portal/src`), so
-  the error part is its own mechanism. Order: 10a, 10b, 10c.
+  the error part is its own mechanism. Order: 10a, 10b, 10c, 10d1, 10d2.
 - **Step 10a** — sign-in: the "Finishing sign-in" interim page (mockup `sign-in.html:38-55`) between the callback
   and the redirect, and optional `PORTAL_DISPLAY_NAME` for the sign-in h1 (else the deployment name), with its
   env docs. Tests in `auth/tests.rs`.
@@ -259,6 +259,19 @@ Split by the lead (2026-12-12) to fit one agent each:
   code and request id"). Tests in `browse_pages_tests.rs`.
 - **Step 10c** — the stale banner with a Retry link where a page shows partial data: the count-budget miss of Step 3
   and the Query fallback of Step 9b (`states.html` stale panel). Tests beside the pages it touches.
+- **Step 10d** (added 2026-12-12, owner: "dopisz 10d i zrob") — every read the portal leaves out or replaces when it
+  fails or misses `COUNT_BUDGET` (or another read budget) marks the page partial, so the 10c banner shows for any
+  partial page. One shared helper for budgeted reads calls `request_id::left_out` on a miss; the reads move to it
+  instead of a call added by hand at each site. Sites (10c report): `browse_pages.rs` repository open counts, MR state
+  counts and the bell's inbox read; `compare_pages.rs`; `history_pages.rs` (counts and the head-count deadline);
+  `lock_rows.rs`; `locks_pages.rs`; `merge_box.rs`; `merge_request_new.rs`; `merge_request_pages.rs`;
+  `merge_request_revisions.rs`; `merge_request_files.rs`; `file_highlight.rs` (`READS_BUDGET`). A definite
+  NotFound is an answer, not a miss. Tests: one per page family, banner on a miss and none when read. Split by file
+  count:
+  - **Step 10d1** — the helper, then `browse_pages.rs`, `lock_rows.rs`, `locks_pages.rs`, `compare_pages.rs`,
+    `history_pages.rs`.
+  - **Step 10d2** — `merge_box.rs`, `merge_request_new.rs`, `merge_request_pages.rs`, `merge_request_revisions.rs`,
+    `merge_request_files.rs`, `file_highlight.rs`.
 
 ### Step 11 — Close-out [lead, inline docs]
 
