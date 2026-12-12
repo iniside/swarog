@@ -4,6 +4,7 @@
 //! D6 page. The cross-repository list's New merge request opens `/merge-requests/new`, a pick of the repositories
 //! `lore.list` names with `write` (review.create needs it), each linking its new merge request form.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::rejection::QueryRejection;
@@ -14,7 +15,7 @@ use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::branch_names::{ends_of, name_in, name_past_the_cut, names, names_by_repository};
-use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, COUNT_BUDGET};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts};
 use crate::lore::browse::BrowseError;
 use crate::lore::{RepositoryId, LISTING_CAP};
@@ -79,11 +80,40 @@ async fn pick(State(portal): State<Arc<Portal>>, Extension(session): Extension<A
     page(&portal, "merge-request-pick.html", &model)
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ListParams {
     tab: Option<String>,
     who: Option<String>,
     cursor: Option<String>,
+    /// The cursors of the pages before this one, oldest first, the first page's left out ([`trail_of`]).
+    trail: Option<String>,
+    /// The Repository filter: a repository id (the cross-repository list only).
+    repo: Option<String>,
+    /// The Author and Reviewer filters: user ids.
+    author: Option<String>,
+    reviewer: Option<String>,
+}
+
+/// The Repository, Author and Reviewer filters asked for; each empty one keeps every merge request.
+#[derive(Clone, Default)]
+struct Picked {
+    /// A repository id, as hex.
+    repository: String,
+    author: String,
+    reviewer: String,
+}
+
+/// `trail` as the query carries it: each cursor with `%` and `,` escaped, joined by `,`.
+fn trail_text(trail: &[String]) -> String {
+    trail.iter().map(|cursor| cursor.replace('%', "%25").replace(',', "%2C")).collect::<Vec<_>>().join(",")
+}
+
+/// The cursors [`trail_text`] carries; none for an empty text.
+fn trail_of(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.split(',').map(|cursor| cursor.replace("%2C", ",").replace("%25", "%")).collect()
 }
 
 /// Whose merge requests the cross-repository list keeps.
@@ -105,12 +135,14 @@ impl Who {
         }
     }
 
-    /// The filter of `state` this keeps for the user `user_id`.
-    fn filter<'a>(self, user_id: &'a str, state: &'a str) -> ListFilter<'a> {
+    /// The filter of `state` this keeps for the user `user_id`, narrowed by `picked`: Mine keeps the user as the
+    /// author and Review requested as the reviewer over the picked one.
+    fn filter<'a>(self, user_id: &'a str, state: &'a str, picked: &'a Picked) -> ListFilter<'a> {
+        let base = ListFilter { repository: &picked.repository, state, author_id: &picked.author, reviewer_id: &picked.reviewer };
         match self {
-            Who::Review => ListFilter { state, reviewer_id: user_id, ..ListFilter::default() },
-            Who::Mine => ListFilter { state, author_id: user_id, ..ListFilter::default() },
-            Who::All => ListFilter { state, ..ListFilter::default() },
+            Who::Review => ListFilter { reviewer_id: user_id, ..base },
+            Who::Mine => ListFilter { author_id: user_id, ..base },
+            Who::All => base,
         }
     }
 }
@@ -120,18 +152,26 @@ struct Asked {
     tab: &'static str,
     who: Who,
     cursor: String,
+    /// The cursors of the pages before this one ([`ListParams::trail`]); empty on the first two pages.
+    trail: Vec<String>,
+    picked: Picked,
 }
 
 /// A query that does not parse, or names an unknown tab or filter, asks for the default (open, review requested):
 /// the list page always renders.
 fn asked(params: Result<Query<ListParams>, QueryRejection>) -> Asked {
-    let ListParams { tab, who, cursor } = match params {
+    let ListParams { tab, who, cursor, trail, repo, author, reviewer } = match params {
         Ok(Query(params)) => params,
-        Err(_) => ListParams { tab: None, who: None, cursor: None },
+        Err(_) => ListParams::default(),
     };
     let tab = TABS.into_iter().map(|(key, _)| key).find(|key| tab.as_deref() == Some(*key)).unwrap_or("open");
     let who = Who::EVERY.into_iter().find(|w| who.as_deref() == Some(w.key())).unwrap_or(Who::Review);
-    Asked { tab, who, cursor: cursor.unwrap_or_default() }
+    let cursor = cursor.unwrap_or_default();
+    // A trail without a cursor names no page: the first page has none.
+    let trail = if cursor.is_empty() { Vec::new() } else { trail_of(&trail.unwrap_or_default()) };
+    let user = |id: Option<String>| id.map(|id| id.trim().to_string()).unwrap_or_default();
+    let repository = repo.as_deref().and_then(RepositoryId::parse).map(|id| id.hex()).unwrap_or_default();
+    Asked { tab, who, cursor, trail, picked: Picked { repository, author: user(author), reviewer: user(reviewer) } }
 }
 
 /// One state tab or filter button.
@@ -173,11 +213,17 @@ struct Lists {
     tabs: Vec<Link>,
     /// The Review requested, Mine and All buttons of the cross-repository list.
     who: Vec<Link>,
+    /// The filter form: its target, the state and button it keeps, and its selects.
+    action: String,
+    hidden: Vec<Hidden>,
+    selects: Vec<Select>,
     rows: Vec<Row>,
     state: &'static str,
     total: i64,
-    /// The repository the foot names, on a repository's own list.
+    /// The repository the foot names: on a repository's own list, or the Repository filter's.
     place: Option<String>,
+    /// With a Repository filter, how many more the other repositories hold ([`Input::elsewhere`]).
+    elsewhere: Option<i64>,
     newer: Option<String>,
     older: Option<String>,
     /// The Recently merged panel: on the Open tab, when its read answered.
@@ -209,17 +255,102 @@ pub(crate) fn segment(text: &str) -> String {
     encode_path(text).replace('/', "%2F")
 }
 
-/// The list at `base` on state `tab`, with filter `who` when given, from `cursor` (empty: the first page).
-fn list_href(base: &str, tab: &str, who: Option<Who>, cursor: &str) -> String {
+/// The list at `base` on state `tab`, with filter `who` when given and the filters `picked`, from `cursor` (empty: the
+/// first page) after the pages of `trail`.
+fn list_href(base: &str, tab: &str, who: Option<Who>, picked: &Picked, cursor: &str, trail: &[String]) -> String {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("tab", tab);
     if let Some(who) = who {
         query.append_pair("who", who.key());
     }
+    for (key, value) in [("repo", &picked.repository), ("author", &picked.author), ("reviewer", &picked.reviewer)] {
+        if !value.is_empty() {
+            query.append_pair(key, value);
+        }
+    }
     if !cursor.is_empty() {
         query.append_pair("cursor", cursor);
+        if !trail.is_empty() {
+            query.append_pair("trail", &trail_text(trail));
+        }
     }
     format!("{base}?{}", query.finish())
+}
+
+/// The page before the asked one: none on the first page, the first page after the second, else the trail's last.
+fn newer(asked: &Asked, base: &str, who: Option<Who>) -> Option<String> {
+    if asked.cursor.is_empty() {
+        return None;
+    }
+    let (cursor, trail) = asked.trail.split_last().map_or(("", &[][..]), |(last, before)| (last.as_str(), before));
+    Some(list_href(base, asked.tab, who, &asked.picked, cursor, trail))
+}
+
+/// The page after the asked one, from `next`: its trail is the asked one's plus the asked cursor.
+fn older(asked: &Asked, base: &str, who: Option<Who>, next: &str) -> Option<String> {
+    if next.is_empty() {
+        return None;
+    }
+    let mut trail = asked.trail.clone();
+    if !asked.cursor.is_empty() {
+        trail.push(asked.cursor.clone());
+    }
+    Some(list_href(base, asked.tab, who, &asked.picked, next, &trail))
+}
+
+/// One option of a filter select.
+#[derive(Serialize)]
+struct Choice {
+    value: String,
+    label: String,
+    on: bool,
+}
+
+/// A filter select of the toolbar: its first option, `label` alone, keeps every merge request.
+#[derive(Serialize)]
+struct Select {
+    name: &'static str,
+    label: &'static str,
+    choices: Vec<Choice>,
+}
+
+/// A query value the filter form carries unchanged.
+#[derive(Serialize)]
+struct Hidden {
+    name: &'static str,
+    value: &'static str,
+}
+
+/// What a picked user no row of the page names shows: the page holds no handle for them.
+const CHOSEN_USER: &str = "the chosen user";
+
+/// The people a user filter offers: the caller `me` (id, handle) first, then the authors of `rows` by handle; the
+/// picked one, `picked`, drawn selected (review.list rows carry no reviewers, so the authors stand for them too).
+fn people<'a>(me: (&str, &str), rows: impl Iterator<Item = &'a MergeRequest>, picked: &str) -> Vec<Choice> {
+    let mut people: Vec<(String, String)> = Vec::new();
+    for mr in rows {
+        let known = mr.author_id == me.0 || people.iter().any(|(id, _)| *id == mr.author_id);
+        if !mr.author_id.is_empty() && !mr.author_handle.is_empty() && !known {
+            people.push((mr.author_id.clone(), mr.author_handle.clone()));
+        }
+    }
+    people.sort_by(|a, b| a.1.cmp(&b.1));
+    people.insert(0, (me.0.to_string(), me.1.to_string()));
+    if !picked.is_empty() && !people.iter().any(|(id, _)| id == picked) {
+        people.push((picked.to_string(), CHOSEN_USER.to_string()));
+    }
+    people.into_iter().map(|(value, label)| Choice { on: value == picked, value, label }).collect()
+}
+
+/// The Repository filter's choices: every repository of `names` by name, the picked one, `picked`, drawn selected.
+fn repositories(names: &HashMap<String, String>, picked: &str) -> Vec<Choice> {
+    let mut choices: Vec<Choice> =
+        names.iter().map(|(id, _)| Choice { value: id.clone(), label: name_of(names, id), on: id == picked }).collect();
+    if !picked.is_empty() && !names.contains_key(picked) {
+        choices.push(Choice { value: picked.to_string(), label: name_of(names, picked), on: true });
+    }
+    choices.sort_by(|a, b| a.label.cmp(&b.label));
+    choices
 }
 
 fn of(counts: &StateCounts, state: &str) -> i64 {
@@ -271,6 +402,13 @@ struct Input<'a> {
     listed: MergeRequestPage,
     merged: Option<Vec<MergeRequest>>,
     place: Option<String>,
+    /// With a Repository filter, the merge requests of the asked tab and filter in the other repositories; none
+    /// without one, or when their count failed or ran late.
+    elsewhere: Option<i64>,
+    /// The Repository filter's names, none on a repository's own list.
+    names: Option<&'a HashMap<String, String>>,
+    /// The caller's user id and handle, the first choice of the user filters.
+    me: (&'a str, &'a str),
     /// A cross row's repository name, none on a repository's own list.
     name: &'a dyn Fn(&str) -> Option<String>,
     /// A row's branch name by its repository and branch id.
@@ -283,15 +421,39 @@ fn plural(tab: &str) -> &str {
     if tab == "draft" { "drafts" } else { tab }
 }
 
+/// The toolbar's filter selects: Repository on the cross-repository list, then Author unless Mine fixes it and Reviewer
+/// unless Review requested does.
+fn selects(input: &Input<'_>) -> Vec<Select> {
+    let Input { asked, listed, merged, names, me, .. } = input;
+    let shown = || listed.items.iter().chain(merged.iter().flatten());
+    let mut selects = Vec::new();
+    if let Some(names) = names {
+        selects.push(Select { name: "repo", label: "Repository", choices: repositories(names, &asked.picked.repository) });
+    }
+    let cross = !input.who.is_empty();
+    if !(cross && asked.who == Who::Mine) {
+        selects.push(Select { name: "author", label: "Author", choices: people(*me, shown(), &asked.picked.author) });
+    }
+    if !(cross && asked.who == Who::Review) {
+        selects.push(Select { name: "reviewer", label: "Reviewer", choices: people(*me, shown(), &asked.picked.reviewer) });
+    }
+    selects
+}
+
 fn lists(input: Input<'_>) -> Lists {
-    let Input { asked, base, who, listed, merged, place, name, branch, now } = input;
+    let selects = selects(&input);
+    let Input { asked, base, who, listed, merged, place, elsewhere, name, branch, now, .. } = input;
     let filter = (!who.is_empty()).then_some(asked.who);
+    let mut hidden = vec![Hidden { name: "tab", value: asked.tab }];
+    if let Some(filter) = filter {
+        hidden.push(Hidden { name: "who", value: filter.key() });
+    }
     let tabs = TABS
         .into_iter()
         .map(|(key, label)| Link {
             label: label.to_string(),
             count: Some(of(&listed.counts, key)),
-            href: list_href(base, key, filter, ""),
+            href: list_href(base, key, filter, &asked.picked, "", &[]),
             on: key == asked.tab,
         })
         .collect();
@@ -304,7 +466,7 @@ fn lists(input: Input<'_>) -> Lists {
                 Who::All => format!("All {}", plural(asked.tab)),
             },
             count: counts.map(|counts| of(&counts, asked.tab)),
-            href: list_href(base, asked.tab, Some(w), ""),
+            href: list_href(base, asked.tab, Some(w), &asked.picked, "", &[]),
             on: w == asked.who,
         })
         .collect();
@@ -312,12 +474,16 @@ fn lists(input: Input<'_>) -> Lists {
     Lists {
         tabs,
         who,
+        action: base.to_string(),
+        hidden,
+        selects,
         rows,
         state: asked.tab,
         total: of(&listed.counts, asked.tab),
         place,
-        newer: (!asked.cursor.is_empty()).then(|| list_href(base, asked.tab, filter, "")),
-        older: (!listed.next_cursor.is_empty()).then(|| list_href(base, asked.tab, filter, &listed.next_cursor)),
+        elsewhere,
+        newer: newer(asked, base, filter),
+        older: older(asked, base, filter, &listed.next_cursor),
         merged: merged.map(|items| items.iter().map(|mr| row(mr, name(&mr.repository), branch, now)).collect()),
     }
 }
@@ -328,6 +494,22 @@ async fn counts(review: &Review<'_>, filter: ListFilter<'_>) -> Option<StateCoun
         Ok(page) => Some(page.counts),
         Err(error) => {
             tracing::warn!("a merge request filter could not be counted: {error}");
+            None
+        }
+    }
+}
+
+/// The merge requests of `state` that `filter` keeps, counted within [`COUNT_BUDGET`]; none when the read fails or
+/// runs late, so the foot leaves the count out, never shows a wrong one.
+async fn budgeted(review: &Review<'_>, filter: ListFilter<'_>, state: &str) -> Option<i64> {
+    match tokio::time::timeout(COUNT_BUDGET, review.list(&filter, "", 1)).await {
+        Ok(Ok(page)) => Some(of(&page.counts, state)),
+        Ok(Err(error)) => {
+            tracing::warn!("the merge requests past a repository filter could not be counted: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("the merge requests past a repository filter were not counted within {COUNT_BUDGET:?}");
             None
         }
     }
@@ -356,17 +538,27 @@ async fn across(
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
     let me = session.user_id.as_str();
-    let filter = asked.who.filter(me, asked.tab);
+    let picked = &asked.picked;
+    let filter = asked.who.filter(me, asked.tab, picked);
     let listed = review.list(&filter, &asked.cursor, PAGE);
     let others = futures::future::join_all(
         Who::EVERY.into_iter().filter(|w| *w != asked.who).map(|w| {
             let review = &review;
             let tab = asked.tab;
-            async move { (w, counts(review, w.filter(me, tab)).await) }
+            async move { (w, counts(review, w.filter(me, tab, picked)).await) }
         }),
     );
-    let merged = recent(&review, asked.tab, asked.who.filter(me, "merged"));
-    let (listed, others, merged, names) = tokio::join!(listed, others, merged, portal.gateway.repository_names(&token));
+    let merged = recent(&review, asked.tab, asked.who.filter(me, "merged", picked));
+    // The foot's "the other N are in other repositories": the same filter in every repository.
+    let unpicked = Picked { repository: String::new(), ..picked.clone() };
+    let across = async {
+        if picked.repository.is_empty() {
+            return None;
+        }
+        budgeted(&review, asked.who.filter(me, asked.tab, &unpicked), asked.tab).await
+    };
+    let (listed, others, merged, names, across) =
+        tokio::join!(listed, others, merged, portal.gateway.repository_names(&token), across);
     let listed = match listed {
         Ok(listed) => listed,
         Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
@@ -383,7 +575,23 @@ async fn across(
             None => (w, Some(listed.counts)),
         })
         .collect();
-    let lists = lists(Input { asked: &asked, base: "/merge-requests", who, listed, merged, place: None, name: &name, branch: &branch, now: now_ms() });
+    let total = of(&listed.counts, asked.tab);
+    let place = (!picked.repository.is_empty()).then(|| name_of(&names, &picked.repository));
+    let elsewhere = across.map(|across| (across - total).max(0));
+    let lists = lists(Input {
+        asked: &asked,
+        base: "/merge-requests",
+        who,
+        listed,
+        merged,
+        place,
+        elsewhere,
+        names: Some(&names),
+        me: (me, &session.handle),
+        name: &name,
+        branch: &branch,
+        now: now_ms(),
+    });
     let model = AcrossPage { title: "Merge requests", user: signed_in(&portal, Some(&session)).await, nav: asked.who.key(), readable, lists };
     page(&portal, "merge-requests.html", &model)
 }
@@ -394,15 +602,18 @@ async fn in_repository(
     Path(id): Path<String>,
     params: Result<Query<ListParams>, QueryRejection>,
 ) -> Response {
-    let asked = asked(params);
+    let mut asked = asked(params);
+    // A repository's own list has no Repository filter: its links never carry one.
+    asked.picked.repository.clear();
     let built = async {
         // The page's own list counts the open merge requests, drafts included, the tab shows.
         let opened = open_counting(&portal, Some(&session), &id, false).await?;
         let hex = RepositoryId::parse(&id).ok_or(BrowseError::NotFound)?.hex();
         let token = session.login.lock().await.access_token.clone();
         let review = portal.gateway.review(&token);
-        let filter = ListFilter { repository: &hex, state: asked.tab, ..ListFilter::default() };
-        let merged = ListFilter { repository: &hex, state: "merged", ..ListFilter::default() };
+        let picked = Picked { repository: hex.clone(), ..asked.picked.clone() };
+        let filter = Who::All.filter("", asked.tab, &picked);
+        let merged = Who::All.filter("", "merged", &picked);
         let (listed, merged) = tokio::join!(review.list(&filter, &asked.cursor, PAGE), recent(&review, asked.tab, merged));
         let listed = listed?;
         let mut branches = names(opened.branches.entries.iter().chain([&opened.default_branch]));
@@ -420,6 +631,9 @@ async fn in_repository(
             listed,
             merged,
             place: Some(repo.name.clone()),
+            elsewhere: None,
+            names: None,
+            me: (&session.user_id, &session.handle),
             name: &|_| None,
             branch: &|_, id| name_in(Some(&branches), id),
             now: now_ms(),

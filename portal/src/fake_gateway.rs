@@ -88,6 +88,8 @@ pub(crate) struct State {
     pub(crate) review_status_when: Option<fn(&serde_json::Value) -> bool>,
     /// Every `review.list` and `review.openCounts` call answers after this long.
     pub(crate) review_delay: Option<std::time::Duration>,
+    /// When set, `review_delay` holds back only the calls whose body this keeps.
+    pub(crate) review_delay_when: Option<fn(&serde_json::Value) -> bool>,
     /// The merge requests the review ops serve.
     pub(crate) reviews: review::Reviews,
     /// The notifications the inbox ops serve, for the caller of `reviews`.

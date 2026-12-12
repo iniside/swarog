@@ -545,7 +545,8 @@ async fn read_fault(fake: &FakeGateway, uri: &Uri, headers: &HeaderMap, body: &V
     let (review_status, delay) = {
         let state = fake.state.lock().unwrap();
         let applies = state.review_status_when.is_none_or(|when| when(body));
-        (state.review_status.clone().filter(|_| applies), state.review_delay)
+        let delays = state.review_delay_when.is_none_or(|when| when(body));
+        (state.review_status.clone().filter(|_| applies), state.review_delay.filter(|_| delays))
     };
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;

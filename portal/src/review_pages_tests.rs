@@ -20,7 +20,7 @@ use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
 
 use crate::auth::Timeouts;
-use crate::browse_pages::failed;
+use crate::browse_pages::{failed, COUNT_BUDGET};
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
@@ -581,6 +581,162 @@ async fn the_cursor_reaches_review_list_and_the_next_cursor_is_the_older_link() 
     assert!(page.contains(r#"<div class="tbl-foot">Showing 2 of "#), "a later page of a repository's list says how many of all it shows: {page}");
     let newer = format!(r#"<a class="btn sm" href="{}">Previous</a>"#, escaped(&format!("/r/{REPO}/merge-requests?tab=open")));
     assert!(page.contains(&newer), "{page}");
+}
+
+/// The `<select>` named `name` on `page`, none when the page draws none.
+fn select<'a>(page: &'a str, name: &str) -> Option<&'a str> {
+    let start = page.find(&format!(r#"<select class="select" name="{name}""#))?;
+    let end = page[start..].find("</select>").unwrap();
+    Some(&page[start..start + end])
+}
+
+/// The `review.list` calls that counted (limit 1).
+fn counted_lists(f: &Fixture) -> Vec<Call> {
+    f.lists().into_iter().filter(|c| c.body["limit"] == 1).collect()
+}
+
+/// A count of every repository, author and reviewer: the shell's counts and the filter buttons' each name the user.
+fn unfiltered(call: &Call) -> bool {
+    ["repository", "author_id", "reviewer_id"].iter().all(|key| field(call, key).is_empty())
+}
+
+#[tokio::test]
+async fn the_repository_filter_lists_one_repository_by_name_and_the_foot_counts_the_others() {
+    let f = fixture().await;
+    let (status, page) = f.page(&format!("/merge-requests?tab=open&who=all&repo={REPO}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine open", "Other open"]);
+    assert_eq!(field(&f.listed(), "repository"), REPO);
+    let repo = select(&page, "repo").expect("the Repository select");
+    assert!(repo.contains(&format!(r#"<option value="{REPO}" selected>Repository: game</option>"#)), "{repo}");
+    assert!(repo.contains(r#"<option value="">Repository</option>"#), "{repo}");
+    assert!(!repo.contains(&format!(">Repository: {REPO}<")), "the select shows names, never ids: {repo}");
+    assert!(
+        page.contains(r#"Showing 2 of 3 open in <span class="mono">game</span>. The other 1 is in other repositories."#),
+        "{page}"
+    );
+    let counted = counted_lists(&f);
+    assert!(counted.iter().any(unfiltered), "the count past the filter: {counted:?}");
+    assert!(counted.iter().any(|c| field(c, "repository") == REPO && field(c, "author_id") == USER_ID), "Mine keeps the filter: {counted:?}");
+    let tab = format!(r#"href="{}""#, escaped(&format!("/merge-requests?tab=merged&who=all&repo={REPO}")));
+    assert!(page.contains(&tab), "the tabs keep the filter: {page}");
+    let who = format!(r#"href="{}""#, escaped(&format!("/merge-requests?tab=open&who=mine&repo={REPO}")));
+    assert!(page.contains(&who), "the buttons keep the filter: {page}");
+    assert!(page.contains(r#"<input type="hidden" name="tab" value="open"><input type="hidden" name="who" value="all">"#), "{page}");
+    f.forget_calls();
+    let (_, page) = f.page(&format!("/merge-requests?tab=open&who=all&repo={OTHER}")).await;
+    rows(&page, &["Review open"]);
+    let repo = select(&page, "repo").unwrap();
+    assert!(repo.contains(&format!(r#"<option value="{OTHER}" selected>Repository: unknown repository</option>"#)), "{repo}");
+    assert!(page.contains(r#"Showing 1 of 3 open in <span class="mono">unknown repository</span>. The other 2 are in other repositories."#), "{page}");
+    f.forget_calls();
+    let (_, page) = f.page("/merge-requests?tab=open&who=all&repo=not-an-id").await;
+    rows(&page, &["Mine open", "Other open", "Review open"]);
+    assert_eq!(field(&f.listed(), "repository"), "");
+    assert!(!counted_lists(&f).iter().any(unfiltered), "no count past a filter that is not set: {:?}", counted_lists(&f));
+    assert!(!page.contains("other repositories"), "{page}");
+}
+
+#[tokio::test]
+async fn a_failed_or_late_count_past_the_repository_filter_leaves_the_others_out_of_the_foot() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "review backend down".to_string()));
+        state.review_status_when = Some(|body| body["limit"] == 1 && body["repository"] == "" && body["author_id"] == "" && body["reviewer_id"] == "");
+    }
+    let (status, page) = f.page(&format!("/merge-requests?tab=open&who=all&repo={REPO}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<div class="tbl-foot">2 open in <span class="mono">game</span>.<div class="pager">"#), "{page}");
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_delay = Some(COUNT_BUDGET * 5);
+        state.review_delay_when = Some(|body| body["limit"] == 1 && body["repository"] == "" && body["author_id"] == "" && body["reviewer_id"] == "");
+    }
+    let started = Instant::now();
+    let (status, page) = f.page(&format!("/merge-requests?tab=open&who=all&repo={REPO}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the count");
+    assert!(page.contains(r#"<div class="tbl-foot">2 open in <span class="mono">game</span>.<div class="pager">"#), "{page}");
+}
+
+#[tokio::test]
+async fn the_author_and_reviewer_filters_offer_the_caller_and_the_page_authors_and_reach_review_list() {
+    let f = fixture().await;
+    let (_, page) = f.page(&format!("/merge-requests?tab=open&who=all&author={BOB}")).await;
+    rows(&page, &["Other open", "Review open"]);
+    assert_eq!(field(&f.listed(), "author_id"), BOB);
+    let author = select(&page, "author").expect("the Author select");
+    let me = author.find(&format!(r#"<option value="{USER_ID}">Author: {HANDLE}</option>"#)).expect(author);
+    let bob = author.find(&format!(r#"<option value="{BOB}" selected>Author: Bob#5678</option>"#)).expect(author);
+    assert!(me < bob, "the caller comes first: {author}");
+    let reviewer = select(&page, "reviewer").expect("the Reviewer select under All");
+    assert!(reviewer.contains(&format!(r#"<option value="{BOB}">Reviewer: Bob#5678</option>"#)), "{reviewer}");
+    f.forget_calls();
+    let (_, page) = f.page(&format!("/merge-requests?tab=open&who=all&reviewer={USER_ID}")).await;
+    rows(&page, &["Review open"]);
+    assert_eq!(field(&f.listed(), "reviewer_id"), USER_ID);
+    assert!(select(&page, "reviewer").unwrap().contains(&format!(r#"<option value="{USER_ID}" selected>Reviewer: {HANDLE}</option>"#)), "{page}");
+    let (_, page) = f.page("/merge-requests?tab=open&who=all&reviewer=user-gone").await;
+    assert!(select(&page, "reviewer").unwrap().contains(r#"<option value="user-gone" selected>Reviewer: the chosen user</option>"#), "{page}");
+    let (_, page) = f.page("/merge-requests?tab=open&who=mine").await;
+    assert!(select(&page, "author").is_none(), "Mine fixes the author: {page}");
+    assert!(select(&page, "reviewer").is_some(), "{page}");
+    f.forget_calls();
+    let (_, page) = f.page(&format!("/merge-requests?tab=open&who=review&author={BOB}")).await;
+    assert!(select(&page, "reviewer").is_none(), "Review requested fixes the reviewer: {page}");
+    let listed = f.listed();
+    assert_eq!((field(&listed, "reviewer_id"), field(&listed, "author_id")), (USER_ID.to_string(), BOB.to_string()));
+}
+
+#[tokio::test]
+async fn a_repositorys_list_filters_by_author_and_reviewer_but_never_by_another_repository() {
+    let f = fixture().await;
+    let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=closed&reviewer={USER_ID}&repo={OTHER}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Review closed"]);
+    let listed = f.listed();
+    assert_eq!((field(&listed, "repository"), field(&listed, "reviewer_id")), (REPO.to_string(), USER_ID.to_string()));
+    assert!(select(&page, "repo").is_none(), "{page}");
+    assert!(select(&page, "author").is_some() && select(&page, "reviewer").is_some(), "{page}");
+    assert!(page.contains(r#"<input type="hidden" name="tab" value="closed">"#), "{page}");
+    assert!(!page.contains(r#"name="who""#), "{page}");
+    assert!(!page.contains(&format!("repo={OTHER}")), "the links carry no repository: {page}");
+    let tab = format!(r#"href="{}""#, escaped(&format!("/r/{REPO}/merge-requests?tab=open&reviewer={USER_ID}")));
+    assert!(page.contains(&tab), "{page}");
+}
+
+#[tokio::test]
+async fn previous_walks_back_through_the_cursor_trail_the_url_carries() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        for i in 0..160 {
+            state.reviews.add(REPO, &branch_hex("feature/filler"), &branch_hex("main"), &format!("Filler {i}"), BOB, "open");
+        }
+    }
+    let link = |label: &str, href: &str| format!(r#"<a class="btn sm" href="{}">{label}</a>"#, escaped(href));
+    let (_, page) = f.page("/merge-requests?tab=open&who=all&cursor=50").await;
+    assert!(page.contains(&link("Previous", "/merge-requests?tab=open&who=all")), "{page}");
+    assert!(page.contains(&link("Next", "/merge-requests?tab=open&who=all&cursor=100&trail=50")), "{page}");
+    f.forget_calls();
+    let (_, page) = f.page("/merge-requests?tab=open&who=all&cursor=100&trail=50").await;
+    assert_eq!(field(&f.listed(), "cursor"), "100");
+    assert!(page.contains(&link("Previous", "/merge-requests?tab=open&who=all&cursor=50")), "the trail's last page: {page}");
+    assert!(page.contains(&link("Next", "/merge-requests?tab=open&who=all&cursor=150&trail=50%2C100")), "{page}");
+    let (_, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open&author={BOB}&cursor=100&trail=50")).await;
+    assert!(page.contains(&link("Previous", &format!("/r/{REPO}/merge-requests?tab=open&author={BOB}&cursor=50"))), "{page}");
+    let (_, page) = f.page("/merge-requests?tab=open&who=all&trail=50").await;
+    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Previous</button>"#), "a trail without a cursor is the first page: {page}");
+    assert!(page.contains(&link("Next", "/merge-requests?tab=open&who=all&cursor=50")), "{page}");
+}
+
+#[test]
+fn a_trail_carries_cursors_holding_commas_and_percent_signs() {
+    let trail = vec!["a,b".to_string(), "50%2C".to_string(), String::new(), "c".to_string()];
+    assert_eq!(super::trail_of(&super::trail_text(&trail)), trail);
+    assert!(super::trail_of("").is_empty());
 }
 
 #[tokio::test]

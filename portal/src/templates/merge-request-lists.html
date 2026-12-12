@@ -4,11 +4,18 @@
           <a class="tab{% if t.on %} on{% endif %}" href="{{ t.href }}">{{ t.label }} <span class="count">{{ t.count }}</span></a>
           {%- endfor %}
         </div>
-        {%- if lists.who %}
         <div class="tbl-toolbar">
+          {%- if lists.who %}
           <div class="seg">{% for w in lists.who %}<a{% if w.on %} class="on"{% endif %} href="{{ w.href }}">{{ w.label }}{% if w.count is not none %} {{ w.count }}{% endif %}</a>{% endfor %}</div>
+          {%- endif %}
+          <form class="row" style="gap: 8px" method="get" action="{{ lists.action }}">
+            {%- for h in lists.hidden %}<input type="hidden" name="{{ h.name }}" value="{{ h.value }}">{% endfor %}
+            {%- for s in lists.selects %}
+            <select class="select" name="{{ s.name }}" aria-label="{{ s.label }}"><option value="">{{ s.label }}</option>{% for c in s.choices %}<option value="{{ c.value }}"{% if c.on %} selected{% endif %}>{{ s.label }}: {{ c.label }}</option>{% endfor %}</select>
+            {%- endfor %}
+            <button class="btn sm" type="submit">Filter</button>
+          </form>
         </div>
-        {%- endif %}
         <div class="panel-body flush">
           {%- if lists.rows %}
           <table class="tbl">
@@ -23,7 +30,7 @@
           <div class="state compact"><div class="state-title">No {{ lists.state }} merge requests</div></div>
           {%- endif %}
         </div>
-        <div class="tbl-foot">{% if lists.place and lists.rows | length == lists.total %}{{ lists.total }}{% else %}Showing {{ lists.rows | length }} of {{ lists.total }}{% endif %} {{ lists.state }}{% if lists.state == "draft" %}s{% endif %}{% if lists.place %} in <span class="mono">{{ lists.place }}</span>{% endif %}.<div class="pager">{% if lists.newer %}<a class="btn sm" href="{{ lists.newer }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if lists.older %}<a class="btn sm" href="{{ lists.older }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
+        <div class="tbl-foot">{% if lists.elsewhere is not none %}Showing {{ lists.rows | length }} of {{ lists.total + lists.elsewhere }}{% elif lists.place and lists.rows | length == lists.total %}{{ lists.total }}{% else %}Showing {{ lists.rows | length }} of {{ lists.total }}{% endif %} {{ lists.state }}{% if lists.state == "draft" %}s{% endif %}{% if lists.place %} in <span class="mono">{{ lists.place }}</span>{% endif %}.{% if lists.elsewhere %} The other {{ lists.elsewhere }} {% if lists.elsewhere == 1 %}is{% else %}are{% endif %} in other repositories.{% endif %}<div class="pager">{% if lists.newer %}<a class="btn sm" href="{{ lists.newer }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if lists.older %}<a class="btn sm" href="{{ lists.older }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
       </div>
       {%- if lists.merged is not none %}
       <div class="panel" style="margin-top: 12px">
