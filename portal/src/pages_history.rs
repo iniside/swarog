@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use similar::{ChangeTag, DiffTag, TextDiff};
 
+use crate::cursor_trail::trail_text;
 use crate::lore::content::Content;
 use crate::lore::history::{Diff, Divergence, DIFF_CAP};
 use crate::lore::linked::Link;
@@ -142,7 +143,8 @@ pub(crate) struct HistoryPage {
     days: Vec<Day>,
     count: usize,
     older: Option<String>,
-    newest: Option<String>,
+    /// The page before this one: none on the first page.
+    newer: Option<String>,
 }
 
 /// What the history page is built from.
@@ -152,8 +154,11 @@ pub(crate) struct HistoryInput<'a> {
     pub(crate) revisions: &'a [ListedRevision],
     /// Whether more revisions follow the last one.
     pub(crate) more: bool,
-    /// The first page: its first revision is the branch's head.
-    pub(crate) first: bool,
+    /// The signature (hex) the page continues from; none on the first page, whose first revision is the branch's head.
+    pub(crate) from: Option<&'a str>,
+    /// The signatures (hex) the pages between the first and this one continued from, oldest first
+    /// ([`crate::cursor_trail`]); empty on the first two pages.
+    pub(crate) trail: &'a [String],
     pub(crate) path: Option<&'a str>,
     /// The account names of the revisions' authors.
     pub(crate) names: &'a Names,
@@ -162,7 +167,8 @@ pub(crate) struct HistoryInput<'a> {
 
 /// The history page over one page of a branch's revisions, newest first, grouped by day.
 pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
-    let HistoryInput { user, repo, revisions, more, first, path, names, now_ms } = input;
+    let HistoryInput { user, repo, revisions, more, from, trail, path, names, now_ms } = input;
+    let first = from.is_none();
     let mut days: Vec<Day> = Vec::new();
     for (index, revision) in revisions.iter().enumerate() {
         let label = day_label(revision.timestamp, now_ms);
@@ -187,18 +193,37 @@ pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
     let older = more
         .then(|| revisions.last().and_then(|r| r.parent_self.as_ref()))
         .flatten()
-        .map(|parent| repo.link_with_query(&format!("/history?older={}", hex(parent))));
+        .map(|parent| {
+            let mut after = trail.to_vec();
+            after.extend(from.map(str::to_string));
+            history_href(&repo, &hex(parent), &after)
+        });
+    // Newer goes back one page: to the trail's last page, or the first page when the trail is empty.
+    let newer = from.map(|_| match trail.split_last() {
+        Some((last, before)) => history_href(&repo, last, before),
+        None => repo.link("/history"),
+    });
     HistoryPage {
         title: "History",
         tab: "history",
         path: path.map(str::to_string),
         count: revisions.len(),
-        newest: (!first).then(|| repo.link("/history")),
+        newer,
         days,
         older,
         user,
         repo,
     }
+}
+
+/// The history page of `repo` continuing from `older` (hex) after the pages of `trail`.
+fn history_href(repo: &RepoView, older: &str, trail: &[String]) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("older", older);
+    if !trail.is_empty() {
+        query.append_pair("trail", &trail_text(trail));
+    }
+    repo.link_with_query(&format!("/history?{}", query.finish()))
 }
 
 pub(crate) fn first_line(message: &str) -> &str {

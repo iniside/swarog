@@ -35,7 +35,7 @@ use crate::lore::{LISTING_CAP, SCAN_BOUND};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
-pub(super) const REPO: &str = "0123456789abcdef0123456789abcdef";
+pub(crate) const REPO: &str = "0123456789abcdef0123456789abcdef";
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
 
 pub(super) fn node(path: &str, link_repository_index: u32) -> RevisionTreeResponse {
@@ -63,7 +63,7 @@ pub(super) fn rooted(fake: FakeLore, root: Vec<RevisionTreeResponse>) -> FakeLor
 }
 
 /// A fake loreserver holding repository `REPO` with branch `main`, whose tree stream is `tree`.
-pub(super) fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
+pub(crate) fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
     let fake = FakeLore::default();
     let mut state = fake.state.lock().unwrap();
     let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO[i * 2..i * 2 + 2], 16).unwrap()).collect();
@@ -86,7 +86,7 @@ pub(super) fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
 }
 
 /// The portal over `issuer` and `fake`, and the cookie of a session signed in there.
-pub(super) async fn portal(issuer: &FakeIssuer, fake: &FakeLore) -> (Router, String) {
+pub(crate) async fn portal(issuer: &FakeIssuer, fake: &FakeLore) -> (Router, String) {
     portal_scanning(issuer, fake, SCAN_BOUND).await
 }
 
@@ -133,7 +133,7 @@ async fn get(app: &Router, path: &str, session: &str) -> Response {
 }
 
 /// The status and body of `path`.
-pub(super) async fn page(app: &Router, path: &str, session: &str) -> (StatusCode, String) {
+pub(crate) async fn page(app: &Router, path: &str, session: &str) -> (StatusCode, String) {
     let response = get(app, path, session).await;
     let status = response.status();
     let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
@@ -541,7 +541,7 @@ pub(super) fn forked() -> FakeLore {
     fake
 }
 
-pub(super) fn sig(name: &str) -> Bytes {
+pub(crate) fn sig(name: &str) -> Bytes {
     Bytes::from(name.as_bytes().to_vec())
 }
 

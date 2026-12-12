@@ -104,7 +104,8 @@ fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
         repo: view(),
         revisions: &revisions,
         more: true,
-        first: true,
+        from: None,
+        trail: &[],
         path: Some("Content/<Maps>"),
         names: &Names::default(),
         now_ms: NOW,
@@ -130,13 +131,51 @@ fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
         repo: view(),
         revisions: &[],
         more: false,
-        first: false,
+        from: Some("0b0b0b0b"),
+        trail: &[],
         path: None,
         names: &Names::default(),
         now_ms: NOW,
     });
     let page = render("history.html", &empty);
     assert!(page.contains("No revisions.") && page.contains(&format!(r#"href="{}/history">Newer"#, href())), "{page}");
+    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Older</button>"#), "{page}");
+}
+
+#[test]
+fn newer_goes_back_one_page_through_the_trail_and_older_carries_the_trail_on() {
+    let revisions = vec![listed(8, 40, "jonas.l", "Old work", NOW - 60_000)];
+    let trail = ["0c0c".to_string(), "0d0d".to_string()];
+    let page = history(HistoryInput {
+        user: user(),
+        repo: view(),
+        revisions: &revisions,
+        more: true,
+        from: Some("0e0e"),
+        trail: &trail,
+        path: None,
+        names: &Names::default(),
+        now_ms: NOW,
+    });
+    let page = render("history.html", &page);
+    let link = |label: &str, query: &str| format!(r#"<a class="btn sm" href="{}/history?{query}">{label}</a>"#, href());
+    assert!(page.contains(&link("Newer", "older=0d0d&amp;trail=0c0c")), "the trail's last page: {page}");
+    assert!(page.contains(&link("Older", "older=07070707&amp;trail=0c0c%2C0d0d%2C0e0e")), "{page}");
+    assert!(!page.contains("head of main"), "a later page does not start at the head: {page}");
+    let first = history(HistoryInput {
+        user: user(),
+        repo: view(),
+        revisions: &revisions,
+        more: true,
+        from: None,
+        trail: &[],
+        path: None,
+        names: &Names::default(),
+        now_ms: NOW,
+    });
+    let page = render("history.html", &first);
+    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Newer</button>"#), "{page}");
+    assert!(page.contains(&link("Older", "older=07070707")), "the first page starts no trail: {page}");
 }
 
 fn change(path: &str, action: Action, from: bool, to: bool) -> DiffChange {

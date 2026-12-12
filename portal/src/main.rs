@@ -11,6 +11,7 @@ mod branch_switch;
 mod browse_pages;
 mod compare_pages;
 mod config;
+mod cursor_trail;
 mod gateway;
 mod history_pages;
 mod home_pages;

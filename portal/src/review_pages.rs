@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::branch_names::{ends_of, name_in, name_past_the_cut, names, names_by_repository};
 use crate::browse_pages::{budgeted_counts, failed, now_ms, open_counting, page, signed_in};
+use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts, MAX_ID_BYTES};
 use crate::lore::browse::BrowseError;
 use crate::lore::{RepositoryId, LISTING_CAP};
@@ -101,19 +102,6 @@ struct Picked {
     repository: String,
     author: String,
     reviewer: String,
-}
-
-/// `trail` as the query carries it: each cursor with `%` and `,` escaped, joined by `,`.
-fn trail_text(trail: &[String]) -> String {
-    trail.iter().map(|cursor| cursor.replace('%', "%25").replace(',', "%2C")).collect::<Vec<_>>().join(",")
-}
-
-/// The cursors [`trail_text`] carries; none for an empty text.
-fn trail_of(text: &str) -> Vec<String> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    text.split(',').map(|cursor| cursor.replace("%2C", ",").replace("%25", "%")).collect()
 }
 
 /// Whose merge requests the cross-repository list keeps.

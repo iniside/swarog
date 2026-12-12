@@ -605,7 +605,7 @@ async fn answer(portal: &Portal, session: Option<&Session>, built: Result<Built,
 
 #[cfg(test)]
 #[path = "browse_pages_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 #[path = "browse_anonymous_tests.rs"]
 mod anonymous_tests;

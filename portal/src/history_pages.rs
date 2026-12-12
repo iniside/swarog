@@ -18,6 +18,7 @@ use tonic::codegen::Bytes;
 
 use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::browse_pages::{failed, now_ms, open, page, signed_in};
+use crate::cursor_trail::trail_of;
 use crate::gateway::review::ListFilter;
 use crate::gateway::REVIEW_PAGE;
 use crate::lore::browse::{not_found, BrowseError, Repo};
@@ -72,6 +73,8 @@ struct HistoryParams {
     path: Option<String>,
     /// The signature (hex) the page continues from.
     older: Option<String>,
+    /// The signatures (hex) the pages before this one continued from ([`crate::cursor_trail`]); read only with `older`.
+    trail: Option<String>,
     /// The branch the page lists, the default branch without it.
     branch: Option<String>,
 }
@@ -89,6 +92,14 @@ async fn history(
             )),
             None => None,
         };
+        // A trail without `older` names no page: the first page continues from nothing.
+        let from = older.as_deref().map(pages_history::hex);
+        let trail = if from.is_none() { Vec::new() } else { trail_of(params.trail.as_deref().unwrap_or_default()) };
+        let trail = trail
+            .iter()
+            .map(|text| pages_history::unhex(text).map(|bytes| pages_history::hex(&bytes)))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| not_found("the trail holds a signature that is not hex"))?;
         let opened = open_on(&portal, session.as_deref(), &id, params.branch.as_deref(), "/history").await?;
         // A page continues from a revision of the page's branch only: loreserver would walk any
         // other branch's revision under this branch's name, and answer an unknown one with an error.
@@ -98,7 +109,6 @@ async fn history(
                 return Err(not_found("the older revision is not on the page's branch").into());
             }
         }
-        let first = older.is_none();
         let listed = opened
             .repo
             .history(HistoryQuery {
@@ -117,7 +127,8 @@ async fn history(
             repo: view_at(&opened, &portal, &route),
             revisions: &listed.revisions,
             more: listed.more,
-            first,
+            from: from.as_deref(),
+            trail: &trail,
             path,
             names: &names,
             now_ms: now_ms(),

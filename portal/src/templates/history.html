@@ -29,6 +29,6 @@
             {%- endfor %}
           </ul>
         </div>
-        <div class="panel-foot"><span class="dim small">Showing {{ count }} {{ "revision" if count == 1 else "revisions" }}{% if older %}; older revisions follow{% endif %}</span><span class="grow"></span><div class="pager">{% if newest %}<a class="btn sm" href="{{ newest }}">Newer</a>{% else %}<button class="btn sm" type="button" disabled>Newer</button>{% endif %}{% if older %}<a class="btn sm" href="{{ older }}">Older</a>{% else %}<button class="btn sm" type="button" disabled>Older</button>{% endif %}</div></div>
+        <div class="panel-foot"><span class="dim small">Showing {{ count }} {{ "revision" if count == 1 else "revisions" }}{% if older %}; older revisions follow{% endif %}</span><span class="grow"></span><div class="pager">{% if newer %}<a class="btn sm" href="{{ newer }}">Newer</a>{% else %}<button class="btn sm" type="button" disabled>Newer</button>{% endif %}{% if older %}<a class="btn sm" href="{{ older }}">Older</a>{% else %}<button class="btn sm" type="button" disabled>Older</button>{% endif %}</div></div>
       </div>
 {% endblock %}
