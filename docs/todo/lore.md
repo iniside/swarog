@@ -182,6 +182,30 @@ _None._
   Owner 2026-12-10: the installer should offer the default policy as a choice, such as who may create repositories
   (new accounts only, every existing non-guest account too, or nobody), and apply it.
 
+### Known limits (lore-portal-portal-only step 11)
+
+- [ ] **No test that log lines carry the request id**
+  `portal/src/request_id.rs` opens the `request` span with `id=req:<id>` around every request, but no test reads a
+  log line and finds the id, so a change that drops the span from a handler passes every gate.
+- [ ] **Stale marks without a test**
+  Each of these marks the page through `read_budget` but no test reverts it: the merge box mergeability read, the new
+  merge request form's branch read, the late paths of `READS_TIME` and `compare_from`, and the outer counts deadline.
+  The fake Lore in the portal tests has no delay on a content read, so a late content read cannot be tested yet.
+- [ ] **Three count reads on every signed-in page**
+  `portal/src/shell.rs:58-60` reads the review requested count, the mine count and my locks on each signed-in GET,
+  under `COUNT_BUDGET`. A cache or one combined read would cut the calls.
+- [ ] **Holder names are built in two places**
+  The compare badge (`portal/src/lock_rows.rs:49-61`, the lock's `owner_handle`) and the lock list's Holder chip
+  (`portal/src/locks_pages.rs:290`, `name_of`) name a lock holder by separate rules; one shared helper would keep
+  them the same.
+- [ ] **Notifications subtitle: locks and "Kept for 90 d"**
+  Mockup `UILayout/portal/notifications.html:97` says "Activity on your merge requests, reviews and locks. Kept for
+  90 d."; the portal names no locks and no keep time, since no lock notification kind exists and the keep time is
+  not read from notifications.
+- [ ] **The deploy script does not set PORTAL_DISPLAY_NAME**
+  `scripts/lib/portal.sh:165-181` writes the portal env without `PORTAL_DISPLAY_NAME`, so the sign-in heading on a
+  deployed host uses the default. Decide whether the deploy takes it as an argument.
+
 ### Known limits (lore-portal-portal-only step 8c)
 
 - [ ] **No changed-line highlight for an added file or a large revision**

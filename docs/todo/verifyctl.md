@@ -1,12 +1,16 @@
 # verifyctl
 
-Last updated: 2026-12-07
+Last updated: 2026-12-12
 
 ## In progress
 
 _None._
 
 ## Open
+
+- [ ] **Bind local fleets to 127.0.0.1**
+  The fleets that `devctl`, `splitproof` and `verifyctl` start listen on every interface; bind them to
+  `127.0.0.1` so a test fleet is not reachable from the network (found in lore-portal-portal-only).
 
 - [ ] **Verification takes far too long**
   Even without the Windows post-exit job stalls (now fixed in `processctl`), a clean `verifyctl --fast` run takes

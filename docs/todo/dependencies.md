@@ -1,12 +1,18 @@
 # Dependencies
 
-Last updated: 2026-12-01
+Last updated: 2026-12-12
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (lore-portal-portal-only step 11)
+
+- [ ] **lettre advisories RUSTSEC-2026-0665 to 0669**
+  The audit reports five advisories against the `lettre` version in `Cargo.lock`. Upgrade lettre to a fixed release
+  and re-run the audit stage.
 
 ### Known limits (lore-user-service step 3)
 
