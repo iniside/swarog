@@ -8,6 +8,7 @@ use opsapi::Error;
 use trackerapi::{Item, CLEARABLE, DECIDE, MAX_SUBJECT_BYTES, STATES, STATE_BLOCKED, STATE_NEEDS_DECISION, WRITE};
 
 use crate::claims::{CLAIMED, NOT_CLAIMABLE, NOT_YOURS, NO_CLAIM, STALE_TOKEN};
+use crate::decisions::{check_decision, DECISION_NEEDED, DECISION_UNUSED};
 use crate::item_store::{self, ItemRow, Written};
 use crate::link_store::{Mentions, Scope};
 use crate::items::{
@@ -46,6 +47,9 @@ pub(crate) struct SetState {
     pub(crate) expected_version: i64,
     pub(crate) state: String,
     pub(crate) subject: String,
+    pub(crate) decided_by: String,
+    pub(crate) what: String,
+    pub(crate) quote: String,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
 }
@@ -106,6 +110,10 @@ fn check_set_state(write: &SetState) -> Result<(), Error> {
         (false, false) => return Err(Error::invalid(SUBJECT_UNUSED)),
         _ => {}
     }
+    check_decision(&write.decided_by, &write.what, &write.quote)?;
+    if write.state == STATE_NEEDS_DECISION && !write.what.is_empty() {
+        return Err(Error::invalid(DECISION_UNUSED));
+    }
     check_model(&write.model)?;
     check_handles(&[("on_behalf_of", &write.on_behalf_of)])
 }
@@ -119,6 +127,8 @@ pub(crate) fn landed(written: Written, caller: &Principal, stored: &[(&str, &str
         Written::Stale(version) => Err(stale(version)),
         Written::Unchanged => Err(Error::invalid(NOTHING_TO_CHANGE)),
         Written::MayNotDecide => Err(Error::forbidden(MAY_NOT_DECIDE)),
+        Written::NoDecision => Err(Error::invalid(DECISION_NEEDED)),
+        Written::DecisionUnused => Err(Error::invalid(DECISION_UNUSED)),
         Written::NeedsLink(state) => Err(Error::invalid(match state.as_str() {
             "duplicate" => "state: duplicate needs an outgoing duplicates link",
             _ => "state: blocked needs an incoming blocks link from an item the caller reads",
@@ -193,6 +203,10 @@ impl Projects {
             return Err(stale(item.version));
         }
         let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of).await?;
+        let decided_by = match write.what.is_empty() {
+            true => String::new(),
+            false => self.decider(&caller, &project.id, write.decided_by).await?,
+        };
         // Only blocks links from items the caller reads let it enter blocked.
         let scope = match write.state == STATE_BLOCKED {
             true => self.read_scope(&caller, &held, &project.id).await?,
@@ -213,9 +227,12 @@ impl Projects {
             on_behalf_of: id_of(&on_behalf_of),
             model: write.model,
             scope,
+            decided_by,
+            what: write.what,
+            quote: write.quote,
         };
         let written = item_store::set_state(&self.pipe, &stored, &item.key, &project.id).await.map_err(internal)?;
-        let row = landed(written, &caller, &[("on_behalf_of", &*stored.on_behalf_of)])?;
+        let row = landed(written, &caller, &[("on_behalf_of", &*stored.on_behalf_of), ("decided_by", &*stored.decided_by)])?;
         tracing::info!(item = %row.key, by = %caller.id, state = %row.state, "tracker: item state set");
         Ok(item_of(row, &handles))
     }

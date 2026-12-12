@@ -172,6 +172,9 @@ async fn a_done_item_is_not_claimable_and_leaving_in_progress_clears_the_claim()
             none(),
             none(),
             none(),
+            none(),
+            none(),
+            none(),
         )
         .await
         .unwrap();
@@ -630,6 +633,9 @@ async fn ready_orders_by_priority_position_then_n_and_leaves_out_live_claims() {
             none(),
             none(),
             none(),
+            none(),
+            none(),
+            none(),
         )
         .await
         .unwrap();
@@ -640,6 +646,9 @@ async fn ready_orders_by_priority_position_then_n_and_leaves_out_live_claims() {
             in_progress.key.clone(),
             in_progress.version,
             STATE_IN_PROGRESS.into(),
+            none(),
+            none(),
+            none(),
             none(),
             none(),
             none(),

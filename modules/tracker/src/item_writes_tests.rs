@@ -69,8 +69,9 @@ async fn set_fields(f: &Fixture, user: &str, write: SetFields) -> Result<Item, E
 /// `item` to `state` at its version, with no `model`.
 async fn set_state(f: &Fixture, user: &str, item: &Item, state: &str, subject: &str, on_behalf_of: &str) -> Result<Item, Error> {
     let items: &dyn Items = &f.projects;
+    let none = String::new;
     items
-        .set_state(who(user), item.key.clone(), item.version, state.into(), subject.into(), on_behalf_of.into(), String::new())
+        .set_state(who(user), item.key.clone(), item.version, state.into(), subject.into(), none(), none(), none(), on_behalf_of.into(), none())
         .await
 }
 
@@ -114,8 +115,9 @@ async fn a_stale_version_is_conflict_and_each_write_writes_one_history_row() {
     );
 
     let items: &dyn Items = &f.projects;
+    let none = String::new;
     let started = items
-        .set_state(who(BOB), item.key.clone(), 2, STATE_IN_PROGRESS.into(), String::new(), String::new(), "model-2".into())
+        .set_state(who(BOB), item.key.clone(), 2, STATE_IN_PROGRESS.into(), none(), none(), none(), none(), none(), "model-2".into())
         .await
         .unwrap();
     assert_eq!((started.state.as_str(), started.version), (STATE_IN_PROGRESS, 3));
@@ -269,10 +271,23 @@ async fn leaving_needs_decision_needs_decide_held_by_the_caller() {
     assert_refused(set_state(&f, BOB, &waiting, STATE_OPEN, "", "Carol#0003").await, Status::Forbidden, MAY_NOT_DECIDE);
     assert_eq!(get(&f, &item.key).await, waiting);
 
-    let decided = set_state(&f, CAROL, &waiting, STATE_OPEN, "", "").await.unwrap();
+    let items: &dyn Items = &f.projects;
+    let none = String::new;
+    let decided = items
+        .set_state(who(CAROL), item.key.clone(), 2, STATE_OPEN.into(), none(), none(), "left".into(), none(), none(), none())
+        .await
+        .unwrap();
     assert_eq!((decided.state.as_str(), decided.decision_subject.as_str(), decided.version), (STATE_OPEN, "", 3));
     let left = writes(&pool, &item.id).await.remove(1);
-    assert_eq!(left.4, r#"{"state": ["needs-decision", "open"], "decision_subject": ["which way?", null]}"#);
+    let decision: String = sqlx::query_scalar("SELECT id::text FROM tracker.decisions WHERE item_id = $1::uuid")
+        .bind(&item.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let changes = format!(
+        r#"{{"state": ["needs-decision", "open"], "decision": [null, "{decision}"], "decision_subject": ["which way?", null]}}"#
+    );
+    assert_eq!(left.4, changes);
 }
 
 #[tokio::test]
@@ -420,8 +435,9 @@ async fn an_expected_version_below_one_is_invalid() {
     write.expected_version = 0;
     assert_refused(set_fields(&f, BOB, write).await, Status::Invalid, NO_VERSION);
     let items: &dyn Items = &f.projects;
+    let none = String::new;
     let moved = items
-        .set_state(who(BOB), item.key.clone(), 0, STATE_IN_PROGRESS.into(), String::new(), String::new(), String::new())
+        .set_state(who(BOB), item.key.clone(), 0, STATE_IN_PROGRESS.into(), none(), none(), none(), none(), none(), none())
         .await;
     assert_refused(moved, Status::Invalid, NO_VERSION);
     assert_eq!(get(&f, &item.key).await, item);

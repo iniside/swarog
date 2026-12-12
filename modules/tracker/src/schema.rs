@@ -2,6 +2,7 @@ use lifecycle::Ddl;
 use sqlx::PgPool;
 
 use crate::claim_schema::CLAIM_DDL;
+use crate::decision_schema::DECISION_DDL;
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
@@ -202,6 +203,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(SCHEMA_DDL)
         .sql(ITEM_DDL)
         .sql(LINK_DDL)
+        .sql(DECISION_DDL)
         .sql(ITEM_WRITE_DDL)
         .sql(LIST_DDL)
         .sql(CLAIM_DDL)
@@ -271,6 +273,20 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
             "tracker.comments_on_behalf_of_idx",
             "CREATE INDEX comments_on_behalf_of_idx ON tracker.comments (on_behalf_of)",
         )
+        .index(
+            "tracker.decisions_item_idx",
+            "CREATE INDEX decisions_item_idx ON tracker.decisions (item_id, decided_at, id)",
+        )
+        .index(
+            "tracker.decisions_project_idx",
+            "CREATE INDEX decisions_project_idx ON tracker.decisions (project_id, decided_at, id)",
+        )
+        .index("tracker.decisions_recorded_by_idx", "CREATE INDEX decisions_recorded_by_idx ON tracker.decisions (recorded_by)")
+        .index(
+            "tracker.decisions_on_behalf_of_idx",
+            "CREATE INDEX decisions_on_behalf_of_idx ON tracker.decisions (on_behalf_of)",
+        )
+        .index("tracker.decisions_decided_by_idx", "CREATE INDEX decisions_decided_by_idx ON tracker.decisions (decided_by)")
         .sql(VOCABULARY_SEED_DDL)
         .run()
         .await?;

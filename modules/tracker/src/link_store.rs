@@ -28,10 +28,10 @@ pub(crate) struct Writer<'a> {
     pub(crate) model: &'a str,
 }
 
-/// What a comment, link or unlink write answers.
+/// What a comment, link, unlink or decision write answers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LinkWritten {
-    /// The comment's id (empty for a link) and the write's time (empty for an unlink).
+    /// The comment's or decision's id (empty for a link) and the write's time (empty for an unlink).
     Done { id: String, at: String },
     /// A user of the write is deleted.
     Purged(String),
@@ -46,7 +46,7 @@ pub(crate) enum LinkWritten {
     Unexpected(String),
 }
 
-fn link_written(status: &str, detail: Option<String>, id: Option<String>, at: Option<String>) -> LinkWritten {
+pub(crate) fn link_written(status: &str, detail: Option<String>, id: Option<String>, at: Option<String>) -> LinkWritten {
     match status {
         "ok" => LinkWritten::Done { id: id.unwrap_or_default(), at: at.unwrap_or_default() },
         "purged" => LinkWritten::Purged(detail.unwrap_or_default()),

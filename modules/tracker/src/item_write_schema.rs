@@ -83,10 +83,11 @@ $$;
 -- p_may_decide: the actor holds decide on the item's project. duplicate needs an outgoing duplicates
 -- link, blocked an incoming blocks link from an item whose project the actor reads (granted and
 -- public, p_all, or in p_readable); the link row found stays locked FOR KEY SHARE, so no unlink
--- commits under the transition. The link is checked at the transition only.
+-- commits under the transition. The link is checked at the transition only. Leaving needs-decision needs
+-- the decision p_what (by p_decided_by, with p_quote), written in this transaction; no other move takes one.
 CREATE OR REPLACE FUNCTION tracker.set_item_state(
     p_item uuid, p_project uuid, p_expected bigint, p_state text, p_subject text, p_may_decide boolean, p_actor uuid,
-    p_on_behalf_of uuid, p_model text, p_all boolean, p_readable uuid[])
+    p_on_behalf_of uuid, p_model text, p_all boolean, p_readable uuid[], p_decided_by uuid, p_what text, p_quote text)
 RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
               out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
@@ -98,8 +99,11 @@ DECLARE
     v_old tracker.items;
     v_new tracker.items;
     v_at timestamptz;
+    v_deciding boolean;
+    v_changes jsonb;
+    v_decision uuid;
 BEGIN
-    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of]);
+    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_decided_by]);
     IF v_user IS NOT NULL THEN
         out_status := 'purged'; out_detail := v_user::text; RETURN NEXT; RETURN;
     END IF;
@@ -116,6 +120,13 @@ BEGIN
     END IF;
     IF v_old.state = 'needs-decision' AND p_state <> 'needs-decision' AND NOT p_may_decide THEN
         out_status := 'decide'; RETURN NEXT; RETURN;
+    END IF;
+    v_deciding := v_old.state = 'needs-decision' AND p_state <> 'needs-decision';
+    IF v_deciding AND p_what IS NULL THEN
+        out_status := 'no-decision'; RETURN NEXT; RETURN;
+    END IF;
+    IF NOT v_deciding AND p_what IS NOT NULL THEN
+        out_status := 'decision-unused'; RETURN NEXT; RETURN;
     END IF;
     IF p_state = 'duplicate' THEN
         PERFORM 1 FROM tracker.links l
@@ -152,8 +163,14 @@ BEGIN
         claim_token = v_new.claim_token, claim_expires_at = v_new.claim_expires_at,
         version = version + 1, updated_at = now()
     WHERE id = p_item RETURNING version, updated_at INTO v_new.version, v_at;
+    v_changes := tracker.item_changes(v_old, v_new);
+    IF v_deciding THEN
+        v_decision := tracker.insert_decision(p_item, p_project, p_actor, p_on_behalf_of, p_model, p_decided_by, p_what,
+                                              p_quote, v_at);
+        v_changes := v_changes || jsonb_build_object('decision', jsonb_build_array(NULL::text, v_decision::text));
+    END IF;
     INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
-    VALUES (p_item, v_new.version, p_actor, p_on_behalf_of, p_model, v_at, 'set-state', tracker.item_changes(v_old, v_new));
+    VALUES (p_item, v_new.version, p_actor, p_on_behalf_of, p_model, v_at, 'set-state', v_changes);
     RETURN QUERY SELECT 'ok'::text, NULL::text, c.* FROM tracker.item_columns(p_item) c;
 END;
 $$;"#;

@@ -4,8 +4,9 @@
 //! of that user left, so a user with more rows is finished by later fires. An item change bumps the
 //! item's `version` and writes a `purge` history row with a NULL actor that names the field
 //! cleared, never the id; `clear-item-deleted` and `clear-history-deleted` also set the column's
-//! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's or link's column (and
-//! the mark) with no item version or history: a NULL author or link creator already reads as deleted.
+//! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's, link's or decision's column (and
+//! the mark) with no item version or history: a NULL author, link creator, decision recorder or decider
+//! already reads as deleted.
 //! `release-claim` releases a claim held by or for the user whole (no `claimed_for_deleted` mark):
 //! it clears every claim column and reopens the item, its history row naming the state, the claim
 //! users and the claim model it cleared with their previous values as `unclaim`'s `item_changes` does,
@@ -34,7 +35,10 @@ LANGUAGE sql IMMUTABLE AS $$
            (14, 'items', 'claimed_by', 'release-claim'),
            (15, 'items', 'claimed_for', 'release-claim'),
            (16, 'item_history', 'claimed_by', 'null-history-key'),
-           (17, 'item_history', 'claimed_for', 'null-history-key')
+           (17, 'item_history', 'claimed_for', 'null-history-key'),
+           (18, 'decisions', 'recorded_by', 'clear-row'),
+           (19, 'decisions', 'on_behalf_of', 'clear-row-deleted'),
+           (20, 'decisions', 'decided_by', 'clear-row')
 $$;
 
 -- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].

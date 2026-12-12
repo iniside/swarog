@@ -60,7 +60,7 @@ async fn each_field_filter_keeps_only_the_items_holding_its_value() {
     let version = full.version;
     let none = String::new;
     items(&f)
-        .set_state(who(ALICE), full.key.clone(), version, STATE_IN_PROGRESS.into(), none(), none(), none())
+        .set_state(who(ALICE), full.key.clone(), version, STATE_IN_PROGRESS.into(), none(), none(), none(), none(), none(), none())
         .await
         .unwrap();
     let only_full = vec![full.key.clone()];

@@ -19,7 +19,9 @@ _None._
   also refuse, or drop, a tracker function whose signature is not the current one. Step 6
   (tracker-f1-2-items) changed the `create_item` and `list_items` signatures again, and its
   review fix made the token a `uuid` parameter of `create_item`, `renew_claim` and
-  `release_claim`, so a database not wiped keeps the older overloads of those too.
+  `release_claim`, so a database not wiped keeps the older overloads of those too. Step 7
+  added the decision arguments to `set_item_state`, so its older copy (which leaves
+  `needs-decision` with no decision record) stays in such a database as well.
 
 ### Known limits (tracker-f1-2-items step 2)
 

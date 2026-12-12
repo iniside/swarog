@@ -158,7 +158,18 @@ async fn only_a_readable_blocker_lets_an_item_enter_blocked() {
     let blocker = item(&f, &private, "blocker", "").await;
     link(&f, ALICE, &blocker.key, "blocks", "", &target.key).await.unwrap();
     let state = |user: &'static str| {
-        items(&f).set_state(who(user), target.key.clone(), 1, STATE_BLOCKED.into(), String::new(), String::new(), String::new())
+        items(&f).set_state(
+            who(user),
+            target.key.clone(),
+            1,
+            STATE_BLOCKED.into(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        )
     };
     assert_refused(state(BOB).await, Status::Invalid, "state: blocked needs an incoming blocks link from an item the caller reads");
     assert_eq!(state(ALICE).await.unwrap().state, STATE_BLOCKED);

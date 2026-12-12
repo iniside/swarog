@@ -434,13 +434,16 @@ fn set_state_rejected(set: impl FnOnce(&mut SetState)) -> bool {
         expected_version: 1,
         state: trackerapi::STATE_NEEDS_DECISION.into(),
         subject: "subject".into(),
+        decided_by: String::new(),
+        what: String::new(),
+        quote: String::new(),
         on_behalf_of: String::new(),
         model: String::new(),
     };
     set(&mut write);
     invalid(|svc, id| async move {
-        let SetState { key, expected_version, state, subject, on_behalf_of, model } = write;
-        svc.set_state(id, key, expected_version, state, subject, on_behalf_of, model).await
+        let SetState { key, expected_version, state, subject, decided_by, what, quote, on_behalf_of, model } = write;
+        svc.set_state(id, key, expected_version, state, subject, decided_by, what, quote, on_behalf_of, model).await
     })
 }
 

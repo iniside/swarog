@@ -53,6 +53,8 @@ pub const MAX_CANDIDATES: usize = 5;
 pub const CLEARABLE: [&str; 5] = ["delegate", "area", "flags", "body", "priority"];
 /// Bytes of a comment body.
 pub const MAX_COMMENT_BYTES: usize = 16384;
+/// Bytes of a decision's `what`, and of its `quote`.
+pub const MAX_DECISION_BYTES: usize = 4096;
 /// Bytes of a link's `to`: an item key or an external value.
 pub const MAX_REF_BYTES: usize = 128;
 /// Item keys one text links as mentions; later ones are not linked.
@@ -285,6 +287,24 @@ pub struct Comment {
     pub created_at: String,
 }
 
+/// A decision recorded on an item. Users are shown as in [`Item`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decision {
+    /// A uuid.
+    pub id: String,
+    /// The key of the item decided on.
+    pub item: String,
+    pub recorded_by: String,
+    pub on_behalf_of: String,
+    pub model: String,
+    pub decided_by: String,
+    /// RFC 3339, UTC.
+    pub decided_at: String,
+    pub what: String,
+    /// Empty when none was given.
+    pub quote: String,
+}
+
 /// A link from an item. Users are shown as in [`Item`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
@@ -440,6 +460,23 @@ pub trait Items: Send + Sync {
         model: String,
     ) -> Result<Comment, Error>;
 
+    /// Records on the item `key` the decision `what` (1 to [`MAX_DECISION_BYTES`]) made by the
+    /// `decided_by` user (a handle, checked as an `on_behalf_of` is; empty for the caller), with the
+    /// `quote` it was given in (at most [`MAX_DECISION_BYTES`]). The item's state, version and history
+    /// are unchanged. Access is as at [`Self::set_fields`].
+    #[http(verb = "POST", path = "/tracker/items/{key}/decision", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn record_decision(
+        &self,
+        identity: Identity,
+        key: String,
+        decided_by: String,
+        what: String,
+        quote: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Decision, Error>;
+
     /// Links the item `key` to `to`: an item key when `to_kind` is [`OBJECT_ITEM`] or empty, else a
     /// value of 1 to [`MAX_REF_BYTES`]. `kind` and `to_kind` must be one of [`LINK_PAIRS`], else Invalid
     /// naming them. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
@@ -506,7 +543,9 @@ pub trait Items: Send + Sync {
     /// needs the question in `subject` (1 to [`MAX_SUBJECT_BYTES`]) and makes the `on_behalf_of`
     /// user, when named, the owner; a `subject` with any other state is Invalid. Leaving it needs
     /// [`crate::DECIDE`] held by the caller, whatever the `on_behalf_of` user holds (else
-    /// Forbidden). [`STATE_DUPLICATE`] needs an outgoing `duplicates` link and
+    /// Forbidden), and the decision in `what`, `decided_by` and `quote` as at
+    /// [`Self::record_decision`] (Invalid without), recorded with the move or not at all; a decision with any
+    /// other move is Invalid. [`STATE_DUPLICATE`] needs an outgoing `duplicates` link and
     /// [`STATE_BLOCKED`] an incoming `blocks` link from an item, Invalid without. Access, `expected_version`
     /// and the named users are as at [`Self::set_fields`].
     #[http(verb = "POST", path = "/tracker/items/{key}/state", auth = "user", success = 200,
@@ -518,6 +557,9 @@ pub trait Items: Send + Sync {
         expected_version: i64,
         state: String,
         subject: String,
+        decided_by: String,
+        what: String,
+        quote: String,
         on_behalf_of: String,
         model: String,
     ) -> Result<Item, Error>;

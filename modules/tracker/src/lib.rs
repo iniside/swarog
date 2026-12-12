@@ -1,10 +1,10 @@
 //! `tracker` — the agent tracker: projects (each an authz resource of kind `tracker`), their
 //! areas, the global item vocabulary (types, flags, priorities) that `migrate` seeds and the
 //! operator edits, and the items of a project. Schema, extension and seed: `schema.rs`, the item
-//! tables `item_schema.rs` and `item_write_schema.rs`, the comments and links `link_schema.rs`, the purge sweep `purge_schema.rs`. `start` declares the kind and
+//! tables `item_schema.rs` and `item_write_schema.rs`, the comments and links `link_schema.rs`, the decision records `decision_schema.rs`, the purge sweep `purge_schema.rs`. `start` declares the kind and
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
 //! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
-//! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
+//! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
 
 mod area_store;
 mod areas;
@@ -13,6 +13,8 @@ mod catalog;
 mod claim_schema;
 mod claim_store;
 mod claims;
+mod decision_schema;
+mod decisions;
 mod item_schema;
 mod item_list;
 mod item_store;
@@ -38,6 +40,8 @@ mod claims_tests;
 mod schema_tests;
 #[cfg(test)]
 mod areas_tests;
+#[cfg(test)]
+mod decisions_tests;
 #[cfg(test)]
 mod duplicates_tests;
 #[cfg(test)]

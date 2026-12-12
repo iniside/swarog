@@ -12,11 +12,12 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Claim, Comment, CreateResult, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    check_key, Claim, Comment, CreateResult, Decision, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
     MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::claims::check_token;
+use crate::decisions::RecordDecision;
 use crate::item_list::ListItems;
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::item_writes::{SetFields, SetState};
@@ -436,6 +437,20 @@ impl Items for Projects {
         self.item_comment(user(&identity)?, key, body, on_behalf_of, model).await
     }
 
+    async fn record_decision(
+        &self,
+        identity: Identity,
+        key: String,
+        decided_by: String,
+        what: String,
+        quote: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Decision, Error> {
+        let write = RecordDecision { key, decided_by, what, quote, on_behalf_of, model };
+        self.item_record_decision(user(&identity)?, write).await
+    }
+
     async fn link(
         &self,
         identity: Identity,
@@ -504,10 +519,13 @@ impl Items for Projects {
         expected_version: i64,
         state: String,
         subject: String,
+        decided_by: String,
+        what: String,
+        quote: String,
         on_behalf_of: String,
         model: String,
     ) -> Result<Item, Error> {
-        let write = SetState { key, expected_version, state, subject, on_behalf_of, model };
+        let write = SetState { key, expected_version, state, subject, decided_by, what, quote, on_behalf_of, model };
         self.item_set_state(user(&identity)?, write).await
     }
 

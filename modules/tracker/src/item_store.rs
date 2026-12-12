@@ -149,7 +149,7 @@ pub(crate) struct FieldsWrite {
     pub(crate) mentions: Mentions,
 }
 
-/// What [`set_state`] stores; an empty `subject` or `on_behalf_of` is none.
+/// What [`set_state`] stores; an empty `subject`, `on_behalf_of`, `decided_by` or `what` is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StateWrite {
     pub(crate) item: String,
@@ -164,6 +164,9 @@ pub(crate) struct StateWrite {
     pub(crate) model: String,
     /// The projects whose items' `blocks` links count for [`trackerapi::STATE_BLOCKED`].
     pub(crate) scope: Scope,
+    pub(crate) decided_by: String,
+    pub(crate) what: String,
+    pub(crate) quote: String,
 }
 
 /// What an item write answers.
@@ -180,6 +183,10 @@ pub(crate) enum Written {
     Unchanged,
     /// The item is `needs-decision` and the actor may not decide.
     MayNotDecide,
+    /// The item leaves `needs-decision` with no decision.
+    NoDecision,
+    /// A decision with a move that does not leave `needs-decision`.
+    DecisionUnused,
     /// Entering this state needs a link the item does not have.
     NeedsLink(String),
     /// A claim's item is in this state, neither open nor in progress.
@@ -221,6 +228,8 @@ pub(crate) fn written(row: &Row, key: &str, project: &str) -> Written {
         },
         "unchanged" => Written::Unchanged,
         "decide" => Written::MayNotDecide,
+        "no-decision" => Written::NoDecision,
+        "decision-unused" => Written::DecisionUnused,
         "link" => Written::NeedsLink(detail),
         "state" => Written::NotClaimable(detail),
         "claimed" => Written::Claimed,
@@ -273,7 +282,7 @@ pub(crate) async fn set_fields(pipe: &Pipe, write: &FieldsWrite, key: &str, proj
 /// Moves the item `key` of `project` in `tracker.set_item_state`'s one transaction.
 pub(crate) async fn set_state(pipe: &Pipe, write: &StateWrite, key: &str, project: &str) -> Result<Written, Error> {
     let sql = "SELECT * FROM tracker.set_item_state($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), $6, $7::uuid, \
-               NULLIF($8, '')::uuid, $9, $10, $11::text[]::uuid[])";
+               NULLIF($8, '')::uuid, $9, $10, $11::text[]::uuid[], NULLIF($12, '')::uuid, NULLIF($13, ''), $14)";
     let row = pipe
         .query_one(
             sql,
@@ -289,6 +298,9 @@ pub(crate) async fn set_state(pipe: &Pipe, write: &StateWrite, key: &str, projec
                 (&write.model, Type::TEXT),
                 (&write.scope.all, Type::BOOL),
                 (&write.scope.readable, Type::TEXT_ARRAY),
+                (&write.decided_by, Type::TEXT),
+                (&write.what, Type::TEXT),
+                (&write.quote, Type::TEXT),
             ],
         )
         .await?;
