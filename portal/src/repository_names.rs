@@ -34,7 +34,8 @@ pub(crate) fn lock_repository(lock: &Lock) -> String {
     shown(&lock.repository_name)
 }
 
-fn shown(name: &str) -> String {
+/// `name`, else [`UNKNOWN_REPOSITORY`] when it is empty.
+pub(crate) fn shown(name: &str) -> String {
     if name.is_empty() { UNKNOWN_REPOSITORY.to_string() } else { name.to_string() }
 }
 

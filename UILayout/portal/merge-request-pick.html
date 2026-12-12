@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lore Portal: New merge request</title>
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; background: var(--bg); color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+
+
+    .avs { display: inline-flex; }
+    .avs .avatar { border: 2px solid var(--panel); margin-left: -6px; }
+    .avs .avatar:first-child { margin-left: 0; }
+    .mr-title { font-weight: 500; color: var(--text); }
+    .mr-sub { font-size: 11.5px; color: var(--text-3); margin-top: 1px; }
+    .tbl td.mr { padding-top: 6px; padding-bottom: 6px; height: auto; white-space: normal; }
+    .lbl-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 500; border: 1px solid var(--border); color: var(--text-2); background: var(--panel-2); }
+    .mr-head h1 { font-size: 18px; letter-spacing: -.01em; }
+    .side-sec { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+    .side-sec:last-child { border-bottom: 0; }
+    .side-sec .k { font-size: 11.5px; color: var(--text-3); font-weight: 500; margin-bottom: 6px; display: flex; }
+    .side-sec .k .btn { margin-left: auto; }
+    .rv-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; }
+    .rv-row .grow { min-width: 0; }
+    .ev { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--text-2); padding: 2px 0 2px 6px; }
+    .ev .ico { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--muted-soft); color: var(--text-3); flex: none; }
+    .ev .ico svg.i { width: 12px; height: 12px; }
+    .ev .ico.ok { background: var(--ok-soft); color: var(--ok); } .ev .ico.err { background: var(--err-soft); color: var(--err); }
+    .md { font-size: 13px; line-height: 1.55; }
+    .md h3 { font-size: 13px; margin: 10px 0 4px; }
+    .md ul { margin: 4px 0; padding-left: 18px; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--muted-soft); padding: 0 4px; border-radius: 3px; }
+    .sizechg { font-size: 12px; font-variant-numeric: tabular-nums; }
+    .bin-strip { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--border); }
+    .bin-strip > div { padding: 10px 14px; border-right: 1px solid var(--border); font-size: 12px; }
+    .bin-strip > div:last-child { border-right: 0; }
+    .bin-strip .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--panel); color: var(--text); resize: vertical; box-sizing: border-box; }
+    .state-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin: 0 0 6px; display: flex; gap: 8px; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">Lore Portal</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item active" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">aiko.tanaka</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="merge-requests.html">Merge requests</a><span class="sep">/</span><span class="cur">New</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko#1042</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+<div class="page-head">
+        <div class="grow">
+          <h1>New merge request</h1>
+          <div class="sub">Pick the repository it merges in</div>
+        </div>
+      </div>
+      <div class="banner warn" style="margin-bottom: 12px">Only the first 500 repositories were read: a repository past them is not offered.</div>
+      <div class="panel">
+        <div class="panel-body flush">
+          <table class="tbl">
+            <thead><tr><th>Repository</th><th>Description</th></tr></thead>
+            <tbody>
+              <tr><td><a class="mono" style="font-weight: 600" href="new-merge-request.html">ashfall-game</a></td><td class="wrap muted">Main game project</td></tr>
+              <tr><td><a class="mono" style="font-weight: 600" href="new-merge-request.html">ashfall-art</a></td><td class="wrap muted">Source art and textures</td></tr>
+              <tr><td><a class="mono" style="font-weight: 600" href="new-merge-request.html">tools-pipeline</a></td><td class="wrap muted">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-foot"><span class="dim small">Only the repositories you can write to are listed.</span></div>
+      </div>
+
+      <div class="state-label" style="margin-top: 20px">State: no repository you can write to</div>
+      <div class="panel">
+        <div class="panel-body flush">
+          <div class="state compact"><div class="state-title">No repository to merge in</div><div class="state-detail">You cannot write to any repository you read. Ask a lead for write access.</div></div>
+        </div>
+        <div class="panel-foot"><span class="dim small">Only the repositories you can write to are listed.</span></div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

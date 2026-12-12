@@ -24,7 +24,7 @@ use lore_wire::lore::model::v1::Branch;
 use crate::branch_names::{id_of, picker_names};
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, Opened, COUNT_BUDGET};
 use crate::gateway::review::{ListFilter, MergeRequest, NewMergeRequest, Review};
-use crate::gateway::{OpError, LOCK_PAGE};
+use crate::gateway::{OpError, LOCK_PAGE, REVIEW_PAGE};
 use crate::lore::browse::BrowseError;
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::lock_rows::{changed, held_within, HeldRow};
@@ -66,9 +66,8 @@ struct NewForm {
     show: Option<String>,
 }
 
-/// The pages of each state [`existing`] reads, at reviewapi's `MAX_PAGE_LIMIT` rows each, before it gives up.
+/// The pages of each state [`existing`] reads, at [`REVIEW_PAGE`] rows each, before it gives up.
 const EXISTING_PAGES: usize = 2;
-const EXISTING_PAGE: u32 = 100;
 
 /// An open merge request of the form's two branches.
 #[derive(Debug, Serialize)]
@@ -155,7 +154,7 @@ async fn branch_named(opened: &Opened<'_>, name: &str) -> Result<Option<String>,
 async fn found_in(review: &Review<'_>, filter: ListFilter<'_>, source: &str, target: &str) -> Result<Option<MergeRequest>, OpError> {
     let mut cursor = String::new();
     for _ in 0..EXISTING_PAGES {
-        let page = review.list(&filter, &cursor, EXISTING_PAGE).await?;
+        let page = review.list(&filter, &cursor, REVIEW_PAGE).await?;
         let pair = |mr: &MergeRequest| mr.source_branch.eq_ignore_ascii_case(source) && mr.target_branch.eq_ignore_ascii_case(target);
         if let Some(mr) = page.items.into_iter().find(pair) {
             return Ok(Some(mr));

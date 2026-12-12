@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::branch_names::names_by_repository;
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, COUNT_BUDGET};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage};
-use crate::gateway::{is_mine, Lock, OpError, LOCK_PAGE};
+use crate::gateway::{is_mine, Lock, OpError, LOCK_PAGE, REVIEW_PAGE};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::{ago, rfc3339_ms, RepoView};
@@ -30,9 +30,6 @@ use crate::Portal;
 
 /// The filters, in the order drawn.
 const FILTERS: [(&str, &str); 3] = [("all", "All"), ("mine", "Mine"), ("stale", "Stale only")];
-
-/// The most merge requests one `review.list` call answers.
-const MERGE_REQUEST_PAGE: u32 = 100;
 
 /// `GET /r/{id}/locks` and `GET /locks`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
@@ -340,7 +337,7 @@ async fn my_locks(
     let review = portal.gateway.review(&token);
     let open = ListFilter { state: "open", author_id: &session.user_id, ..ListFilter::default() };
     let draft = ListFilter { state: "draft", author_id: &session.user_id, ..ListFilter::default() };
-    let listed = async { tokio::try_join!(review.list(&open, "", MERGE_REQUEST_PAGE), review.list(&draft, "", MERGE_REQUEST_PAGE)) };
+    let listed = async { tokio::try_join!(review.list(&open, "", REVIEW_PAGE), review.list(&draft, "", REVIEW_PAGE)) };
     let (locks, listed, repositories) =
         tokio::join!(portal.gateway.my_locks(&token, &cursor, LOCK_PAGE), listed, readable_repositories(&portal, &token));
     let first = (!cursor.is_empty()).then(|| my_href(""));

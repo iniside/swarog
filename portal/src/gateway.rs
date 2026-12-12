@@ -170,6 +170,9 @@ struct Accounts {
 /// The `limit` of one `lore.locks` page: the op's own clamp.
 pub(crate) const LOCK_PAGE: u32 = 100;
 
+/// The `limit` of one `review.list` page: reviewapi's `MAX_PAGE_LIMIT`.
+pub(crate) const REVIEW_PAGE: u32 = 100;
+
 /// `id` as the percent-encoded path segment it stays one as. An id no segment can carry (empty, `.` or `..`, which
 /// URL parsing collapses) names nothing: NotFound, before any call.
 fn encode_segment(id: &str) -> Result<String, OpError> {

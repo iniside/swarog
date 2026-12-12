@@ -19,6 +19,7 @@ use tonic::codegen::Bytes;
 use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::browse_pages::{failed, now_ms, open, page, signed_in};
 use crate::gateway::review::ListFilter;
+use crate::gateway::REVIEW_PAGE;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{HistoryQuery, RevisionRef};
 use crate::lore::RepositoryId;
@@ -37,8 +38,6 @@ const READS_AT_ONCE: usize = 4;
 /// How long one page waits for its diff pairs or branch details together; past it the page shows
 /// what was read and says so.
 pub(crate) const READS_TIME: Duration = Duration::from_secs(15);
-/// Merge requests of one state the branches page reads (`reviewapi::MAX_PAGE_LIMIT`).
-const MERGE_REQUESTS_PAGE: u32 = 100;
 /// How long the branches page waits for its merge requests, a decoration it renders without.
 const MERGE_REQUESTS_TIME: Duration = Duration::from_secs(1);
 
@@ -216,7 +215,7 @@ async fn merge_requests(portal: &Portal, session: Option<&Session>, hex: &str) -
     let review = portal.gateway.review(&token);
     let open = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
     let draft = ListFilter { repository: hex, state: "draft", ..ListFilter::default() };
-    let both = async { tokio::try_join!(review.list(&open, "", MERGE_REQUESTS_PAGE), review.list(&draft, "", MERGE_REQUESTS_PAGE)) };
+    let both = async { tokio::try_join!(review.list(&open, "", REVIEW_PAGE), review.list(&draft, "", REVIEW_PAGE)) };
     let (open, draft) = match tokio::time::timeout(MERGE_REQUESTS_TIME, both).await {
         Ok(Ok(pages)) => pages,
         Ok(Err(error)) => {

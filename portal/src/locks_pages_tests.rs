@@ -490,7 +490,7 @@ async fn a_lock_whose_branch_holds_only_a_draft_links_the_draft() {
 #[tokio::test]
 async fn a_drafts_list_with_more_behind_it_shows_an_unmatched_lock_unknown_never_none() {
     let f = mine(vec![held(REPO, "game", "Main.umap", "main", false)]).await;
-    for i in 0..=super::MERGE_REQUEST_PAGE {
+    for i in 0..=super::REVIEW_PAGE {
         let id = f.merge_request(OTHER, "feature/x", &format!("Art {i}"), USER_ID, "open");
         f.gateway.state.lock().unwrap().reviews.merge_requests.iter_mut().find(|m| m["id"] == id.as_str()).unwrap()["draft"] = json!(1);
     }
@@ -553,7 +553,7 @@ async fn a_failed_branch_listing_shows_the_merge_request_unknown_never_none() {
 #[tokio::test]
 async fn a_review_list_with_more_behind_it_shows_an_unmatched_lock_unknown_never_none() {
     let f = mine(vec![held(REPO, "game", "Main.umap", "main", false)]).await;
-    for i in 0..=super::MERGE_REQUEST_PAGE {
+    for i in 0..=super::REVIEW_PAGE {
         f.merge_request(OTHER, "feature/x", &format!("Art {i}"), USER_ID, "open");
     }
     let (status, page) = f.page("/locks").await;

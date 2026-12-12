@@ -19,7 +19,7 @@ use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review,
 use crate::lore::browse::BrowseError;
 use crate::lore::{RepositoryId, LISTING_CAP};
 use crate::pages::{ago, encode_path, rfc3339_ms, RepoView};
-use crate::repository_names::{name_of, readable, UNKNOWN_REPOSITORY};
+use crate::repository_names::{name_of, readable, shown};
 use crate::session::Session;
 use crate::views::{initials, User};
 use crate::Portal;
@@ -70,7 +70,7 @@ async fn pick(State(portal): State<Arc<Portal>>, Extension(session): Extension<A
         .iter()
         .filter(|repository| repository.writes())
         .map(|repository| Pick {
-            name: if repository.name.is_empty() { UNKNOWN_REPOSITORY.to_string() } else { repository.name.clone() },
+            name: shown(&repository.name),
             description: repository.description.clone(),
             href: format!("/r/{}/mr/new", repository.id.hex()),
         })
