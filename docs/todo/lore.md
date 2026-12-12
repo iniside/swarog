@@ -186,11 +186,18 @@ _None._
   a codec the portal cannot preview." on its asset page.
 - [ ] **No per-line attribution in the portal's file view**
   The text view has no attribution column: Lore has no blame RPC.
-- [ ] **No lock or release from the portal**
+- [ ] **Lock and release from the portal** [B, C: lore for Ask to release]
   The file-asset page shows the lock state read-only (`lore.locks`); it has no lock or release button. The
   Step 13 mockups (`repo-locks.html`, `my-locks.html`, `notifications.html`, `merge-request-files.html`) draw
-  Release lock, bulk release, Ask to release and Lock it now. Owner, 2026-12-10: the review screens keep locks
-  read-only for now; this may change later. Ask to release would also need a lock notification kind.
+  Release lock, bulk release, Ask to release and Lock it now. Owner, 2026-12-12: build it; the portal calls Lore's
+  `LockService` Lock/Unlock with the user's exchanged repository token (replaces the 2026-12-10 read-only ruling).
+  Lock and Unlock need `write`; unlocking another user's lock needs owner/admin (loreserver
+  `lock_service.rs:455-477,555-566`). The Resource is {branch = 16-byte BranchId, hash = blake3 of the
+  repo-relative path bytes, description = the path} (`lore-revision/src/lock/util.rs:90`). Before building: check
+  that Swarog's own Resource (`modules/lore/src/client.rs:181`) uses the same hash and the same path normalisation.
+  `lore.locks` and review events lag until the bridge stream or reconcile picks the change up, so the page must
+  not read back its own write from `lore.locks` at once. Ask to release still needs a Swarog op and a lock
+  notification kind.
 
 ### Known limits (lore-portal-login-browse step 4c)
 
@@ -459,8 +466,7 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   attribution in the portal's file view" or a diff with the previous revision. [File text](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-text).
 - [ ] **File asset: layout, lock details and file history** [A/B, C: lore for lock id, D]
   Lore has no preview RPC, no lockable attribute, no machine on `Lock`, and BranchRevisionList takes no path
-  filter. Lock button: open question (owner, 2026-12-12): whether the portal locks and releases through Lore's
-  LockService (Lock/Unlock) with the user's token; the 2026-12-10 ruling kept locks read-only for now.
+  filter. Lock button: decided (owner, 2026-12-12), see "Lock and release from the portal".
   Mockup `file-asset.html:81-167`; portal `file-asset.html:10-36`. `loreapi::Lock` has no lock id and no machine
   (`api/lore/api/src/lib.rs:159-175`); file history needs a revision list filtered by path, which Lore's list
   cannot do. [File asset](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-asset).
@@ -482,8 +488,8 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
 - [ ] **My locks: subtitle, stale banner, lock id and machine** [A/B, C: lore for lock id, D]
   Lore's `Lock` carries no machine (resource, owner, `locked_at` only).
   Mockup `my-locks.html:97,101,110-112`; portal `my-locks.html:17,22,36`. `Lock` has no lock id or machine.
-  Footer "Releasing a lock does not discard your local changes" (mockup :116): open question (owner, 2026-12-12)
-  as on the asset page's Lock button. [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
+  Footer "Releasing a lock does not discard your local changes" (mockup :116): keep it; it ships with
+  "Lock and release from the portal" (owner, 2026-12-12). [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
 - [ ] **Sign-in page details** [A/B]
   Mockup `sign-in.html:29-30,38-55`; portal `sign-in.html:25-26`. [Sign-in](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#sign-in).
 - [ ] **State panels** [A/B, C: lore, review]
@@ -527,6 +533,12 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   size changes. The mockups already show the preview design.
 
 ## Notes
+
+- Owner, 2026-12-12: the portal may do any Lore CLI operation a thin client can do, with the user's exchanged
+  repository token, once we decide that operation is needed. loreserver checks only the token's signature, iss,
+  aud, typ and `resources` claim, never client_id or scope, so the user's role decides what the portal can call.
+  Lock/Unlock and BranchCreate/Delete work as they are; BranchPush, Storage Put, commit and merge need revision
+  building first (see **Merge**). A revoked role keeps working until the repository token expires (up to 15 min).
 
 - Lore's roadmap promises a review web client for 2027 (`docs/roadmap.md:81-85`
   in the Lore repo); check each Lore release for server-side merge before

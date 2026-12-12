@@ -460,7 +460,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Lock id under the path (`lock:L-2252`) | 110-112 | none | missing |
 | Workstation in the Locked cell ("· WS-AIKO-01") | 110-112 | relative time only | missing |
 | Footer "3 locks." | 116 | 44 | ok |
-| Footer "Releasing a lock does not discard your local changes." | 116 | none | missing (open question, owner 2026-12-12) |
+| Footer "Releasing a lock does not discard your local changes." | 116 | none | missing (ships with release, owner 2026-12-12) |
 | First / Next pager, "Locks unknown" and "No locks" states | none | 30, 41, 44 | extra |
 
 ## Notifications
@@ -639,7 +639,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Revisions count and stored size | D | No path-filtered revision list; one RevisionDiff per revision is O(history) | `G:/References/lore/lore-proto/proto/model.proto:248-253` |
 | Lock id, machine, branch | C: lore / D / B | Lock id: the stored hash (see Repository locks); machine: Lore's `Lock` is resource, owner, `locked_at`; branch: `loreapi::Lock.branch` | `G:/References/lore/lore-proto/proto/lock.proto:21-31`; `api/lore/api/src/lib.rs:159` |
 | Stale lockbox state | B | Keep `Lock.stale` in `LockView`; 14 d is `STALE_LOCK_DAYS` | `portal/src/pages.rs:556-561`; `api/lore/api/src/lib.rs:53` |
-| Lock button, read-only text | open question (owner) | Lore's `LockService.Lock` exists; see Open question below | `lock.proto:39` |
+| Lock button, read-only text | B (owner, 2026-12-12) | Lore's `LockService.Lock` exists; see the decision below | `lock.proto:39` |
 | History of this file panel | D | As Revisions | `model.proto:248-253` |
 | Referenced in panel | D | No asset dependency graph in Lore (hypothesis) | |
 
@@ -763,7 +763,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Stale banner names file and age | A | Rows carry `stale` and `since`; a lock on another page needs B | `portal/src/locks_pages.rs:64,333` |
 | Lock id | C: lore | As Repository locks | |
 | Workstation | D | Lore's `Lock` has no machine | `lock.proto:21-31` |
-| Footer "Releasing a lock does not discard…" | open question (owner) | Goes with release from the portal; see Open question below | |
+| Footer "Releasing a lock does not discard…" | B (owner, 2026-12-12) | Goes with release from the portal; see the decision below | |
 
 ### Notifications
 
@@ -858,9 +858,10 @@ The templates are in `modules/accounts/src/web/templates/`, so even A here chang
    no group principal: access is granted per user. Future feature: "Teams for repository access"
    (`docs/todo/authz.md`).
 
-Open question (owner, 2026-12-12): whether the portal locks and releases through Lore's LockService (Lock/Unlock)
-with the user's token; the 2026-12-10 ruling kept locks read-only for now. This covers the asset page's Lock button
-and the My locks footer "Releasing a lock does not discard your local changes".
+Decided (owner, 2026-12-12, after this classification): the portal locks and releases through Lore's LockService
+(Lock/Unlock) with the user's exchanged token, replacing the 2026-12-10 read-only ruling. This covers the asset
+page's Lock button and the My locks footer "Releasing a lock does not discard your local changes". It goes in
+`docs/todo/lore.md` "Lock and release from the portal".
 
 ## Corrections
 
