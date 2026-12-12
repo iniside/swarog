@@ -413,6 +413,12 @@ called.
   private one shows nothing of the far end; `linked:` behaves the same.
 - Tests: private project NotFound on all four; the public→private link hidden; a pending
   project is not listed.
+- Errata (2026-12-12, part 1): `public_projects` and `public_project` (paths
+  `/tracker/public/projects/list` and `/tracker/public/projects/{id}/get`) answer the identified
+  `ProjectPage` and `Project` with `actions` empty, the anonymous caller holding no action, so no
+  public subset type. The anonymous caller is `None` in `Projects::visible_to` and the shared page
+  and get bodies; it holds no action and no read grant without asking authz, so a public read
+  answers while authz is down.
 
 ### Step 9: purge sweep review pass and docs [core-implementer, sonnet]
 - (a) `modules/tracker/src/{schema,purge}.rs` tests only, `docs/reference` tracker entry

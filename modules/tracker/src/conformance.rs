@@ -207,6 +207,12 @@ pub fn conformance_list_cursor_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.list(id, "A".repeat(len), 0).await })
 }
 
+/// `User::public_projects` takes the cursor of `User::list`, so it meets `trackerapi::MAX_KEY_LEN`.
+#[doc(hidden)]
+pub fn conformance_public_projects_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_projects("A".repeat(len), 0).await })
+}
+
 /// `trackerapi::MAX_QUERY_BYTES`, through `Items::list_items`: one word that long is a valid query.
 #[doc(hidden)]
 pub fn conformance_list_items_query_rejected(len: usize) -> bool {

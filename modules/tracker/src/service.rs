@@ -121,29 +121,86 @@ fn check_fields(new: &NewProject) -> Result<(), Error> {
 }
 
 impl Projects {
-    /// The row of `project` and what `caller` holds on it, when the caller can read it; NotFound
-    /// otherwise, whether or not the row exists.
+    /// [`Self::visible_to`] for a user.
     pub(crate) async fn visible(&self, caller: &Principal, project: &str) -> Result<(ProjectRow, Actions), Error> {
+        self.visible_to(Some(caller), project).await
+    }
+
+    /// The row of `project` and what `caller` holds on it, when the caller can read it; NotFound
+    /// otherwise, whether or not the row exists. `None` is the anonymous caller.
+    pub(crate) async fn visible_to(&self, caller: Option<&Principal>, project: &str) -> Result<(ProjectRow, Actions), Error> {
         if !is_uuid(project) {
             return Err(Error::not_found(UNKNOWN_PROJECT));
         }
         let Some(row) = store::by_id(&self.pipe, project).await.map_err(internal)? else {
             return Err(Error::not_found(UNKNOWN_PROJECT));
         };
-        self.readable(caller, row).await
+        self.readable_to(caller, row).await
+    }
+
+    /// [`Self::readable_to`] for a user.
+    pub(crate) async fn readable(&self, caller: &Principal, row: ProjectRow) -> Result<(ProjectRow, Actions), Error> {
+        self.readable_to(Some(caller), row).await
     }
 
     /// `row` and what `caller` holds on it, when the caller can read it; NotFound otherwise.
-    pub(crate) async fn readable(&self, caller: &Principal, row: ProjectRow) -> Result<(ProjectRow, Actions), Error> {
-        let held = self
-            .query
-            .actions(caller.clone(), AUTHZ_KIND.into(), Some(row.id.clone()))
-            .await
-            .map_err(authz)?;
+    async fn readable_to(&self, caller: Option<&Principal>, row: ProjectRow) -> Result<(ProjectRow, Actions), Error> {
+        let held = self.held_on(caller, &row.id).await?;
         if !readable(&row, &held) {
             return Err(Error::not_found(UNKNOWN_PROJECT));
         }
         Ok((row, held))
+    }
+
+    /// What `caller` holds on `project`. The anonymous caller holds nothing, so it reads only
+    /// what [`readable`] grants a granted public row, and authz is not asked.
+    async fn held_on(&self, caller: Option<&Principal>, project: &str) -> Result<Actions, Error> {
+        match caller {
+            Some(caller) => self.query.actions(caller.clone(), AUTHZ_KIND.into(), Some(project.into())).await.map_err(authz),
+            None => Ok(Actions { global: Vec::new(), resource: Vec::new() }),
+        }
+    }
+
+    /// [`Self::read_grants`], the anonymous caller holding none.
+    async fn read_grants_of(&self, caller: Option<&Principal>) -> Result<Option<Vec<String>>, Error> {
+        match caller {
+            Some(caller) => self.read_grants(caller).await,
+            None => Ok(Some(Vec::new())),
+        }
+    }
+
+    /// One page of the projects `caller` can read, by key (`User::list`).
+    async fn page(&self, caller: Option<&Principal>, cursor: String, limit: i64) -> Result<ProjectPage, Error> {
+        let limit = page_limit(limit)?;
+        if !cursor.is_empty() && check_key(&cursor).is_err() {
+            return Err(Error::invalid(MALFORMED_CURSOR));
+        }
+        let (all, ids) = match self.read_grants_of(caller).await? {
+            None => (true, Vec::new()),
+            Some(ids) => (false, ids),
+        };
+        let mut rows = store::page(&self.pipe, all, &ids, &cursor, limit + 1).await.map_err(internal)?;
+        let next = if rows.len() as i64 > limit {
+            rows.truncate(limit as usize);
+            rows.last().map(|row| row.key.clone()).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut projects = Vec::with_capacity(rows.len());
+        for row in rows {
+            let held = self.held_on(caller, &row.id).await?;
+            projects.push(project(row, project_actions(&held)));
+        }
+        Ok(ProjectPage { projects, next })
+    }
+
+    /// `project` as `caller` sees it (`User::get`).
+    async fn one(&self, caller: Option<&Principal>, project_id: &str) -> Result<Project, Error> {
+        let (row, held) = self.visible_to(caller, project_id).await?;
+        if !row.granted {
+            return Err(Error::unavailable(REGISTRATION_PENDING));
+        }
+        Ok(project(row, project_actions(&held)))
     }
 
     /// [`Self::visible`] for a granted project on which `caller` holds [`ADMIN`]: a pending one is
@@ -286,42 +343,19 @@ impl trackerapi::User for Projects {
     }
 
     async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProjectPage, Error> {
-        let caller = user(&identity)?;
-        let limit = page_limit(limit)?;
-        if !cursor.is_empty() && check_key(&cursor).is_err() {
-            return Err(Error::invalid(MALFORMED_CURSOR));
-        }
-        let grants = self.read_grants(&caller).await?;
-        let (all, ids) = match grants {
-            None => (true, Vec::new()),
-            Some(ids) => (false, ids),
-        };
-        let mut rows = store::page(&self.pipe, all, &ids, &cursor, limit + 1).await.map_err(internal)?;
-        let next = if rows.len() as i64 > limit {
-            rows.truncate(limit as usize);
-            rows.last().map(|row| row.key.clone()).unwrap_or_default()
-        } else {
-            String::new()
-        };
-        let mut projects = Vec::with_capacity(rows.len());
-        for row in rows {
-            let held = self
-                .query
-                .actions(caller.clone(), AUTHZ_KIND.into(), Some(row.id.clone()))
-                .await
-                .map_err(authz)?;
-            projects.push(project(row, project_actions(&held)));
-        }
-        Ok(ProjectPage { projects, next })
+        self.page(Some(&user(&identity)?), cursor, limit).await
     }
 
     async fn get(&self, identity: Identity, project_id: String) -> Result<Project, Error> {
-        let caller = user(&identity)?;
-        let (row, held) = self.visible(&caller, &project_id).await?;
-        if !row.granted {
-            return Err(Error::unavailable(REGISTRATION_PENDING));
-        }
-        Ok(project(row, project_actions(&held)))
+        self.one(Some(&user(&identity)?), &project_id).await
+    }
+
+    async fn public_projects(&self, cursor: String, limit: i64) -> Result<ProjectPage, Error> {
+        self.page(None, cursor, limit).await
+    }
+
+    async fn public_project(&self, project_id: String) -> Result<Project, Error> {
+        self.one(None, &project_id).await
     }
 
     async fn set_visibility(&self, identity: Identity, project: String, public: bool, shown_public: bool) -> Result<(), Error> {

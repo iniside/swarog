@@ -145,7 +145,8 @@ pub struct Areas {
 }
 
 /// The client-facing project capability. Every op is `POST` with its arguments in the body
-/// (the `#[http]` grammar has no query-parameter source) and needs a user identity. authz
+/// (the `#[http]` grammar has no query-parameter source) and needs a user identity, but the
+/// `public_*` reads, which need only the gateway's API key. authz
 /// unreachable, or the kind not yet declared, is [`opsapi::Status::Unavailable`]: nothing is
 /// allowed without an answer.
 #[rpc(prefix = "tracker")]
@@ -188,6 +189,19 @@ pub trait User: Send + Sync {
            path_args(project = "id"))]
     #[retry_safe]
     async fn get(&self, identity: Identity, project: String) -> Result<Project, Error>;
+
+    /// One page of the public projects, paged as [`User::list`] pages them for a caller holding
+    /// no grant: `actions` is empty in every row. A pending project is never listed.
+    #[http(verb = "POST", path = "/tracker/public/projects/list", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn public_projects(&self, cursor: String, limit: i64) -> Result<ProjectPage, Error>;
+
+    /// `project` as [`User::get`] answers it to a caller holding no grant, `actions` empty; a
+    /// private or pending project is NotFound.
+    #[http(verb = "POST", path = "/tracker/public/projects/{id}/get", auth = "none", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn public_project(&self, project: String) -> Result<Project, Error>;
 
     /// Sets `project`'s visibility; the caller needs [`ADMIN`] there (else Forbidden), and a
     /// project the caller cannot read is NotFound. `shown_public` is the visibility the
