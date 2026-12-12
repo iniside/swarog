@@ -144,6 +144,27 @@ pub struct Areas {
     pub areas: Vec<Area>,
 }
 
+/// A value of one vocabulary: a type, a flag or a priority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VocabularyValue {
+    /// Unique in its vocabulary, archived values included.
+    pub name: String,
+    pub description: String,
+    /// Orders the values; for priorities it is also the order of the `ready` queue.
+    pub position: i16,
+    /// An archived value is refused on a write and stays on the items that hold it.
+    pub archived: bool,
+}
+
+/// The answer of [`User::vocabulary`]: every type, flag and priority, archived ones included,
+/// each list ordered by position, then name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vocabulary {
+    pub types: Vec<VocabularyValue>,
+    pub flags: Vec<VocabularyValue>,
+    pub priorities: Vec<VocabularyValue>,
+}
+
 /// The client-facing project capability. Every op is `POST` with its arguments in the body
 /// (the `#[http]` grammar has no query-parameter source) and needs a user identity, but the
 /// `public_*` reads, which need only the gateway's API key. authz
@@ -282,6 +303,12 @@ pub trait User: Send + Sync {
     #[http(verb = "POST", path = "/tracker/projects/{id}/areas/archive", auth = "user", success = 204,
            path_args(project = "id"))]
     async fn archive_area(&self, identity: Identity, project: String, area: String) -> Result<(), Error>;
+
+    /// The global vocabulary items take, live and archived values alike; any signed-in caller
+    /// reads it, with no project check. An operator edits it in the admin portal.
+    #[http(verb = "POST", path = "/tracker/vocabulary", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn vocabulary(&self, identity: Identity) -> Result<Vocabulary, Error>;
 }
 
 #[cfg(test)]

@@ -72,6 +72,16 @@ fn contract_constants_are_pinned() {
 }
 
 #[test]
+fn the_vocabulary_is_a_retry_safe_read_for_signed_in_callers() {
+    let op = user_rpc::describe().ops.into_iter().find(|o| o.method == "tracker.vocabulary").expect("tracker.vocabulary described");
+    assert_eq!((op.verb.as_str(), op.path.as_str()), ("POST", "/tracker/vocabulary"));
+    // A user op: the gateway refuses a call without a user token before it reaches the tracker.
+    assert_eq!(op.auth, opsapi::AuthReq::User);
+    assert_eq!(op.retry_mode, opsapi::RetryMode::OnceAfterReconnect);
+    assert!(op.args.is_empty(), "the vocabulary read takes no input: {:?}", op.args);
+}
+
+#[test]
 fn list_fields_name_summary_fields() {
     for field in PRESENCE_FIELDS {
         assert!(QUERY_FIELDS.contains(&field), "{field}");

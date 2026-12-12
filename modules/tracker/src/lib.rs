@@ -4,7 +4,7 @@
 //! tables `item_schema.rs` and `item_write_schema.rs`, the comments and links `link_schema.rs`, the decision records `decision_schema.rs`, the purge sweep `purge_schema.rs`, the vocabulary caps and kinds `vocabulary_store.rs`. `start` declares the kind and
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
 //! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
-//! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
+//! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`, the vocabulary read `vocabulary.rs`. A deleted user's rows are swept on the `user-purge` fire (`purge.rs`).
 
 mod area_store;
 mod areas;
@@ -33,6 +33,7 @@ mod query;
 mod schema;
 mod service;
 mod store;
+mod vocabulary;
 #[cfg_attr(not(test), expect(dead_code, reason = "the vocabulary writes and their provider are not written yet"))]
 mod vocabulary_store;
 #[cfg(test)]
@@ -69,6 +70,8 @@ mod purge_tests;
 mod service_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod vocabulary_tests;
 
 use std::sync::{Arc, Mutex, OnceLock};
 

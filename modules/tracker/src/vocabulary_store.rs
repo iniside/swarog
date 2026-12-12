@@ -1,6 +1,9 @@
-//! The global vocabulary an operator edits: its caps and its kinds. A kind maps to its own table,
-//! so a table name never comes from input. The name and description caps repeat the `CHECK`s of the
+//! The global vocabulary an operator edits: its caps, its kinds and the read of a kind's values. A
+//! kind maps to its own table, so a table name never comes from input. The name and description caps repeat the `CHECK`s of the
 //! vocabulary tables (`schema.rs`); the count caps count archived rows too.
+
+use pgpipe::tokio_postgres::Row;
+use pgpipe::{Error, Pipe};
 
 /// At most this many types, archived ones included.
 pub(crate) const MAX_TYPES: usize = 64;
@@ -68,4 +71,30 @@ pub(crate) fn valid_name(name: &str) -> bool {
 /// The Rust twin of the tables' description `CHECK`.
 pub(crate) fn valid_description(description: &str) -> bool {
     description.len() <= MAX_DESCRIPTION_BYTES
+}
+
+/// One value of a kind, with the version a compare-and-set write names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ValueRow {
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) position: i16,
+    pub(crate) archived: bool,
+    pub(crate) version: i32,
+}
+
+impl ValueRow {
+    fn from_row(row: &Row) -> ValueRow {
+        ValueRow { name: row.get(0), description: row.get(1), position: row.get(2), archived: row.get(3), version: row.get(4) }
+    }
+}
+
+/// Every value of `kind`, archived ones included, ordered by position, then name.
+pub(crate) async fn values(pipe: &Pipe, kind: Kind) -> Result<Vec<ValueRow>, Error> {
+    let sql = format!(
+        "SELECT name, description, position, archived, version FROM {} ORDER BY position, name COLLATE \"C\"",
+        kind.table()
+    );
+    let rows = pipe.query(&sql, &[]).await?;
+    Ok(rows.iter().map(ValueRow::from_row).collect())
 }
