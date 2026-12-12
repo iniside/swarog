@@ -14,6 +14,7 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use lore_wire::lore::model::v1::{Branch, Repository};
+use lore_wire::urc::lock::Lock as HeldLock;
 use serde_json::{json, Value};
 use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
@@ -38,6 +39,7 @@ struct Fixture {
     _issuer: FakeIssuer,
     app: Router,
     cookie: String,
+    csrf: String,
     gateway: FakeGateway,
 }
 
@@ -53,6 +55,12 @@ fn lock(path: &str, branch: &str, owner: (&str, &str), stale: bool) -> Value {
         "locked_at": "2026-12-01T10:00:00Z",
         "stale": stale,
     })
+}
+
+/// `lock` (a `lore.locks` row) as loreserver holds it.
+fn in_lore(lock: &Value) -> HeldLock {
+    let resource = crate::lore::locks::resource(branch_id(lock["branch"].as_str().unwrap()), lock["path"].as_str().unwrap());
+    HeldLock { resource: Some(resource), owner: lock["owner_id"].as_str().unwrap().to_string(), locked_at: None }
 }
 
 fn me() -> (&'static str, &'static str) {
@@ -90,6 +98,7 @@ async fn serve(locks: Vec<Value>, public: bool) -> Fixture {
         }
         state.branches =
             vec![Branch { id: branch_id("main"), name: "main".to_string(), latest: Bytes::from_static(&[1; 32]), ..Default::default() }];
+        state.locks = locks.iter().map(in_lore).collect();
     }
     let gateway = FakeGateway::over(&fake);
     gateway.state.lock().unwrap().locks = locks;
@@ -109,9 +118,10 @@ async fn serve(locks: Vec<Value>, public: bool) -> Fixture {
     let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
     let cookie = random_token();
     let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
+    let csrf = session.csrf.clone();
     portal.sessions.insert(cookie.clone(), session, expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
-    Fixture { _issuer: issuer, app, cookie, gateway }
+    Fixture { _issuer: issuer, app, cookie, csrf, gateway }
 }
 
 impl Fixture {
@@ -122,6 +132,44 @@ impl Fixture {
         let status = response.status();
         let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    /// The status and `Location` of posting the urlencoded `form`.
+    async fn post(&self, path: &str, form: &str) -> (StatusCode, String) {
+        let request = Request::post(path)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
+        let response = self.app.clone().oneshot(request.body(Body::from(form.to_string())).unwrap()).await.unwrap();
+        let location = response.headers().get(header::LOCATION).map(|value| value.to_str().unwrap().to_string()).unwrap_or_default();
+        (response.status(), location)
+    }
+
+    /// The release form of the lock of `path` on `branch` from the page `back`, with the session's CSRF token.
+    fn release_form(&self, branch: &str, path: &str, back: &str) -> String {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("csrf", &self.csrf).append_pair("branch", branch).append_pair("path", path).append_pair("back", back);
+        form.finish()
+    }
+
+    /// The `Unlock` calls loreserver took.
+    fn unlocks(&self) -> usize {
+        self.gateway.lore.seen().into_iter().filter(|seen| seen.method == "Unlock").count()
+    }
+
+    /// The paths of the locks loreserver holds.
+    fn held_paths(&self) -> Vec<String> {
+        let lore = self.gateway.lore.state.lock().unwrap();
+        lore.locks.iter().map(|held| held.resource.clone().unwrap_or_default().description).collect()
+    }
+
+    /// Makes loreserver refuse `method` with `code`.
+    fn refuse(&self, method: &'static str, code: tonic::Code) {
+        self.gateway.lore.state.lock().unwrap().refuse_method = Some((method, code));
+    }
+
+    /// Drops the lock of `path` from loreserver alone, as a release the bridge has not reconciled yet.
+    fn released_in_lore(&self, path: &str) {
+        self.gateway.lore.state.lock().unwrap().locks.retain(|held| held.resource.as_ref().is_none_or(|resource| resource.description != path));
     }
 
     /// The `lore.locks` calls the gateway took.
@@ -173,7 +221,7 @@ async fn each_filter_keeps_its_rows_of_one_every_branch_read_and_draws_its_tab_o
         let tab = format!(r#"class="on" href="{}""#, escaped(&format!("/r/{REPO}/locks?filter={on}")));
         assert!(page.contains(&tab), "{filter}: {tab} missing: {page}");
         assert!(page.contains(&format!(r#"class="tab on" href="{}""#, escaped(&format!("/r/{REPO}")) + "/locks")), "{page}");
-        assert!(!page.contains(r#"class="count">3"#), "{filter}: the filters carry no counts: {page}");
+        assert!(page.contains(">All 3</a>") && page.contains(">Mine 1</a>") && page.contains(">Stale only</a>"), "{filter}: Query's counts: {page}");
     }
 }
 
@@ -645,8 +693,9 @@ async fn a_refused_read_past_a_cut_listing_shows_the_merge_request_unknown_never
 }
 
 #[tokio::test]
-async fn the_locks_foot_shows_the_page_of_the_repositorys_lock_count_and_the_tab_counts_it() {
+async fn without_query_the_locks_foot_shows_the_page_of_the_repositorys_lock_count_and_the_tab_counts_it() {
     let f = fixture(three()).await;
+    f.refuse("Query", tonic::Code::Unavailable);
     f.gateway.state.lock().unwrap().row.insert("locks".to_string(), json!(14));
     let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -655,8 +704,9 @@ async fn the_locks_foot_shows_the_page_of_the_repositorys_lock_count_and_the_tab
 }
 
 #[tokio::test]
-async fn a_bridge_count_below_the_listed_locks_leaves_the_foot_without_a_total() {
+async fn without_query_a_bridge_count_below_the_listed_locks_leaves_the_foot_without_a_total() {
     let f = fixture(three()).await;
+    f.refuse("Query", tonic::Code::Unavailable);
     f.gateway.state.lock().unwrap().row.insert("locks".to_string(), json!(2));
     let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -665,8 +715,9 @@ async fn a_bridge_count_below_the_listed_locks_leaves_the_foot_without_a_total()
 }
 
 #[tokio::test]
-async fn without_the_bridges_count_the_locks_foot_has_no_total_and_the_tab_no_count() {
+async fn without_query_or_the_bridges_count_the_locks_foot_has_no_total_and_the_tab_no_count() {
     let f = fixture(three()).await;
+    f.refuse("Query", tonic::Code::Unavailable);
     let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(r#"Showing 3 locks in <span class="mono">game</span>."#), "{page}");
@@ -710,4 +761,206 @@ async fn a_failed_lore_list_leaves_the_my_locks_subtitle_without_a_count() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Locks you hold across the repositories you can read."), "{page}");
     assert!(page.contains("Mine.umap"), "the locks still list: {page}");
+}
+
+#[tokio::test]
+async fn the_tab_the_foot_and_the_all_and_mine_counts_are_what_query_answers_over_the_bridges_count() {
+    let f = fixture(three()).await;
+    f.gateway.state.lock().unwrap().row.insert("locks".to_string(), json!(14));
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"Showing 3 of 3 locks in <span class="mono">game</span>."#), "{page}");
+    assert!(page.contains(r#"Locks <span class="count">3</span></a>"#), "{page}");
+    assert!(page.contains(">All 3</a>") && page.contains(">Mine 1</a>") && page.contains(">Stale only</a>"), "{page}");
+}
+
+#[tokio::test]
+async fn a_failed_query_falls_back_to_the_lore_locks_page_with_no_counts_and_no_holder_chip() {
+    let f = fixture(three()).await;
+    f.refuse("Query", tonic::Code::Unavailable);
+    f.released_in_lore("Mine.umap");
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &PATHS, &PATHS);
+    assert!(page.contains(">All</a>") && page.contains(">Mine</a>"), "{page}");
+    assert!(!page.contains("Holder"), "{page}");
+}
+
+#[tokio::test]
+async fn a_lock_query_no_longer_holds_is_left_out_on_its_branch_and_off_the_listing_by_path() {
+    let f = fixture(three()).await;
+    // Mine.umap is on main, whose id the listing gives; Bobs.umap is on feature/x, which it does not.
+    f.released_in_lore("Mine.umap");
+    f.released_in_lore("Bobs.umap");
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &PATHS, &["Operators.umap"]);
+    assert!(page.contains(">All 1</a>") && page.contains(">Mine 0</a>"), "{page}");
+}
+
+#[tokio::test]
+async fn a_lock_query_holds_on_another_branch_only_is_left_out() {
+    let f = fixture(vec![lock("Mine.umap", "main", me(), false)]).await;
+    {
+        let mut lore = f.gateway.lore.state.lock().unwrap();
+        lore.locks[0].resource.as_mut().unwrap().branch = branch_id("feature/x");
+    }
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine.umap"], &[]);
+}
+
+#[tokio::test]
+async fn the_holder_chip_names_each_holder_query_answers_and_keeps_the_rows_to_the_one_chosen() {
+    let f = fixture(three()).await;
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for name in [HANDLE, "Bob#5678", &OPERATOR[..8]] {
+        let option = format!(r#"href="{}">{}</a>"#, escaped(&href_with_holder("all", name)), name);
+        assert!(page.contains(&option), "{name}: {option} missing: {page}");
+    }
+    assert!(page.contains(r#"data-pop-toggle aria-haspopup="menu" aria-expanded="false">Holder</button>"#), "{page}");
+    let (status, page) = f.page(&href_with_holder("all", "Bob#5678")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &PATHS, &["Bobs.umap"]);
+    let clear = format!(r#"<a class="filter-chip" href="{}""#, escaped(&format!("/r/{REPO}/locks?filter=all")));
+    assert!(page.contains(&clear) && page.contains("Holder: <b>Bob#5678</b>"), "{page}");
+    assert!(page.contains("Showing 1 of the 3 locks on this page"), "{page}");
+    let mine = escaped(&href_with_holder("mine", "Bob#5678"));
+    assert!(page.contains(&format!(r#"href="{mine}">Mine 1</a>"#)), "the filters keep the holder: {page}");
+    let (_, page) = f.page(&href_with_holder("mine", "Bob#5678")).await;
+    rows(&page, &PATHS, &[]);
+    assert!(page.contains("None of the locks on this page are held by Bob#5678"), "{page}");
+}
+
+/// The locks page with `filter` and `holder`.
+fn href_with_holder(filter: &str, holder: &str) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("filter", filter).append_pair("holder", holder);
+    format!("/r/{REPO}/locks?{}", query.finish())
+}
+
+/// Whether `page` draws the Release form of `path`.
+fn releasable(page: &str, path: &str) -> bool {
+    page.contains(&format!(r#"<input type="hidden" name="path" value="{path}"><input type="hidden" name="back""#))
+}
+
+#[tokio::test]
+async fn a_writer_may_release_their_own_locks_an_admin_every_lock_and_a_reader_none() {
+    for (actions, shown) in [
+        (vec!["read"], &[][..]),
+        (vec!["read", "write"], &["Mine.umap"][..]),
+        (vec!["read", "write", "admin"], &PATHS[..]),
+        (vec!["read", "admin"], &[][..]),
+    ] {
+        let f = fixture(three()).await;
+        f.gateway.state.lock().unwrap().actions = Some(actions.iter().map(|a| a.to_string()).collect());
+        let (status, page) = f.page(&format!("/r/{REPO}/locks?filter=all&cursor=c1")).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        for path in PATHS {
+            assert_eq!(releasable(&page, path), shown.contains(&path), "{actions:?} {path}: {page}");
+        }
+        if !shown.is_empty() {
+            let action = format!(r#"<form method="post" action="{}/locks/release">"#, escaped(&format!("/r/{REPO}")));
+            let back = format!(r#"name="back" value="{}""#, escaped(&format!("/r/{REPO}/locks?filter=all&cursor=c1")));
+            assert!(page.contains(&action) && page.contains(&back) && page.contains(&format!(r#"value="{}""#, f.csrf)), "{page}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_release_unlocks_in_loreserver_and_the_row_is_gone_from_the_page_it_redirects_to() {
+    let f = fixture(three()).await;
+    let back = format!("/r/{REPO}/locks?filter=all");
+    let (status, location) = f.post(&format!("/r/{REPO}/locks/release"), &f.release_form("main", "Mine.umap", &back)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location, back);
+    assert_eq!(f.unlocks(), 1);
+    assert_eq!(f.held_paths(), ["Bobs.umap", "Operators.umap"]);
+    // The bridge still lists the lock; the page reads loreserver.
+    let (status, page) = f.page(&location).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &PATHS, &["Bobs.umap", "Operators.umap"]);
+    assert!(!page.contains(r#"class="banner err""#), "{page}");
+}
+
+#[tokio::test]
+async fn a_release_without_the_csrf_token_is_refused_and_unlocks_nothing() {
+    let f = fixture(three()).await;
+    let form = f.release_form("main", "Mine.umap", "/locks").replace(&format!("csrf={}", f.csrf), "csrf=wrong");
+    let (status, _) = f.post(&format!("/r/{REPO}/locks/release"), &form).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = f.post(&format!("/r/{REPO}/locks/release"), "branch=main&path=Mine.umap&back=%2Flocks").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(f.unlocks(), 0);
+    assert_eq!(f.held_paths().len(), 3);
+}
+
+#[tokio::test]
+async fn a_refused_release_goes_back_with_the_refused_banner_and_keeps_the_row() {
+    let f = fixture(three()).await;
+    f.refuse("Unlock", tonic::Code::PermissionDenied);
+    let back = format!("/r/{REPO}/locks?filter=all");
+    let (status, location) = f.post(&format!("/r/{REPO}/locks/release"), &f.release_form("main", "Mine.umap", &back)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(location, format!("{back}&release=refused"));
+    let (status, page) = f.page(&location).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Lore refused to release the lock."), "{page}");
+    rows(&page, &PATHS, &PATHS);
+}
+
+#[tokio::test]
+async fn a_release_on_a_missing_branch_or_unavailable_lore_says_so_and_a_foreign_back_goes_to_the_list() {
+    let f = fixture(three()).await;
+    let (_, location) = f.post(&format!("/r/{REPO}/locks/release"), &f.release_form("gone", "Mine.umap", "/locks")).await;
+    assert_eq!(location, "/locks?release=gone");
+    let (_, page) = f.page(&location).await;
+    assert!(page.contains("its branch no longer exists"), "{page}");
+    f.refuse("Unlock", tonic::Code::Unavailable);
+    let (_, location) = f.post(&format!("/r/{REPO}/locks/release"), &f.release_form("main", "Mine.umap", "https://elsewhere.example/locks")).await;
+    assert_eq!(location, format!("/r/{REPO}/locks?release=unavailable"));
+    let (_, page) = f.page(&location).await;
+    assert!(page.contains("The lock could not be released right now."), "{page}");
+    assert_eq!(f.held_paths().len(), 3);
+}
+
+#[tokio::test]
+async fn my_locks_rows_carry_a_release_form_back_to_my_locks_and_the_foot_says_local_changes_stay() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false), held(OTHER, "art", "Other.blend", "feature/x", false)]).await;
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(releasable(&page, "Mine.umap") && releasable(&page, "Other.blend"), "{page}");
+    for repository in [REPO, OTHER] {
+        let action = format!(r#"<form method="post" action="{}/locks/release">"#, escaped(&format!("/r/{repository}")));
+        assert!(page.contains(&action), "{repository}: {page}");
+    }
+    assert!(page.contains(&format!(r#"name="back" value="{}""#, escaped("/locks"))), "{page}");
+    assert!(page.contains("2 locks. Releasing a lock does not discard your local changes."), "{page}");
+}
+
+#[tokio::test]
+async fn a_lock_released_from_my_locks_is_gone_after_the_redirect_and_a_refusal_shows_the_banner() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false), held(REPO, "game", "Also.umap", "main", true)]).await;
+    let (status, location) = f.post(&format!("/r/{REPO}/locks/release"), &f.release_form("main", "Also.umap", "/locks")).await;
+    assert_eq!((status, location.as_str()), (StatusCode::SEE_OTHER, "/locks"));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Mine.umap", "Also.umap"], &["Mine.umap"]);
+    assert!(!page.contains("is stale."), "the released stale lock leaves the banner: {page}");
+    f.refuse("Unlock", tonic::Code::PermissionDenied);
+    let (_, location) = f.post(&format!("/r/{REPO}/locks/release"), &f.release_form("main", "Mine.umap", "/locks")).await;
+    assert_eq!(location, "/locks?release=refused");
+    let (_, page) = f.page(&location).await;
+    assert!(page.contains("Lore refused to release the lock."), "{page}");
+    rows(&page, &["Mine.umap"], &["Mine.umap"]);
+}
+
+#[tokio::test]
+async fn my_locks_without_query_keep_the_lore_my_locks_rows() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false)]).await;
+    f.released_in_lore("Mine.umap");
+    f.refuse("Query", tonic::Code::Unavailable);
+    let (_, page) = f.page("/locks").await;
+    rows(&page, &["Mine.umap"], &["Mine.umap"]);
 }

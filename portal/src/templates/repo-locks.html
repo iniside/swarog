@@ -6,26 +6,52 @@
     .seg a:last-child { border-right: 0; }
     .seg a.on { background: var(--selected); color: var(--accent-fg); font-weight: 500; }
     .stale-row td { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+    .tbl-toolbar a.filter-chip { text-decoration: none; }
+    .tbl-toolbar .menu { max-height: 320px; overflow-y: auto; min-width: 200px; }
+    .tbl-toolbar .menu-item { text-decoration: none; }
+    .tbl td.act { text-align: right; }
+    .tbl td.act form { margin: 0; }
   </style>
 {% endblock %}
 {% block crumb_tail %}<span class="cur">Locks</span>{% endblock %}
 {% block body %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.tail }}</div></div>
+      {%- endif %}
       <div class="panel">
         <div class="tbl-toolbar">
-          <div class="seg">{% for f in filters %}<a{% if f.on %} class="on"{% endif %} href="{{ f.href }}">{{ f.label }}</a>{% endfor %}</div>
+          <div class="seg">{% for f in filters %}<a{% if f.on %} class="on"{% endif %} href="{{ f.href }}">{{ f.label }}{% if f.count is not none %} {{ f.count }}{% endif %}</a>{% endfor %}</div>
+          {%- if holder %}
+          {%- if holder.value is not none %}
+          <a class="filter-chip" href="{{ holder.clear }}" aria-label="Clear the Holder filter">Holder: <b>{{ holder.value }}</b><span class="x">×</span></a>
+          {%- else %}
+          <div data-pop>
+            <button class="filter-chip add" type="button" data-pop-toggle aria-haspopup="menu" aria-expanded="false">Holder</button>
+            <div class="menu" role="menu">
+              {%- for option in holder.options %}
+              <a class="menu-item" role="menuitem" href="{{ option.href }}">{{ option.label }}</a>
+              {%- else %}
+              <div class="menu-item disabled" role="presentation">No one holds a lock</div>
+              {%- endfor %}
+            </div>
+          </div>
+          {%- endif %}
+          {%- endif %}
         </div>
         <div class="panel-body flush">
           {%- if rows is none %}
           <div class="state compact"><div class="state-title">Locks unknown</div><div class="state-detail">The locks of this repository could not be read right now. Try again later.</div></div>
           {%- elif rows %}
           <table class="tbl">
-            <thead><tr><th>File</th><th>Held by</th><th>Branch</th><th class="sorted">Since</th></tr></thead>
+            <thead><tr><th>File</th><th>Held by</th><th>Branch</th><th class="sorted">Since</th><th></th></tr></thead>
             <tbody>
               {%- for row in rows %}
-              <tr{% if row.stale %} class="stale-row"{% endif %}><td><span class="mono">{{ row.path }}</span>{% if row.stale %} <span class="badge warn">stale</span>{% endif %}</td><td><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.initials }}</span>{{ row.owner }}{% if row.mine %} (you){% endif %}</span></td><td>{% if row.branch %}<span class="ref">{{ row.branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.since %}{{ row.since }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+              <tr{% if row.stale %} class="stale-row"{% endif %}><td><span class="mono">{{ row.path }}</span>{% if row.stale %} <span class="badge warn">stale</span>{% endif %}</td><td><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.initials }}</span>{{ row.owner }}{% if row.mine %} (you){% endif %}</span></td><td>{% if row.branch %}<span class="ref">{{ row.branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.since %}{{ row.since }}{% else %}<span class="dim">—</span>{% endif %}</td><td class="act">{% if row.release %}<form method="post" action="{{ repo.href }}/locks/release"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="branch" value="{{ row.branch }}"><input type="hidden" name="path" value="{{ row.path }}"><input type="hidden" name="back" value="{{ back }}"><button class="btn sm" type="submit">Release</button></form>{% endif %}</td></tr>
               {%- endfor %}
             </tbody>
           </table>
+          {%- elif holder and holder.value is not none %}
+          <div class="state compact"><div class="state-title">None of the locks on this page are held by {{ holder.value }}</div></div>
           {%- elif filter == "mine" %}
           <div class="state compact"><div class="state-title">None of the locks on this page are yours</div></div>
           {%- elif filter == "stale" %}
@@ -34,6 +60,6 @@
           <div class="state compact"><div class="state-title">No locks</div></div>
           {%- endif %}
         </div>
-        <div class="tbl-foot">{% if rows is none %}Locks unknown in <span class="mono">{{ repo.name }}</span>.{% elif filter == "all" and repo.locks is not none and rows | length <= repo.locks %}Showing {{ rows | length }} of {{ repo.locks }} locks in <span class="mono">{{ repo.name }}</span>.{% elif filter == "all" %}Showing {{ rows | length }} locks in <span class="mono">{{ repo.name }}</span>.{% else %}Showing {{ rows | length }} of the {{ read }} locks on this page in <span class="mono">{{ repo.name }}</span>.{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">First</a>{% else %}<button class="btn sm" type="button" disabled>First</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
+        <div class="tbl-foot">{% if rows is none %}Locks unknown in <span class="mono">{{ repo.name }}</span>.{% elif not narrowed and repo.locks is not none and rows | length <= repo.locks %}Showing {{ rows | length }} of {{ repo.locks }} locks in <span class="mono">{{ repo.name }}</span>.{% elif not narrowed %}Showing {{ rows | length }} locks in <span class="mono">{{ repo.name }}</span>.{% else %}Showing {{ rows | length }} of the {{ read }} locks on this page in <span class="mono">{{ repo.name }}</span>.{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">First</a>{% else %}<button class="btn sm" type="button" disabled>First</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
       </div>
 {%- endblock %}

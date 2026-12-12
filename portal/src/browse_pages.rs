@@ -342,6 +342,11 @@ impl Opened<'_> {
         self.listed.protects()
     }
 
+    /// Whether the caller holds `write` on the repository.
+    pub(crate) fn writes(&self) -> bool {
+        self.listed.writes()
+    }
+
     /// The bearer a gateway read for the page sends: `session`'s user's token, or none when the repository was
     /// opened with the anonymous client's token (no session, or one with no grant there), which makes the read the
     /// public op (`lore.publicLocks`), since the user's own op answers NotFound there.

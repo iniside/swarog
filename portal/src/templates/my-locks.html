@@ -5,6 +5,8 @@
     .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
     .small { font-size: 12px; }
     .stale-row td { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+    .tbl td.act { text-align: right; }
+    .tbl td.act form { margin: 0; }
   </style>
 {% endblock %}
 {% block content %}
@@ -15,6 +17,9 @@
         </div>
         <a class="btn" href="/repositories">Browse files</a>
       </div>
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.tail }}</div></div>
+      {%- endif %}
       {%- if stale %}
       <div class="banner warn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 17h.01"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg><div class="grow"><b>{{ stale }} of your locks {% if stale == 1 %}is{% else %}are{% endif %} stale.</b>{% if stale_lock %} <span class="mono">{{ stale_lock.name }}</span> {% if stale_lock.held %}has been locked for {{ stale_lock.held }}{% else %}is held past its stale age{% endif %}{% if stale > 1 %}; {{ stale - 1 }} more {% if stale == 2 %}is{% else %}are{% endif %} stale{% endif %}.{% endif %} Release {% if stale == 1 %}it{% else %}them{% endif %} if you are no longer editing {% if stale == 1 %}it{% else %}them{% endif %}.</div></div>
       {%- endif %}
@@ -27,10 +32,10 @@
           <div class="state compact"><div class="state-title">Locks unknown</div><div class="state-detail">Your locks could not be read right now. Try again later.</div></div>
           {%- elif rows %}
           <table class="tbl">
-            <thead><tr><th>File</th><th>Branch</th><th>Merge request</th><th class="sorted">Locked</th></tr></thead>
+            <thead><tr><th>File</th><th>Branch</th><th>Merge request</th><th class="sorted">Locked</th><th></th></tr></thead>
             <tbody>
               {%- for row in rows %}
-              <tr{% if row.stale %} class="stale-row"{% endif %}><td><span class="mono">{{ row.path }}</span>{% if row.stale %} <span class="badge warn">stale</span>{% endif %}<div class="dim small mono"><a href="{{ row.repository_href }}">{{ row.repository }}</a></div></td><td>{% if row.branch %}<span class="ref">{{ row.branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.merge_request %}<span class="mr-id">!{{ row.merge_request.number }}</span> <a href="{{ row.merge_request.href }}">{{ row.merge_request.title }}</a>{% elif row.merge_request_known %}<span class="dim">None</span>{% else %}<span class="dim">Unknown</span>{% endif %}</td><td>{% if row.since %}{{ row.since }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+              <tr{% if row.stale %} class="stale-row"{% endif %}><td><span class="mono">{{ row.path }}</span>{% if row.stale %} <span class="badge warn">stale</span>{% endif %}<div class="dim small mono"><a href="{{ row.repository_href }}">{{ row.repository }}</a></div></td><td>{% if row.branch %}<span class="ref">{{ row.branch }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.merge_request %}<span class="mr-id">!{{ row.merge_request.number }}</span> <a href="{{ row.merge_request.href }}">{{ row.merge_request.title }}</a>{% elif row.merge_request_known %}<span class="dim">None</span>{% else %}<span class="dim">Unknown</span>{% endif %}</td><td>{% if row.since %}{{ row.since }}{% else %}<span class="dim">—</span>{% endif %}</td><td class="act">{% if row.release %}<form method="post" action="{{ row.repository_href }}/locks/release"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="branch" value="{{ row.branch }}"><input type="hidden" name="path" value="{{ row.path }}"><input type="hidden" name="back" value="{{ back }}"><button class="btn sm" type="submit">Release</button></form>{% endif %}</td></tr>
               {%- endfor %}
             </tbody>
           </table>
@@ -38,6 +43,6 @@
           <div class="state compact"><div class="state-title">No locks</div></div>
           {%- endif %}
         </div>
-        <div class="tbl-foot">{% if rows is none %}Locks unknown.{% elif first or next %}Showing {{ rows | length }} locks on this page.{% else %}{{ rows | length }} locks.{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">First</a>{% else %}<button class="btn sm" type="button" disabled>First</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
+        <div class="tbl-foot">{% if rows is none %}Locks unknown.{% elif first or next %}Showing {{ rows | length }} locks on this page.{% else %}{{ rows | length }} locks.{% endif %}{% if rows %} Releasing a lock does not discard your local changes.{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">First</a>{% else %}<button class="btn sm" type="button" disabled>First</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
       </div>
 {%- endblock %}
