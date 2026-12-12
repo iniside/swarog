@@ -18,8 +18,8 @@
 //!
 //! Lock order of a remap (`tracker.remap_value`): the source and target vocabulary rows `FOR SHARE`,
 //! then the items holding the source `ORDER BY id` `FOR UPDATE`, never the project row. It is one
-//! transaction with `lock_timeout` 5 s and `statement_timeout` 5 min; hitting either rolls it back
-//! and answers Unavailable. A rename is three transactions (archive the old name and add the new, remap,
+//! transaction whose `lock_timeout` and `statement_timeout` are bounded below the portal invoke
+//! deadline; hitting either rolls it back and answers Unavailable. A rename is three transactions (archive the old name and add the new, remap,
 //! delete the old); a failure after the first answers Unavailable naming the steps that finish it.
 
 mod admin;
