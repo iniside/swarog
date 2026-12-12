@@ -1041,6 +1041,7 @@ pub fn game_backend_fleet_with_environment(
             "characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc",
             "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc",
             "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lore-svc",
+            "tracker-svc",
         ],
     );
     for (name, port) in [
@@ -1059,6 +1060,7 @@ pub fn game_backend_fleet_with_environment(
         ("STORAGE", 9016),
         ("AUTHZ", 9018),
         ("LORE", 9019),
+        ("TRACKER", 9021),
     ] {
         peer(&mut admin.env, name, port);
     }

@@ -350,7 +350,8 @@ F1.6 → F1.7.
   user-deletion purge, and a push on lore-svc that becomes a link in tracker-svc (the
   at-risk cross-process path). The `FakeLoreServer` harness
   (`tools/splitproof/src/lore_bridge_checks.rs:105-143`) learns to serve revision
-  metadata with a message. After F1.5, once F1 code is final; does not wait for F1.7.
+  metadata with a message; the vocabulary page through admin-svc (`tools/splitproof`, as
+  `apikeys_admin_checks.rs`). After F1.5, once F1 code is final; does not wait for F1.7.
 - Lane: test-author, top tier.
 
 ### F1.7 Portal views
