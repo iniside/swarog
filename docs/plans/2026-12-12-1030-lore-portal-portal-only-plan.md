@@ -249,6 +249,16 @@ Split by the lead (2026-12-12) to fit one agent each:
 - (b) Last: the stale banner covers Steps 3 and 9b.
 - Docs: `PORTAL_DISPLAY_NAME` in `scripts/lib/portal.sh` env docs and `docs/reference` where portal env vars are listed.
 - Tests: `auth/tests.rs`, `browse_pages_tests.rs`.
+- **Step 10 split (2026-12-12).** The portal has no request id yet (no `x-request-id` anywhere in `portal/src`), so
+  the error part is its own mechanism. Order: 10a, 10b, 10c.
+- **Step 10a** — sign-in: the "Finishing sign-in" interim page (mockup `sign-in.html:38-55`) between the callback
+  and the redirect, and optional `PORTAL_DISPLAY_NAME` for the sign-in h1 (else the deployment name), with its
+  env docs. Tests in `auth/tests.rs`.
+- **Step 10b** — error pages: a per-request id (made by the portal, logged with the request's error lines, and
+  shown on the page) plus the status code on every error page (`states.html` Error panel, "Error names the status
+  code and request id"). Tests in `browse_pages_tests.rs`.
+- **Step 10c** — the stale banner with a Retry link where a page shows partial data: the count-budget miss of Step 3
+  and the Query fallback of Step 9b (`states.html` stale panel). Tests beside the pages it touches.
 
 ### Step 11 — Close-out [lead, inline docs]
 
