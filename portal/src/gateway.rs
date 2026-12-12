@@ -143,7 +143,13 @@ pub(crate) struct Lock {
 
 /// Whether the user `user_id` holds `lock`: its owner id against theirs, ASCII case ignored, never a handle.
 pub(crate) fn is_mine(lock: &Lock, user_id: &str) -> bool {
-    lock.owner_id.eq_ignore_ascii_case(user_id)
+    owned_by(&lock.owner_id, user_id)
+}
+
+/// Whether a lock whose owner id is `owner` is held by the user `user_id`: ASCII case ignored. The
+/// one comparison for a bridge lock ([`is_mine`]) and a lock Lore answers (`lore::locks::holds`).
+pub(crate) fn owned_by(owner: &str, user_id: &str) -> bool {
+    owner.eq_ignore_ascii_case(user_id)
 }
 
 /// One page of `lore.locks` (`loreapi::LockPage`); `next` is empty on the last page.

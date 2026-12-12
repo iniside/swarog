@@ -3,7 +3,8 @@
 //! answers from its state, and can refuse every call with one status or take every call and
 //! never answer. Its `Get` answers from a blob map or a canned answer per hash, in a scripted
 //! order when given one. Its `BranchRevisionList` walks a revision graph the way loreserver's
-//! `list_revisions` does. Its `ContentDiff` answers a canned header per `to` address.
+//! `list_revisions` does. Its `ContentDiff` answers a canned header per `to` address. Its
+//! `LockService` keeps a lock list: `Lock` adds, `Query` filters exactly, `Unlock` removes.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -23,6 +24,8 @@ use lore_wire::lore::storage::v1 as store;
 use lore_wire::lore::storage::v1::storage_service_server::{StorageService, StorageServiceServer};
 use lore_wire::lore::thin_client::v1 as thin;
 use lore_wire::lore::thin_client::v1::thin_client_service_server::{ThinClientService, ThinClientServiceServer};
+use lore_wire::urc::lock as lock;
+use lore_wire::urc::lock::lock_service_server::{LockService, LockServiceServer};
 use lore_wire::urc::model as urc;
 use lore_wire::urc::rpc_legacy::revision_service_server::{
     RevisionService as LegacyRevisionService, RevisionServiceServer as LegacyRevisionServiceServer,
@@ -43,6 +46,8 @@ pub(crate) struct Seen {
     pub(crate) method: &'static str,
     pub(crate) partition: Option<Vec<u8>>,
     pub(crate) bearer: Option<String>,
+    /// The lock resources the call carried (`Lock`, `Unlock`); empty for any other call.
+    pub(crate) resources: Vec<lock::Resource>,
 }
 
 /// What the fake answers.
@@ -110,6 +115,13 @@ pub(crate) struct State {
     pub(crate) late_content_diff: Option<Duration>,
     /// The indexes in `trees` of the endless `RevisionTree` streams that have sent all of `tree`.
     pub(crate) drained: Vec<usize>,
+    /// The locks loreserver holds: `Lock` adds one per resource, owned by `lock_owner`; `Unlock`
+    /// removes those whose resource it names.
+    pub(crate) locks: Vec<lock::Lock>,
+    /// The owner `Lock` records, as loreserver records the caller's user id.
+    pub(crate) lock_owner: String,
+    /// The `Query` requests, in order.
+    pub(crate) lock_queries: Vec<lock::QueryRequest>,
     pub(crate) seen: Vec<Seen>,
 }
 
@@ -125,11 +137,22 @@ impl FakeLore {
 
     /// Records the call, then stalls or refuses it when the state says so.
     async fn take<T>(&self, method: &'static str, request: &Request<T>) -> Result<(), Status> {
+        self.take_holding(method, request, Vec::new()).await
+    }
+
+    /// [`FakeLore::take`] of a call that carries lock `resources`.
+    async fn take_holding<T>(
+        &self,
+        method: &'static str,
+        request: &Request<T>,
+        resources: Vec<lock::Resource>,
+    ) -> Result<(), Status> {
         let metadata = request.metadata();
         let seen = Seen {
             method,
             partition: metadata.get_bin(PARTITION_KEY).and_then(|v| v.to_bytes().ok()).map(|b| b.to_vec()),
             bearer: metadata.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned),
+            resources,
         };
         let (stall, refuse) = {
             let mut state = self.state.lock().unwrap();
@@ -174,13 +197,15 @@ impl FakeLore {
         use lore_wire::lore::revision::v1::revision_service_server::SERVICE_NAME as REVISION;
         use lore_wire::lore::storage::v1::storage_service_server::SERVICE_NAME as STORAGE;
         use lore_wire::lore::thin_client::v1::thin_client_service_server::SERVICE_NAME as THIN_CLIENT;
+        use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
         use lore_wire::urc::rpc_legacy::revision_service_server::SERVICE_NAME as LEGACY_REVISION;
         let router = axum::Router::new()
             .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
             .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
             .route_service(&format!("/{THIN_CLIENT}/{{*method}}"), ThinClientServiceServer::new(self.clone()))
             .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()))
-            .route_service(&format!("/{LEGACY_REVISION}/{{*method}}"), LegacyRevisionServiceServer::new(self.clone()));
+            .route_service(&format!("/{LEGACY_REVISION}/{{*method}}"), LegacyRevisionServiceServer::new(self.clone()))
+            .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(self.clone()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -660,6 +685,60 @@ impl StorageService for FakeLore {
         &self,
         _: Request<store::MutableCompareAndSwapRequest>,
     ) -> Answer<store::MutableCompareAndSwapResponse> {
+        unimplemented()
+    }
+}
+
+#[tonic::async_trait]
+impl LockService for FakeLore {
+    async fn lock(&self, request: Request<lock::LockRequest>) -> Answer<lock::LockResponse> {
+        let resources = request.get_ref().resources.clone();
+        self.take_holding("Lock", &request, resources.clone()).await?;
+        let mut state = self.state.lock().unwrap();
+        let owner = state.lock_owner.clone();
+        let taken: Vec<lock::Lock> = resources
+            .into_iter()
+            .map(|resource| lock::Lock { resource: Some(resource), owner: owner.clone(), locked_at: None })
+            .collect();
+        state.locks.extend(taken.iter().cloned());
+        Ok(Response::new(lock::LockResponse { locks: taken }))
+    }
+
+    async fn query(&self, request: Request<lock::QueryRequest>) -> Answer<lock::QueryResponse> {
+        self.take("Query", &request).await?;
+        let query = request.into_inner();
+        let mut state = self.state.lock().unwrap();
+        state.lock_queries.push(query.clone());
+        let result = state
+            .locks
+            .iter()
+            .filter(|held| {
+                let resource = held.resource.clone().unwrap_or_default();
+                query.branch.as_ref().is_none_or(|branch| *branch == resource.branch)
+                    && query.owner.as_ref().is_none_or(|owner| *owner == held.owner)
+                    && query.description.as_ref().is_none_or(|description| *description == resource.description)
+            })
+            .cloned()
+            .collect();
+        Ok(Response::new(lock::QueryResponse { result }))
+    }
+
+    async fn status(&self, _: Request<lock::StatusRequest>) -> Answer<lock::StatusResponse> {
+        unimplemented()
+    }
+
+    async fn unlock(&self, request: Request<lock::UnlockRequest>) -> Answer<lock::UnlockResponse> {
+        let resources = request.get_ref().resources.clone();
+        self.take_holding("Unlock", &request, resources.clone()).await?;
+        let mut state = self.state.lock().unwrap();
+        let (released, kept): (Vec<lock::Lock>, Vec<lock::Lock>) = std::mem::take(&mut state.locks)
+            .into_iter()
+            .partition(|held| held.resource.as_ref().is_some_and(|resource| resources.contains(resource)));
+        state.locks = kept;
+        Ok(Response::new(lock::UnlockResponse { resources: released.into_iter().filter_map(|held| held.resource).collect() }))
+    }
+
+    async fn admin_lock(&self, _: Request<lock::AdminLockRequest>) -> Answer<lock::AdminLockResponse> {
         unimplemented()
     }
 }

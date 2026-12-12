@@ -106,7 +106,7 @@ async fn answers_out_of_order_land_by_address_and_the_call_carries_its_metadata(
 
     assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::Bytes(b"aaaabbbbcccc".to_vec()));
     assert_eq!(gets(&fake), vec![hash(1).to_vec(), hash(2).to_vec(), hash(3).to_vec(), hash(4).to_vec()]);
-    let seen = Seen { method: "Get", partition: Some(REPO.0.to_vec()), bearer: Some(format!("Bearer {TOKEN}")) };
+    let seen = Seen { method: "Get", partition: Some(REPO.0.to_vec()), bearer: Some(format!("Bearer {TOKEN}")), resources: Vec::new() };
     assert_eq!(fake.seen(), vec![seen]);
 }
 

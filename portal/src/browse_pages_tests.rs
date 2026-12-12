@@ -177,7 +177,7 @@ async fn a_repository_lore_list_names_opens_on_the_default_branch_loreservers_re
     assert_eq!(status, StatusCode::OK, "{body}");
     let asked = methods(&fake);
     let exchanged = session.exchanged.lock().unwrap()[REPO].token.clone();
-    let record = Seen { method: "RepositoryGet", partition: None, bearer: Some(format!("Bearer {exchanged}")) };
+    let record = Seen { method: "RepositoryGet", partition: None, bearer: Some(format!("Bearer {exchanged}")), resources: Vec::new() };
     assert_eq!(fake.seen().first(), Some(&record), "{asked:?}");
     assert!(asked.contains(&"BranchGet"), "{asked:?}");
 }

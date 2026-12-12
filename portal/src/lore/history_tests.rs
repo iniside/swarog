@@ -31,7 +31,7 @@ fn lore_at(addr: SocketAddr) -> Lore {
 }
 
 fn seen(method: &'static str) -> Seen {
-    Seen { method, partition: Some(REPO.0.to_vec()), bearer: Some(format!("Bearer {TOKEN}")) }
+    Seen { method, partition: Some(REPO.0.to_vec()), bearer: Some(format!("Bearer {TOKEN}")), resources: Vec::new() }
 }
 
 fn sig(name: &str) -> Bytes {

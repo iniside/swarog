@@ -9,9 +9,12 @@ use std::time::Instant;
 
 use lore_wire::lore::model::v1::{Address, Branch};
 use lore_wire::lore::thin_client::v1::{ContentDiffHeader, Revision, TreeNode};
+use lore_wire::urc::lock::{Lock, Resource};
+use tonic::codegen::Bytes;
 
 use super::content::Content;
 use super::history::{Diff, Divergence, History, HistoryQuery, RevisionRef};
+use super::locks::{branch_named, holds};
 use super::{BranchQuery, ListedRepository, Listing, Lookup, Lore, LoreError, RepositoryId, Tree, TreeQuery};
 use crate::auth::exchange::{repo_token, RepoError};
 use crate::auth::public;
@@ -249,5 +252,42 @@ impl<'a> Repo<'a> {
         default: &Branch,
     ) -> Result<Option<Divergence>, BrowseError> {
         Ok(self.lore.divergence(&self.id, &self.token, branch, default).await?)
+    }
+}
+
+/// The lock calls ([`super::locks`]) on the session's token for the repository.
+#[expect(dead_code, reason = "the lock pages call these from Step 9b of the lore-portal-portal-only plan")]
+impl Repo<'_> {
+    /// The id of the branch named `name`, from the repository's branch listing; a name not there is
+    /// not found.
+    pub(crate) async fn branch_id(&self, name: &str) -> Result<Bytes, BrowseError> {
+        Ok(branch_named(&self.branches().await?, name)?)
+    }
+
+    /// The locks on the branch with id `branch`, of the path `description` alone when given; see
+    /// [`Lore::locks`].
+    pub(crate) async fn query(&self, branch: Bytes, description: Option<&str>) -> Result<Vec<Lock>, BrowseError> {
+        Ok(self.lore.locks(&self.id, &self.token, Some(branch), description).await?)
+    }
+
+    /// Every lock of the repository, on any branch.
+    pub(crate) async fn query_repo(&self) -> Result<Vec<Lock>, BrowseError> {
+        Ok(self.lore.locks(&self.id, &self.token, None, None).await?)
+    }
+
+    /// The repository's locks the user `user_id` holds: [`Repo::query_repo`] filtered by
+    /// [`holds`], which ignores the owner id's case as `Query`'s exact owner match would not.
+    pub(crate) async fn mine(&self, user_id: &str) -> Result<Vec<Lock>, BrowseError> {
+        Ok(self.query_repo().await?.into_iter().filter(|lock| holds(lock, user_id)).collect())
+    }
+
+    /// Takes the lock of `path` on the branch with id `branch`; see [`Lore::lock`].
+    pub(crate) async fn lock(&self, branch: Bytes, path: &str) -> Result<Vec<Lock>, BrowseError> {
+        Ok(self.lore.lock(&self.id, &self.token, branch, path).await?)
+    }
+
+    /// Releases the lock of `path` on the branch with id `branch`; see [`Lore::release`].
+    pub(crate) async fn release(&self, branch: Bytes, path: &str) -> Result<Vec<Resource>, BrowseError> {
+        Ok(self.lore.release(&self.id, &self.token, branch, path).await?)
     }
 }

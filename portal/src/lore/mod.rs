@@ -6,7 +6,7 @@
 //! every call with the repository's token (the lists come from the gateway, [`crate::gateway`]).
 //! [`content`] reads a file's content through its fragments (D7); [`history`] reads
 //! revisions, diffs and a branch's history; [`linked`] decides what of a linked
-//! repository a stream shows (only its link). Every listing keeps at most [`LISTING_CAP`] entries.
+//! repository a stream shows (only its link); [`locks`] reads, takes and releases file locks. Every listing keeps at most [`LISTING_CAP`] entries.
 
 pub(crate) mod browse;
 mod channel;
@@ -15,6 +15,8 @@ pub(crate) mod content;
 pub(crate) mod fake_lore;
 pub(crate) mod history;
 pub(crate) mod linked;
+#[cfg_attr(not(test), expect(dead_code, reason = "the lock pages call these from Step 9b of the lore-portal-portal-only plan"))]
+pub(crate) mod locks;
 #[cfg(test)]
 mod tests;
 

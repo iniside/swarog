@@ -3,7 +3,9 @@
 //! stalled server, the lookup's scan time under a short request bound, TLS through the configured
 //! CA, and the session binding (the login token for the gateway's list, which loreserver's own list
 //! refuses, the exchanged token for a repository, no call for a repository the user may not read).
-//! The history calls' own behaviour is in `history::tests`.
+//! The lock calls: the resource Lore's CLI builds, a release of the resource `Query` answered, a
+//! branch name resolved through the listing, and "mine" ignoring the owner id's case. The history
+//! calls' own behaviour is in `history::tests`.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -23,6 +25,7 @@ use url::Url;
 use super::browse::{repositories, BrowseError, Repo};
 use super::content::Content;
 use super::fake_lore::{FakeLore, Seen};
+use lore_wire::urc::lock::{Lock as LoreLock, QueryRequest, Resource};
 use super::history::{HistoryQuery, RevisionRef};
 use super::linked::Link;
 use super::{BranchQuery, Lookup, Lore, LoreError, RepositoryId, TreeEntry, TreeQuery, LISTING_CAP};
@@ -116,7 +119,12 @@ fn stocked() -> FakeLore {
 }
 
 fn seen(method: &'static str, partition: Option<&RepositoryId>, bearer: &str) -> Seen {
-    Seen { method, partition: partition.map(|id| id.0.to_vec()), bearer: Some(format!("Bearer {bearer}")) }
+    Seen {
+        method,
+        partition: partition.map(|id| id.0.to_vec()),
+        bearer: Some(format!("Bearer {bearer}")),
+        resources: Vec::new(),
+    }
 }
 
 #[test]
@@ -568,4 +576,97 @@ async fn a_repository_the_user_may_not_read_is_not_found_and_loreserver_is_never
     let opened = Repo::open(&portal, Some(&*session), denied, Instant::now()).await;
     assert!(matches!(opened, Err(BrowseError::NotFound)));
     assert_eq!(fake.seen(), vec![]);
+}
+
+/// A lock on `path` of the branch with id `branch`, held by `owner`, as loreserver keeps it.
+fn held(branch: &'static [u8], hash: [u8; 32], path: &str, owner: &str) -> LoreLock {
+    let resource = Resource { branch: Bytes::from_static(branch), hash: Bytes::copy_from_slice(&hash), description: path.to_string() };
+    LoreLock { resource: Some(resource), owner: owner.to_string(), locked_at: None }
+}
+
+#[tokio::test]
+async fn a_lock_sends_the_blake3_hash_of_the_path_and_the_path_as_its_description() {
+    let fake = stocked();
+    fake.state.lock().unwrap().lock_owner = USER_ID.to_string();
+    let lore = lore_at(fake.serve(None).await);
+
+    let taken = lore.lock(&REPO, TOKEN, Bytes::from_static(b"main-id"), "/docs/README.md").await.unwrap();
+
+    let expected = Resource {
+        branch: Bytes::from_static(b"main-id"),
+        hash: Bytes::copy_from_slice(blake3::hash(b"docs/README.md").as_bytes()),
+        description: "docs/README.md".to_string(),
+    };
+    let mut lock = seen("Lock", Some(&REPO), TOKEN);
+    lock.resources = vec![expected.clone()];
+    assert_eq!(fake.seen(), vec![lock]);
+    assert_eq!(taken.len(), 1);
+    assert_eq!(taken[0].resource.as_ref(), Some(&expected));
+}
+
+#[tokio::test]
+async fn a_release_unlocks_the_resource_its_query_answered() {
+    let fake = stocked();
+    // A hash no path hashes to: Unlock must send what Query answered, not a resource built anew.
+    let stored = held(b"main-id", [9; 32], "docs/README.md", USER_ID);
+    let elsewhere = held(b"feature-id", [8; 32], "docs/README.md", USER_ID);
+    fake.state.lock().unwrap().locks = vec![stored.clone(), elsewhere.clone()];
+    let lore = lore_at(fake.serve(None).await);
+
+    let released = lore.release(&REPO, TOKEN, Bytes::from_static(b"main-id"), "/docs/README.md").await.unwrap();
+
+    let state = fake.state.lock().unwrap();
+    let query = QueryRequest {
+        branch: Some(Bytes::from_static(b"main-id")),
+        owner: None,
+        description: Some("docs/README.md".to_string()),
+    };
+    assert_eq!(state.lock_queries, vec![query]);
+    let mut unlock = seen("Unlock", Some(&REPO), TOKEN);
+    unlock.resources = vec![stored.resource.clone().unwrap()];
+    assert_eq!(state.seen, vec![seen("Query", Some(&REPO), TOKEN), unlock]);
+    assert_eq!(released, vec![stored.resource.clone().unwrap()]);
+    assert_eq!(state.locks, vec![elsewhere], "the other branch's lock on the path stays");
+}
+
+#[tokio::test]
+async fn a_release_of_a_path_nobody_holds_sends_no_unlock() {
+    let fake = stocked();
+    let lore = lore_at(fake.serve(None).await);
+
+    let released = lore.release(&REPO, TOKEN, Bytes::from_static(b"main-id"), "docs/README.md").await.unwrap();
+
+    assert!(released.is_empty());
+    assert_eq!(fake.seen(), vec![seen("Query", Some(&REPO), TOKEN)]);
+}
+
+#[tokio::test]
+async fn a_branch_name_becomes_its_id_through_the_listing_and_an_unknown_one_is_not_found() {
+    let issuer = FakeIssuer::start().await;
+    let fake = stocked();
+    let (portal, session, _gateway) = signed_in(&issuer, &fake).await;
+    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now()).await.unwrap();
+
+    assert_eq!(repo.branch_id("feature").await.unwrap(), Bytes::from_static(b"feature-id"));
+    let unknown = repo.branch_id("gone").await;
+    assert!(matches!(unknown, Err(BrowseError::NotFound)), "{unknown:?}");
+    let methods: Vec<_> = fake.seen().iter().map(|call| call.method).collect();
+    assert_eq!(methods, ["BranchList", "BranchList"]);
+}
+
+#[tokio::test]
+async fn mine_reads_every_lock_of_the_repository_and_ignores_the_owner_ids_case() {
+    let issuer = FakeIssuer::start().await;
+    let fake = stocked();
+    let upper = USER_ID.to_ascii_uppercase();
+    assert_ne!(upper, USER_ID, "the test needs an owner id that differs in case");
+    let mine = held(b"main-id", [1; 32], "docs/README.md", &upper);
+    let theirs = held(b"feature-id", [2; 32], "docs/other.md", "someone-else");
+    fake.state.lock().unwrap().locks = vec![mine.clone(), theirs];
+    let (portal, session, _gateway) = signed_in(&issuer, &fake).await;
+    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now()).await.unwrap();
+
+    assert_eq!(repo.mine(USER_ID).await.unwrap(), vec![mine]);
+    let queries = fake.state.lock().unwrap().lock_queries.clone();
+    assert_eq!(queries, vec![QueryRequest { branch: None, owner: None, description: None }], "no exact owner match");
 }
