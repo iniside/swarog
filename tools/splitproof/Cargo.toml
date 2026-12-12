@@ -67,6 +67,8 @@ authzapi = { workspace = true }
 reviewapi = { workspace = true }
 # `[LP*]` take lore's user-op reasons from the contract crate.
 loreapi = { workspace = true }
+# `[AG*]` take tracker's authz kind, creator and contributor role names from the contract crate.
+trackerapi = { workspace = true }
 blake3 = { workspace = true }
 # `[LU*]` call Lore's `user_url` services with the vendored `lore-wire` client, the generated code
 # lore serves, over tonic's h2c channel (the workspace's tonic: no TLS stack, `router` off, so no second axum).

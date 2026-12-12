@@ -34,6 +34,7 @@ use crate::pushws::{Frame, PushClient};
 mod accounts_admin_checks;
 mod accounts_browser_checks;
 mod accounts_token_checks;
+mod agent_accounts_checks;
 mod apikeys_admin_checks;
 mod audit_admin_checks;
 mod authz_admin_checks;
@@ -5951,6 +5952,9 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_chec
     // Boxed: keeps `run`'s future small.
     Box::pin(accounts_admin_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
     Box::pin(accounts_token_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
+    // [AG1]-[AG6] agent accounts: createAgent/listAgents on accounts-svc's edge, and tracker-svc
+    // asking accounts-svc's `parents_of` for an agent's owner (split only: the wire is the risk).
+    Box::pin(agent_accounts_checks::assertions(ctx, pool, p, &g, "")).await?;
     // The hosted sign-in through gateway-svc -> accounts-svc and the per-IP sign-in bucket; its
     // bursts run last in the pass (see the module doc).
     Box::pin(accounts_browser_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
