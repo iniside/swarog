@@ -294,8 +294,10 @@ async fn a_project_delete_leaves_no_link_rows() {
     assert_eq!(comments, 0);
 }
 
-/// A link and a create naming an item of a project being deleted wait on that project's row lock
-/// and, once the delete commits, store no link to it.
+/// A link and a create naming an item of a project being deleted, and a create, comment and link
+/// in that project itself, wait on that project's row lock and, once the delete commits, store no
+/// item, comment or link in or to it: the create's `FOR NO KEY UPDATE` and the item writes' `FOR KEY
+/// SHARE` of their own project both wait for the delete's `FOR UPDATE`.
 #[tokio::test]
 async fn a_link_or_create_racing_a_project_delete_waits_and_leaves_no_orphan() {
     let f = fixture().await;
@@ -303,12 +305,13 @@ async fn a_link_or_create_racing_a_project_delete_waits_and_leaves_no_orphan() {
     let keep = f.create(ALICE, "KEEP", false).await.unwrap().id;
     let kept = item(&f, &keep, "kept", "").await;
 
-    for write in ["link", "create"] {
+    for write in ["link", "create", "own-create", "own-comment", "own-link"] {
         let gone = f.create(ALICE, "GONE", false).await.unwrap().id;
         let doomed = item(&f, &gone, "doomed", "").await;
         assert_eq!(doomed.key, "GONE-1");
         let mut delete = pool.begin().await.unwrap();
         sqlx::query("SELECT tracker.delete_project($1::uuid)").bind(&gone).execute(&mut *delete).await.unwrap();
+        let gone_id = gone.clone();
         let (racer, from, keep) = (pool.clone(), kept.id.clone(), keep.clone());
         let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
@@ -318,9 +321,16 @@ async fn a_link_or_create_racing_a_project_delete_waits_and_leaves_no_orphan() {
             let sql = match write {
                 "link" => "SELECT out_status FROM tracker.add_link($1::uuid, $2::uuid, 'blocks', 'item', $3, $4::uuid, \
                            $5::uuid, NULL, '')",
-                _ => "SELECT out_status FROM tracker.create_item($2::uuid, 'racer', '', 'bug', NULL, '{}', NULL, $5::uuid, \
-                      NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, ARRAY['GONE'], ARRAY[1::bigint], false, \
-                      ARRAY[$4::uuid]) WHERE $1::text <> $3::text",
+                "create" => "SELECT out_status FROM tracker.create_item($2::uuid, 'racer', '', 'bug', NULL, '{}', NULL, \
+                             $5::uuid, NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, ARRAY['GONE'], ARRAY[1::bigint], \
+                             false, ARRAY[$4::uuid]) WHERE $1::text <> $3::text",
+                "own-create" => "SELECT out_status FROM tracker.create_item($4::uuid, 'racer', '', 'bug', NULL, '{}', NULL, \
+                                 $5::uuid, NULL, $5::uuid, NULL, '', 'distinct', '{}', 0.3, 5, '{}', '{}', false, '{}') \
+                                 WHERE $1::text <> $2::text AND $3::text <> ''",
+                "own-comment" => "SELECT out_status FROM tracker.add_comment($3::uuid, $4::uuid, 'racer', $5::uuid, NULL, '', \
+                                  ARRAY['KEEP'], ARRAY[1::bigint], false, ARRAY[$2::uuid]) WHERE $1::text <> ''",
+                _ => "SELECT out_status FROM tracker.add_link($3::uuid, $4::uuid, 'blocks', 'item', $1, $2::uuid, $5::uuid, \
+                      NULL, '')",
             };
             let status: String = sqlx::query_scalar(sql)
                 .bind(&from)
@@ -337,9 +347,133 @@ async fn a_link_or_create_racing_a_project_delete_waits_and_leaves_no_orphan() {
         wait_for_lock(&pool, pid, &task).await;
         delete.commit().await.unwrap();
         let status = task.await.unwrap();
-        assert_eq!(status, if write == "link" { "gone-to" } else { "ok" }, "{write}");
+        let expected = match write {
+            "link" => "gone-to",
+            "create" => "ok",
+            _ => "gone",
+        };
+        assert_eq!(status, expected, "{write}");
         assert_eq!(link_rows(&pool).await, 0, "{write} left a link to a deleted item");
+        let (items, comments): (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM tracker.items WHERE project_id = $1::uuid), (SELECT count(*) FROM tracker.comments)",
+        )
+        .bind(&gone_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((items, comments), (0, 0), "{write} left an item or comment in a deleted project");
     }
+}
+
+/// A create in project `$1` by `$3` whose body mentions item 1 of the project keyed `$2`, read through global read.
+const MENTIONING_CREATE: &str = "SELECT out_status FROM tracker.create_item($1::uuid, 'mentioner', 'see', 'bug', NULL, '{}', NULL, \
+                                 $3::uuid, NULL, $3::uuid, NULL, '', 'distinct', '{}', 0.3, 5, ARRAY[$2::text], \
+                                 ARRAY[1::bigint], true, '{}')";
+
+/// Two creates whose bodies mention an item of each other's project never wait on each other: the
+/// first, still open, holds its own project `FOR NO KEY UPDATE` and the other's `FOR KEY SHARE`, and the
+/// second takes the same locks the other way round without a lock wait. The creators differ: two
+/// writes of one user queue on that user's lock before any project lock.
+#[tokio::test]
+async fn creates_mentioning_each_others_projects_do_not_wait_on_each_other() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let east = f.create(ALICE, "EAST", false).await.unwrap().id;
+    let west = f.create(ALICE, "WEST", false).await.unwrap().id;
+    item(&f, &east, "east", "").await;
+    item(&f, &west, "west", "").await;
+
+    let mut first = pool.begin().await.unwrap();
+    let status: String = sqlx::query_scalar(MENTIONING_CREATE)
+        .bind(&east)
+        .bind("WEST")
+        .bind(ALICE)
+        .fetch_one(&mut *first)
+        .await
+        .unwrap();
+    assert_eq!(status, "ok");
+
+    let (racer, west_id) = (pool.clone(), west.clone());
+    let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
+    let second = tokio::spawn(async move {
+        let mut conn = racer.acquire().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *conn).await.unwrap();
+        pid_tx.send(pid).unwrap();
+        let status: String =
+            sqlx::query_scalar(MENTIONING_CREATE).bind(&west_id).bind("EAST").bind(BOB).fetch_one(&mut *conn).await.unwrap();
+        status
+    });
+    let pid = pid_rx.await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !second.is_finished() {
+        let wait: Option<String> = sqlx::query_scalar("SELECT wait_event_type FROM pg_stat_activity WHERE pid = $1")
+            .bind(pid)
+            .fetch_optional(&pool)
+            .await
+            .unwrap()
+            .flatten();
+        assert_ne!(wait.as_deref(), Some("Lock"), "the second create waited on the first one's lock");
+        assert!(tokio::time::Instant::now() < deadline, "the second create never finished");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(second.await.unwrap(), "ok");
+    first.commit().await.unwrap();
+    assert_eq!(link_rows(&pool).await, 2);
+}
+
+/// Plants `count` items of `project` (numbered from 1000), each with a `blocks` link to `to`, created
+/// `age` ago.
+async fn plant_incoming(pool: &PgPool, project: &str, to: &str, count: usize, age: &str) {
+    sqlx::query(
+        "WITH planted AS ( \
+           INSERT INTO tracker.items (id, project_id, n, title, type) \
+           SELECT gen_random_uuid(), $1::uuid, 999 + g, 'planted', 'bug' FROM generate_series(1, $3::int) g \
+           RETURNING id) \
+         INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_at) \
+         SELECT gen_random_uuid(), 'item', id::text, 'blocks', 'item', $2, 'manual', now() - $4::interval FROM planted",
+    )
+    .bind(project)
+    .bind(to)
+    .bind(count as i32)
+    .bind(age)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The link cap counts only the links the caller reads: hidden links neither fill a non-member's
+/// page nor set its "more" flag, while a member sees them up to [`MAX_SHOWN`] and the flag.
+#[tokio::test]
+async fn the_link_cap_and_its_more_flag_count_only_readable_links() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let public = f.create(ALICE, "PUB", true).await.unwrap().id;
+    let private = f.create(ALICE, "PRV", false).await.unwrap().id;
+
+    // MAX_SHOWN hidden links, older, and two visible ones.
+    let target = item(&f, &public, "target", "").await;
+    plant_incoming(&pool, &private, &target.id, MAX_SHOWN, "2 hours").await;
+    plant_incoming(&pool, &public, &target.id, 2, "1 hour").await;
+    let outsider = get(&f, CAROL, &target.key).await;
+    assert_eq!(outsider.links.len(), 2);
+    assert!(outsider.links.iter().all(|l| l.from.starts_with("PUB-")), "{:?}", outsider.links);
+    assert!(!outsider.more_links);
+    let member = get(&f, ALICE, &target.key).await;
+    assert_eq!(member.links.len(), MAX_SHOWN);
+    assert!(member.more_links);
+
+    // Exactly MAX_SHOWN visible links and one hidden one, the hidden one oldest.
+    sqlx::query("DELETE FROM tracker.links").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM tracker.items WHERE n >= 1000").execute(&pool).await.unwrap();
+    plant_incoming(&pool, &private, &target.id, 1, "2 hours").await;
+    plant_incoming(&pool, &public, &target.id, MAX_SHOWN, "1 hour").await;
+    let outsider = get(&f, CAROL, &target.key).await;
+    assert_eq!(outsider.links.len(), MAX_SHOWN);
+    assert!(outsider.links.iter().all(|l| l.from.starts_with("PUB-")));
+    assert!(!outsider.more_links);
+    let member = get(&f, ALICE, &target.key).await;
+    assert_eq!(member.links.len(), MAX_SHOWN);
+    assert!(member.more_links);
 }
 
 /// The sweep anonymises a deleted comment author and link creator, and marks a deleted

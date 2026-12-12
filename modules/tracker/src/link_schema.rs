@@ -45,7 +45,7 @@ LANGUAGE sql IMMUTABLE AS $$
 $$;
 
 -- Links p_item as a mention to every item keyed (p_keys[i], p_ns[i]) that is not p_item and whose
--- project is readable: granted and public, p_all, or in p_readable. Locks those projects FOR KEY SHARE.
+-- project is readable (`tracker.project_readable`). Locks those projects FOR KEY SHARE.
 -- Answers the entries of the links it added, NULL when none.
 CREATE OR REPLACE FUNCTION tracker.add_mentions(
     p_item uuid, p_keys text[], p_ns bigint[], p_all boolean, p_readable uuid[], p_ref text, p_actor uuid,
@@ -60,13 +60,13 @@ BEGIN
         RETURN NULL;
     END IF;
     PERFORM 1 FROM tracker.projects p
-    WHERE p.key = ANY(p_keys) AND ((p.granted AND p.public) OR p_all OR p.id = ANY(p_readable))
+    WHERE p.key = ANY(p_keys) AND tracker.project_readable(p.granted, p.public, p.id, p_all, p_readable)
     ORDER BY p.id FOR KEY SHARE;
     SELECT coalesce(array_agg(i.id ORDER BY i.id), '{}') INTO v_targets
     FROM unnest(p_keys, p_ns) AS k(key, n)
     JOIN tracker.projects p ON p.key = k.key
     JOIN tracker.items i ON i.project_id = p.id AND i.n = k.n
-    WHERE i.id <> p_item AND ((p.granted AND p.public) OR p_all OR p.id = ANY(p_readable));
+    WHERE i.id <> p_item AND tracker.project_readable(p.granted, p.public, p.id, p_all, p_readable);
     WITH added AS (
         INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, source_ref, created_by,
                                    on_behalf_of, model)

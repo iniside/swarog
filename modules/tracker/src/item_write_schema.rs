@@ -127,7 +127,7 @@ BEGIN
         JOIN tracker.items fi ON fi.id = l.from_id::uuid
         JOIN tracker.projects fp ON fp.id = fi.project_id
         WHERE l.to_kind = 'item' AND l.to_id = p_item::text AND l.kind = 'blocks' AND l.from_kind = 'item'
-          AND ((fp.granted AND fp.public) OR p_all OR fp.id = ANY(p_readable))
+          AND tracker.project_readable(fp.granted, fp.public, fp.id, p_all, p_readable)
         LIMIT 1 FOR KEY SHARE OF l;
         IF NOT FOUND THEN
             out_status := 'link'; out_detail := p_state; RETURN NEXT; RETURN;

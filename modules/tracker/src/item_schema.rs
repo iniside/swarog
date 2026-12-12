@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS tracker.item_history (
     CONSTRAINT item_history_pkey PRIMARY KEY (item_id, version)
 );
 
+-- The one SQL statement of who reads a project's items, the twin of `service::readable`: a granted
+-- public project, or the caller holds read globally (p_all) or on it (p_readable). A pending row is
+-- readable only through a grant.
+CREATE OR REPLACE FUNCTION tracker.project_readable(p_granted boolean, p_public boolean, p_id uuid, p_all boolean,
+                                                    p_readable uuid[])
+RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT (p_granted AND p_public) OR p_all OR p_id = ANY(p_readable)
+$$;
+
 CREATE OR REPLACE FUNCTION tracker.utc_text(p_at timestamptz) RETURNS text
 LANGUAGE sql STABLE AS $$
     SELECT to_char(p_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')

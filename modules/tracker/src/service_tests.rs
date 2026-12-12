@@ -1,12 +1,14 @@
 //! The project ops against the local Postgres and an in-memory authz double.
 
+use authzapi::Actions;
 use opsapi::{Error, Status};
 use trackerapi::{User, ADMIN, CREATE_PROJECT, READ, VIEWER_ROLE};
 
 use crate::service::{
-    CONFIRM_MISMATCH, KIND_NOT_DECLARED, MALFORMED_CURSOR, MAY_NOT_ADMINISTER, MAY_NOT_CREATE, NEGATIVE_LIMIT,
+    readable, CONFIRM_MISMATCH, KIND_NOT_DECLARED, MALFORMED_CURSOR, MAY_NOT_ADMINISTER, MAY_NOT_CREATE, NEGATIVE_LIMIT,
     REGISTRATION_PENDING, UNKNOWN_PROJECT, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
+use crate::store::ProjectRow;
 use crate::test_support::{assert_refused, fixture, who, ALICE, BOB, CAROL, PROJECT_ACTIONS};
 
 #[tokio::test]
@@ -273,5 +275,42 @@ async fn list_refuses_a_negative_limit_and_a_malformed_cursor() {
     assert_refused(f.projects.list(who(ALICE), String::new(), -1).await, Status::Invalid, NEGATIVE_LIMIT);
     for cursor in ["swg", "A", &"A".repeat(300)] {
         assert_refused(f.projects.list(who(ALICE), cursor.to_string(), 0).await, Status::Invalid, MALFORMED_CURSOR);
+    }
+}
+
+/// `tracker.project_readable` answers as `service::readable` for every combination of granted,
+/// public and read held globally or on the project.
+#[tokio::test]
+async fn the_sql_readability_rule_agrees_with_the_rust_one() {
+    let _f = fixture().await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let id = "00000000-0000-4000-8000-000000000001";
+    let read = || vec![READ.to_string()];
+    for bits in 0..16u8 {
+        let (granted, public, global, on_it) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0);
+        let row = ProjectRow {
+            id: id.into(),
+            key: "SWG".into(),
+            name: "SWG".into(),
+            description: String::new(),
+            public,
+            registered_by: ALICE.into(),
+            granted,
+        };
+        let held = Actions {
+            global: if global { read() } else { Vec::new() },
+            resource: if on_it { read() } else { Vec::new() },
+        };
+        let held_on: Vec<String> = if on_it { vec![id.into()] } else { Vec::new() };
+        let sql: bool = sqlx::query_scalar("SELECT tracker.project_readable($1, $2, $3::uuid, $4, $5::text[]::uuid[])")
+            .bind(granted)
+            .bind(public)
+            .bind(id)
+            .bind(global)
+            .bind(&held_on)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(sql, readable(&row, &held), "granted {granted} public {public} global {global} on it {on_it}");
     }
 }

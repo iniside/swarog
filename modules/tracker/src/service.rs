@@ -91,8 +91,9 @@ fn project_actions(held: &Actions) -> Vec<String> {
         .collect()
 }
 
-/// A pending row is never readable through its visibility, only through a grant.
-fn readable(row: &ProjectRow, held: &Actions) -> bool {
+/// A pending row is never readable through its visibility, only through a grant. The SQL twin is
+/// `tracker.project_readable`; `service_tests` holds the two to the same answers.
+pub(crate) fn readable(row: &ProjectRow, held: &Actions) -> bool {
     (row.granted && row.public) || holds(held, READ)
 }
 

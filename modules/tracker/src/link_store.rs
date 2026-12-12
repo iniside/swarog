@@ -221,7 +221,7 @@ pub(crate) async fn links(pipe: &Pipe, item: &str, key: &str, scope: &Scope) -> 
                  LEFT JOIN tracker.projects tp ON tp.id = ti.project_id \
                  WHERE l.from_kind = 'item' AND l.from_id = $1 \
                    AND (l.to_kind <> 'item' OR (tp.id IS NOT NULL \
-                        AND ((tp.granted AND tp.public) OR $3 OR tp.id = ANY($4::text[]::uuid[])))) \
+                        AND tracker.project_readable(tp.granted, tp.public, tp.id, $3, $4::text[]::uuid[]))) \
                  UNION ALL \
                  SELECT l.id, fp.key || '-' || fi.n, l.kind, l.to_kind, $2::text, \
                         l.source, l.source_ref, l.created_by, l.on_behalf_of, l.on_behalf_of_deleted, l.model, l.created_at \
@@ -229,7 +229,7 @@ pub(crate) async fn links(pipe: &Pipe, item: &str, key: &str, scope: &Scope) -> 
                  JOIN tracker.items fi ON fi.id = l.from_id::uuid \
                  JOIN tracker.projects fp ON fp.id = fi.project_id \
                  WHERE l.to_kind = 'item' AND l.to_id = $1 AND l.from_kind = 'item' \
-                   AND ((fp.granted AND fp.public) OR $3 OR fp.id = ANY($4::text[]::uuid[])) \
+                   AND tracker.project_readable(fp.granted, fp.public, fp.id, $3, $4::text[]::uuid[]) \
                ) shown ORDER BY created_at, id LIMIT $5";
     let rows = pipe
         .query(

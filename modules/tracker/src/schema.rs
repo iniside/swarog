@@ -116,10 +116,15 @@ DECLARE
     v_items text[];
 BEGIN
     PERFORM 1 FROM tracker.projects WHERE id = p_id FOR UPDATE;
-    WITH gone AS (DELETE FROM tracker.items WHERE project_id = p_id RETURNING id)
-    SELECT coalesce(array_agg(id::text), '{}') INTO v_items FROM gone;
+    SELECT coalesce(array_agg(id::text), '{}') INTO v_items FROM tracker.items WHERE project_id = p_id;
+    -- In id order, so two deletes of projects linked to each other lock their shared links in one
+    -- order and the second waits instead of deadlocking.
+    PERFORM 1 FROM tracker.links
+    WHERE (from_kind = 'item' AND from_id = ANY(v_items)) OR (to_kind = 'item' AND to_id = ANY(v_items))
+    ORDER BY id FOR UPDATE;
     DELETE FROM tracker.links
     WHERE (from_kind = 'item' AND from_id = ANY(v_items)) OR (to_kind = 'item' AND to_id = ANY(v_items));
+    DELETE FROM tracker.items WHERE project_id = p_id;
     DELETE FROM tracker.projects WHERE id = p_id;
     RETURN FOUND;
 END;

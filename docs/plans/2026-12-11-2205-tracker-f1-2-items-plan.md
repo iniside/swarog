@@ -259,6 +259,18 @@ called.
   projects' items without a history row on those items, since writing one would lock their
   projects after this one and invert the lock order. History link entries store the far
   item's uuid, not its key.
+- Errata (2026-12-12, lead decision): the purge sweep clearing comment authors and link
+  creators does not bump the item's version or write a purge history row: comments and links
+  are not item fields, and the version guards the item's own fields.
+- Errata (2026-12-12, lead decision): re-saving an identical body is a no-op (nothing to
+  change), so it does not bring back a mention removed by hand; the next save that changes the
+  body does.
+- Errata (2026-12-12, review fix): who reads a project's items is one SQL function,
+  `tracker.project_readable`, used by every SQL call site (the link reads, the mentions, the
+  `blocked` check); a test holds it to the same answers as `service::readable`.
+- Errata (2026-12-12, review fix): `delete_project` locks the link rows it deletes in id order
+  before deleting them, so two deletes of projects linked to each other cannot deadlock (no
+  test: the interleaving is not reproducible cheaply).
 
 ### Step 5: list and search [core-implementer, opus]
 - (a) `api/tracker/api`, `modules/tracker/src/{items,store,conformance}.rs`, a new
