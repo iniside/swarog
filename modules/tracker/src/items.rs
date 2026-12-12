@@ -201,7 +201,8 @@ impl Projects {
         Ok(Some(Named { id: found.user_id, handle: found.handle }))
     }
 
-    /// [`Self::named_member`] for a field an agent caller fills for its parent (`on_behalf_of`): for an
+    /// [`Self::named_member`] for a field an agent caller fills for its parent (`on_behalf_of`,
+    /// `claimed_for`, `decided_by`): for an
     /// agent an empty handle names the parent, the parent's handle is accepted and any other handle is
     /// Invalid; the parent must then hold a role on `project`. A human caller's handle goes to
     /// `named_member` unchanged. A failed agent lookup is Unavailable, never read as a human caller.

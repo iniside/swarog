@@ -561,3 +561,33 @@ async fn an_agent_comments_on_behalf_of_its_owner_only() {
     assert_refused(comment_for(&f, AGENT, &key, "").await, Status::Unavailable, AGENTS_UNAVAILABLE);
     assert_refused(comment_for(&f, BOB, &key, "").await, Status::Unavailable, AGENTS_UNAVAILABLE);
 }
+
+async fn link_for(f: &Fixture, user: &str, from: &str, to: &str, on_behalf_of: &str) -> Result<Link, Error> {
+    items(f).link(who(user), from.into(), "blocks".into(), "item".into(), to.into(), on_behalf_of.into(), String::new()).await
+}
+
+async fn unlink_for(f: &Fixture, user: &str, from: &str, to: &str, on_behalf_of: &str) -> Result<(), Error> {
+    items(f).unlink(who(user), from.into(), "blocks".into(), "item".into(), to.into(), on_behalf_of.into(), String::new()).await
+}
+
+#[tokio::test]
+async fn an_agent_links_and_unlinks_on_behalf_of_its_owner_only() {
+    let f = fixture().await;
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    f.authz.grants(BOB, &swg, CONTRIBUTOR_ROLE);
+    f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
+    f.agents.owns(BOB, AGENT);
+    let (a, b) = (item(&f, &swg, "a", "").await.key, item(&f, &swg, "b", "").await.key);
+    let for_owner = format!("on_behalf_of: {AGENT_FOR_OWNER}");
+
+    assert_refused(link_for(&f, AGENT, &a, &b, "Alice#0001").await, Status::Invalid, &for_owner);
+    let made = link_for(&f, AGENT, &a, &b, "").await.unwrap();
+    assert_eq!((made.created_by.as_str(), made.on_behalf_of.as_str()), ("Agent#0004", "Bob#0002"));
+    assert_refused(unlink_for(&f, AGENT, &a, &b, "Alice#0001").await, Status::Invalid, &for_owner);
+    unlink_for(&f, AGENT, &a, &b, "Bob#0002").await.unwrap();
+    assert_eq!(link_for(&f, AGENT, &a, &b, "Bob#0002").await.unwrap().on_behalf_of, "Bob#0002");
+    unlink_for(&f, AGENT, &a, &b, "").await.unwrap();
+    // A human caller is unchanged.
+    assert_eq!(link_for(&f, BOB, &a, &b, "Alice#0001").await.unwrap().on_behalf_of, "Alice#0001");
+    unlink_for(&f, BOB, &a, &b, "Alice#0001").await.unwrap();
+}

@@ -81,7 +81,7 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let claimed_for = self.named_member("claimed_for", &project.id, claimed_for).await?;
+        let claimed_for = self.effective_member("claimed_for", &project.id, &caller, claimed_for).await?;
         let mut ids: Vec<String> = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of]
             .into_iter()
             .flatten()

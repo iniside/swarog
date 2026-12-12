@@ -12,11 +12,11 @@ use trackerapi::{
 };
 
 use crate::claims::FOREIGN_CLAIMS_CURSOR;
-use crate::items::CreateItem;
+use crate::items::{CreateItem, AGENT_FOR_OWNER};
 use crate::purge::sweep_tx;
 use crate::query::encode_cursor;
 use crate::service::MALFORMED_CURSOR;
-use crate::test_support::{fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
 
 fn items(f: &Fixture) -> &dyn Items {
     &f.projects
@@ -819,4 +819,22 @@ async fn my_claims_pages_across_projects_and_refuses_another_callers_cursor() {
     let unread = bob_keys(items(&f).my_claims(who(BOB), String::new(), 0).await.unwrap());
     assert_eq!(unread.len(), 2, "{unread:?}");
     assert!(!unread.contains(&scoped.key), "{unread:?}");
+}
+
+#[tokio::test]
+async fn an_agent_claims_for_its_owner_only() {
+    let f = fixture().await;
+    let swg = project(&f, "SWG").await;
+    f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
+    f.agents.owns(BOB, AGENT);
+    let (one, two) = (item(&f, &swg, "one", |_| {}).await, item(&f, &swg, "two", |_| {}).await);
+    let (three, four) = (item(&f, &swg, "three", |_| {}).await, item(&f, &swg, "four", |_| {}).await);
+
+    assert_refused(claim(&f, AGENT, &one.key, "Alice#0001").await, Status::Invalid, &format!("claimed_for: {AGENT_FOR_OWNER}"));
+    let unnamed = claim(&f, AGENT, &one.key, "").await.unwrap().item;
+    assert_eq!((unnamed.claimed_by.as_str(), unnamed.claimed_for.as_str()), ("Agent#0004", "Bob#0002"));
+    assert_eq!(claim(&f, AGENT, &two.key, "Bob#0002").await.unwrap().item.claimed_for, "Bob#0002");
+    // A human caller is unchanged.
+    assert_eq!(claim(&f, BOB, &three.key, "Alice#0001").await.unwrap().item.claimed_for, "Alice#0001");
+    assert_eq!(claim(&f, BOB, &four.key, "").await.unwrap().item.claimed_for, "");
 }

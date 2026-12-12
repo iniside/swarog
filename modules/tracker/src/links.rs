@@ -252,7 +252,7 @@ impl Projects {
         } else {
             (write.to.clone(), String::new(), write.to.clone())
         };
-        let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of.clone()).await?;
+        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, caller, write.on_behalf_of.clone()).await?;
         Ok(Target { item, project: project.id, to_id, to_project, to, on_behalf_of })
     }
 

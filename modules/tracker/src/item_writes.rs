@@ -157,7 +157,7 @@ impl Projects {
         if item.version != write.expected_version {
             return Err(stale(item.version));
         }
-        let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of).await?;
+        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
         let owner = self.named_member("owner", &project.id, write.owner).await?;
         let delegate = self.named_member("delegate", &project.id, write.delegate).await?;
         let mentions = match write.body.is_empty() {
@@ -202,7 +202,7 @@ impl Projects {
         if item.version != write.expected_version {
             return Err(stale(item.version));
         }
-        let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of).await?;
+        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
         let decided_by = match write.what.is_empty() {
             true => String::new(),
             false => self.decider(&caller, &project.id, write.decided_by).await?,

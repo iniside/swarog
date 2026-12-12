@@ -10,9 +10,9 @@ use trackerapi::{
 use crate::item_writes::{
     SetFields, MAY_NOT_DECIDE, NOTHING_TO_CHANGE, NO_VERSION, REPEATED_CLEAR, SUBJECT_NEEDED, SUBJECT_UNUSED,
 };
-use crate::items::{MAY_NOT_WRITE, UNKNOWN_ITEM};
+use crate::items::{AGENT_FOR_OWNER, MAY_NOT_WRITE, UNKNOWN_ITEM};
 use crate::service::USER_PURGED;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -482,4 +482,48 @@ async fn flags_are_a_set_stored_sorted() {
         assert_refused(set_fields(&f, BOB, write).await, Status::Invalid, NOTHING_TO_CHANGE);
     }
     assert_eq!(get(&f, &item.key).await, item);
+}
+
+/// An agent's field and state writes are on behalf of its owner: none named is the owner, the owner
+/// named is accepted, anyone else is Invalid; owner and delegate stay any member; a human is unchanged.
+#[tokio::test]
+async fn an_agent_sets_fields_and_state_on_behalf_of_its_owner_only() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f).await;
+    f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
+    f.agents.owns(BOB, AGENT);
+    let item = f.create_item(ALICE, new_item(&swg, "t")).await.unwrap();
+    let titled = |item: &Item, title: &str, on_behalf_of: &str| SetFields {
+        title: title.into(),
+        on_behalf_of: on_behalf_of.into(),
+        ..fields(item)
+    };
+    let for_owner = format!("on_behalf_of: {AGENT_FOR_OWNER}");
+
+    let item = set_fields(&f, AGENT, titled(&item, "a", "")).await.unwrap();
+    let item = set_fields(&f, AGENT, titled(&item, "b", "Bob#0002")).await.unwrap();
+    assert_refused(set_fields(&f, AGENT, titled(&item, "c", "Carol#0003")).await, Status::Invalid, &for_owner);
+    let item = set_fields(&f, AGENT, SetFields { owner: "Carol#0003".into(), delegate: "Alice#0001".into(), ..fields(&item) }).await.unwrap();
+    let item = set_state(&f, AGENT, &item, STATE_IN_PROGRESS, "", "").await.unwrap();
+    assert_refused(set_state(&f, AGENT, &item, STATE_OPEN, "", "Carol#0003").await, Status::Invalid, &for_owner);
+    let item = set_state(&f, AGENT, &item, STATE_OPEN, "", "Bob#0002").await.unwrap();
+    // A human caller is unchanged.
+    let item = set_fields(&f, BOB, titled(&item, "d", "Carol#0003")).await.unwrap();
+    set_state(&f, BOB, &item, STATE_IN_PROGRESS, "", "").await.unwrap();
+
+    let by: Vec<_> = writes(&pool, &item.id).await.into_iter().map(|(actor, on_behalf_of, ..)| (actor, on_behalf_of)).collect();
+    let agent_for_bob = (Some(AGENT.to_string()), Some(BOB.to_string()));
+    assert_eq!(
+        by,
+        [
+            agent_for_bob.clone(),
+            agent_for_bob.clone(),
+            agent_for_bob.clone(),
+            agent_for_bob.clone(),
+            agent_for_bob,
+            (Some(BOB.to_string()), Some(CAROL.to_string())),
+            (Some(BOB.to_string()), None),
+        ]
+    );
 }

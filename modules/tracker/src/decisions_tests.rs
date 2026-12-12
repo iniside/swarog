@@ -11,12 +11,13 @@ use trackerapi::{
 };
 
 use crate::decisions::{DECISION_NEEDED, DECISION_PARTS, DECISION_UNUSED, FOREIGN_ITEM, NOT_AN_ITEM, UNKNOWN_TOKEN};
+use crate::items::AGENT_FOR_OWNER;
 use crate::members::UNKNOWN_USER_NAME;
 use crate::query::{encode_cursor, FOREIGN_CURSOR};
 use crate::service::{MALFORMED_CURSOR, NEGATIVE_LIMIT, REGISTRATION_PENDING, UNKNOWN_PROJECT};
 use crate::item_writes::MAY_NOT_DECIDE;
 use crate::purge::sweep_tx;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
 
 /// One stored decision: `(recorded_by, on_behalf_of, on_behalf_of_deleted, decided_by, what, quote)`.
 type Row = (Option<String>, Option<String>, bool, Option<String>, String, String);
@@ -425,4 +426,40 @@ async fn decisions_refuse_a_bad_query_a_foreign_cursor_and_an_unreadable_project
     let pending = f.pending("PEND", false).await;
     f.authz.holds_globally(ALICE, &[READ]);
     assert_refused(list(&f, ALICE, &pending.id, "", "", 0).await, Status::Unavailable, REGISTRATION_PENDING);
+}
+
+async fn record_for(f: &Fixture, user: &str, item: &Item, decided_by: &str, on_behalf_of: &str) -> Result<Decision, Error> {
+    let none = String::new;
+    items(f).record_decision(who(user), item.key.clone(), decided_by.into(), "go".into(), none(), on_behalf_of.into(), none()).await
+}
+
+/// For an agent both `decided_by` and `on_behalf_of` of a decision name its owner: none named is the
+/// owner (not the agent), anyone else is Invalid; the decision leaving needs-decision too.
+#[tokio::test]
+async fn an_agents_decision_is_decided_by_and_on_behalf_of_its_owner() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f).await;
+    f.authz.grants(AGENT, &swg, MAINTAINER_ROLE);
+    f.agents.owns(BOB, AGENT);
+    let item = waiting(&f, &swg, "t").await;
+
+    let unnamed = record_for(&f, AGENT, &item, "", "").await.unwrap();
+    assert_eq!(
+        (unnamed.recorded_by.as_str(), unnamed.decided_by.as_str(), unnamed.on_behalf_of.as_str()),
+        ("Agent#0004", "Bob#0002", "Bob#0002")
+    );
+    let named = record_for(&f, AGENT, &item, "Bob#0002", "Bob#0002").await.unwrap();
+    assert_eq!((named.decided_by.as_str(), named.on_behalf_of.as_str()), ("Bob#0002", "Bob#0002"));
+    assert_refused(record_for(&f, AGENT, &item, "Alice#0001", "").await, Status::Invalid, &format!("decided_by: {AGENT_FOR_OWNER}"));
+    assert_refused(record_for(&f, AGENT, &item, "", "Alice#0001").await, Status::Invalid, &format!("on_behalf_of: {AGENT_FOR_OWNER}"));
+    // A human caller is unchanged: no decider named is the caller.
+    let human = record_for(&f, BOB, &item, "", "Alice#0001").await.unwrap();
+    assert_eq!((human.decided_by.as_str(), human.on_behalf_of.as_str()), ("Bob#0002", "Alice#0001"));
+
+    let left = waiting(&f, &swg, "u").await;
+    assert_refused(set_state(&f, AGENT, &left, STATE_OPEN, "Alice#0001", "go").await, Status::Invalid, &format!("decided_by: {AGENT_FOR_OWNER}"));
+    set_state(&f, AGENT, &left, STATE_OPEN, "", "go").await.unwrap();
+    let stored: Vec<_> = rows(&pool, &left).await.into_iter().map(|(by, _, _, decided_by, ..)| (by, decided_by)).collect();
+    assert_eq!(stored, [(Some(AGENT.to_string()), Some(BOB.to_string()))]);
 }

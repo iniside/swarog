@@ -157,9 +157,10 @@ async fn record(
 }
 
 impl Projects {
-    /// The id of the user `decided_by` names (holding a role on `project`), else the caller's.
+    /// The id of the user `decided_by` names (holding a role on `project`), else the caller's; for an
+    /// agent caller the parent's ([`Self::effective_member`]).
     pub(crate) async fn decider(&self, caller: &Principal, project: &str, decided_by: String) -> Result<String, Error> {
-        Ok(match self.named_member("decided_by", project, decided_by).await? {
+        Ok(match self.effective_member("decided_by", project, caller, decided_by).await? {
             Some(named) => named.id,
             None => caller.id.clone(),
         })
@@ -209,7 +210,7 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of).await?;
+        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
         let decided_by = self.decider(&caller, &project.id, write.decided_by).await?;
         let handles = self.handles(vec![caller.id.clone(), decided_by.clone()]).await?;
         let obo = id_of(&on_behalf_of);
