@@ -55,6 +55,8 @@ pub(crate) struct State {
     pub(crate) list_status: Option<(StatusCode, String)>,
     /// The caller's actions on every listed repository; none set answers `["read"]`.
     pub(crate) actions: Option<Vec<String>>,
+    /// The caller's actions on the listed repository of this 32-hex id, over `actions`.
+    pub(crate) actions_on: std::collections::HashMap<String, Vec<String>>,
     /// Fields added to every row of both lists (`last_push_at`, `locks`, ...).
     pub(crate) row: serde_json::Map<String, serde_json::Value>,
     /// `lore.publicList` answers this status, with `body` as its text.
@@ -232,11 +234,18 @@ async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body
     if let Some((status, text)) = status.or_else(|| fake.state.lock().unwrap().list_status.clone()) {
         return (status, text).into_response();
     }
-    let actions = fake.state.lock().unwrap().actions.clone().unwrap_or_else(|| vec!["read".to_string()]);
+    let (actions, actions_on) = {
+        let state = fake.state.lock().unwrap();
+        (state.actions.clone().unwrap_or_else(|| vec!["read".to_string()]), state.actions_on.clone())
+    };
     let repositories = fake.lore.state.lock().unwrap().repositories.clone();
     let rows = repositories
         .iter()
-        .filter_map(|r| hex(r).map(|id| serde_json::json!({ "id": id, "name": r.name, "actions": actions })))
+        .filter_map(|r| {
+            let id = hex(r)?;
+            let actions = actions_on.get(&id).unwrap_or(&actions);
+            Some(serde_json::json!({ "id": id, "name": r.name, "actions": actions }))
+        })
         .collect();
     page(&fake, rows, &body, "repositories")
 }

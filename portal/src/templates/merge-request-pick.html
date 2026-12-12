@@ -1,0 +1,36 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .repo-name { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .small { font-size: 12px; }
+  </style>
+{% endblock %}
+{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><span class="cur">New</span>{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>New merge request</h1>
+          <div class="sub">Pick the repository it merges in</div>
+        </div>
+      </div>
+      {%- if cut %}
+      <div class="banner warn" style="margin-bottom: 12px">Only the first {{ cap }} repositories were read: a repository past them is not offered.</div>
+      {%- endif %}
+      <div class="panel">
+        <div class="panel-body flush">
+          {%- if rows %}
+          <table class="tbl">
+            <thead><tr><th>Repository</th><th>Description</th></tr></thead>
+            <tbody>
+              {%- for row in rows %}
+              <tr><td><a class="repo-name" href="{{ row.href }}">{{ row.name }}</a></td><td class="wrap muted">{{ row.description or "—" }}</td></tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">No repository to merge in</div><div class="state-detail">You cannot write to any repository you read. Ask a lead for write access.</div></div>
+          {%- endif %}
+        </div>
+        <div class="panel-foot"><span class="dim small">Only the repositories you can write to are listed.</span></div>
+      </div>
+{% endblock %}

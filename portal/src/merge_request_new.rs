@@ -3,7 +3,11 @@
 //! description, draft, the labels and the reviewers by handle. The form checks the session's CSRF token before any call and sends review.create once, since it is not safe
 //! to send twice: an open it took answers 303 to the new merge request's page, so a reload never sends it again; a
 //! refusal is the form again with the refusal as a banner over the values sent, and a Conflict (an open merge request
-//! of these branches exists) links the repository's open merge requests, since review.list cannot filter by branch.
+//! of these branches exists) links that merge request when the form found it, else the repository's open ones. When
+//! both branches name branches that differ, the form looks for an open merge request (a draft too) of the two among
+//! the repository's `review.list` pages under [`COUNT_BUDGET`] (review.list cannot filter by branch) and links it in a
+//! banner. The Write / Preview switch is a POST of the form with `show`: Preview renders the description through
+//! [`markdown::render`] and keeps its text in a hidden field, Write gives the text box back; neither calls review.
 
 use std::sync::Arc;
 
@@ -18,16 +22,18 @@ use serde::{Deserialize, Serialize};
 use lore_wire::lore::model::v1::Branch;
 
 use crate::branch_names::{id_of, picker_names};
-use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, Opened};
-use crate::gateway::review::NewMergeRequest;
+use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, Opened, COUNT_BUDGET};
+use crate::gateway::review::{ListFilter, MergeRequest, NewMergeRequest, Review};
 use crate::gateway::{OpError, LOCK_PAGE};
 use crate::lore::browse::BrowseError;
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::lock_rows::{changed, held_within, HeldRow};
 use crate::manage_pages::Banner;
+use crate::markdown;
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_pages::{checked, comma_list, query_value, refusal, token, when};
 use crate::pages::encode_path;
+use crate::review_pages::segment;
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
@@ -56,6 +62,20 @@ struct NewForm {
     draft: Option<String>,
     labels: String,
     reviewers: String,
+    /// `preview` or `write` from the Write / Preview switch: the form again, nothing sent.
+    show: Option<String>,
+}
+
+/// The pages of each state [`existing`] reads, at reviewapi's `MAX_PAGE_LIMIT` rows each, before it gives up.
+const EXISTING_PAGES: usize = 2;
+const EXISTING_PAGE: u32 = 100;
+
+/// An open merge request of the form's two branches.
+#[derive(Debug, Serialize)]
+struct Existing {
+    number: i64,
+    title: String,
+    href: String,
 }
 
 #[derive(Default, Serialize)]
@@ -69,6 +89,12 @@ struct NewPage {
     banner: Option<Banner>,
     /// A Conflict's link to the repository's open merge requests; empty otherwise.
     open_href: String,
+    /// The open merge request (or draft) of these two branches, when the form found it in time.
+    existing: Option<Existing>,
+    /// The Preview side of the description's switch is on: `preview` shows instead of the text box.
+    previewing: bool,
+    /// `description` rendered as markdown, when `previewing`.
+    preview: String,
     mr_title: String,
     description: String,
     draft: bool,
@@ -124,21 +150,82 @@ async fn branch_named(opened: &Opened<'_>, name: &str) -> Result<Option<String>,
     Ok(branch_of(opened, name).await?.map(|branch| id_of(&branch)))
 }
 
-/// Whether `head` merges into `base` (I8 is [`Mergeability::of`], as in the merge box) and the locks others hold on the
-/// files it changes, read at once; none of either when the two do not name branches that differ.
-async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_>, base: &str, head: &str) -> (Option<Mergeable>, Option<Locked>) {
+/// The first open merge request of `state` (`open` or `draft`) in `filter`'s repository from branch id `source` into
+/// `target`, among its first [`EXISTING_PAGES`] pages.
+async fn found_in(review: &Review<'_>, filter: ListFilter<'_>, source: &str, target: &str) -> Result<Option<MergeRequest>, OpError> {
+    let mut cursor = String::new();
+    for _ in 0..EXISTING_PAGES {
+        let page = review.list(&filter, &cursor, EXISTING_PAGE).await?;
+        let pair = |mr: &MergeRequest| mr.source_branch.eq_ignore_ascii_case(source) && mr.target_branch.eq_ignore_ascii_case(target);
+        if let Some(mr) = page.items.into_iter().find(pair) {
+            return Ok(Some(mr));
+        }
+        if page.next_cursor.is_empty() {
+            break;
+        }
+        cursor = page.next_cursor;
+    }
+    Ok(None)
+}
+
+/// The open merge request, a draft included, of `repository` (32 hex) from branch id `source` into `target`, read
+/// within [`COUNT_BUDGET`]; none when there is none among the pages read, or the read fails or runs late.
+async fn existing(portal: &Portal, session: &Session, repository: &str, source: &str, target: &str) -> Option<Existing> {
+    let token = token(session).await;
+    let review = portal.gateway.review(&token);
+    let of = |state: &'static str| ListFilter { repository, state, ..ListFilter::default() };
+    let read = async {
+        match tokio::join!(found_in(&review, of("open"), source, target), found_in(&review, of("draft"), source, target)) {
+            (Ok(Some(mr)), _) | (_, Ok(Some(mr))) => Ok(Some(mr)),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+            _ => Ok(None),
+        }
+    };
+    match tokio::time::timeout(COUNT_BUDGET, read).await {
+        Ok(Ok(found)) => found.map(|mr| Existing {
+            number: mr.number,
+            title: mr.title,
+            href: format!("/r/{}/mr/{}", segment(&mr.repository), segment(&mr.id)),
+        }),
+        Ok(Err(error)) => {
+            tracing::warn!("the open merge requests of these branches could not be read: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("the open merge requests of these branches were not read within {COUNT_BUDGET:?}");
+            None
+        }
+    }
+}
+
+/// What the form shows of its two branches once both are read.
+#[derive(Default)]
+struct Merging {
+    merge: Option<Mergeable>,
+    locked: Option<Locked>,
+    existing: Option<Existing>,
+}
+
+/// Whether `head` merges into `base` (I8 is [`Mergeability::of`], as in the merge box), the locks others hold on the
+/// files it changes and the open merge request of the two, read at once; none of them when the two do not name
+/// branches that differ.
+async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_>, base: &str, head: &str) -> Merging {
     if head.is_empty() || head == base {
-        return (None, None);
+        return Merging::default();
     }
     let (target, source) = match tokio::join!(branch_of(opened, base), branch_of(opened, head)) {
         (Ok(Some(target)), Ok(Some(source))) => (target, source),
-        _ => return (None, None),
+        _ => return Merging::default(),
+    };
+    let found = async {
+        let repository = RepositoryId::parse(id)?.hex();
+        existing(portal, session, &repository, &id_of(&source), &id_of(&target)).await
     };
     let held = async {
         let repository = RepositoryId::parse(id)?;
         held_within(portal, session, &repository, &source.name).await
     };
-    let (merged, held) = tokio::join!(merge_diff(&opened.repo, target.latest.clone(), source.latest.clone()), held);
+    let (merged, held, existing) = tokio::join!(merge_diff(&opened.repo, target.latest.clone(), source.latest.clone()), held, found);
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
         Err(error) => {
@@ -158,7 +245,7 @@ async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'
         let rows = held.others.into_iter().map(|lock| HeldRow::of(lock, |text| when(text, now))).collect();
         Locked { title, rows, whole_branch: held.whole_branch }
     });
-    (Some(Mergeable::from(mergeability)), locked)
+    Merging { merge: Some(Mergeable::from(mergeability)), locked, existing }
 }
 
 /// The form for repository `id` over `model`'s values, with `status`; a repository the user cannot read is its page.
@@ -177,7 +264,8 @@ async fn filled(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_
     let names = picker_names(&opened.default_branch, &opened.branches.entries);
     let compare_href = format!("{}/compare?base={}&head={}", view.href, query_value(&base), query_value(&model.head));
     let label_chips = comma_list(&model.labels);
-    let (merge, locked) = merging(portal, session, id, opened, &base, &model.head).await;
+    let preview = if model.previewing { markdown::render(&model.description, &view.href, "", "") } else { String::new() };
+    let Merging { merge, locked, existing } = merging(portal, session, id, opened, &base, &model.head).await;
     let model = NewPage {
         title: format!("New merge request · {}", view.name),
         user: signed_in(portal, Some(session)).await,
@@ -190,6 +278,8 @@ async fn filled(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_
         label_chips,
         merge,
         locked,
+        existing,
+        preview,
         ..model
     };
     let mut response = page(portal, "merge-request-new.html", &model);
@@ -217,6 +307,10 @@ async fn create(
 ) -> Response {
     if let Some(refusal) = checked(&portal, &session, form.csrf.as_deref(), &id, "create a merge request").await {
         return refusal;
+    }
+    if let Some(show) = form.show.clone() {
+        let model = NewPage { previewing: show == "preview", ..kept(form, None, String::new()) };
+        return render(&portal, &session, &id, model, StatusCode::OK).await;
     }
     let Some(repository) = RepositoryId::parse(&id).map(|id| id.hex()) else {
         return StatusCode::NOT_FOUND.into_response();

@@ -3,7 +3,8 @@
 //! repository names from the one `lore.list` page, a repository's own list and its tab count, the cursor and its Older
 //! and Newer links, the Recently merged panel, side reads that fail or outlast their budget, the sidebar's Merge
 //! requests section, the retry page when `review.list` is unavailable, a query that names nothing known, the
-//! sign-in redirect and the Branches page's merge request buttons.
+//! sign-in redirect, the Branches page's merge request buttons, and the New merge request button with its pick of the
+//! repositories the user writes to.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -703,6 +704,7 @@ async fn a_list_without_a_session_goes_to_sign_in() {
     for (path, next) in [
         ("/merge-requests?tab=merged".to_string(), "%2Fmerge-requests%3Ftab%3Dmerged".to_string()),
         (format!("/r/{REPO}/merge-requests"), format!("%2Fr%2F{REPO}%2Fmerge-requests")),
+        ("/merge-requests/new".to_string(), "%2Fmerge-requests%2Fnew".to_string()),
     ] {
         let response = f.app.clone().oneshot(Request::get(&path).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
@@ -710,4 +712,65 @@ async fn a_list_without_a_session_goes_to_sign_in() {
         assert_eq!(location, format!("/login?next={next}"), "{path}");
     }
     assert!(f.lists().is_empty());
+}
+
+
+#[tokio::test]
+async fn the_cross_repository_list_offers_a_new_merge_request() {
+    let f = fixture().await;
+    let (status, page) = f.page("/merge-requests").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let head = &page[page.find(r#"<div class="page-head">"#).unwrap()..page.find(r#"<div class="panel">"#).unwrap()];
+    assert!(head.contains(r#"<a class="btn primary" href="/merge-requests/new">New merge request</a>"#), "{head}");
+}
+
+#[tokio::test]
+async fn the_pick_lists_only_the_repositories_the_user_writes_to_each_linking_its_form() {
+    let f = fixture_over(two_repositories()).await;
+    f.gateway.state.lock().unwrap().actions_on.insert(REPO.to_string(), vec!["read".to_string(), "write".to_string()]);
+    let (status, page) = f.page("/merge-requests/new").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<a href="/merge-requests">Merge requests</a><span class="sep">/</span><span class="cur">New</span>"#), "{page}");
+    assert!(page.contains("<h1>New merge request</h1>"), "{page}");
+    let link = format!(r#"<a class="repo-name" href="{}">game</a>"#, escaped(&format!("/r/{REPO}/mr/new")));
+    assert!(page.contains(&link), "{page}");
+    assert!(!page.contains(">third</a>") && !page.contains(THIRD), "a read-only repository is not offered: {page}");
+    assert!(!page.contains("No repository to merge in") && !page.contains("Only the first"), "{page}");
+}
+
+#[tokio::test]
+async fn a_pick_with_no_repository_to_write_to_says_so() {
+    let f = fixture_over(two_repositories()).await;
+    let (status, page) = f.page("/merge-requests/new").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<div class="state-title">No repository to merge in</div>"#), "{page}");
+    assert!(!page.contains("<table"), "{page}");
+}
+
+#[tokio::test]
+async fn a_cut_listing_says_the_pick_stops_at_the_cap() {
+    let fake = lore();
+    {
+        let mut state = fake.state.lock().unwrap();
+        let first = state.repositories[0].clone();
+        for i in 0..crate::lore::LISTING_CAP {
+            let mut id = [0xaa_u8; 16];
+            id[..8].copy_from_slice(&(i as u64).to_be_bytes());
+            state.repositories.push(Repository { id: Bytes::copy_from_slice(&id), name: format!("filler-{i}"), ..first.clone() });
+        }
+    }
+    let f = fixture_over(fake).await;
+    f.gateway.state.lock().unwrap().actions = Some(vec!["read".to_string(), "write".to_string()]);
+    let (status, page) = f.page("/merge-requests/new").await;
+    assert_eq!(status, StatusCode::OK, "{page:.300}");
+    assert!(page.contains(&format!("Only the first {} repositories were read", crate::lore::LISTING_CAP)), "{page:.2000}");
+}
+
+#[tokio::test]
+async fn a_failed_listing_is_the_retry_page() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "lore down".to_string()));
+    let (status, page) = f.page("/merge-requests/new").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+    assert!(!page.contains("lore down") && !page.contains("<table"), "{page}");
 }

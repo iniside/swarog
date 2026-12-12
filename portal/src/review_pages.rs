@@ -1,7 +1,8 @@
 //! The merge request lists, behind a signed-in session: `/merge-requests` over every repository the user reads,
 //! filtered to the merge requests they are asked to review, their own or all, and `/r/{id}/merge-requests` in one
 //! repository. Each is a `review.list` page of one state tab with the counts of every tab; a failed list becomes the
-//! D6 page.
+//! D6 page. The cross-repository list's New merge request opens `/merge-requests/new`, a pick of the repositories
+//! `lore.list` names with `write` (review.create needs it), each linking its new merge request form.
 
 use std::sync::Arc;
 
@@ -16,9 +17,9 @@ use crate::branch_names::{ends_of, name_in, name_past_the_cut, names, names_by_r
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in};
 use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts};
 use crate::lore::browse::BrowseError;
-use crate::lore::RepositoryId;
+use crate::lore::{RepositoryId, LISTING_CAP};
 use crate::pages::{ago, encode_path, rfc3339_ms, RepoView};
-use crate::repository_names::{name_of, readable};
+use crate::repository_names::{name_of, readable, UNKNOWN_REPOSITORY};
 use crate::session::Session;
 use crate::views::{initials, User};
 use crate::Portal;
@@ -30,9 +31,52 @@ const RECENT: u32 = 5;
 /// The state tabs, in the order drawn.
 const TABS: [(&str, &str); 4] = [("open", "Open"), ("draft", "Drafts"), ("merged", "Merged"), ("closed", "Closed")];
 
-/// `GET /merge-requests` and `GET /r/{id}/merge-requests`.
+/// `GET /merge-requests`, `GET /merge-requests/new` and `GET /r/{id}/merge-requests`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new().route("/merge-requests", get(across)).route("/r/{id}/merge-requests", get(in_repository))
+    Router::new()
+        .route("/merge-requests", get(across))
+        .route("/merge-requests/new", get(pick))
+        .route("/r/{id}/merge-requests", get(in_repository))
+}
+
+/// A repository the user may open a merge request in.
+#[derive(Serialize)]
+struct Pick {
+    name: String,
+    description: String,
+    href: String,
+}
+
+#[derive(Serialize)]
+struct PickPage {
+    title: &'static str,
+    user: Option<User>,
+    rows: Vec<Pick>,
+    /// The listing stopped at [`LISTING_CAP`] repositories: a repository past it is not offered.
+    cut: bool,
+    cap: usize,
+}
+
+/// The repositories of the user's `lore.list` they hold `write` on, each linking its new merge request form; a
+/// failed listing is the D6 page.
+async fn pick(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>) -> Response {
+    let token = session.login.lock().await.access_token.clone();
+    let listing = match portal.gateway.repositories(&token).await {
+        Ok(listing) => listing,
+        Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
+    };
+    let rows = listing
+        .entries
+        .iter()
+        .filter(|repository| repository.writes())
+        .map(|repository| Pick {
+            name: if repository.name.is_empty() { UNKNOWN_REPOSITORY.to_string() } else { repository.name.clone() },
+            description: repository.description.clone(),
+            href: format!("/r/{}/mr/new", repository.id.hex()),
+        })
+        .collect();
+    let model = PickPage { title: "New merge request", user: signed_in(&portal, Some(&session)).await, rows, cut: listing.cut, cap: LISTING_CAP };
+    page(&portal, "merge-request-pick.html", &model)
 }
 
 #[derive(Deserialize)]

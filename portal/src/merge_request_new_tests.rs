@@ -1,7 +1,9 @@
 //! The new merge request form end to end over the fake gateway: the form prefilled from the query, an open that
 //! redirects to the new merge request's page, a Conflict that links the open ones, an unknown reviewer's banner over
 //! the values sent, branch names sent as ids (from the listing, or one read by name past a cut one), an unknown branch's
-//! banner, a form without the CSRF token and a repository the user cannot read.
+//! banner, a form without the CSRF token and a repository the user cannot read; the open merge request of the two
+//! branches (a draft too, never one into another target) as a banner, left out when its read fails or runs late; the
+//! Write / Preview switch as a POST that renders the description and sends nothing.
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
@@ -181,7 +183,10 @@ async fn a_conflict_links_the_open_merge_requests_over_the_values_sent() {
     let (status, location, body) = f.create(&form).await;
     assert_eq!((status, location), (StatusCode::CONFLICT, None), "{body}");
     assert!(body.contains("An open merge request already exists"), "{body}");
-    assert!(body.contains(&format!(r#"<a href="{}">See the open merge requests</a>"#, escaped(&format!("/r/{REPO}/merge-requests")))), "{body}");
+    let number = f.number_of(&f.mine);
+    let href = escaped(&format!("/r/{REPO}/mr/{}", f.mine));
+    assert!(body.contains(&format!(r#"See <a href="{href}">!{number} Mine open</a>."#)), "the conflict links the one it found: {body}");
+    assert!(!body.contains("See the open merge requests") && !body.contains("banner warn"), "one banner: {body}");
     assert!(body.contains(r#"value="Again""#) && body.contains(r#"value="art""#), "{body}");
     assert!(body.contains(r#"<span class="lbl-chip">art</span> <label class="filter-chip add""#), "the labels sent are chips: {body}");
     assert_eq!(f.creates().len(), 1, "a refusal is never sent again");
@@ -398,4 +403,145 @@ async fn a_refused_open_keeps_the_mergeable_badge_and_the_locked_panel() {
     assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
     assert!(panel(&body).contains("1 file is locked by someone else"), "{body}");
     assert_eq!(lock_reads(&f).len(), 1, "the refused open reads the locks once");
+}
+
+
+/// The `review.list` calls of the open merge request lookup: the 100-row pages of one repository.
+fn lookups(f: &Fixture) -> Vec<Value> {
+    f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/merge-requests/list") && c.body["limit"] == 100).map(|c| c.body).collect()
+}
+
+/// The already-open banner linking `f`'s merge request `mine`.
+fn mine_banner(f: &Fixture) -> String {
+    let href = escaped(&format!("/r/{REPO}/mr/{}", f.mine));
+    format!(r#"<div class="banner warn" style="margin-bottom: 12px"><div class="grow">An open merge request already exists: <a href="{href}">!{} Mine open</a>.</div></div>"#, f.number_of(&f.mine))
+}
+
+#[tokio::test]
+async fn an_open_merge_request_of_the_two_branches_is_a_banner_linking_it() {
+    let f = fixture().await;
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&mine_banner(&f)), "{body}");
+    let mut states: Vec<String> = lookups(&f).iter().map(|c| c["state"].as_str().unwrap().to_string()).collect();
+    states.sort();
+    assert_eq!(states, ["draft", "open"], "one page of each open state");
+    for call in lookups(&f) {
+        assert_eq!((call["repository"].as_str(), call["cursor"].as_str()), (Some(REPO), Some("")), "{call}");
+    }
+}
+
+#[tokio::test]
+async fn an_open_draft_of_the_two_branches_is_the_banner_too() {
+    let f = fixture().await;
+    f.set(&f.mine, "draft", json!(1));
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&mine_banner(&f)), "{body}");
+}
+
+#[tokio::test]
+async fn a_merge_request_into_another_target_or_a_closed_one_is_no_banner() {
+    let f = fixture().await;
+    f.branch("dev");
+    let (status, body) = f.page(&format!("/r/{REPO}/mr/new?base=dev&head={}", encoded("feature/mine"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("already exists"), "another target: {body}");
+    f.set(&f.mine, "state", json!("closed"));
+    let (_, body) = f.merging().await;
+    assert!(!body.contains("already exists"), "closed: {body}");
+}
+
+#[tokio::test]
+async fn no_head_reads_no_open_merge_request() {
+    let f = fixture().await;
+    let (status, body) = f.page(&format!("/r/{REPO}/mr/new")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(lookups(&f).is_empty(), "{:?}", lookups(&f));
+    assert!(!body.contains("already exists"), "{body}");
+}
+
+#[tokio::test]
+async fn the_lookup_reads_a_second_page_and_stops_after_it() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        for i in 0..250 {
+            state.reviews.add(REPO, &branch_hex(&format!("filler/{i}")), &branch_hex("main"), "Filler", BOB, "open");
+        }
+    }
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let open: Vec<Value> = lookups(&f).into_iter().filter(|c| c["state"] == "open").collect();
+    assert_eq!(open.iter().map(|c| c["cursor"].as_str().unwrap()).collect::<Vec<_>>(), ["", "100"], "two pages, then it gives up");
+    assert!(!body.contains("already exists"), "the oldest merge request is past the pages read: {body}");
+}
+
+#[tokio::test]
+async fn a_lookup_that_fails_leaves_the_banner_out_and_a_conflict_links_the_list() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "review down".to_string()));
+        state.review_status_when = Some(|body| body["limit"] == 100);
+    }
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("already exists"), "{body}");
+    let (status, _, body) = f.create(&format!("{MERGING}&title=Again")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains(&format!(r#"<a href="{}">See the open merge requests</a>"#, escaped(&format!("/r/{REPO}/merge-requests")))), "{body}");
+}
+
+#[tokio::test]
+async fn a_lookup_past_the_budget_leaves_the_banner_out() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().review_delay = Some(COUNT_BUDGET * 5);
+    let started = std::time::Instant::now();
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the read");
+    assert!(!body.contains("already exists"), "{body}");
+}
+
+#[tokio::test]
+async fn enter_presses_create_not_the_write_preview_switch() {
+    let f = fixture().await;
+    let (_, body) = f.merging().await;
+    let form = &body[body.find(r#"/mr/new">"#).unwrap()..];
+    let first = &form[form.find("<button").unwrap()..];
+    assert!(first.starts_with(r#"<button type="submit" tabindex="-1" aria-hidden="true""#), "{first}");
+    assert!(!first[..first.find('>').unwrap()].contains("name="), "it sends no show: {first}");
+    assert!(body.contains(r#"<div class="seg" style="margin-bottom: 6px"><button type="submit" name="show" value="write" formnovalidate class="on">Write</button><button type="submit" name="show" value="preview" formnovalidate>Preview</button></div>"#), "{body}");
+}
+
+#[tokio::test]
+async fn preview_renders_the_description_keeps_the_values_and_sends_nothing() {
+    let f = fixture().await;
+    let form = format!("{MERGING}&title=Kept+title&labels=art&show=preview&description={}", encoded("# What changed\n\n- one <b>two</b>"));
+    let (status, location, body) = f.create(&form).await;
+    assert_eq!((status, location), (StatusCode::OK, None), "{body}");
+    assert!(f.creates().is_empty(), "no review.create");
+    assert!(body.contains(r#"<button type="submit" name="show" value="write" formnovalidate>Write</button><button type="submit" name="show" value="preview" formnovalidate class="on">Preview</button>"#), "{body}");
+    let preview = &body[body.find(r#"aria-label="Description preview""#).unwrap_or_else(|| panic!("no preview: {body}"))..];
+    assert!(preview.contains("<h1>What changed</h1>") && preview.contains("<li>one &lt;b&gt;two&lt;/b&gt;</li>"), "markdown, raw HTML escaped: {preview}");
+    assert!(body.contains(r##"<input type="hidden" name="description" value="# What changed"##), "the text rides along: {body}");
+    assert!(!body.contains("<textarea"), "{body}");
+    assert!(body.contains(r#"value="Kept title""#) && body.contains(r#"<span class="lbl-chip">art</span>"#), "{body}");
+    assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
+    let (status, _, body) = f.create(&format!("{MERGING}&show=write&description=Back")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"name="description" style="width: 100%; min-height: 120px; font-family: var(--font-sans)">Back</textarea>"#), "{body}");
+    assert!(!body.contains("Description preview"), "{body}");
+    assert!(f.creates().is_empty(), "no review.create");
+}
+
+#[tokio::test]
+async fn an_empty_preview_says_so_and_a_preview_without_the_csrf_token_is_refused() {
+    let f = fixture().await;
+    let (status, _, body) = f.create(&format!("{MERGING}&show=preview")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<span class="dim">Nothing to preview.</span>"#), "{body}");
+    let (status, _) = f.post_raw(&format!("/r/{REPO}/mr/new"), &format!("{MERGING}&show=preview")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

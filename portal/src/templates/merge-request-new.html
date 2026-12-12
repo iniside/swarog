@@ -10,10 +10,15 @@
         </div>
       </div>
       {%- if banner %}
-      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}{% if open_href %} <a href="{{ open_href }}">See the open merge requests</a>.{% endif %}</div></div>
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}{% if open_href %} {% if existing %}See <a href="{{ existing.href }}">!{{ existing.number }} {{ existing.title }}</a>{% else %}<a href="{{ open_href }}">See the open merge requests</a>{% endif %}.{% endif %}</div></div>
+      {%- endif %}
+      {%- if existing and not open_href %}
+      <div class="banner warn" style="margin-bottom: 12px"><div class="grow">An open merge request already exists: <a href="{{ existing.href }}">!{{ existing.number }} {{ existing.title }}</a>.</div></div>
       {%- endif %}
       <form method="post" action="{{ repo_href }}/mr/new">
         <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        {#- The first submit button is the one Enter presses: Create, not the Write / Preview switch below. #}
+        <button type="submit" tabindex="-1" aria-hidden="true" style="position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0)"></button>
         <div class="row" style="gap: 10px; margin-bottom: 12px">
           {{- branch("base", "Into", "Target branch", base, names, cut, true) }}
           <span class="dim">←</span>
@@ -29,9 +34,15 @@
             <div class="form">
               <label class="fl" for="mr-title">Title</label>
               <div><input id="mr-title" class="input" style="width: 100%" name="title" value="{{ mr_title }}"></div>
-              <label class="fl" for="mr-description">Description</label>
+              <label class="fl"{% if not previewing %} for="mr-description"{% endif %}>Description</label>
               <div>
+                <div class="seg" style="margin-bottom: 6px"><button type="submit" name="show" value="write" formnovalidate{% if not previewing %} class="on"{% endif %}>Write</button><button type="submit" name="show" value="preview" formnovalidate{% if previewing %} class="on"{% endif %}>Preview</button></div>
+                {%- if previewing %}
+                <input type="hidden" name="description" value="{{ description }}">
+                <div class="md" aria-label="Description preview" style="border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; background: var(--panel-2)">{% if preview %}{{ preview | safe }}{% else %}<span class="dim">Nothing to preview.</span>{% endif %}</div>
+                {%- else %}
                 <textarea id="mr-description" class="textarea" name="description" style="width: 100%; min-height: 120px; font-family: var(--font-sans)">{{ description }}</textarea>
+                {%- endif %}
                 <div class="help">Markdown supported.</div>
               </div>
               <label class="fl" for="mr-reviewers">Reviewers</label>
