@@ -8,7 +8,10 @@ use axum::http::{header, Request, StatusCode};
 use lore_wire::lore::model::v1::Branch;
 use serde_json::{json, Value};
 
+use crate::browse_pages::COUNT_BUDGET;
 use crate::fake_issuer::{HANDLE, USER_ID};
+use crate::gateway::LOCK_PAGE;
+use crate::lore::history::DIFF_CAP;
 use crate::lore::LISTING_CAP;
 use crate::merge_request_pages::tests::{
     branch_hex, branch_id, change, conflict, encoded, escaped, fixture, Fixture, BOB, BOB_HANDLE, OTHER, REPO,
@@ -288,4 +291,111 @@ async fn locks_that_could_not_be_read_keep_the_badge_and_leave_the_panel_out() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
     assert!(!body.contains(r#"aria-label="Locked files""#), "{body}");
+}
+
+/// The locked panel of `body`, up to its end.
+fn panel(body: &str) -> &str {
+    let panel = &body[body.find(r#"aria-label="Locked files""#).unwrap_or_else(|| panic!("no locked panel: {body}"))..];
+    panel.split("</form>").next().unwrap()
+}
+
+/// `n` locks Bob holds on paths no merge here changes.
+fn elsewhere(n: u32) -> Vec<Value> {
+    (0..n).map(|i| lock(&format!("Elsewhere/{i}.umap"), (BOB, BOB_HANDLE), false)).collect()
+}
+
+#[tokio::test]
+async fn locks_read_past_the_budget_keep_the_badge_and_leave_the_panel_out() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Content/A.umap")];
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.locks = vec![lock("Content/A.umap", (BOB, BOB_HANDLE), false)];
+        state.locks_delay = Some(COUNT_BUDGET * 5);
+    }
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
+    assert!(!body.contains(r#"aria-label="Locked files""#), "late locks are left out, never shown as none: {body}");
+    assert_eq!(lock_reads(&f).len(), 1, "the locks were asked for");
+}
+
+#[tokio::test]
+async fn locks_on_two_changed_files_are_them_in_the_panel() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Content/A.umap"), change("Content/B.umap")];
+    f.gateway.state.lock().unwrap().locks =
+        vec![lock("Content/A.umap", (BOB, BOB_HANDLE), false), lock("Content/B.umap", (BOB, BOB_HANDLE), false)];
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let panel = panel(&body);
+    assert!(panel.contains("2 files are locked by others"), "{panel}");
+    assert_eq!(panel.matches("is locked by Bob#5678").count(), 2, "{panel}");
+    assert!(panel.contains("Ask them to release them before you merge."), "{panel}");
+    assert!(!panel.contains("anywhere on the branch"), "{panel}");
+}
+
+#[tokio::test]
+async fn locks_past_the_page_with_none_on_the_changed_files_say_files_past_them_may_be_locked() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Content/A.umap")];
+    f.gateway.state.lock().unwrap().locks = elsewhere(LOCK_PAGE + 1);
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let panel = panel(&body);
+    assert!(panel.contains("Files past the first 100 locks may be locked by others"), "{panel}");
+    assert!(!panel.contains("is locked by"), "no lock read is on a changed file: {panel}");
+    assert!(panel.contains("You can open the merge request."), "{panel}");
+    assert!(!panel.contains("Ask them"), "no holder is named to ask: {panel}");
+}
+
+#[tokio::test]
+async fn a_lock_on_a_changed_file_and_locks_past_the_page_are_n_plus_files() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Content/A.umap")];
+    let mut locks = vec![lock("Content/A.umap", (BOB, BOB_HANDLE), false)];
+    locks.extend(elsewhere(LOCK_PAGE));
+    f.gateway.state.lock().unwrap().locks = locks;
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let panel = panel(&body);
+    assert!(panel.contains("1+ files are locked by others"), "{panel}");
+    assert_eq!(panel.matches("is locked by Bob#5678").count(), 1, "{panel}");
+    assert!(panel.contains("Ask them to release it before you merge."), "{panel}");
+}
+
+#[tokio::test]
+async fn a_cut_diff_lists_the_locks_anywhere_on_the_branch_and_says_so() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = (0..=DIFF_CAP).map(|i| change(&format!("f{i}"))).collect();
+    f.gateway.state.lock().unwrap().locks = elsewhere(1);
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let panel = panel(&body);
+    assert!(panel.contains("1 file is locked by someone else"), "{panel}");
+    assert!(panel.contains("The changed files could not be read: these are the locks others hold anywhere on the branch."), "{panel}");
+}
+
+#[tokio::test]
+async fn a_diff_that_cannot_be_read_lists_the_locks_anywhere_on_the_branch_and_says_so() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().refuse_method = Some(("RevisionDiff", tonic::Code::Internal));
+    f.gateway.state.lock().unwrap().locks = elsewhere(1);
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("Can merge without conflicts"), "an unread diff is never clean: {body}");
+    let panel = panel(&body);
+    assert!(panel.contains("The changed files could not be read: these are the locks others hold anywhere on the branch."), "{panel}");
+}
+
+#[tokio::test]
+async fn a_refused_open_keeps_the_mergeable_badge_and_the_locked_panel() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Content/A.umap")];
+    f.gateway.state.lock().unwrap().locks = vec![lock("Content/A.umap", (BOB, BOB_HANDLE), false)];
+    let (status, location, body) = f.create(&format!("{MERGING}&title=Again")).await;
+    assert_eq!((status, location), (StatusCode::CONFLICT, None), "{body}");
+    assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
+    assert!(panel(&body).contains("1 file is locked by someone else"), "{body}");
+    assert_eq!(lock_reads(&f).len(), 1, "the refused open reads the locks once");
 }

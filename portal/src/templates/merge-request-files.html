@@ -67,6 +67,8 @@
       {%- endif %}
       {%- if locks_failed %}
       <div class="banner warn">The locks on the source branch could not be read right now: the files show no lock.</div>
+      {%- elif locks_more %}
+      <div class="banner info">The source branch holds more than the {{ lock_page }} locks read: files past them may be locked by others.</div>
       {%- endif %}
       {%- if more_comments %}
       <div class="banner info">Only the threads on the first page of comments are shown here.</div>

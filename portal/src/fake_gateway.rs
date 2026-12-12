@@ -70,6 +70,8 @@ pub(crate) struct State {
     pub(crate) locks: Vec<serde_json::Value>,
     /// `lore.locks` answers this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
+    /// Every `lore.locks` call answers after this long.
+    pub(crate) locks_delay: Option<std::time::Duration>,
     /// Every `lore.myLocks` call answers after this long.
     pub(crate) my_locks_delay: Option<std::time::Duration>,
     /// The accounts `lore.users` knows (`id`, `handle`, `display_name`); it answers those whose `id` the request names.
@@ -246,6 +248,10 @@ async fn locks(
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     let status = record(&fake, format!("/lore/repositories/{id}/locks/list"), &headers, &body);
+    let delay = fake.state.lock().unwrap().locks_delay;
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
     let locks_status = fake.state.lock().unwrap().locks_status.clone();
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();

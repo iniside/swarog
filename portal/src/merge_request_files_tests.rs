@@ -11,6 +11,7 @@ use tonic::Code;
 
 use crate::fake_gateway::review::NOW;
 use crate::fake_issuer::{HANDLE, USER_ID};
+use crate::gateway::LOCK_PAGE;
 use crate::lore::history::DIFF_CAP;
 use crate::merge_request_pages::tests::{change, encoded, escaped, fixture, sig_hex, tabs, Fixture, BOB, BOB_HANDLE, OTHER, REPO};
 
@@ -524,6 +525,7 @@ async fn another_users_stale_lock_on_a_file_is_a_warn_banner_over_the_viewers_ow
     assert!(part.contains("Locked by Bob#5678 · "), "{part}");
     assert!(part.contains(r#"stale</span>. Ask before merging."#), "{part}");
     assert!(!body.contains("Locked by you"), "another user's lock comes before the viewer's: {body}");
+    assert!(!body.contains("locks read: files past them"), "one page holds every lock: {body}");
     assert!(!body.contains(BOB), "the holder is named, never by id: {body}");
 }
 
@@ -551,4 +553,16 @@ async fn locks_that_could_not_be_read_are_a_banner_and_no_file_lock() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("The locks on the source branch could not be read right now: the files show no lock."), "{body}");
     assert!(!body.contains("Locked by"), "{body}");
+}
+
+#[tokio::test]
+async fn locks_past_the_page_read_are_a_notice_beside_the_file_locks() {
+    let f = setup().await;
+    let mut locks = vec![lock("src/a.txt", (BOB, BOB_HANDLE), false)];
+    locks.extend((0..LOCK_PAGE).map(|i| lock(&format!("other/{i}.txt"), (BOB, BOB_HANDLE), false)));
+    f.gateway.state.lock().unwrap().locks = locks;
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("The source branch holds more than the 100 locks read: files past them may be locked by others."), "{body}");
+    assert!(file_part(&body).contains("Locked by Bob#5678 · "), "the locks read still show: {body}");
 }

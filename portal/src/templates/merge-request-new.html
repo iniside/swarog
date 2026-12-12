@@ -68,7 +68,7 @@
           {%- if locked.whole_branch %}
           <div>The changed files could not be read: these are the locks others hold anywhere on the branch.</div>
           {%- endif %}
-          <div>You can open the merge request. Ask them to release {{ "it" if locked.rows | length == 1 else "them" }} before you merge.</div>
+          <div>You can open the merge request.{% if locked.rows %} Ask them to release {{ "it" if locked.rows | length == 1 else "them" }} before you merge.{% endif %}</div>
         </div>
       </div>
       {%- endif %}

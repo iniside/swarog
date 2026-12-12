@@ -30,7 +30,7 @@ use tonic::codegen::Bytes;
 use crate::branch_names::Ends;
 use crate::browse_pages::{now_ms, page, signed_in};
 use crate::gateway::review::{MergeRequest, NewComment, ReviewComment};
-use crate::gateway::OpError;
+use crate::gateway::{OpError, LOCK_PAGE};
 use crate::history_pages::{gather, read, READS_TIME};
 use crate::lock_rows::{held, Held, HeldRow};
 use crate::lore::browse::{not_found, BrowseError, Repo};
@@ -169,6 +169,9 @@ struct FilesPage {
     more_comments: bool,
     /// The source branch was read but its locks could not be: the files show no lock.
     locks_failed: bool,
+    /// The source branch holds more locks than the one page read: the files past them show no lock.
+    locks_more: bool,
+    lock_page: u32,
 }
 
 /// What was read for the page: the diff, both sides of its first files and whether it starts at a fork point.
@@ -396,6 +399,7 @@ async fn render(
         held(portal, session, &token, &repository, source),
     );
     let locks_failed = source.is_some() && locks.is_none();
+    let locks_more = locks.as_ref().is_some_and(|held| held.more);
     let (marks, viewed_more) = match marks {
         Ok(page) => {
             let more = !page.next_cursor.is_empty();
@@ -438,6 +442,8 @@ async fn render(
         cap: DIFF_CAP_LABEL,
         more_comments: !view.next_cursor.is_empty(),
         locks_failed,
+        locks_more,
+        lock_page: LOCK_PAGE,
     };
     let model = match built {
         Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed }, paths, count }, late, forked, cut }) => {

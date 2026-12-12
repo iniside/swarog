@@ -10,6 +10,7 @@ use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, RevisionDiffResponse};
 use tonic::codegen::Bytes;
 
+use crate::browse_pages::COUNT_BUDGET;
 use crate::fake_issuer::{HANDLE, USER_ID};
 use crate::lore::history::DIFF_CAP;
 use crate::merge_request_pages::tests::{
@@ -276,4 +277,20 @@ async fn locks_that_could_not_be_read_leave_the_badge_out_and_keep_the_compariso
     assert!(!body.contains("locked by"), "unread locks are left out, never shown as none: {body}");
     assert!(!bar(&body).contains(r#"badge warn"#), "{body}");
     assert!(body.contains("Can merge without conflicts"), "{body}");
+}
+
+#[tokio::test]
+async fn locks_read_past_the_budget_leave_the_badge_out_and_keep_the_comparison() {
+    let f = setup("topic").await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.locks = vec![lock("src/a.txt", (BOB, BOB_HANDLE))];
+        state.locks_delay = Some(COUNT_BUDGET * 5);
+    }
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("locked by"), "late locks are left out, never shown as none: {body}");
+    assert!(!bar(&body).contains(r#"badge warn"#), "{body}");
+    assert!(body.contains("Can merge without conflicts"), "{body}");
+    assert_eq!(lock_reads(&f).len(), 1, "the locks were asked for");
 }
