@@ -172,6 +172,12 @@ Split by the lead (2026-12-12) to fit one agent each:
 - (b) Independent of Steps 4-6.
 - Tests: `review_pages_tests.rs`, `history_pages_tests.rs`, `browse_pages_tests.rs`.
 
+Split by the lead (2026-12-12) to fit one agent each:
+
+- **Step 7a** — MR lists: the Repository, Author and Reviewer filters, the footer breakdown, Previous through a cursor trail.
+- **Step 7b** — History: Newer from the carried source.
+- **Step 7c** — Branches: `?q=`, the segments with counts, the foot, the pager and the MR column.
+
 ### Step 8 — Revision-aware file routes [core-implementer, opus, medium]
 
 - (a) `browse_pages.rs:310,335-353`: the file, folder and asset routes accept `?rev=<id>` and read that revision instead

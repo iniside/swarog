@@ -198,11 +198,12 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
   cursor trail.
   [Merge request lists](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-lists).
 - [ ] **Merge request page details**
-  Tab counts on the Files changed and Revisions pages, "Resolved by": mockup `merge-request.html:107-171`;
+  "Resolved by": mockup `merge-request.html:107-171`;
   portal `merge-request.html:37-195`.
   [Merge request](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request).
-- [ ] **Merge request files: header, summary and file tree**
-  Mockup `merge-request-files.html:103-135`; portal `merge-request-files.html:37-89`.
+- [ ] **Merge request files: filter box, viewed tick and lock icon in the tree**
+  Header, summary and folder tree done (lore-portal-portal-only step 6b). Open: the "Filter changed files" box
+  and the per-file viewed tick and lock icon in the tree. Mockup `merge-request-files.html:119-130`; portal `merge-request-files.html:37-89`.
   [Merge request files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-files).
 - [ ] **Merge box states**
   Mockup `merge-box-states.html:105-115`; portal `merge-request.html:118-167`. The protected-target state needs

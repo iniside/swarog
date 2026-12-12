@@ -353,7 +353,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Cancel in the review popover | 124 | 71 | ok |
 | Mark ready button | none | 41-43 | extra |
 | Conversation tab count | 114 | `merge-request-tabs.html:1` | ok |
-| Files changed (9) and Revisions (18) tab counts | 114 | `merge-request-tabs.html`, on the Conversation page (lore-portal-portal-only step 6a); the Files and Revisions pages show none yet (step 6b) | differs |
+| Files changed (9) and Revisions (18) tab counts | 114 | `merge-request-tabs.html`, on every merge request page (lore-portal-portal-only steps 6a, 6b) | ok |
 | Description comment | 130-136 | 82-85 | ok |
 | Timeline rows (review requests, pushes, approved) | 138-141 | none | missing (recorded) |
 | Resolved thread header "Resolved by jonas.l · file" | 140 | 91, no "by" | differs |
@@ -383,14 +383,14 @@ template `portal/src/templates/merge-request-new.html`.
 |---|---|---|---|
 | Breadcrumbs ending "!42" | 83 | 35 | ok |
 | Title, badge, author, opened | 100-104 | 38-42 | ok |
-| "18 revisions" in the header | 103 | none | missing |
-| Edit and Review buttons in the header | 107-108 | none | missing |
-| Files changed / Revisions tab counts | 110 | none | missing |
-| Summary "9 files · +27 −6 lines · binary +212 MB −4.7 MB" | 112 | 82, in the list's head, no binary total | differs |
-| "3 of 9 viewed" | 114 | none | missing |
-| Review button in the summary row | 115 | none | missing |
+| "18 revisions" in the header | 103 | "wants to merge N revisions", shared with the Conversation page (lore-portal-portal-only step 6b) | ok |
+| Edit and Review buttons in the header | 107-108 | `merge-request-actions.html`; the author sees Edit, others Review (lore-portal-portal-only step 6b) | ok |
+| Files changed / Revisions tab counts | 110 | `merge-request-tabs.html` (lore-portal-portal-only step 6b) | ok |
+| Summary "9 files · +27 −6 lines · binary +212 MB −4.7 MB" | 112 | files, ± lines and binary total (lore-portal-portal-only step 6b) | ok |
+| "3 of 9 viewed" | 114 | left out when the marks are unread or the diff is cut (lore-portal-portal-only step 6b) | ok |
+| Review button in the summary row | 115 | `merge-request-actions.html` (lore-portal-portal-only step 6b) | ok |
 | "Filter changed files" box | 119 | none | missing |
-| File tree grouped by folder, selected row marked | 120-135 | 80-89, a flat list of full paths | differs |
+| File tree grouped by folder, selected row marked | 120-135 | `tree()` in `merge_request_files.rs`: root files first, then each folder once in diff order; rows through `file-row.html` (lore-portal-portal-only step 6b) | ok |
 | Viewed check and lock icon per file in the list | 124-130 | `file-row.html:2`, ± instead; the lock shows on each file's diff head (see the banner rows) | missing |
 | File header: status, path, ± | 138 | `file-diff.html:6` | ok |
 | "Comment on file" button | 138 | `file-diff.html:10` | ok |

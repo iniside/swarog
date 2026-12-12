@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-12
 
+- [x] **Merge request files: header, summary and folder tree** (2026-12-12, lore-portal-portal-only step 6b)
+  "wants to merge N revisions", Edit/Review buttons, tab counts on every merge request page, binary total,
+  "N of M viewed" and a folder tree (root files first, each folder once).
 - [x] **Merge request files: lock info in diffs** (2026-12-12, lore-portal-portal-only step 4)
   Each file's diff head shows another user's lock as a warn banner (holder, age, stale badge, "Ask before merging.")
   and the viewer's own as "Locked by you."; no lock id (Lore has none).
