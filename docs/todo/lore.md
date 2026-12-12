@@ -182,6 +182,13 @@ _None._
   Owner 2026-12-10: the installer should offer the default policy as a choice, such as who may create repositories
   (new accounts only, every existing non-guest account too, or nobody), and apply it.
 
+### Known limits (lore-portal-portal-only step 8b)
+
+- [ ] **Download files past 1 MiB from the portal** [B]
+  The Raw and Download routes read through `Lore::content`, which stops at 1 MiB (`portal/src/lore/content.rs`);
+  past it, or for a codec the portal cannot decode, Download is drawn disabled and the routes answer 501. Streaming
+  through `StorageService.Get` would lift the cap.
+
 ### Known limits (lore-portal-login-browse step 5)
 
 - [ ] **No preview of Oodle-compressed content in the portal**
@@ -460,15 +467,14 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
 - [ ] **Folder listing: file counts and lock chips** [B]
   Mockup `repo-folder.html:113-117,122`. Folder rows show a byte size (`portal/src/pages.rs:486`). Lock chips depend on "File page lock state past 1000 locks".
   [Repository folder](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-folder).
-- [ ] **File text: language, highlighting and file actions** [B]
-  Language label, syntax colours, Code/Raw, Download, changed-line highlight: mockup
-  `file-text.html:94,97,99,104-135`; portal `file-text.html:22-36`. The highlight depends on "No per-line
+- [ ] **File text: syntax colours and changed-line highlight** [B]
+  Syntax colours and the changed-line highlight: mockup `file-text.html:104-135`; portal `file-text.html:22-36`. The highlight depends on "No per-line
   attribution in the portal's file view" or a diff with the previous revision. [File text](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-text).
 - [ ] **File asset: layout, lock details and file history** [B, C: lore for lock id, D]
   Lore has no preview RPC, no lockable attribute, no machine on `Lock`, and BranchRevisionList takes no path
   filter. Lock button: decided (owner, 2026-12-12), see "Lock and release from the portal".
   The two-column grid has an empty right column (`file-asset.html:42`): the mockup's holds only the lock-states gallery
-  and Referenced in (D); the owner keeps the grid (2026-12-12). Download (B); the
+  and Referenced in (D); the owner keeps the grid (2026-12-12). The
   portal keeps a History button the mockup lacks.
   Mockup `file-asset.html:82-167`; portal `file-asset.html:8-43`. `loreapi::Lock` has no lock id and no machine
   (`api/lore/api/src/lib.rs:159-175`); file history needs a revision list filtered by path, which Lore's list

@@ -142,11 +142,11 @@ templates `repo.html` + `repo-files.html`. Header and tabs: [Repository header](
 | Path label, History button | 79, 81 | 6, 8 | ok |
 | Author, message, rev, when | 85-91 | 11-21 | ok |
 | File name, lines, size | 93-94 | 23-24 | ok |
-| Language label ("C++") | 94 | none | missing |
+| Language label ("C++") | 94 | 24, from `portal/src/file_types.rs` | ok |
 | Show attribution toggle + attribution column | 96, 104-131 | none | missing (recorded) |
-| Code/Raw switch | 97 | none | missing |
+| Code/Raw switch | 97 | 26, links to the Raw route | ok |
 | Copy path | 98 | 26 | ok |
-| Download | 99 | none | missing |
+| Download | 99 | 28, the Download route | ok |
 | Syntax colours (`tk-*` spans) | 104-132 | plain text, 32 | missing |
 | Lines changed in the latest revision highlighted, with the footer legend | 122-124, 135 | none | missing |
 | "No revision is recorded for this file." | none | 19 | extra |
@@ -160,10 +160,10 @@ The "Lock states of this card" panel (131-159) is a gallery of lockbox states, n
 |---|---|---|---|
 | Two-column grid with a right sidebar | 85, 130 | 11-43, the right column empty (42) | differs — right column empty until Referenced in exists; the owner keeps the grid (2026-12-12) |
 | Copy path | 81 | 9 | ok |
-| Download | 82 | none | missing |
+| Download | 82 | 10-14, disabled past 1 MiB or for an undecodable codec (drawn in the mockup) | ok |
 | History button | none | 8 | extra |
 | Thumbnail | 89-92 | "No preview", 15-18 | differs (recorded) |
-| Type line ("Unreal level · binary, not diffable as text") | 96 | `reason`, 22 | differs |
+| Type line ("Unreal level · binary, not diffable as text") | 96 | `reason`, 22, from `portal/src/file_types.rs` | ok |
 | Size, Content hash, Last revision | 99-101 | 25-28 | ok |
 | Lockable, Revisions ("27 revisions · 2.3 GB stored") | 102-103 | none | missing |
 | Lockbox "Locked by you" | 105-108 | 36 | ok |

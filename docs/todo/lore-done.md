@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-12
 
+- [x] **File text and asset: language label, Code/Raw and Download** (2026-12-12, lore-portal-portal-only step 8b)
+  `/r/{id}/raw/{*path}` and `/r/{id}/download/{*path}` serve `Lore::content` with nosniff, honouring `?rev=` and
+  `?branch=`; one extension table in `portal/src/file_types.rs` gives the language label and the asset type line.
 - [x] **Branches: filter, segments, foot count and pager** (2026-12-12, lore-portal-portal-only step 7c)
   `?q=`, All/Mine/Active/Stale with counts, "Showing N of M branches.", Previous/Next and the merge request column.
 - [x] **Browse files on History and Revision** (2026-12-12, lore-portal-portal-only step 8a)
