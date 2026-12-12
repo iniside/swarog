@@ -489,7 +489,8 @@ F1.6 → F1.7.
 - **G. F6 early (owner 2026-12-12):** F6 starts as soon as it can be used, for dogfooding.
   Agent accounts land before it, before dogfooding starts: once agents use the tracker the
   data is kept and schema changes become migrations, not `DROP SCHEMA`. Order: F1.3 → agent
-  accounts → F1.4 → F6 → F1.5 → F1.6 → F1.7.
+  accounts → F1.4 → F6 → F1.5 → F1.6 → F1.7. Owner 2026-12-12 (F1.4 plan approval): the portal
+  "my agents" page comes right after F1.4, before F6.
 - **E. Red self-checks between steps (owner 2026-12-11):** a list or test that is red
   between steps of a plan (an svc without its checkmodules entry, say) is fine until the
   plan ends. It is neither a finding nor a reason to reorder steps.
