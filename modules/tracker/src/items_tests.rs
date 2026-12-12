@@ -112,7 +112,7 @@ async fn an_unknown_or_archived_type_priority_or_flag_is_refused_naming_the_live
     new.flags = vec!["unconfirmed".into(), "security".into()];
     let item = f.create_item(ALICE, new).await.unwrap();
     assert_eq!((item.key.as_str(), item.priority.as_str()), ("SWG-1", "now"));
-    assert_eq!(item.flags, ["unconfirmed", "security"]);
+    assert_eq!(item.flags, ["security", "unconfirmed"]);
     for (_, delete) in ARCHIVED_ROWS {
         sqlx::query(delete).execute(&pool).await.unwrap();
     }

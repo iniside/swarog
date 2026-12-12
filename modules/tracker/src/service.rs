@@ -77,11 +77,16 @@ pub(crate) fn holds(held: &Actions, action: &str) -> bool {
     held.global.iter().chain(&held.resource).any(|held| held == action)
 }
 
-/// The project actions held, in catalog order; [`CREATE_PROJECT`] is no action on a project.
+/// An action of the kind held on a project; [`CREATE_PROJECT`] is global only.
+pub(crate) fn is_project_action(action: &str) -> bool {
+    action != CREATE_PROJECT && ACTIONS.contains(&action)
+}
+
+/// The project actions held, in catalog order.
 fn project_actions(held: &Actions) -> Vec<String> {
     ACTIONS
         .iter()
-        .filter(|action| **action != CREATE_PROJECT && holds(held, action))
+        .filter(|action| is_project_action(action) && holds(held, action))
         .map(|action| action.to_string())
         .collect()
 }
@@ -220,7 +225,7 @@ async fn grant_and_mark(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal, 
         return Err(Error::unavailable(CREATE_RACED));
     };
     // The creator role holds every action of the kind.
-    let actions = ACTIONS.iter().filter(|action| **action != CREATE_PROJECT).map(|action| action.to_string()).collect();
+    let actions = ACTIONS.iter().filter(|action| is_project_action(action)).map(|action| action.to_string()).collect();
     Ok(project(row, actions))
 }
 

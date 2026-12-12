@@ -11,14 +11,14 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Item, Items, ACTIONS, AUTHZ_KIND, CREATE_PROJECT, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    check_key, Item, Items, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
     MAX_MODEL_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::item_writes::{SetFields, SetState};
 use crate::members::UNKNOWN_USER_NAME;
-use crate::service::{authz, holds, internal, is_uuid, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED};
+use crate::service::{authz, holds, internal, is_project_action, is_uuid, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED};
 use crate::store::ProjectRow;
 
 pub(crate) const UNKNOWN_ITEM: &str = "tracker: unknown item";
@@ -139,6 +139,12 @@ pub(crate) struct Named {
     pub(crate) handle: String,
 }
 
+/// Flags are a set, stored sorted so their order is never a change.
+pub(crate) fn flag_set(mut flags: Vec<String>) -> Vec<String> {
+    flags.sort();
+    flags
+}
+
 pub(crate) fn id_of(named: &Option<Named>) -> String {
     named.as_ref().map(|n| n.id.clone()).unwrap_or_default()
 }
@@ -172,7 +178,7 @@ impl Projects {
         let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
         let held = self.query.actions(principal, AUTHZ_KIND.into(), Some(project.to_string())).await.map_err(authz)?;
         // A global role on the kind is no role on the project.
-        if !held.resource.iter().any(|action| action != CREATE_PROJECT && ACTIONS.contains(&action.as_str())) {
+        if !held.resource.iter().any(|action| is_project_action(action)) {
             return Err(Error::invalid(format!("{field}: holds no role on the project")));
         }
         Ok(Some(Named { id: found.user_id, handle: found.handle }))
@@ -203,7 +209,7 @@ impl Projects {
             body: new.body,
             item_type: new.item_type,
             priority: new.priority,
-            flags: new.flags,
+            flags: flag_set(new.flags),
             area: new.area,
             owner: owner.id.clone(),
             delegate: id_of(&delegate),

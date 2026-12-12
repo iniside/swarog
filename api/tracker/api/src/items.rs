@@ -98,7 +98,7 @@ pub trait Items: Send + Sync {
     /// Creates an item in `project`, [`STATE_OPEN`] at version 1; the caller needs
     /// [`crate::WRITE`] there (else Forbidden), and a project the caller cannot read is NotFound.
     /// `item_type` must name a live type, `priority` (or none) a live priority, `flags` (at most
-    /// [`MAX_FLAGS`], no repeats) live flags and `area` (or none) a live area of the project; an
+    /// [`MAX_FLAGS`], no repeats, a set stored sorted) live flags and `area` (or none) a live area of the project; an
     /// unknown or archived one is Invalid, the message naming the live ones. A `title` empty or
     /// over [`MAX_TITLE_BYTES`] or a `body` over [`MAX_BODY_BYTES`] is Invalid. An empty `owner`
     /// is the `on_behalf_of` user, else the caller.
@@ -154,7 +154,8 @@ pub trait Items: Send + Sync {
     ) -> Result<Item, Error>;
 
     /// Moves the item `key` to `state` (one of [`STATES`], else Invalid) and bumps its version,
-    /// writing one history entry; its current state is Invalid. Entering [`STATE_NEEDS_DECISION`]
+    /// writing one history entry; its current state is Invalid, save [`STATE_NEEDS_DECISION`] with
+    /// another `subject`, which replaces the question. Entering [`STATE_NEEDS_DECISION`]
     /// needs the question in `subject` (1 to [`MAX_SUBJECT_BYTES`]) and makes the `on_behalf_of`
     /// user, when named, the owner; a `subject` with any other state is Invalid. Leaving it needs
     /// [`crate::DECIDE`] held by the caller, whatever the `on_behalf_of` user holds (else

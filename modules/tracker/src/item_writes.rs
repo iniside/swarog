@@ -9,7 +9,7 @@ use trackerapi::{Item, CLEARABLE, DECIDE, MAX_SUBJECT_BYTES, STATES, STATE_NEEDS
 
 use crate::item_store::{self, ItemRow, Written};
 use crate::items::{
-    check_fields, check_handles, check_model, id_of, item_of, purged, refused, GivenFields, Named, MAY_NOT_WRITE,
+    check_fields, check_handles, check_model, flag_set, id_of, item_of, purged, refused, GivenFields, Named, MAY_NOT_WRITE,
     UNKNOWN_ITEM,
 };
 use crate::service::{holds, internal, Projects};
@@ -46,6 +46,10 @@ pub(crate) struct SetState {
     pub(crate) subject: String,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
+}
+
+fn stale(version: i64) -> Error {
+    Error::conflict(format!("expected_version: the item is at version {version}"))
 }
 
 fn check_version(expected_version: i64) -> Result<(), Error> {
@@ -110,7 +114,7 @@ fn landed(written: Written, caller: &Principal, stored: &[(&str, &str)]) -> Resu
         Written::Item(row) => Ok(*row),
         Written::Purged(user) => Err(purged(&user, caller, stored)),
         Written::Gone => Err(Error::not_found(UNKNOWN_ITEM)),
-        Written::Stale(version) => Err(Error::conflict(format!("expected_version: the item is at version {version}"))),
+        Written::Stale(version) => Err(stale(version)),
         Written::Unchanged => Err(Error::invalid(NOTHING_TO_CHANGE)),
         Written::MayNotDecide => Err(Error::forbidden(MAY_NOT_DECIDE)),
         Written::NeedsLink(state) => Err(Error::invalid(match state.as_str() {
@@ -132,6 +136,10 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
+        // An item still at the version read is the one the write changes, so the handles read answer it.
+        if item.version != write.expected_version {
+            return Err(stale(item.version));
+        }
         let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of).await?;
         let owner = self.named_member("owner", &project.id, write.owner).await?;
         let delegate = self.named_member("delegate", &project.id, write.delegate).await?;
@@ -146,7 +154,7 @@ impl Projects {
             body: write.body,
             item_type: write.item_type,
             priority: write.priority,
-            flags: write.flags,
+            flags: flag_set(write.flags),
             area: write.area,
             owner: id_of(&owner),
             delegate: id_of(&delegate),
@@ -167,6 +175,9 @@ impl Projects {
         let (project, held, item) = self.readable_item(&caller, &write.key).await?;
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
+        }
+        if item.version != write.expected_version {
+            return Err(stale(item.version));
         }
         let on_behalf_of = self.named_member("on_behalf_of", &project.id, write.on_behalf_of).await?;
         let mut handles = self.item_handles(&item).await?;

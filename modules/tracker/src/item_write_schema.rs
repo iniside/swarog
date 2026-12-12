@@ -95,10 +95,10 @@ BEGIN
     IF v_old.version <> p_expected THEN
         out_status := 'stale'; out_detail := v_old.version::text; RETURN NEXT; RETURN;
     END IF;
-    IF v_old.state = p_state THEN
+    IF v_old.state = p_state AND v_old.decision_subject IS NOT DISTINCT FROM p_subject THEN
         out_status := 'unchanged'; RETURN NEXT; RETURN;
     END IF;
-    IF v_old.state = 'needs-decision' AND NOT p_may_decide THEN
+    IF v_old.state = 'needs-decision' AND p_state <> 'needs-decision' AND NOT p_may_decide THEN
         out_status := 'decide'; RETURN NEXT; RETURN;
     END IF;
     -- No link exists yet, so neither state can be entered.

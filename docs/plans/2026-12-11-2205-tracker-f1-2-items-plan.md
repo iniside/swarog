@@ -161,6 +161,13 @@ called.
 - Errata (2026-12-12, lead decision): `priority` is clearable too (optional at create, so
   "no priority" must be reachable), and `set_fields` checks only the flags it adds against
   the live vocabulary, so a flag archived while on the item may stay.
+- Errata (2026-12-12, lead decision): `set_state` to `needs-decision` on an item already there
+  with another `subject` is a change (it replaces `decision_subject`, writes a history row and
+  needs no `decide`, as it leaves nothing); the same subject stays nothing to change.
+- Errata (2026-12-12, lead decision): `flags` are a set, stored sorted at create and at
+  `set_fields`, so the same flags in another order are nothing to change.
+- Errata (2026-12-12, lead decision): the paths `/tracker/items/{key}/fields` and
+  `/tracker/items/{key}/state` stay.
 
 ### Step 3: duplicate check at create [core-implementer, opus]
 - (a) `api/tracker/api`, `modules/tracker/src/{schema,items,store,conformance}.rs`, tests.
