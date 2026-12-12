@@ -5,6 +5,8 @@ use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
 
+use trackerapi::Candidate;
+
 use crate::store::ProjectRow;
 
 /// What a create stores; an empty `priority`, `area`, `delegate` or `on_behalf_of` is none.
@@ -22,12 +24,16 @@ pub(crate) struct NewItem {
     pub(crate) actor: String,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
+    /// Empty runs the duplicate check.
+    pub(crate) distinct_because: String,
 }
 
 /// What [`create`] answers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Created {
     Item { id: String, key: String, at: String },
+    /// Open items the new one may duplicate; nothing was written.
+    Similar(Vec<Candidate>),
     /// A user of the write is deleted.
     Purged(String),
     /// The project is gone.
@@ -245,11 +251,11 @@ pub(crate) async fn set_state(pipe: &Pipe, write: &StateWrite, key: &str, projec
 
 /// Creates the item in `tracker.create_item`'s one transaction (`item_schema.rs`).
 pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error> {
-    let sql = "SELECT out_status, out_detail, out_id, out_key, out_at FROM tracker.create_item(\
-               $1::uuid, $2, $3, $4, NULLIF($5, ''), $6::text[], NULLIF($7, '')::uuid, $8::uuid, NULLIF($9, '')::uuid, \
-               $10::uuid, NULLIF($11, '')::uuid, $12)";
-    let row = pipe
-        .query_one(
+    let sql = "SELECT out_status, out_detail, out_id, out_key, out_at, out_title, out_state, out_score \
+               FROM tracker.create_item($1::uuid, $2, $3, $4, NULLIF($5, ''), $6::text[], NULLIF($7, '')::uuid, \
+               $8::uuid, NULLIF($9, '')::uuid, $10::uuid, NULLIF($11, '')::uuid, $12, NULLIF($13, ''))";
+    let rows = pipe
+        .query(
             sql,
             &[
                 (&new.project, Type::TEXT),
@@ -264,13 +270,22 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
                 (&new.actor, Type::TEXT),
                 (&new.on_behalf_of, Type::TEXT),
                 (&new.model, Type::TEXT),
+                (&new.distinct_because, Type::TEXT),
             ],
         )
         .await?;
+    let Some(row) = rows.first() else {
+        return Ok(Created::Unexpected("no row".to_string()));
+    };
     let status: String = row.get(0);
     let detail: Option<String> = row.get(1);
     Ok(match status.as_str() {
         "ok" => Created::Item { id: row.get(2), key: row.get(3), at: row.get(4) },
+        "similar" => Created::Similar(
+            rows.iter()
+                .map(|row| Candidate { key: row.get(3), title: row.get(5), state: row.get(6), score: row.get(7) })
+                .collect(),
+        ),
         "purged" => Created::Purged(detail.unwrap_or_default()),
         "gone" => Created::Gone,
         "pending" => Created::Pending,

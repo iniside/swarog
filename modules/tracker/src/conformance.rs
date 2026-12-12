@@ -269,11 +269,14 @@ fn create_item_rejected(set: impl FnOnce(&mut CreateItem)) -> bool {
         delegate: String::new(),
         on_behalf_of: String::new(),
         model: String::new(),
+        distinct_because: String::new(),
     };
     set(&mut new);
     invalid(|svc, id| async move {
-        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model } = new;
-        svc.create_item(id, project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model).await
+        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because } =
+            new;
+        svc.create_item(id, project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because)
+            .await
     })
 }
 
@@ -317,6 +320,12 @@ pub fn conformance_create_item_delegate_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_create_item_on_behalf_of_rejected(len: usize) -> bool {
     create_item_rejected(|new| new.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_REASON_BYTES` on `distinct_because`, through `Items::create_item`.
+#[doc(hidden)]
+pub fn conformance_create_item_distinct_because_rejected(len: usize) -> bool {
+    create_item_rejected(|new| new.distinct_because = filler(len))
 }
 
 

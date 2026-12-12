@@ -196,6 +196,10 @@ called.
   near-duplicate title found; a reworded body match found; `done` items ignored;
   override creates and records the reason; the trigram index is used (EXPLAIN in a test is
   not required; the operator form is the check).
+- Errata (2026-12-12, implementation): `distinct_because` is capped at `MAX_REASON_BYTES`
+  (1024, Invalid over it, with its conformance entry and probe) and becomes the `reason` of
+  history row 1 in place of `create`; `create_item` answers 200 (was 201) for both outcomes,
+  as one op has one success status.
 
 ### Step 4: comments and links [core-implementer, opus]
 - (a) `api/tracker/api`, `modules/tracker/src/{schema,items,store,service,conformance}.rs`, a new

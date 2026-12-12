@@ -358,12 +358,19 @@ impl Fixture {
     }
 
     /// `new` through `Items::create_item` as `user`.
-    pub(crate) async fn create_item(&self, user: &str, new: CreateItem) -> Result<trackerapi::Item, Error> {
-        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model } = new;
+    pub(crate) async fn create_checked(&self, user: &str, new: CreateItem) -> Result<trackerapi::CreateResult, Error> {
+        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because } =
+            new;
         let items: &dyn Items = &self.projects;
         items
-            .create_item(who(user), project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model)
+            .create_item(who(user), project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because)
             .await
+    }
+
+    /// [`Self::create_checked`], the item it created; panics on candidates.
+    pub(crate) async fn create_item(&self, user: &str, new: CreateItem) -> Result<trackerapi::Item, Error> {
+        let result = self.create_checked(user, new).await?;
+        Ok(result.created.unwrap_or_else(|| panic!("candidates instead of an item: {:?}", result.candidates)))
     }
 
     /// A pending row of `ALICE`: her create whose grant answered Unavailable.
@@ -391,6 +398,7 @@ pub(crate) fn new_item(project: &str, title: &str) -> CreateItem {
         delegate: String::new(),
         on_behalf_of: String::new(),
         model: String::new(),
+        distinct_because: String::new(),
     }
 }
 

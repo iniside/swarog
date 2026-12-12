@@ -54,4 +54,5 @@ fn contract_constants_are_pinned() {
     assert_eq!((MAX_HANDLE_BYTES, MAX_ROLE_BYTES, MAX_USER_ID_BYTES, MAX_AREA_NAME_BYTES), (133, 64, 64, 255));
     assert_eq!(CLEARABLE, ["delegate", "area", "flags", "body", "priority"]);
     assert_eq!(MAX_SUBJECT_BYTES, 1024);
+    assert_eq!((MAX_REASON_BYTES, MAX_CANDIDATES), (1024, 5));
 }

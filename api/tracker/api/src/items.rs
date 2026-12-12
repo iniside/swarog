@@ -41,6 +41,10 @@ pub const MAX_MODEL_BYTES: usize = 64;
 pub const MAX_FLAGS: usize = 16;
 /// Bytes of the question an item in [`STATE_NEEDS_DECISION`] waits on.
 pub const MAX_SUBJECT_BYTES: usize = 1024;
+/// Bytes of the `distinct_because` a create names.
+pub const MAX_REASON_BYTES: usize = 1024;
+/// Candidates a create answers at most.
+pub const MAX_CANDIDATES: usize = 5;
 /// The fields [`Items::set_fields`] may name in `clear`.
 pub const CLEARABLE: [&str; 5] = ["delegate", "area", "flags", "body", "priority"];
 
@@ -85,6 +89,27 @@ pub struct Item {
     pub updated_at: String,
 }
 
+/// An open item of the project whose title is close to a new item's title, or whose title and body
+/// hold every word of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub key: String,
+    pub title: String,
+    /// One of [`STATES`], never [`STATE_DONE`], [`STATE_OBSOLETE`] or [`STATE_DUPLICATE`].
+    pub state: String,
+    /// The trigram similarity of the two titles, 0 to 1.
+    pub score: f32,
+}
+
+/// What [`Items::create_item`] answers: the item it created, or none and the open items the new one
+/// may duplicate, most similar first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CreateResult {
+    pub created: Option<Item>,
+    /// At most [`MAX_CANDIDATES`]; empty when `created` is some.
+    pub candidates: Vec<Candidate>,
+}
+
 /// The client-facing item capability, under the rules of [`crate::User`]: every op is `POST` with
 /// its arguments in the body, needs a user identity, and is Unavailable while authz or the accounts
 /// directory is unreachable. An empty argument is one not given. A write names the user it acts for
@@ -102,7 +127,12 @@ pub trait Items: Send + Sync {
     /// unknown or archived one is Invalid, the message naming the live ones. A `title` empty or
     /// over [`MAX_TITLE_BYTES`] or a `body` over [`MAX_BODY_BYTES`] is Invalid. An empty `owner`
     /// is the `on_behalf_of` user, else the caller.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/items", auth = "user", success = 201,
+    ///
+    /// Without `distinct_because`, a project with an open item whose title is close to `title`, or
+    /// whose title and body hold every word of `title`, answers those items as candidates and
+    /// creates nothing. With it (at most [`MAX_REASON_BYTES`], else Invalid) the item is created
+    /// and the reason is the reason of its first history entry.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/items", auth = "user", success = 200,
            path_args(project = "id"))]
     async fn create_item(
         &self,
@@ -118,7 +148,8 @@ pub trait Items: Send + Sync {
         delegate: String,
         on_behalf_of: String,
         model: String,
-    ) -> Result<Item, Error>;
+        distinct_because: String,
+    ) -> Result<CreateResult, Error>;
 
     /// The item `key` (`SWG-12`); one the caller cannot read, or no item, is NotFound.
     #[http(verb = "POST", path = "/tracker/items/{key}/get", auth = "user", success = 200,

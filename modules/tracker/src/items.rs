@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Item, Items, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
-    MAX_MODEL_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
+    check_key, CreateResult, Item, Items, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
@@ -39,6 +39,7 @@ pub(crate) struct CreateItem {
     pub(crate) delegate: String,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
+    pub(crate) distinct_because: String,
 }
 
 /// The item fields a write may give; an empty one is not given.
@@ -98,6 +99,9 @@ pub(crate) fn check_fields(given: &GivenFields, model: &str, on_behalf_of: &str)
 fn check_create(new: &CreateItem) -> Result<(), Error> {
     if new.title.is_empty() {
         return Err(Error::invalid(format!("title: 1 to {MAX_TITLE_BYTES} bytes")));
+    }
+    if new.distinct_because.len() > MAX_REASON_BYTES {
+        return Err(Error::invalid(format!("distinct_because: at most {MAX_REASON_BYTES} bytes")));
     }
     let given = GivenFields {
         title: &new.title,
@@ -184,7 +188,7 @@ impl Projects {
         Ok(Some(Named { id: found.user_id, handle: found.handle }))
     }
 
-    pub(crate) async fn item_create(&self, caller: Principal, new: CreateItem) -> Result<Item, Error> {
+    pub(crate) async fn item_create(&self, caller: Principal, new: CreateItem) -> Result<CreateResult, Error> {
         check_create(&new)?;
         let (row, held) = self.visible(&caller, &new.project).await?;
         if !row.granted {
@@ -216,9 +220,11 @@ impl Projects {
             actor: caller.id.clone(),
             on_behalf_of: id_of(&on_behalf_of),
             model: new.model,
+            distinct_because: new.distinct_because,
         };
         let (id, key, at) = match item_store::create(&self.pipe, &stored).await.map_err(internal)? {
             Created::Item { id, key, at } => (id, key, at),
+            Created::Similar(candidates) => return Ok(CreateResult { created: None, candidates }),
             Created::Purged(user) => {
                 let named = [("on_behalf_of", &*stored.on_behalf_of), ("owner", &*stored.owner), ("delegate", &*stored.delegate)];
                 return Err(purged(&user, &caller, &named));
@@ -232,7 +238,7 @@ impl Projects {
             }
         };
         tracing::info!(project = %row.id, by = %caller.id, item = %key, "tracker: item created");
-        Ok(Item {
+        let item = Item {
             id,
             key,
             project: stored.project,
@@ -252,7 +258,8 @@ impl Projects {
             model: stored.model,
             created_at: at.clone(),
             updated_at: at,
-        })
+        };
+        Ok(CreateResult { created: Some(item), candidates: Vec::new() })
     }
 
     /// The item `key`, its project's row and what `caller` holds there, when the caller can read
@@ -334,8 +341,22 @@ impl Items for Projects {
         delegate: String,
         on_behalf_of: String,
         model: String,
-    ) -> Result<Item, Error> {
-        let new = CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model };
+        distinct_because: String,
+    ) -> Result<CreateResult, Error> {
+        let new = CreateItem {
+            project,
+            title,
+            body,
+            item_type,
+            priority,
+            flags,
+            area,
+            owner,
+            delegate,
+            on_behalf_of,
+            model,
+            distinct_because,
+        };
         self.item_create(user(&identity)?, new).await
     }
 

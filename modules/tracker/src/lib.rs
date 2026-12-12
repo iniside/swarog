@@ -28,6 +28,8 @@ mod schema_tests;
 #[cfg(test)]
 mod areas_tests;
 #[cfg(test)]
+mod duplicates_tests;
+#[cfg(test)]
 mod item_purge_tests;
 #[cfg(test)]
 mod item_writes_tests;

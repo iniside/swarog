@@ -397,6 +397,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("tracker.createItem", "area", External), Opaque { rationale: "empty or an opaque uuid: tracker::items::check_create answers Invalid for anything else before any statement or authz call, and tracker.create_item matches it against the project's live areas, so it is never interpolated; a refusal names the live areas, never the value" }),
         (key("tracker.createItem", "body", External), Validated { cap: trackerapi::MAX_BODY_BYTES, basis: "tracker validates the body (at most MAX_BODY_BYTES, in tracker::items::check_create) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create item body\" CapCase drives Items::create_item itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
         (key("tracker.createItem", "delegate", External), Validated { cap: trackerapi::MAX_HANDLE_BYTES, basis: "tracker validates the delegate handle (at most MAX_HANDLE_BYTES, in tracker::items::check_create) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create item delegate\" CapCase drives Items::create_item itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
+        (key("tracker.createItem", "distinct_because", External), Validated { cap: trackerapi::MAX_REASON_BYTES, basis: "tracker validates distinct_because (at most MAX_REASON_BYTES, in tracker::items::check_create) before its first pool, authz or directory call and answers Invalid over the cap; the stored value is a bound parameter written as the reason of the item's first history row; the \"tracker create item distinct because\" CapCase drives Items::create_item itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
         (key("tracker.createItem", "flags", External), Validated { cap: trackerapi::MAX_FLAGS, basis: "tracker validates the flags (at most MAX_FLAGS distinct flags; each one is then matched against the live flags in tracker.create_item, never interpolated, and a refusal names the live flags, never the value, in tracker::items::check_create) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create item flags\" CapCase drives Items::create_item itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
         (key("tracker.createItem", "item_type", External), Opaque { rationale: "a closed vocabulary, not free text: tracker.create_item matches it against the live tracker.types rows as a bound parameter and answers Invalid naming the live types for anything else; the stored value is a foreign key to that table" }),
         (key("tracker.createItem", "model", External), Validated { cap: trackerapi::MAX_MODEL_BYTES, basis: "tracker validates the model (at most MAX_MODEL_BYTES, in tracker::items::check_create) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create item model\" CapCase drives Items::create_item itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
@@ -3827,6 +3828,15 @@ fn tracker() -> Entry {
                         credential: None,
                         proves: &[("tracker.createItem", "on_behalf_of")],
                         probe: Arc::new(tracker::conformance::conformance_create_item_on_behalf_of_rejected),
+                    },
+                    CapCase {
+                        name: "tracker create item distinct because",
+                        cap: trackerapi::MAX_REASON_BYTES,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.createItem", "distinct_because")],
+                        probe: Arc::new(tracker::conformance::conformance_create_item_distinct_because_rejected),
                     },
                     CapCase {
                         name: "tracker set fields title",

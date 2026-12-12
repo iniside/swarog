@@ -12,11 +12,11 @@ use accountsapi::MAX_LOOKUP_IDS;
 use authzapi::{Actions, Holder, Principal, PrincipalKind, RoleInfo, CREATOR_ROLE};
 use opsapi::{Error, Status};
 use trackerapi::{
-    Member, Members, ADMIN, AUTHZ_KIND, CREATE_PROJECT, DEFAULT_ROLES, MAX_HANDLE_BYTES, MAX_ROLE_BYTES,
+    Member, Members, ADMIN, AUTHZ_KIND, DEFAULT_ROLES, MAX_HANDLE_BYTES, MAX_ROLE_BYTES,
     MAX_USER_ID_BYTES, PROJECT_CREATOR_ROLE,
 };
 
-use crate::service::{authz, holds, Projects, UNKNOWN_PROJECT};
+use crate::service::{authz, holds, is_project_action, Projects, UNKNOWN_PROJECT};
 
 pub(crate) const MALFORMED_HANDLE: &str = "handle: at most 133 bytes";
 pub(crate) const MALFORMED_USER: &str = "user: 1 to 64 bytes";
@@ -35,10 +35,10 @@ const _: () = assert!(MAX_HANDLE_BYTES == accountsapi::MAX_HANDLE_BYTES);
 const _: () = assert!(MAX_ROLE_BYTES == authzapi::MAX_NAME_BYTES);
 const _: () = assert!(MAX_USER_ID_BYTES == authzapi::MAX_PRINCIPAL_ID_BYTES);
 
-/// Whether `held` holds every project action of `role`. [`CREATE_PROJECT`] acts only globally, so
-/// the creator role asks no more than `admin`.
+/// Whether `held` holds every project action of `role` ([`is_project_action`]), so the creator role,
+/// which also holds the global [`trackerapi::CREATE_PROJECT`], asks no more than `admin`.
 fn covers(held: &Actions, role: &RoleInfo) -> bool {
-    role.actions.iter().filter(|action| *action != CREATE_PROJECT).all(|action| holds(held, action))
+    role.actions.iter().filter(|action| is_project_action(action)).all(|action| holds(held, action))
 }
 
 /// The role `name` of `roles`; a role `roles` lacks (deleted meanwhile) holds nothing.

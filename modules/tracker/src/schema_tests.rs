@@ -59,6 +59,10 @@ async fn assert_booted(pool: &PgPool) {
     let similarity: f32 = sqlx::query_scalar("SELECT tracker.similarity('tracker', 'tracer')")
         .fetch_one(pool).await.unwrap();
     assert!(similarity > 0.0);
+    let trigram: Option<String> =
+        sqlx::query_scalar("SELECT indexdef FROM pg_indexes WHERE schemaname = 'tracker' AND indexname = 'items_title_trgm_idx'")
+            .fetch_optional(pool).await.unwrap();
+    assert!(trigram.is_some_and(|def| def.contains("tracker.gin_trgm_ops")));
     assert_eq!(names(pool, "types").await, DEFAULT_TYPES);
     assert_eq!(names(pool, "flags").await, DEFAULT_FLAGS);
     assert_eq!(names(pool, "priorities").await, DEFAULT_PRIORITIES);
@@ -240,4 +244,29 @@ async fn migrate_refuses_a_table_without_an_added_column() {
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
     assert_booted(&pool).await;
+}
+
+/// A `pg_trgm` in another schema of a throwaway database refuses the boot by name, before the
+/// trigram index would fail on a missing operator class.
+#[tokio::test]
+async fn boot_refuses_pg_trgm_outside_schema_tracker() {
+    let pool = pool().await;
+    let database: String = sqlx::query_scalar("SELECT 'tracker_trgm_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(&pool).await.unwrap();
+    let run = |pool: PgPool, sql: String| async move {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+    };
+    run(pool.clone(), format!("CREATE DATABASE {database}")).await;
+    let options = testdb::dsn().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&database);
+    let scratch = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(options).await.unwrap();
+    run(scratch.clone(), "CREATE EXTENSION pg_trgm WITH SCHEMA public".into()).await;
+    let migrated = migrate(&scratch).await;
+    scratch.close().await;
+    run(pool.clone(), format!("DROP DATABASE {database} WITH (FORCE)")).await;
+    let refused = format!("{:#}", migrated.expect_err("pg_trgm in public refuses the boot"));
+    assert!(
+        refused.contains("pg_trgm is installed in schema public")
+            && refused.contains("ALTER EXTENSION pg_trgm SET SCHEMA tracker"),
+        "{refused}"
+    );
 }

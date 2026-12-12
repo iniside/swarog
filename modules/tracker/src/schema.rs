@@ -7,7 +7,7 @@ use crate::purge_schema::PURGE_DDL;
 
 /// `pg_trgm` lives in schema `tracker`, so `DROP SCHEMA tracker CASCADE` drops it with the
 /// tables. An extension exists once per database: a `pg_trgm` another schema created first
-/// would satisfy `IF NOT EXISTS` from there.
+/// satisfies `IF NOT EXISTS` from there, so the `DO` block refuses the boot naming that schema.
 ///
 /// A project row is inserted before its creator grant: `granted` false is a pending
 /// registration of `registered_by`. The CHECKs repeat `trackerapi`'s key rule and limits.
@@ -25,6 +25,17 @@ use crate::purge_schema::PURGE_DDL;
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS tracker;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA tracker;
+DO $$
+DECLARE
+    v_schema text;
+BEGIN
+    SELECT n.nspname INTO v_schema FROM pg_catalog.pg_extension e
+    JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pg_trgm';
+    IF v_schema IS DISTINCT FROM 'tracker' THEN
+        RAISE EXCEPTION 'tracker: extension pg_trgm is installed in schema %, and tracker needs it in schema tracker. Remedy: ALTER EXTENSION pg_trgm SET SCHEMA tracker; (or DROP EXTENSION pg_trgm;) and reboot.', v_schema;
+    END IF;
+END;
+$$;
 
 CREATE TABLE IF NOT EXISTS tracker.projects (
     id            uuid        CONSTRAINT projects_pkey PRIMARY KEY,
@@ -133,10 +144,11 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
 ON CONFLICT (name) DO NOTHING;"#;
 
 /// Columns added to a table after its first release; `migrate` refuses a table without one.
-pub(crate) const ADDED_COLUMNS: [(&str, &str); 4] = [
+pub(crate) const ADDED_COLUMNS: [(&str, &str); 5] = [
     ("projects", "next_n"),
     ("items", "on_behalf_of_deleted"),
     ("items", "decision_subject"),
+    ("items", "search"),
     ("item_history", "on_behalf_of_deleted"),
 ];
 
@@ -183,6 +195,11 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index(
             "tracker.items_project_n_idx",
             "CREATE UNIQUE INDEX items_project_n_idx ON tracker.items (project_id, n)",
+        )
+        .index("tracker.items_search_idx", "CREATE INDEX items_search_idx ON tracker.items USING gin (search)")
+        .index(
+            "tracker.items_title_trgm_idx",
+            "CREATE INDEX items_title_trgm_idx ON tracker.items USING gin (title tracker.gin_trgm_ops)",
         )
         .index("tracker.items_area_idx", "CREATE INDEX items_area_idx ON tracker.items (area_id)")
         .index("tracker.items_owner_idx", "CREATE INDEX items_owner_idx ON tracker.items (owner)")
