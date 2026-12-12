@@ -130,6 +130,14 @@ pub(crate) enum Outcome {
     SameValue,
     /// A remap that hit its lock or statement timeout; it wrote nothing ("items busy, retry").
     Busy,
+    /// A rename of an archived value (unarchive it first).
+    Archived,
+    /// A rename moved this many items and deleted the old name.
+    Renamed(i64),
+    /// A rename whose first transaction committed (the old value archived, the new one live) but
+    /// whose remap (`remapped` `None`) or delete did not finish, for `cause`. The operator finishes
+    /// it with Remap (old to new) then Delete.
+    RenameUnfinished { remapped: Option<i64>, cause: Box<Outcome> },
     Unexpected(String),
 }
 
@@ -148,6 +156,7 @@ fn outcome(row: &Row) -> Outcome {
         ("not-archived", _) => Outcome::NotArchived,
         ("target", _) => Outcome::BadTarget,
         ("same", _) => Outcome::SameValue,
+        ("archived", _) => Outcome::Archived,
         _ => Outcome::Unexpected(status),
     }
 }
@@ -232,6 +241,19 @@ pub(crate) async fn remap(
     from_version: i32,
     operator: &str,
 ) -> Result<Outcome, Error> {
+    remap_for(pipe, kind, from, to, from_version, operator, "remap").await
+}
+
+/// [`remap`] with the history rows' `reason`: `remap` or `rename`.
+async fn remap_for(
+    pipe: &Pipe,
+    kind: Kind,
+    from: &str,
+    to: &str,
+    from_version: i32,
+    operator: &str,
+    reason: &str,
+) -> Result<Outcome, Error> {
     let mut conn = pipe.transaction().await?;
     let tx = conn.transaction().await.map_err(Error::Db)?;
     let timeouts = format!(
@@ -240,8 +262,8 @@ pub(crate) async fn remap(
     tx.batch_execute(&timeouts).await.map_err(Error::Db)?;
     let answer = tx
         .query_one(
-            "SELECT * FROM tracker.remap_value($1, $2, $3, $4, $5, 'remap')",
-            &[&kind.as_str(), &from, &to, &from_version, &operator],
+            "SELECT * FROM tracker.remap_value($1, $2, $3, $4, $5, $6)",
+            &[&kind.as_str(), &from, &to, &from_version, &operator, &reason],
         )
         .await;
     let row = match answer {
@@ -258,4 +280,47 @@ pub(crate) async fn remap(
     };
     tx.commit().await.map_err(Error::Db)?;
     Ok(outcome)
+}
+
+/// Renames the live value `from` (at `version`) to `to` in three transactions: the new name and
+/// the old one archived (refused as an add is: `Taken`, `CapReached`, counting the old row), the
+/// remap of its items with reason `rename`, then the delete of the old name. Past the first, a
+/// failure answers [`Outcome::RenameUnfinished`], never an error, since the old value stays archived.
+pub(crate) async fn rename(
+    pipe: &Pipe,
+    kind: Kind,
+    from: &str,
+    to: &str,
+    version: i32,
+    operator: &str,
+) -> Result<Outcome, Error> {
+    let cap = kind.cap() as i32;
+    let row = pipe
+        .query_one(
+            "SELECT * FROM tracker.begin_rename($1, $2, $3, $4, $5)",
+            &[
+                (&kind.as_str(), Type::TEXT),
+                (&from, Type::TEXT),
+                (&to, Type::TEXT),
+                (&version, Type::INT4),
+                (&cap, Type::INT4),
+            ],
+        )
+        .await?;
+    let archived_version: i32 = match (outcome(&row), row.get(1)) {
+        (Outcome::Ok, Some(archived_version)) => archived_version,
+        (Outcome::Ok, None) => return Ok(Outcome::Unexpected("begin_rename answered no version".into())),
+        (other, _) => return Ok(other),
+    };
+    let unfinished = |remapped, cause| Outcome::RenameUnfinished { remapped, cause: Box::new(cause) };
+    let remapped = match remap_for(pipe, kind, from, to, archived_version, operator, "rename").await {
+        Ok(Outcome::Remapped(count)) => count,
+        Ok(other) => return Ok(unfinished(None, other)),
+        Err(e) => return Ok(unfinished(None, Outcome::Unexpected(e.to_string()))),
+    };
+    Ok(match delete(pipe, kind, from, archived_version).await {
+        Ok(Outcome::Ok) => Outcome::Renamed(remapped),
+        Ok(other) => unfinished(Some(remapped), other),
+        Err(e) => unfinished(Some(remapped), Outcome::Unexpected(e.to_string())),
+    })
 }

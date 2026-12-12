@@ -653,3 +653,136 @@ async fn a_project_delete_and_a_remap_over_the_same_items_both_finish() {
     assert!(deleted.unwrap());
     assert_eq!(items, [(MID.to_string(), 2, "vt-dst".to_string(), None, Vec::new())]);
 }
+
+impl Fixture {
+    /// Renames `from` at its current version.
+    async fn rename(&self, kind: Kind, from: &str, to: &str) -> Outcome {
+        let version = self.value_version(kind, from).await;
+        store::rename(&self.pipe, kind, from, to, version, OPERATOR).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_rename_moves_the_items_with_a_rename_history_row_and_frees_the_old_name() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-old", 42).await;
+    f.add_value(Kind::Flag, "vt-flag-old", 43).await;
+    let p = f.voc_project().await;
+    f.item_with(&p, "alpha hare", "vt-old", "", &["vt-flag-old"]).await.unwrap();
+    f.item_with(&p, "beta caracal", "vt-old", "", &[]).await.unwrap();
+    let other = f.item_with(&p, "gamma okapi", "bug", "", &[]).await.unwrap();
+    let old = f.value_row(Kind::Type, "vt-old").await.unwrap();
+    let history_before = f.history().await;
+    let renamed = f.rename(Kind::Type, "vt-old", "vt-new").await;
+    let flag_renamed = f.rename(Kind::Flag, "vt-flag-old", "vt-flag-new").await;
+    let history_after = f.history().await;
+    let items = f.item_rows().await;
+    let new = f.value_row(Kind::Type, "vt-new").await;
+    let old_after = f.value_row(Kind::Type, "vt-old").await;
+    let old_again = f.add_value(Kind::Type, "vt-old", 44).await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!((renamed, flag_renamed), (Outcome::Renamed(2), Outcome::Renamed(1)));
+    assert_eq!(old_after, None, "the old name is deleted");
+    assert_eq!(old_again, Outcome::Ok, "the old name is free");
+    let new = new.expect("the new name exists");
+    assert_eq!(
+        (new.description.as_str(), new.position, new.archived, new.version),
+        (old.description.as_str(), old.position, false, 1)
+    );
+    assert!(history_after.iter().filter(|row| history_before.contains(row)).count() == history_before.len());
+    let mut added: Vec<(i64, &str, &str, Option<&str>)> = history_after
+        .iter()
+        .filter(|row| !history_before.contains(row))
+        .map(|row| (row.1, row.4.as_str(), row.5.as_str(), row.6.as_deref()))
+        .collect();
+    added.sort();
+    assert_eq!(
+        added,
+        [
+            (2, "rename", r#"{"type": ["vt-old", "vt-new"]}"#, Some(OPERATOR)),
+            (2, "rename", r#"{"type": ["vt-old", "vt-new"]}"#, Some(OPERATOR)),
+            (3, "rename", r#"{"flags": [["vt-flag-old"], ["vt-flag-new"]]}"#, Some(OPERATOR)),
+        ]
+    );
+    let mut held: Vec<(&str, &[String])> = items.iter().map(|it| (it.2.as_str(), it.4.as_slice())).collect();
+    held.sort();
+    assert_eq!(held, [("bug", &[][..]), ("vt-new", &[][..]), ("vt-new", &["vt-flag-new".to_string()][..])]);
+    assert_eq!(other.version, 1);
+}
+
+#[tokio::test]
+async fn a_rename_refuses_before_it_writes() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-a", 40).await;
+    f.add_value(Kind::Type, "vt-b", 41).await;
+    f.add_value(Kind::Type, "vt-gone", 42).await;
+    f.archive_value(Kind::Type, "vt-gone", true).await;
+    let version = f.value_version(Kind::Type, "vt-a").await;
+    let before = store::values(&f.pipe, Kind::Type).await.unwrap();
+    let taken = f.rename(Kind::Type, "vt-a", "vt-b").await;
+    let same = f.rename(Kind::Type, "vt-a", "vt-a").await;
+    let stale = store::rename(&f.pipe, Kind::Type, "vt-a", "vt-c", version + 1, OPERATOR).await.unwrap();
+    let archived = f.rename(Kind::Type, "vt-gone", "vt-c").await;
+    let gone = store::rename(&f.pipe, Kind::Type, "vt-none", "vt-c", 1, OPERATOR).await.unwrap();
+    let after = store::values(&f.pipe, Kind::Type).await.unwrap();
+    let seeded = store::values(&f.pipe, Kind::Priority).await.unwrap().len();
+    for n in seeded..MAX_PRIORITIES {
+        assert_eq!(f.add_value(Kind::Priority, &format!("vt-cap-{n}"), 50).await, Outcome::Ok);
+    }
+    let full = f.rename(Kind::Priority, &format!("vt-cap-{seeded}"), "vt-cap-new").await;
+    let renamed_value = f.value_row(Kind::Priority, "vt-cap-new").await;
+    f.clear_test_values().await;
+    assert_eq!(
+        [taken, same, stale, archived, gone, full],
+        [
+            Outcome::Taken,
+            Outcome::SameValue,
+            Outcome::Stale(version),
+            Outcome::Archived,
+            Outcome::Gone,
+            Outcome::CapReached
+        ]
+    );
+    assert_eq!(after, before);
+    assert_eq!(renamed_value, None);
+}
+
+#[tokio::test]
+async fn a_rename_cut_off_after_its_first_transaction_leaves_a_state_remap_and_delete_finish() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-old", 42).await;
+    let p = f.voc_project().await;
+    let held = f.item_with(&p, "alpha hare", "vt-old", "", &[]).await.unwrap();
+    let items_before = f.item_rows().await;
+    let history_before = f.history().await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.items WHERE title = $1 FOR UPDATE")
+        .bind(&held.title)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let cut = f.rename(Kind::Type, "vt-old", "vt-new").await;
+    holder.rollback().await.unwrap();
+    let old = f.value_row(Kind::Type, "vt-old").await;
+    let new = f.value_row(Kind::Type, "vt-new").await;
+    let items_cut = f.item_rows().await;
+    let history_cut = f.history().await;
+    let remapped = f.remap(Kind::Type, "vt-old", "vt-new").await;
+    let deleted = f.delete_value(Kind::Type, "vt-old").await;
+    let items_done = f.item_rows().await;
+    let old_done = f.value_row(Kind::Type, "vt-old").await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!(cut, Outcome::RenameUnfinished { remapped: None, cause: Box::new(Outcome::Busy) });
+    let (old, new) = (old.expect("the old value stays"), new.expect("the new value exists"));
+    assert_eq!((old.archived, old.version), (true, 2));
+    assert_eq!((new.archived, new.version, new.position), (false, 1, 42));
+    assert_eq!((items_cut, history_cut), (items_before, history_before));
+    assert_eq!((remapped, deleted, old_done), (Outcome::Remapped(1), Outcome::Ok, None));
+    assert_eq!(items_done.iter().map(|it| it.2.as_str()).collect::<Vec<_>>(), ["vt-new"]);
+}

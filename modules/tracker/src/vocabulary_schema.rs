@@ -1,6 +1,7 @@
 //! The vocabulary writes, one function and one transaction each, every one answering a status and,
 //! for `ok`, `noop` and `stale`, the row's version; a remap's `ok` also answers the count of items it
-//! rewrote. A kind's table comes from
+//! rewrote. A rename is three of them (`begin_rename`, `remap_value`, `delete_value`), run in order by
+//! `vocabulary_store::rename`. A kind's table comes from
 //! `tracker.vocabulary_table`, never from the caller's text.
 
 pub(crate) const VOCABULARY_DDL: &str = r#"
@@ -195,6 +196,50 @@ BEGIN
         out_count := out_count + 1;
     END LOOP;
     out_status := 'ok';
+    RETURN NEXT;
+END;
+$$;
+
+-- The first transaction of a rename. The table lock comes before any row write, as in add_value, and
+-- the count cap counts the old row, so a full table refuses a rename. The new name copies the old
+-- one's description and position, live at version 1, and the old row is archived on the version the
+-- operator saw. Its version after the archive answers, for the remap and the delete that follow.
+CREATE OR REPLACE FUNCTION tracker.begin_rename(p_kind text, p_from text, p_to text, p_version integer,
+                                                p_cap integer)
+RETURNS TABLE(out_status text, out_version integer)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_table text := tracker.vocabulary_table(p_kind);
+    v_archived boolean;
+    v_description text;
+    v_position smallint;
+    v_taken boolean;
+    v_count bigint;
+BEGIN
+    EXECUTE format('LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE', v_table);
+    EXECUTE format('SELECT version, archived, description, position FROM %s WHERE name = $1 FOR UPDATE', v_table)
+        INTO out_version, v_archived, v_description, v_position USING p_from;
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s WHERE name = $1)', v_table) INTO v_taken USING p_to;
+    EXECUTE format('SELECT count(*) FROM %s', v_table) INTO v_count;
+    IF p_from = p_to THEN
+        out_status := 'same';
+    ELSIF out_version IS NULL THEN
+        out_status := 'gone';
+    ELSIF out_version <> p_version THEN
+        out_status := 'stale';
+    ELSIF v_archived THEN
+        out_status := 'archived';
+    ELSIF v_taken THEN
+        out_status := 'taken';
+    ELSIF v_count >= p_cap THEN
+        out_status := 'cap';
+    ELSE
+        EXECUTE format('INSERT INTO %s (name, description, position) VALUES ($1, $2, $3)', v_table)
+            USING p_to, v_description, v_position;
+        EXECUTE format('UPDATE %s SET archived = true, version = version + 1 WHERE name = $1 RETURNING version', v_table)
+            INTO out_version USING p_from;
+        out_status := 'ok';
+    END IF;
     RETURN NEXT;
 END;
 $$;"#;
