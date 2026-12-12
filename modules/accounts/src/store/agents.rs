@@ -15,6 +15,8 @@ pub(crate) enum AgentInsert {
     CapReached,
     /// No user row for the parent.
     NoParent,
+    /// The parent is itself an agent: agents own no agents.
+    ParentIsAgent,
 }
 
 /// One agent of a parent, as [`Store::agents_of_tx`] lists it.
@@ -38,6 +40,9 @@ impl Store {
     ) -> Result<AgentInsert, StoreError> {
         if !is_canonical_uuid(parent_id) || !self.lock_user_row_tx(&mut *conn, parent_id).await? {
             return Ok(AgentInsert::NoParent);
+        }
+        if self.parent_of_tx(&mut *conn, parent_id).await?.is_some() {
+            return Ok(AgentInsert::ParentIsAgent);
         }
         let (owned,): (i64,) =
             sqlx::query_as("SELECT count(*) FROM accounts.agents WHERE parent_id = $1::uuid")
@@ -124,6 +129,9 @@ impl Store {
         user_id: &str,
         by: &str,
     ) -> Result<bool, sqlx::Error> {
+        if !is_canonical_uuid(user_id) {
+            return Ok(false);
+        }
         let res = sqlx::query(
             "INSERT INTO accounts.suspensions (user_id, suspended_by) VALUES ($1::uuid, $2) \
              ON CONFLICT (user_id) DO UPDATE SET suspended_by = EXCLUDED.suspended_by \
@@ -145,6 +153,9 @@ impl Store {
         user_id: &str,
         only_by: Option<&str>,
     ) -> Result<bool, sqlx::Error> {
+        if !is_canonical_uuid(user_id) {
+            return Ok(false);
+        }
         let res = sqlx::query(
             "DELETE FROM accounts.suspensions \
               WHERE user_id = $1::uuid AND ($2::text IS NULL OR suspended_by = $2)",

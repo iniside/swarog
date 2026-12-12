@@ -220,3 +220,37 @@ async fn a_suspended_parent_suspends_its_agents() {
     assert_eq!(agent_only, (false, true), "an agent's suspension leaves its parent");
     assert!(!garbage);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_cannot_own_an_agent() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = parent(&svc, "AgNest").await;
+    let mut tx = pool.begin().await.unwrap();
+    let aid = agent(&svc, &mut tx, &pid, "AgNestBot").await;
+    let nested = svc.store.insert_agent_user_tx(&mut tx, &aid, "AgNestGrand").await.unwrap();
+    let under_agent = svc.store.agents_of_tx(&mut tx, &aid).await.unwrap();
+    let under_parent = svc.store.agents_of_tx(&mut tx, &pid).await.unwrap();
+    tx.rollback().await.unwrap();
+    cleanup_family(&pool, &pid).await;
+
+    assert_eq!(nested, AgentInsert::ParentIsAgent);
+    assert!(under_agent.is_empty(), "nothing inserted under the agent");
+    assert_eq!(under_parent.len(), 1, "no stray agent row for the parent either");
+}
+
+/// A malformed id never reaches the uuid cast, so the caller's transaction stays usable.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_malformed_id_leaves_the_transaction_usable() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let mut tx = pool.begin().await.unwrap();
+    let suspended = svc.store.suspend_tx(&mut tx, "not-a-uuid", "operator:alice").await.unwrap();
+    let lifted = svc.store.unsuspend_tx(&mut tx, "not-a-uuid", None).await.unwrap();
+    let after: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&mut *tx).await.unwrap();
+    tx.rollback().await.unwrap();
+
+    assert!(!suspended);
+    assert!(!lifted);
+    assert_eq!(after, 1);
+}
