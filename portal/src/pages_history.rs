@@ -732,7 +732,7 @@ pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: I
 
 /// The Files tab of `repo` pinned to the revision `signature` (`?rev=`), naming the page's branch for the links back.
 fn browse_at(repo: &RepoView, signature: &[u8]) -> String {
-    format!("{}?rev={}{}", repo.href, hex(signature), repo.on.replacen('?', "&", 1))
+    format!("{}{}", repo.href, repo.pinned_query(signature))
 }
 
 /// The revision page: its header, the changed files and a diff of each of the first [`MAX_DIFFS`].

@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::gateway::{is_mine, Lock};
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
+use crate::pages_history::hex;
 use crate::views::{initials, Names, User};
 
 /// The page templates, registered next to the shell and the sign-in page.
@@ -259,8 +260,11 @@ pub(crate) struct RepoView {
     /// The open merge requests the Merge requests tab counts; none when unknown (no session, or the read failed).
     pub(crate) merge_requests: Option<i64>,
     default_branch: String,
-    /// The query that keeps the page's branch on a link (`?branch=<name>`), empty on the default branch.
+    /// The query that keeps the page's branch on a link (`?branch=<name>`), empty on the default branch; on a page
+    /// pinned to a revision it names that revision first ([`RepoView::pinned_query`]).
     pub(crate) on: String,
+    /// The query of the page's branch alone, never a pinned revision: the links to History, which reads a branch.
+    pub(crate) branch_on: String,
     /// The branch switcher's entries: the same page on each branch.
     pub(crate) switch: Vec<BranchLink>,
     /// The number of the revision a Files tab page is pinned to (`?rev=`): the picker names it in place of the branch.
@@ -301,6 +305,7 @@ impl RepoView {
             merge_requests: None,
             default_branch: repo.default_branch.clone(),
             on: String::new(),
+            branch_on: String::new(),
             switch: Vec::new(),
             revision: None,
         }
@@ -314,6 +319,22 @@ impl RepoView {
     /// [`RepoView::link`] of a `route` that carries a query of its own.
     pub(crate) fn link_with_query(&self, route: &str) -> String {
         format!("{}{route}{}", self.href, self.on.replacen('?', "&", 1))
+    }
+
+    /// [`RepoView::link`] on the page's branch, a pinned revision dropped: a History link.
+    pub(crate) fn branch_link(&self, route: &str) -> String {
+        format!("{}{route}{}", self.href, self.branch_on)
+    }
+
+    /// [`RepoView::branch_link`] of a `route` that carries a query of its own.
+    pub(crate) fn branch_link_with_query(&self, route: &str) -> String {
+        format!("{}{route}{}", self.href, self.branch_on.replacen('?', "&", 1))
+    }
+
+    /// The query of a Files tab page pinned to the revision `signature` (`?rev=<hex>`), naming the page's branch
+    /// after it for the links back.
+    pub(crate) fn pinned_query(&self, signature: &[u8]) -> String {
+        format!("?rev={}{}", hex(signature), self.branch_on.replacen('?', "&", 1))
     }
 }
 
@@ -550,9 +571,9 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
         None => repo.link(""),
     });
     let history = if folder.is_empty() {
-        repo.link("/history")
+        repo.branch_link("/history")
     } else {
-        repo.link_with_query(&format!("/history?path={}", encode_path(folder)))
+        repo.branch_link_with_query(&format!("/history?path={}", encode_path(folder)))
     };
     FilesPage {
         title: repo.name.clone(),
@@ -669,7 +690,7 @@ pub(crate) struct FileInput<'a> {
 impl FileInput<'_> {
     fn parts(&self) -> (Vec<Crumb>, String, String, Option<LastChange>) {
         let folder = self.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let history = self.repo.link_with_query(&format!("/history?path={}", encode_path(self.path)));
+        let history = self.repo.branch_link_with_query(&format!("/history?path={}", encode_path(self.path)));
         let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms, &self.repo.href, self.names));
         (crumbs(&self.repo, folder), base_name(self.path).to_string(), history, last)
     }

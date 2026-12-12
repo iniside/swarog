@@ -30,7 +30,7 @@ use crate::home_pages;
 use crate::notifications_pages;
 use crate::merge_request_pages::{query_value, token};
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
-use crate::pages_history::{hex, unhex};
+use crate::pages_history::unhex;
 use crate::session::Session;
 use crate::shell;
 use crate::views::{Accounts, Bell, User, BELL_ROWS};
@@ -370,11 +370,12 @@ impl Opened<'_> {
         view.device = format!("{}/device", portal.config.issuer.as_str().trim_end_matches('/'));
         if !self.on_default() {
             view.branch = self.branch.name.clone();
-            view.on = format!("?branch={}", query_value(&self.branch.name));
+            view.branch_on = format!("?branch={}", query_value(&self.branch.name));
+            view.on = view.branch_on.clone();
         }
         if let Some(pinned) = &self.pinned {
             view.revision = Some(pinned.number);
-            view.on = format!("?rev={}{}", hex(&pinned.signature), view.on.replacen('?', "&", 1));
+            view.on = view.pinned_query(&pinned.signature);
         }
         view
     }

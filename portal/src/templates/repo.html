@@ -36,7 +36,7 @@
       </div>
       <div class="tabs">
         <a class="tab{% if tab is not defined %} on{% endif %}" href="{{ repo.href }}{{ repo.on }}">Files</a>
-        <a class="tab{% if tab is defined and tab == "history" %} on{% endif %}" href="{{ repo.href }}/history{{ repo.on }}">History</a>
+        <a class="tab{% if tab is defined and tab == "history" %} on{% endif %}" href="{{ repo.href }}/history{{ repo.branch_on }}">History</a>
         <a class="tab{% if tab is defined and tab == "branches" %} on{% endif %}" href="{{ repo.href }}/branches">Branches <span class="count">{{ repo.branches }}</span></a>
         <a class="tab{% if tab is defined and tab == "merge-requests" %} on{% endif %}" href="{{ repo.href }}/merge-requests">Merge requests{% if repo.merge_requests is not none %} <span class="count">{{ repo.merge_requests }}</span>{% endif %}</a>
         <a class="tab{% if tab is defined and tab == "locks" %} on{% endif %}" href="{{ repo.href }}/locks">Locks{% if repo.locks is not none %} <span class="count">{{ repo.locks }}</span>{% endif %}</a>

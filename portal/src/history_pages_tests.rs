@@ -247,7 +247,7 @@ async fn the_segments_count_all_mine_active_and_stale_and_each_keeps_its_rows() 
         assert_eq!(status, StatusCode::OK, "{show}: {body}");
         assert_eq!(branch_rows(&body), rows, "{show}: {body}");
         assert_eq!(segments(&body), expected(label), "{show}: {body}");
-        assert!(body.contains(&format!("Showing 2 of 2 branches.")), "{show}: {body}");
+        assert!(body.contains("Showing 2 of 2 branches."), "{show}: {body}");
         assert!(body.contains(&format!(r#"<input type="hidden" name="show" value="{show}">"#)), "{show}: {body}");
     }
     let (_, body) = get_page(&app, &format!("{base}?show=nonsense"), &session).await;

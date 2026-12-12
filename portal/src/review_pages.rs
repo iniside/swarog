@@ -336,7 +336,7 @@ fn people<'a>(me: (&str, &str), rows: impl Iterator<Item = &'a MergeRequest>, pi
 /// The Repository filter's choices: every repository of `names` by name, the picked one, `picked`, drawn selected.
 fn repositories(names: &HashMap<String, String>, picked: &str) -> Vec<Choice> {
     let mut choices: Vec<Choice> =
-        names.iter().map(|(id, _)| Choice { value: id.clone(), label: name_of(names, id), on: id == picked }).collect();
+        names.keys().map(|id| Choice { value: id.clone(), label: name_of(names, id), on: id == picked }).collect();
     if !picked.is_empty() && !names.contains_key(picked) {
         choices.push(Choice { value: picked.to_string(), label: name_of(names, picked), on: true });
     }

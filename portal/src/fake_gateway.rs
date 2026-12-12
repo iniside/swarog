@@ -43,6 +43,13 @@ impl Call {
         let mine = self.body["reviewer_id"] == user || self.body["author_id"] == user;
         self.path.ends_with("/merge-requests/list") && self.body["limit"] == 1 && self.body["state"] == "open" && mine
     }
+
+    /// One of the three calls the shell makes on every signed-in page for `user`: an [`Call::is_shell_count`] or the
+    /// first page of `lore.myLocks` it counts.
+    pub(crate) fn is_shell_call(&self, user: &str) -> bool {
+        let my_locks = self.path == "/lore/my-locks/list" && self.body["cursor"] == "" && self.body["limit"] == crate::shell::COUNT_CAP;
+        self.is_shell_count(user) || my_locks
+    }
 }
 
 #[derive(Default)]
