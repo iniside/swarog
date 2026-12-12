@@ -142,7 +142,8 @@ pub(crate) enum Outcome {
     BadTarget,
     /// A remap of a value onto itself.
     SameValue,
-    /// A remap that hit its lock or statement timeout; it wrote nothing ("items busy, retry").
+    /// A remap or a rename that ran out of its budget or its lock wait before it wrote anything
+    /// ("items busy, retry").
     Busy,
     /// A rename of an archived value (unarchive it first).
     Archived,
@@ -232,59 +233,59 @@ pub(crate) async fn set_archived(pipe: &Pipe, kind: Kind, name: &str, version: i
 pub(crate) async fn delete(pipe: &Pipe, kind: Kind, name: &str, version: i32) -> Result<Outcome, Error> {
     let row = pipe
         .query_one(
-            "SELECT * FROM tracker.delete_value($1, $2, $3)",
+            DELETE_VALUE_SQL,
             &[(&kind.as_str(), Type::TEXT), (&name, Type::TEXT), (&version, Type::INT4)],
         )
         .await?;
     Ok(outcome(&row))
 }
 
-/// How long a remap waits for a lock, past which it rolls back and answers [`Outcome::Busy`].
+/// How long a remap or a rename step waits for a lock, past which it rolls back and answers
+/// [`Outcome::Busy`].
 pub(crate) const REMAP_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long the statement of a remap may run, lock waits included, past which it rolls back and
-/// answers [`Outcome::Busy`].
-pub(crate) const REMAP_STATEMENT_TIMEOUT: Duration = Duration::from_secs(7);
-/// The time a rename's three transactions share, measured from its start.
+/// The time a remap has, measured from its start: the wait for a pool connection, its lock waits and
+/// its statement. Past it the remap rolls back and answers [`Outcome::Busy`].
+pub(crate) const REMAP_BUDGET: Duration = Duration::from_secs(8);
+/// The time a rename's three transactions share, measured from its start, the waits for pool
+/// connections included.
 pub(crate) const RENAME_BUDGET: Duration = Duration::from_secs(8);
+/// What a budget leaves of `controlplane::INVOKE_DEADLINE` for the round trips outside it: the
+/// `cp.*` call, `BEGIN`, `SET LOCAL`, `COMMIT` and the answer.
+const ROUND_TRIP_HEADROOM: Duration = Duration::from_secs(2);
 
 // The portal gives a provider action `controlplane::INVOKE_DEADLINE` (10 s) and answers a later one
 // "timeout", so a remap and a rename must answer Busy or RenameUnfinished before it.
-const _: () = assert!(
-    REMAP_LOCK_TIMEOUT.as_millis() + REMAP_STATEMENT_TIMEOUT.as_millis() < controlplane::INVOKE_DEADLINE.as_millis()
-);
-const _: () = assert!(RENAME_BUDGET.as_millis() < controlplane::INVOKE_DEADLINE.as_millis());
+const _: () = assert!(REMAP_BUDGET.as_millis() + ROUND_TRIP_HEADROOM.as_millis() <= controlplane::INVOKE_DEADLINE.as_millis());
+const _: () = assert!(RENAME_BUDGET.as_millis() + ROUND_TRIP_HEADROOM.as_millis() <= controlplane::INVOKE_DEADLINE.as_millis());
 
-/// The `lock_timeout` and `statement_timeout` one transaction sets.
-#[derive(Clone, Copy)]
-struct Timeouts {
-    lock: Duration,
-    statement: Duration,
-}
+/// The `tracker.delete_value` call of [`delete`] and of a rename's last transaction.
+const DELETE_VALUE_SQL: &str = "SELECT * FROM tracker.delete_value($1, $2, $3)";
 
-const REMAP_TIMEOUTS: Timeouts = Timeouts { lock: REMAP_LOCK_TIMEOUT, statement: REMAP_STATEMENT_TIMEOUT };
-
-/// The timeouts of a rename's next transaction, or `None` once nothing of the budget remains.
-fn rename_timeouts(deadline: Instant) -> Option<Timeouts> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    // A zero statement_timeout is no timeout at all.
-    (remaining >= Duration::from_millis(1))
-        .then(|| Timeouts { lock: remaining.min(REMAP_LOCK_TIMEOUT), statement: remaining })
-}
-
-/// Runs `sql` in a `Pipe::transaction` of its own under `timeouts` and commits it; `None` when it
-/// hit either timeout and rolled back.
+/// Runs `sql` in a `Pipe::transaction` of its own and commits it before `deadline`; `None` when the
+/// deadline passed first: while it waited for a pool connection, or at its `lock_timeout`
+/// (`REMAP_LOCK_TIMEOUT` or the time left, the shorter) or `statement_timeout` (the time left), both
+/// set once the connection is held. Either timeout rolls it back.
 async fn query_within(
     pipe: &Pipe,
-    timeouts: Timeouts,
+    deadline: Instant,
     sql: &str,
     params: &[&(dyn ToSql + Sync)],
 ) -> Result<Option<Row>, Error> {
-    let mut conn = pipe.transaction().await?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let mut conn = match tokio::time::timeout(remaining, pipe.transaction()).await {
+        Ok(conn) => conn?,
+        Err(_) => return Ok(None),
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    // A zero statement_timeout is no timeout at all.
+    if remaining < Duration::from_millis(1) {
+        return Ok(None);
+    }
     let tx = conn.transaction().await.map_err(Error::Db)?;
     let set = format!(
         "SET LOCAL lock_timeout = '{}ms'; SET LOCAL statement_timeout = '{}ms'",
-        timeouts.lock.as_millis().max(1),
-        timeouts.statement.as_millis().max(1)
+        remaining.min(REMAP_LOCK_TIMEOUT).as_millis().max(1),
+        remaining.as_millis().max(1)
     );
     tx.batch_execute(&set).await.map_err(Error::Db)?;
     let row = match tx.query_one(sql, params).await {
@@ -299,8 +300,8 @@ async fn query_within(
 }
 
 /// Moves every item holding the archived value `from` (at `from_version`) to the live value `to`,
-/// or clears it for an empty `to` (a flag or a priority), in one transaction of its own with the
-/// remap timeouts, each item recording `operator` as the writer.
+/// or clears it for an empty `to` (a flag or a priority), in one transaction of its own within
+/// [`REMAP_BUDGET`], each item recording `operator` as the writer.
 pub(crate) async fn remap(
     pipe: &Pipe,
     kind: Kind,
@@ -309,14 +310,14 @@ pub(crate) async fn remap(
     from_version: i32,
     operator: &str,
 ) -> Result<Outcome, Error> {
-    remap_for(pipe, REMAP_TIMEOUTS, kind, from, to, from_version, operator, "remap").await
+    remap_for(pipe, Instant::now() + REMAP_BUDGET, kind, from, to, from_version, operator, "remap").await
 }
 
-/// [`remap`] under `timeouts` with the history rows' `reason`: `remap` or `rename`.
+/// [`remap`] before `deadline` with the history rows' `reason`: `remap` or `rename`.
 #[allow(clippy::too_many_arguments)]
 async fn remap_for(
     pipe: &Pipe,
-    timeouts: Timeouts,
+    deadline: Instant,
     kind: Kind,
     from: &str,
     to: &str,
@@ -325,7 +326,7 @@ async fn remap_for(
     reason: &str,
 ) -> Result<Outcome, Error> {
     let sql = "SELECT * FROM tracker.remap_value($1, $2, $3, $4, $5, $6)";
-    let Some(row) = query_within(pipe, timeouts, sql, &[&kind.as_str(), &from, &to, &from_version, &operator, &reason]).await?
+    let Some(row) = query_within(pipe, deadline, sql, &[&kind.as_str(), &from, &to, &from_version, &operator, &reason]).await?
     else {
         return Ok(Outcome::Busy);
     };
@@ -337,7 +338,7 @@ async fn remap_for(
 }
 
 /// Renames the live value `from` (at `version`) to `to` in three transactions sharing
-/// [`RENAME_BUDGET`]: the new name and the old one archived (refused as an add is: `Taken`,
+/// [`RENAME_BUDGET`] (each step waiting at most [`REMAP_LOCK_TIMEOUT`] for a lock): the new name and the old one archived (refused as an add is: `Taken`,
 /// `CapReached`, counting the old row; `Busy` past its timeouts), the remap of its items with reason
 /// `rename`, then the delete of the old name. Past the first, a failure (the budget spent included)
 /// answers [`Outcome::RenameUnfinished`], never an error, since the old value stays archived.
@@ -351,11 +352,8 @@ pub(crate) async fn rename(
 ) -> Result<Outcome, Error> {
     let deadline = Instant::now() + RENAME_BUDGET;
     let cap = kind.cap() as i32;
-    let Some(timeouts) = rename_timeouts(deadline) else {
-        return Ok(Outcome::Busy);
-    };
     let sql = "SELECT * FROM tracker.begin_rename($1, $2, $3, $4, $5)";
-    let Some(row) = query_within(pipe, timeouts, sql, &[&kind.as_str(), &from, &to, &version, &cap]).await? else {
+    let Some(row) = query_within(pipe, deadline, sql, &[&kind.as_str(), &from, &to, &version, &cap]).await? else {
         return Ok(Outcome::Busy);
     };
     let archived_version: i32 = match (outcome(&row), row.get(1)) {
@@ -364,19 +362,12 @@ pub(crate) async fn rename(
         (other, _) => return Ok(other),
     };
     let unfinished = |remapped, cause| Outcome::RenameUnfinished { remapped, cause: Box::new(cause) };
-    let Some(timeouts) = rename_timeouts(deadline) else {
-        return Ok(unfinished(None, Outcome::Busy));
-    };
-    let remapped = match remap_for(pipe, timeouts, kind, from, to, archived_version, operator, "rename").await {
+    let remapped = match remap_for(pipe, deadline, kind, from, to, archived_version, operator, "rename").await {
         Ok(Outcome::Remapped(count)) => count,
         Ok(other) => return Ok(unfinished(None, other)),
         Err(e) => return Ok(unfinished(None, Outcome::Unexpected(e.to_string()))),
     };
-    let Some(timeouts) = rename_timeouts(deadline) else {
-        return Ok(unfinished(Some(remapped), Outcome::Busy));
-    };
-    let sql = "SELECT * FROM tracker.delete_value($1, $2, $3)";
-    Ok(match query_within(pipe, timeouts, sql, &[&kind.as_str(), &from, &archived_version]).await {
+    Ok(match query_within(pipe, deadline, DELETE_VALUE_SQL, &[&kind.as_str(), &from, &archived_version]).await {
         Ok(Some(row)) => match outcome(&row) {
             Outcome::Ok => Outcome::Renamed(remapped),
             other => unfinished(Some(remapped), other),
