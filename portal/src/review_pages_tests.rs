@@ -370,7 +370,7 @@ async fn the_drafts_tab_lists_open_drafts_apart_from_open_and_the_repository_tab
     let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     rows(&page, &["Mine open", "Other open"]);
-    assert!(page.contains("Showing 2 of 2 open"), "the other tabs keep the state: {page}");
+    assert!(page.contains(r#"<div class="tbl-foot">2 open in <span class="mono">"#), "the other tabs keep the state: {page}");
     assert!(!page.contains(">Mine draft</a>"), "{page}");
     let drafts = format!(r#"href="{}">Drafts <span class="count">1</span>"#, escaped(&format!("/r/{REPO}/merge-requests?tab=draft")));
     assert!(page.contains(&drafts), "{page}");
@@ -559,24 +559,25 @@ async fn the_cursor_reaches_review_list_and_the_next_cursor_is_the_older_link() 
     let (status, page) = f.page("/merge-requests?tab=open&who=all").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(field(&f.listed(), "cursor"), "");
-    let older = format!(r#"<a class="btn sm" href="{}">Older</a>"#, escaped("/merge-requests?tab=open&who=all&cursor=50"));
+    let older = format!(r#"<a class="btn sm" href="{}">Next</a>"#, escaped("/merge-requests?tab=open&who=all&cursor=50"));
     assert!(page.contains(&older), "{page}");
-    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Newer</button>"#), "{page}");
+    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Previous</button>"#), "{page}");
     f.forget_calls();
     let (status, page) = f.page("/merge-requests?tab=open&who=all&cursor=50").await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(field(&f.listed(), "cursor"), "50");
     assert!(f.lists().iter().filter(|c| c.body["limit"] != 50).all(|c| field(c, "cursor").is_empty()), "{:?}", f.lists());
     rows(&page, &["Mine open", "Other open", "Review open"]);
-    let newer = format!(r#"<a class="btn sm" href="{}">Newer</a>"#, escaped("/merge-requests?tab=open&who=all"));
+    let newer = format!(r#"<a class="btn sm" href="{}">Previous</a>"#, escaped("/merge-requests?tab=open&who=all"));
     assert!(page.contains(&newer), "{page}");
-    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Older</button>"#), "{page}");
+    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Next</button>"#), "{page}");
     f.forget_calls();
     let (status, page) = f.page(&format!("/r/{REPO}/merge-requests?tab=open&cursor=50")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(field(&f.listed(), "cursor"), "50");
     rows(&page, &["Mine open", "Other open"]);
-    let newer = format!(r#"<a class="btn sm" href="{}">Newer</a>"#, escaped(&format!("/r/{REPO}/merge-requests?tab=open")));
+    assert!(page.contains(r#"<div class="tbl-foot">Showing 2 of "#), "a later page of a repository's list says how many of all it shows: {page}");
+    let newer = format!(r#"<a class="btn sm" href="{}">Previous</a>"#, escaped(&format!("/r/{REPO}/merge-requests?tab=open")));
     assert!(page.contains(&newer), "{page}");
 }
 

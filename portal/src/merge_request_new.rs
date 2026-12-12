@@ -22,7 +22,7 @@ use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::manage_pages::Banner;
-use crate::merge_request_pages::{checked, comma_list, refusal, token};
+use crate::merge_request_pages::{checked, comma_list, query_value, refusal, token};
 use crate::pages::encode_path;
 use crate::session::Session;
 use crate::views::User;
@@ -70,8 +70,15 @@ struct NewPage {
     draft: bool,
     labels: String,
     reviewers: String,
-    /// Every listed branch name, the default first: the branch inputs' suggestions.
+    /// Every listed branch name, the default first: the Into and From selects' options.
     names: Vec<String>,
+    /// The repository lists more branches than `names` holds: the branches are free-text inputs, since a select
+    /// would hide the branches past the cap.
+    cut: bool,
+    /// The compare page of these two branches.
+    compare_href: String,
+    /// The labels `labels` holds, one chip each.
+    label_chips: Vec<String>,
 }
 
 /// The id review keeps for the branch named `name` of `opened`: from its listing, else, when the listing is cut, one
@@ -107,6 +114,8 @@ async fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: 
     let names = std::iter::once(default_name.clone())
         .chain(opened.branches.entries.iter().map(|branch| branch.name.clone()).filter(|name| name != default_name))
         .collect();
+    let compare_href = format!("{}/compare?base={}&head={}", view.href, query_value(&base), query_value(&model.head));
+    let label_chips = comma_list(&model.labels);
     let model = NewPage {
         title: format!("New merge request · {}", view.name),
         user: signed_in(portal, Some(session)).await,
@@ -114,6 +123,9 @@ async fn filled(portal: &Portal, session: &Session, opened: &Opened<'_>, model: 
         repo_href: view.href,
         base,
         names,
+        cut: opened.branches.cut,
+        compare_href,
+        label_chips,
         ..model
     };
     let mut response = page(portal, "merge-request-new.html", &model);

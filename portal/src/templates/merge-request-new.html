@@ -1,26 +1,57 @@
 {% extends "shell.html" %}
-{% block crumbs %}<a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><a href="{{ repo_href }}/merge-requests">Merge requests</a><span class="sep">/</span><span class="cur">New</span>{% endblock %}
+{% macro branch(name, label, aria, value, names, cut) %}
+          <label class="refpicker"><span class="k">{{ label }}</span>
+          {%- if cut %}<input class="input mono" name="{{ name }}" aria-label="{{ aria }}" value="{{ value }}">
+          {%- else %}<select class="select mono" name="{{ name }}" aria-label="{{ aria }}" required>
+            {%- if not value %}<option value="" selected>Choose a branch</option>{% elif value not in names %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+            {%- for option in names %}<option value="{{ option }}"{% if option == value %} selected{% endif %}>{{ option }}</option>{% endfor %}</select>
+          {%- endif %}</label>
+{%- endmacro %}
+{% block crumbs %}<a href="/merge-requests">Merge requests</a><span class="sep">/</span><span class="cur">New</span>{% endblock %}
 {% block content %}
       <div class="page-head">
         <div class="grow">
           <h1>New merge request</h1>
+          <div class="sub">Into <a class="mono" href="{{ repo_href }}">{{ repo_name }}</a></div>
         </div>
       </div>
       {%- if banner %}
       <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}{% if open_href %} <a href="{{ open_href }}">See the open merge requests</a>.{% endif %}</div></div>
       {%- endif %}
-      <form class="stack" style="max-width: 720px" method="post" action="{{ repo_href }}/mr/new">
+      <form method="post" action="{{ repo_href }}/mr/new">
         <input type="hidden" name="csrf" value="{{ user.csrf }}">
-        <div class="row">
-          <label class="grow">Merge <input class="input mono" name="head" list="branch-names" aria-label="Source branch" value="{{ head }}"></label>
-          <label class="grow">into <input class="input mono" name="base" list="branch-names" aria-label="Target branch" value="{{ base }}"></label>
+        <div class="row" style="gap: 10px; margin-bottom: 12px">
+          {{- branch("base", "Into", "Target branch", base, names, cut) }}
+          <span class="dim">←</span>
+          {{- branch("head", "From", "Source branch", head, names, cut) }}
+          <span class="grow"></span>
+          <a class="btn sm ghost" href="{{ compare_href }}">Open full compare</a>
         </div>
-        <datalist id="branch-names">{% for name in names %}<option value="{{ name }}">{% endfor %}</datalist>
-        <input class="input" name="title" aria-label="Title" placeholder="Title" value="{{ mr_title }}">
-        <textarea class="textarea" name="description" style="min-height: 120px; font-family: var(--font-sans)" aria-label="Description" placeholder="Description">{{ description }}</textarea>
-        <input class="input" name="labels" aria-label="Labels, comma-separated" placeholder="Labels" value="{{ labels }}">
-        <input class="input mono" name="reviewers" aria-label="Reviewer handles, comma-separated" placeholder="Name#1234, Other#5678" value="{{ reviewers }}">
-        <label><input type="checkbox" name="draft" value="1"{% if draft %} checked{% endif %}> Draft</label>
-        <div class="row"><button class="btn primary" type="submit">Create merge request</button></div>
+        <div class="panel">
+          <div class="panel-body">
+            <div class="form">
+              <label class="fl" for="mr-title">Title</label>
+              <div><input id="mr-title" class="input" style="width: 100%" name="title" value="{{ mr_title }}"></div>
+              <label class="fl" for="mr-description">Description</label>
+              <div>
+                <textarea id="mr-description" class="textarea" name="description" style="width: 100%; min-height: 120px; font-family: var(--font-sans)">{{ description }}</textarea>
+                <div class="help">Markdown supported.</div>
+              </div>
+              <label class="fl" for="mr-reviewers">Reviewers</label>
+              <div><input id="mr-reviewers" class="input mono" style="width: 100%" name="reviewers" aria-label="Reviewer handles, comma-separated" placeholder="Name#1234, Other#5678" value="{{ reviewers }}"></div>
+              <label class="fl" for="mr-labels">Labels</label>
+              <div>
+                <div class="row" style="flex-wrap: wrap">{% for label in label_chips %}<span class="lbl-chip">{{ label }}</span> {% endfor %}<label class="filter-chip add" for="mr-labels">Add label</label></div>
+                <input id="mr-labels" class="input" style="width: 100%; margin-top: 6px" name="labels" aria-label="Labels, comma-separated" placeholder="Comma-separated" value="{{ labels }}">
+              </div>
+              <label class="fl" for="mr-draft">Draft</label>
+              <div><label class="row" style="gap: 8px"><input id="mr-draft" type="checkbox" name="draft" value="1"{% if draft %} checked{% endif %}>Mark as draft</label><div class="help">Drafts are listed apart from the open merge requests until they are marked ready.</div></div>
+              <div class="form-actions">
+                <a class="btn" href="{{ repo_href }}/merge-requests">Cancel</a>
+                <button class="btn primary" type="submit">Create merge request</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </form>
 {% endblock %}

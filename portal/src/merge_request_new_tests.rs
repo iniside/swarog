@@ -40,25 +40,65 @@ async fn the_form_is_prefilled_from_the_query_and_defaults_base_to_the_default_b
     let f = fixture().await;
     let (status, body) = f.page(&format!("/r/{REPO}/mr/new?head={}", encoded("feature/x"))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(&format!(r#"name="head" list="branch-names" aria-label="Source branch" value="{}""#, escaped("feature/x"))), "{body}");
-    assert!(body.contains(r#"name="base" list="branch-names" aria-label="Target branch" value="main""#), "{body}");
+    assert!(body.contains(&format!(r#"<option value="{0}" selected>{0}</option>"#, escaped("feature/x"))), "an unlisted head stays chosen: {body}");
+    assert!(body.contains(r#"<select class="select mono" name="base" aria-label="Target branch" required><option value="main" selected>main</option>"#), "{body}");
     assert!(body.contains(&format!(r#"value="{}""#, f.session.csrf)), "{body}");
     let (status, body) = f.page(&format!("/r/{REPO}/mr/new?base=dev&head=topic")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(r#"value="dev""#) && body.contains(r#"value="topic""#), "{body}");
+    assert!(body.contains(r#"<option value="dev" selected>dev</option>"#) && body.contains(r#"<option value="topic" selected>topic</option>"#), "{body}");
+    let compare = escaped(&format!("/r/{REPO}/compare?base=dev&head=topic").replace('&', "&amp;"));
+    assert!(body.contains(&format!(r#"<a class="btn sm ghost" href="{compare}">Open full compare</a>"#)), "{body}");
 }
 
 #[tokio::test]
-async fn the_branch_inputs_suggest_every_listed_branch_name() {
+async fn the_form_follows_the_mockup_crumbs_into_line_labels_help_chips_and_cancel() {
+    let f = fixture().await;
+    let (status, body) = f.page(&format!("/r/{REPO}/mr/new?head=topic")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<a href="/merge-requests">Merge requests</a><span class="sep">/</span><span class="cur">New</span>"#), "{body}");
+    assert!(body.contains(r#"<div class="sub">Into <a class="mono" href=""#), "{body}");
+    let into = body.find(r#"<span class="k">Into</span>"#).unwrap_or_else(|| panic!("no Into: {body}"));
+    let from = body.find(r#"<span class="k">From</span>"#).unwrap_or_else(|| panic!("no From: {body}"));
+    assert!(into < from, "Into comes before From: {body}");
+    for label in ["Title", "Description", "Reviewers", "Labels", "Draft"] {
+        assert!(body.contains(&format!(r#"">{label}</label>"#)), "{label}: {body}");
+    }
+    assert!(body.contains(r#"<div class="form">"#) && body.contains(r#"<div class="help">Markdown supported.</div>"#), "{body}");
+    assert!(body.contains("Mark as draft</label><div class=\"help\">Drafts are listed apart"), "{body}");
+    assert!(body.contains(r#"<label class="filter-chip add" for="mr-labels">Add label</label>"#), "{body}");
+    assert!(body.contains(&format!(r#"<a class="btn" href="{}">Cancel</a>"#, escaped(&format!("/r/{REPO}")) + "/merge-requests")), "{body}");
+    assert!(!body.contains("<datalist"), "the selects replace the datalist: {body}");
+}
+
+#[tokio::test]
+async fn a_cut_listing_keeps_the_branches_free_text_inputs() {
+    let f = fixture().await;
+    for i in 0..LISTING_CAP {
+        f.branch(&format!("filler/{i}"));
+    }
+    let (status, body) = f.page(&format!("/r/{REPO}/mr/new?head=topic")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<input class="input mono" name="base" aria-label="Target branch" value="main">"#), "{body}");
+    assert!(body.contains(r#"<input class="input mono" name="head" aria-label="Source branch" value="topic">"#), "{body}");
+    assert!(!body.contains("<select"), "{body}");
+}
+
+#[tokio::test]
+async fn the_branch_selects_offer_every_listed_branch_name_the_default_first() {
     let f = fixture().await;
     f.branch("feature/<fog>");
     let (status, body) = f.page(&format!("/r/{REPO}/mr/new")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let datalist = body.split(r#"<datalist id="branch-names">"#).nth(1).and_then(|rest| rest.split("</datalist>").next());
-    let datalist = datalist.unwrap_or_else(|| panic!("no datalist: {body}"));
-    assert!(datalist.starts_with(r#"<option value="main">"#), "{datalist}");
-    assert!(datalist.contains(r#"<option value="feature&#x2f;&lt;fog&gt;">"#), "{datalist}");
-    assert_eq!(datalist.matches(r#"<option value="main">"#).count(), 1, "{datalist}");
+    let select = |name: &str| {
+        let open = format!(r#"name="{name}""#);
+        let rest = body.split(open.as_str()).nth(1).unwrap_or_else(|| panic!("no {name} select: {body}"));
+        rest.split("</select>").next().unwrap().to_string()
+    };
+    let (into, from) = (select("base"), select("head"));
+    assert!(into.contains(r#"required><option value="main" selected>main</option>"#), "{into}");
+    assert!(into.contains(r#"<option value="feature&#x2f;&lt;fog&gt;">"#), "{into}");
+    assert_eq!(into.matches(r#"<option value="main""#).count(), 1, "{into}");
+    assert!(from.contains(r#"required><option value="" selected>Choose a branch</option><option value="main">main</option>"#), "no head is no choice yet: {from}");
 }
 
 #[tokio::test]
@@ -137,6 +177,7 @@ async fn a_conflict_links_the_open_merge_requests_over_the_values_sent() {
     assert!(body.contains("An open merge request already exists"), "{body}");
     assert!(body.contains(&format!(r#"<a href="{}">See the open merge requests</a>"#, escaped(&format!("/r/{REPO}/merge-requests")))), "{body}");
     assert!(body.contains(r#"value="Again""#) && body.contains(r#"value="art""#), "{body}");
+    assert!(body.contains(r#"<span class="lbl-chip">art</span> <label class="filter-chip add""#), "the labels sent are chips: {body}");
     assert_eq!(f.creates().len(), 1, "a refusal is never sent again");
 }
 

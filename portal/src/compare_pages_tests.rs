@@ -53,7 +53,7 @@ async fn two_branches_show_a_clean_merge_their_files_and_the_revisions_since_the
     let f = setup("topic").await;
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("No conflicts with"), "{body}");
+    assert!(body.contains("Can merge without conflicts"), "{body}");
     assert!(body.contains(r#"<span class="path grow">src&#x2f;a.txt</span>"#), "{body}");
     assert!(body.contains(r#"<div class="fl-row"><span class="st "#) && body.contains(r#"<span class="p">src&#x2f;a.txt</span>"#), "{body}");
     assert!(!body.contains(r#"id="file-"#) && !body.contains(r##"href="#file-"##), "only the revision page anchors its file rows: {body}");
@@ -62,6 +62,19 @@ async fn two_branches_show_a_clean_merge_their_files_and_the_revisions_since_the
     assert!(!body.contains("fork point unknown"), "{body}");
     let histories = f.lore.state.lock().unwrap().histories.clone();
     assert_eq!(histories.len(), 1, "one history read");
+    assert!(body.contains(r#"<nav class="crumbs" aria-label="Breadcrumbs"><a href="/">Repositories</a><span class="sep">/</span>"#), "{body}");
+    assert!(body.contains("<h1>Compare changes</h1>"), "{body}");
+    assert!(body.contains(r#"What merging <span class="ref">topic</span> into <span class="ref">main</span> would bring in."#), "{body}");
+    assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
+    let bar = body.split(r#"<div class="cmp-bar">"#).nth(1).unwrap_or_else(|| panic!("no compare bar: {body}"));
+    let bar = bar.split(r#"<div class="sumstrip">"#).next().unwrap();
+    assert!(bar.contains(">Swap</a>") && bar.contains(">Create merge request</a>"), "Swap and Create sit in the bar: {bar}");
+    assert!(body.contains("<div><b>1</b><span>file changed</span></div>"), "{body}");
+    assert!(body.contains(r#"<b class="chg"><span class="a">+0</span> <span class="d">−0</span></b><span>lines</span>"#), "the strip counts the diffed lines: {body}");
+    assert!(!body.contains("mbox"), "the merge box is replaced by the badge: {body}");
+    assert!(body.contains("<th>Revision</th><th>Message</th><th>Author</th><th>When</th>"), "{body}");
+    assert!(body.contains(r#">rev:5</a></td><td class="wrap">Change 5</td>"#), "{body}");
+    assert!(body.find("<th>Revision</th>") < body.find(r#"<span class="path grow">"#), "the revisions come before the diffs: {body}");
 }
 
 #[tokio::test]
@@ -86,9 +99,10 @@ async fn a_conflict_is_conflicts() {
     f.lore.state.lock().unwrap().diff = vec![file("src/a.txt"), conflict("src/b.txt")];
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("1 file has conflicts"), "{body}");
+    assert!(body.contains(r#"<span class="badge err">1 file has conflicts"#), "{body}");
+    assert!(body.contains("Conflicting files: "), "{body}");
     assert!(body.contains(r#"<span class="mono">src&#x2f;b.txt</span>"#), "{body}");
-    assert!(!body.contains("No conflicts with"), "{body}");
+    assert!(!body.contains("Can merge without conflicts"), "{body}");
 }
 
 #[tokio::test]
@@ -98,7 +112,7 @@ async fn a_cut_diff_is_unknown_never_clean() {
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Conflicts unknown: the comparison has more than 1,000 changes"), "{body}");
-    assert!(!body.contains("No conflicts with"), "{body}");
+    assert!(!body.contains("Can merge without conflicts"), "{body}");
     assert!(body.contains("the diff was cut at"), "{body}");
 }
 
@@ -108,7 +122,7 @@ async fn an_unknown_head_branch_is_a_notice_with_no_comparison() {
     let (status, body) = f.compare("base=main&head=nope").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(r#"There is no branch named <span class="mono">nope</span>"#), "{body}");
-    assert!(!body.contains("Merge status") && !body.contains("Create merge request"), "{body}");
+    assert!(!body.contains("Can merge without conflicts") && !body.contains("Create merge request"), "{body}");
     assert!(f.lore.state.lock().unwrap().histories.is_empty(), "no reads past the branches");
 }
 
@@ -118,7 +132,7 @@ async fn the_same_branch_twice_is_nothing_to_compare() {
     let (status, body) = f.compare("base=topic&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("there is nothing to compare"), "{body}");
-    assert!(!body.contains("Merge status") && !body.contains("Create merge request"), "{body}");
+    assert!(!body.contains("Can merge without conflicts") && !body.contains("Create merge request"), "{body}");
 }
 
 #[tokio::test]
@@ -128,7 +142,7 @@ async fn swap_and_create_links_carry_both_names_encoded_with_the_default_branch_
     let (status, body) = f.compare("head=feature%2Fx+y%26z").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let swap = attr(&format!("/r/{REPO}/compare?base=feature%2Fx+y%26z&head=main"));
-    assert!(body.contains(&format!(r#"<a class="btn" href="{swap}">Swap</a>"#)), "{body}");
+    assert!(body.contains(&format!(r#"<a class="btn sm ghost" href="{swap}">Swap</a>"#)), "{body}");
     let create = attr(&format!("/r/{REPO}/mr/new?base=main&head=feature%2Fx+y%26z"));
     assert!(body.contains(&format!(r#"href="{create}">Create merge request</a>"#)), "{body}");
     assert!(body.contains("feature&#x2f;x y&amp;z"), "the name is escaped: {body}");
@@ -141,7 +155,9 @@ async fn no_head_is_a_branch_picker() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let pick = attr(&format!("/r/{REPO}/compare?base=main&head=topic"));
     assert!(body.contains(&format!(r#"href="{pick}">topic</a>"#)), "{body}");
-    assert!(!body.contains("Merge status") && !body.contains("Swap</a>"), "{body}");
+    assert!(!body.contains("Can merge without conflicts") && !body.contains("Swap</a>"), "{body}");
+    assert!(body.contains(r#"Pick a head branch to see what merging it into <span class="ref">main</span> would bring in."#), "{body}");
+    assert!(!body.contains(r#"<div class="cmp-bar">"#), "no bar without a head: {body}");
 }
 
 #[tokio::test]
@@ -151,7 +167,7 @@ async fn a_conflict_hidden_in_linked_content_is_conflicts() {
     let (status, body) = f.compare("base=main&head=topic").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("1 conflict in linked content"), "{body}");
-    assert!(!body.contains("No conflicts with") && !body.contains("Linked&#x2f;Maps"), "{body}");
+    assert!(!body.contains("Can merge without conflicts") && !body.contains("Linked&#x2f;Maps"), "{body}");
 }
 
 #[tokio::test]
@@ -174,7 +190,7 @@ async fn a_history_that_cannot_be_read_is_a_notice_beside_the_files() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("The revisions could not be read right now"), "{body}");
     assert!(body.contains(r#"<span class="path grow">src&#x2f;a.txt</span>"#), "{body}");
-    assert!(body.contains("No conflicts with"), "{body}");
+    assert!(body.contains("Can merge without conflicts"), "{body}");
 }
 
 #[tokio::test]
@@ -183,7 +199,7 @@ async fn an_unknown_base_with_no_head_is_a_notice_with_no_picker() {
     let (status, body) = f.compare("base=nope").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(r#"There is no branch named <span class="mono">nope</span>"#), "{body}");
-    assert!(!body.contains("Pick a branch"), "{body}");
+    assert!(!body.contains("Pick a branch to compare"), "{body}");
 }
 
 #[tokio::test]

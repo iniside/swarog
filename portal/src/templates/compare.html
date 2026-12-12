@@ -3,9 +3,10 @@
   <style>
     .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
     .small { font-size: 12px; }
-    .rev-row { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
-    .rev-row:last-child { border-bottom: 0; }
-    .rev-row .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cmp-bar { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+    .sumstrip { display: flex; gap: 28px; padding: 12px 14px; border-top: 1px solid var(--border); font-size: 13px; }
+    .sumstrip b { display: block; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .sumstrip span { color: var(--text-3); font-size: 12px; }
   </style>
 {% endblock %}
 {% macro notice(name, why) %}
@@ -15,23 +16,48 @@
       <div class="banner err" style="margin-bottom: 12px"><div class="grow">The branch <span class="mono">{{ name }}</span> could not be read right now. Try again later.</div></div>
       {%- endif %}
 {%- endmacro %}
-{% block crumbs %}<a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur">Compare</span>{% endblock %}
+{% block crumbs %}<a href="/">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo_href }}">{{ repo_name }}</a><span class="sep">/</span><span class="cur">Compare</span>{% endblock %}
 {% block content %}
       <div class="page-head">
         <div class="grow">
-          <h1>Compare <span class="ref">{{ head or "…" }}</span> into <span class="ref">{{ base }}</span></h1>
+          <h1>Compare changes</h1>
+          <div class="muted">{% if head %}What merging <span class="ref">{{ head }}</span> into <span class="ref">{{ base }}</span> would bring in.{% else %}Pick a head branch to see what merging it into <span class="ref">{{ base }}</span> would bring in.{% endif %}</div>
         </div>
-        {%- if swap %}
-        <a class="btn" href="{{ swap }}">Swap</a>
-        {%- endif %}
-        {%- if create %}
-        <a class="btn primary" href="{{ create }}">Create merge request</a>
-        {%- endif %}
       </div>
       {{- notice(base, base_notice) }}
       {{- notice(head, head_notice) }}
       {%- if same %}
       <div class="banner info" style="margin-bottom: 12px"><div class="grow">Both sides are <span class="mono">{{ base }}</span>: there is nothing to compare.</div></div>
+      {%- endif %}
+      {%- if swap %}
+      <div class="panel" aria-label="Compare">
+        <div class="cmp-bar">
+          <a class="btn sm ghost" href="{{ swap }}">Swap</a>
+          <span class="grow"></span>
+          {%- if merge %}
+          {%- if merge.mergeable == "clean" %}
+          <span class="badge ok">Can merge without conflicts</span>
+          {%- elif merge.mergeable == "conflicts" %}
+          <span class="badge err">{{ merge.conflicts_text }}</span>
+          {%- elif merge.unknown == "cut" %}
+          <span class="badge plain">Conflicts unknown: the comparison has more than 1,000 changes</span>
+          {%- else %}
+          <span class="badge plain">Conflicts unknown: the comparison could not be read right now</span>
+          {%- endif %}
+          {%- endif %}
+          {%- if create %}
+          <a class="btn primary" href="{{ create }}">Create merge request</a>
+          {%- endif %}
+        </div>
+        {%- if compared and not files_failed %}
+        <div class="sumstrip">
+          <div><b>{{ count }}</b><span>{{ "file changed" if count == 1 else "files changed" }}</span></div>
+          {%- if sections %}
+          <div><b class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span></b><span>lines</span></div>
+          {%- endif %}
+        </div>
+        {%- endif %}
+      </div>
       {%- endif %}
       {%- if picker is not none %}
       <div class="panel" aria-label="Branches">
@@ -46,17 +72,31 @@
       </div>
       {%- endif %}
       {%- if compared %}
-      <div class="mbox" aria-label="Merge status">
-        <div class="mbox-checks">
-          {%- include "mergeability.html" %}
+      {%- if merge.mergeable == "conflicts" and merge.conflicts %}
+      <div class="banner err" style="margin-bottom: 12px"><div class="grow">Conflicting files: {% for path in merge.conflicts %}<span class="mono">{{ path }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</div></div>
+      {%- endif %}
+      {%- if fork_unknown and not files_failed %}
+      <div class="banner info">The fork point of <span class="ref">{{ head }}</span> from <span class="ref">{{ base }}</span> is unknown: the changes are compared with the latest revision of <span class="ref">{{ base }}</span>.</div>
+      {%- endif %}
+      {%- if history_failed %}
+      <div class="banner err" style="margin-bottom: 12px"><div class="grow">The revisions could not be read right now. Try again later.</div></div>
+      {%- else %}
+      <div class="panel" aria-label="Revisions" style="margin-bottom: 16px">
+        <div class="panel-head"><div class="panel-title">Revisions</div><div class="panel-meta">{{ revisions }} revisions{% if fork_unknown %} · fork point unknown, listed from <span class="ref">{{ head }}</span>{% else %} · since <span class="ref">{{ head }}</span> forked from <span class="ref">{{ base }}</span>{% endif %}</div></div>
+        <div class="panel-body flush">
+          {%- if rows %}
+          <table class="tbl"><thead><tr><th>Revision</th><th>Message</th><th>Author</th><th>When</th></tr></thead><tbody>
+            {%- for row in rows %}<tr><td><a class="mono" href="{{ row.href }}">rev:{{ row.number }}</a></td><td class="wrap">{{ row.message }}</td><td><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ row.initials }}</span>{{ row.author }}</span></td><td>{{ row.when }}</td></tr>{% endfor %}
+          </tbody></table>
+          {%- else %}
+          <div class="dim small" style="padding: 8px 14px">{% if fork_unknown %}No revisions on <span class="ref">{{ head }}</span>.{% else %}No revisions since the fork point.{% endif %}</div>
+          {%- endif %}
         </div>
       </div>
+      {%- endif %}
       {%- if files_failed %}
       <div class="banner err" style="margin-bottom: 12px"><div class="grow">The changes could not be read right now. Try again later.</div></div>
       {%- else %}
-      {%- if fork_unknown %}
-      <div class="banner info">The fork point of <span class="ref">{{ head }}</span> from <span class="ref">{{ base }}</span> is unknown: the changes are compared with the latest revision of <span class="ref">{{ base }}</span>.</div>
-      {%- endif %}
       {%- if cut %}
       <div class="banner warn">Only the first {{ cap }} changes are shown: the diff was cut at {{ cap }}.</div>
       {%- endif %}
@@ -67,7 +107,7 @@
       {%- endif %}
       <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">
         <div class="panel">
-          <div class="panel-head"><div class="panel-title">Changed files</div><div class="panel-meta">{{ count }} {{ "file" if count == 1 else "files" }}{% if sections %} · <span class="chg"><span class="a">+{{ added }}</span> <span class="d">−{{ removed }}</span> lines</span>{% endif %}</div></div>
+          <div class="panel-head"><div class="panel-title">Changed files</div><div class="panel-meta">{{ count }} {{ "file" if count == 1 else "files" }}</div></div>
           <div class="panel-body flush" style="padding: 4px 0">
             {%- for file in files %}{% include "file-row.html" %}
             {%- else %}
@@ -80,18 +120,6 @@
           {%- include "file-diff.html" %}
           {%- endfor %}
         </div>
-      </div>
-      {%- endif %}
-      {%- if history_failed %}
-      <div class="banner err" style="margin-top: 12px"><div class="grow">The revisions could not be read right now. Try again later.</div></div>
-      {%- else %}
-      <div class="panel" aria-label="Revisions" style="margin-top: 16px">
-        <div class="panel-head"><b>{{ revisions }} revisions</b>{% if fork_unknown %}<span class="dim"> · fork point unknown, listed from <span class="ref">{{ head }}</span></span>{% else %}<span class="dim"> · since <span class="ref">{{ head }}</span> forked from <span class="ref">{{ base }}</span></span>{% endif %}</div>
-        {%- for row in rows %}
-        {%- include "revision-row.html" %}
-        {%- else %}
-        <div class="rev-row dim">{% if fork_unknown %}No revisions on <span class="ref">{{ head }}</span>.{% else %}No revisions since the fork point.{% endif %}</div>
-        {%- endfor %}
       </div>
       {%- endif %}
       {%- endif %}
