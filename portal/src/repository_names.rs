@@ -8,7 +8,8 @@ use crate::gateway::{Lock, OpError};
 pub(crate) const UNKNOWN_REPOSITORY: &str = "unknown repository";
 
 /// The names `gateway.repository_names` read and the "6 repositories" line of their count ("6+" when the list goes on
-/// past its first page); no names and no line when the read failed, logged as the names of `whose`.
+/// past its first page); no names and no line when the read failed, which marks the page partial as the names of
+/// `whose`.
 pub(crate) fn readable(read: Result<(HashMap<String, String>, bool), OpError>, whose: &str) -> (HashMap<String, String>, Option<String>) {
     match read {
         Ok((names, more)) => {
@@ -18,7 +19,7 @@ pub(crate) fn readable(read: Result<(HashMap<String, String>, bool), OpError>, w
             (names, Some(readable))
         }
         Err(error) => {
-            tracing::warn!("the repository names of {whose} could not be read: {error}");
+            crate::read_budget::failed(&format!("the repository names of {whose}"), &error);
             (HashMap::new(), None)
         }
     }

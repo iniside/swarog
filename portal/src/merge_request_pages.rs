@@ -31,6 +31,8 @@ use crate::merge_request_files::{compare, diff_pair};
 use crate::merge_request_revisions::source_history;
 use crate::pages::{ago, encode_path, rfc3339_ms};
 use crate::pages_history::{binary_view, BinaryView, DIFF_CAP_LABEL};
+use crate::read_budget;
+use crate::repository_names::{name_of, UNKNOWN_REPOSITORY};
 use crate::session::Session;
 use crate::views::{initials, User};
 use crate::{markdown, Portal};
@@ -446,24 +448,15 @@ pub(crate) fn revisions_text(count: Option<&str>) -> Option<String> {
     count.map(|count| if count == "1" { "1 revision".to_string() } else { format!("{count} revisions") })
 }
 
-/// What `read` answers by `deadline`; none, logged as the `what` of merge request `id`, when it failed or missed it.
+/// What `read` answers by `deadline`; none, marking the page partial as the `what` of merge request `id`
+/// ([`read_budget::by`]), when it failed or missed it.
 pub(crate) async fn counted<T>(
     deadline: tokio::time::Instant,
     what: &str,
     id: &str,
     read: impl Future<Output = Result<T, BrowseError>>,
 ) -> Option<T> {
-    match tokio::time::timeout_at(deadline, read).await {
-        Ok(Ok(value)) => Some(value),
-        Ok(Err(error)) => {
-            tracing::warn!("the {what} of merge request {id} could not be counted: {error}");
-            None
-        }
-        Err(_) => {
-            tracing::warn!("the {what} of merge request {id} were not counted within {COUNT_BUDGET:?}");
-            None
-        }
-    }
+    read_budget::by(deadline, &format!("the {what} of merge request {id}"), read).await
 }
 
 /// The revisions of merge request `id` with its branches `ends` from `source` back to the fork point `fork`, read by
@@ -521,10 +514,10 @@ pub(crate) async fn read_merge_request(
         Err(error) => return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await)),
     };
     let repo_name = match names {
-        Ok((names, _)) => names.get(&hex).cloned().unwrap_or_else(|| hex.clone()),
+        Ok((names, _)) => name_of(&names, &hex),
         Err(error) => {
-            tracing::warn!("lore.list for the repository name failed: {error}");
-            hex.clone()
+            read_budget::failed("the repository name", &error);
+            UNKNOWN_REPOSITORY.to_string()
         }
     };
     let ends = Ends::read(portal, session, repository, &view.merge_request).await;
@@ -552,17 +545,7 @@ async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr
         let (revisions, (files, binary)) = tokio::join!(revisions, files);
         Ok::<_, BrowseError>(Counts { revisions, files, binary })
     };
-    match tokio::time::timeout_at(deadline, read).await {
-        Ok(Ok(counts)) => counts,
-        Ok(Err(error)) => {
-            tracing::warn!("merge request {} could not be counted: {error}", mr.id);
-            Counts::default()
-        }
-        Err(_) => {
-            tracing::warn!("merge request {} was not counted within {COUNT_BUDGET:?}", mr.id);
-            Counts::default()
-        }
-    }
+    read_budget::by(deadline, &format!("the counts of merge request {}", mr.id), read).await.unwrap_or_default()
 }
 
 /// The page `at` names, read again, with `status`.

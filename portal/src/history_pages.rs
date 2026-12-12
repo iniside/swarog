@@ -145,14 +145,14 @@ async fn history(
     }
 }
 
-/// What the repository answers for one side of a changed file; a failed read is logged and shown
-/// as unread, never failing the page.
+/// What the repository answers for one side of a changed file; a failed read is shown as unread and marks the page
+/// partial ([`read_budget::failed`]), never failing the page.
 pub(crate) async fn read(repo: &Repo<'_>, address: Option<&Address>) -> Read {
     let Some(address) = address else { return Read::None };
     match repo.content(address.clone()).await {
         Ok(content) => Read::Content(content),
         Err(error) => {
-            tracing::warn!("a diff side could not be read: {error}");
+            read_budget::failed("a diff side", &error);
             Read::Failed
         }
     }
@@ -196,6 +196,9 @@ async fn revision(
             .collect();
         let accounts = opened.accounts(&portal, session.as_deref()).await;
         let ((reads, late), names) = tokio::join!(gather(pairs, deadline), accounts.names([revision.created_by.as_str()]));
+        if late {
+            read_budget::late("the diffs of the revision's files", READS_TIME);
+        }
         let (user, repo, known) = (signed_in(&portal, session.as_deref()).await, opened.view(&portal), opened.known.clone());
         // The line diffs are CPU work bounded by DIFF_TIME: off the runtime's worker threads.
         let page = tokio::task::spawn_blocking(move || {

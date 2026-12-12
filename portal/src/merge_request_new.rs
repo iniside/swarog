@@ -33,6 +33,7 @@ use crate::markdown;
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_pages::{checked, comma_list, query_value, refusal, token, when};
 use crate::pages::encode_path;
+use crate::read_budget;
 use crate::review_pages::segment;
 use crate::session::Session;
 use crate::views::User;
@@ -180,21 +181,12 @@ async fn existing(portal: &Portal, session: &Session, repository: &str, source: 
             _ => Ok(None),
         }
     };
-    match tokio::time::timeout(COUNT_BUDGET, read).await {
-        Ok(Ok(found)) => found.map(|mr| Existing {
-            number: mr.number,
-            title: mr.title,
-            href: format!("/r/{}/mr/{}", segment(&mr.repository), segment(&mr.id)),
-        }),
-        Ok(Err(error)) => {
-            tracing::warn!("the open merge requests of these branches could not be read: {error}");
-            None
-        }
-        Err(_) => {
-            tracing::warn!("the open merge requests of these branches were not read within {COUNT_BUDGET:?}");
-            None
-        }
-    }
+    let found = read_budget::within(COUNT_BUDGET, "the open merge requests of these branches", read).await??;
+    Some(Existing {
+        number: found.number,
+        title: found.title,
+        href: format!("/r/{}/mr/{}", segment(&found.repository), segment(&found.id)),
+    })
 }
 
 /// What the form shows of its two branches once both are read.
@@ -214,6 +206,10 @@ async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'
     }
     let (target, source) = match tokio::join!(branch_of(opened, base), branch_of(opened, head)) {
         (Ok(Some(target)), Ok(Some(source))) => (target, source),
+        (Err(error), _) | (_, Err(error)) => {
+            read_budget::failed(&format!("the branches {base:?} and {head:?}"), &error);
+            return Merging::default();
+        }
         _ => return Merging::default(),
     };
     let found = async {
@@ -228,7 +224,7 @@ async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
         Err(error) => {
-            tracing::warn!("the mergeability of {head:?} into {base:?} could not be read: {error}");
+            read_budget::failed(&format!("the mergeability of {head:?} into {base:?}"), &error);
             (Mergeability::Unknown(Unknown::Failed), None)
         }
     };

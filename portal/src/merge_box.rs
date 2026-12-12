@@ -20,6 +20,7 @@ use crate::lore::history::{Diff, RevisionRef, DIFF_CAP};
 use crate::lore::RepositoryId;
 use crate::pages::encode_path;
 use crate::pages_history::unhex;
+use crate::read_budget;
 use crate::session::Session;
 use crate::Portal;
 
@@ -101,7 +102,7 @@ async fn kind_of(repo: &Repo<'_>, conflict: &DiffConflict) -> String {
         }
         Ok(_) => String::new(),
         Err(error) => {
-            tracing::warn!("the kind of the conflict on {:?} could not be read: {error}", to.path);
+            read_budget::failed(&format!("the kind of the conflict on {:?}", to.path), &error);
             String::new()
         }
     }
@@ -126,7 +127,7 @@ async fn kinds(repo: &Repo<'_>, diff: &Diff, paths: &[String]) -> Vec<String> {
         .collect();
     let (mut kinds, late) = gather(reads, tokio::time::Instant::now() + COUNT_BUDGET).await;
     if late {
-        tracing::warn!("the kinds of the conflicting files were not all read within {COUNT_BUDGET:?}");
+        read_budget::late("the kinds of the conflicting files", COUNT_BUDGET);
     }
     kinds.resize(paths.len(), String::new());
     kinds
@@ -157,7 +158,7 @@ async fn mergeability(
     match read.await {
         Ok(read) => read,
         Err(error) => {
-            tracing::warn!("the mergeability of merge request {} could not be read: {error}", mr.id);
+            read_budget::failed(&format!("the mergeability of merge request {}", mr.id), &error);
             (Mergeability::Unknown(Unknown::Failed), Vec::new(), None)
         }
     }

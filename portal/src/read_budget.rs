@@ -27,6 +27,27 @@ pub(crate) async fn within<T, E: Display>(budget: Duration, what: &str, read: im
     }
 }
 
+/// What `read` answers by `deadline`, a deadline several reads share; none when it fails ([`failed`]) or runs past
+/// it, which marks the page partial.
+pub(crate) async fn by<T, E: Display>(
+    deadline: tokio::time::Instant,
+    what: &str,
+    read: impl Future<Output = Result<T, E>>,
+) -> Option<T> {
+    match tokio::time::timeout_at(deadline, read).await {
+        Ok(Ok(answer)) => Some(answer),
+        Ok(Err(error)) => {
+            failed(what, &error);
+            None
+        }
+        Err(_) => {
+            tracing::warn!("{what} was not read by the page's deadline");
+            request_id::left_out();
+            None
+        }
+    }
+}
+
 /// What `read` gives within `budget`, for a read that reports its own failure (through [`failed`]); none when it
 /// runs late, which marks the page partial ([`late`]).
 pub(crate) async fn in_time<T>(budget: Duration, what: &str, read: impl Future<Output = T>) -> Option<T> {

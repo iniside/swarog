@@ -192,11 +192,13 @@ async fn a_cut_diff_says_so() {
 #[tokio::test]
 async fn a_diff_that_cannot_be_read_is_a_notice_never_no_files() {
     let f = setup().await;
-    f.lore.state.lock().unwrap().refuse = Some(Code::Internal);
+    f.chain(2, 5);
+    f.lore.state.lock().unwrap().refuse_method = Some(("RevisionDiff", Code::Internal));
     let (status, body) = f.files().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("The changes could not be read right now"), "{body}");
     assert!(!body.contains("No files changed"), "a failure shown as an empty diff: {body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "an unread diff is partial: {body}");
 }
 
 #[tokio::test]
@@ -222,6 +224,7 @@ async fn the_page_shows_the_tabs_with_files_changed_on() {
     assert!(tabs.contains(r#"Revisions <span class="count">3</span></a>"#), "{tabs}");
     assert!(body.contains(r#"wants to merge 3 revisions from <span class="ref">feature&#x2f;mine</span>"#), "{body}");
     assert_eq!(tabs.matches(" on\"").count(), 1, "one tab on: {tabs}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a full read is not partial: {body}");
     let number = f.number_of(&f.mine);
     let crumb = format!(r#"<span class="sep">/</span><span class="cur mono">!{number}</span>"#);
     assert!(body.contains(&crumb), "the crumbs end on the merge request: {body}");
@@ -388,10 +391,18 @@ async fn the_viewed_form_marks_at_the_rendered_head_and_unmarks() {
 #[tokio::test]
 async fn viewed_marks_that_cannot_be_read_are_a_notice() {
     let f = setup().await;
-    f.gateway.state.lock().unwrap().review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    // Revisions back to a fork point: the page's other reads are whole.
+    f.chain(2, 5);
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        // The viewed marks' read alone: the shell's counts and review.get ask for other pages.
+        state.review_status_when = Some(|body| body["limit"] == 100 && body.get("state").is_none());
+    }
     let (status, body) = f.files().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Which files you viewed could not be read right now."), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "unread viewed marks are partial: {body}");
     assert!(viewed_form(&body).is_empty(), "no viewed state shown: {body}");
     assert!(!body.contains(" viewed</span>"), "no viewed count: {body}");
     assert!(body.contains("L10 new"), "the diff still shows: {body}");
@@ -717,4 +728,16 @@ async fn the_author_edits_and_anyone_else_reviews_from_the_files_page() {
     assert!(summary(&body).contains(r#"<summary class="btn sm">Review"#), "{body}");
     let cancel = format!(r#"<a class="btn" href="{}">Cancel</a>"#, escaped(&format!("{}/files", f.path(&f.mine))));
     assert!(body.contains(&cancel), "Cancel stays on the files page: {body}");
+}
+
+#[tokio::test]
+async fn a_diff_side_that_cannot_be_read_marks_the_page_partial() {
+    let f = setup().await;
+    // Revisions back to a fork point: the page's other reads are whole.
+    f.chain(2, 5);
+    f.lore.state.lock().unwrap().refuse_method = Some(("Get", Code::Unavailable));
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("The changes could not be read right now"), "the diff itself was read: {body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "an unread side is partial: {body}");
 }

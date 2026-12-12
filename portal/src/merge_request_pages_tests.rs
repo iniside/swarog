@@ -429,7 +429,8 @@ async fn a_merge_request_of_another_or_an_unreadable_repository_is_not_found() {
     assert_eq!(status, StatusCode::NOT_FOUND, "a merge request of REPO under OTHER's URL");
     let (status, body) = f.page(&format!("/r/{OTHER}/mr/{}", f.elsewhere)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(&format!(r#"<a class="mono" href="&#x2f;r&#x2f;{OTHER}">{OTHER}</a>"#)), "no name: the id: {body}");
+    let crumb = format!(r#"<a class="mono" href="&#x2f;r&#x2f;{OTHER}">{}</a>"#, crate::repository_names::UNKNOWN_REPOSITORY);
+    assert!(body.contains(&crumb), "no name: unknown, never the id: {body}");
     f.gateway.state.lock().unwrap().reviews.unreadable = vec![OTHER.to_string()];
     let (status, _) = f.page(&format!("/r/{OTHER}/mr/{}", f.elsewhere)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "an unreadable repository's merge request");
@@ -539,6 +540,7 @@ async fn conflicts_are_listed_by_path_with_the_commands_that_bring_the_target_in
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
     assert!(!shown.contains("Ready to merge") && !shown.contains("No conflicts"), "{shown}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a full read is not partial: {body}");
 }
 
 #[tokio::test]
@@ -1058,6 +1060,7 @@ async fn the_revisions_page_leaves_out_a_files_count_it_could_not_read_and_a_rev
     assert!(tabs.contains("/files\">Files changed</a>"), "no files count: {tabs}");
     assert!(tabs.contains(r#"Revisions <span class="count">3</span></a>"#), "the revisions are still counted: {tabs}");
     assert!(body.contains("wants to merge 3 revisions from"), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a files count left out is partial: {body}");
 
     f.lore.state.lock().unwrap().refuse_method = None;
     f.source(5, None);
@@ -1067,6 +1070,7 @@ async fn the_revisions_page_leaves_out_a_files_count_it_could_not_read_and_a_rev
     assert!(bar.contains(r#"Files changed <span class="count">0</span></a>"#), "{bar}");
     assert!(bar.contains("/revisions\">Revisions</a>"), "no fork point, no revision count: {bar}");
     assert!(body.contains(r#"wants to merge <span class="ref">feature&#x2f;mine</span>"#), "{body}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "no fork point is an answer: {body}");
 }
 
 /// The address of the test content under the hash `n`.
@@ -1250,6 +1254,7 @@ async fn a_files_diff_past_the_count_budget_leaves_the_files_count_and_the_binar
     assert!(tabs.contains("/files\">Files changed</a>"), "no files count: {tabs}");
     assert!(tabs.contains(r#"Revisions <span class="count">3</span></a>"#), "the revisions are counted in time: {tabs}");
     assert!(!details(&body).contains("<dt>Binary</dt>"), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a files count past the budget is partial: {body}");
 }
 
 #[tokio::test]
@@ -1358,6 +1363,7 @@ async fn kinds_past_the_count_budget_are_left_out_and_the_page_renders() {
     assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the read");
     let shown = merge_box(&body);
     assert!(shown.contains(r#"<span class="mono">A.ini</span></li>"#) && !shown.contains("hunks"), "{shown}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "kinds past the budget are partial: {body}");
 }
 
 #[tokio::test]
@@ -1371,4 +1377,26 @@ async fn a_failed_content_diff_names_no_kind_and_the_page_renders() {
     let shown = merge_box(&body);
     assert!(shown.contains("1 file has conflicts") || shown.contains("conflict"), "{shown}");
     assert!(shown.contains(r#"<span class="mono">A.ini</span></li>"#) && !shown.contains("hunks"), "{shown}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a kind that failed is partial: {body}");
+}
+
+#[tokio::test]
+async fn a_repository_name_that_cannot_be_read_is_unknown_never_the_id_and_the_page_is_partial() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "an unread name is partial: {body}");
+}
+
+#[tokio::test]
+async fn revisions_that_cannot_be_read_mark_the_revisions_page_partial() {
+    let f = fixture().await;
+    f.chain(2, 5);
+    f.source(5, Some(("main", 2)));
+    f.lore.state.lock().unwrap().refuse_method = Some(("BranchRevisionList", Code::Unavailable));
+    let (status, body) = f.revisions().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "unread revisions are partial: {body}");
 }

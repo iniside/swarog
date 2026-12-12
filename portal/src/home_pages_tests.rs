@@ -161,7 +161,8 @@ async fn a_failed_review_read_leaves_only_its_panel_unknown() {
     {
         let mut state = f.gateway.state.lock().unwrap();
         state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
-        state.review_status_when = Some(|body| body["reviewer_id"] != "");
+        // The panel's read alone: the shell counts the same filter one row at a time.
+        state.review_status_when = Some(|body| body["reviewer_id"] != "" && body["limit"] != 1);
     }
     let (status, page) = f.home().await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -169,6 +170,7 @@ async fn a_failed_review_read_leaves_only_its_panel_unknown() {
     assert!(review.contains("Merge requests unknown") && !review.contains("panel-meta"), "{review}");
     assert!(panel(&page, "Your open merge requests").contains("Mine open</a>"), "{page}");
     assert!(panel(&page, "Your locks").contains("Maps/Fresh.umap"), "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "an unknown panel is partial: {page}");
 }
 
 #[tokio::test]
@@ -199,6 +201,7 @@ async fn empty_panels_say_so() {
     assert!(panel(&page, "Your open merge requests").contains("No open merge requests"), "{page}");
     assert!(panel(&page, "Your locks").contains("No locks"), "{page}");
     assert!(panel(&page, "Your locks").contains(r#"<div class="panel-meta">0 held</div>"#), "{page}");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "empty panels are an answer: {page}");
 }
 
 #[tokio::test]
@@ -217,4 +220,39 @@ async fn a_repository_with_no_name_read_shows_the_placeholder_never_its_id() {
     for shown in [mine, locks, panel(&page, "Review requested from you")] {
         assert!(!shown.contains(&format!(">{REPO}<")) && !shown.contains(&format!("{REPO} ·")), "{shown}");
     }
+}
+
+#[tokio::test]
+async fn a_failed_locks_read_alone_leaves_its_panel_unknown_and_the_page_partial() {
+    let f = fixture(vec![lock("Maps/Fresh.umap", USER_ID, false)]).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        state.locks_status_spares_shell = true;
+    }
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(panel(&page, "Your locks").contains("Locks unknown"), "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "unknown locks are partial: {page}");
+}
+
+#[tokio::test]
+async fn a_locks_read_past_the_count_budget_leaves_its_panel_unknown_and_the_page_partial() {
+    let f = fixture(vec![lock("Maps/Fresh.umap", USER_ID, false)]).await;
+    f.gateway.state.lock().unwrap().my_locks_delay = Some(crate::browse_pages::COUNT_BUDGET * 5);
+    let started = std::time::Instant::now();
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(started.elapsed() < crate::browse_pages::COUNT_BUDGET * 4, "the page waits for the budget, not the read");
+    assert!(panel(&page, "Your locks").contains("Locks unknown"), "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "locks past the budget are partial: {page}");
+}
+
+#[tokio::test]
+async fn repository_names_that_cannot_be_read_mark_the_home_partial() {
+    let f = fixture(Vec::new()).await;
+    f.gateway.state.lock().unwrap().list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "unread names are partial: {page}");
 }

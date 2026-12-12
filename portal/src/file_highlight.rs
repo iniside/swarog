@@ -2,7 +2,7 @@
 //! changed, from the file's content there, already read for the page, and at that revision's first parent
 //! (`parent_self`), diffed by line with `similar`. No parent (a first revision), a parent read that fails, runs past
 //! [`READS_BUDGET`], is binary or past the content cap, and a line diff past [`LINE_DIFF_TIME`] all mean no
-//! highlight, never a wrong one.
+//! highlight, never a wrong one; a read that fails or runs late (not one answering not found) marks the page partial.
 
 use std::time::{Duration, Instant};
 
@@ -10,11 +10,12 @@ use lore_wire::lore::thin_client::v1::{Action, TreeNode};
 use similar::{Algorithm, DiffTag, TextDiff};
 
 use crate::browse_pages::{text, COUNT_BUDGET};
-use crate::lore::browse::Repo;
+use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::content::Content;
 use crate::lore::history::RevisionRef;
 use crate::lore::Tree;
 use crate::pages;
+use crate::read_budget;
 
 /// How long the three reads behind a highlight (the revision, its diff from its parent, the parent's content) may
 /// take together.
@@ -27,13 +28,8 @@ const LINE_DIFF_TIME: Duration = Duration::from_millis(500);
 /// Which lines of `text`, the content of `node` at `path` of `tree`, its latest revision changed, by line index;
 /// None when the page shows no highlight.
 pub(crate) async fn changed_lines(repo: &Repo<'_>, tree: &Tree, node: &TreeNode, path: &str, text: &str) -> Option<Vec<bool>> {
-    let parent = match tokio::time::timeout(READS_BUDGET, parent_text(repo, tree, node, path)).await {
-        Ok(parent) => parent?,
-        Err(_) => {
-            tracing::warn!("the parent content of {path:?} was not read within {READS_BUDGET:?}: no highlight");
-            return None;
-        }
-    };
+    let what = format!("the parent content of {path:?} for its highlight");
+    let parent = read_budget::in_time(READS_BUDGET, &what, parent_text(repo, tree, node, path)).await??;
     let new = text.to_owned();
     // The line diff is CPU work bounded by LINE_DIFF_TIME: off the runtime's worker threads.
     let diffed = tokio::task::spawn_blocking(move || changed(&parent, &new, Instant::now() + LINE_DIFF_TIME));
@@ -47,15 +43,17 @@ async fn parent_text(repo: &Repo<'_>, tree: &Tree, node: &TreeNode, path: &str) 
     let to = last.signature.clone();
     let parent = match repo.revision(RevisionRef::Signature(to.clone())).await {
         Ok(revision) => revision.parent_self?.signature,
+        Err(BrowseError::NotFound) => return None,
         Err(error) => {
-            tracing::warn!("the revision that last changed {path:?} could not be read: {error}");
+            read_budget::failed(&format!("the revision that last changed {path:?}"), &error);
             return None;
         }
     };
     let diff = match repo.diff(RevisionRef::Signature(parent), RevisionRef::Signature(to)).await {
         Ok(diff) => diff,
+        Err(BrowseError::NotFound) => return None,
         Err(error) => {
-            tracing::warn!("the diff of the revision that last changed {path:?} could not be read: {error}");
+            read_budget::failed(&format!("the diff of the revision that last changed {path:?}"), &error);
             return None;
         }
     };
@@ -69,9 +67,9 @@ async fn parent_text(repo: &Repo<'_>, tree: &Tree, node: &TreeNode, path: &str) 
     }
     match repo.content(change.content_from.clone()?).await {
         Ok(Content::Bytes(bytes)) => text(bytes).ok(),
-        Ok(Content::TooLarge { .. } | Content::CannotPreview { .. }) => None,
+        Ok(Content::TooLarge { .. } | Content::CannotPreview { .. }) | Err(BrowseError::NotFound) => None,
         Err(error) => {
-            tracing::warn!("the parent content of {path:?} could not be read: {error}");
+            read_budget::failed(&format!("the parent content of {path:?}"), &error);
             None
         }
     }

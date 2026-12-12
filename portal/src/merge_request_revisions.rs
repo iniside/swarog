@@ -25,6 +25,7 @@ use crate::merge_request_files::{changed, diff_pair};
 use crate::merge_request_pages::{counted, files_label, head, read_merge_request, revisions_text, token, Head, Read};
 use crate::pages::{ago, encode_path};
 use crate::pages_history::{first_line, hex, unhex};
+use crate::read_budget;
 use crate::session::Session;
 use crate::views::{initials, Accounts, Names, User};
 use crate::Portal;
@@ -170,7 +171,7 @@ async fn view(
             (rows, count, !forked, false, files_count)
         }
         Err(error) => {
-            tracing::warn!("the revisions of merge request {} could not be read: {error}", mr.id);
+            read_budget::failed(&format!("the revisions of merge request {}", mr.id), &error);
             (Vec::new(), String::new(), false, true, None)
         }
     };

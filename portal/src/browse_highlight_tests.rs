@@ -130,21 +130,29 @@ async fn a_first_revision_has_no_highlight_and_reads_no_diff() {
 async fn a_parent_read_that_fails_runs_late_or_is_not_text_shows_no_highlight() {
     let missing = edited(true);
     missing.state.lock().unwrap().blobs.remove(&vec![8; 32]);
-    assert_no_highlight(&notes(&missing, "").await);
+    let body = notes(&missing, "").await;
+    assert_no_highlight(&body);
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a parent not found is an answer: {body}");
 
     let refused = edited(true);
     refused.state.lock().unwrap().refuse_method = Some(("RevisionDiff", tonic::Code::Unavailable));
-    assert_no_highlight(&notes(&refused, "").await);
+    let body = notes(&refused, "").await;
+    assert_no_highlight(&body);
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a highlight read that failed is partial: {body}");
 
     let late = edited(true);
     late.state.lock().unwrap().late_diff = Some((sig("m0").to_vec(), Duration::from_secs(5)));
     let started = Instant::now();
-    assert_no_highlight(&notes(&late, "").await);
+    let body = notes(&late, "").await;
+    assert_no_highlight(&body);
     assert!(started.elapsed() < Duration::from_secs(4), "the page does not wait for a late diff");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a highlight past its budget is partial: {body}");
 
     let binary = edited(true);
     binary.state.lock().unwrap().blobs.insert(vec![8; 32], blob(b"alpha\0beta\n"));
-    assert_no_highlight(&notes(&binary, "").await);
+    let body = notes(&binary, "").await;
+    assert_no_highlight(&body);
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a binary parent is an answer: {body}");
 
     let large = edited(true);
     let past_cap = Fragment { flags: 0, size_payload: 3, size_content: CONTENT_CAP + 1 };

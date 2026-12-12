@@ -389,6 +389,7 @@ async fn a_diff_that_cannot_be_read_lists_the_locks_anywhere_on_the_branch_and_s
     let (status, body) = f.merging().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("Can merge without conflicts"), "an unread diff is never clean: {body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "an unread diff is partial: {body}");
     let panel = panel(&body);
     assert!(panel.contains("The changed files could not be read: these are the locks others hold anywhere on the branch."), "{panel}");
 }
@@ -402,6 +403,7 @@ async fn a_refused_open_keeps_the_mergeable_badge_and_the_locked_panel() {
     assert_eq!((status, location), (StatusCode::CONFLICT, None), "{body}");
     assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
     assert!(panel(&body).contains("1 file is locked by someone else"), "{body}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a full read is not partial: {body}");
     assert_eq!(lock_reads(&f).len(), 1, "the refused open reads the locks once");
 }
 
@@ -488,6 +490,7 @@ async fn a_lookup_that_fails_leaves_the_banner_out_and_a_conflict_links_the_list
     let (status, body) = f.merging().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("already exists"), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a failed lookup is partial: {body}");
     let (status, _, body) = f.create(&format!("{MERGING}&title=Again")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.contains(&format!(r#"<a href="{}">See the open merge requests</a>"#, escaped(&format!("/r/{REPO}/merge-requests")))), "{body}");
@@ -502,6 +505,7 @@ async fn a_lookup_past_the_budget_leaves_the_banner_out() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the read");
     assert!(!body.contains("already exists"), "{body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "a lookup past the budget is partial: {body}");
 }
 
 #[tokio::test]

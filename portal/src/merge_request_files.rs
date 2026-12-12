@@ -43,6 +43,7 @@ use crate::merge_request_pages::{
 };
 use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
+use crate::read_budget;
 use crate::pages_history::{self, binary_view, Binary, BinaryView, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
 use crate::session::Session;
 use crate::views::User;
@@ -281,6 +282,9 @@ pub(crate) async fn compare_from(
         })
         .collect();
     let (reads, late) = gather(pairs, deadline).await;
+    if late {
+        read_budget::missed("the diffs of the files past the content reads' deadline");
+    }
     Ok(Compared { diff, reads, late, forked })
 }
 
@@ -503,7 +507,7 @@ async fn render(
             (Some(page.items.into_iter().map(|mark| (mark.file, mark.revision)).collect::<HashMap<_, _>>()), more)
         }
         Err(error) => {
-            tracing::warn!("the viewed marks on merge request {} could not be read: {error}", mr.id);
+            read_budget::failed(&format!("the viewed marks on merge request {}", mr.id), &error);
             (None, false)
         }
     };
@@ -606,7 +610,7 @@ async fn render(
             }
         }
         Err(error) => {
-            tracing::warn!("the diff of merge request {} could not be read: {error}", mr.id);
+            read_budget::failed(&format!("the diff of merge request {}", mr.id), &error);
             FilesPage { failed: true, ..model }
         }
     };
