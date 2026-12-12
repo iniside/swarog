@@ -1,0 +1,18 @@
+[package]
+name = "tracker-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Zero-sharing: the CLI speaks plain JSON over HTTP and depends on no workspace crate in
+# any dependency kind. External crates are pinned here; reqwest has the workspace pin's
+# version and features plus `blocking`, so aws-lc-rs stays out of the tree.
+[[bin]]
+name = "tracker"
+path = "src/main.rs"
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,139 @@
+use super::*;
+use crate::test_support::{profile, run, TempDir};
+
+#[test]
+fn root_prefers_tracker_config_dir() {
+    let env = Env::from_pairs(&[("TRACKER_CONFIG_DIR", "/cfg"), ("APPDATA", "/a"), ("XDG_CONFIG_HOME", "/x"), ("HOME", "/h")]);
+    assert_eq!(root(&env).unwrap(), PathBuf::from("/cfg"));
+}
+
+#[test]
+fn root_falls_back_by_platform_then_home() {
+    let all = Env::from_pairs(&[("APPDATA", "/a"), ("XDG_CONFIG_HOME", "/x"), ("HOME", "/h")]);
+    let base = if cfg!(windows) { "/a" } else { "/x" };
+    assert_eq!(root(&all).unwrap(), Path::new(base).join("swarog-tracker"));
+    let home = Env::from_pairs(&[("TRACKER_CONFIG_DIR", ""), ("HOME", "/h")]);
+    assert_eq!(root(&home).unwrap(), Path::new("/h").join(".config").join("swarog-tracker"));
+    assert!(matches!(root(&Env::default()), Err(Fail::Failed { .. })));
+}
+
+fn add(dir: &TempDir, name: &str, extra: &[&str]) -> (i32, String, String) {
+    let key = dir.path.join(format!("{name}.key"));
+    fs::write(&key, "secret-key\n").unwrap();
+    let mut argv = vec!["profile", "add", name, "--gateway", "http://127.0.0.1:1/", "--api-key-file", key.to_str().unwrap()];
+    argv.extend_from_slice(extra);
+    run(&dir.env(), &argv)
+}
+
+#[test]
+fn profile_add_stores_the_profile_and_the_first_becomes_default() {
+    let dir = TempDir::new();
+    let (code, out, err) = add(&dir, "me", &[]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("added (default)"), "{out}");
+    let store = dir.store();
+    let me = store.profile("me").unwrap().unwrap();
+    assert_eq!(me, profile("http://127.0.0.1:1").with_key("secret-key"));
+    assert_eq!(store.settings().unwrap().default_profile.as_deref(), Some("me"));
+
+    let (code, _, err) = add(&dir, "bot", &["--client-id", "other-cli", "--project", "TRK"]);
+    assert_eq!(code, 0, "{err}");
+    let bot = store.profile("bot").unwrap().unwrap();
+    assert_eq!((bot.client_id.as_str(), bot.project.as_deref()), ("other-cli", Some("TRK")));
+    assert_eq!(store.settings().unwrap().default_profile.as_deref(), Some("me"));
+}
+
+#[test]
+fn profile_add_refuses_an_existing_profile() {
+    let dir = TempDir::new();
+    assert_eq!(add(&dir, "me", &[]).0, 0);
+    let (code, _, err) = add(&dir, "me", &["--project", "X"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("exists"), "{err}");
+    assert_eq!(dir.store().profile("me").unwrap().unwrap().project, None);
+}
+
+#[test]
+fn profile_add_usage_errors_exit_2() {
+    let dir = TempDir::new();
+    let env = dir.env();
+    assert_eq!(run(&env, &["profile", "add", "me", "--api-key-file", "k"]).0, 2);
+    assert_eq!(add(&dir, "../x", &[]).0, 2);
+    assert_eq!(add(&dir, "me", &["--model", "x"]).0, 2);
+    assert_eq!(add(&dir, "me", &["extra"]).0, 2);
+    assert_eq!(run(&env, &["profile", "add", "me", "--gateway", "ftp://x", "--api-key-file", "k"]).0, 2);
+    assert_eq!(run(&env, &["profile", "nope"]).0, 2);
+    assert!(dir.store().profile_names().unwrap().is_empty());
+}
+
+#[test]
+fn profile_list_and_use() {
+    let dir = TempDir::new();
+    assert_eq!(add(&dir, "me", &[]).0, 0);
+    assert_eq!(add(&dir, "bot", &[]).0, 0);
+    let (code, out, err) = run(&dir.env(), &["profile", "use", "bot"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("bot"));
+
+    let (code, out, _) = run(&dir.env(), &["--json", "profile", "list"]);
+    assert_eq!(code, 0);
+    assert!(!out.contains("secret-key"), "{out}");
+    let listed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(listed["default"], "bot");
+    let names: Vec<_> = listed["profiles"].as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["bot", "me"]);
+    assert_eq!(listed["profiles"][0]["logged_in"], false);
+
+    let (code, out, _) = run(&dir.env(), &["profile", "list"]);
+    assert_eq!(code, 0);
+    assert!(out.lines().any(|line| line.starts_with("* bot")), "{out}");
+}
+
+#[test]
+fn profile_use_refuses_an_unknown_profile() {
+    let dir = TempDir::new();
+    assert_eq!(add(&dir, "me", &[]).0, 0);
+    let (code, _, err) = run(&dir.env(), &["profile", "use", "ghost"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("ghost"), "{err}");
+    assert_eq!(dir.store().settings().unwrap().default_profile.as_deref(), Some("me"));
+}
+
+fn selected(env: &Env, flag: Option<&str>, store: &Store) -> Result<String, Fail> {
+    let ctx = Ctx { env, json: false, profile: flag.map(str::to_string) };
+    select(&ctx, store).map(|(name, _)| name)
+}
+
+#[test]
+fn select_takes_the_flag_then_the_env_then_the_default() {
+    let dir = TempDir::new();
+    for name in ["me", "bot", "ci"] {
+        assert_eq!(add(&dir, name, &[]).0, 0);
+    }
+    let store = dir.store();
+    let path = dir.path.to_str().unwrap();
+    let with_env = Env::from_pairs(&[("TRACKER_CONFIG_DIR", path), ("TRACKER_PROFILE", "bot")]);
+    assert_eq!(selected(&with_env, Some("ci"), &store).unwrap(), "ci");
+    assert_eq!(selected(&with_env, None, &store).unwrap(), "bot");
+    assert_eq!(selected(&dir.env(), None, &store).unwrap(), "me");
+}
+
+#[test]
+fn a_missing_profile_refuses_and_never_falls_back() {
+    let dir = TempDir::new();
+    let store = dir.store();
+    assert!(matches!(selected(&dir.env(), None, &store), Err(Fail::Failed { message, .. }) if message.contains("no profile chosen")));
+
+    assert_eq!(add(&dir, "me", &[]).0, 0);
+    let path = dir.path.to_str().unwrap();
+    let ghost_env = Env::from_pairs(&[("TRACKER_CONFIG_DIR", path), ("TRACKER_PROFILE", "ghost")]);
+    assert!(matches!(selected(&ghost_env, None, &store), Err(Fail::Failed { message, .. }) if message.contains("ghost")));
+    assert!(matches!(selected(&dir.env(), Some("ghost"), &store), Err(Fail::Failed { message, .. }) if message.contains("ghost")));
+}
+
+impl Profile {
+    fn with_key(mut self, key: &str) -> Self {
+        self.api_key = key.to_string();
+        self
+    }
+}

@@ -1,0 +1,122 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::thread;
+
+use crate::config::{Env, Profile, Store, DEFAULT_CLIENT_ID};
+
+/// One request the stub read.
+#[derive(Debug)]
+pub struct Seen {
+    /// The request line without its line ending ("POST /x HTTP/1.1").
+    pub line: String,
+    /// Lower-cased names.
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl Seen {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.as_str())
+    }
+}
+
+/// Serves the canned (status, body) answers in order, one per connection, and sends back each
+/// request it read. A body starting with `{` goes out as JSON, any other as `text/plain`.
+pub fn stub(answers: Vec<(u16, &'static str)>) -> (String, mpsc::Receiver<Seen>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("addr"));
+    let (sent, received) = mpsc::channel();
+    thread::spawn(move || {
+        for (status, body) in answers {
+            let Ok((stream, _)) = listener.accept() else { return };
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("request line");
+            let mut headers = Vec::new();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).expect("header");
+                if header == "\r\n" || header.is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = header.trim_end().split_once(':') {
+                    let (name, value) = (name.trim().to_ascii_lowercase(), value.trim().to_string());
+                    if name == "content-length" {
+                        length = value.parse().expect("content-length");
+                    }
+                    headers.push((name, value));
+                }
+            }
+            let mut request_body = vec![0; length];
+            reader.read_exact(&mut request_body).expect("body");
+            let content_type = if body.starts_with('{') { "application/json" } else { "text/plain; charset=utf-8" };
+            let mut stream = reader.into_inner();
+            write!(
+                stream,
+                "HTTP/1.1 {status} Stub\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .expect("answer");
+            let _ = sent.send(Seen { line: line.trim_end().to_string(), headers, body: String::from_utf8(request_body).expect("utf-8") });
+        }
+    });
+    (base, received)
+}
+
+/// A fresh config root, removed on drop.
+pub struct TempDir {
+    pub path: PathBuf,
+}
+
+impl TempDir {
+    pub fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "tracker-cli-test-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).expect("temp dir");
+        TempDir { path }
+    }
+
+    pub fn env(&self) -> Env {
+        Env::from_pairs(&[("TRACKER_CONFIG_DIR", self.path.to_str().expect("utf-8 path"))])
+    }
+
+    pub fn store(&self) -> Store {
+        Store::open(&self.env()).expect("store")
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+pub fn profile(gateway: &str) -> Profile {
+    Profile {
+        gateway: gateway.to_string(),
+        api_key: "key-1".to_string(),
+        client_id: DEFAULT_CLIENT_ID.to_string(),
+        project: None,
+        projects: BTreeMap::new(),
+        on_behalf_of: None,
+    }
+}
+
+/// Runs the CLI: (exit code, stdout, stderr).
+pub fn run(env: &Env, argv: &[&str]) -> (i32, String, String) {
+    let argv: Vec<String> = argv.iter().map(|arg| arg.to_string()).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = crate::run(&argv, env, &mut out, &mut err);
+    (code, String::from_utf8(out).expect("utf-8"), String::from_utf8(err).expect("utf-8"))
+}

@@ -102,6 +102,9 @@ members = [
     # Demo-data seeder: drives a running fleet's public gateway API so the admin panel
     # shows deterministic data. No DB access, no workspace-crate dependencies.
     "tools/demoseed",
+    # The agent tracker's CLI (binary `tracker`): plain JSON over HTTP to the gateway, no
+    # workspace-crate dependencies.
+    "tools/tracker-cli",
     "tools/loadgen",
     "tools/admindiff",
     # External C# client generator (Step 2): scrapes the user-reachable API (runtime

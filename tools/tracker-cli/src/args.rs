@@ -1,0 +1,105 @@
+//! Hand-rolled argument parsing: command words, `--flag value` / `--flag=value`, bool flags,
+//! and `--` ending the flags.
+
+use crate::Fail;
+
+const VALUE_FLAGS: &[&str] = &["profile", "gateway", "api-key-file", "client-id", "project"];
+const BOOL_FLAGS: &[&str] = &["json"];
+/// Flags every command accepts.
+const GLOBAL_FLAGS: &[&str] = &["profile", "json"];
+
+#[derive(Debug, Default)]
+pub struct Args {
+    pub words: Vec<String>,
+    pub json: bool,
+    pub profile: Option<String>,
+    flags: Vec<(String, Option<String>)>,
+}
+
+pub fn parse(argv: &[String]) -> Result<Args, Fail> {
+    let mut args = Args::default();
+    let mut rest = argv.iter();
+    let mut words_only = false;
+    while let Some(arg) = rest.next() {
+        if words_only {
+            args.words.push(arg.clone());
+            continue;
+        }
+        if arg == "--" {
+            words_only = true;
+            continue;
+        }
+        let Some(flag) = arg.strip_prefix("--") else {
+            args.words.push(arg.clone());
+            continue;
+        };
+        let (name, inline) = match flag.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_string())),
+            None => (flag, None),
+        };
+        if BOOL_FLAGS.contains(&name) {
+            if inline.is_some() {
+                return Err(Fail::usage(format!("`--{name}` takes no value")));
+            }
+            args.flags.push((name.to_string(), None));
+        } else if VALUE_FLAGS.contains(&name) {
+            let value = match inline {
+                Some(value) => value,
+                None => match rest.next() {
+                    Some(value) if !value.starts_with("--") => value.clone(),
+                    _ => return Err(Fail::usage(format!("`--{name}` needs a value"))),
+                },
+            };
+            args.flags.push((name.to_string(), Some(value)));
+        } else {
+            return Err(Fail::usage(format!("unknown flag `--{name}`")));
+        }
+    }
+    args.json = args.flags.iter().any(|(name, _)| name == "json");
+    args.profile = args.value("profile")?.map(str::to_string);
+    Ok(args)
+}
+
+impl Args {
+    /// The flag's value; a value flag given twice is a usage error.
+    pub fn value(&self, name: &str) -> Result<Option<&str>, Fail> {
+        let mut given = self.flags.iter().filter(|(flag, _)| flag == name);
+        let first = given.next();
+        if given.next().is_some() {
+            return Err(Fail::usage(format!("`--{name}` given twice")));
+        }
+        Ok(first.and_then(|(_, value)| value.as_deref()))
+    }
+
+    pub fn require(&self, name: &str) -> Result<&str, Fail> {
+        self.value(name)?.ok_or_else(|| Fail::usage(format!("`--{name}` is required")))
+    }
+
+    /// Refuses any flag outside `allowed` and the global ones.
+    pub fn only(&self, allowed: &[&str]) -> Result<(), Fail> {
+        match self.flags.iter().find(|(name, _)| !GLOBAL_FLAGS.contains(&name.as_str()) && !allowed.contains(&name.as_str())) {
+            Some((name, _)) => Err(Fail::usage(format!("`--{name}` does not apply to this command"))),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The one remaining command word, named `what` in the error.
+pub fn one_word<'a>(rest: &[&'a str], what: &str) -> Result<&'a str, Fail> {
+    match rest {
+        [word] => Ok(word),
+        [] => Err(Fail::usage(format!("expected {what}"))),
+        [_, extra, ..] => Err(Fail::usage(format!("unexpected `{extra}`"))),
+    }
+}
+
+pub fn no_words(rest: &[&str]) -> Result<(), Fail> {
+    match rest.first() {
+        Some(extra) => Err(Fail::usage(format!("unexpected `{extra}`"))),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "args_tests.rs"]
+mod args_tests;

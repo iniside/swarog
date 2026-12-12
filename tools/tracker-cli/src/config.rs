@@ -1,0 +1,267 @@
+//! The config root, profiles and the `profile add|list|use` commands.
+//!
+//! Layout under the root: `config.json` (the default profile), `profiles/<name>.json`,
+//! `tokens/<name>.json` and `locks/<name>.refresh.lock`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::args::{self, Args};
+use crate::{emit, Ctx, Fail};
+
+pub const DEFAULT_CLIENT_ID: &str = "tracker-cli";
+
+/// The process environment, captured once so tests pass their own.
+#[derive(Debug, Clone, Default)]
+pub struct Env {
+    vars: BTreeMap<String, String>,
+}
+
+impl Env {
+    pub fn from_process() -> Self {
+        let vars = std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+        Env { vars: vars.collect() }
+    }
+
+    #[cfg(test)]
+    pub fn from_pairs(pairs: &[(&str, &str)]) -> Self {
+        Env { vars: pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect() }
+    }
+
+    /// The variable's value; an empty value counts as unset.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.vars.get(name).map(String::as_str).filter(|value| !value.is_empty())
+    }
+}
+
+/// `TRACKER_CONFIG_DIR`, else `swarog-tracker` under `%APPDATA%` (Windows), `$XDG_CONFIG_HOME`
+/// or `$HOME/.config`.
+pub fn root(env: &Env) -> Result<PathBuf, Fail> {
+    if let Some(dir) = env.get("TRACKER_CONFIG_DIR") {
+        return Ok(PathBuf::from(dir));
+    }
+    let appdata = if cfg!(windows) { env.get("APPDATA").map(PathBuf::from) } else { None };
+    appdata
+        .or_else(|| env.get("XDG_CONFIG_HOME").map(PathBuf::from))
+        .or_else(|| env.get("HOME").map(|home| Path::new(home).join(".config")))
+        .map(|base| base.join("swarog-tracker"))
+        .ok_or_else(|| Fail::failed("no config directory: set TRACKER_CONFIG_DIR"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    /// The gateway origin, no trailing slash; ops and `/accounts/oidc` are served under it.
+    pub gateway: String,
+    pub api_key: String,
+    pub client_id: String,
+    /// The default project key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Project key → project uuid.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_behalf_of: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_profile: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    pub fn open(env: &Env) -> Result<Self, Fail> {
+        Ok(Store { root: root(env)? })
+    }
+
+    pub fn profile_path(&self, name: &str) -> PathBuf {
+        self.root.join("profiles").join(format!("{name}.json"))
+    }
+
+    pub fn tokens_path(&self, name: &str) -> PathBuf {
+        self.root.join("tokens").join(format!("{name}.json"))
+    }
+
+    pub fn lock_path(&self, name: &str) -> PathBuf {
+        self.root.join("locks").join(format!("{name}.refresh.lock"))
+    }
+
+    pub fn settings(&self) -> Result<Settings, Fail> {
+        Ok(read_json(&self.root.join("config.json"))?.unwrap_or_default())
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<(), Fail> {
+        write_json(&self.root.join("config.json"), settings)
+    }
+
+    pub fn profile(&self, name: &str) -> Result<Option<Profile>, Fail> {
+        read_json(&self.profile_path(name))
+    }
+
+    pub fn save_profile(&self, name: &str, profile: &Profile) -> Result<(), Fail> {
+        write_json(&self.profile_path(name), profile)
+    }
+
+    pub fn profile_names(&self) -> Result<Vec<String>, Fail> {
+        let dir = self.root.join("profiles");
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(Fail::failed(format!("{}: {err}", dir.display()))),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(|err| Fail::failed(format!("{}: {err}", dir.display())))?.path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+                    names.push(stem.to_string());
+                }
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+}
+
+/// The parsed file, or `None` when it does not exist.
+pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Fail> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|err| Fail::failed(format!("{}: {err}", path.display()))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(Fail::failed(format!("{}: {err}", path.display()))),
+    }
+}
+
+/// Writes through a temporary file and a rename, so a parallel reader never sees half a file.
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), Fail> {
+    let io = |err: std::io::Error| Fail::failed(format!("{}: {err}", path.display()));
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(io)?;
+    }
+    let bytes = serde_json::to_vec_pretty(value).map_err(|err| Fail::failed(format!("{}: {err}", path.display())))?;
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    fs::write(&tmp, bytes).map_err(io)?;
+    fs::rename(&tmp, path).map_err(io)
+}
+
+/// Profile names become file names: letters, digits, `.`, `_` and `-`, not starting with `.`.
+pub fn valid_name(name: &str) -> Result<(), Fail> {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    if name.is_empty() || name.starts_with('.') || !name.chars().all(allowed) {
+        return Err(Fail::usage(format!("bad profile name `{name}`: use letters, digits, '.', '_' and '-'")));
+    }
+    Ok(())
+}
+
+/// The profile named by `--profile`, else `TRACKER_PROFILE`, else the default. A named profile
+/// that does not exist refuses; it never falls back to another account.
+pub fn select(ctx: &Ctx, store: &Store) -> Result<(String, Profile), Fail> {
+    let name = match ctx.profile.as_deref().or_else(|| ctx.env.get("TRACKER_PROFILE")) {
+        Some(name) => name.to_string(),
+        None => store.settings()?.default_profile.ok_or_else(|| {
+            Fail::failed("no profile chosen: pass --profile <name>, set TRACKER_PROFILE or run `tracker profile use <name>`")
+        })?,
+    };
+    valid_name(&name)?;
+    match store.profile(&name)? {
+        Some(profile) => Ok((name, profile)),
+        None => Err(Fail::failed(format!("no profile `{name}`: run `tracker profile add {name} --gateway <origin> --api-key-file <path>`"))),
+    }
+}
+
+fn origin(value: &str) -> Result<String, Fail> {
+    let origin = value.trim().trim_end_matches('/');
+    let host = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
+    match host {
+        Some(host) if !host.is_empty() => Ok(origin.to_string()),
+        _ => Err(Fail::usage(format!("`--gateway {value}`: expected an http:// or https:// origin"))),
+    }
+}
+
+pub fn profile_add(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["gateway", "api-key-file", "client-id", "project"])?;
+    let name = args::one_word(rest, "a profile name")?;
+    valid_name(name)?;
+    let gateway = origin(args.require("gateway")?)?;
+    let key_file = args.require("api-key-file")?;
+    let client_id = args.value("client-id")?.unwrap_or(DEFAULT_CLIENT_ID).to_string();
+    let project = args.value("project")?.map(str::to_string);
+    let api_key = fs::read_to_string(key_file).map_err(|err| Fail::failed(format!("{key_file}: {err}")))?.trim().to_string();
+    if api_key.is_empty() {
+        return Err(Fail::failed(format!("{key_file}: empty api key file")));
+    }
+    let store = Store::open(ctx.env)?;
+    if store.profile(name)?.is_some() {
+        return Err(Fail::failed(format!("profile `{name}` exists")));
+    }
+    let profile = Profile { gateway, api_key, client_id, project, projects: BTreeMap::new(), on_behalf_of: None };
+    store.save_profile(name, &profile)?;
+    let mut settings = store.settings()?;
+    let default = settings.default_profile.is_none();
+    if default {
+        settings.default_profile = Some(name.to_string());
+        store.save_settings(&settings)?;
+    }
+    let text = if default { format!("profile `{name}` added (default)") } else { format!("profile `{name}` added") };
+    emit(ctx, out, &text, &json!({ "profile": name, "default": default }))
+}
+
+pub fn profile_list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&[])?;
+    args::no_words(rest)?;
+    let store = Store::open(ctx.env)?;
+    let default = store.settings()?.default_profile;
+    let mut rows = Vec::new();
+    let mut lines = Vec::new();
+    for name in store.profile_names()? {
+        let Some(profile) = store.profile(&name)? else { continue };
+        let logged_in = store.tokens_path(&name).exists();
+        let is_default = default.as_deref() == Some(name.as_str());
+        lines.push(format!(
+            "{} {name}  {}  {}",
+            if is_default { "*" } else { " " },
+            profile.gateway,
+            if logged_in { "logged in" } else { "not logged in" }
+        ));
+        rows.push(json!({
+            "name": name,
+            "gateway": profile.gateway,
+            "client_id": profile.client_id,
+            "project": profile.project,
+            "default": is_default,
+            "logged_in": logged_in,
+        }));
+    }
+    let text = if lines.is_empty() { "no profiles: run `tracker profile add`".to_string() } else { lines.join("\n") };
+    emit(ctx, out, &text, &json!({ "default": default, "profiles": rows }))
+}
+
+pub fn profile_use(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&[])?;
+    let name = args::one_word(rest, "a profile name")?;
+    valid_name(name)?;
+    let store = Store::open(ctx.env)?;
+    if store.profile(name)?.is_none() {
+        return Err(Fail::failed(format!("no profile `{name}`")));
+    }
+    let mut settings = store.settings()?;
+    settings.default_profile = Some(name.to_string());
+    store.save_settings(&settings)?;
+    emit(ctx, out, &format!("default profile: {name}"), &json!({ "default": name }))
+}
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod config_tests;
