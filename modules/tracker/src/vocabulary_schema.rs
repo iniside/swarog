@@ -1,5 +1,6 @@
 //! The vocabulary writes, one function and one transaction each, every one answering a status and,
-//! for `ok`, `noop` and `stale`, the row's version. A kind's table comes from
+//! for `ok`, `noop` and `stale`, the row's version; a remap's `ok` also answers the count of items it
+//! rewrote. A kind's table comes from
 //! `tracker.vocabulary_table`, never from the caller's text.
 
 pub(crate) const VOCABULARY_DDL: &str = r#"
@@ -119,6 +120,81 @@ BEGIN
         out_status := 'ok';
         out_version := NULL;
     END IF;
+    RETURN NEXT;
+END;
+$$;
+
+-- A remap of an archived value onto a live one, or onto nothing for a flag or a priority. Lock order:
+-- the source row FOR SHARE (its archive committed before, so no writer gives an item the source), the
+-- target row FOR SHARE (an archive of it waits for this commit), then the items holding the source
+-- ORDER BY id FOR UPDATE, as the purge sweep and tracker.delete_project lock them, never the project
+-- row. Each item gets version + 1, the new value (flags replaced, deduped and sorted bytewise as
+-- items.rs stores them) and one history row by the operator with no actor.
+CREATE OR REPLACE FUNCTION tracker.remap_value(p_kind text, p_from text, p_to text, p_from_version integer,
+                                               p_operator text, p_reason text)
+RETURNS TABLE(out_status text, out_version integer, out_count bigint)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_table text := tracker.vocabulary_table(p_kind);
+    v_to text := nullif(p_to, '');
+    v_archived boolean;
+    v_target_archived boolean;
+    v_old tracker.items;
+    v_new tracker.items;
+BEGIN
+    IF p_reason NOT IN ('remap', 'rename') THEN
+        RAISE EXCEPTION 'tracker: no remap reason %', p_reason;
+    END IF;
+    EXECUTE format('SELECT version, archived FROM %s WHERE name = $1 FOR SHARE', v_table)
+        INTO out_version, v_archived USING p_from;
+    IF p_from = p_to THEN
+        out_status := 'same';
+    ELSIF out_version IS NULL THEN
+        out_status := 'gone';
+    ELSIF out_version <> p_from_version THEN
+        out_status := 'stale';
+    ELSIF NOT v_archived THEN
+        out_status := 'not-archived';
+    ELSIF v_to IS NULL AND p_kind = 'type' THEN
+        out_status := 'target';
+    ELSIF v_to IS NOT NULL THEN
+        EXECUTE format('SELECT archived FROM %s WHERE name = $1 FOR SHARE', v_table)
+            INTO v_target_archived USING v_to;
+        IF v_target_archived IS DISTINCT FROM false THEN
+            out_status := 'target';
+        END IF;
+    END IF;
+    IF out_status IS NOT NULL THEN
+        RETURN NEXT;
+        RETURN;
+    END IF;
+    PERFORM 1 FROM tracker.items i
+    WHERE (CASE p_kind WHEN 'type' THEN i.type = p_from WHEN 'priority' THEN i.priority = p_from
+                       ELSE i.flags @> ARRAY[p_from] END)
+    ORDER BY i.id FOR UPDATE;
+    out_count := 0;
+    FOR v_old IN
+        SELECT * FROM tracker.items i
+        WHERE (CASE p_kind WHEN 'type' THEN i.type = p_from WHEN 'priority' THEN i.priority = p_from
+                           ELSE i.flags @> ARRAY[p_from] END)
+        ORDER BY i.id
+    LOOP
+        UPDATE tracker.items i SET
+            type = CASE WHEN p_kind = 'type' THEN v_to ELSE i.type END,
+            priority = CASE WHEN p_kind = 'priority' THEN v_to ELSE i.priority END,
+            flags = CASE WHEN p_kind = 'flag'
+                         THEN ARRAY(SELECT DISTINCT f COLLATE "C" FROM unnest(array_replace(i.flags, p_from, v_to)) f
+                                    WHERE f IS NOT NULL ORDER BY 1)
+                         ELSE i.flags END,
+            version = i.version + 1,
+            updated_at = now()
+        WHERE i.id = v_old.id
+        RETURNING i.* INTO v_new;
+        INSERT INTO tracker.item_history (item_id, version, actor, at, reason, changes, operator)
+        VALUES (v_new.id, v_new.version, NULL, v_new.updated_at, p_reason, tracker.item_changes(v_old, v_new), p_operator);
+        out_count := out_count + 1;
+    END LOOP;
+    out_status := 'ok';
     RETURN NEXT;
 END;
 $$;"#;

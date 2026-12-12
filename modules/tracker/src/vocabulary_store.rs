@@ -3,6 +3,7 @@
 //! kind maps to its own table, so a table name never comes from input. The name and description caps repeat the `CHECK`s of the
 //! vocabulary tables (`schema.rs`); the count caps count archived rows too.
 
+use pgpipe::tokio_postgres::error::SqlState;
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
@@ -119,6 +120,16 @@ pub(crate) enum Outcome {
     InUse,
     /// A delete of a value not archived.
     Live,
+    /// A remap rewrote this many items.
+    Remapped(i64),
+    /// A remap of a value not archived.
+    NotArchived,
+    /// A remap onto an unknown or archived value, or a type onto none.
+    BadTarget,
+    /// A remap of a value onto itself.
+    SameValue,
+    /// A remap that hit its lock or statement timeout; it wrote nothing ("items busy, retry").
+    Busy,
     Unexpected(String),
 }
 
@@ -134,6 +145,9 @@ fn outcome(row: &Row) -> Outcome {
         ("noop", _) => Outcome::NoOp,
         ("in-use", _) => Outcome::InUse,
         ("live", _) => Outcome::Live,
+        ("not-archived", _) => Outcome::NotArchived,
+        ("target", _) => Outcome::BadTarget,
+        ("same", _) => Outcome::SameValue,
         _ => Outcome::Unexpected(status),
     }
 }
@@ -200,4 +214,48 @@ pub(crate) async fn delete(pipe: &Pipe, kind: Kind, name: &str, version: i32) ->
         )
         .await?;
     Ok(outcome(&row))
+}
+
+/// How long a remap waits for a lock, past which it rolls back and answers [`Outcome::Busy`].
+pub(crate) const REMAP_LOCK_TIMEOUT: &str = "5s";
+/// How long one statement of a remap may run, past which it rolls back and answers [`Outcome::Busy`].
+pub(crate) const REMAP_STATEMENT_TIMEOUT: &str = "5min";
+
+/// Moves every item holding the archived value `from` (at `from_version`) to the live value `to`,
+/// or clears it for an empty `to` (a flag or a priority), in one transaction of its own with the
+/// remap timeouts, each item recording `operator` as the writer.
+pub(crate) async fn remap(
+    pipe: &Pipe,
+    kind: Kind,
+    from: &str,
+    to: &str,
+    from_version: i32,
+    operator: &str,
+) -> Result<Outcome, Error> {
+    let mut conn = pipe.transaction().await?;
+    let tx = conn.transaction().await.map_err(Error::Db)?;
+    let timeouts = format!(
+        "SET LOCAL lock_timeout = '{REMAP_LOCK_TIMEOUT}'; SET LOCAL statement_timeout = '{REMAP_STATEMENT_TIMEOUT}'"
+    );
+    tx.batch_execute(&timeouts).await.map_err(Error::Db)?;
+    let answer = tx
+        .query_one(
+            "SELECT * FROM tracker.remap_value($1, $2, $3, $4, $5, 'remap')",
+            &[&kind.as_str(), &from, &to, &from_version, &operator],
+        )
+        .await;
+    let row = match answer {
+        Ok(row) => row,
+        Err(e) if matches!(e.code(), Some(code) if *code == SqlState::LOCK_NOT_AVAILABLE || *code == SqlState::QUERY_CANCELED) => {
+            return Ok(Outcome::Busy);
+        }
+        Err(e) => return Err(Error::Db(e)),
+    };
+    let status: String = row.get(0);
+    let outcome = match status.as_str() {
+        "ok" => Outcome::Remapped(row.get(2)),
+        _ => outcome(&row),
+    };
+    tx.commit().await.map_err(Error::Db)?;
+    Ok(outcome)
 }

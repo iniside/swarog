@@ -31,7 +31,8 @@ use crate::vocabulary_schema::VOCABULARY_DDL;
 ///
 /// A project's delete is `tracker.delete_project`, so whatever refers to its items goes in that one
 /// transaction: their comments by cascade, and every link from or to one of them, which has no foreign
-/// key. Its `FOR UPDATE` waits for every write holding the row `FOR KEY SHARE` or `FOR NO KEY UPDATE`.
+/// key. Its `FOR UPDATE` waits for every write holding the row `FOR KEY SHARE` or `FOR NO KEY UPDATE`;
+/// it then locks the project's items in id order, the order of a vocabulary remap.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS tracker;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA tracker;
@@ -133,6 +134,9 @@ DECLARE
     v_items text[];
 BEGIN
     PERFORM 1 FROM tracker.projects WHERE id = p_id FOR UPDATE;
+    -- In id order, as a vocabulary remap and the purge sweep lock items, so a remap over these items
+    -- and this delete wait for each other instead of deadlocking.
+    PERFORM 1 FROM tracker.items WHERE project_id = p_id ORDER BY id FOR UPDATE;
     SELECT coalesce(array_agg(id::text), '{}') INTO v_items FROM tracker.items WHERE project_id = p_id;
     -- In id order, so two deletes of projects linked to each other lock their shared links in one
     -- order and the second waits instead of deadlocking.

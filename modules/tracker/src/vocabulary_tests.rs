@@ -320,7 +320,8 @@ async fn an_add_holds_the_table_lock_so_a_concurrent_add_waits() {
 async fn the_vocabulary_and_a_refusal_order_a_position_tie_bytewise() {
     let f = fixture().await;
     f.clear_test_values().await;
-    // A collation that skips the hyphen puts "vt-ab" first, a bytewise one "vt-a-c".
+    // A collation that skips hyphens (glibc en_US.UTF-8) puts "vt-ab" first, a bytewise one "vt-a-c", so
+    // this catches a missing COLLATE "C" only on a host with such a collation, not under English_Europe.1252.
     f.insert_value("tracker.types", "vt-ab", 2, false).await;
     f.insert_value("tracker.types", "vt-a-c", 2, false).await;
     let read = f.projects.vocabulary(who(BOB)).await;
@@ -331,4 +332,324 @@ async fn the_vocabulary_and_a_refusal_order_a_position_tie_bytewise() {
     assert_eq!(types[1..4], ["bug", "vt-a-c", "vt-ab"]);
     let err = refused.unwrap_err();
     assert!(err.msg.contains("feature, bug, vt-a-c, vt-ab, limit"), "{}", err.msg);
+}
+
+type HistoryRow = (String, i64, Option<String>, String, String, String, Option<String>);
+type ItemRow = (String, i64, String, Option<String>, Vec<String>);
+
+const OPERATOR: &str = "op-ada";
+
+impl Fixture {
+    async fn history(&self) -> Vec<HistoryRow> {
+        let rows = self
+            .pipe
+            .query(
+                "SELECT item_id::text, version, actor::text, at::text, reason, changes::text, operator \
+                 FROM tracker.item_history ORDER BY item_id, version",
+                &[],
+            )
+            .await
+            .unwrap();
+        rows.iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5), r.get(6))).collect()
+    }
+
+    async fn item_rows(&self) -> Vec<ItemRow> {
+        let rows = self
+            .pipe
+            .query("SELECT id::text, version, type, priority, flags FROM tracker.items ORDER BY id", &[])
+            .await
+            .unwrap();
+        rows.iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4))).collect()
+    }
+
+    /// Remaps `from` at its current version.
+    async fn remap(&self, kind: Kind, from: &str, to: &str) -> Outcome {
+        let version = self.value_version(kind, from).await;
+        store::remap(&self.pipe, kind, from, to, version, OPERATOR).await.unwrap()
+    }
+
+    /// An item of type `item_type` with the id `id`, written straight into the table.
+    async fn insert_item(&self, id: &str, project: &str, n: i64, item_type: &str) {
+        self.pipe
+            .execute(
+                "INSERT INTO tracker.items (id, project_id, n, title, type) VALUES ($1::uuid, $2::uuid, $3, 'held', $4)",
+                &[(&id, Type::TEXT), (&project, Type::TEXT), (&n, Type::INT8), (&item_type, Type::TEXT)],
+            )
+            .await
+            .unwrap();
+    }
+}
+
+/// Waits until a backend running a statement containing `text` waits for a lock.
+async fn lock_waiter(text: &str) {
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let pattern = format!("%{text}%");
+    for _ in 0..200 {
+        let (waiting,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1 AND pid <> pg_backend_pid()",
+        )
+        .bind(&pattern)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("no statement like {text} waits for a lock");
+}
+
+fn sqlstate(e: &sqlx::Error) -> Option<String> {
+    e.as_database_error().and_then(|d| d.code()).map(|c| c.to_string())
+}
+
+#[tokio::test]
+async fn a_remap_rewrites_the_items_of_every_project_with_one_history_row_by_the_operator() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-src", 40).await;
+    f.add_value(Kind::Type, "vt-dst", 41).await;
+    let private = f.voc_project().await;
+    let public = f.create(ALICE, "VOP", true).await.unwrap().id;
+    let a = f.item_with(&private, "alpha hare", "vt-src", "", &[]).await.unwrap();
+    f.item_with(&public, "beta caracal", "vt-src", "", &[]).await.unwrap();
+    let other = f.item_with(&private, "gamma okapi", "bug", "", &[]).await.unwrap();
+    f.archive_value(Kind::Type, "vt-src", true).await;
+    let history_before = f.history().await;
+    let remapped = f.remap(Kind::Type, "vt-src", "vt-dst").await;
+    let history_after = f.history().await;
+    let items = f.item_rows().await;
+    let none = String::new;
+    let stale = (&f.projects as &dyn Items)
+        .set_fields(
+            who(ALICE),
+            a.key.clone(),
+            a.version,
+            "alpha hare renamed".into(),
+            none(),
+            none(),
+            none(),
+            Vec::new(),
+            none(),
+            none(),
+            none(),
+            Vec::new(),
+            none(),
+            none(),
+        )
+        .await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!(remapped, Outcome::Remapped(2));
+    let kept: Vec<&HistoryRow> = history_after.iter().filter(|row| history_before.contains(row)).collect();
+    assert_eq!(kept.len(), history_before.len(), "an earlier history row changed");
+    let added: Vec<&HistoryRow> = history_after.iter().filter(|row| !history_before.contains(row)).collect();
+    assert_eq!(added.len(), 2, "{added:?}");
+    for row in added {
+        assert_eq!(
+            (row.1, row.2.as_deref(), row.4.as_str(), row.5.as_str(), row.6.as_deref()),
+            (2, None, "remap", r#"{"type": ["vt-src", "vt-dst"]}"#, Some(OPERATOR))
+        );
+    }
+    let mut types: Vec<(i64, &str)> = items.iter().map(|it| (it.1, it.2.as_str())).collect();
+    types.sort();
+    assert_eq!(types, [(1, "bug"), (2, "vt-dst"), (2, "vt-dst")]);
+    assert_eq!(other.version, 1);
+    assert_eq!(stale.unwrap_err().status, Status::Conflict);
+}
+
+#[tokio::test]
+async fn a_flag_remap_dedupes_and_sorts_and_an_empty_target_clears_a_flag_or_a_priority() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    for (kind, name) in [(Kind::Flag, "vt-fz"), (Kind::Flag, "vt-fa"), (Kind::Flag, "vt-fm"), (Kind::Priority, "vt-pz")] {
+        f.add_value(kind, name, 40).await;
+    }
+    f.add_value(Kind::Type, "vt-tz", 40).await;
+    let p = f.voc_project().await;
+    f.item_with(&p, "alpha hare", "bug", "", &["vt-fa", "vt-fz"]).await.unwrap();
+    f.item_with(&p, "beta caracal", "bug", "vt-pz", &["vt-fm", "vt-fz"]).await.unwrap();
+    for (kind, name) in [(Kind::Flag, "vt-fz"), (Kind::Flag, "vt-fm"), (Kind::Priority, "vt-pz"), (Kind::Type, "vt-tz")] {
+        f.archive_value(kind, name, true).await;
+    }
+    let onto_flag = f.remap(Kind::Flag, "vt-fz", "vt-fa").await;
+    let after_flag = f.item_rows().await;
+    let cleared_flag = f.remap(Kind::Flag, "vt-fm", "").await;
+    let cleared_priority = f.remap(Kind::Priority, "vt-pz", "").await;
+    let no_type = f.remap(Kind::Type, "vt-tz", "").await;
+    let after_clear = f.item_rows().await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!(onto_flag, Outcome::Remapped(2));
+    let mut flags: Vec<Vec<String>> = after_flag.into_iter().map(|it| it.4).collect();
+    flags.sort();
+    assert_eq!(flags, [vec!["vt-fa".to_string()], vec!["vt-fa".to_string(), "vt-fm".to_string()]]);
+    assert_eq!((cleared_flag, cleared_priority, no_type), (Outcome::Remapped(1), Outcome::Remapped(1), Outcome::BadTarget));
+    let mut cleared: Vec<(i64, Option<String>, Vec<String>)> = after_clear.into_iter().map(|it| (it.1, it.3, it.4)).collect();
+    cleared.sort();
+    assert_eq!(cleared, [(2, None, vec!["vt-fa".to_string()]), (4, None, vec!["vt-fa".to_string()])]);
+}
+
+#[tokio::test]
+async fn a_remap_refuses_a_live_source_a_bad_target_itself_and_a_stale_version() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    for name in ["vt-live", "vt-old", "vt-dst", "vt-arch"] {
+        f.add_value(Kind::Type, name, 40).await;
+    }
+    let p = f.voc_project().await;
+    f.item_with(&p, "alpha hare", "vt-live", "", &[]).await.unwrap();
+    f.item_with(&p, "beta caracal", "vt-old", "", &[]).await.unwrap();
+    f.archive_value(Kind::Type, "vt-old", true).await;
+    f.archive_value(Kind::Type, "vt-arch", true).await;
+    let items_before = f.item_rows().await;
+    let history_before = f.history().await;
+    let remap = |from: &'static str, to: &'static str, version| store::remap(&f.pipe, Kind::Type, from, to, version, OPERATOR);
+    let answers = [
+        remap("vt-live", "vt-dst", 1).await.unwrap(),
+        remap("vt-old", "vt-none", 2).await.unwrap(),
+        remap("vt-old", "vt-arch", 2).await.unwrap(),
+        remap("vt-old", "vt-old", 2).await.unwrap(),
+        remap("vt-old", "vt-dst", 1).await.unwrap(),
+        remap("vt-absent", "vt-dst", 1).await.unwrap(),
+        remap("vt-old", "", 2).await.unwrap(),
+    ];
+    let items_after = f.item_rows().await;
+    let history_after = f.history().await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!(
+        answers,
+        [
+            Outcome::NotArchived,
+            Outcome::BadTarget,
+            Outcome::BadTarget,
+            Outcome::SameValue,
+            Outcome::Stale(2),
+            Outcome::Gone,
+            Outcome::BadTarget,
+        ]
+    );
+    assert_eq!((items_after, history_after), (items_before, history_before));
+}
+
+#[tokio::test]
+async fn a_remap_with_no_items_rewrites_none_and_writes_no_history() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-src", 40).await;
+    f.add_value(Kind::Type, "vt-dst", 41).await;
+    let p = f.voc_project().await;
+    f.item_with(&p, "alpha hare", "bug", "", &[]).await.unwrap();
+    f.archive_value(Kind::Type, "vt-src", true).await;
+    let history_before = f.history().await;
+    let remapped = f.remap(Kind::Type, "vt-src", "vt-dst").await;
+    let history_after = f.history().await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!(remapped, Outcome::Remapped(0));
+    assert_eq!(history_after, history_before);
+}
+
+#[tokio::test]
+async fn an_archive_of_the_target_waits_for_the_remap_holding_it() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-src", 40).await;
+    f.add_value(Kind::Type, "vt-dst", 41).await;
+    let p = f.voc_project().await;
+    f.item_with(&p, "alpha hare", "vt-src", "", &[]).await.unwrap();
+    f.archive_value(Kind::Type, "vt-src", true).await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.items WHERE type = 'vt-src' FOR UPDATE").execute(&mut *holder).await.unwrap();
+    let pipe = f.pipe.clone();
+    let remap = tokio::spawn(async move { store::remap(&pipe, Kind::Type, "vt-src", "vt-dst", 2, OPERATOR).await });
+    lock_waiter("tracker.remap_value").await;
+    let mut archiver = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '300ms'").execute(&mut *archiver).await.unwrap();
+    let blocked = sqlx::query("SELECT * FROM tracker.set_value_archived('type', 'vt-dst', 1, true)").execute(&mut *archiver).await;
+    archiver.rollback().await.unwrap();
+    holder.rollback().await.unwrap();
+    let remapped = remap.await.unwrap().unwrap();
+    let archived = f.archive_value(Kind::Type, "vt-dst", true).await;
+    let items = f.item_rows().await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!(sqlstate(&blocked.unwrap_err()).as_deref(), Some("55P03"));
+    assert_eq!((remapped, archived), (Outcome::Remapped(1), Outcome::Ok));
+    assert_eq!(items[0].2, "vt-dst");
+}
+
+#[tokio::test]
+async fn a_remap_blocked_past_its_lock_timeout_is_busy_and_writes_nothing() {
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-src", 40).await;
+    f.add_value(Kind::Type, "vt-dst", 41).await;
+    let p = f.voc_project().await;
+    f.item_with(&p, "alpha hare", "vt-src", "", &[]).await.unwrap();
+    let held = f.item_with(&p, "beta caracal", "vt-src", "", &[]).await.unwrap();
+    f.archive_value(Kind::Type, "vt-src", true).await;
+    let items_before = f.item_rows().await;
+    let history_before = f.history().await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.items WHERE title = $1 FOR UPDATE")
+        .bind(&held.title)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let busy = f.remap(Kind::Type, "vt-src", "vt-dst").await;
+    holder.rollback().await.unwrap();
+    let items_after = f.item_rows().await;
+    let history_after = f.history().await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!(busy, Outcome::Busy);
+    assert_eq!((items_after, history_after), (items_before, history_before));
+}
+
+#[tokio::test]
+async fn a_project_delete_and_a_remap_over_the_same_items_both_finish() {
+    // The remap locks LO, then waits for MID; the delete must not take HI (first in its scan) before LO.
+    const LO: &str = "00000000-0000-4000-8000-000000000001";
+    const MID: &str = "00000000-0000-4000-8000-000000000080";
+    const HI: &str = "00000000-0000-4000-8000-0000000000ff";
+    let f = fixture().await;
+    f.clear_test_values().await;
+    f.add_value(Kind::Type, "vt-src", 40).await;
+    f.add_value(Kind::Type, "vt-dst", 41).await;
+    let doomed = f.voc_project().await;
+    let kept = f.create(ALICE, "VOP", true).await.unwrap().id;
+    f.insert_item(HI, &doomed, 1001, "vt-src").await;
+    f.insert_item(LO, &doomed, 1002, "vt-src").await;
+    f.insert_item(MID, &kept, 1001, "vt-src").await;
+    f.archive_value(Kind::Type, "vt-src", true).await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE").bind(MID).execute(&mut *holder).await.unwrap();
+    let pipe = f.pipe.clone();
+    let remap = tokio::spawn(async move { store::remap(&pipe, Kind::Type, "vt-src", "vt-dst", 2, OPERATOR).await });
+    lock_waiter("tracker.remap_value").await;
+    let deleter = pool.clone();
+    let id = doomed.clone();
+    let delete = tokio::spawn(async move {
+        let mut tx = deleter.begin().await?;
+        sqlx::query("SET LOCAL lock_timeout = '20s'").execute(&mut *tx).await?;
+        let (deleted,): (bool,) = sqlx::query_as("SELECT tracker.delete_project($1::uuid)").bind(&id).fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+        Ok::<bool, sqlx::Error>(deleted)
+    });
+    lock_waiter("tracker.delete_project").await;
+    holder.rollback().await.unwrap();
+    let remapped = remap.await.unwrap();
+    let deleted = delete.await.unwrap();
+    let items = f.item_rows().await;
+    f.clear_items().await;
+    f.clear_test_values().await;
+    assert_eq!(remapped.unwrap(), Outcome::Remapped(3));
+    assert!(deleted.unwrap());
+    assert_eq!(items, [(MID.to_string(), 2, "vt-dst".to_string(), None, Vec::new())]);
 }
