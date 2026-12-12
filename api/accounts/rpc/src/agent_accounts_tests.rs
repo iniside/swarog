@@ -38,6 +38,11 @@ impl AgentAccounts for Served {
         self.answer.clone()
     }
 
+    async fn delete_agent(&self, identity: Identity, agent_id: String) -> Result<(), Error> {
+        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("delete {agent_id}"))));
+        self.answer.clone().map(|_| ())
+    }
+
     async fn issue_agent_session(&self, identity: Identity, agent_id: String, client_id: String) -> Result<Session, Error> {
         self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("issue {agent_id} {client_id}"))));
         self.answer.clone().map(|a| Session {
@@ -104,7 +109,7 @@ async fn create_and_list_round_trip_over_the_edge_with_the_caller() {
 }
 
 #[tokio::test]
-async fn disable_enable_and_issue_carry_the_agent_and_client_over_the_edge() {
+async fn disable_enable_issue_and_delete_carry_the_agent_and_client_over_the_edge() {
     let peer = served(Ok(summary()));
     let (agents, _ctx, running) = over_edge(peer.clone()).await;
     let agent = summary().id;
@@ -112,10 +117,12 @@ async fn disable_enable_and_issue_carry_the_agent_and_client_over_the_edge() {
     let disabled = agents.disable_agent(Identity::user(PARENT), agent.clone()).await;
     let enabled = agents.enable_agent(Identity::user(PARENT), agent.clone()).await;
     let issued = agents.issue_agent_session(Identity::user(PARENT), agent.clone(), "dev-game".into()).await;
+    let deleted = agents.delete_agent(Identity::user(PARENT), agent.clone()).await;
     running.close();
 
     assert_eq!(disabled.unwrap(), summary());
     assert_eq!(enabled.unwrap(), summary());
+    deleted.unwrap();
     let issued = issued.unwrap();
     assert_eq!(
         (issued.user_id.as_str(), issued.token.as_str(), issued.refresh_token.as_str(), issued.access_expires_in_secs),
@@ -128,7 +135,8 @@ async fn disable_enable_and_issue_carry_the_agent_and_client_over_the_edge() {
         vec![
             (caller.clone(), Some(format!("disable {agent}"))),
             (caller.clone(), Some(format!("enable {agent}"))),
-            (caller, Some(format!("issue {agent} dev-game"))),
+            (caller.clone(), Some(format!("issue {agent} dev-game"))),
+            (caller, Some(format!("delete {agent}"))),
         ],
         "the peer receives the caller, the agent id and the client id as sent"
     );
@@ -162,6 +170,7 @@ async fn remote_factories_routes_every_op_under_accounts_agents() {
         agent_ops,
         vec![
             (accountsapi::agent_accounts_rpc::METHOD_CREATE_AGENT.to_string(), "POST".to_string(), "/accounts/agents".to_string()),
+            (accountsapi::agent_accounts_rpc::METHOD_DELETE_AGENT.to_string(), "POST".to_string(), "/accounts/agents/delete".to_string()),
             (accountsapi::agent_accounts_rpc::METHOD_DISABLE_AGENT.to_string(), "POST".to_string(), "/accounts/agents/disable".to_string()),
             (accountsapi::agent_accounts_rpc::METHOD_ENABLE_AGENT.to_string(), "POST".to_string(), "/accounts/agents/enable".to_string()),
             (accountsapi::agent_accounts_rpc::METHOD_ISSUE_AGENT_SESSION.to_string(), "POST".to_string(), "/accounts/agents/session".to_string()),

@@ -1472,10 +1472,10 @@ impl Service {
         })
     }
 
-    /// Erases one user in ONE transaction: consume the ticket, reserve the handle
-    /// permanently, write the receipt, delete the user row — whose cascades take its
-    /// identities, token families, refresh tokens and remaining ticket — and append
-    /// `user.deleted`.
+    /// Erases one user and its agents in ONE transaction: consume the ticket, then for each
+    /// agent and last the user reserve the handle permanently, write the receipt, delete the
+    /// user row — whose cascades take its identities, token families, refresh tokens and
+    /// remaining ticket — and append `user.deleted`.
     ///
     /// The user revocation shares this transaction with the append, and a consumer
     /// becomes eligible for an event only once the appending transaction is globally
@@ -1523,7 +1523,7 @@ impl Service {
             return replay.ok_or_else(|| Error::not_found(TICKET_NOT_FOUND));
         };
 
-        let receipt = match self.delete_user_steps(&mut tx, &user_id, ticket).await {
+        let receipt = match self.delete_user_and_agents_tx(&mut tx, &user_id, ticket).await {
             Ok(receipt) => receipt,
             Err(err) => {
                 tx.rollback().await.ok();
@@ -1532,6 +1532,23 @@ impl Service {
         };
         tx.commit().await.map_err(internal)?;
         Ok(receipt)
+    }
+
+    /// Deletes `user_id`'s agents, each with its own receipt and `user.deleted`, then the user,
+    /// taking the user row, then its agents' rows by id, before any write. An agent's receipt
+    /// carries a generated ticket: no user ticket ever names it.
+    async fn delete_user_and_agents_tx(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        user_id: &str,
+        ticket: &str,
+    ) -> Result<accountsapi::DeleteReceipt, Error> {
+        self.store.lock_user_row_tx(tx, user_id).await.map_err(internal)?;
+        let agents = self.store.lock_agents_of_tx(tx, user_id).await.map_err(internal)?;
+        for agent in &agents {
+            self.delete_user_steps(tx, agent, &store::new_token()).await?;
+        }
+        self.delete_user_steps(tx, user_id, ticket).await
     }
 
     /// The writes of a deletion, in the order they depend on each other: the reservation
@@ -1879,6 +1896,7 @@ impl accountsapi::Auth for Service {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
+        self.refuse_agent(pid).await?;
         let verified = self.verify_credential(&provider, &credential).await?;
         self.link_identity(pid, &provider, &verified.subject).await?;
         self.me_view(pid).await
@@ -1892,6 +1910,7 @@ impl accountsapi::Auth for Service {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
+        self.refuse_agent(pid).await?;
         let minted = self
             .store
             .upsert_delete_ticket(pid, &store::new_token())
@@ -1922,6 +1941,7 @@ impl accountsapi::Auth for Service {
         if !delete_ticket_within_cap(&ticket) {
             return Err(Error::invalid("ticket too long"));
         }
+        self.refuse_agent(pid).await?;
         self.delete_user_atomic(pid, &ticket).await
     }
 }
@@ -2041,9 +2061,27 @@ impl accountsapi::AgentAccounts for Service {
         tx.commit().await.map_err(internal)?;
         Ok(session)
     }
+
+    async fn delete_agent(&self, identity: Identity, agent_id: String) -> Result<(), Error> {
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        self.lock_own_agent_tx(&mut tx, &identity, &agent_id).await?;
+        self.delete_user_steps(&mut tx, &agent_id, &store::new_token()).await?;
+        tx.commit().await.map_err(internal)?;
+        Ok(())
+    }
 }
 
 impl Service {
+    /// `Forbidden` when `user_id` is an agent: an agent holds no credential and is deleted only
+    /// by its parent. Being an agent never changes, so no lock is needed.
+    async fn refuse_agent(&self, user_id: &str) -> Result<(), Error> {
+        let mut conn = self.store.pool.acquire().await.map_err(internal)?;
+        if self.store.parent_of_tx(&mut conn, user_id).await.map_err(internal)?.is_some() {
+            return Err(Error::forbidden(AGENT_HAS_NO_CREDENTIALS));
+        }
+        Ok(())
+    }
+
     /// Takes the caller's user row, then the row of its agent `agent_id`, FOR UPDATE on
     /// `conn`, answering the caller's id: no caller identity is `Invalid`, an agent caller
     /// `Forbidden`, and an `agent_id` that is not the caller's agent `NotFound`.
@@ -2091,6 +2129,9 @@ impl Service {
         Ok(agent_summary(row, suspended))
     }
 }
+
+/// The `Forbidden` message of an agent caller linking a login or deleting itself.
+const AGENT_HAS_NO_CREDENTIALS: &str = "an agent cannot link a login or delete itself";
 
 /// The `NotFound` message of an agent id that is not one of the caller's agents.
 const AGENT_NOT_FOUND: &str = "agent not found";

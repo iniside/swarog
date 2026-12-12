@@ -525,8 +525,8 @@ pub trait Auth: Send + Sync {
     /// identity the caller already owns is an idempotent success; an identity owned by
     /// ANOTHER user is `Conflict` (409) — accounts are never merged. A guest user
     /// gaining its first non-guest identity emits `user.promoted` durably, in the
-    /// transaction that writes the identity. Answers with the caller's refreshed
-    /// view. 200.
+    /// transaction that writes the identity. An agent caller is `Forbidden` (403): an agent
+    /// holds no login. Answers with the caller's refreshed view. 200.
     #[http(verb = "POST", path = "/accounts/link", auth = "user", success = 200)]
     async fn link(&self, identity: Identity, provider: String, credential: String) -> Result<MeView, Error>;
 
@@ -535,8 +535,8 @@ pub trait Auth: Send + Sync {
     /// server-minted, short-lived, and UPSERTED: a user that already holds a live
     /// ticket gets that SAME ticket back instead of a second one, so a client repeating
     /// this call can never invalidate the ticket it already showed its user. Not
-    /// `#[retry_safe]` — minting is a mutation; the upsert is what makes a repeat safe.
-    /// 200.
+    /// `#[retry_safe]` — minting is a mutation; the upsert is what makes a repeat safe. An
+    /// agent caller is `Forbidden` (403): only its parent deletes it. 200.
     #[http(verb = "POST", path = "/accounts/delete/begin", auth = "user", success = 200)]
     async fn begin_delete(&self, identity: Identity) -> Result<DeleteTicket, Error>;
 
@@ -545,7 +545,9 @@ pub trait Auth: Send + Sync {
     /// is written and its token families deleted, the user row is deleted — cascading its
     /// identities — and `user.deleted` is appended, ALL in one transaction. An unknown
     /// ticket, an expired one, and one belonging to another user are the same `NotFound` (404),
-    /// never `Forbidden` — a 403 would confirm the ticket exists.
+    /// never `Forbidden` — a 403 would confirm the ticket exists. The caller's agents are
+    /// deleted first in the same transaction, each with its own receipt, revocation and
+    /// `user.deleted`; an agent caller is `Forbidden` (403).
     ///
     /// `#[retry_safe]` covers exactly one replay: the gateway→accounts **internal-edge**
     /// replay after a reconnect (`opsapi::RetryMode::OnceAfterReconnect`), which the
@@ -571,7 +573,7 @@ pub struct AgentSummary {
 }
 
 /// The agent accounts a user owns: non-human user accounts (no identity, no
-/// `user.registered`) the parent creates, lists, disables, enables and issues sessions for.
+/// `user.registered`) the parent creates, lists, disables, enables, deletes and issues sessions for.
 /// Every op is `auth = "user"`; a caller that is itself an agent is `Forbidden` ("an agent
 /// cannot own agents"), and an `agent_id` that is not one of the caller's agents is `NotFound`
 /// (404), never `Forbidden`.
@@ -603,6 +605,12 @@ pub trait AgentAccounts: Send + Sync {
     #[http(verb = "POST", path = "/accounts/agents/enable", auth = "user", success = 200, body_names(agent_id = "agentId"))]
     #[retry_safe]
     async fn enable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error>;
+
+    /// Deletes the caller's agent in one transaction, as `Auth::delete_account` deletes a user:
+    /// its handle reserved for good, a receipt, a user revocation, its token families and
+    /// `user.deleted`. Not `#[retry_safe]`: a repeat finds no agent and is `NotFound`. 204.
+    #[http(verb = "POST", path = "/accounts/agents/delete", auth = "user", success = 204, body_names(agent_id = "agentId"))]
+    async fn delete_agent(&self, identity: Identity, agent_id: String) -> Result<(), Error>;
 
     /// Mints a session for the caller's agent under `client_id`, a public client listing
     /// `refresh_token`; any other client is `Invalid` (400). Each call is a new token family,

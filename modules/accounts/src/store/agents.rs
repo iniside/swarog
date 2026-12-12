@@ -89,6 +89,20 @@ impl Store {
             .collect())
     }
 
+    /// Takes the user rows of `parent_id`'s agents FOR UPDATE, ordered by id, answering their ids.
+    pub async fn lock_agents_of_tx(&self, conn: &mut PgConnection, parent_id: &str) -> Result<Vec<String>, sqlx::Error> {
+        if !is_canonical_uuid(parent_id) {
+            return Ok(Vec::new());
+        }
+        sqlx::query_scalar(
+            "SELECT u.id::text FROM accounts.agents a JOIN accounts.users u ON u.id = a.agent_id \
+              WHERE a.parent_id = $1::uuid ORDER BY u.id FOR UPDATE OF u",
+        )
+        .bind(parent_id)
+        .fetch_all(&mut *conn)
+        .await
+    }
+
     /// The parent of `user_id`, or `None` when it is not an agent.
     pub async fn parent_of_tx(
         &self,

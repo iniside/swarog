@@ -480,3 +480,145 @@ async fn delete_ticket_within_cap_rejects_over_cap_before_store_contact() {
         "an over-cap ticket must be rejected without ever reaching the (unreachable) store"
     );
 }
+
+
+// ============================================================================
+// Agents: a parent's delete takes its agents first, a parent deletes one agent, and an
+// agent can neither delete itself nor link a login.
+// ============================================================================
+
+async fn agent_family(svc: &Service, name: &str) -> (String, Vec<accountsapi::AgentSummary>) {
+    use accountsapi::AgentAccounts as _;
+    let pid = svc
+        .register(format!("{name}-{}@test.local", suffix()), "pw".into(), name.into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
+    let mut agents = Vec::new();
+    for bot in ["BotA", "BotB"] {
+        agents.push(svc.create_agent(Identity::user(&pid), bot.into()).await.unwrap());
+    }
+    (pid, agents)
+}
+
+fn family_cleanup(pool: &PgPool, pid: &str, agents: &[accountsapi::AgentSummary]) -> DbGuard {
+    let pool = pool.clone();
+    let mut ids: Vec<String> = agents.iter().map(|a| a.id.clone()).collect();
+    ids.push(pid.to_string());
+    on_drop(move || async move {
+        for id in &ids {
+            let _ = asyncevents::testing::cleanup_events(&pool, "user_id", id).await;
+            cleanup_user(&pool, id).await;
+        }
+    })
+}
+
+async fn user_revocation_count(pool: &PgPool, user_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM accounts.token_revocations WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_account_of_a_parent_deletes_its_agents_in_the_same_transaction() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let (pid, agents) = agent_family(&svc, "AgentParent").await;
+    let _cleanup = family_cleanup(&pool, &pid, &agents);
+
+    let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
+    let receipt = svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
+    assert_eq!(receipt.user_id, pid, "the receipt answered is the parent's");
+
+    for id in agents.iter().map(|a| a.id.as_str()).chain([pid.as_str()]) {
+        assert_eq!(user_row_count(&pool, id).await, 0, "{id} must be deleted");
+        assert_eq!(deletion_receipt_row_count(&pool, id).await, 1, "{id} gets one receipt");
+        assert_eq!(user_revocation_count(&pool, id).await, 1, "{id} gets one user revocation");
+        let events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", id).await.unwrap();
+        assert_eq!(events, 1, "{id} gets exactly one user.deleted");
+    }
+    for agent in &agents {
+        let (name_lower, disc) = split_handle(&agent.handle);
+        assert_eq!(handle_claim_state(&pool, &name_lower, &disc).await, Some(true), "{} stays reserved", agent.handle);
+    }
+}
+
+/// The failing bus refuses the first append, an agent's: the parent, both agents and their
+/// handle claims survive and no receipt is left.
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_account_of_a_parent_failing_mid_way_leaves_no_trace() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let (pid, agents) = agent_family(&svc, "AgentTxFail").await;
+    let _cleanup = family_cleanup(&pool, &pid, &agents);
+
+    let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
+    let failing_svc = wired_with_failing_bus(&pool).await;
+    let e = failing_svc.delete_account(Identity::user(&pid), ticket.clone()).await.unwrap_err();
+    assert_eq!(e.status, opsapi::Status::Internal);
+
+    for id in agents.iter().map(|a| a.id.as_str()).chain([pid.as_str()]) {
+        assert_eq!(user_row_count(&pool, id).await, 1, "{id} must remain");
+        assert_eq!(deletion_receipt_row_count(&pool, id).await, 0, "no receipt for {id} may survive");
+        assert_eq!(user_revocation_count(&pool, id).await, 0, "no revocation for {id} may survive");
+    }
+    assert_eq!(delete_ticket_row_count(&pool, &pid, &ticket).await, 1, "the ticket is restored");
+    for agent in &agents {
+        let (name_lower, disc) = split_handle(&agent.handle);
+        assert_eq!(handle_claim_state(&pool, &name_lower, &disc).await, Some(false), "{} is still claimed", agent.handle);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_agent_deletes_only_that_agent_of_the_caller() {
+    use accountsapi::AgentAccounts as _;
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let (pid, agents) = agent_family(&svc, "AgentOwner").await;
+    let _cleanup = family_cleanup(&pool, &pid, &agents);
+    let (other, other_agents) = agent_family(&svc, "AgentStranger").await;
+    let _other_cleanup = family_cleanup(&pool, &other, &other_agents);
+    let (gone, kept) = (&agents[0], &agents[1]);
+
+    let foreign = svc.delete_agent(Identity::user(&other), gone.id.clone()).await.unwrap_err();
+    assert_eq!(foreign.status, opsapi::Status::NotFound, "another user's agent is NotFound");
+    let by_agent = svc.delete_agent(Identity::user(&kept.id), gone.id.clone()).await.unwrap_err();
+    assert_eq!(by_agent.status, opsapi::Status::Forbidden, "an agent owns no agents");
+
+    svc.delete_agent(Identity::user(&pid), gone.id.clone()).await.unwrap();
+    assert_eq!(user_row_count(&pool, &gone.id).await, 0);
+    assert_eq!(deletion_receipt_row_count(&pool, &gone.id).await, 1);
+    assert_eq!(user_revocation_count(&pool, &gone.id).await, 1);
+    let events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &gone.id).await.unwrap();
+    assert_eq!(events, 1);
+    let (name_lower, disc) = split_handle(&gone.handle);
+    assert_eq!(handle_claim_state(&pool, &name_lower, &disc).await, Some(true), "the agent's handle stays reserved");
+
+    assert_eq!(user_row_count(&pool, &kept.id).await, 1, "the other agent is left");
+    assert_eq!(user_row_count(&pool, &pid).await, 1, "the parent is left");
+    let parent_events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &pid).await.unwrap();
+    assert_eq!(parent_events, 0);
+    let again = svc.delete_agent(Identity::user(&pid), gone.id.clone()).await.unwrap_err();
+    assert_eq!(again.status, opsapi::Status::NotFound, "a deleted agent is NotFound");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_cannot_delete_itself_or_link_a_login() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let (pid, agents) = agent_family(&svc, "AgentSelf").await;
+    let _cleanup = family_cleanup(&pool, &pid, &agents);
+    let agent = Identity::user(&agents[0].id);
+
+    let begin = svc.begin_delete(agent.clone()).await.unwrap_err();
+    let delete = svc.delete_account(agent.clone(), "any-ticket".into()).await.unwrap_err();
+    let link = svc.link(agent, "password".into(), "any-credential".into()).await.unwrap_err();
+    assert_eq!(
+        [begin.status, delete.status, link.status],
+        [opsapi::Status::Forbidden; 3],
+        "an agent holds no login and is deleted only by its parent"
+    );
+    assert_eq!(user_row_count(&pool, &agents[0].id).await, 1);
+}
