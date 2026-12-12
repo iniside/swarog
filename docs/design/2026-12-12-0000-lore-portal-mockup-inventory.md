@@ -148,7 +148,7 @@ templates `repo.html` + `repo-files.html`. Header and tabs: [Repository header](
 | Copy path | 98 | 26 | ok |
 | Download | 99 | 28, the Download route | ok |
 | Syntax colours (`tk-*` spans) | 104-132 | plain text, 32 | missing |
-| Lines changed in the latest revision highlighted, with the footer legend | 122-124, 135 | none | missing |
+| Lines changed in the latest revision highlighted, with the footer legend | 122-124, 135 | `hl` rows and the footer, from `portal/src/file_highlight.rs` | ok (no "Lines N to M are below": the page shows the whole file) |
 | "No revision is recorded for this file." | none | 19 | extra |
 
 ## File asset

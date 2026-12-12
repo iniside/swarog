@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-12
 
+- [x] **File text: changed-line highlight** (2026-12-12, lore-portal-portal-only step 8c)
+  Lines changed in the file's latest revision carry `hl` and the footer legend, from a `similar` diff against the
+  parent's content; any failed or late read draws no highlight.
 - [x] **File text and asset: language label, Code/Raw and Download** (2026-12-12, lore-portal-portal-only step 8b)
   `/r/{id}/raw/{*path}` and `/r/{id}/download/{*path}` serve `Lore::content` with nosniff, honouring `?rev=` and
   `?branch=`; one extension table in `portal/src/file_types.rs` gives the language label and the asset type line.

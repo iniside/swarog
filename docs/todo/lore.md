@@ -182,6 +182,12 @@ _None._
   Owner 2026-12-10: the installer should offer the default policy as a choice, such as who may create repositories
   (new accounts only, every existing non-guest account too, or nobody), and apply it.
 
+### Known limits (lore-portal-portal-only step 8c)
+
+- [ ] **No changed-line highlight for an added file or a large revision**
+  `portal/src/file_highlight.rs` marks lines only for a modify or a move; a file added in its latest revision gets
+  no highlight, and neither does a file whose change lies past the first 1000 entries of the revision diff.
+
 ### Known limits (lore-portal-portal-only step 8b)
 
 - [ ] **Download files past 1 MiB from the portal** [B]
@@ -467,9 +473,8 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
 - [ ] **Folder listing: file counts and lock chips** [B]
   Mockup `repo-folder.html:113-117,122`. Folder rows show a byte size (`portal/src/pages.rs:486`). Lock chips depend on "File page lock state past 1000 locks".
   [Repository folder](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-folder).
-- [ ] **File text: syntax colours and changed-line highlight** [B]
-  Syntax colours and the changed-line highlight: mockup `file-text.html:104-135`; portal `file-text.html:22-36`. The highlight depends on "No per-line
-  attribution in the portal's file view" or a diff with the previous revision. [File text](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-text).
+- [ ] **File text: syntax colours** [B]
+  Syntax colours (owner-deferred 2026-12-12): mockup `file-text.html:104-132`; portal `file-text.html:22-36`. [File text](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-text).
 - [ ] **File asset: layout, lock details and file history** [B, C: lore for lock id, D]
   Lore has no preview RPC, no lockable attribute, no machine on `Lock`, and BranchRevisionList takes no path
   filter. Lock button: decided (owner, 2026-12-12), see "Lock and release from the portal".
