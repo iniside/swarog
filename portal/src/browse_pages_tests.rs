@@ -4,7 +4,8 @@
 //! head, a history page continued from a revision that is not the default branch's, an empty
 //! repository, a folder a `/blob/` URL names, redirected to its folder page, and the list's `?q=`
 //! filter, a query that does not parse filtering nothing; the file page's lock read through
-//! `lore.locks`, "mine" by the user id, unknown past the page cap and when `lore.locks` fails.
+//! `lore.locks`, "mine" by the user id, unknown past the page cap and when `lore.locks` fails; the Clone panel's
+//! "Connect a device" link to the configured issuer's device approval page.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -176,6 +177,18 @@ async fn a_repository_lore_list_names_opens_on_the_default_branch_loreservers_re
     let record = Seen { method: "RepositoryGet", partition: None, bearer: Some(format!("Bearer {exchanged}")) };
     assert_eq!(fake.seen().first(), Some(&record), "{asked:?}");
     assert!(asked.contains(&"BranchGet"), "{asked:?}");
+}
+
+#[tokio::test]
+async fn the_clone_panel_links_the_configured_issuers_device_approval_page() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(vec![node("a.txt", 0)]);
+    let (app, session) = portal(&issuer, &fake).await;
+    let (status, body) = page(&app, &format!("/r/{REPO}"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let device = format!("{}/device", issuer.issuer.as_str().trim_end_matches('/'));
+    let link = format!(r#"<a href="{device}" style="color: var(--accent)">Connect a device</a>"#);
+    assert!(body.replace("&#x2f;", "/").contains(&link), "{body}");
 }
 
 #[tokio::test]

@@ -53,8 +53,8 @@
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Clone</div></div>
             <div class="panel-body stack" style="gap: 10px">
-              <div class="clone"><span class="mono">{{ repo.clone }}</span></div>
-              <div class="dim small">Needs the <span class="mono">lore</span> CLI signed in on this device.</div>
+              <div class="clone"><span class="mono">{{ repo.clone }}</span><button class="btn sm" type="button" data-copy="{{ repo.clone }}">Copy</button></div>
+              <div class="dim small">Needs the <span class="mono">lore</span> CLI signed in on this device.{% if repo.device %} <a href="{{ repo.device }}" style="color: var(--accent)">Connect a device</a>{% endif %}</div>
             </div>
           </div>
           <div class="panel">

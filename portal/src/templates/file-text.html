@@ -23,6 +23,7 @@
           <span class="mono">{{ name }}</span>
           <span class="dim">·</span><span class="dim">{{ lines | length }} {{ "line" if lines | length == 1 else "lines" }} · {{ size }}</span>
           <span class="grow"></span>
+          <button class="btn sm" type="button" data-copy="{{ path }}">Copy path</button>
         </div>
         <div class="panel-body flush" style="overflow: hidden">
           <table class="cv" aria-label="File contents">

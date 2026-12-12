@@ -220,8 +220,9 @@ fn the_root_page_shows_rows_a_cut_note_the_readme_and_both_link_forms() {
         TreeEntry::Link(Link { path: "Vendor/third<party>".into(), repository: None, tracking: false }),
     ];
     let tree = tree(entries, true);
-    let model = pages::files(folder_input(&tree, "", &known, Some("# Title\n\n<script>x</script>\n")));
-    let page = render("repo-files.html", &model);
+    let mut input = folder_input(&tree, "", &known, Some("# Title\n\n<script>x</script>\n"));
+    input.repo.device = "https://id.example/accounts/oidc/device".to_string();
+    let page = render("repo-files.html", &pages::files(input));
     let repo_href = format!("/r/{}", id(1).hex());
     assert!(page.contains(&format!(r#"<a class="nm" href="{repo_href}/tree/Content">Content</a>"#)), "{page}");
     assert!(page.contains(&format!(r#"href="{repo_href}/blob/README.md""#)), "{page}");
@@ -239,6 +240,10 @@ fn the_root_page_shows_rows_a_cut_note_the_readme_and_both_link_forms() {
     assert!(page.contains("<h1>Title</h1>") && page.contains("&lt;script&gt;x&lt;/script&gt;"), "{page}");
     assert!(!page.contains("No README in this folder"), "{page}");
     assert!(page.contains("lore clone lore://lore.emberline.gg/ashfall-game"), "{page}");
+    // The Clone panel copies its command and links the issuer's device approval page.
+    let copy = r#"<button class="btn sm" type="button" data-copy="lore clone lore://lore.emberline.gg/ashfall-game">Copy</button>"#;
+    assert!(page.contains(copy), "{page}");
+    assert!(page.contains(r#"<a href="https://id.example/accounts/oidc/device" style="color: var(--accent)">Connect a device</a>"#), "{page}");
     // Folders come before files, links with the folders.
     let at = |needle: &str| page.find(needle).unwrap();
     assert!(at(">Content<") < at("README.md</a>") && at(">Engine<") < at("README.md</a>"), "{page}");
@@ -262,6 +267,28 @@ fn a_link_row_has_no_last_change_cells_and_a_folder_has_an_up_row_and_crumbs() {
     assert!(page.contains("<b>Content</b>") && page.contains("History of this folder"), "{page}");
     assert!(page.contains("No README in this folder") && !page.contains("cut at"), "{page}");
     assert!(page.contains(r#"<span class="sz"></span><span class="when"></span>"#), "{page}");
+    // No device approval page known: the Clone panel has no "Connect a device" link.
+    assert!(!page.contains("Connect a device"), "{page}");
+}
+
+#[test]
+fn a_folders_top_crumbs_link_the_branch_and_each_parent_segment_and_end_on_the_folder() {
+    let known = [repo(1, "ashfall-game", "game")];
+    let tree = tree(vec![node("Content/Maps/Frostreach/a.umap", NodeType::File, 10, 1)], false);
+    let page = render("repo-folder.html", &pages::files(folder_input(&tree, "Content/Maps/Frostreach", &known, None)));
+    let repo_href = format!("/r/{}", id(1).hex());
+    let crumbs = format!(
+        concat!(
+            r#"<a class="mono" href="{0}">ashfall-game</a><span class="sep">/</span><a class="mono" href="{0}">main</a>"#,
+            r#"<span class="sep">/</span><a class="mono" href="{0}/tree/Content">Content</a>"#,
+            r#"<span class="sep">/</span><a class="mono" href="{0}/tree/Content/Maps">Maps</a>"#,
+            r#"<span class="sep">/</span><span class="cur mono">Frostreach</span></nav>"#,
+        ),
+        repo_href
+    );
+    assert!(page.contains(&crumbs), "{page}");
+    // The folder crumbs replace the branch-only tail.
+    assert!(!page.contains(r#"<span class="cur mono">main</span>"#), "{page}");
 }
 
 #[test]
@@ -296,6 +323,7 @@ fn the_text_file_page_numbers_and_escapes_lines_and_has_no_attribution_column() 
     assert!(page.contains(r#"<td class="ln">1</td><td class="src">int x = 1 &lt; 2;</td>"#), "{page}");
     assert!(page.contains(r#"<td class="ln">3</td><td class="src">return;</td>"#), "{page}");
     assert!(page.contains("3 lines · 4.6 KB") && page.contains("a&lt;b&gt;.cpp"), "{page}");
+    assert!(page.contains(r#"<button class="btn sm" type="button" data-copy="Source/a&lt;b&gt;.cpp">Copy path</button>"#), "{page}");
     assert!(page.contains("rev:42") && page.contains("diego.r"), "{page}");
     assert!(!page.contains(r#"class="att""#) && !page.contains("attribution") && !page.contains("<script>"), "{page}");
 }
@@ -324,6 +352,12 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
     let free = render(pages::lock_view(Some(&[]), path, Some(USER), NOW));
     assert!(free.contains("Not locked") && free.contains("Frost&lt;1&gt;.umap") && free.contains("91.9 MB"), "{free}");
     assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Binary content"), "{free}");
+    let copy = r#"<button class="btn sm" type="button" data-copy="Content/Frost&lt;1&gt;.umap">Copy path</button>"#;
+    assert!(free.contains(copy), "{free}");
+    // The two-column grid: the asset panel on the left, the sidebar column on the right.
+    let grid = free.find(r#"<div class="grid g-21">"#).expect("grid");
+    assert!(grid < free.find(r#"<div class="asset">"#).unwrap(), "{free}");
+    assert!(free[free.find(r#"<div class="asset">"#).unwrap()..].contains(r#"<div class="stack"></div>"#), "{free}");
     let other = render(pages::lock_view(Some(&[held("user-9", "marta<k>")]), path, Some(USER), NOW));
     assert!(other.contains("Locked by marta&lt;k&gt;") && other.contains("Since 7 h ago"), "{other}");
     let no_handle = render(pages::lock_view(Some(&[held("operator-x", "")]), path, Some(USER), NOW));

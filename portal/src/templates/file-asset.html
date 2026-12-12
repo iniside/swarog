@@ -6,7 +6,9 @@
           <span class="ref" style="font-size: 13px"><a href="{{ repo.href }}{{ repo.on }}" style="color: var(--accent)">{{ repo.name }}</a>{% for crumb in crumbs %} / <a href="{{ crumb.href }}" style="color: var(--accent)">{{ crumb.name }}</a>{% endfor %} / <b style="color: var(--text)">{{ name }}</b></span>
           <span class="grow"></span>
           <a class="btn sm" href="{{ history }}">History</a>
+          <button class="btn sm" type="button" data-copy="{{ path }}">Copy path</button>
         </div>
+      <div class="grid g-21">
       <div class="stack">
         <div class="panel">
           <div class="asset">
@@ -36,5 +38,7 @@
             </div>
           </div>
         </div>
+      </div>
+      <div class="stack"></div>
       </div>
 {% endblock %}

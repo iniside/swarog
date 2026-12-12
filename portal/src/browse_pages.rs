@@ -305,6 +305,7 @@ impl Opened<'_> {
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         let mut view = RepoView::new(&self.listed, &self.branches, &portal.config.clone_host);
         view.merge_requests = self.merge_requests;
+        view.device = format!("{}/device", portal.config.issuer.as_str().trim_end_matches('/'));
         if !self.on_default() {
             view.branch = self.branch.name.clone();
             view.on = format!("?branch={}", query_value(&self.branch.name));

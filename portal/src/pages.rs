@@ -237,6 +237,9 @@ pub(crate) struct RepoView {
     public: bool,
     branches: String,
     clone: String,
+    /// The issuer's device approval page (`<issuer>/device`, accounts' RFC 8628 page), where the Lore CLI's sign-in
+    /// is approved: the Clone panel's "Connect a device" link. Empty when not known; the link is then not drawn.
+    pub(crate) device: String,
     /// The caller holds `admin` or `owner` there: the Settings tab is drawn.
     settings: bool,
     /// The open merge requests the Merge requests tab counts; none when unknown (no session, or the read failed).
@@ -269,6 +272,7 @@ impl RepoView {
             public: repo.public,
             branches: if branches.cut { format!("{count}+") } else { count.to_string() },
             clone: format!("lore clone lore://{clone_host}/{}", repo.name),
+            device: String::new(),
             settings: repo.manages(),
             merge_requests: None,
             default_branch: repo.default_branch.clone(),
