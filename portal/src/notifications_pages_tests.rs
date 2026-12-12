@@ -554,6 +554,10 @@ async fn a_row_in_a_repository_with_no_name_read_shows_unknown_repository_never_
     assert!(page.contains(&link(unnamed, "unknown repository")), "{page}");
     assert!(page.contains(&link(REPO, "game")), "a named repository keeps its name: {page}");
     assert!(!page.contains(&format!(">{unnamed}<")), "the id is never shown: {page}");
+    let (status, page) = f.page(&format!("/notifications?tab=all&repository={unnamed}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Repository: <b>unknown repository</b>"), "the chip says it in lower case too: {page}");
+    assert!(!page.contains("Unknown repository"), "{page}");
 }
 
 #[tokio::test]

@@ -310,7 +310,8 @@ impl Lore {
         .await
     }
 
-    /// The branch of `repository` that `query` names; an answer with no branch is not found.
+    /// The branch of `repository` that `query` names; an answer with no branch is a failure, not a not found:
+    /// loreserver answers a branch it does not have with `NOT_FOUND`.
     pub(crate) async fn branch(
         &self,
         repository: &RepositoryId,
@@ -322,7 +323,7 @@ impl Lore {
         let answer = self.bounded(async move { Ok(client.branch_get(request).await?.into_inner()) }).await?;
         answer.branch.ok_or_else(|| {
             tracing::warn!("loreserver answered BranchGet for repository {} with no branch", repository.hex());
-            LoreError::NotFound
+            LoreError::Failed { code: tonic::Code::Internal, message: "BranchGet answered with no branch".to_string() }
         })
     }
 

@@ -373,11 +373,20 @@ async fn a_re_pinned_link_sent_twice_is_one_link_change_and_counts_once_against_
 }
 
 #[tokio::test]
-async fn a_revision_info_with_no_revision_is_not_found() {
+async fn a_revision_loreserver_does_not_have_is_not_found() {
     let fake = FakeLore::default();
     let lore = lore_at(fake.serve(None).await);
     let answer = lore.revision(&REPO, TOKEN, RevisionRef::Signature(sig("gone"))).await;
     assert!(matches!(answer, Err(LoreError::NotFound)), "{answer:?}");
+}
+
+#[tokio::test]
+async fn a_revision_info_answer_with_no_revision_is_a_failure_not_a_not_found() {
+    let fake = FakeLore::default();
+    fake.state.lock().unwrap().hollow = Some("RevisionInfo");
+    let lore = lore_at(fake.serve(None).await);
+    let answer = lore.revision(&REPO, TOKEN, RevisionRef::Signature(sig("gone"))).await;
+    assert!(matches!(answer, Err(LoreError::Failed { .. })), "{answer:?}");
 }
 
 #[tokio::test]

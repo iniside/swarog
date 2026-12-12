@@ -228,3 +228,38 @@ async fn the_sign_in_page_and_the_shell_name_the_deployment_or_show_a_dash() {
         assert!(shell.contains(&format!(r#"<div class="brand-sub">{shown}</div>"#)), "{shell}");
     }
 }
+
+/// A router that answers `/page` with a page whose template does not exist and `/both` with a failed render whose
+/// error page does not render either, behind the request id middleware.
+fn unrendered() -> axum::Router {
+    let portal = Arc::new(Portal::new(load(&complete()).unwrap(), Timeouts::DEFAULT).unwrap());
+    let both = portal.clone();
+    axum::Router::new()
+        .route("/page", axum::routing::get(move || async move { crate::browse_pages::page(&portal, "no-such-page.html", &()) }))
+        .route("/both", axum::routing::get(move || async move { crate::browse_pages::render_failed(&both.views, "no-such-state.html") }))
+        .layer(axum::middleware::from_fn(crate::request_id::tag))
+}
+
+async fn answer(app: &axum::Router, path: &str) -> (StatusCode, String, String) {
+    let response = app.clone().oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+    let status = response.status();
+    let id = response.headers()[crate::request_id::REQUEST_ID].to_str().unwrap().to_string();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, id, String::from_utf8(body.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn a_page_that_does_not_render_is_the_failed_state_page_naming_its_status_and_request_id() {
+    let (status, id, body) = answer(&unrendered(), "/page").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("Could not load this page"), "{body}");
+    assert!(body.contains(r#"The request failed with <span class="mono">500</span>."#), "{body}");
+    assert!(body.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)), "{body}");
+}
+
+#[tokio::test]
+async fn an_error_page_that_does_not_render_either_is_plain_text_still_naming_the_request_id() {
+    let (status, id, body) = answer(&unrendered(), "/both").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, format!("This page could not be shown. The request failed with 500. Request id req:{id}."));
+}

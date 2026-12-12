@@ -15,8 +15,9 @@ use crate::lore::history::{Count, LinkChange};
 use crate::lore::{Listing, RepositoryId};
 use crate::views::Views;
 
-/// No account names: every author shows its id prefix.
-static NO_NAMES: std::sync::LazyLock<Names> = std::sync::LazyLock::new(Names::default);
+/// The fixtures' authors, each named by `lore.users` as its id.
+static AUTHORS: std::sync::LazyLock<Names> =
+    std::sync::LazyLock::new(|| Names::answered(&[("diego.r", "diego.r"), ("marta.k", "marta.k"), ("aiko", "aiko")]));
 
 const NOW: u64 = 1_795_000_000_000;
 
@@ -107,7 +108,7 @@ fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
         from: None,
         trail: &[],
         path: Some("Content/<Maps>"),
-        names: &Names::default(),
+        names: &AUTHORS,
         now_ms: NOW,
     });
     let page = render("history.html", &page);
@@ -270,7 +271,7 @@ fn revision_input<'a>(
     known: &'a [ListedRepository],
 ) -> RevisionInput<'a> {
     let deadline = Instant::now() + Duration::from_secs(3600);
-    RevisionInput { user: user(), repo: view(), revision, diff, reads, late: false, deadline, known, names: &NO_NAMES, now_ms: NOW }
+    RevisionInput { user: user(), repo: view(), revision, diff, reads, late: false, deadline, known, names: &AUTHORS, now_ms: NOW }
 }
 
 #[test]
@@ -420,7 +421,7 @@ fn a_diff_past_a_row_cap_is_too_large_and_one_past_the_deadline_took_too_long() 
     assert!(!page.contains("too large to show"), "{page}");
 }
 
-/// The branches page of `inputs` against `main`, every author shown by id prefix, at `NOW`.
+/// The branches page of `inputs` against `main`, every author "unknown user" (no names read), at `NOW`.
 fn branches_of(user: Option<User>, main: &Branch, inputs: &[BranchInput<'_>], cut: bool, late: bool) -> BranchesPage {
     branches_with(user, main, inputs, cut, late, None)
 }

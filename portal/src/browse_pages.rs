@@ -84,12 +84,33 @@ pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// The page `template` renders over `model`; one that does not render is the Failed state page ([`render_failed`]).
 pub(crate) fn page(portal: &Portal, template: &str, model: &impl Serialize) -> Response {
     match portal.views.render(template, model) {
         Ok(html) => Html(html).into_response(),
         Err(error) => {
             tracing::error!("render {template}: {error:#}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            render_failed(&portal.views, STATE_TEMPLATE)
+        }
+    }
+}
+
+/// The state page's template.
+pub(crate) const STATE_TEMPLATE: &str = "state.html";
+
+/// The answer to a page that did not render: the Failed state page `state` renders, naming the 500 and the request
+/// id, signed out in the shell as the user was in the model that failed; a plain-text body naming them when `state`
+/// does not render either.
+pub(crate) fn render_failed(views: &crate::views::Views, state: &str) -> Response {
+    let status = StatusCode::INTERNAL_SERVER_ERROR;
+    let request = request_id::current();
+    let id = request.as_ref().map(|tag| format!(" Request id req:{}.", tag.id)).unwrap_or_default();
+    let page = pages::state(None, StateKind::Failed).failed_with(status.as_u16(), request);
+    match views.render(state, &page) {
+        Ok(html) => (status, Html(html)).into_response(),
+        Err(error) => {
+            tracing::error!("render the error page {state}: {error:#}");
+            (status, format!("This page could not be shown. The request failed with {}.{id}", status.as_u16())).into_response()
         }
     }
 }

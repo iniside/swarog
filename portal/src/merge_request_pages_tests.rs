@@ -950,7 +950,7 @@ async fn revisions_are_listed_newest_first_back_to_the_fork_point_each_linking_i
 }
 
 #[tokio::test]
-async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_by_id_prefix() {
+async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_as_unknown_user() {
     for (named, failing) in [(true, false), (false, false), (false, true)] {
         let f = fixture().await;
         f.chain(2, 5);
@@ -961,9 +961,10 @@ async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_by_id_
         }
         let (status, body) = f.revisions().await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let shown = if named { BOB_HANDLE } else { &BOB[..8] };
+        let shown = if named { BOB_HANDLE } else { crate::views::UNKNOWN_USER };
         let rows = &body[body.find(">Change 5</a>").expect("the revision rows")..];
-        assert!(rows.contains(shown) && !rows.contains(BOB), "{named} {failing}: {rows}");
+        assert!(rows.contains(shown) && !rows.contains(&BOB[..8]), "{named} {failing}: {rows}");
+        assert_eq!(body.contains(crate::browse_pages::tests::STALE), failing, "only a failed lore.users call marks the page: {named}: {body}");
         assert_eq!(f.users_calls(), 1, "one lore.users call for the page");
     }
 }

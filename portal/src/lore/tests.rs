@@ -137,6 +137,15 @@ fn a_repository_id_is_32_lowercase_hex_digits() {
 }
 
 #[tokio::test]
+async fn a_branch_get_answer_with_no_branch_is_a_failure_not_a_not_found() {
+    let fake = stocked();
+    fake.state.lock().unwrap().hollow = Some("BranchGet");
+    let lore = lore_at(fake.serve(None).await);
+    let hollow = lore.branch(&REPO, TOKEN, BranchQuery::Name("feature".to_string())).await;
+    assert!(matches!(hollow, Err(LoreError::Failed { .. })), "{hollow:?}");
+}
+
+#[tokio::test]
 async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() {
     let fake = stocked();
     let lore = lore_at(fake.serve(None).await);

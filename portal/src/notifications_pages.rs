@@ -308,7 +308,7 @@ fn chips(scope: Scope<'_>, names: &HashMap<String, String>, names_read: bool) ->
     let repository = Chip {
         label: "Repository",
         value: (!scope.repository.is_empty())
-            .then(|| names.get(scope.repository).cloned().unwrap_or_else(|| "Unknown repository".to_string())),
+            .then(|| names.get(scope.repository).cloned().unwrap_or_else(|| crate::repository_names::UNKNOWN_REPOSITORY.to_string())),
         clear: href(Scope { repository: "", ..scope }, ""),
         options: repositories
             .into_iter()

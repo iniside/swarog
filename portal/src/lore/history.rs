@@ -107,7 +107,8 @@ pub(crate) struct Divergence {
 
 
 impl Lore {
-    /// The revision `at` names; an answer with no revision is not found.
+    /// The revision `at` names; an answer with no revision is a failure, not a not found: loreserver answers a
+    /// revision it does not have with `NOT_FOUND`.
     pub(crate) async fn revision(
         &self,
         repository: &RepositoryId,
@@ -122,7 +123,7 @@ impl Lore {
         let answer = self.bounded(async move { Ok(client.revision_info(request).await?.into_inner()) }).await?;
         answer.revision.ok_or_else(|| {
             tracing::warn!("loreserver answered RevisionInfo for repository {} with no revision", repository.hex());
-            LoreError::NotFound
+            LoreError::Failed { code: tonic::Code::Internal, message: "RevisionInfo answered with no revision".to_string() }
         })
     }
 

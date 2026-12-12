@@ -312,10 +312,11 @@ async fn a_signed_in_user_with_no_grant_on_a_public_repository_reads_its_locks_t
 }
 
 #[tokio::test]
-async fn an_owner_without_a_handle_lore_users_leaves_out_shows_the_ids_prefix_and_the_viewers_own_lock_says_so() {
+async fn an_owner_without_a_handle_lore_users_leaves_out_shows_unknown_user_and_the_viewers_own_lock_says_so() {
     let f = fixture(three()).await;
     let (_, page) = f.page(&format!("/r/{REPO}/locks")).await;
-    assert!(page.contains(&format!("{}</span>", &OPERATOR[..8])) && !page.contains(OPERATOR), "{page}");
+    assert!(page.contains("unknown user</span>") && !page.contains(&OPERATOR[..8]), "{page}");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "a user a good answer leaves out is not a miss: {page}");
     assert!(page.contains("Bob#5678</span>"), "{page}");
     assert!(page.contains(&format!("{HANDLE} (you)</span>")), "{page}");
     assert!(!page.contains("Bob#5678 (you)"), "{page}");
@@ -343,12 +344,13 @@ async fn an_owner_without_a_handle_is_named_by_one_lore_users_call_for_the_unnam
 }
 
 #[tokio::test]
-async fn a_failed_lore_users_call_shows_the_ids_prefix_and_the_page_still_answers() {
+async fn a_failed_lore_users_call_shows_unknown_user_and_marks_the_page_partial() {
     let f = fixture(three()).await;
     f.gateway.state.lock().unwrap().users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
     let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(page.contains(&format!("{}</span>", &OPERATOR[..8])), "{page}");
+    assert!(page.contains("unknown user</span>") && !page.contains(&OPERATOR[..8]), "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "the failed read marks the page: {page}");
     assert_eq!(users_calls(&f).len(), 1);
 }
 
@@ -836,10 +838,12 @@ async fn the_holder_chip_names_each_holder_query_answers_and_keeps_the_rows_to_t
     let f = fixture(three()).await;
     let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    for name in [HANDLE, "Bob#5678", &OPERATOR[..8]] {
+    for name in [HANDLE, "Bob#5678"] {
         let option = format!(r#"href="{}">{}</a>"#, escaped(&href_with_holder("all", name)), name);
         assert!(page.contains(&option), "{name}: {option} missing: {page}");
     }
+    let unnamed = format!(r#"href="{}""#, escaped(&href_with_holder("all", crate::views::UNKNOWN_USER)));
+    assert!(!page.contains(&unnamed), "an owner with no name has no holder option: {page}");
     assert!(page.contains(r#"data-pop-toggle aria-haspopup="menu" aria-expanded="false">Holder</button>"#), "{page}");
     let (status, page) = f.page(&href_with_holder("all", "Bob#5678")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
@@ -955,8 +959,11 @@ async fn the_retry_of_a_partial_page_after_a_release_does_not_repeat_its_banner(
     assert!(page.contains("The lock could not be released right now."), "{page}");
     assert!(page.contains("Some of this page could not be read"), "the lore.locks fallback is partial: {page}");
     // Nothing was released on the Retry: it reloads the page without the outcome of the form.
-    let retry = format!(r#"<a class="btn sm" href="&#x2f;r&#x2f;{REPO}&#x2f;locks?filter=all">Retry</a>"#);
+    let retry = format!(
+        r#"<form method="get" action="&#x2f;r&#x2f;{REPO}&#x2f;locks"><input type="hidden" name="filter" value="all"><button class="btn sm" type="submit">Retry</button></form>"#
+    );
     assert!(page.contains(&retry), "{page}");
+    assert!(!page.contains(r#"name="release""#), "{page}");
 }
 
 #[tokio::test]

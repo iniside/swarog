@@ -125,6 +125,8 @@ pub(crate) struct State {
     /// The `Query` requests, in order.
     pub(crate) lock_queries: Vec<lock::QueryRequest>,
     pub(crate) seen: Vec<Seen>,
+    /// The one method (`BranchGet` or `RevisionInfo`) that answers with its message left out.
+    pub(crate) hollow: Option<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -334,6 +336,9 @@ impl RevisionService for FakeLore {
 
     async fn branch_get(&self, request: Request<rev::BranchGetRequest>) -> Answer<rev::BranchGetResponse> {
         self.take("BranchGet", &request).await?;
+        if self.state.lock().unwrap().hollow == Some("BranchGet") {
+            return Ok(Response::new(rev::BranchGetResponse { branch: None }));
+        }
         let branches = self.state.lock().unwrap().branches.clone();
         let found = branches.into_iter().find(|branch| match &request.get_ref().query {
             Some(Query::Id(id)) => branch.id == *id,
@@ -442,6 +447,9 @@ impl ThinClientService for FakeLore {
 
     async fn revision_info(&self, request: Request<thin::RevisionInfoRequest>) -> Answer<thin::RevisionInfoResponse> {
         self.take("RevisionInfo", &request).await?;
+        if self.state.lock().unwrap().hollow == Some("RevisionInfo") {
+            return Ok(Response::new(thin::RevisionInfoResponse { revision: None }));
+        }
         let wait = match &request.get_ref().query {
             Some(thin::revision_info_request::Query::Signature(signature)) => {
                 self.state.lock().unwrap().late_revisions.get(signature.as_ref()).copied()

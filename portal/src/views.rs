@@ -79,8 +79,12 @@ impl User {
     }
 }
 
-/// The first letter of each of `name`'s first two runs of letters, upper case.
+/// The first letter of each of `name`'s first two runs of letters, upper case; "?" for [`UNKNOWN_USER`], whose
+/// letters are no one's initials.
 pub(crate) fn initials(name: &str) -> String {
+    if name == UNKNOWN_USER {
+        return "?".to_string();
+    }
     name.split(|c: char| !c.is_alphabetic())
         .filter_map(|run| run.chars().next())
         .take(2)
@@ -88,11 +92,11 @@ pub(crate) fn initials(name: &str) -> String {
         .collect()
 }
 
-/// The most ids one `lore.users` call names, the op's own bound: an id past it shows as its prefix.
+/// The most ids one `lore.users` call names, the op's own bound: an id past it shows as [`UNKNOWN_USER`].
 pub(crate) const USERS_CAP: usize = 256;
 
-/// How many leading characters of a user id stand for an account `lore.users` did not name.
-const ID_PREFIX: usize = 8;
+/// What a page shows for an account `lore.users` did not name: never the id, nor any part of it.
+pub(crate) const UNKNOWN_USER: &str = "unknown user";
 
 /// Where one page reads the account names of the user ids it shows: `lore.users` on `repository`, as the user
 /// whose access token is `bearer`. None when the page was opened with the anonymous client's token: the op takes a
@@ -127,17 +131,23 @@ impl Accounts<'_> {
 pub(crate) struct Names(HashMap<String, String>);
 
 impl Names {
-    /// The handle of the user `id`, else the first [`ID_PREFIX`] characters of `id`.
+    /// The handle of the user `id`, else [`UNKNOWN_USER`]: a failed call marked the page partial ([`Accounts::names`]),
+    /// a user a good answer left out does not.
     pub(crate) fn of(&self, id: &str) -> String {
-        match self.0.get(id) {
-            Some(handle) if !handle.is_empty() => handle.clone(),
-            _ => id.chars().take(ID_PREFIX).collect(),
-        }
+        self.handle(id).unwrap_or(UNKNOWN_USER).to_string()
     }
 
     /// The handle of the user `id`; none when the call did not name them.
     pub(crate) fn handle(&self, id: &str) -> Option<&str> {
         self.0.get(id).map(String::as_str).filter(|handle| !handle.is_empty())
+    }
+}
+
+#[cfg(test)]
+impl Names {
+    /// The names one `lore.users` call answered with `pairs` of user id and handle.
+    pub(crate) fn answered(pairs: &[(&str, &str)]) -> Self {
+        Names(pairs.iter().map(|(id, handle)| (id.to_string(), handle.to_string())).collect())
     }
 }
 

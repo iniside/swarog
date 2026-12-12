@@ -380,7 +380,7 @@ async fn a_readme_that_fails_to_read_leaves_the_folder_without_it_and_shows_the_
     let (status, body) = page(&app, &path, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("Read me 1"), "{body}");
-    assert!(body.contains(STALE) && body.contains(&retry_link(&path)), "a README left out is partial: {body}");
+    assert!(body.contains(STALE) && body.contains(&retry_button(&path)), "a README left out is partial: {body}");
 }
 
 #[tokio::test]
@@ -585,7 +585,9 @@ async fn a_fresh_branch_shows_the_head_its_latest_names() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, row) = body.split_once(">feature</span>").expect("a feature row");
     let row = &row[..row.find("</tr>").unwrap()];
-    assert!(row.contains("rev:1") && row.contains("commit m1") && row.contains("marta.k"), "{row}");
+    assert!(row.contains("rev:1") && row.contains("commit m1"), "{row}");
+    // lore.users names no one here: the author is unknown, with no initials made of those words.
+    assert!(row.contains(r#">?</span>unknown user</span>"#) && !row.contains("marta.k"), "{row}");
 }
 
 #[tokio::test]
@@ -727,7 +729,7 @@ async fn a_file_lock_lore_locks_does_not_find_is_unknown_on_a_page_that_still_an
     assert_eq!(lock_reads(&gateway), 1);
 }
 
-/// A user id lore attributes revisions to; its first 8 characters are what a page shows without a name.
+/// A user id lore attributes revisions to; a page without its name shows "unknown user", never any of it.
 const MARTA: &str = "4f1c2a9e-0000-4000-8000-00000000marta";
 const MARTA_HANDLE: &str = "Marta#4242";
 
@@ -810,7 +812,7 @@ async fn every_page_naming_a_revisions_author_shows_the_handle_lore_users_answer
 }
 
 #[tokio::test]
-async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_the_ids_first_eight_characters() {
+async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_unknown_user_never_the_id() {
     let left_out = |_: &mut crate::fake_gateway::State| {};
     let failing = |state: &mut crate::fake_gateway::State| {
         state.users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
@@ -818,8 +820,8 @@ async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_the_ids_first_ei
     let setups: [(&dyn Fn(&mut crate::fake_gateway::State), bool); 2] = [(&left_out, false), (&failing, true)];
     for (setup, partial) in setups {
         for (path, body) in open_authored(setup).await {
-            assert!(body.contains(&MARTA[..8]), "{path}: {body}");
-            assert!(!body.contains(MARTA) && !body.contains(MARTA_HANDLE), "{path}: {body}");
+            assert!(body.contains(crate::views::UNKNOWN_USER), "{path}: {body}");
+            assert!(!body.contains(&MARTA[..8]) && !body.contains(MARTA_HANDLE), "{path}: {body}");
             assert_eq!(body.contains(STALE), partial, "only a failed lore.users call is partial: {path}: {body}");
         }
     }
@@ -972,9 +974,20 @@ async fn a_count_that_misses_the_budget_is_not_shown_and_the_page_waits_for_it_b
 /// The stale banner's text.
 pub(crate) const STALE: &str = "Some of this page could not be read, so it may be incomplete or out of date.";
 
-/// The stale banner's Retry link back to `path`, as minijinja escapes it in an attribute.
-pub(super) fn retry_link(path: &str) -> String {
-    format!(r#"<a class="btn sm" href="{}">Retry</a>"#, path.replace('&', "&amp;").replace('/', "&#x2f;"))
+/// The stale banner's Retry back to `path` (plain query pairs, nothing to decode): a GET form to its path with one
+/// hidden input per pair, as minijinja escapes them.
+pub(super) fn retry_button(path: &str) -> String {
+    let (action, query) = path.split_once('?').unwrap_or((path, ""));
+    let inputs: String = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            format!(r#"<input type="hidden" name="{name}" value="{}">"#, value.replace('/', "&#x2f;"))
+        })
+        .collect();
+    let action = action.replace('/', "&#x2f;");
+    format!(r#"<form method="get" action="{action}">{inputs}<button class="btn sm" type="submit">Retry</button></form>"#)
 }
 
 #[tokio::test]
@@ -986,14 +999,14 @@ async fn a_shell_count_that_misses_the_budget_or_fails_shows_the_stale_banner_an
     let (status, body) = page(&app, "/repositories", &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(r#"<div class="banner warn">"#) && body.contains(STALE), "{body}");
-    assert!(body.contains(&retry_link("/repositories")), "{body}");
+    assert!(body.contains(&retry_button("/repositories")), "{body}");
     {
         let mut state = gateway.state.lock().unwrap();
         state.my_locks_delay = None;
         state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
     }
     let (_, body) = page(&app, "/locks", &cookie).await;
-    assert!(body.contains(STALE) && body.contains(&retry_link("/locks")), "a failed count is partial too: {body}");
+    assert!(body.contains(STALE) && body.contains(&retry_button("/locks")), "a failed count is partial too: {body}");
     gateway.state.lock().unwrap().locks_status = None;
     let (_, body) = page(&app, "/repositories", &cookie).await;
     assert!(!body.contains(STALE), "the flag is the request's, not the portal's: {body}");
@@ -1024,7 +1037,7 @@ async fn a_missed_open_count_merge_request_tab_count_or_bell_read_shows_the_stal
         let (status, body) = page(&app, path, &cookie).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
         assert_eq!(badges(&body), [Some("1".into()), Some("1".into()), None], "the shell's counts were read: {path}");
-        assert!(body.contains(STALE) && body.contains(&retry_link(path)), "a count left out is partial: {path}: {body}");
+        assert!(body.contains(STALE) && body.contains(&retry_button(path)), "a count left out is partial: {path}: {body}");
     }
     {
         let mut state = gateway.state.lock().unwrap();
@@ -1303,6 +1316,21 @@ async fn an_unavailable_or_failed_page_names_its_status_code_and_the_request_id_
         assert_eq!(again.status(), status);
         assert_ne!(request_id(&again), id, "each request gets its own id");
     }
+}
+
+#[tokio::test]
+async fn an_answer_missing_its_branch_is_the_failed_page_with_its_status_and_request_id_not_a_not_found() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(vec![node("README.txt", 0)]);
+    fake.state.lock().unwrap().hollow = Some("BranchGet");
+    let (app, cookie) = portal(&issuer, &fake).await;
+    let response = get(&app, &format!("/r/{REPO}?branch=main"), &cookie).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let id = request_id(&response);
+    let body = String::from_utf8(to_bytes(response.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
+    assert!(body.contains("Could not load this page"), "{body}");
+    assert!(body.contains(r#"The request failed with <span class="mono">500</span>."#), "{body}");
+    assert!(body.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)), "{body}");
 }
 
 #[tokio::test]

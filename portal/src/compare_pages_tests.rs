@@ -87,7 +87,7 @@ async fn two_branches_show_a_clean_merge_their_files_and_the_revisions_since_the
 }
 
 #[tokio::test]
-async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_by_id_prefix() {
+async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_as_unknown_user() {
     for (named, failing) in [(true, false), (false, false), (false, true)] {
         let f = setup("topic").await;
         f.authored_by_bob(named);
@@ -96,8 +96,9 @@ async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_by_id_
         }
         let (status, body) = f.compare("base=main&head=topic").await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let shown = if named { BOB_HANDLE } else { &BOB[..8] };
-        assert!(body.contains(shown) && !body.contains(BOB), "{named} {failing}: {body}");
+        let shown = if named { BOB_HANDLE } else { crate::views::UNKNOWN_USER };
+        assert!(body.contains(shown) && !body.contains(&BOB[..8]), "{named} {failing}: {body}");
+        assert_eq!(body.contains(STALE), failing, "only a failed lore.users call marks the page: {named}: {body}");
         assert_eq!(f.users_calls(), 1, "one lore.users call for the page");
     }
 }

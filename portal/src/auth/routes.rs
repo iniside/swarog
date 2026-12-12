@@ -77,7 +77,7 @@ fn page(portal: &Portal, status: StatusCode, error: Option<&str>, return_to: &st
         Ok(html) => (status, Html(html)).into_response(),
         Err(error) => {
             tracing::error!("render the sign-in page: {error:#}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            crate::browse_pages::render_failed(&portal.views, crate::browse_pages::STATE_TEMPLATE)
         }
     }
 }

@@ -12,8 +12,8 @@ use crate::lore::linked::Link;
 use crate::lore::RepositoryId;
 use crate::views::Views;
 
-/// No account names: every author shows its id prefix.
-static NO_NAMES: std::sync::LazyLock<Names> = std::sync::LazyLock::new(Names::default);
+/// The fixtures' authors, each named by `lore.users` as its id.
+static AUTHORS: std::sync::LazyLock<Names> = std::sync::LazyLock::new(|| Names::answered(&[("diego.r", "diego.r")]));
 
 const NOW: u64 = 1_800_000_000_000;
 /// The signed-in user's id.
@@ -100,7 +100,7 @@ fn folder_input<'a>(
     readme: Option<&'a str>,
 ) -> FolderInput<'a> {
     let readme_node = crate::pages::readme_node(tree);
-    FolderInput { user: user(), repo: view(&known[0]), folder, tree, known, readme_node, readme, names: &NO_NAMES, now_ms: NOW }
+    FolderInput { user: user(), repo: view(&known[0]), folder, tree, known, readme_node, readme, names: &AUTHORS, now_ms: NOW }
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn a_folders_readme_links_resolve_against_that_folder() {
 }
 
 fn file_input<'a>(tree: &'a Tree, node: &'a TreeNode, path: &'a str, known: &'a [ListedRepository]) -> FileInput<'a> {
-    FileInput { user: user(), repo: view(&known[0]), path, tree, node, names: &NO_NAMES, now_ms: NOW }
+    FileInput { user: user(), repo: view(&known[0]), path, tree, node, names: &AUTHORS, now_ms: NOW }
 }
 
 fn first_node(tree: &Tree) -> &TreeNode {

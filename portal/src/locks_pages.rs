@@ -292,7 +292,9 @@ fn holder_chip(base: &str, filter: &str, holder: &str, current: Option<&Current>
     if !holder.is_empty() {
         return Some(HolderChip { value: Some(holder.to_string()), clear, options: Vec::new() });
     }
-    let mut names: Vec<String> = current?.locks.iter().map(|held| name_of(&held.owner)).collect();
+    // An owner with no name read has no option: "unknown user" names no holder a filter could match.
+    let mut names: Vec<String> =
+        current?.locks.iter().map(|held| name_of(&held.owner)).filter(|name| name != crate::views::UNKNOWN_USER).collect();
     names.sort_unstable();
     names.dedup();
     let options = names.into_iter().map(|name| HolderOption { href: href(base, filter, &name, ""), label: name }).collect();
@@ -486,7 +488,7 @@ async fn my_locks(
                 merge_request: found.ok().flatten(),
                 repository,
                 repository_href,
-                // Every lock here is the viewer's own: one lore sent no handle for shows its id prefix, with no names read.
+                // Every lock here is the viewer's own: one lore sent no handle for shows as "unknown user", with no names read.
                 lock: Row { release: !lock.branch.is_empty(), ..row(lock, &session.user_id, &Names::default(), now) },
             }
         })
