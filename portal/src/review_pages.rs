@@ -15,8 +15,8 @@ use axum::{Extension, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::branch_names::{ends_of, name_in, name_past_the_cut, names, names_by_repository};
-use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, COUNT_BUDGET};
-use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts};
+use crate::browse_pages::{budgeted_counts, failed, now_ms, open_counting, page, signed_in};
+use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts, MAX_ID_BYTES};
 use crate::lore::browse::BrowseError;
 use crate::lore::{RepositoryId, LISTING_CAP};
 use crate::pages::{ago, encode_path, rfc3339_ms, RepoView};
@@ -169,7 +169,10 @@ fn asked(params: Result<Query<ListParams>, QueryRejection>) -> Asked {
     let cursor = cursor.unwrap_or_default();
     // A trail without a cursor names no page: the first page has none.
     let trail = if cursor.is_empty() { Vec::new() } else { trail_of(&trail.unwrap_or_default()) };
-    let user = |id: Option<String>| id.map(|id| id.trim().to_string()).unwrap_or_default();
+    // An id review.list refuses (over its cap, or holding NUL) filters nothing, so the list still renders.
+    let user = |id: Option<String>| {
+        id.map(|id| id.trim().to_string()).filter(|id| id.len() <= MAX_ID_BYTES && !id.contains('\0')).unwrap_or_default()
+    };
     let repository = repo.as_deref().and_then(RepositoryId::parse).map(|id| id.hex()).unwrap_or_default();
     Asked { tab, who, cursor, trail, picked: Picked { repository, author: user(author), reviewer: user(reviewer) } }
 }
@@ -499,22 +502,6 @@ async fn counts(review: &Review<'_>, filter: ListFilter<'_>) -> Option<StateCoun
     }
 }
 
-/// The merge requests of `state` that `filter` keeps, counted within [`COUNT_BUDGET`]; none when the read fails or
-/// runs late, so the foot leaves the count out, never shows a wrong one.
-async fn budgeted(review: &Review<'_>, filter: ListFilter<'_>, state: &str) -> Option<i64> {
-    match tokio::time::timeout(COUNT_BUDGET, review.list(&filter, "", 1)).await {
-        Ok(Ok(page)) => Some(of(&page.counts, state)),
-        Ok(Err(error)) => {
-            tracing::warn!("the merge requests past a repository filter could not be counted: {error}");
-            None
-        }
-        Err(_) => {
-            tracing::warn!("the merge requests past a repository filter were not counted within {COUNT_BUDGET:?}");
-            None
-        }
-    }
-}
-
 /// The Recently merged panel's rows `filter` keeps, read on the Open tab only; none when the read fails.
 async fn recent(review: &Review<'_>, tab: &str, filter: ListFilter<'_>) -> Option<Vec<MergeRequest>> {
     if tab != "open" {
@@ -555,7 +542,7 @@ async fn across(
         if picked.repository.is_empty() {
             return None;
         }
-        budgeted(&review, asked.who.filter(me, asked.tab, &unpicked), asked.tab).await
+        budgeted_counts(&review, &asked.who.filter(me, asked.tab, &unpicked)).await.map(|counts| of(&counts, asked.tab))
     };
     let (listed, others, merged, names, across) =
         tokio::join!(listed, others, merged, portal.gateway.repository_names(&token), across);

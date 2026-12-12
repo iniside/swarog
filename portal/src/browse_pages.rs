@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::branch_switch::{open_on, refused, view_at, BranchParam, Opening};
 use crate::gateway::inbox::InboxFilter;
-use crate::gateway::review::{ListFilter, MAX_COUNTED_REPOSITORIES};
+use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
 use crate::gateway::Lock;
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
@@ -254,19 +254,24 @@ async fn open_counts(portal: &Portal, session: Option<&Session>, ids: &[String])
     }
 }
 
-/// The open merge requests of repository `hex` the bearer's user may read (`review.list`); none when the read fails
-/// or outlasts [`COUNT_BUDGET`].
+/// The open merge requests of repository `hex` the bearer's user may read; none when the read fails or outlasts
+/// [`COUNT_BUDGET`].
 async fn open_merge_requests(portal: &Portal, token: &str, hex: &str) -> Option<i64> {
     let filter = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
-    let review = portal.gateway.review(token);
-    match tokio::time::timeout(COUNT_BUDGET, review.list(&filter, "", 1)).await {
-        Ok(Ok(page)) => Some(page.counts.open + page.counts.draft),
+    budgeted_counts(&portal.gateway.review(token), &filter).await.map(|counts| counts.open + counts.draft)
+}
+
+/// The state counts of the merge requests `filter` keeps (`review.list`, one row read) within [`COUNT_BUDGET`]; none
+/// when the read fails or runs late, so the page leaves the count out, never shows a wrong one.
+pub(crate) async fn budgeted_counts(review: &Review<'_>, filter: &ListFilter<'_>) -> Option<StateCounts> {
+    match tokio::time::timeout(COUNT_BUDGET, review.list(filter, "", 1)).await {
+        Ok(Ok(page)) => Some(page.counts),
         Ok(Err(error)) => {
-            tracing::warn!("the open merge requests of a repository could not be counted: {error}");
+            tracing::warn!("a merge request count could not be read: {error}");
             None
         }
         Err(_) => {
-            tracing::warn!("the open merge requests of a repository were not counted within {COUNT_BUDGET:?}");
+            tracing::warn!("a merge request count was not read within {COUNT_BUDGET:?}");
             None
         }
     }

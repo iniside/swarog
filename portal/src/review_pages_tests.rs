@@ -662,6 +662,47 @@ async fn a_failed_or_late_count_past_the_repository_filter_leaves_the_others_out
 }
 
 #[tokio::test]
+async fn a_repository_filter_past_one_page_says_how_many_more_the_other_repositories_hold() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        for i in 0..50 {
+            state.reviews.add(REPO, &branch_hex("feature/filler"), &branch_hex("main"), &format!("Filler {i}"), BOB, "open");
+        }
+    }
+    // REPO holds 52 open merge requests, OTHER one: the page shows 50 then 2 of the 52, and 1 more is elsewhere.
+    let (status, page) = f.page(&format!("/merge-requests?tab=open&who=all&repo={REPO}")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let foot = r#"<div class="tbl-foot">Showing 50 of 52 open in <span class="mono">game</span>. 1 more is in other repositories.<div class="pager">"#;
+    assert!(page.contains(foot), "{page}");
+    let (status, page) = f.page(&format!("/merge-requests?tab=open&who=all&repo={REPO}&cursor=50")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let foot = r#"<div class="tbl-foot">Showing 2 of 52 open in <span class="mono">game</span>. 1 more is in other repositories.<div class="pager">"#;
+    assert!(page.contains(foot), "{page}");
+    assert!(!page.contains("The other"), "{page}");
+}
+
+#[tokio::test]
+async fn an_author_or_reviewer_id_review_list_refuses_filters_nothing_and_the_list_renders() {
+    let f = fixture().await;
+    let long = "a".repeat(super::MAX_ID_BYTES + 1);
+    for query in [format!("author={long}"), format!("reviewer={long}"), "author=user%00bob".to_string(), "reviewer=user%00bob".to_string()] {
+        f.forget_calls();
+        let (status, page) = f.page(&format!("/merge-requests?tab=open&who=all&{query}")).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {page}");
+        let listed = f.listed();
+        assert_eq!((field(&listed, "author_id"), field(&listed, "reviewer_id")), (String::new(), String::new()), "{query}");
+        rows(&page, &["Mine open", "Other open", "Review open"]);
+        assert!(!page.contains(" selected>Author:") && !page.contains(" selected>Reviewer:"), "{query}: {page}");
+    }
+    let at_cap = "a".repeat(super::MAX_ID_BYTES);
+    f.forget_calls();
+    let (status, _) = f.page(&format!("/merge-requests?tab=open&who=all&author={at_cap}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(field(&f.listed(), "author_id"), at_cap, "an id at the cap filters");
+}
+
+#[tokio::test]
 async fn the_author_and_reviewer_filters_offer_the_caller_and_the_page_authors_and_reach_review_list() {
     let f = fixture().await;
     let (_, page) = f.page(&format!("/merge-requests?tab=open&who=all&author={BOB}")).await;

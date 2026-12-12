@@ -120,6 +120,9 @@ pub(crate) struct RepositoryCount {
 /// `reviewapi::MAX_COUNTED_REPOSITORIES`: the most repository ids one `review.openCounts` call names.
 pub(crate) const MAX_COUNTED_REPOSITORIES: usize = 1_000;
 
+/// `reviewapi::MAX_ID_BYTES`: the longest user id `review.list` takes as an author or reviewer filter.
+pub(crate) const MAX_ID_BYTES: usize = 64;
+
 /// The filters of `review.list`; each empty one keeps every merge request.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ListFilter<'a> {
