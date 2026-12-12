@@ -106,8 +106,8 @@ templates `repo.html` + `repo-files.html`. Header and tabs: [Repository header](
 | Folder size as a file count ("42 files") | 111-114 | a byte size, `portal/src/pages.rs:486` | differs |
 | README panel + View file | 121-137 | 45-50 | ok |
 | Clone command | 144 | 56 | ok |
-| Copy button on the clone command | 144 | none | missing |
-| "Connect a device" link | 145 | 57, the text without the link | missing |
+| Copy button on the clone command | 144 | 56 | ok |
+| "Connect a device" link | 145 | 57, drawn when the issuer's device page is known | ok |
 | About: Default branch | 152 | 64 | ok |
 | About: Size on main, Revisions, Lead, Protected branches | 153-154, 156-157 | none | missing |
 | About: Your access (signed in) | 155 | only signed out, 65-67 | missing |
@@ -123,7 +123,7 @@ templates `repo.html` + `repo-files.html`. Header and tabs: [Repository header](
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| Top crumbs with each folder segment | 61 | `repo.html:21` ends at the branch (`repo-folder.html` does not override `crumb_tail`) | differs |
+| Top crumbs with each folder segment | 61 | 2 (overrides `crumb_tail`) | ok |
 | Path label with segments, History of this folder | 96, 99 | 2-8 | ok |
 | Go to file | 98 | none | missing |
 | `..` row, rows, last-revision bar | 111-120 | `repo-files.html` | ok |
@@ -145,8 +145,9 @@ templates `repo.html` + `repo-files.html`. Header and tabs: [Repository header](
 | Language label ("C++") | 94 | none | missing |
 | Show attribution toggle + attribution column | 96, 104-131 | none | missing (recorded) |
 | Code/Raw switch | 97 | none | missing |
-| Copy path, Download | 98-99 | none | missing |
-| Syntax colours (`tk-*` spans) | 104-132 | plain text, 31 | missing |
+| Copy path | 98 | 26 | ok |
+| Download | 99 | none | missing |
+| Syntax colours (`tk-*` spans) | 104-132 | plain text, 32 | missing |
 | Lines changed in the latest revision highlighted, with the footer legend | 122-124, 135 | none | missing |
 | "No revision is recorded for this file." | none | 19 | extra |
 
@@ -157,19 +158,21 @@ The "Lock states of this card" panel (131-159) is a gallery of lockbox states, n
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| Two-column grid with a right sidebar | 85, 130 | one column, 10 | differs |
-| Copy path, Download | 81-82 | none (a History button instead, 8) | missing; History is extra |
-| Thumbnail | 89-92 | "No preview", 13-16 | differs (recorded) |
-| Type line ("Unreal level · binary, not diffable as text") | 96 | `reason`, 20 | differs |
-| Size, Content hash, Last revision | 99-101 | 23-27 | ok |
+| Two-column grid with a right sidebar | 85, 130 | 11-43, the right column empty (42) | differs — right column empty, pending the owner's decision (revert the grid until Referenced in exists?) |
+| Copy path | 81 | 9 | ok |
+| Download | 82 | none | missing |
+| History button | none | 8 | extra |
+| Thumbnail | 89-92 | "No preview", 15-18 | differs (recorded) |
+| Type line ("Unreal level · binary, not diffable as text") | 96 | `reason`, 22 | differs |
+| Size, Content hash, Last revision | 99-101 | 25-28 | ok |
 | Lockable, Revisions ("27 revisions · 2.3 GB stored") | 102-103 | none | missing |
-| Lockbox "Locked by you" | 105-108 | 34 | ok |
-| Lock id, machine and branch in the lockbox | 107 | only "Since", 34 | missing |
+| Lockbox "Locked by you" | 105-108 | 36 | ok |
+| Lock id, machine and branch in the lockbox | 107 | only "Since", 36 | missing |
 | Stale lockbox state (badge and the 14 d limit text) | 147-149 (gallery) | none | missing |
 | Lock button, read-only text | 138, 155 (gallery) | none | missing (recorded) |
 | History of this file panel (Size, Change columns, Show N older) | 113-127 | none | missing |
 | Referenced in panel | 161-167 | none | missing |
-| "Lock state unavailable" | none | 31-32 | extra |
+| "Lock state unavailable" | none | 33-34 | extra |
 
 ## New repository
 
@@ -208,7 +211,7 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | Row time + commit/merge icon, message link, "head of main" badge, author, rev link | 91-100 | 25 | ok |
 | MR id (!37) on merge rows | 92, 95 | only "· merge" (25) | missing |
 | "N files changed · +MB / −MB" meta | 91-100 | none | missing |
-| Copy (revision id) button per row | 91 | none | missing |
+| Copy (revision id) button per row | 91 | 25 | ok |
 | Browse files button per row | 91 | none | missing |
 | Foot "Showing 8 of 18 422 revisions" | 103 | "Showing N revisions; older revisions follow", no total (32) | differs |
 | Pager Newer / Older | 103 | 32; Newer links the newest page, not the previous one | differs |
@@ -221,26 +224,26 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| Crumbs ... / History / rev:id | 55 | 9 | ok (the lost branch is recorded) |
-| rev id line, h1 headline, author | 72-74 | 13-15 | ok |
-| "committed yesterday at 16:04" | 74 | "committed <ago> · <date time UTC>" (15) | differs |
-| "merge of !38 into main" | 75 | only "merge" (15) | differs |
+| Crumbs ... / History / rev:id | 55 | 10 | ok (the lost branch is recorded) |
+| rev id line, h1 headline, author | 72-74 | 14-16 | ok |
+| "committed yesterday at 16:04" | 74 | 16 | ok |
+| "merge of !38 into main" | 75 | only "merge" (16) | differs |
 | "Browse files at this revision" button | 77 | none | missing |
-| "Copy id" button | 78 | none | missing |
-| Body paragraph | 82 | 21 | ok |
-| Parents with branch names "(main)" | 84 | 24, no branch names | differs |
-| Changes: files · ±MB · ±lines | 85 | 25: files and lines, no binary MB (link count is extra) | differs |
+| "Copy id" button | 78 | 18 | ok |
+| Body paragraph | 82 | 23 | ok |
+| Parents with branch names "(main)" | 84 | 26, no branch names | differs |
+| Changes: files · ±MB · ±lines | 85 | 27: files and lines, no binary MB (link count is extra) | differs |
 | "Contained in main · not in release/0.9" | 86 | none | missing |
-| Changed files panel head + count, file rows | 92-93 | 39, `file-row.html:2` | ok |
-| Selected-file marker (`fl-row on`) in Changed files | 93 | rows have no selected state | missing |
+| Changed files panel head + count, file rows | 92-93 | 41, `file-row.html:4` | ok |
+| Selected-file marker (`fl-row on`) in Changed files | 93 | `file-row.html:4` anchors, `:target` rule (7) | ok |
 | "35 more files" note | 94 | all files listed, with cut/undiffed banners | ok |
-| Text diff table | 97-117 | `file-diff.html:29-44` | ok |
+| Text diff table | 97-117 | `file-diff.html:34-49` | ok |
 | Line comment threads on the revision page | 105, 114 | none | missing |
-| Asset Before/After size + hash | 118 | `file-diff.html:49-52` | ok |
+| Asset Before/After size + hash | 118 | `file-diff.html:54-57` | ok |
 | Asset thumbnails + engine metadata | 118 | none | missing (recorded) |
 | Size delta in the asset file head (+4.1 MB) | 118 | none | missing |
 | File comment thread | 119 | none | missing |
-| Cut/late/undiffed banners, "L" link rows, first-revision text | none | 25, 29-36, 43 | extra |
+| Cut/late/undiffed banners, "L" link rows, first-revision text | none | 27, 31-38, 46 | extra |
 
 ## Branches
 
@@ -269,21 +272,21 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| Crumbs Repositories / repo / Compare | 58 | 18, no "Repositories" root | differs |
-| h1 "Compare changes" + subtitle | 75-76 | "Compare <head> into <base>", no subtitle (22) | differs |
-| Base / Head refpickers in a compare bar | 81-83 | none; a "Pick a branch" list panel for the head only (36-47) | missing (recorded) |
-| Swap (ghost, in the bar) | 84 | page-head button (25) | differs |
-| "Can merge without conflicts" badge | 86 | a merge-box check "No conflicts with main" (`mergeability.html`) | differs |
+| Crumbs Repositories / repo / Compare | 58 | 19 | ok |
+| h1 "Compare changes" + subtitle | 75-76 | 24-25 | ok |
+| Base / Head refpickers in a compare bar | 81-83 | none; a "Pick a branch" list panel for the head only (55-66) | missing (recorded) |
+| Swap (ghost, in the bar) | 84 | 36 | ok |
+| "Can merge without conflicts" badge | 86 | 39 (`mergeability-text.html`) | ok |
 | "1 file locked by diego.r" badge | 87 | none | missing |
-| Create merge request (in the bar) | 88 | page-head button (28) | differs |
-| Summary strip (ahead, behind, files, binary ±, lines, contributors) | 90-98 | none (files and lines in the Changed files head, 70; revision count, 89) | missing |
+| Create merge request (in the bar) | 88 | 42 | ok |
+| Summary strip (ahead, behind, files, binary ±, lines, contributors) | 90-98 | 46-51, files and lines only | differs |
 | "This branch already has an open merge request !42" banner | 100 | none | missing |
-| Revisions as a table (Revision, Message, Author, Files, When) above the diffs | 101-103 | a `rev-row` list below the diffs, no Files column (88-95) | differs |
+| Revisions as a table (Revision, Message, Author, Files, When) above the diffs | 101-103 | 77-88, no Files column | differs |
 | "Show all 18" foot | 104 | none | missing |
 | Text diff, asset Before/After size + hash | 106-115 | `file-diff.html` | ok |
 | Asset thumbnails + lightmap metadata | 115 | none | missing (recorded) |
-| "7 more files. Show all files" | 116 | max-diffs banner (66) | ok |
-| Changed files sidebar, branch picker panel, missing/failed/same banners, fork-unknown banner, conflict file list | none | 33-77; `mergeability.html` | extra |
+| "7 more files. Show all files" | 116 | max-diffs banner (99) | ok |
+| Changed files sidebar, branch picker panel, missing/failed/same banners, fork-unknown banner, conflict file list | none | 12-18, 30-32, 55-73, 101-110 | extra |
 
 ## Merge request lists
 
@@ -303,8 +306,8 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | Reviewers column | 123; repo 137 | none | missing (recorded) |
 | Author, Comments, Updated columns | 123 | lists 15 | ok |
 | Footer "Showing 4 of 6 open in ashfall-game. The other 2 are in …" | 132 | lists 26, no per-repository breakdown | differs |
-| Repo footer "4 open in ashfall-game." | repo 146 | "Showing 4 of 4 open in …" (lists 26) | differs |
-| Pager Previous / Next | 132; repo 146 | lists 26, labelled Newer / Older | differs |
+| Repo footer "4 open in ashfall-game." | repo 146 | lists 26 | ok |
+| Pager Previous / Next | 132; repo 146 | lists 26; Previous links the first page | differs |
 | Empty state "No open merge requests" | none | lists 23 | extra |
 | Recently merged panel (Merged by, Source revision, Merged) | 135-146 | lists 28-46 | ok |
 
@@ -315,23 +318,23 @@ template `portal/src/templates/merge-request-new.html`.
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| Breadcrumbs "Merge requests / New" | 83 | 2, "repo / Merge requests / New" | differs |
-| Heading "New merge request" | 100 | 6 | ok |
-| Line "Into ashfall-game" | 101 | none | missing |
-| Into / From branch pickers | 105-107 | 14-18, free-text inputs with a datalist, order reversed | differs (recorded) |
-| Badge "Can merge without conflicts" | 108 | none | missing |
-| "Open full compare" link | 110 | none | missing |
-| Two-column layout, form with field labels | 112-117 | 12, one stacked form, placeholders only | differs (partly recorded) |
-| Write / Preview switch and markdown preview | 120-130 | 20, plain textarea | missing |
-| Description help text | 131 | none | missing |
-| Reviewer chips and "Add reviewer" | 133-138 | 22, comma-separated handles | differs |
-| Label chips and "Add label" | 139-140 | 21, comma-separated text | differs |
-| Draft toggle and its help text | 141-142 | 23, a checkbox, no help | differs |
-| Cancel button | 144 | none | missing |
-| Create merge request button | 145 | 24 | ok |
-| Change summary panel (ahead/behind, files, lines, binary, file list) | 151-167 | none | missing |
-| "1 file is locked by someone else" panel | 168-171 | none | missing |
-| Refusal / already-open banner with link | none | 9-11 | extra |
+| Breadcrumbs "Merge requests / New" | 83 | 10 | ok |
+| Heading "New merge request" | 100 | 14 | ok |
+| Line "Into ashfall-game" | 101 | 15 | ok |
+| Into / From branch pickers | 105-107 | 24-26, selects over the branch names; free-text inputs when the listing is cut | ok |
+| Badge "Can merge without conflicts" | 108 | none | missing (B: needs a merge read) |
+| "Open full compare" link | 110 | 28 | ok |
+| Two-column layout, form with field labels | 112-117 | 30-55, labelled fields in one column; no right column | differs (the right column is the Change summary, B) |
+| Write / Preview switch and markdown preview | 120-130 | 37, plain textarea | missing |
+| Description help text | 131 | 38, "Markdown supported." | differs (no mention syntax) |
+| Reviewer chips and "Add reviewer" | 133-138 | 41, comma-separated handles | differs |
+| Label chips and "Add label" | 139-140 | 44-45, chips and "Add label" over the comma-separated input | ok |
+| Draft toggle and its help text | 141-142 | 47-48, a checkbox; help reworded | differs |
+| Cancel button | 144 | 50 | ok |
+| Create merge request button | 145 | 51 | ok |
+| Change summary panel (ahead/behind, files, lines, binary, file list) | 151-167 | none | missing (B: no data in `NewPage`) |
+| "1 file is locked by someone else" panel | 168-171 | none | missing (B: no data in `NewPage`) |
+| Refusal / already-open banner with link | none | 18-20 | extra |
 
 ## Merge request
 
@@ -346,7 +349,7 @@ template `portal/src/templates/merge-request-new.html`.
 | "wants to merge **18 revisions** from X into Y" | 107 | 37, no revision count | differs |
 | Edit button and popover | 111 | 44-57 | ok |
 | Review button and popover (summary, Approve / Request changes, Submit) | 112-125 | 58-73 | ok |
-| Cancel in the review popover | 124 | none | missing |
+| Cancel in the review popover | 124 | 71 | ok |
 | Mark ready button | none | 41-43 | extra |
 | Conversation tab count | 114 | `merge-request-tabs.html:1` | ok |
 | Files changed (9) and Revisions (18) tab counts | 114 | `merge-request-tabs.html:1`, no counts | missing |
@@ -357,14 +360,14 @@ template `portal/src/templates/merge-request-new.html`.
 | First / later comments paging | none | 86-88, 106-108 | extra |
 | Comment box, "Markdown supported", Close, Comment | 144-149 | 109-117 | ok |
 | Merge box title and icon | 150 | 118-137 | ok |
-| Locked detail names the holder ("diego.r holds a lock… Ask them to release it") | 150 | 133, "Others hold locks on <source>…", no names | differs |
+| Locked detail names the holder ("diego.r holds a lock… Ask them to release it") | 150 | 133, the holders by name (`merge_box.rs:362`) | ok |
 | Checks: no conflicts, "1 approval", no changes requested | 150 | 139-146 | ok |
-| Pending reviewer chips in the approvals row | 150 | 141, approved reviewers only | missing |
+| Pending reviewer chips in the approvals row | 150 | 141 | ok |
 | Lock row "Frostreach_P.umap locked by diego.r · 6 h" | 150 | 147-152, a count check plus a list with path, holder and age | ok (layout differs) |
 | Lore client commands | 150-153 | 155-158 | ok |
 | Sidebar: Reviewers with Edit, rows, "1 approval"; Labels | 156-161 | 170-176 | ok |
-| Sidebar: "Locks in this merge request" | 162-165 | none | missing |
-| Details: Id `mr:42` | 168 | 179, shows `!42` | differs |
+| Sidebar: "Locks in this merge request" | 162-165 | 179-187, your own locks as "you", others with holder and age | ok |
+| Details: Id `mr:42` | 168 | 191 | ok |
 | Details: Revisions and Binary rows | 169-170 | none | missing |
 | Details: Participants | 171 | 180 | ok |
 | Error banners | none | 77-79 | extra |
@@ -377,7 +380,7 @@ template `portal/src/templates/merge-request-new.html`.
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| Breadcrumbs ending "!42" | 83 | 34, adds a "Files changed" crumb | differs |
+| Breadcrumbs ending "!42" | 83 | 35 | ok |
 | Title, badge, author, opened | 100-104 | 38-42 | ok |
 | "18 revisions" in the header | 103 | none | missing |
 | Edit and Review buttons in the header | 107-108 | none | missing |
@@ -388,18 +391,18 @@ template `portal/src/templates/merge-request-new.html`.
 | "Filter changed files" box | 119 | none | missing |
 | File tree grouped by folder, selected row marked | 120-135 | 80-89, a flat list of full paths | differs |
 | Viewed check and lock icon per file in the list | 124-130 | `file-row.html:2`, ± instead | missing |
-| File header: status, path, ± | 138 | `file-diff.html:4` | ok |
-| "Comment on file" button | 138 | `file-diff.html:5`, a plain link | differs |
-| Mark viewed button (POST) | 138, 149 | `file-diff.html:6-9` | ok |
-| Viewed state: a "Viewed" button with a check | 148 | `file-diff.html:7`, a badge plus "Unmark viewed" | differs |
-| "Changed since viewed" badge | none | `file-diff.html:8` | extra |
-| Line diff table, hunks, inline thread | 138-147 | `file-diff.html:29-44` | ok |
-| Size change in the asset file head ("93.3 MB → 96.4 MB", "new · 184.2 MB") | 148-150 | none | missing |
-| Asset before/after thumbnails, asset facts, new-file strip | 148, 150 | `file-diff.html:49-53`, size and content hash | missing (recorded) |
-| Binary note "Locked by you, lock:L-2290" | 148 | `file-diff.html:53`, no lock info | missing |
+| File header: status, path, ± | 138 | `file-diff.html:6` | ok |
+| "Comment on file" button | 138 | `file-diff.html:10` | ok |
+| Mark viewed button (POST) | 138, 149 | `file-diff.html:11-14` | ok |
+| Viewed state: a "Viewed" button with a check | 148 | `file-diff.html:12` | ok |
+| "Changed since viewed" badge | none | `file-diff.html:13` | extra |
+| Line diff table, hunks, inline thread | 138-147 | `file-diff.html:34-49` | ok |
+| Size change in the asset file head ("93.3 MB → 96.4 MB", "new · 184.2 MB") | 148-150 | `file-diff.html:7-8` | ok |
+| Asset before/after thumbnails, asset facts, new-file strip | 148, 150 | `file-diff.html:54-58`, size and content hash | missing (recorded) |
+| Binary note "Locked by you, lock:L-2290" | 148 | `file-diff.html:58`, no lock info | missing |
 | File banner "Locked by diego.r · lock:L-2291 · 6 h. Ask before merging." | 149 | none | missing |
-| "5 more files below…" | 151 | 59-63, a banner about the first N diffs | differs |
-| Fork-unknown, cut, late, viewed and more-comments banners; threads-elsewhere panel; outdated / whole-file / unplaced sections | none | 50-79, `file-diff.html:12-23` | extra |
+| "5 more files below…" | 151 | 94-96 | ok |
+| Fork-unknown, cut, late, viewed and more-comments banners; threads-elsewhere panel; outdated / whole-file / unplaced sections | none | 48-78, `file-diff.html:17-28` | extra |
 
 ## Merge box states
 
@@ -409,16 +412,16 @@ template `portal/src/templates/merge-request-new.html`.
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
 | Ready: title, checks, commands | 105-108 | 135 | ok |
-| "No files locked by others" | 105 | "No changed files locked by others" (`merge_box.rs`) | differs (wording) |
+| "No files locked by others" | 105 | `merge_box.rs:467` in the whole-branch case; "No changed files locked by others" otherwise (469) | differs (wording, on purpose) |
 | Changes requested: title, no commands | 108 | 128-129 | ok |
 | Changes detail quoting the reviewer's comment | 108 | 129, names only | differs |
-| Pending reviewer chips in the approvals row | 108 | none | missing |
-| Foot "Push a fix and ask jonas.l to review again." | 108 | none | missing |
+| Pending reviewer chips in the approvals row | 108 | 141 | ok |
+| Foot "Push a fix and ask jonas.l to review again." | 108 | 165 | ok |
 | Conflicts: title, file list, commands | 108-112 | 126-127, `mergeability.html` | ok |
-| Conflicts detail "2 files changed on both sides" | 108 | 127, no count | differs |
+| Conflicts detail "2 files changed on both sides" | 108 | 127 | ok |
 | Kind per conflicting file ("text · 2 hunks", "binary · both sides changed") | 108 | paths only | missing |
 | Locked: title, list of holders with age | 112 | 132-133, 151 | ok |
-| Check "1 file locked by others, 1 by you" and your own locks in the list | 112 | others only | missing |
+| Check "1 file locked by others, 1 by you" and your own locks in the list | 112 | others only; the sidebar lists your own locks as "you" | missing |
 | Stale badge | 112 | none | missing (recorded) |
 | "You cannot push to main" (protected target) state | 115 | none | missing |
 | Merged: title, detail | 115 | 120-121 | ok |
@@ -454,7 +457,7 @@ template `portal/src/templates/merge-request-new.html`.
 |---|---|---|---|
 | Crumbs, heading, Browse files button | 79, 96, 99 | shell, 16, 19 | ok |
 | Subtitle "across the 6 repositories you can read. A lock older than 14 d is stale." | 97 | 17, no repository count, no 14 d rule | differs |
-| Stale banner names the file and its age (16 d) | 101 | 22, only "N of your locks are stale" | differs |
+| Stale banner names the file and its age (16 d) | 101 | 22, the oldest stale lock's file and age on this page | ok |
 | Tab "Held by me" with count | 104 | 26 (no count when paged) | ok |
 | Columns File / Branch / Merge request / Locked, stale tint, repository under the path | 108-112 | 33-36 | ok |
 | Lock id under the path (`lock:L-2252`) | 110-112 | none | missing |
@@ -509,8 +512,8 @@ tokens. Roadmap Step 12c (`docs/plans/2026-11-24-0004-lore-integration-roadmap-p
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
 | Brand + deployment | 24-27 | 20-23 | ok |
-| h1 names the deployment ("Sign in to Emberline") | 29 | 25, "Sign in to Lore" | differs |
-| Intro text names reviews and locks | 30 | 26, browsing only | differs |
+| h1 names the deployment ("Sign in to Emberline") | 29 | 25, the raw deployment id | differs (a display name apart from the id needs config) |
+| Intro text names reviews and locks | 30 | 26, "see your locks" for "manage your locks" | differs (wording) |
 | Continue with Swarog, issuer note, error banner + Try again | 32-33, 58 | 28-35 | ok |
 | "Finishing sign-in" screen after the redirect | 38-55 | none | missing |
 
@@ -676,7 +679,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Segments with counts | B; Protected D | Mine from `Branch.creator`, Active/Stale from head times; protection cannot be read back | `lore/model/v1/model.proto:136` |
 | "protected" badge | D | No protection read | |
 | MR column / Open action | B | Map `review.list` to branch names (recorded) | `api/review/api/src/lib.rs:259` |
-| Foot count / protected sentence | B / A | Total from the listing; static text | `portal/src/lore/mod.rs:52` |
+| Foot count / protected sentence | B / dropped | Total from the listing; the protected sentence is dropped: protection cannot be read back and review does not enforce it, so it may be false | `portal/src/lore/mod.rs:52` |
 | Pager | B | Page the streamed list (1000 cap) | `portal/src/lore/mod.rs:52` |
 
 ### Compare
@@ -753,13 +756,13 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Holder and Path chips, path input | C: lore | Owner and path-prefix parameters on `lore.locks` | `modules/lore/src/locks.rs:72-75`; `modules/lore/src/admin_reads.rs:414` |
 | Lock id | C: lore | Return the stored `hash` as the id; an "L-2290" number does not exist in Lore (D for that form) | `modules/lore/src/lib.rs:176-184` |
 | "Showing 8 of 14", pager | B | Total from `ListedRepository.locks` (hypothesis); a cursor trail | `portal/src/locks_pages.rs:148-152` |
-| Footer stale rule | A | `STALE_LOCK_DAYS` | `api/lore/api/src/lib.rs:53` |
+| Footer stale rule | B | The lock ops answer the rule: the portal sees only a `stale` bool, and a literal 14 d would copy `STALE_LOCK_DAYS` | `portal/src/gateway.rs:139-141`; `api/lore/api/src/lib.rs:53` |
 
 ### My locks
 
 | Item | Bucket | What it takes | Evidence |
 |---|---|---|---|
-| Subtitle repository count + 14 d rule | B / A | Count readable repositories (hypothesis); the rule is A | `portal/src/locks_pages.rs:287-335` |
+| Subtitle repository count + 14 d rule | B | Count readable repositories (hypothesis); the rule as on Repository locks | `portal/src/locks_pages.rs:287-335` |
 | Stale banner names file and age | A | Rows carry `stale` and `since`; a lock on another page needs B | `portal/src/locks_pages.rs:64,333` |
 | Lock id | C: lore | As Repository locks | |
 | Workstation | D | Lore's `Lock` has no machine | `lock.proto:21-31` |
@@ -770,7 +773,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Item | Bucket | What it takes | Evidence |
 |---|---|---|---|
 | Subtitle "…and locks" | C: notifications | True once lock notifications exist | `modules/notifications/src/review.rs` |
-| Subtitle "Kept for 90 d." | C: notifications (A for fixed text) | Retention is module env; a field on `Page` or an op | `modules/notifications/src/projection.rs:93-115` |
+| Subtitle "Kept for 90 d." | C: notifications | Retention is module env; a field on `Page` or an op (fixed text would drift from it) | `modules/notifications/src/projection.rs:93-115` |
 | Repository and Reason chips | B | Pass `repository` and `kind` to `InboxFilter` | `api/notifications/api/src/lib.rs:117-132` |
 | Day groups, icon per kind, Start review | B | Group by `created_at` (UTC); carry `kind` in `Row` | `portal/src/notifications_pages.rs:72-101,147` |
 | Lock kind "asked you to release" | C | A new ask-to-release op (likely modules/lore) with a durable event, plus a notifications kind; Lore has no such RPC | `lock.proto:38-51` |
@@ -881,3 +884,10 @@ Rows of the 2026-12-11 passes changed on 2026-12-12 after checking both anchors:
 - File asset "Stale badge": the anchor is the lock-state gallery (`file-asset.html:147-149`), not a page panel;
   the row stays as the stale lockbox state.
 - References to TODO line numbers are replaced by "(recorded)"; the items are found by title in the topic files.
+
+Classification rows changed by `docs/plans/2026-12-12-0945-lore-portal-visual-fidelity-plan.md`:
+
+- Repository locks "Footer stale rule" and My locks "Subtitle … 14 d rule": A to B. The portal sees only a
+  `stale` bool (`portal/src/gateway.rs:139-141`); a literal 14 d would be a second copy of `STALE_LOCK_DAYS`.
+- Branches "protected sentence": dropped. Protection cannot be read back and review does not enforce it.
+- Notifications "Kept for 90 d.": no A for fixed text; it would drift from the retention setting.

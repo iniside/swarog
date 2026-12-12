@@ -12,6 +12,9 @@ _None._
   After the planned redeploy with the bridge variables set (`docs/reference/lore.md`, event bridge), run a `lore push`
   and take a lock on a registered repository; both must appear as `lore.*` rows (`lore.branch_pushed`,
   `lore.lock_changed`) in the audit table, and `/readyz` must show `lore-bridge` green.
+- [ ] **Portal visual fidelity on the deployed portal**
+  After the next Hetzner redeploy, check that Copy (clone URL, path, revision id) copies on the deployed portal, both
+  themes still switch, and the account menu still opens.
 - [ ] **Live Lore run against the split topology**
   Run the 2026-12-01 sequence (device-code login, repository create, push as a writer, reader clone allowed and
   push refused) with Swarog as `cmd/*-svc` processes behind gateway-svc. Only the monolith run has been done.
@@ -451,47 +454,55 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
 - [ ] **Home page** [B, C: lore for recent activity, C: pins]
   Mockup `index.html:55-173`; the portal routes `/` to the Repositories list (`portal/src/browse_pages.rs:36`).
   Recent activity needs a read across repositories, pinned repositories a place to keep pins. [Home](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#home).
-- [ ] **Repository files: sidebar and file actions** [A/B, C: lore for Lead, D]
+- [ ] **Repository files: sidebar and file actions** [B, C: lore for Lead, D]
   Lore has no revision count RPC and no branch protection read (only BranchProtect/BranchUnprotect).
-  Go to file, Copy, "Connect a device", About rows, Your access, Open merge requests panel: mockup
-  `repo-files.html:98,144-145,153-157,161-173`; portal `repo-files.html:56-67`. Protected branches depends on
+  Go to file, About rows, Your access, Open merge requests panel: mockup
+  `repo-files.html:98,153-157,161-173`; portal `repo-files.html:60-70`. Protected branches depends on
   "The Protection switch always starts off". [Repository files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-files).
-- [ ] **Folder listing: crumbs, file counts and lock chips** [A/B]
-  Mockup `repo-folder.html:61,113-117,122`. Crumbs stop at the branch (`repo.html:21` is not overridden); folder
-  rows show a byte size (`portal/src/pages.rs:486`). Lock chips depend on "File page lock state past 1000 locks".
+- [ ] **Folder listing: file counts and lock chips** [B]
+  Mockup `repo-folder.html:113-117,122`. Folder rows show a byte size (`portal/src/pages.rs:486`). Lock chips depend on "File page lock state past 1000 locks".
   [Repository folder](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-folder).
-- [ ] **File text: language, highlighting and file actions** [A/B]
-  Language label, syntax colours, Code/Raw, Copy path, Download, changed-line highlight: mockup
-  `file-text.html:94,97-99,104-135`; portal `file-text.html:22-35`. The highlight depends on "No per-line
+- [ ] **File text: language, highlighting and file actions** [B]
+  Language label, syntax colours, Code/Raw, Download, changed-line highlight: mockup
+  `file-text.html:94,97,99,104-135`; portal `file-text.html:22-36`. The highlight depends on "No per-line
   attribution in the portal's file view" or a diff with the previous revision. [File text](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-text).
-- [ ] **File asset: layout, lock details and file history** [A/B, C: lore for lock id, D]
+- [ ] **File asset: layout, lock details and file history** [B, C: lore for lock id, D]
   Lore has no preview RPC, no lockable attribute, no machine on `Lock`, and BranchRevisionList takes no path
   filter. Lock button: decided (owner, 2026-12-12), see "Lock and release from the portal".
-  Mockup `file-asset.html:81-167`; portal `file-asset.html:10-36`. `loreapi::Lock` has no lock id and no machine
+  The two-column grid has an empty right column (`file-asset.html:42`): the mockup's holds only the lock-states gallery
+  and Referenced in (D); the owner decides whether to revert the grid until Referenced in exists. Download (B); the
+  portal keeps a History button the mockup lacks.
+  Mockup `file-asset.html:82-167`; portal `file-asset.html:8-43`. `loreapi::Lock` has no lock id and no machine
   (`api/lore/api/src/lib.rs:159-175`); file history needs a revision list filtered by path, which Lore's list
   cannot do. [File asset](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-asset).
-- [ ] **History: filters, totals, row details and paging** [A/B, C: review for MR id, D]
+- [ ] **History: filters, totals, row details and paging** [B, C: review for MR id, D]
   BranchRevisionList takes no path, author or merge filter and Lore returns no revision count.
-  Mockup `history.html:82-86,91-100,103`; portal `history.html:12-32`. Browse files needs file pages that accept a
+  Mockup `history.html:82-86,91-100,103`; portal `history.html:12-32`. Rows lack Browse files and "N files
+  changed". Browse files needs file pages that accept a
   revision (they pin the branch head, `portal/src/browse_pages.rs:310,335-353`); the merge request id needs a link
   from the merge revision, but review records only the source head. [History](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#history).
-- [ ] **Revision page details** [A/B, C: lore for "contained in", C for revision comments, D]
+- [ ] **Revision page details** [B, C: lore for "contained in", C for revision comments, D]
   Lore has no preview RPC for asset thumbnails. Revision comments: "Revision comments" in `docs/todo/review.md`.
-  Mockup `revision.html:74-86,93,105-119`; portal `revision.html:13-25`. The portal's review calls offer no
+  Browse files at this revision needs revision-aware file pages (as on History).
+  Mockup `revision.html:75-86,105-119`; portal `revision.html:16-27`. The portal's review calls offer no
   revision comments. [Revision](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#revision).
-- [ ] **Branches: filter, segments, foot text and pager** [A/B, D]
-  Lore has no branch protection read (only BranchProtect/BranchUnprotect).
-  Mockup `branches.html:87-88,96`; portal `branches.html:26-50`. [Branches](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#branches).
+- [ ] **Branches: filter, segments, foot count and pager** [B, D]
+  Lore has no branch protection read (only BranchProtect/BranchUnprotect), so the foot's protected-branches
+  sentence is left out: it may be false. Mockup `branches.html:87-88,96`; portal `branches.html:26-50`. [Branches](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#branches).
 - [ ] **Repository locks: path filter and lock ids** [B, C: lore]
   Mockup `repo-locks.html:95-99,105-112,116`; portal `repo-locks.html:15-37`. Needs a path filter and a lock id
-  from lore. [Repository locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-locks).
-- [ ] **My locks: subtitle, stale banner, lock id and machine** [A/B, C: lore for lock id, D]
+  from lore. The footer's stale rule ("after 14 d") needs the lock ops to answer it: the portal sees only a
+  `stale` bool (`portal/src/gateway.rs:139-141`), the rule is `STALE_LOCK_DAYS` (`api/lore/api/src/lib.rs:53`). [Repository locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-locks).
+- [ ] **My locks: subtitle, lock id and machine** [B, C: lore for lock id, D]
   Lore's `Lock` carries no machine (resource, owner, `locked_at` only).
-  Mockup `my-locks.html:97,101,110-112`; portal `my-locks.html:17,22,36`. `Lock` has no lock id or machine.
+  Mockup `my-locks.html:97,110-112`; portal `my-locks.html:17,36`. `Lock` has no lock id or machine. The
+  subtitle's repository count and 14 d rule are B, as on Repository locks. A stale lock on another page of the
+  list is not named in the banner (B).
   Footer "Releasing a lock does not discard your local changes" (mockup :116): keep it; it ships with
   "Lock and release from the portal" (owner, 2026-12-12). [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
-- [ ] **Sign-in page details** [A/B]
-  Mockup `sign-in.html:29-30,38-55`; portal `sign-in.html:25-26`. [Sign-in](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#sign-in).
+- [ ] **Sign-in page details** [B]
+  The "Finishing sign-in" screen, and a display name apart from the deployment id in the h1 (needs config).
+  Mockup `sign-in.html:29,38-55`; portal `sign-in.html:25`. [Sign-in](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#sign-in).
 - [ ] **State panels** [A/B, C: lore, review]
   Mockup `states.html:105`; portal `state.html`, `repo.html:29-31`. [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
 - [ ] **Profile page** [A/B, C: accounts, authz, D]

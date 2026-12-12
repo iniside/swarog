@@ -51,7 +51,7 @@ _None._
 ### Known limits (lore-portal-review step 13c)
 
 - [ ] **Proper UI for opening a merge request**
-  The step 13c entry points work but the owner judged the UI poor (2026-12-11 live test): a header button that lands on the compare picker, per-row Compare / New merge request buttons on the branches page, and free-text branch inputs with a datalist. Redesign the flow properly (mockup first), e.g. a branch picker in the new-merge-request form. The branches page already links a branch's open merge request instead of "New merge request" (step 20). Mockup gaps of the current form: [New merge request](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#new-merge-request).
+  The step 13c entry points work but the owner judged the UI poor (2026-12-11 live test): a header button that lands on the compare picker, per-row Compare / New merge request buttons on the branches page, and free-text branch inputs with a datalist. Redesign the flow properly (mockup first), e.g. a branch picker in the new-merge-request form. The branches page already links a branch's open merge request instead of "New merge request" (step 20). The form's Into/From are selects over the branch names, free-text inputs when the listing is cut. Open mockup gaps (B): the right column (Change summary, "1 file is locked by someone else") has no data in `NewPage`, and the "Can merge without conflicts" badge needs a merge read. Mockup gaps of the current form: [New merge request](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#new-merge-request).
 
 - [ ] **File diff: mixed line endings misreported**
   `line_ending` (portal/src/pages_history.rs) calls a file CRLF when any line ends in CRLF, so a mixed file whose endings flip shows "No line changes." with no note, and an LF file gaining one CRLF line gets an "LF to CRLF" note.
@@ -197,24 +197,27 @@ _None._
 Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
 
 - [ ] **Compare page layout and details**
-  Crumbs, h1, Swap/Create placement, lock badge, summary strip, already-open banner, revisions table, Show all:
-  mockup `compare.html:58,75-104`; portal `compare.html:18-95`. [Compare](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#compare).
-- [ ] **Merge request lists: New button, footer breakdown, pager labels**
-  Mockup `merge-requests.html:103,132`, `repo-merge-requests.html:146`; portal lists line 26.
+  Lock badge, the summary strip's ahead/behind, binary and contributors, already-open banner, the revisions
+  table's Files column, Show all: mockup `compare.html:87,90-104`; portal `compare.html:34-88`. [Compare](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#compare).
+- [ ] **Merge request lists: New button and footer breakdown**
+  Mockup `merge-requests.html:103,132`; portal lists line 26. Previous links the first page; a real one needs a
+  cursor trail.
   [Merge request lists](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-lists).
 - [ ] **Merge request page details**
-  Revision count, review Cancel, tab counts, "Resolved by", lock holder names, pending reviewers, Locks sidebar,
-  Id/Revisions/Binary details: mockup `merge-request.html:107-171`; portal `merge-request.html:37-180`.
+  Revision count, tab counts, "Resolved by", Revisions/Binary details: mockup `merge-request.html:107-171`;
+  portal `merge-request.html:37-195`.
   [Merge request](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request).
 - [ ] **Merge request files: header, summary and file tree**
-  Mockup `merge-request-files.html:83,103-135`; portal `merge-request-files.html:34-89`.
+  Mockup `merge-request-files.html:103-135`; portal `merge-request-files.html:37-89`.
   [Merge request files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-files).
-- [ ] **Merge request files: lock info and asset size change in diffs**
-  Mockup `merge-request-files.html:148-151`; portal `file-diff.html:4-53`.
+- [ ] **Merge request files: lock info in diffs**
+  Mockup `merge-request-files.html:148-149`; portal `file-diff.html:6-58`.
   [Merge request files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-files).
 - [ ] **Merge box states**
   Mockup `merge-box-states.html:105-115`; portal `merge-request.html:118-167`. The protected-target state needs
-  protection read back. [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
+  protection read back. Open: the changes detail quoting the verdict comment, the kind per conflicting file, "1 by
+  you" in the locks check (the sidebar lists your own locks as "you"), the stale badge on lock rows, the closed
+  "source branch still exists" detail. [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
 - [ ] **Revision comments** [C]
   Owner, 2026-12-12: line and file comments on a revision outside a merge request (mockup `revision.html`). Review
   comments belong to a merge request today; which module stores revision comments is decided in the plan.
