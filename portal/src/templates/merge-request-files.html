@@ -1,5 +1,7 @@
 {% extends "shell.html" %}
 {% block head %}
+{%- import "merge-request-actions.html" as actions %}
+  {{ actions.styles() }}
   <style>
     .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
     .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
@@ -13,11 +15,6 @@
     .dfile-head form { display: inline; }
     .sizechg { font-size: 12px; font-variant-numeric: tabular-nums; }
     .fl-row:target { background: var(--selected); }
-    .textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--panel); color: var(--text); resize: vertical; box-sizing: border-box; }
-    .pop-anchor { position: relative; }
-    .review-pop { position: absolute !important; right: 0; top: 40px; width: 380px; z-index: 5; }
-    details > summary { list-style: none; }
-    details > summary::-webkit-details-marker { display: none; }
   </style>
 {% endblock %}
 {% macro show_thread(thread) %}
@@ -106,12 +103,12 @@
       <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">
         <div class="panel" style="align-self: start" aria-label="Changed files">
           <div class="ftree">
+            {%- set anchor_rows = true %}
             {%- for folder in tree %}
             {%- if folder.dir %}
             <div class="dir">{{ folder.dir }}</div>
             {%- endif %}
-            {%- for row in folder.rows %}
-            <div class="fl-row" id="file-{{ row.index }}"><span class="st {{ row.status }}">{{ row.status }}</span><span class="p" title="{{ row.path }}"><a href="#file-{{ row.index }}" style="color: inherit">{{ row.name }}</a></span><span class="chg"><span class="a">{{ row.add }}</span> <span class="d">{{ row.del }}</span></span><span></span></div>
+            {%- for file in folder.rows %}{% include "file-row.html" %}
             {%- endfor %}
             {%- else %}
             <div class="dim small" style="padding: 6px 12px">No files changed.</div>

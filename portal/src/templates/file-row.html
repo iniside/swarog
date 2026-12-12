@@ -1,4 +1,6 @@
 {#- One changed file in the Changed files list, drawn for the loop variable `file`. A page that sets
-    `anchor_rows` (the revision and Files changed pages, whose `:target` rule marks the selected file;
-    never compare) makes the row its own link target. #}
-<div class="fl-row"{% if anchor_rows %} id="file-{{ loop.index }}"{% endif %}><span class="st {{ file.status }}">{{ file.status }}</span><span class="p">{% if anchor_rows %}<a href="#file-{{ loop.index }}" style="color: inherit">{{ file.path }}</a>{% else %}{{ file.path }}{% endif %}</span><span class="chg"><span class="a">{{ file.add }}</span> <span class="d">{{ file.del }}</span></span><span></span></div>
+    `anchor_rows` (the revision page, and the merge request Files changed page through its folder tree; never
+    compare) makes the row its own link target, the file's `index` (its 1-based place in the diff) when it has one,
+    else the loop's. A file with a `name` (the folder tree's rows) shows that name with its path as the title. #}
+{%- set row_at = file.index if file.index is defined else loop.index %}
+<div class="fl-row"{% if anchor_rows %} id="file-{{ row_at }}"{% endif %}><span class="st {{ file.status }}">{{ file.status }}</span><span class="p"{% if file.name is defined %} title="{{ file.path }}"{% endif %}>{% if anchor_rows %}<a href="#file-{{ row_at }}" style="color: inherit">{{ file.name if file.name is defined else file.path }}</a>{% else %}{{ file.name if file.name is defined else file.path }}{% endif %}</span><span class="chg"><span class="a">{{ file.add }}</span> <span class="d">{{ file.del }}</span></span><span></span></div>

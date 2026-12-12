@@ -357,19 +357,23 @@ fn aim(sections: &mut [Section], paths: &[(String, String)], target: Target) {
     section.form = Some(LineForm { line: target.line, side, hunk, row, body: target.body });
 }
 
-/// The changed `files` (whose new paths `changed` holds) grouped by folder: each run of files under one folder, in the
-/// diff's order, under that folder's path.
+/// The changed `files` (whose new paths `changed` holds) grouped by folder: the files at the repository's root first,
+/// under no heading, then each folder once, in the order the diff first names it, with its files in the diff's order.
+/// Each row keeps its place in the diff as its link target.
 fn tree(files: Vec<FileRow>, changed: &[String]) -> Vec<Folder> {
-    let mut folders: Vec<Folder> = Vec::new();
+    let mut folders: Vec<Folder> = vec![Folder { dir: String::new(), rows: Vec::new() }];
+    let mut at_dir: HashMap<String, usize> = HashMap::from([(String::new(), 0)]);
     for (at, (file, path)) in files.into_iter().zip(changed).enumerate() {
         let path = path.trim_start_matches('/');
         let (dir, name) = path.rfind('/').map_or(("", path), |slash| (&path[..=slash], &path[slash + 1..]));
         let row = TreeRow { index: at + 1, name: name.to_string(), file };
-        match folders.last_mut() {
-            Some(folder) if folder.dir == dir => folder.rows.push(row),
-            _ => folders.push(Folder { dir: dir.to_string(), rows: vec![row] }),
-        }
+        let slot = *at_dir.entry(dir.to_string()).or_insert_with(|| {
+            folders.push(Folder { dir: dir.to_string(), rows: Vec::new() });
+            folders.len() - 1
+        });
+        folders[slot].rows.push(row);
     }
+    folders.retain(|folder| !folder.rows.is_empty());
     folders
 }
 

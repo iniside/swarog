@@ -655,19 +655,47 @@ async fn the_changed_files_are_grouped_by_folder_in_the_diffs_order() {
     let start = body.find(r#"<div class="ftree">"#).unwrap_or_else(|| panic!("no tree: {body}"));
     let tree = &body[start..start + body[start..].find(r#"<div class="stack""#).unwrap()];
     let order = [
+        r##"<a href="#file-4" style="color: inherit">README.md</a>"##,
         r#"<div class="dir">Config&#x2f;</div>"#,
         r##"<a href="#file-1" style="color: inherit">DefaultEngine.ini</a>"##,
         r#"<div class="dir">Content&#x2f;Maps&#x2f;</div>"#,
         r##"<a href="#file-2" style="color: inherit">A.umap</a>"##,
         r##"<a href="#file-3" style="color: inherit">B.umap</a>"##,
-        r##"<a href="#file-4" style="color: inherit">README.md</a>"##,
     ];
+    in_order(tree, &order);
+    let root = &tree[..tree.find(r#"<div class="dir">"#).unwrap()];
+    assert!(root.contains("README.md"), "a root file comes before every folder head: {tree}");
+    assert_eq!(tree.matches(r#"<div class="dir">"#).count(), 2, "one head per folder, none for the root: {tree}");
+}
+
+#[tokio::test]
+async fn a_folder_the_diff_names_twice_is_one_group_with_all_its_files() {
+    let f = setup().await;
+    f.lore.state.lock().unwrap().diff = vec![modified("a/b.txt"), modified("a/b/c.txt"), modified("a/c.txt"), modified("z.txt")];
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let start = body.find(r#"<div class="ftree">"#).unwrap_or_else(|| panic!("no tree: {body}"));
+    let tree = &body[start..start + body[start..].find(r#"<div class="stack""#).unwrap()];
+    let order = [
+        r##"<div class="fl-row" id="file-4">"##,
+        r#"<div class="dir">a&#x2f;</div>"#,
+        r##"<a href="#file-1" style="color: inherit">b.txt</a>"##,
+        r##"<a href="#file-3" style="color: inherit">c.txt</a>"##,
+        r#"<div class="dir">a&#x2f;b&#x2f;</div>"#,
+        r##"<a href="#file-2" style="color: inherit">c.txt</a>"##,
+    ];
+    in_order(tree, &order);
+    assert_eq!(tree.matches(r#"<div class="dir">a&#x2f;</div>"#).count(), 1, "a/ is one group: {tree}");
+    assert_eq!(tree.matches(r#"<div class="dir">"#).count(), 2, "{tree}");
+}
+
+/// Asserts `text` holds each of `parts`, in their order.
+fn in_order(text: &str, parts: &[&str]) {
     let mut at = 0;
-    for part in order {
-        let found = tree[at..].find(part).unwrap_or_else(|| panic!("{part} missing after {at}: {tree}"));
+    for part in parts {
+        let found = text[at..].find(part).unwrap_or_else(|| panic!("{part} missing after {at}: {text}"));
         at += found + part.len();
     }
-    assert_eq!(tree.matches(r#"<div class="dir">"#).count(), 2, "one head per folder, none for the root: {tree}");
 }
 
 #[tokio::test]

@@ -1,4 +1,14 @@
-{#- The Edit and Review popovers of a merge request page's head, posting to the Conversation page's routes. -#}
+{#- The Edit and Review popovers of a merge request page's head, posting to the Conversation page's routes. A page
+    that draws them calls `styles()` in its head for the rules they need. -#}
+{% macro styles() %}
+  <style>
+    .textarea { width: 100%; min-height: 160px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--panel); color: var(--text); resize: vertical; box-sizing: border-box; }
+    .pop-anchor { position: relative; }
+    .review-pop { position: absolute !important; right: 0; top: 40px; width: 380px; z-index: 5; }
+    details > summary { list-style: none; }
+    details > summary::-webkit-details-marker { display: none; }
+  </style>
+{%- endmacro %}
 {% macro edit_pop(href, csrf, cursor, title, description, open) %}
         <details class="pop-anchor"{% if open %} open{% endif %}>
           <summary class="btn">Edit</summary>
