@@ -2,6 +2,10 @@
 
 Last updated: 2026-12-12
 
+- [x] **Branches: filter, segments, foot count and pager** (2026-12-12, lore-portal-portal-only step 7c)
+  `?q=`, All/Mine/Active/Stale with counts, "Showing N of M branches.", Previous/Next and the merge request column.
+- [x] **Browse files on History and Revision** (2026-12-12, lore-portal-portal-only step 8a)
+  File, folder and asset pages accept `?rev=`; History rows and the Revision page link the pinned root.
 - [x] **Repository header: access badge and Locks tab count** (2026-12-12, lore-portal-portal-only step 1)
   The header shows the caller's highest access (owner, admin, write, read), a Read only chip without write, and the
   Locks tab count when the bridge has one; About shows Your access and the size of the shown branch.

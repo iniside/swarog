@@ -475,17 +475,14 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   cannot do. [File asset](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-asset).
 - [ ] **History: filters, totals, row details and paging** [B, C: review for MR id, D]
   BranchRevisionList takes no path, author or merge filter and Lore returns no revision count.
-  Mockup `history.html:82-86,91-100,103`; portal `history.html:12-32`. Rows lack Browse files and "N files
-  changed". Browse files needs file pages that accept a
-  revision (they pin the branch head, `portal/src/browse_pages.rs:310,335-353`); the merge request id needs a link
+  Mockup `history.html:82-86,91-100,103`; portal `history.html:12-32`. Rows lack "N files changed"
+  (Browse files done, lore-portal-portal-only step 8a); the merge request id needs a link
   from the merge revision, but review records only the source head. [History](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#history).
 - [ ] **Revision page details** [B, C: lore for "contained in", C for revision comments, D]
-  Lore has no preview RPC for asset thumbnails. Revision comments: "Revision comments" in `docs/todo/review.md`.
-  Browse files at this revision needs revision-aware file pages (as on History).
-  Mockup `revision.html:75-86,105-119`; portal `revision.html:16-27`. The portal's review calls offer no
+  Lore has no preview RPC for asset thumbnails. Revision comments: "Revision comments" in `docs/todo/review.md`.  Mockup `revision.html:75-86,105-119`; portal `revision.html:16-27`. The portal's review calls offer no
   revision comments. [Revision](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#revision).
-- [ ] **Branches: filter, segments, foot count and pager** [B, D]
-  Lore has no branch protection read (only BranchProtect/BranchUnprotect), so the foot's protected-branches
+- [ ] **Branches: Protected segment, badge and foot sentence** [D]
+  Filter, segments, foot count and pager done (lore-portal-portal-only step 7c). Lore has no branch protection read (only BranchProtect/BranchUnprotect), so the foot's protected-branches
   sentence is left out: it may be false. Mockup `branches.html:87-88,96`; portal `branches.html:26-50`. [Branches](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#branches).
 - [ ] **Repository locks: path filter and lock ids** [B, C: lore]
   Mockup `repo-locks.html:95-99,105-112,116`; portal `repo-locks.html:15-37`. Needs a path filter and a lock id

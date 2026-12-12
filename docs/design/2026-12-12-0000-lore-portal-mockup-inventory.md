@@ -212,7 +212,7 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | MR id (!37) on merge rows | 92, 95 | only "· merge" (25) | missing |
 | "N files changed · +MB / −MB" meta | 91-100 | none | missing |
 | Copy (revision id) button per row | 91 | 25 | ok |
-| Browse files button per row | 91 | none | missing |
+| Browse files button per row | 91 | the pinned root `?rev=`, keeping the branch (lore-portal-portal-only step 8a) | ok |
 | Foot "Showing 8 of 18 422 revisions" | 103 | "Showing N revisions; older revisions follow", no total (32) | differs |
 | Pager Newer / Older | 103 | 32; Newer goes back one page through a `trail=` of the last 50 page sources, then to the newest page (lore-portal-portal-only step 7b) | ok |
 | Path banner, "Times are UTC", "No revisions." row | none | 12, 18, 28 | extra |
@@ -228,7 +228,7 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | rev id line, h1 headline, author | 72-74 | 14-16 | ok |
 | "committed yesterday at 16:04" | 74 | 16 | ok |
 | "merge of !38 into main" | 75 | only "merge" (16) | differs |
-| "Browse files at this revision" button | 77 | none | missing |
+| "Browse files at this revision" button | 77 | an `a.btn` to the pinned root on the default branch (lore-portal-portal-only step 8a) | ok |
 | "Copy id" button | 78 | 18 | ok |
 | Body paragraph | 82 | 23 | ok |
 | Parents with branch names "(main)" | 84 | 26, no branch names | differs |
