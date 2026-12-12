@@ -55,4 +55,23 @@ fn contract_constants_are_pinned() {
     assert_eq!(CLEARABLE, ["delegate", "area", "flags", "body", "priority"]);
     assert_eq!(MAX_SUBJECT_BYTES, 1024);
     assert_eq!((MAX_REASON_BYTES, MAX_CANDIDATES), (1024, 5));
+    assert_eq!((MAX_COMMENT_BYTES, MAX_REF_BYTES, MAX_MENTIONS, MAX_SHOWN), (16384, 128, 20, 200));
+    assert_eq!(LINK_KINDS, ["duplicates", "blocks", "mentions", "discovered-from", "originates-from"]);
+    assert_eq!(OBJECT_KINDS, ["item", "lore-revision", "lore-review", "git-commit"]);
+    assert_eq!((SOURCE_MANUAL, SOURCE_MENTION, SOURCE_DISCOVERED), ("manual", "mention", "discovered"));
+}
+
+#[test]
+fn link_pairs_name_declared_kinds_once_and_external_ends_take_only_their_kinds() {
+    let mut seen = std::collections::BTreeSet::new();
+    for (kind, to_kind) in LINK_PAIRS {
+        assert!(LINK_KINDS.contains(&kind) && OBJECT_KINDS.contains(&to_kind), "{kind} -> {to_kind}");
+        assert!(seen.insert((kind, to_kind)), "{kind} -> {to_kind} repeated");
+        if to_kind != OBJECT_ITEM {
+            assert!([LINK_ORIGINATES_FROM, LINK_MENTIONS].contains(&kind), "{kind} -> {to_kind}");
+        }
+    }
+    for kind in [LINK_DUPLICATES, LINK_BLOCKS, LINK_MENTIONS, LINK_DISCOVERED_FROM] {
+        assert!(seen.contains(&(kind, OBJECT_ITEM)), "{kind} -> item missing");
+    }
 }

@@ -51,6 +51,50 @@ pub const MAX_REASON_BYTES: usize = 1024;
 pub const MAX_CANDIDATES: usize = 5;
 /// The fields [`Items::set_fields`] may name in `clear`.
 pub const CLEARABLE: [&str; 5] = ["delegate", "area", "flags", "body", "priority"];
+/// Bytes of a comment body.
+pub const MAX_COMMENT_BYTES: usize = 16384;
+/// Bytes of a link's `to`: an item key or an external value.
+pub const MAX_REF_BYTES: usize = 128;
+/// Item keys one text links as mentions; later ones are not linked.
+pub const MAX_MENTIONS: usize = 20;
+/// Comments, and links, [`Items::get_item`] answers at most.
+pub const MAX_SHOWN: usize = 200;
+
+pub const LINK_DUPLICATES: &str = "duplicates";
+pub const LINK_BLOCKS: &str = "blocks";
+pub const LINK_MENTIONS: &str = "mentions";
+pub const LINK_DISCOVERED_FROM: &str = "discovered-from";
+pub const LINK_ORIGINATES_FROM: &str = "originates-from";
+/// Every link kind.
+pub const LINK_KINDS: [&str; 5] = [LINK_DUPLICATES, LINK_BLOCKS, LINK_MENTIONS, LINK_DISCOVERED_FROM, LINK_ORIGINATES_FROM];
+
+/// An item of the tracker, named by its key.
+pub const OBJECT_ITEM: &str = "item";
+pub const OBJECT_LORE_REVISION: &str = "lore-revision";
+pub const OBJECT_LORE_REVIEW: &str = "lore-review";
+pub const OBJECT_GIT_COMMIT: &str = "git-commit";
+/// Every kind a link may point to: an item, or an external value stored as given and never resolved.
+pub const OBJECT_KINDS: [&str; 4] = [OBJECT_ITEM, OBJECT_LORE_REVISION, OBJECT_LORE_REVIEW, OBJECT_GIT_COMMIT];
+/// Every (link kind, `to` kind) a link from an item may take.
+pub const LINK_PAIRS: [(&str, &str); 10] = [
+    (LINK_DUPLICATES, OBJECT_ITEM),
+    (LINK_BLOCKS, OBJECT_ITEM),
+    (LINK_MENTIONS, OBJECT_ITEM),
+    (LINK_DISCOVERED_FROM, OBJECT_ITEM),
+    (LINK_ORIGINATES_FROM, OBJECT_LORE_REVISION),
+    (LINK_ORIGINATES_FROM, OBJECT_LORE_REVIEW),
+    (LINK_ORIGINATES_FROM, OBJECT_GIT_COMMIT),
+    (LINK_MENTIONS, OBJECT_LORE_REVISION),
+    (LINK_MENTIONS, OBJECT_LORE_REVIEW),
+    (LINK_MENTIONS, OBJECT_GIT_COMMIT),
+];
+
+/// A link written by [`Items::link`].
+pub const SOURCE_MANUAL: &str = "manual";
+/// A link written for an item key in an item body or a comment.
+pub const SOURCE_MENTION: &str = "mention";
+/// A link written by the tracker for what it discovered.
+pub const SOURCE_DISCOVERED: &str = "discovered";
 
 /// An item the caller can read. Every user is shown by handle, an empty one being no user. A
 /// deleted `owner` or `delegate` is cleared to none; a deleted `created_by` or `on_behalf_of`,
@@ -91,6 +135,57 @@ pub struct Item {
     pub created_at: String,
     /// RFC 3339, UTC.
     pub updated_at: String,
+}
+
+/// A comment on an item. Users are shown as in [`Item`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comment {
+    /// A uuid.
+    pub id: String,
+    pub author: String,
+    /// Empty when none was named, a deleted user when that user is deleted.
+    pub on_behalf_of: String,
+    pub model: String,
+    pub body: String,
+    /// RFC 3339, UTC.
+    pub created_at: String,
+}
+
+/// A link from an item. Users are shown as in [`Item`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    /// The key of the item the link is from.
+    pub from: String,
+    /// One of [`LINK_KINDS`].
+    pub kind: String,
+    /// One of [`OBJECT_KINDS`].
+    pub to_kind: String,
+    /// An item key for [`OBJECT_ITEM`], else the external value.
+    pub to: String,
+    /// [`SOURCE_MANUAL`], [`SOURCE_MENTION`] or [`SOURCE_DISCOVERED`].
+    pub source: String,
+    /// For a mention in a comment, the comment's id; else empty.
+    pub source_ref: String,
+    pub created_by: String,
+    pub on_behalf_of: String,
+    pub model: String,
+    /// RFC 3339, UTC.
+    pub created_at: String,
+}
+
+/// What [`Items::get_item`] answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemDetail {
+    pub item: Item,
+    /// The newest [`MAX_SHOWN`] comments, oldest first.
+    pub comments: Vec<Comment>,
+    /// Older comments exist.
+    pub more_comments: bool,
+    /// The item's links both ways whose other end the caller can read, oldest first, at most
+    /// [`MAX_SHOWN`]: from the item, and from another item to it.
+    pub links: Vec<Link>,
+    /// More such links exist.
+    pub more_links: bool,
 }
 
 /// An open item (not in [`CLOSED_STATES`]) of the project whose title is close to a new item's title
@@ -155,11 +250,63 @@ pub trait Items: Send + Sync {
         distinct_because: String,
     ) -> Result<CreateResult, Error>;
 
-    /// The item `key` (`SWG-12`); one the caller cannot read, or no item, is NotFound.
+    /// The item `key` (`SWG-12`) with its comments and links; one the caller cannot read, or no
+    /// item, is NotFound. A link whose other end is an item the caller cannot read is left out and
+    /// never counted.
     #[http(verb = "POST", path = "/tracker/items/{key}/get", auth = "user", success = 200,
            path_args(key = "key"))]
     #[retry_safe]
-    async fn get_item(&self, identity: Identity, key: String) -> Result<Item, Error>;
+    async fn get_item(&self, identity: Identity, key: String) -> Result<ItemDetail, Error>;
+
+    /// Adds a comment (1 to [`MAX_COMMENT_BYTES`]) to the item `key`; access is as at
+    /// [`Self::set_fields`]. Every item key in `body` (`SWG-12`, at most [`MAX_MENTIONS`]) of an item the
+    /// caller can read gets a [`LINK_MENTIONS`] link with source [`SOURCE_MENTION`] and the comment as its
+    /// source ref, unless the item already links to it; a new link bumps the item's version and writes
+    /// one history entry. [`Self::create_item`] and [`Self::set_fields`] link the keys of a body given
+    /// the same way, in their own history entry.
+    #[http(verb = "POST", path = "/tracker/items/{key}/comment", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn comment(
+        &self,
+        identity: Identity,
+        key: String,
+        body: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Comment, Error>;
+
+    /// Links the item `key` to `to`: an item key when `to_kind` is [`OBJECT_ITEM`] or empty, else a
+    /// value of 1 to [`MAX_REF_BYTES`]. `kind` and `to_kind` must be one of [`LINK_PAIRS`], else Invalid
+    /// naming them. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
+    /// read both items (else NotFound); a link to the item itself, or one already there, is Invalid.
+    /// It bumps the item's version and writes one history entry.
+    #[http(verb = "POST", path = "/tracker/items/{key}/link", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn link(
+        &self,
+        identity: Identity,
+        key: String,
+        kind: String,
+        to_kind: String,
+        to: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Link, Error>;
+
+    /// Removes the link [`Self::link`] names, whatever wrote it; no such link is NotFound. Access,
+    /// the version and the history are as there. A removed mention returns at the next save of its text.
+    #[http(verb = "POST", path = "/tracker/items/{key}/unlink", auth = "user", success = 200,
+           path_args(key = "key"))]
+    async fn unlink(
+        &self,
+        identity: Identity,
+        key: String,
+        kind: String,
+        to_kind: String,
+        to: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<(), Error>;
 
     /// Changes the fields of the item `key` and bumps its version, writing one history entry. An
     /// empty field is unchanged; a field named in `clear` (one of [`CLEARABLE`], no repeats, not
@@ -195,7 +342,7 @@ pub trait Items: Send + Sync {
     /// user, when named, the owner; a `subject` with any other state is Invalid. Leaving it needs
     /// [`crate::DECIDE`] held by the caller, whatever the `on_behalf_of` user holds (else
     /// Forbidden). [`STATE_DUPLICATE`] needs an outgoing `duplicates` link and
-    /// [`STATE_BLOCKED`] an incoming `blocks` link, Invalid without. Access, `expected_version`
+    /// [`STATE_BLOCKED`] an incoming `blocks` link from an item, Invalid without. Access, `expected_version`
     /// and the named users are as at [`Self::set_fields`].
     #[http(verb = "POST", path = "/tracker/items/{key}/state", auth = "user", success = 200,
            path_args(key = "key"))]
