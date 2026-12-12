@@ -8,6 +8,15 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-2-items step 3)
+
+- [ ] **Stale-schema check misses old function signatures**
+  `migrate`'s stale-table check (`modules/tracker/src/schema.rs`, `ADDED_COLUMNS`) looks
+  only at columns. `CREATE OR REPLACE FUNCTION` with a new argument list adds an overload,
+  so a database not wiped keeps the older `tracker.create_item` copies (one writes the
+  caller's reason into `item_history.reason`). Nothing calls them today; the check should
+  also refuse, or drop, a tracker function whose signature is not the current one.
+
 ### Known limits (tracker-f1-2-items step 2)
 
 - [ ] **History reads must show the deleted-user mark**
