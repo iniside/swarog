@@ -21,9 +21,11 @@
           </div>
         <div class="file-head" style="background: var(--bg-sunken)">
           <span class="mono">{{ name }}</span>
-          <span class="dim">·</span><span class="dim">{{ lines | length }} {{ "line" if lines | length == 1 else "lines" }} · {{ size }}</span>
+          <span class="dim">·</span><span class="dim">{% if language %}{{ language }} · {% endif %}{{ lines | length }} {{ "line" if lines | length == 1 else "lines" }} · {{ size }}</span>
           <span class="grow"></span>
+          <div class="seg"><a class="on" href="{{ code }}" aria-current="page">Code</a><a href="{{ raw }}">Raw</a></div>
           <button class="btn sm" type="button" data-copy="{{ path }}">Copy path</button>
+          <a class="btn sm" href="{{ download }}">Download</a>
         </div>
         <div class="panel-body flush" style="overflow: hidden">
           <table class="cv" aria-label="File contents">

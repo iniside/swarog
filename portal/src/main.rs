@@ -12,6 +12,7 @@ mod browse_pages;
 mod compare_pages;
 mod config;
 mod cursor_trail;
+mod file_types;
 mod gateway;
 mod history_pages;
 mod home_pages;

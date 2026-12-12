@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tonic::codegen::Bytes;
 
 use crate::branch_switch::{open_on, refused, view_at, Opening};
+use crate::file_types::{self, Serve};
 use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
 use crate::gateway::Lock;
@@ -43,6 +44,8 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}", get(root))
         .route("/r/{id}/tree/{*path}", get(folder))
         .route("/r/{id}/blob/{*path}", get(file))
+        .route("/r/{id}/raw/{*path}", get(raw))
+        .route("/r/{id}/download/{*path}", get(download))
         .merge(history_pages::routes())
         .merge(home_pages::routes())
 }
@@ -119,11 +122,12 @@ fn clean(path: &str) -> Option<String> {
     ok.then(|| path.to_string())
 }
 
-/// The text a file's bytes are (D7): valid UTF-8 with no NUL.
-fn text(bytes: Vec<u8>) -> Result<String, ()> {
+/// The text a file's bytes are (D7): valid UTF-8 with no NUL; the bytes back when they are not.
+fn text(bytes: Vec<u8>) -> Result<String, Vec<u8>> {
     match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => Ok(text),
-        _ => Err(()),
+        Ok(text) => Err(text.into_bytes()),
+        Err(error) => Err(error.into_bytes()),
     }
 }
 
@@ -394,10 +398,15 @@ impl Opened<'_> {
     /// every Files tab path of the default branch answers there, with the repository's header and tabs, before any
     /// tree request.
     async fn empty(&self, portal: &Portal, session: Option<&Session>) -> Option<Built> {
-        if self.pinned.is_some() || !self.unpushed() || !self.on_default() {
+        if !self.is_empty() {
             return None;
         }
         Some(Built::Empty(pages::empty(signed_in(portal, session).await, self.view(portal), &portal.config.clone_host)))
+    }
+
+    /// Whether the page reads the default branch's head with nothing pushed to it: [`Opened::empty`]'s page.
+    fn is_empty(&self) -> bool {
+        self.pinned.is_none() && self.unpushed() && self.on_default()
     }
 
     /// The query of one folder level of the revision pinned when the page opened, with each entry's
@@ -551,34 +560,15 @@ async fn file(
         if let Some(empty) = opened.empty(&portal, session.as_deref()).await {
             return Ok(empty);
         }
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let folder = opened.reach(folder).await?;
-        let level = opened.level(&folder).await?;
-        // RevisionTree has no exact-node query (a `path_prefix` naming a file is refused), so the
-        // file is found in its folder's level, and a cut level is searched on past its cut. A node
-        // found there comes without attribution: the search asks for none (Lore::find).
-        let unattributed = Tree::default();
-        let found;
-        let (tree, node) = match pages::file_or_folder_node(&level, &path) {
-            Some(node) => (&level, node),
-            None if !level.listing.cut => return Err(not_found(format_args!("no file {path:?} in its folder")).into()),
-            None => match opened.find(&folder, |node| pages::is_file_or_folder_at(node, &path)).await? {
-                Lookup::Found(node) => {
-                    found = node;
-                    (&unattributed, &found)
-                }
-                Lookup::Missing => {
-                    return Err(not_found(format_args!("no file {path:?} in its folder past the cut")).into())
-                }
-                Lookup::TooLarge => return Err(BrowseError::PastCut.into()),
-            },
+        let (tree, node) = match locate(&opened, &path).await? {
+            Located::File(tree, node) => (tree, node),
+            // A link's text cannot tell a file from a folder, so a README's `[docs](docs)` names a
+            // folder as a file: the folder's own page answers it.
+            Located::Folder => {
+                return Ok(Built::Folder(opened.view(&portal).link(&format!("/tree/{}", pages::encode_path(&path)))))
+            }
         };
-        // A link's text cannot tell a file from a folder, so a README's `[docs](docs)` names a
-        // folder as a file: the folder's own page answers it. Both lookups return only this
-        // repository's nodes, so a link mount or a linked folder stays Not found.
-        if node.node_type == NodeType::Directory as i32 {
-            return Ok(Built::Folder(opened.view(&portal).link(&format!("/tree/{}", pages::encode_path(&path)))));
-        }
+        let (tree, node) = (&tree, &node);
         let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let route = format!("/blob/{}", pages::encode_path(&path));
         let content = opened.repo.content(address).await?;
@@ -592,13 +582,13 @@ async fn file(
             names: &names,
             now_ms: now_ms(),
         };
-        let reason = match content {
+        let (reason, whole) = match content {
             Content::Bytes(bytes) => match text(bytes) {
                 Ok(text) => return Ok(Built::Text(pages::file_text(input, &text))),
-                Err(()) => "Binary content, not shown as text.",
+                Err(_) => ("binary, not shown as text", true),
             },
-            Content::TooLarge { .. } => "Larger than 1 MiB, not shown as text.",
-            Content::CannotPreview { .. } => "Stored with a codec the portal cannot preview.",
+            Content::TooLarge { .. } => ("larger than 1 MiB, not shown as text", false),
+            Content::CannotPreview { .. } => ("stored with a codec the portal cannot preview", false),
         };
         // A pinned page shows no lockbox: a lock is held on a branch, not on a revision.
         let lock = match opened.pinned {
@@ -609,10 +599,104 @@ async fn file(
                 Some(pages::lock_view(held.as_deref(), &path, user_id, now_ms()))
             }
         };
-        Ok(Built::Asset(pages::file_asset(input, reason, lock)))
+        Ok(Built::Asset(pages::file_asset(input, reason, lock, whole)))
     }
     .await;
     answer(&portal, session.as_deref(), built).await
+}
+
+/// A file path's node in the revision the page of `opened` reads.
+enum Located {
+    /// The folder level that holds the file, read with attribution, or an empty tree for a file found past the
+    /// level's cut, and the file's node.
+    File(Tree, TreeNode),
+    /// The path names a folder of this repository.
+    Folder,
+}
+
+/// Finds `path` in the revision the page of `opened` reads. RevisionTree has no exact-node query (a `path_prefix`
+/// naming a file is refused), so the file is found in its folder's level, and a cut level is searched on past its
+/// cut; a node found there comes without attribution: the search asks for none (Lore::find). Both lookups return
+/// only this repository's nodes, so a link mount or a linked node stays Not found.
+async fn locate(opened: &Opened<'_>, path: &str) -> Result<Located, BrowseError> {
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let folder = opened.reach(folder).await?;
+    let level = opened.level(&folder).await?;
+    let in_level = pages::file_or_folder_node(&level, path).cloned();
+    let (tree, node) = match in_level {
+        Some(node) => (level, node),
+        None if !level.listing.cut => return Err(not_found(format_args!("no file {path:?} in its folder"))),
+        None => match opened.find(&folder, |node| pages::is_file_or_folder_at(node, path)).await? {
+            Lookup::Found(node) => (Tree::default(), node),
+            Lookup::Missing => return Err(not_found(format_args!("no file {path:?} in its folder past the cut"))),
+            Lookup::TooLarge => return Err(BrowseError::PastCut),
+        },
+    };
+    if node.node_type == NodeType::Directory as i32 {
+        return Ok(Located::Folder);
+    }
+    Ok(Located::File(tree, node))
+}
+
+/// The file's content in the browser: text as `text/plain`, never as a page ([`file_types::served`]).
+async fn raw(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path((id, path)): Path<(String, String)>,
+    Query(params): Query<FilesParam>,
+) -> Response {
+    serve(&portal, session.as_deref(), &id, &path, &params, Serve::Raw).await
+}
+
+/// The file's content saved under its name.
+async fn download(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path((id, path)): Path<(String, String)>,
+    Query(params): Query<FilesParam>,
+) -> Response {
+    serve(&portal, session.as_deref(), &id, &path, &params, Serve::Download).await
+}
+
+/// The content of file `path` of repository `id` on the branch or revision `params` names, as the file page reads
+/// it, served `how`. A folder, or a repository nothing was pushed to, is Not found; a file the portal cannot read
+/// whole (past [`crate::lore::content::CONTENT_CAP`], or a codec it cannot decode) is the state page saying so.
+async fn serve(
+    portal: &Portal,
+    session: Option<&Session>,
+    id: &str,
+    path: &str,
+    params: &FilesParam,
+    how: Serve,
+) -> Response {
+    let Some(path) = clean(path) else {
+        let error = not_found(format_args!("the file path {path:?} is not clean"));
+        return failed(portal, session, &error).await;
+    };
+    let served: Result<Option<Response>, Opening> = async {
+        let opened = open_files(portal, session, id, params).await?;
+        if opened.is_empty() {
+            return Err(not_found(format_args!("nothing was pushed to repository {id}")).into());
+        }
+        let node = match locate(&opened, &path).await? {
+            Located::File(_, node) => node,
+            Located::Folder => return Err(not_found(format_args!("{path:?} is a folder, not a file")).into()),
+        };
+        let address = node.address.ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
+        Ok(match opened.repo.content(address).await? {
+            Content::Bytes(bytes) => Some(match text(bytes) {
+                Ok(text) => file_types::served(how, pages::base_name(&path), text.into_bytes(), true),
+                Err(bytes) => file_types::served(how, pages::base_name(&path), bytes, false),
+            }),
+            Content::TooLarge { .. } | Content::CannotPreview { .. } => None,
+        })
+    }
+    .await;
+    match served {
+        Ok(Some(response)) => response,
+        Ok(None) => state_page(portal, session, StateKind::CannotServe, StatusCode::NOT_IMPLEMENTED).await,
+        Err(opening) => refused(portal, session, opening).await,
+    }
 }
 
 /// The most `lore.locks` pages the file page reads looking for its file's lock.
@@ -676,3 +760,6 @@ mod anonymous_tests;
 #[cfg(test)]
 #[path = "browse_branch_tests.rs"]
 mod branch_tests;
+#[cfg(test)]
+#[path = "browse_raw_tests.rs"]
+mod raw_tests;

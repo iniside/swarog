@@ -7,6 +7,11 @@
           <span class="grow"></span>
           <a class="btn sm" href="{{ history }}">History</a>
           <button class="btn sm" type="button" data-copy="{{ path }}">Copy path</button>
+          {%- if download %}
+          <a class="btn sm" href="{{ download }}">Download</a>
+          {%- else %}
+          <button class="btn sm" type="button" disabled title="The portal cannot read this file whole; fetch it with the Lore CLI.">Download</button>
+          {%- endif %}
         </div>
       <div class="grid g-21">
       <div class="stack">
@@ -19,7 +24,7 @@
             <div class="asset-info">
               <div>
                 <div class="mono" style="font-size: 15px; font-weight: 600">{{ name }}</div>
-                <div class="muted small">{{ reason }}</div>
+                <div class="muted small">{{ type_line }}</div>
               </div>
               <dl class="props">
                 <dt>Size</dt><dd>{{ size }}</dd>

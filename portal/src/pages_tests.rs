@@ -322,7 +322,10 @@ fn the_text_file_page_numbers_and_escapes_lines_and_has_no_attribution_column() 
     let page = render("file-text.html", &model);
     assert!(page.contains(r#"<td class="ln">1</td><td class="src">int x = 1 &lt; 2;</td>"#), "{page}");
     assert!(page.contains(r#"<td class="ln">3</td><td class="src">return;</td>"#), "{page}");
-    assert!(page.contains("3 lines · 4.6 KB") && page.contains("a&lt;b&gt;.cpp"), "{page}");
+    assert!(page.contains("C++ · 3 lines · 4.6 KB") && page.contains("a&lt;b&gt;.cpp"), "{page}");
+    let file = format!("/r/{}/raw/Source/a%3Cb%3E.cpp", id(1).hex());
+    assert!(page.contains(&format!(r#"<a href="{file}">Raw</a>"#)), "{page}");
+    assert!(page.contains(&format!(r#"<a class="btn sm" href="{}">Download</a>"#, file.replace("raw", "download"))), "{page}");
     assert!(page.contains(r#"<button class="btn sm" type="button" data-copy="Source/a&lt;b&gt;.cpp">Copy path</button>"#), "{page}");
     assert!(page.contains("rev:42") && page.contains("diego.r"), "{page}");
     assert!(!page.contains(r#"class="att""#) && !page.contains("attribution") && !page.contains("<script>"), "{page}");
@@ -346,13 +349,15 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
     };
     let render_lock = |lock: Option<LockView>| {
         let input = file_input(&tree, node, path, &known);
-        let model = pages::file_asset(input, "Binary content, not shown as text.", lock);
+        let model = pages::file_asset(input, "binary, not shown as text", lock, true);
         render("file-asset.html", &model)
     };
     let render = |lock: LockView| render_lock(Some(lock));
     let free = render(pages::lock_view(Some(&[]), path, Some(USER), NOW));
     assert!(free.contains("Not locked") && free.contains("Frost&lt;1&gt;.umap") && free.contains("91.9 MB"), "{free}");
-    assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Binary content"), "{free}");
+    assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Unreal level · binary, not shown as text"), "{free}");
+    let download = format!("/r/{}/download/Content/Frost%3C1%3E.umap", id(1).hex());
+    assert!(free.contains(&format!(r#"<a class="btn sm" href="{download}">Download</a>"#)), "{free}");
     let copy = r#"<button class="btn sm" type="button" data-copy="Content/Frost&lt;1&gt;.umap">Copy path</button>"#;
     assert!(free.contains(copy), "{free}");
     // The two-column grid: the asset panel on the left, the sidebar column on the right.

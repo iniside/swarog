@@ -129,7 +129,7 @@ pub(super) async fn signed_in_over(
     (app, id, session)
 }
 
-async fn get(app: &Router, path: &str, session: &str) -> Response {
+pub(super) async fn get(app: &Router, path: &str, session: &str) -> Response {
     let request = Request::get(path).header(header::COOKIE, format!("{SESSION_COOKIE}={session}"));
     app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
 }
@@ -963,7 +963,7 @@ async fn a_failed_count_call_hides_only_its_count() {
 
 /// `lore` with `main` and `feat/x` (at `feature-tip`), a root of `docs` and the binary `hero.psd`, `docs` holding
 /// `b.txt`; RevisionInfo knows only `old`, rev 5.
-fn pinnable() -> FakeLore {
+pub(super) fn pinnable() -> FakeLore {
     let fake = rooted(lore(vec![node("docs/b.txt", 0)]), vec![typed("docs", NodeType::Directory, 0), node("hero.psd", 0)]);
     let mut state = fake.state.lock().unwrap();
     let feature =
@@ -1051,7 +1051,7 @@ async fn a_files_page_pinned_by_rev_reads_that_revision_keeps_it_on_every_link_a
     assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("old")))), "{asked:?}");
 
     let (_, pinned) = page(&app, &format!("{r}/blob/hero.psd{on}"), &cookie).await;
-    assert!(!pinned.contains("lockbox") && pinned.contains("Binary content"), "{pinned}");
+    assert!(!pinned.contains("lockbox") && pinned.contains("Photoshop image · binary, not shown as text"), "{pinned}");
     assert_eq!(repository_lock_reads(&gateway), 0, "a pinned page reads no lock");
     let (_, head) = page(&app, &format!("{r}/blob/hero.psd"), &cookie).await;
     assert!(head.contains("lockbox") && head.contains(r#"<span class="k">Branch</span>main"#), "{head}");

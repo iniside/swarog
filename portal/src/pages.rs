@@ -9,6 +9,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, Revision, TreeNode};
 use serde::Serialize;
 
+use crate::file_types;
 use crate::gateway::{is_mine, Lock};
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::pages_history::hex;
@@ -98,7 +99,7 @@ pub(crate) fn encode_path(path: &str) -> String {
     out
 }
 
-fn base_name(path: &str) -> &str {
+pub(crate) fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -654,6 +655,12 @@ pub(crate) struct FileTextPage {
     last: Option<LastChange>,
     lines: Vec<String>,
     size: String,
+    /// The language of the file's extension ([`file_types::type_of`]); none for one the table does not hold.
+    language: Option<&'static str>,
+    /// This page, the Raw switch's Code side.
+    code: String,
+    raw: String,
+    download: String,
 }
 
 #[derive(Serialize)]
@@ -667,11 +674,14 @@ pub(crate) struct FileAssetPage {
     history: String,
     last: Option<LastChange>,
     kind: String,
-    reason: &'static str,
+    /// The file's type and why it is not shown as text: "Unreal level · binary, not shown as text".
+    type_line: String,
     size: String,
     hash: String,
     /// None on a page pinned to a revision: a lock is held on a branch, not on a revision.
     lock: Option<LockView>,
+    /// None when the portal cannot read the content whole (past the content cap, or a codec it cannot decode).
+    download: Option<String>,
 }
 
 /// What a file page is built from.
@@ -694,6 +704,11 @@ impl FileInput<'_> {
         let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms, &self.repo.href, self.names));
         (crumbs(&self.repo, folder), base_name(self.path).to_string(), history, last)
     }
+
+    /// The link to `route` (`/blob`, `/raw`, `/download`) of the file, on the page's branch or pinned revision.
+    fn file_link(&self, route: &str) -> String {
+        self.repo.link(&format!("{route}/{}", encode_path(self.path)))
+    }
 }
 
 /// The text file page: `text` split into lines, no attribution column.
@@ -703,6 +718,10 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str) -> FileTextPage {
         title: name.clone(),
         lines: text.lines().map(str::to_string).collect(),
         size: size(input.node.size),
+        language: file_types::type_of(&name),
+        code: input.file_link("/blob"),
+        raw: input.file_link("/raw"),
+        download: input.file_link("/download"),
         path: input.path.to_string(),
         crumbs,
         name,
@@ -713,11 +732,14 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str) -> FileTextPage {
     }
 }
 
-/// The asset file page: metadata and the lock state, read only; none on a page pinned to a revision.
-pub(crate) fn file_asset(input: FileInput<'_>, reason: &'static str, lock: Option<LockView>) -> FileAssetPage {
+/// The asset file page: metadata and the lock state, read only; none on a page pinned to a revision. `reason` says
+/// why the file is not shown as text; `whole` says the portal read its content whole, so it can serve a download.
+pub(crate) fn file_asset(input: FileInput<'_>, reason: &str, lock: Option<LockView>, whole: bool) -> FileAssetPage {
     let (crumbs, name, history, last) = input.parts();
     FileAssetPage {
         title: name.clone(),
+        type_line: format!("{} · {reason}", file_types::type_of(&name).unwrap_or("File")),
+        download: whole.then(|| input.file_link("/download")),
         kind: name.rsplit_once('.').map_or("file", |(_, ext)| ext).to_string(),
         size: size(input.node.size),
         hash: input
@@ -731,7 +753,6 @@ pub(crate) fn file_asset(input: FileInput<'_>, reason: &'static str, lock: Optio
         name,
         history,
         last,
-        reason,
         lock,
         user: input.user,
         repo: input.repo,
@@ -778,6 +799,12 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
         StateKind::Failed => {
             ("err", "Could not load this page", "The request failed. Try again, or ask a lead if it persists.", true)
         }
+        StateKind::CannotServe => (
+            "denied",
+            "The portal cannot serve this file",
+            "This file is larger than 1 MiB or stored with a codec the portal cannot read. Fetch it with the Lore CLI.",
+            false,
+        ),
         StateKind::PastCut => (
             "denied",
             "This folder is too large to search",
@@ -814,6 +841,8 @@ pub(crate) enum StateKind {
     /// [`crate::lore::SCAN_BOUND`] messages or within [`crate::lore::SCAN_TIME`] either: the
     /// folder is too large to search.
     PastCut,
+    /// A file the portal cannot read whole, so it cannot serve it raw or as a download.
+    CannotServe,
 }
 
 #[cfg(test)]
