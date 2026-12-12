@@ -205,6 +205,17 @@ impl Fixture {
         self.gateway.calls().into_iter().map(|c| c.path).filter(|p| p.starts_with("/review/")).collect()
     }
 
+    /// The paths of the review calls a page made itself: [`Fixture::review_calls`] without the shell's counts, the
+    /// one-row `review.list` of the user's open merge requests as reviewer or as author.
+    fn page_review_calls(&self) -> Vec<String> {
+        let shell = |c: &crate::fake_gateway::Call| {
+            let mine = c.body["reviewer_id"] == USER_ID || c.body["author_id"] == USER_ID;
+            c.path.ends_with("/merge-requests/list") && c.body["limit"] == 1 && c.body["state"] == "open" && mine
+        };
+        let calls = self.gateway.calls().into_iter().filter(|c| c.path.starts_with("/review/") && !shell(c));
+        calls.map(|c| c.path).collect()
+    }
+
     /// The bodies of the `review.get` calls.
     fn gets(&self) -> Vec<Value> {
         self.gateway.calls().into_iter().filter(|c| c.path.ends_with("/get")).map(|c| c.body).collect()
@@ -423,12 +434,12 @@ async fn a_merge_request_of_another_or_an_unreadable_repository_is_not_found() {
     f.gateway.state.lock().unwrap().reviews.unreadable = vec![OTHER.to_string()];
     let (status, _) = f.page(&format!("/r/{OTHER}/mr/{}", f.elsewhere)).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "an unreadable repository's merge request");
-    let calls = f.review_calls().len();
+    let calls = f.page_review_calls().len();
     let (status, _) = f.page(&format!("/r/not-an-id/mr/{}", f.mine)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = f.post_raw(&format!("/r/not-an-id/mr/{}/comment", f.mine), &format!("csrf={}&body=x", f.session.csrf)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(f.review_calls().len(), calls, "a URL naming no repository calls nothing");
+    assert_eq!(f.page_review_calls().len(), calls, "a URL naming no repository calls nothing");
     let (status, _) = f.page(&format!("{}?cursor=x", f.path(&encoded("no/such")))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "a merge request id that is not one");
     let (status, _) = f.page(&format!("{}?cursor=x", f.path(&f.mine))).await;

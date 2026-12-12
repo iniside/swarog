@@ -396,11 +396,11 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
     assert!(page.contains("1 of your locks is stale."), "{page}");
     assert!(page.contains(&format!(r#"href="{}">art</a>"#, escaped(&format!("/r/{OTHER}")))), "{page}");
     let locks = f.calls_to("/lore/my-locks/list");
-    assert_eq!(locks.len(), 1, "{locks:?}");
-    assert_eq!(locks[0].body, json!({ "cursor": "", "limit": 100 }));
+    assert_eq!(locks.len(), 2, "the page's read and the shell's count: {locks:?}");
+    assert!(locks.iter().all(|call| call.body == json!({ "cursor": "", "limit": 100 })), "{locks:?}");
     let lists = f.calls_to("/review/merge-requests/list");
     let mut asked: Vec<(Value, Value, Value)> =
-        lists.iter().map(|c| (c.body["author_id"].clone(), c.body["state"].clone(), c.body["repository"].clone())).collect();
+        lists.iter().filter(|c| c.body["limit"] != 1).map(|c| (c.body["author_id"].clone(), c.body["state"].clone(), c.body["repository"].clone())).collect();
     asked.sort_by_key(|a| a.1.to_string());
     assert_eq!(asked, [(json!(USER_ID), json!("draft"), json!("")), (json!(USER_ID), json!("open"), json!(""))], "one list of the open ones, one of the drafts");
     assert_eq!(f.branch_lists(), [REPO, OTHER], "one listing per distinct repository");
@@ -591,7 +591,7 @@ async fn the_next_link_carries_the_cursor_and_the_next_page_reads_from_it() {
     let (status, second) = f.page("/locks?cursor=2").await;
     assert_eq!(status, StatusCode::OK, "{second}");
     rows(&second, &["One.umap", "Two.umap", "Three.umap"], &["Three.umap"]);
-    assert_eq!(f.calls_to("/lore/my-locks/list")[1].body["cursor"], "2");
+    assert!(f.calls_to("/lore/my-locks/list").iter().any(|call| call.body["cursor"] == "2"), "the second page read from the cursor");
     assert!(second.contains(&format!(r#"href="{}">First"#, escaped("/locks"))), "{second}");
 }
 

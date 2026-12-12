@@ -31,16 +31,16 @@ pub(super) fn config_for(issuer: &Url) -> Config {
 /// The TCP peer of a request that names none.
 const PEER: ([u8; 4], u16) = ([192, 0, 2, 1], 40000);
 
-/// What a request with a live session gets from `/` here: the repositories page, which finds no
-/// loreserver and answers the retry page. A request with no session gets a redirect instead.
-pub(super) const SIGNED_IN: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+/// What a request with a live session gets from `/` here: Home, whose panels hide what they cannot read. A
+/// request with no session gets a redirect instead.
+pub(super) const SIGNED_IN: StatusCode = StatusCode::OK;
 
-/// Asserts `response` is what a live session gets from `/` here: the Lore retry page in the
-/// signed-in shell with the user's handle, not the sign-in page an issuer outage answers.
+/// Asserts `response` is what a live session gets from `/` here: Home in the signed-in shell with the user's
+/// handle, not the sign-in page an issuer outage answers.
 pub(super) async fn signed_in(response: Response) {
     assert_eq!(response.status(), SIGNED_IN);
     let page = body(response).await;
-    assert!(page.contains("Lore is not answering"), "{page}");
+    assert!(page.contains("<h1>Home</h1>"), "{page}");
     assert!(page.contains("Signed in as") && page.contains(HANDLE), "{page}");
 }
 
