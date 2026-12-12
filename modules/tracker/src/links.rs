@@ -171,6 +171,15 @@ impl Projects {
     /// The projects `caller` reads beyond the public ones, `held` being what it holds on `own`:
     /// all with [`READ`] global, else its read grants and `own`.
     pub(crate) async fn read_scope(&self, caller: &Principal, held: &Actions, own: &str) -> Result<Scope, Error> {
+        self.read_scope_to(Some(caller), held, own).await
+    }
+
+    /// [`Self::read_scope`], `None` being the anonymous caller: it reads no project beyond the
+    /// public ones, so its scope is empty and authz is not asked.
+    pub(crate) async fn read_scope_to(&self, caller: Option<&Principal>, held: &Actions, own: &str) -> Result<Scope, Error> {
+        let Some(caller) = caller else {
+            return Ok(Scope::default());
+        };
         if held.global.iter().any(|action| action == READ) {
             return Ok(Scope { all: true, readable: Vec::new() });
         }

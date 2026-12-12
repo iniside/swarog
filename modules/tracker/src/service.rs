@@ -138,13 +138,8 @@ impl Projects {
         self.readable_to(caller, row).await
     }
 
-    /// [`Self::readable_to`] for a user.
-    pub(crate) async fn readable(&self, caller: &Principal, row: ProjectRow) -> Result<(ProjectRow, Actions), Error> {
-        self.readable_to(Some(caller), row).await
-    }
-
     /// `row` and what `caller` holds on it, when the caller can read it; NotFound otherwise.
-    async fn readable_to(&self, caller: Option<&Principal>, row: ProjectRow) -> Result<(ProjectRow, Actions), Error> {
+    pub(crate) async fn readable_to(&self, caller: Option<&Principal>, row: ProjectRow) -> Result<(ProjectRow, Actions), Error> {
         let held = self.held_on(caller, &row.id).await?;
         if !readable(&row, &held) {
             return Err(Error::not_found(UNKNOWN_PROJECT));

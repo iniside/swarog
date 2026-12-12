@@ -65,18 +65,19 @@ impl Projects {
         Ok(ids)
     }
 
-    pub(crate) async fn item_list(&self, caller: Principal, list: ListItems) -> Result<ItemPage, Error> {
+    /// One page of `list` as `caller` reads it; `None` is the anonymous caller.
+    pub(crate) async fn item_list(&self, caller: Option<&Principal>, list: ListItems) -> Result<ItemPage, Error> {
         let parsed = query::parse(&list.query)?;
         let fields = query::selected(&list.fields)?;
         check_cursor_cap(&list.cursor)?;
         let limit = page_limit(list.limit)?;
-        let (row, held) = self.visible(&caller, &list.project).await?;
+        let (row, held) = self.visible_to(caller, &list.project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }
         let before = decode_cursor(&list.cursor, &row.id)?.unwrap_or(i64::MAX);
         let (linked_keys, linked_ns): (Vec<String>, Vec<i64>) = parsed.linked.into_iter().unzip();
-        let scope = if linked_keys.is_empty() { Scope::default() } else { self.read_scope(&caller, &held, &row.id).await? };
+        let scope = if linked_keys.is_empty() { Scope::default() } else { self.read_scope_to(caller, &held, &row.id).await? };
         let filter = ListFilter {
             owners: self.user_ids("owner", parsed.owners).await?,
             delegates: self.user_ids("delegate", parsed.delegates).await?,

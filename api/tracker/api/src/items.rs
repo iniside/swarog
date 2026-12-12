@@ -377,7 +377,8 @@ pub struct CreateResult {
 
 /// The client-facing item capability, under the rules of [`crate::User`]: every op is `POST` with
 /// its arguments in the body, needs a user identity, and is Unavailable while authz or the accounts
-/// directory is unreachable. An empty argument is one not given. A write names the user it acts for
+/// directory is unreachable; the `public_*` reads need no identity and never ask authz, only the
+/// directory. An empty argument is one not given. A write names the user it acts for
 /// in `on_behalf_of` and the model in `model` (at most [`MAX_MODEL_BYTES`]); every user it names
 /// by handle must hold a role on the project, and a handle no user has, or a user who does not or
 /// is deleted, is Invalid. A deleted caller is Forbidden once the write passes its other checks
@@ -430,6 +431,14 @@ pub trait Items: Send + Sync {
     #[retry_safe]
     async fn get_item(&self, identity: Identity, key: String) -> Result<ItemDetail, Error>;
 
+    /// The item `key` as [`Self::get_item`] answers it to a caller holding no grant: an item of a
+    /// private or pending project is NotFound, and a link whose other end is an item of such a
+    /// project is left out and never counted.
+    #[http(verb = "POST", path = "/tracker/public/items/{key}/get", auth = "none", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn public_item(&self, key: String) -> Result<ItemDetail, Error>;
+
     /// The items of `project` matching `query`, newest first; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
     /// tokens) holds `field:value` for a field of [`QUERY_FIELDS`] (`state` one of [`STATES`]),
@@ -448,6 +457,21 @@ pub trait Items: Send + Sync {
     async fn list_items(
         &self,
         identity: Identity,
+        project: String,
+        query: String,
+        fields: Vec<String>,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ItemPage, Error>;
+
+    /// The items of `project` as [`Self::list_items`] answers them to a caller holding no grant,
+    /// the same `query`, `fields`, `cursor` and `limit`: a private or pending project is NotFound,
+    /// and `linked:` never matches through an item of such a project.
+    #[http(verb = "POST", path = "/tracker/public/projects/{id}/items/list", auth = "none", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn public_items(
+        &self,
         project: String,
         query: String,
         fields: Vec<String>,

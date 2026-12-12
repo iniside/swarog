@@ -419,6 +419,14 @@ called.
   public subset type. The anonymous caller is `None` in `Projects::visible_to` and the shared page
   and get bodies; it holds no action and no read grant without asking authz, so a public read
   answers while authz is down.
+- Errata (2026-12-12, part 2): `public_item` and `public_items` (paths
+  `/tracker/public/items/{key}/get` and `/tracker/public/projects/{id}/items/list`) sit on
+  `Items` and answer the identified `ItemDetail` and `ItemPage` (no caller-specific field
+  exists in either). `None` runs `item_get`, `item_list` and `readable_item_to`, and
+  `read_scope_to(None)` is the empty `Scope` (`p_all` false, `p_readable` empty), so the far end of
+  a link and `linked:` are kept to granted public projects by `tracker.project_readable` with no new
+  query. The handles still come from the accounts directory, so a public item read is Unavailable
+  while the directory is down.
 
 ### Step 9: purge sweep review pass and docs [core-implementer, sonnet]
 - (a) `modules/tracker/src/{schema,purge}.rs` tests only, `docs/reference` tracker entry

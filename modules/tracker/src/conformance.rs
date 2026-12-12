@@ -213,6 +213,18 @@ pub fn conformance_public_projects_cursor_rejected(len: usize) -> bool {
     invalid(|svc, _| async move { svc.public_projects("A".repeat(len), 0).await })
 }
 
+/// `trackerapi::MAX_QUERY_BYTES`, through `Items::public_items`: it takes the query of `Items::list_items`.
+#[doc(hidden)]
+pub fn conformance_public_items_query_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_items(NO_PROJECT.into(), filler(len), Vec::new(), String::new(), 0).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_items`: it takes the cursor of `Items::list_items`.
+#[doc(hidden)]
+pub fn conformance_public_items_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_items(NO_PROJECT.into(), String::new(), Vec::new(), filler(len), 0).await })
+}
+
 /// `trackerapi::MAX_QUERY_BYTES`, through `Items::list_items`: one word that long is a valid query.
 #[doc(hidden)]
 pub fn conformance_list_items_query_rejected(len: usize) -> bool {

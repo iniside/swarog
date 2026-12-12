@@ -285,16 +285,21 @@ impl Projects {
         Ok(CreateResult { created: Some(item), candidates: Vec::new() })
     }
 
-    /// The item `key`, its project's row and what `caller` holds there, when the caller can read
-    /// it; NotFound otherwise.
+    /// [`Self::readable_item_to`] for a user.
     pub(crate) async fn readable_item(&self, caller: &Principal, key: &str) -> Result<(ProjectRow, Actions, ItemRow), Error> {
+        self.readable_item_to(Some(caller), key).await
+    }
+
+    /// The item `key`, its project's row and what `caller` holds there, when the caller can read
+    /// it; NotFound otherwise. `None` is the anonymous caller.
+    pub(crate) async fn readable_item_to(&self, caller: Option<&Principal>, key: &str) -> Result<(ProjectRow, Actions, ItemRow), Error> {
         let Some((project_key, n)) = parse_key(key) else {
             return Err(Error::not_found(UNKNOWN_ITEM));
         };
         let Some((project, item)) = item_store::by_key(&self.pipe, project_key, n).await.map_err(internal)? else {
             return Err(Error::not_found(UNKNOWN_ITEM));
         };
-        let (project, held) = self.readable(caller, project).await.map_err(|e| match e.status {
+        let (project, held) = self.readable_to(caller, project).await.map_err(|e| match e.status {
             opsapi::Status::NotFound => Error::not_found(UNKNOWN_ITEM),
             _ => e,
         })?;
@@ -311,10 +316,10 @@ impl Projects {
     }
 
     /// The item with its newest comments and decisions and the links whose other end the caller
-    /// reads, the projects it reads looked up once.
-    pub(crate) async fn item_get(&self, caller: Principal, key: String) -> Result<ItemDetail, Error> {
-        let (project, held, item) = self.readable_item(&caller, &key).await?;
-        let scope = self.read_scope(&caller, &held, &project.id).await?;
+    /// reads, the projects it reads looked up once. `None` is the anonymous caller.
+    pub(crate) async fn item_get(&self, caller: Option<&Principal>, key: String) -> Result<ItemDetail, Error> {
+        let (project, held, item) = self.readable_item_to(caller, &key).await?;
+        let scope = self.read_scope_to(caller, &held, &project.id).await?;
         let ((comments, more_comments), (links, more_links), (decisions, more_decisions)) = tokio::try_join!(
             link_store::comments(&self.pipe, &item.id),
             link_store::links(&self.pipe, &item.id, &item.key, &scope),
@@ -416,7 +421,11 @@ impl Items for Projects {
     }
 
     async fn get_item(&self, identity: Identity, key: String) -> Result<ItemDetail, Error> {
-        self.item_get(user(&identity)?, key).await
+        self.item_get(Some(&user(&identity)?), key).await
+    }
+
+    async fn public_item(&self, key: String) -> Result<ItemDetail, Error> {
+        self.item_get(None, key).await
     }
 
     async fn list_items(
@@ -428,7 +437,11 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<ItemPage, Error> {
-        self.item_list(user(&identity)?, ListItems { project, query, fields, cursor, limit }).await
+        self.item_list(Some(&user(&identity)?), ListItems { project, query, fields, cursor, limit }).await
+    }
+
+    async fn public_items(&self, project: String, query: String, fields: Vec<String>, cursor: String, limit: i64) -> Result<ItemPage, Error> {
+        self.item_list(None, ListItems { project, query, fields, cursor, limit }).await
     }
 
     async fn comment(
