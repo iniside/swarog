@@ -27,7 +27,7 @@
           <h1>Notifications</h1>
           <div class="sub">Activity on your merge requests and reviews.</div>
         </div>
-        {%- if days is not none and newest and unread %}
+        {%- if days is not none and newest and shows_unread %}
         <form method="post" action="/notifications/read">
           <input type="hidden" name="csrf" value="{{ user.csrf }}">
           <input type="hidden" name="tab" value="{{ tab }}">
@@ -44,7 +44,7 @@
       <div class="panel">
         <div class="tabs">
           {%- for t in tabs %}
-          <a class="tab{% if t.on %} on{% endif %}" href="{{ t.href }}">{{ t.label }}{% if t.count is not none %} <span class="count">{{ t.count }}</span>{% endif %}</a>
+          <a class="tab{% if t.on %} on{% endif %}" href="{{ t.href }}">{{ t.label }}{% if t.count is not none %} <span class="count"{% if filtered %} title="{{ t.count }} unread in your inbox"{% endif %}>{{ t.count }}</span>{% endif %}</a>
           {%- endfor %}
         </div>
         <div class="tbl-toolbar">
@@ -82,6 +82,6 @@
           <div class="state compact"><div class="state-title">{% if tab == "unread" %}No unread notifications{% else %}No notifications{% endif %}</div></div>
           {%- endif %}
         </div>
-        <div class="tbl-foot">{% if days is none %}Inbox unknown.{% elif tab == "unread" %}{{ unread }} unread{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">Newest</a>{% else %}<button class="btn sm" type="button" disabled>Newest</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Show older</a>{% else %}<button class="btn sm" type="button" disabled>Show older</button>{% endif %}</div></div>
+        <div class="tbl-foot">{% if days is none %}Inbox unknown.{% elif tab == "unread" %}{{ unread }} unread{% if filtered %} in your inbox{% endif %}{% endif %}<div class="pager">{% if first %}<a class="btn sm" href="{{ first }}">Newest</a>{% else %}<button class="btn sm" type="button" disabled>Newest</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Show older</a>{% else %}<button class="btn sm" type="button" disabled>Show older</button>{% endif %}</div></div>
       </div>
 {%- endblock %}

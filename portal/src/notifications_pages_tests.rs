@@ -507,3 +507,35 @@ async fn a_failed_bell_read_draws_the_plain_link() {
     assert!(page.contains(r#"<a class="top-btn" href="/notifications" aria-label="Notifications">"#), "{page}");
     assert!(!page.contains("See all"), "{page}");
 }
+
+#[tokio::test]
+async fn with_a_chip_set_mark_all_follows_the_shown_rows_and_the_counts_say_they_are_the_inboxs() {
+    let f = fixture().await;
+    let asked = f.inbox_notify("review.requested", "Read MR", true);
+    f.inbox_amend(&asked, json!({ "subject": f.mine }));
+    for title in ["Mail 1", "Mail 2", "Mail 3"] {
+        f.inbox_notify("operator.mail", title, false);
+    }
+
+    let (status, page) = f.page("/notifications?tab=all&kind=review.requested").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Read MR") && !page.contains("Mail 1"), "{page}");
+    assert!(!page.contains("Mark all as read"), "the shown rows are all read, so nothing to stamp: {page}");
+    let badge = r#"<span class="count" title="3 unread in your inbox">3</span>"#;
+    assert!(page.contains(badge), "the tab badge says it counts the whole inbox: {page}");
+
+    let (_, page) = f.page("/notifications?tab=all").await;
+    assert!(page.contains("Mark all as read"), "unfiltered, the unread mails are shown: {page}");
+    assert!(page.contains(r#"<span class="count">3</span>"#), "unfiltered, the badge is the plain count: {page}");
+
+    let mine = f.inbox_notify("review.requested", "Unread MR", false);
+    f.inbox_amend(&mine, json!({ "subject": f.mine }));
+    let (_, page) = f.page("/notifications?tab=unread&kind=review.requested").await;
+    assert!(page.contains("Unread MR") && !page.contains("Mail 1"), "{page}");
+    assert!(page.contains("Mark all as read"), "an unread row is shown: {page}");
+    assert!(page.contains(r#"<div class="tbl-foot">4 unread in your inbox<div"#), "the footer names the inbox count as such: {page}");
+    assert!(!page.contains(r#"<div class="tbl-foot">4 unread<div"#), "never as the filtered count: {page}");
+
+    let (_, page) = f.page("/notifications?tab=unread").await;
+    assert!(page.contains(r#"<div class="tbl-foot">4 unread<div"#), "unfiltered, the footer is the plain count: {page}");
+}

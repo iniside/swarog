@@ -192,7 +192,12 @@ struct NotificationsPage {
     days: Option<Vec<Day>>,
     /// The page's newest position, the `up_to` of Mark all as read; empty when the page holds none.
     newest: String,
+    /// The inbox's whole unread count, whatever the chips filter.
     unread: i64,
+    /// A chip is set, so the list is a part of the inbox and the unread count no count of it.
+    filtered: bool,
+    /// The shown rows hold an unread one: Mark all as read has something to stamp.
+    shows_unread: bool,
     first: Option<String>,
     next: Option<String>,
 }
@@ -353,6 +358,7 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
         .iter()
         .map(|(key, label)| Tab { label, href: href(Scope { tab: key, ..scope }, ""), on: *key == tab, count: unread.filter(|_| *key == "unread") })
         .collect();
+    let shows_unread = rows.iter().flatten().flat_map(|day| &day.rows).any(|row| row.unread);
     let model = NotificationsPage {
         title: "Notifications",
         user: Some(User::new(&session.handle, &session.csrf).with_unread(unread)),
@@ -366,6 +372,8 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
         days: rows,
         newest,
         unread: unread.unwrap_or(0),
+        filtered: !scope.repository.is_empty() || !scope.kind.is_empty(),
+        shows_unread,
         first,
         next,
     };
