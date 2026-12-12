@@ -55,6 +55,8 @@ async fn two_branches_show_a_clean_merge_their_files_and_the_revisions_since_the
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("No conflicts with"), "{body}");
     assert!(body.contains(r#"<span class="path grow">src&#x2f;a.txt</span>"#), "{body}");
+    assert!(body.contains(r#"<div class="fl-row"><span class="st "#) && body.contains(r#"<span class="p">src&#x2f;a.txt</span>"#), "{body}");
+    assert!(!body.contains(r#"id="file-"#) && !body.contains(r##"href="#file-"##), "only the revision page anchors its file rows: {body}");
     assert!(body.contains("Change 5") && body.contains("Change 3"), "{body}");
     assert!(!body.contains("Change 2"), "the fork point is not the head's own revision: {body}");
     assert!(!body.contains("fork point unknown"), "{body}");

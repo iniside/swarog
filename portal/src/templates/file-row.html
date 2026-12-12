@@ -1,3 +1,4 @@
-{#- One changed file in the Changed files list, drawn for the loop variable `file`; the row is its own
-    link target, so the page's `:target` rule marks the selected file. #}
-<div class="fl-row" id="file-{{ loop.index }}"><span class="st {{ file.status }}">{{ file.status }}</span><span class="p"><a href="#file-{{ loop.index }}" style="color: inherit">{{ file.path }}</a></span><span class="chg"><span class="a">{{ file.add }}</span> <span class="d">{{ file.del }}</span></span><span></span></div>
+{#- One changed file in the Changed files list, drawn for the loop variable `file`. A page that sets
+    `anchor_rows` (only the revision page, whose `:target` rule marks the selected file) makes the row
+    its own link target. #}
+<div class="fl-row"{% if anchor_rows %} id="file-{{ loop.index }}"{% endif %}><span class="st {{ file.status }}">{{ file.status }}</span><span class="p">{% if anchor_rows %}<a href="#file-{{ loop.index }}" style="color: inherit">{{ file.path }}</a>{% else %}{{ file.path }}{% endif %}</span><span class="chg"><span class="a">{{ file.add }}</span> <span class="d">{{ file.del }}</span></span><span></span></div>

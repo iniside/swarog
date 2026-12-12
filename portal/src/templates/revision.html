@@ -40,6 +40,7 @@
         <div class="panel">
           <div class="panel-head"><div class="panel-title">Changed files</div><div class="panel-meta">{{ count }} {{ "file" if count == 1 else "files" }}</div></div>
           <div class="panel-body flush" style="padding: 4px 0">
+            {%- set anchor_rows = true %}
             {%- for file in files %}{% include "file-row.html" %}
             {%- endfor %}
             {%- for link in links %}<div class="fl-row"><span class="st">L</span><span class="p">{% if link.href %}<a href="{{ link.href }}">{{ link.name }}</a>{% else %}{{ link.name }}{% endif %}</span><span class="dim small">{{ link.action }}{% if link.unnamed %}, linked from another repository{% elif link.target %}, link to <span class="mono">{{ link.target }}</span>{% endif %}</span><span></span></div>
