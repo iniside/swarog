@@ -12,7 +12,7 @@ use tonic::Code;
 use crate::fake_gateway::review::NOW;
 use crate::fake_issuer::{HANDLE, USER_ID};
 use crate::lore::history::DIFF_CAP;
-use crate::merge_request_pages::tests::{change, encoded, escaped, fixture, sig_hex, tabs, Fixture, OTHER, REPO};
+use crate::merge_request_pages::tests::{change, encoded, escaped, fixture, sig_hex, tabs, Fixture, BOB, BOB_HANDLE, OTHER, REPO};
 
 const OLD: u8 = 0xa1;
 const NEW: u8 = 0xb2;
@@ -499,4 +499,56 @@ async fn the_files_past_the_diffed_ones_are_counted_below_them() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("1 more file below the first 20, listed in Changed files without a diff."), "{body}");
     assert!(!body.contains("Diffs are shown for the first"), "the old banner is gone: {body}");
+}
+
+/// A lock on `path` of `feature/mine` held by `owner` (id, handle) since `NOW`.
+fn lock(path: &str, owner: (&str, &str), stale: bool) -> serde_json::Value {
+    json!({ "branch": "feature/mine", "path": path, "owner_id": owner.0, "owner_handle": owner.1, "locked_at": NOW, "stale": stale })
+}
+
+/// The part of `body` that shows `src/a.txt`'s diff.
+fn file_part(body: &str) -> &str {
+    let head = format!(r#"<span class="path grow">{}</span>"#, escaped("src/a.txt"));
+    &body[body.find(&head).unwrap_or_else(|| panic!("no src/a.txt diff: {body}"))..]
+}
+
+#[tokio::test]
+async fn another_users_stale_lock_on_a_file_is_a_warn_banner_over_the_viewers_own() {
+    let f = setup().await;
+    f.gateway.state.lock().unwrap().locks =
+        vec![lock("/src/a.txt", (BOB, BOB_HANDLE), true), lock("src/a.txt", (USER_ID, HANDLE), false)];
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let part = file_part(&body);
+    assert!(part.contains(r#"<div class="banner warn lock" style="border-bottom: 0">"#), "{part}");
+    assert!(part.contains("Locked by Bob#5678 · "), "{part}");
+    assert!(part.contains(r#"stale</span>. Ask before merging."#), "{part}");
+    assert!(!body.contains("Locked by you"), "another user's lock comes before the viewer's: {body}");
+    assert!(!body.contains(BOB), "the holder is named, never by id: {body}");
+}
+
+#[tokio::test]
+async fn the_viewers_own_lock_on_a_file_is_a_dim_line() {
+    let f = setup().await;
+    f.gateway.state.lock().unwrap().locks = vec![lock("src/a.txt", (USER_ID, HANDLE), false)];
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let part = file_part(&body);
+    assert!(part.contains(r#"<div class="above lock dim small">"#), "{part}");
+    assert!(part.contains("Locked by you."), "{part}");
+    assert!(!body.contains("banner warn lock"), "{body}");
+}
+
+#[tokio::test]
+async fn locks_that_could_not_be_read_are_a_banner_and_no_file_lock() {
+    let f = setup().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.locks = vec![lock("src/a.txt", (BOB, BOB_HANDLE), false)];
+        state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    }
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("The locks on the source branch could not be read right now: the files show no lock."), "{body}");
+    assert!(!body.contains("Locked by"), "{body}");
 }

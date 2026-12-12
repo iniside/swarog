@@ -4,11 +4,13 @@
 //! request links, and a repository the user cannot read.
 
 use axum::http::StatusCode;
+use serde_json::{json, Value};
 use lore_wire::lore::model::v1::{Branch, BranchPoint};
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{Action, DiffChange, NodeType, RevisionDiffResponse};
 use tonic::codegen::Bytes;
 
+use crate::fake_issuer::{HANDLE, USER_ID};
 use crate::lore::history::DIFF_CAP;
 use crate::merge_request_pages::tests::{
     branch_id, change, conflict, fixture, linked_conflict, sig, Fixture, BOB, BOB_HANDLE, OTHER, REPO,
@@ -216,4 +218,62 @@ async fn an_unreadable_repository_is_not_found() {
     let f = setup("topic").await;
     let (status, body) = f.page(&format!("/r/{OTHER}/compare?base=main&head=topic")).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+/// A lock on `path` of `topic` held by `owner` (id, handle).
+fn lock(path: &str, owner: (&str, &str)) -> Value {
+    json!({ "branch": "topic", "path": path, "owner_id": owner.0, "owner_handle": owner.1, "locked_at": null, "stale": false })
+}
+
+/// The bodies of the `lore.locks` calls `f`'s gateway took.
+fn lock_reads(f: &Fixture) -> Vec<Value> {
+    f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).map(|c| c.body).collect()
+}
+
+/// The compare bar of `body`, up to the summary strip.
+fn bar(body: &str) -> &str {
+    let bar = body.split(r#"<div class="cmp-bar">"#).nth(1).unwrap_or_else(|| panic!("no compare bar: {body}"));
+    bar.split(r#"<div class="sumstrip">"#).next().unwrap()
+}
+
+#[tokio::test]
+async fn a_changed_file_another_user_locks_is_a_warn_badge_after_the_mergeable_one() {
+    let f = setup("topic").await;
+    f.gateway.state.lock().unwrap().locks =
+        vec![lock("/src/a.txt", (BOB, BOB_HANDLE)), lock("src/other.txt", (BOB, BOB_HANDLE)), lock("src/a.txt", (USER_ID, HANDLE))];
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bar = bar(&body);
+    let ok = bar.find(r#"<span class="badge ok">Can merge without conflicts</span>"#).unwrap_or_else(|| panic!("no mergeable badge: {bar}"));
+    let locked = bar.find(r#"<span class="badge warn">1 file locked by Bob#5678</span>"#).unwrap_or_else(|| panic!("no lock badge: {bar}"));
+    assert!(ok < locked, "the lock badge follows the mergeable one: {bar}");
+    let calls = lock_reads(&f);
+    assert_eq!(calls.len(), 1, "one locks page read: {calls:?}");
+    assert_eq!(calls[0]["branch"], "topic", "{calls:?}");
+    assert!(!body.contains(BOB), "the holder is named, never by id: {body}");
+}
+
+#[tokio::test]
+async fn no_other_users_lock_on_a_changed_file_is_no_lock_badge() {
+    let f = setup("topic").await;
+    f.gateway.state.lock().unwrap().locks = vec![lock("src/other.txt", (BOB, BOB_HANDLE)), lock("src/a.txt", (USER_ID, HANDLE))];
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("locked by"), "{body}");
+    assert!(!bar(&body).contains(r#"badge warn"#), "{body}");
+}
+
+#[tokio::test]
+async fn locks_that_could_not_be_read_leave_the_badge_out_and_keep_the_comparison() {
+    let f = setup("topic").await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.locks = vec![lock("src/a.txt", (BOB, BOB_HANDLE))];
+        state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    }
+    let (status, body) = f.compare("base=main&head=topic").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("locked by"), "unread locks are left out, never shown as none: {body}");
+    assert!(!bar(&body).contains(r#"badge warn"#), "{body}");
+    assert!(body.contains("Can merge without conflicts"), "{body}");
 }

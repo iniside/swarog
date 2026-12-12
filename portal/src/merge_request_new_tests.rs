@@ -8,8 +8,11 @@ use axum::http::{header, Request, StatusCode};
 use lore_wire::lore::model::v1::Branch;
 use serde_json::{json, Value};
 
+use crate::fake_issuer::{HANDLE, USER_ID};
 use crate::lore::LISTING_CAP;
-use crate::merge_request_pages::tests::{branch_hex, branch_id, encoded, escaped, fixture, Fixture, OTHER, REPO};
+use crate::merge_request_pages::tests::{
+    branch_hex, branch_id, change, conflict, encoded, escaped, fixture, Fixture, BOB, BOB_HANDLE, OTHER, REPO,
+};
 
 impl Fixture {
     /// Posts `form` with the session's CSRF token to the new merge request form of `REPO`.
@@ -201,4 +204,88 @@ async fn a_form_without_the_csrf_token_is_refused_with_no_call() {
     let (status, _) = f.post_raw(&format!("/r/{REPO}/mr/new"), "base=main&head=topic&title=T").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(f.creates().is_empty(), "no review.create");
+}
+
+/// A lock on `path` of `feature/mine` held by `owner` (id, handle), with no time.
+fn lock(path: &str, owner: (&str, &str), stale: bool) -> Value {
+    json!({ "branch": "feature/mine", "path": path, "owner_id": owner.0, "owner_handle": owner.1, "locked_at": null, "stale": stale })
+}
+
+const MERGING: &str = "base=main&head=feature%2Fmine";
+
+impl Fixture {
+    /// The form merging `feature/mine` into `main`.
+    async fn merging(&self) -> (StatusCode, String) {
+        self.page(&format!("/r/{REPO}/mr/new?{MERGING}")).await
+    }
+}
+
+/// The bodies of the `lore.locks` calls `f`'s gateway took.
+fn lock_reads(f: &Fixture) -> Vec<Value> {
+    f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).map(|c| c.body).collect()
+}
+
+#[tokio::test]
+async fn a_clean_merge_is_an_ok_badge_and_locks_that_are_the_viewers_or_off_the_changed_files_are_no_panel() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Content/A.umap")];
+    f.gateway.state.lock().unwrap().locks =
+        vec![lock("Content/A.umap", (USER_ID, HANDLE), false), lock("Content/Other.umap", (BOB, BOB_HANDLE), false)];
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
+    assert!(!body.contains(r#"aria-label="Locked files""#), "{body}");
+    let calls = lock_reads(&f);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0]["branch"], "feature/mine", "{calls:?}");
+}
+
+#[tokio::test]
+async fn a_conflicting_merge_is_an_err_badge() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![conflict("Content/A.umap")];
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<span class="badge err">1 file has conflicts</span>"#), "{body}");
+}
+
+#[tokio::test]
+async fn another_users_stale_lock_on_a_changed_file_is_the_locked_panel() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Content/A.umap")];
+    f.gateway.state.lock().unwrap().locks = vec![lock("/Content/A.umap", (BOB, BOB_HANDLE), true)];
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let panel = &body[body.find(r#"aria-label="Locked files""#).unwrap_or_else(|| panic!("no locked panel: {body}"))..];
+    assert!(panel.contains("1 file is locked by someone else"), "{panel}");
+    let row = format!(r#"<span class="mono">{}</span> is locked by Bob#5678 (—) <span class="badge warn">stale</span>."#, escaped("/Content/A.umap"));
+    assert!(panel.contains(&row), "{row} missing: {panel}");
+    assert!(panel.contains("Ask them to release it before you merge."), "{panel}");
+    assert!(!body.contains(BOB), "the holder is named, never by id: {body}");
+}
+
+#[tokio::test]
+async fn no_head_is_no_badge_no_panel_and_no_locks_read() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().locks = vec![lock("Content/A.umap", (BOB, BOB_HANDLE), false)];
+    let (status, body) = f.page(&format!("/r/{REPO}/mr/new")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("Can merge without conflicts"), "{body}");
+    assert!(!body.contains(r#"aria-label="Locked files""#), "{body}");
+    assert!(lock_reads(&f).is_empty(), "no head, no locks read");
+}
+
+#[tokio::test]
+async fn locks_that_could_not_be_read_keep_the_badge_and_leave_the_panel_out() {
+    let f = fixture().await;
+    f.lore.state.lock().unwrap().diff = vec![change("Content/A.umap")];
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.locks = vec![lock("Content/A.umap", (BOB, BOB_HANDLE), false)];
+        state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    }
+    let (status, body) = f.merging().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<span class="badge ok">Can merge without conflicts</span>"#), "{body}");
+    assert!(!body.contains(r#"aria-label="Locked files""#), "{body}");
 }
