@@ -250,7 +250,7 @@ Split by the lead (2026-12-12) to fit one agent each:
 - Docs: `PORTAL_DISPLAY_NAME` in `scripts/lib/portal.sh` env docs and `docs/reference` where portal env vars are listed.
 - Tests: `auth/tests.rs`, `browse_pages_tests.rs`.
 - **Step 10 split (2026-12-12).** The portal has no request id yet (no `x-request-id` anywhere in `portal/src`), so
-  the error part is its own mechanism. Order: 10a, 10b, 10c, 10d1, 10d2.
+  the error part is its own mechanism. Order: 10a, 10b, 10c, 10d1, 10d2, 10d3.
 - **Step 10a** — sign-in: the "Finishing sign-in" interim page (mockup `sign-in.html:38-55`) between the callback
   and the redirect, and optional `PORTAL_DISPLAY_NAME` for the sign-in h1 (else the deployment name), with its
   env docs. Tests in `auth/tests.rs`.
@@ -272,6 +272,13 @@ Split by the lead (2026-12-12) to fit one agent each:
     `history_pages.rs`.
   - **Step 10d2** — `merge_box.rs`, `merge_request_new.rs`, `merge_request_pages.rs`, `merge_request_revisions.rs`,
     `merge_request_files.rs`, `file_highlight.rs`.
+  - **Step 10d3** (added 2026-12-12 after the 10d2 review: the 10d site list came from the 10c report, not from the
+    source) — the sweep from the source: every read fallback in `portal/src` that logs and leaves data out
+    (`tracing::warn!`, and silent `.ok()` / `unwrap_or_default` on a read) either marks through `read_budget` or is a
+    definite answer. Known sites: `lore/browse.rs:108` (public repositories left out), `notifications_pages.rs:344,356`,
+    `review_pages.rs:487,501`, `views.rs:118` (account names), `browse_pages.rs:793`. A mark Retry can never clear
+    (a repository past the first page of names, 10d2 review-fix) is no transient miss: a name lookup by id, or no
+    mark and a todo.
 
 ### Step 11 — Close-out [lead, inline docs]
 
