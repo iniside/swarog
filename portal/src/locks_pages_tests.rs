@@ -655,6 +655,16 @@ async fn the_locks_foot_shows_the_page_of_the_repositorys_lock_count_and_the_tab
 }
 
 #[tokio::test]
+async fn a_bridge_count_below_the_listed_locks_leaves_the_foot_without_a_total() {
+    let f = fixture(three()).await;
+    f.gateway.state.lock().unwrap().row.insert("locks".to_string(), json!(2));
+    let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"Showing 3 locks in <span class="mono">game</span>."#), "{page}");
+    assert!(!page.contains("Showing 3 of 2"), "{page}");
+}
+
+#[tokio::test]
 async fn without_the_bridges_count_the_locks_foot_has_no_total_and_the_tab_no_count() {
     let f = fixture(three()).await;
     let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
@@ -672,6 +682,24 @@ async fn the_my_locks_subtitle_counts_the_repositories_lore_list_names() {
     let f = fixture(vec![held(REPO, "game", "Mine.umap", "main", false)]).await;
     let (_, page) = f.page("/locks").await;
     assert!(page.contains("Locks you hold across the 1 repository you can read."), "{page}");
+}
+
+#[tokio::test]
+async fn a_cut_lore_list_counts_the_my_locks_subtitle_as_the_cap_and_more() {
+    let f = mine(vec![held(REPO, "game", "Mine.umap", "main", false)]).await;
+    {
+        let mut lore = f.gateway.lore.state.lock().unwrap();
+        let fillers = crate::lore::LISTING_CAP + 1 - lore.repositories.len();
+        for i in 0..fillers {
+            let mut filler = repository(&format!("{:032x}", 0xf000_0000_u64 + i as u64));
+            filler.name = format!("filler-{i}");
+            lore.repositories.push(filler);
+        }
+    }
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let cap = crate::lore::LISTING_CAP;
+    assert!(page.contains(&format!("Locks you hold across the {cap}+ repositories you can read.")), "{page}");
 }
 
 #[tokio::test]

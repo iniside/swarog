@@ -210,8 +210,9 @@ pub(crate) async fn open_counting<'a>(
     Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, branch, merge_requests })
 }
 
-/// How long a page waits for its open merge request counts (a repository's Merge requests tab, the repositories
-/// list's column), a decoration the page renders without.
+/// How long a page waits for a count it decorates with: its open merge request counts (a repository's Merge requests
+/// tab, the repositories list's column) and the my locks page's count of the repositories the user reads; the page
+/// renders without a count that misses it.
 pub(crate) const COUNT_BUDGET: Duration = Duration::from_secs(1);
 
 const _: () = assert!(LISTING_CAP <= MAX_COUNTED_REPOSITORIES, "one review.openCounts call names every listed row");
