@@ -372,8 +372,8 @@ fn stale_lock(locks: &[Lock], now: u64) -> Option<StaleLock> {
 /// The user's open merge requests, drafts too, by repository and source branch name, read for the repositories of `locks`.
 struct OpenMergeRequests {
     by_branch: HashMap<(String, String), MergeRequest>,
-    /// Repositories with a merge request whose source branch name could not be read: its listing failed, or was cut and
-    /// the read by id failed.
+    /// Repositories with a merge request whose source branch name could not be read: its listing failed or found no
+    /// repository, or was cut and the read by id failed.
     unnamed: HashSet<String>,
     /// `review.list` held more than one page of the open ones or of the drafts.
     cut: bool,
@@ -397,8 +397,9 @@ impl OpenMergeRequests {
                 Some(name) => {
                     open.by_branch.entry((mr.repository.clone(), name.clone())).or_insert(mr);
                 }
-                // A full listing without the source branch (deleted, say): this merge request matches no lock.
-                None if !branches.cut => {}
+                // A full listing without the source branch (deleted, say), or a cut one whose read by id found no such
+                // branch: this merge request matches no lock.
+                None if !branches.cut || branches.absent.contains(&mr.source_branch) => {}
                 None => {
                     open.unnamed.insert(mr.repository);
                 }

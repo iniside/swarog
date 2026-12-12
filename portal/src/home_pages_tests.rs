@@ -18,7 +18,7 @@ use tower::ServiceExt as _;
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
-use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
+use crate::fake_issuer::{FakeIssuer, HANDLE, REPO_DENIED, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::merge_request_pages::tests::{branch_hex, branch_id};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -275,4 +275,32 @@ async fn a_repository_past_the_first_page_of_names_is_named_by_its_own_read_and_
     assert!(page.contains("Asked of me") && page.contains("game"), "{page}");
     assert!(!page.contains(crate::repository_names::UNKNOWN_REPOSITORY), "{page}");
     assert!(!page.contains(crate::browse_pages::tests::STALE), "a name read by id is no miss: {page}");
+}
+
+/// Adds "Gone open" by the user on `REPO_DENIED`, a repository loreserver no longer holds: neither the user's exchanged
+/// token nor the anonymous one opens it.
+fn gone_merge_request(f: &Fixture) {
+    let mut state = f.gateway.state.lock().unwrap();
+    state.reviews.add(REPO_DENIED, &branch_hex("feature/mine"), &branch_hex("main"), "Gone open", USER_ID, "open");
+}
+
+#[tokio::test]
+async fn a_merge_request_of_a_repository_not_found_leaves_the_home_whole() {
+    let f = fixture(Vec::new()).await;
+    gone_merge_request(&f);
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let mine = panel(&page, "Your open merge requests");
+    assert!(mine.contains("Gone open</a>") && mine.contains("Mine open</a>"), "{mine}");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "a repository not found is an answer: {page}");
+}
+
+#[tokio::test]
+async fn a_failed_branch_listing_beside_a_repository_not_found_still_marks_the_home_partial() {
+    let f = fixture(Vec::new()).await;
+    gone_merge_request(&f);
+    f.gateway.lore.state.lock().unwrap().refuse_method = Some(("BranchList", tonic::Code::Unavailable));
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(crate::browse_pages::tests::STALE), "a failed listing is partial: {page}");
 }

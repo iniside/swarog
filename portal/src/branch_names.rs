@@ -1,7 +1,7 @@
 //! A merge request's branches: review keeps each as a Lore branch id (32 lowercase hex), the pages read them by id and
 //! show the branch name, never the id.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use lore_wire::lore::model::v1::Branch;
@@ -112,6 +112,8 @@ pub(crate) struct Named {
     pub(crate) names: HashMap<String, String>,
     /// The listing held more branches than it returned: a branch missing from `names` may still exist.
     pub(crate) cut: bool,
+    /// The shown ids a cut listing lacked that their read by id found absent: no such branch, an answer.
+    pub(crate) absent: HashSet<String>,
 }
 
 /// The (repository, branch id) pairs `mrs` show: each one's source and target. A `Vec`, not a lazy iterator, so a
@@ -122,28 +124,37 @@ pub(crate) fn ends_of<'m>(mrs: impl IntoIterator<Item = &'m MergeRequest>) -> Ve
 
 /// Adds to `names`, the names a cut listing of `repo` holds, each branch id of `ids` it lacks, read by id, all at once.
 /// Only the ids a page shows are read, never the whole repository; a read that fails or finds no branch leaves its id
-/// out, so the page shows [`UNKNOWN_BRANCH`], and none is retried.
-pub(crate) async fn name_past_the_cut<'i>(repo: &Repo<'_>, names: &mut HashMap<String, String>, ids: impl IntoIterator<Item = &'i str>) {
+/// out, so the page shows [`UNKNOWN_BRANCH`], and none is retried. Answers the ids whose read found no branch.
+pub(crate) async fn name_past_the_cut<'i>(
+    repo: &Repo<'_>,
+    names: &mut HashMap<String, String>,
+    ids: impl IntoIterator<Item = &'i str>,
+) -> HashSet<String> {
     let mut missing: Vec<&str> = ids.into_iter().filter(|id| !names.contains_key(*id)).collect();
     missing.sort_unstable();
     missing.dedup();
     let reads = missing.into_iter().map(|id| async move { (id, by_id(repo, id).await) });
+    let mut absent = HashSet::new();
     for (id, read) in futures::future::join_all(reads).await {
         match read {
             Ok(branch) => {
                 names.insert(id.to_string(), branch.name);
             }
-            Err(BrowseError::NotFound) => {}
+            Err(BrowseError::NotFound) => {
+                absent.insert(id.to_string());
+            }
             Err(error) => read_budget::failed(&format!("branch {id}, past its repository's cut listing,"), &error),
         }
     }
+    absent
 }
 
 /// The branch names of each repository (hex) in `shown`, pairs of a repository and a branch id a page shows, as
 /// `session`'s user reads it: one branch listing per distinct repository, all at once. When a listing is cut, the shown
 /// ids it lacks are read by id ([`name_past_the_cut`]). A repository whose listing could not be read has no entry; a
 /// cut listing still says so, since a branch it misses that could not be read by id may exist. Either failure marks the
-/// page partial ([`read_budget::failed`]); a branch id not found is an answer.
+/// page partial ([`read_budget::failed`]); a repository or a branch id not found is an answer and does not: review
+/// keeps merge requests of a repository loreserver has since deleted, and every load of the page would be partial.
 pub(crate) async fn names_by_repository<'r>(
     portal: &Portal,
     session: &Session,
@@ -158,13 +169,15 @@ pub(crate) async fn names_by_repository<'r>(
             let repo = Repo::open(portal, Some(session), id, Instant::now()).await?;
             let listing = repo.branches().await?;
             let mut names = names(&listing.entries);
-            if listing.cut {
-                name_past_the_cut(&repo, &mut names, ids).await;
-            }
-            Ok::<_, BrowseError>(Named { names, cut: listing.cut })
+            let absent = if listing.cut { name_past_the_cut(&repo, &mut names, ids).await } else { HashSet::new() };
+            Ok::<_, BrowseError>(Named { names, cut: listing.cut, absent })
         };
         match listed.await {
             Ok(named) => Some((hex.to_string(), named)),
+            Err(BrowseError::NotFound) => {
+                tracing::info!("repository {hex} of a shown merge request is not found");
+                None
+            }
             Err(error) => {
                 read_budget::failed(&format!("the branches of repository {hex}"), &error);
                 None

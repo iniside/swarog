@@ -700,6 +700,20 @@ async fn a_lock_on_a_branch_past_a_cut_listing_links_its_merge_request_with_one_
 }
 
 #[tokio::test]
+async fn a_merge_request_whose_source_branch_is_not_found_past_a_cut_listing_shows_none_never_unknown() {
+    let f = mine(vec![held(REPO, "game", "Main.umap", "main", false)]).await;
+    f.merge_request(REPO, "gone", "Deleted branch", USER_ID, "open");
+    f.cut_before_x();
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    rows(&page, &["Main.umap"], &["Main.umap"]);
+    assert_eq!(page.matches(r#"<span class="dim">None</span>"#).count(), 1, "{page}");
+    assert!(!page.contains(r#"<span class="dim">Unknown</span>"#) && !page.contains("Deleted branch"), "{page}");
+    assert_eq!(f.branch_reads(), 1, "one read by id, for the gone branch");
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "a branch not found is an answer: {page}");
+}
+
+#[tokio::test]
 async fn a_refused_read_past_a_cut_listing_shows_the_merge_request_unknown_never_none_and_is_not_retried() {
     let f = mine(vec![held(REPO, "game", "Mine.umap", "feature/x", false)]).await;
     f.merge_request(REPO, "feature/x", "Game work", USER_ID, "open");
