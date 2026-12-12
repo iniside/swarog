@@ -4247,6 +4247,15 @@ fn tracker() -> Entry {
                         proves: &[("tracker.unlink", "on_behalf_of")],
                         probe: Arc::new(tracker::conformance::conformance_unlink_on_behalf_of_rejected),
                     },
+                    CapCase {
+                        name: "cp.invoke tracker input value",
+                        cap: tracker::conformance::CP_INVOKE_INPUT_VALUE_BYTES,
+                        exact: false,
+                        writer: Some("tracker"),
+                        credential: None,
+                        proves: &[],
+                        probe: Arc::new(tracker::conformance::conformance_cp_invoke_input_rejected),
+                    },
                 ])),
             ),
             (

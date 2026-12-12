@@ -6,6 +6,7 @@
 //! (answering Unavailable, or NotFound for a project id that is no uuid or an item key that is none), and only an over-cap value
 //! answers Invalid. The probes discriminate on that status and need no database.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,15 +15,18 @@ use async_trait::async_trait;
 use authzapi::{
     Actions, AuthzQuery, AuthzWrite, GrantsPage, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo,
 };
+use controlplane::{InvokeCall, Provider as _};
 use opsapi::{Error, Identity, Status};
 use pgpipe::{Config, Pipe};
 use trackerapi::{Items as _, User as _};
 
+use crate::admin::{action_id, TrackerAdmin, Verb, FIELD_DESCRIPTION, FIELD_NAME, FIELD_POSITION};
 use crate::decisions::RecordDecision;
 use crate::item_writes::{SetFields, SetState};
 use crate::items::CreateItem;
 use crate::links::LinkWrite;
 use crate::service::Projects;
+use crate::vocabulary_store::Kind;
 
 /// A well-formed user id for the directory to look up.
 const A_USER: &str = "00000000-0000-4000-8000-0000000000ff";
@@ -698,4 +702,41 @@ pub fn conformance_decisions_query_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_decisions_cursor_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.decisions(id, NO_PROJECT.into(), String::new(), filler(len), 0).await })
+}
+
+
+/// The byte cap `TrackerAdmin::invoke` applies to every input value before anything else.
+pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
+
+/// The provider's own first check on every `cp.invoke`, executed through `TrackerAdmin::invoke`
+/// over a pipe that cannot connect. New value carries a well-formed name and position, so an
+/// at-cap description gets past the guard to the form's own description check (a field error,
+/// never a statement); one byte over, the cap's `Invalid` is the only refusal it can meet.
+#[doc(hidden)]
+pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let admin = {
+        let _guard = rt.enter();
+        TrackerAdmin::new(projects().pipe)
+    };
+    let call = InvokeCall {
+        module: "tracker".to_string(),
+        action: action_id(Verb::Add, Kind::Type),
+        entity: None,
+        input: BTreeMap::from([
+            (FIELD_NAME.to_string(), "conformance-probe".to_string()),
+            (FIELD_DESCRIPTION.to_string(), filler(len)),
+            (FIELD_POSITION.to_string(), "1".to_string()),
+        ]),
+        expected_revision: None,
+        reason: None,
+        operator: "conformance".to_string(),
+        item: None,
+        items: Vec::new(),
+        request_id: None,
+    };
+    matches!(rt.block_on(admin.invoke(call)), Err(e) if e.status == Status::Invalid)
 }
