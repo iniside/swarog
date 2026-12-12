@@ -492,8 +492,8 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   subtitle's repository count and 14 d rule are B, as on Repository locks. A stale lock on another page of the
   list is not named in the banner (B). [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
 - [ ] **State panels** [A/B, C: lore, review]
-  Error status code and request id done (step 10b), stale banner for shell counts and the lock Query (step 10c,
-  lore-portal-portal-only); the other budgeted reads, Denied, Loading and Read-only remain. Mockup `states.html:105`; portal `state.html`, `repo.html:29-31`. [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
+  Error status code and request id done (step 10b), stale banner on every partial read (steps 10c-10d3,
+  lore-portal-portal-only); Denied, Loading and Read-only remain. Mockup `states.html:105`; portal `state.html`, `repo.html:29-31`. [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
 - [ ] **Profile page** [A/B, C: accounts, authz, D]
   Lore's CLI sends no hostname or OS (its User-Agent carries only `lore/{version}` after app and product).
   Mockup `profile.html:79-178`; the portal has no route. Step 12c of
