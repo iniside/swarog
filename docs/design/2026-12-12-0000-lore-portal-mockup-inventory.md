@@ -439,15 +439,16 @@ template `portal/src/templates/merge-request-new.html`.
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
 | Crumbs Repositories / name / Locks | 62 | `repo.html:21`, 11 | ok |
-| All / Mine / Stale only buttons | 95, with counts (14 / 2 / 3) | 15, no counts; Mine and Stale filter only the page already read | differs |
-| Holder and Path filter chips | 96-97 | none | missing |
+| All / Mine / Stale only buttons | 95, with counts (14 / 2 / 3) | 15, All and Mine counted from LockService.Query (lore-portal-portal-only step 9b1); no Stale count; none when Query fails | differs |
+| Holder and Path filter chips | 96-97 | Holder: a menu of holder names from Query, filtering the page read (step 9b1); no Path chip | differs |
 | Path filter input | 99 | none | missing |
 | Columns File / Held by / Branch / Since, stale row and badge, holder cell | 103-112 | 22-25 | ok |
-| Lock id under the path | 105-112 | none | missing |
+| Lock id under the path | removed from the mockup (step 9b1) | none | ok (owner 2026-12-12: no lock id) |
 | Footer "Showing 8 of 14 locks" | 116 | 37, "Showing N of M" when the bridge total is not below the rows (lore-portal-portal-only step 1); no pager | differs |
 | Footer "A lock is stale after 14 d. Only a lead can force-unlock it in Swarog Admin." | 116 | none | missing |
 | Pager Previous / Next | 116 | 37, First / Next | differs |
 | "Locks unknown", filter-empty and "No locks" states | none | 19, 30, 32, 34 | extra |
+| Release on the rows the viewer may release, refused banner | 103-112 (step 9b1) | `act` column, POST `/r/{id}/locks/release` | ok |
 
 ## My locks
 
@@ -461,10 +462,11 @@ template `portal/src/templates/merge-request-new.html`.
 | Stale banner names the file and its age (16 d) | 101 | 22, the oldest stale lock's file and age on this page | ok |
 | Tab "Held by me" with count | 104 | 26 (no count when paged) | ok |
 | Columns File / Branch / Merge request / Locked, stale tint, repository under the path | 108-112 | 33-36 | ok |
-| Lock id under the path (`lock:L-2252`) | 110-112 | none | missing |
+| Lock id under the path | removed from the mockup (step 9b1) | none | ok (owner 2026-12-12: no lock id) |
 | Workstation in the Locked cell ("· WS-AIKO-01") | 110-112 | relative time only | missing |
 | Footer "3 locks." | 116 | 44 | ok |
-| Footer "Releasing a lock does not discard your local changes." | 116 | none | missing (ships with release, owner 2026-12-12) |
+| Footer "Releasing a lock does not discard your local changes." | 116 | with the Release forms (step 9b1) | ok |
+| Release on every row, refused banner | 108-112 (step 9b1) | `act` column, POST `/r/{id}/locks/release` | ok |
 | First / Next pager, "Locks unknown" and "No locks" states | none | 30, 41, 44 | extra |
 
 ## Notifications
