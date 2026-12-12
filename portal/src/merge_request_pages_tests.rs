@@ -10,7 +10,7 @@ use axum::body::{to_bytes, Body};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
-use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Repository};
+use lore_wire::lore::model::v1::{Address, Branch, BranchPoint, Fragment, Repository};
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{Action, ContentDiffHeader, DiffChange, DiffConflict, NodeType, RevisionDiffResponse};
 use lore_wire::urc::model::Revision as ListedRevision;
@@ -1192,6 +1192,78 @@ async fn details_sum_what_the_asset_files_grew_and_shrank_by() {
     let details = details(&body);
     assert!(details.contains(&line), "{line} missing: {details}");
     assert!(tabs(&body).contains(r#"Files changed <span class="count">4</span></a>"#), "{body}");
+}
+
+#[tokio::test]
+async fn a_refused_files_diff_leaves_the_files_count_and_the_binary_line_out_and_the_page_renders() {
+    let f = fixture().await;
+    f.chain(2, 5);
+    f.source(5, Some(("main", 2)));
+    f.binary_blob(0xa1, 2_048);
+    f.lore.state.lock().unwrap().diff = vec![file_change("Content/B.uasset", Action::Add, None, Some(0xa1))];
+    f.lore.state.lock().unwrap().refuse_method = Some(("RevisionDiff", Code::Unavailable));
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tabs = tabs(&body);
+    assert!(tabs.contains("/files\">Files changed</a>"), "no files count: {tabs}");
+    assert!(tabs.contains(r#"Revisions <span class="count">3</span></a>"#), "the revisions are still counted: {tabs}");
+    assert!(!details(&body).contains("<dt>Binary</dt>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_files_diff_past_the_count_budget_leaves_the_files_count_and_the_binary_line_out_and_the_page_renders() {
+    let f = fixture().await;
+    f.chain(2, 5);
+    f.source(5, Some(("main", 2)));
+    f.binary_blob(0xa1, 2_048);
+    {
+        let mut state = f.lore.state.lock().unwrap();
+        state.diff = vec![file_change("Content/B.uasset", Action::Add, None, Some(0xa1))];
+        // Only the counts' diff starts at the fork point; the merge box diffs from the target's head.
+        state.late_diff = Some((sig(2).to_vec(), COUNT_BUDGET * 5));
+    }
+    let started = Instant::now();
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the diff");
+    let tabs = tabs(&body);
+    assert!(tabs.contains("/files\">Files changed</a>"), "no files count: {tabs}");
+    assert!(tabs.contains(r#"Revisions <span class="count">3</span></a>"#), "the revisions are counted in time: {tabs}");
+    assert!(!details(&body).contains("<dt>Binary</dt>"), "{body}");
+}
+
+#[tokio::test]
+async fn the_counts_read_each_side_the_sizes_need_once_and_no_folder() {
+    let f = fixture().await;
+    f.binary_blob(0xa1, 2_048);
+    f.binary_blob(0xa2, 5_000);
+    let text = b"[Game]\nName=Swarog\n".to_vec();
+    let fragment = Fragment { flags: 0, size_payload: text.len() as _, size_content: text.len() as _ };
+    f.lore.state.lock().unwrap().blobs.insert(vec![0x31; 2], (fragment, text));
+    f.lore.state.lock().unwrap().diff = vec![
+        file_change("Content/A.umap", Action::Keep, Some(0xa1), Some(0xa2)),
+        file_change("Config/B.ini", Action::Delete, Some(0x31), None),
+        RevisionDiffResponse { payload: Some(Payload::Change(DiffChange {
+            path: "Content".to_string(),
+            action: Action::Keep as i32,
+            node_type: NodeType::Directory as i32,
+            content_from: Some(address(0x41)),
+            content_to: Some(address(0x42)),
+            ..Default::default()
+        })) },
+    ];
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut gets = f.lore.state.lock().unwrap().gets.clone();
+    gets.sort();
+    assert_eq!(gets, vec![vec![0x31; 2], vec![0xa1; 2], vec![0xa2; 2]], "one read per file side, none of a folder");
+    assert!(tabs(&body).contains(r#"Files changed <span class="count">2</span></a>"#), "{body}");
+    let line = format!(
+        r#"<dt>Binary</dt><dd class="chg"><span class="a">+{}</span> <span class="d">−{}</span></dd>"#,
+        size(2_952),
+        size(0)
+    );
+    assert!(details(&body).contains(&line), "the text file adds nothing to the asset's growth: {line} missing: {body}");
 }
 
 fn header(binary: bool, conflict_count: u32) -> ContentDiffHeader {

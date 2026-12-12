@@ -29,8 +29,7 @@ use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_files::{build, compare_from, Built, Shown};
 use crate::merge_request_pages::query_value;
 use crate::merge_request_revisions::{authors, fork_of, rows, source_history, Row};
-use crate::pages::size;
-use crate::pages_history::{Binary, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
+use crate::pages_history::{binary_view, BinaryView, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
 use crate::session::Session;
 use crate::views::{Accounts, User};
 use crate::Portal;
@@ -61,13 +60,6 @@ struct Merge {
     target: String,
     #[serde(flatten)]
     mergeable: Mergeable,
-}
-
-/// The summary strip's binary totals: the bytes the asset files grew and shrank by, sized for reading.
-#[derive(Serialize)]
-struct BinaryView {
-    added: String,
-    removed: String,
 }
 
 #[derive(Default, Serialize)]
@@ -282,9 +274,7 @@ async fn compared(
     match files {
         Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed, binary }, count, .. }, late, cut, .. }) => {
             let undiffed = count.saturating_sub(diffs.len());
-            let binary = binary.filter(|binary| binary.files > 0).map(|Binary { added, removed, .. }| {
-                BinaryView { added: size(added), removed: size(removed) }
-            });
+            let binary = binary_view(binary);
             ComparePage { count, added, removed, files, sections: diffs, undiffed, late, cut, binary, ..model }
         }
         Err(error) => {

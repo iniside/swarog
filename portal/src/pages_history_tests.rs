@@ -165,6 +165,29 @@ fn revision_input<'a>(
     RevisionInput { user: user(), repo: view(), revision, diff, reads, late: false, deadline, known, names: &NO_NAMES, now_ms: NOW }
 }
 
+#[test]
+fn the_binary_totals_from_the_sizes_alone_are_the_line_diffs_totals_and_none_with_a_side_unread() {
+    let changes = [
+        change("A.umap", Action::Keep, true, true),
+        change("B.ini", Action::Keep, true, true),
+        change("C.uasset", Action::Add, false, true),
+    ];
+    let changes: Vec<&DiffChange> = changes.iter().collect();
+    let blob = |len: usize| Read::Content(Content::Bytes(vec![0xff; len]));
+    let reads = || vec![(blob(2_000), blob(5_000)), (text("a\n"), text("b\n")), (Read::None, blob(300))];
+    let deadline = Instant::now() + Duration::from_secs(3600);
+    let expected = Binary { files: 2, added: 3_300, removed: 0 };
+    assert_eq!(binary(&changes, &reads()), Some(expected));
+    assert_eq!(diffs(&changes, &reads(), deadline).binary, Some(expected));
+    let mut unread = reads();
+    unread[0].1 = Read::Failed;
+    assert_eq!(binary(&changes, &unread), None, "an unread side");
+    assert_eq!(binary(&changes, &reads()[..2]), None, "a change not read");
+    assert!(binary_view(Some(Binary::default())).is_none(), "no asset file, no view");
+    let view = binary_view(Some(expected)).unwrap();
+    assert_eq!((view.added, view.removed), (size(3_300), size(0)));
+}
+
 fn the_revision() -> Revision {
     Revision {
         signature: Bytes::from_static(&[0x9b, 0x31]),

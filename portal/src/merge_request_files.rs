@@ -40,7 +40,7 @@ use crate::manage_pages::Banner;
 use crate::merge_request_pages::{checked, head, read_merge_request, read_only_threads, query_value, refusal, token, when, Head, Read, Thread};
 use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
-use crate::pages_history::{self, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
+use crate::pages_history::{self, Binary, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
@@ -182,25 +182,40 @@ pub(crate) struct Compared {
     pub(crate) forked: bool,
 }
 
-/// The diff from the fork point (else the base head) to the source head and the content of its first [`MAX_DIFFS`]
-/// changed files, both sides each, under one deadline.
-async fn compare(
-    portal: &Portal,
-    session: &Session,
-    repository: RepositoryId,
-    mr: &MergeRequest,
-    ends: &Ends,
-) -> Result<Compared, BrowseError> {
-    let deadline = tokio::time::Instant::now() + READS_TIME;
+/// The pair of revisions a merge request's files are diffed between: from the fork point (`forked`), else the base
+/// head, to the source head. The Files changed page and the Conversation page's counts diff this one pair.
+pub(crate) struct Pair {
+    pub(crate) base: Bytes,
+    pub(crate) source: Bytes,
+    pub(crate) forked: bool,
+}
+
+/// The [`Pair`] of `mr` with its branches `ends`.
+pub(crate) fn diff_pair(mr: &MergeRequest, ends: &Ends) -> Result<Pair, BrowseError> {
     let source = unhex(&mr.source_head, "source head")?;
-    let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
     let fork = fork_point(ends);
     let forked = fork.is_some();
     let base = match fork {
         Some(fork) => fork,
         None => unhex(&mr.base_head, "base head")?,
     };
-    compare_from(&repo, base, source, forked, deadline).await
+    Ok(Pair { base, source, forked })
+}
+
+/// The diff of `pair` and the content of its first [`MAX_DIFFS`] changed files, both sides each, read until `deadline`.
+pub(crate) async fn compare(repo: &Repo<'_>, pair: Pair, deadline: tokio::time::Instant) -> Result<Compared, BrowseError> {
+    let Pair { base, source, forked } = pair;
+    compare_from(repo, base, source, forked, deadline).await
+}
+
+impl Compared {
+    /// The changed files the Files changed tab lists, whether the diff was cut at its cap, and the binary totals of the
+    /// asset files from the sizes read, with no line diff; none when a size is unknown (see [`pages_history::binary`]).
+    pub(crate) fn totals(&self) -> (usize, bool, Option<Binary>) {
+        let changes = pages_history::file_changes(&self.diff);
+        let binary = pages_history::binary(&changes, &self.reads);
+        (changes.len(), self.diff.cut, binary)
+    }
 }
 
 /// The diff from `base` (the fork point when `forked`) to `source` and the content of its first [`MAX_DIFFS`] changed
@@ -394,7 +409,11 @@ async fn render(
     let review = portal.gateway.review(&token);
     let source = ends.source.as_ref().map(|branch| branch.name.as_str());
     let (compared, marks, locks) = tokio::join!(
-        compare(portal, session, repository, mr, &ends),
+        async {
+            let deadline = tokio::time::Instant::now() + READS_TIME;
+            let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+            compare(&repo, diff_pair(mr, &ends)?, deadline).await
+        },
         review.viewed_files(&mr.id, "", VIEWED_PAGE),
         held(portal, session, &token, &repository, source),
     );

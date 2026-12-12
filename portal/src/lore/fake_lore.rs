@@ -79,6 +79,8 @@ pub(crate) struct State {
     pub(crate) revision: Option<thin::Revision>,
     /// `RevisionDiff`'s stream.
     pub(crate) diff: Vec<thin::RevisionDiffResponse>,
+    /// Every `RevisionDiff` call from the revision with this signature is answered after this wait.
+    pub(crate) late_diff: Option<(Vec<u8>, Duration)>,
     /// The revision graph `BranchRevisionList` walks, by signature; the branches' tips and fork
     /// points come from `branches`.
     pub(crate) graph: HashMap<Vec<u8>, urc::Revision>,
@@ -424,7 +426,17 @@ impl ThinClientService for FakeLore {
 
     async fn revision_diff(&self, request: Request<thin::RevisionDiffRequest>) -> Answer<Self::RevisionDiffStream> {
         self.take("RevisionDiff", &request).await?;
-        let diff = self.state.lock().unwrap().diff.clone();
+        let (diff, late) = {
+            let state = self.state.lock().unwrap();
+            (state.diff.clone(), state.late_diff.clone())
+        };
+        let from = match &request.get_ref().query_from {
+            Some(thin::revision_diff_request::QueryFrom::SignatureFrom(signature)) => Some(signature.to_vec()),
+            _ => None,
+        };
+        if let Some((_, wait)) = late.filter(|(signature, _)| from.as_ref() == Some(signature)) {
+            tokio::time::sleep(wait).await;
+        }
         Ok(Response::new(stream(diff)))
     }
 }

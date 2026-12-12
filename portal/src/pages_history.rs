@@ -560,20 +560,7 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
     let mut shown = base("asset", note);
     shown.before = side(from, from_hash.as_deref());
     shown.after = side(to, to_hash.as_deref());
-    let sized = |read: &Read| match read {
-        Read::Content(content) => Some(content_size(content)),
-        _ => None,
-    };
-    let sized = match (change.action(), sized(from), sized(to)) {
-        (Action::Add, _, Some(after)) => AssetSize::Asset { grew: after, shrank: 0 },
-        (Action::Delete, Some(before), _) => AssetSize::Asset { grew: 0, shrank: before },
-        (Action::Add | Action::Delete, _, _) => AssetSize::Unknown,
-        // A modified file shows how much it grew or shrank.
-        (_, Some(before), Some(after)) => {
-            AssetSize::Asset { grew: after.saturating_sub(before), shrank: before.saturating_sub(after) }
-        }
-        _ => AssetSize::Unknown,
-    };
+    let sized = asset_size(change, from, to);
     match (change.action(), sized) {
         (Action::Add, AssetSize::Asset { grew, .. }) => shown.add = format!("+{}", size(grew)),
         (Action::Delete, AssetSize::Asset { shrank, .. }) => shown.del = format!("−{}", size(shrank)),
@@ -582,6 +569,63 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
         _ => {}
     }
     Shown { sized, ..only(shown) }
+}
+
+/// What the changed file `change` adds to the binary totals from what was read of its two sides `from` and `to`: a
+/// file both of whose sides read as text is compared line by line, any other is an asset whose sizes are compared.
+fn asset_size(change: &DiffChange, from: &Read, to: &Read) -> AssetSize {
+    if matches!(from, Read::Failed) || matches!(to, Read::Failed) {
+        return AssetSize::Unknown;
+    }
+    if read_text(from).is_some() && read_text(to).is_some() {
+        return AssetSize::Text;
+    }
+    let sized = |read: &Read| match read {
+        Read::Content(content) => Some(content_size(content)),
+        _ => None,
+    };
+    match (change.action(), sized(from), sized(to)) {
+        (Action::Add, _, Some(after)) => AssetSize::Asset { grew: after, shrank: 0 },
+        (Action::Delete, Some(before), _) => AssetSize::Asset { grew: 0, shrank: before },
+        (Action::Add | Action::Delete, _, _) => AssetSize::Unknown,
+        // A modified file shows how much it grew or shrank.
+        (_, Some(before), Some(after)) => {
+            AssetSize::Asset { grew: after.saturating_sub(before), shrank: before.saturating_sub(after) }
+        }
+        _ => AssetSize::Unknown,
+    }
+}
+
+/// `total` with one more file's `sized` added; none once a size is unknown.
+fn add_size(total: Option<Binary>, sized: AssetSize) -> Option<Binary> {
+    match (total, sized) {
+        (Some(total), AssetSize::Text) => Some(total),
+        (Some(total), AssetSize::Asset { grew, shrank }) => {
+            Some(Binary { files: total.files + 1, added: total.added + grew, removed: total.removed + shrank })
+        }
+        _ => None,
+    }
+}
+
+/// The binary totals of `changes` from what `reads` (in order) holds of their sides, the sizes alone with no line diff:
+/// none when a change was not read or an asset's size is unknown, the same totals [`diffs`] gives.
+pub(crate) fn binary(changes: &[&DiffChange], reads: &[(Read, Read)]) -> Option<Binary> {
+    changes.iter().enumerate().try_fold(Binary::default(), |total, (index, change)| {
+        let (from, to) = reads.get(index)?;
+        add_size(Some(total), asset_size(change, from, to))
+    })
+}
+
+/// A page's binary totals as it shows them: the bytes the asset files grew and shrank by, sized for reading.
+#[derive(Serialize)]
+pub(crate) struct BinaryView {
+    pub(crate) added: String,
+    pub(crate) removed: String,
+}
+
+/// The [`BinaryView`] of `binary`; none with no total or no asset file.
+pub(crate) fn binary_view(binary: Option<Binary>) -> Option<BinaryView> {
+    binary.filter(|binary| binary.files > 0).map(|Binary { added, removed, .. }| BinaryView { added: size(added), removed: size(removed) })
 }
 
 fn parent_view(repo: &RepoView, parent: &lore_wire::lore::thin_client::v1::revision::Parent) -> ParentView {
@@ -637,15 +681,7 @@ pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: I
                 added += a;
                 removed += d;
                 rows += r;
-                binary = match (binary, sized) {
-                    (Some(total), AssetSize::Text) => Some(total),
-                    (Some(total), AssetSize::Asset { grew, shrank }) => Some(Binary {
-                        files: total.files + 1,
-                        added: total.added + grew,
-                        removed: total.removed + shrank,
-                    }),
-                    _ => None,
-                };
+                binary = add_size(binary, sized);
                 files.push(FileRow {
                     status: shown.status,
                     path: shown.path.clone(),

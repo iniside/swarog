@@ -15,21 +15,20 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
-use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer};
 use crate::gateway::OpError;
-use crate::lore::browse::{not_found, BrowseError, Repo};
+use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
 use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_box::{self, MergeBox, Reads};
-use crate::merge_request_files::{build, compare_from, Built, Shown as Files};
-use crate::merge_request_revisions::{fork_point, source_history};
-use crate::pages::{ago, encode_path, rfc3339_ms, size};
-use crate::pages_history::{unhex, Binary, Diffs, DIFF_CAP_LABEL};
+use crate::merge_request_files::{compare, diff_pair};
+use crate::merge_request_revisions::source_history;
+use crate::pages::{ago, encode_path, rfc3339_ms};
+use crate::pages_history::{binary_view, BinaryView, DIFF_CAP_LABEL};
 use crate::session::Session;
 use crate::views::{initials, User};
 use crate::{markdown, Portal};
@@ -184,13 +183,6 @@ struct May {
     comment: bool,
 }
 
-/// The Details panel's binary totals: what the asset files grew and shrank by.
-#[derive(Serialize)]
-struct BinaryLine {
-    added: String,
-    removed: String,
-}
-
 /// What the page counts of the merge request beside its comments, each none when its read failed or missed
 /// [`COUNT_BUDGET`], so the page leaves it out, never shows a wrong number.
 #[derive(Default)]
@@ -201,7 +193,7 @@ struct Counts {
     /// The changed files the Files changed tab lists: "9", or "1,000+" past the diff's cap.
     files: Option<String>,
     /// The asset files' binary totals; none with no asset file, or when a changed file was not read.
-    binary: Option<BinaryLine>,
+    binary: Option<BinaryView>,
 }
 
 #[derive(Serialize)]
@@ -219,7 +211,7 @@ struct ConversationPage {
     revisions_count: Option<String>,
     /// The head's "18 revisions"; none when the revisions were not counted.
     revisions_text: Option<String>,
-    binary: Option<BinaryLine>,
+    binary: Option<BinaryView>,
     threads: Vec<Thread>,
     later: Option<String>,
     first: Option<String>,
@@ -488,23 +480,18 @@ pub(crate) async fn read_merge_request(
 }
 
 /// The counts of `mr` with its branches `ends`, read together within [`COUNT_BUDGET`]: one history read from the
-/// source head back to the fork point, and the files diff the Files changed tab shows (from the fork point, else the
-/// base head) with the content of its first files for the binary totals.
+/// source head back to the fork point, and the files diff the Files changed tab shows (the same [`diff_pair`]) with the
+/// content of its first files, whose sizes alone make the binary totals.
 async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest, ends: &Ends) -> Counts {
     let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
     let read = async {
-        let source = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
-        let source = Bytes::from(source);
+        let pair = diff_pair(mr, ends)?;
         let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
-        let fork = fork_point(ends);
-        let forked = fork.is_some();
-        let base = match fork.clone() {
-            Some(fork) => fork,
-            None => Bytes::from(unhex(&mr.base_head).ok_or_else(|| not_found(format_args!("base head {:?} is not hex", mr.base_head)))?),
-        };
+        let fork = pair.forked.then(|| pair.base.clone());
+        let source = pair.source.clone();
         let revisions = async {
             let fork = fork?;
-            match tokio::time::timeout_at(deadline, source_history(&repo, ends.source.as_ref(), source.clone(), Some(fork))).await {
+            match tokio::time::timeout_at(deadline, source_history(&repo, ends.source.as_ref(), source, Some(fork))).await {
                 Ok(Ok(history)) => Some(Count { revisions: history.revisions.len(), more: history.more }.label()),
                 Ok(Err(error)) => {
                     tracing::warn!("the revisions of merge request {} could not be counted: {error}", mr.id);
@@ -517,14 +504,11 @@ async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr
             }
         };
         let files = async {
-            let built = async { build(compare_from(&repo, base, source.clone(), forked, deadline).await?).await };
-            match tokio::time::timeout_at(deadline, built).await {
-                Ok(Ok(Files { built: Built { diffs: Diffs { binary, .. }, count, .. }, cut, .. })) => {
+            match tokio::time::timeout_at(deadline, compare(&repo, pair, deadline)).await {
+                Ok(Ok(compared)) => {
+                    let (count, cut, binary) = compared.totals();
                     let files = if cut { format!("{DIFF_CAP_LABEL}+") } else { count.to_string() };
-                    let binary = binary.filter(|binary| binary.files > 0).map(|Binary { added, removed, .. }| {
-                        BinaryLine { added: size(added), removed: size(removed) }
-                    });
-                    (Some(files), binary)
+                    (Some(files), binary_view(binary))
                 }
                 Ok(Err(error)) => {
                     tracing::warn!("the files of merge request {} could not be counted: {error}", mr.id);
