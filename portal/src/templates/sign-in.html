@@ -22,8 +22,8 @@
       <div><div class="brand-name" style="font-weight: 600">Lore Portal</div><div class="brand-sub mono dim" style="font-size: 11px">{{ deployment or "—" }}</div></div>
     </div>
     <div>
-      <h1 style="font-size: 18px; margin: 0 0 6px">Sign in to Lore</h1>
-      <div class="muted" style="font-size: 13px">Browse the repositories you may read. You sign in with your Swarog account.</div>
+      <h1 style="font-size: 18px; margin: 0 0 6px">Sign in to {{ deployment or "Lore" }}</h1>
+      <div class="muted" style="font-size: 13px">Browse repositories, review merge requests and see your locks. You sign in with your Swarog account.</div>
     </div>
     <form method="post" action="/login">
       <input type="hidden" name="next" value="{{ next }}">

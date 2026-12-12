@@ -3,7 +3,7 @@
 //! the locks-unknown state of a failed read, an unreadable repository, an owner without a handle and the stale badge.
 //! The my locks page: the merge request matched by repository and branch name with one `review.list` and one branch
 //! listing per repository, the locks-unknown state, a failed `review.list`, a failed branch listing, a cut
-//! `review.list`, a deleted source branch and the cursor.
+//! `review.list`, a deleted source branch, the cursor and the stale banner naming the oldest stale file and its age.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -405,6 +405,75 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
     assert_eq!(asked, [(json!(USER_ID), json!("draft"), json!("")), (json!(USER_ID), json!("open"), json!(""))], "one list of the open ones, one of the drafts");
     assert_eq!(f.branch_lists(), [REPO, OTHER], "one listing per distinct repository");
     assert!(page.contains(r#"class="nav-item active" href="/locks""#), "{page}");
+}
+
+/// [`held`] locked at `locked_at` (RFC 3339), or with no time when none.
+fn held_at(path: &str, stale: bool, locked_at: Option<&str>) -> Value {
+    let mut lock = held(REPO, "game", path, "main", stale);
+    lock["locked_at"] = locked_at.map_or(Value::Null, |at| json!(at));
+    lock
+}
+
+/// How long a lock taken at `at` (RFC 3339) has been held now, as the banner says it.
+fn held_for(at: &str) -> String {
+    let ago = crate::pages::ago(crate::pages::rfc3339_ms(at).unwrap(), crate::browse_pages::now_ms());
+    ago.strip_suffix(" ago").unwrap().to_string()
+}
+
+const BANNER: &str = r#"<div class="banner warn">"#;
+
+#[tokio::test]
+async fn no_stale_lock_draws_no_stale_banner() {
+    let f = mine(vec![held_at("Content/Fresh.umap", false, Some("2026-12-01T10:00:00Z"))]).await;
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.contains(BANNER) && !page.contains("is stale.") && !page.contains("are stale."), "{page}");
+}
+
+#[tokio::test]
+async fn one_stale_lock_names_its_file_and_how_long_it_has_been_held() {
+    let at = "2026-11-20T10:00:00Z";
+    let f = mine(vec![held_at("Content/Fresh.umap", false, Some("2026-12-01T10:00:00Z")), held_at("Content/Audio/Old.umap", true, Some(at))]).await;
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page.matches(BANNER).count(), 1, "{page}");
+    let text = format!(
+        r#"<b>1 of your locks is stale.</b> <span class="mono">Old.umap</span> has been locked for {}. Release it if you are no longer editing it."#,
+        held_for(at)
+    );
+    assert!(page.contains(&text), "{page}");
+    assert!(!page.contains("is stale.</b> Release"), "the count-only banner is gone: {page}");
+}
+
+#[tokio::test]
+async fn several_stale_locks_name_the_oldest_and_count_the_rest() {
+    let oldest = "2026-10-01T10:00:00Z";
+    let f = mine(vec![
+        held_at("Content/Newer.umap", true, Some("2026-11-20T10:00:00Z")),
+        held_at("Content/Oldest.umap", true, Some(oldest)),
+        held_at("Content/Untimed.umap", true, None),
+    ])
+    .await;
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let text = format!(
+        r#"<b>3 of your locks are stale.</b> <span class="mono">Oldest.umap</span> has been locked for {}; 2 more are stale. Release them if you are no longer editing them."#,
+        held_for(oldest)
+    );
+    assert!(page.contains(&text), "{page}");
+
+    let f = mine(vec![held_at("Content/A.umap", true, Some("2026-11-20T10:00:00Z")), held_at("Content/B.umap", true, Some(oldest))]).await;
+    let (_, page) = f.page("/locks").await;
+    assert!(page.contains(&format!(r#"<span class="mono">B.umap</span> has been locked for {}; 1 more is stale."#, held_for(oldest))), "{page}");
+}
+
+#[tokio::test]
+async fn a_stale_lock_with_no_time_is_named_without_an_age() {
+    let f = mine(vec![held_at("Content/Untimed.umap", true, None)]).await;
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<b>1 of your locks is stale.</b> <span class="mono">Untimed.umap</span> is held past its stale age. Release it"#), "{page}");
+    assert!(!page.contains("has been locked for"), "{page}");
 }
 
 #[tokio::test]

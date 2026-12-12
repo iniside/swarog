@@ -219,8 +219,31 @@ struct MyLocksPage {
     /// None when the locks could not be read.
     rows: Option<Vec<MyRow>>,
     stale: usize,
+    /// The stale lock the banner names: the oldest of this page's stale locks, else the first when none has a time.
+    stale_lock: Option<StaleLock>,
     first: Option<String>,
     next: Option<String>,
+}
+
+#[derive(Serialize)]
+struct StaleLock {
+    /// The file's name, the last segment of its path.
+    name: String,
+    /// How long it has been held ("16 d"); empty when lore sent no time.
+    held: String,
+}
+
+/// The stale lock of `locks` the banner names at `now` (Unix milliseconds): the oldest one with a time, else the first.
+fn stale_lock(locks: &[Lock], now: u64) -> Option<StaleLock> {
+    let stale = || locks.iter().filter(|lock| lock.stale);
+    let timed = stale().filter_map(|lock| lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| (at, lock))).min_by_key(|(at, _)| *at);
+    let (at, lock) = match timed {
+        Some((at, lock)) => (Some(at), lock),
+        None => (None, stale().next()?),
+    };
+    let name = lock.path.rsplit('/').next().unwrap_or(&lock.path).to_string();
+    let held = at.map(|at| ago(at, now)).map(|ago| ago.strip_suffix(" ago").map_or_else(|| "under a minute".to_string(), str::to_string));
+    Some(StaleLock { name, held: held.unwrap_or_default() })
 }
 
 /// The user's open merge requests, drafts too, by repository and source branch name, read for the repositories of `locks`.
@@ -301,7 +324,7 @@ async fn my_locks(
         Ok(locks) => locks,
         Err(error) => {
             tracing::warn!("the locks of {} could not be read: {error}", session.user_id);
-            let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: None, stale: 0, first, next: None };
+            let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: None, stale: 0, stale_lock: None, first, next: None };
             return page(&portal, "my-locks.html", &model);
         }
     };
@@ -313,6 +336,7 @@ async fn my_locks(
         }
     };
     let now = now_ms();
+    let stale_lock = stale_lock(&locks.locks, now);
     let rows: Vec<MyRow> = locks
         .locks
         .into_iter()
@@ -332,7 +356,7 @@ async fn my_locks(
         .collect();
     let stale = rows.iter().filter(|row| row.lock.stale).count();
     let next = (!locks.next.is_empty()).then(|| my_href(&locks.next));
-    let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: Some(rows), stale, first, next };
+    let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", rows: Some(rows), stale, stale_lock, first, next };
     page(&portal, "my-locks.html", &model)
 }
 
