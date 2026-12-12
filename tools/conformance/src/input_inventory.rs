@@ -47,7 +47,19 @@ enum Shape {
     UnitEnum,
     /// An enum with a data-carrying variant, rejected like [`Shape::Unnamed`].
     DataEnum,
+    /// A struct whose `#[serde]` carries a key that changes or hides its wire field names
+    /// (named here); rejected when a request reaches it, so an output type may keep one.
+    UnfollowedSerde(String),
 }
+
+/// Field `#[serde]` keys that leave the field's wire name and the shape of its value as written,
+/// beside `rename = "..."`, which the scan applies. Any other key (`alias`, `flatten`, `with`,
+/// `deserialize_with`, `skip`, ...) fails closed.
+const NEUTRAL_FIELD_SERDE_KEYS: &[&str] = &["default", "skip_serializing_if", "skip_serializing", "serialize_with"];
+
+/// Container `#[serde]` keys that leave every field's wire name as written (`rename` names the
+/// type only). Any other key (`rename_all`, `transparent`, `from`, ...) fails closed.
+const NEUTRAL_CONTAINER_SERDE_KEYS: &[&str] = &["default", "deny_unknown_fields", "rename"];
 
 type Types = BTreeMap<String, Shape>;
 
@@ -384,6 +396,11 @@ fn collect_type(
                  data-carrying variant: its members have no wire field names, so no input \
                  policy can be attached to them. Use a struct with named fields."
             ),
+            Shape::UnfollowedSerde(what) => bail!(
+                "{method} request field {field:?} has type {name:?}, whose #[serde] {what} \
+                 changes or hides wire field names the input inventory does not follow. Drop \
+                 it, or teach tools/conformance/src/input_inventory.rs to read it."
+            ),
         }
         visiting.remove(&name);
         return Ok(());
@@ -507,35 +524,59 @@ fn parse_enum(item: &ItemEnum) -> Shape {
 }
 
 fn parse_struct(item: &ItemStruct) -> Result<Shape> {
+    if let Serde::Unfollowed(key) = serde_attrs(&item.attrs, NEUTRAL_CONTAINER_SERDE_KEYS)? {
+        return Ok(Shape::UnfollowedSerde(format!("container key {key}")));
+    }
     let Fields::Named(named) = &item.fields else {
         return Ok(Shape::Unnamed);
     };
     let mut fields = Vec::new();
     for field in &named.named {
         let Some(ident) = &field.ident else { continue };
-        fields.push((
-            serde_rename(&field.attrs)?.unwrap_or_else(|| ident.to_string()),
-            field.ty.clone(),
-        ));
+        let rename = match serde_attrs(&field.attrs, NEUTRAL_FIELD_SERDE_KEYS)? {
+            Serde::Rename(rename) => rename,
+            Serde::Unfollowed(key) => return Ok(Shape::UnfollowedSerde(format!("key {key} on field {ident}"))),
+        };
+        fields.push((rename.unwrap_or_else(|| ident.to_string()), field.ty.clone()));
     }
     Ok(Shape::Named(fields))
 }
 
-fn serde_rename(attrs: &[Attribute]) -> Result<Option<String>> {
+/// What the `#[serde]` attributes of one field or container say about wire names.
+enum Serde {
+    /// Only keys of the neutral list, and `rename = "..."` if one was given.
+    Rename(Option<String>),
+    /// The first key outside the neutral list.
+    Unfollowed(String),
+}
+
+fn serde_attrs(attrs: &[Attribute], neutral: &[&str]) -> Result<Serde> {
     let mut rename = None;
+    let mut unfollowed = None;
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
-        attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("rename") {
+        let parsed = attr.parse_nested_meta(|meta| {
+            let key = path_string(&meta.path);
+            if key == "rename" && meta.input.peek(syn::Token![=]) {
                 rename = Some(meta.value()?.parse::<syn::LitStr>()?.value());
-            } else if meta.input.peek(syn::Token![=]) {
-                // Another key's value (`skip_serializing_if = "..."`) must be read past, or the
-                // next key fails to parse.
-                meta.value()?.parse::<syn::Expr>()?;
+            } else if neutral.contains(&key.as_str()) {
+                if meta.input.peek(syn::Token![=]) {
+                    // The value (`skip_serializing_if = "..."`) is read past, or the next key
+                    // fails to parse.
+                    meta.value()?.parse::<syn::Expr>()?;
+                }
+            } else {
+                // Stops the parse; the key, not this error, is the answer.
+                unfollowed = Some(key);
+                return Err(meta.error("unfollowed serde key"));
             }
             Ok(())
-        })?;
+        });
+        if let Some(key) = unfollowed {
+            return Ok(Serde::Unfollowed(key));
+        }
+        parsed?;
     }
-    Ok(rename)
+    Ok(Serde::Rename(rename))
 }
 
 fn sorted_dirs(root: &Path) -> Result<Vec<PathBuf>> {

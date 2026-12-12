@@ -58,6 +58,49 @@ fn a_serde_key_with_a_value_beside_rename_is_read_past() {
     assert_eq!(keys(&source), ["demo.send\trequest.note\twire", "demo.send\trequest.shownName\twire"]);
 }
 
+/// A serde key that adds, changes or hides a wire field name fails closed instead of being read
+/// past: `alias` adds a name, `flatten` lifts the inner fields, `deserialize_with` and `with`
+/// read a shape the field's type does not show, and a container `rename_all` renames every field.
+#[test]
+fn a_serde_key_the_scan_does_not_follow_is_rejected() {
+    for (container, field, named) in [
+        ("", r#"#[serde(alias = "nick")]"#, "key alias on field note"),
+        ("", "#[serde(flatten)]", "key flatten on field note"),
+        ("", r#"#[serde(default, deserialize_with = "de")]"#, "key deserialize_with on field note"),
+        ("", r#"#[serde(with = "codec")]"#, "key with on field note"),
+        ("", r#"#[serde(rename(deserialize = "nick"))]"#, "key rename on field note"),
+        (r#"#[serde(rename_all = "camelCase")]"#, "", "container key rename_all"),
+    ] {
+        let source = contract("Request", &format!("{container} pub struct Request {{ {field} pub note: String }}"));
+        let err = rejection(&source);
+        assert!(err.contains(&format!("type \"Request\", whose #[serde] {named} changes")), "{err}");
+    }
+}
+
+/// The rejection waits for a request to reach the type: an output type may keep such a key.
+#[test]
+fn an_unfollowed_serde_key_on_an_output_type_is_not_a_rejection() {
+    let source = r#"
+            #[serde(rename_all = "camelCase")]
+            pub struct Output { #[serde(flatten)] pub extra: Extra }
+            pub struct Extra { pub secret: String }
+            #[rpc(prefix = "demo")]
+            pub trait Demo { async fn send(&self, note: String) -> Result<Output, Error>; }
+        "#;
+    assert_eq!(keys(source), ["demo.send\tnote\twire"]);
+}
+
+/// An enum's `rename_all` renames its variants, not a field, so a unit enum field stays one key.
+#[test]
+fn a_unit_enum_with_rename_all_is_still_one_key() {
+    let source = contract(
+        "Request",
+        r#"#[serde(rename_all = "snake_case")] pub enum Kind { One, Two }
+           pub struct Request { pub kind: Kind }"#,
+    );
+    assert_eq!(keys(&source), ["demo.send\trequest.kind\twire"]);
+}
+
 // ---- Fail-closed traversal ---------------------------------------------------
 //
 // Each case below is a shape the traversal previously dropped through a bare

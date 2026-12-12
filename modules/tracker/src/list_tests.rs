@@ -4,12 +4,12 @@
 use opsapi::{Error, Status};
 use trackerapi::{
     Item, ItemPage, ItemSummary, Items, User, CONTRIBUTOR_ROLE, DEFAULT_SUMMARY_FIELDS, MAX_CURSOR_BYTES, MAX_QUERY_BYTES,
-    MAX_QUERY_TOKENS, PRESENCE_FIELDS, STATE_IN_PROGRESS,
+    MAX_HANDLE_BYTES, MAX_QUERY_TOKENS, PRESENCE_FIELDS, QUERY_FIELDS, SIMILARITY_THRESHOLD, STATES, STATE_IN_PROGRESS,
 };
 
 use crate::items::CreateItem;
 use crate::members::UNKNOWN_USER_NAME;
-use crate::query::{encode_cursor, FOREIGN_CURSOR, NOT_AN_ITEM_KEY};
+use crate::query::{encode_cursor, parse, Query, FOREIGN_CURSOR, NOT_AN_ITEM_KEY};
 use crate::service::MALFORMED_CURSOR;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB};
 
@@ -92,21 +92,32 @@ async fn has_and_no_split_the_items_on_every_presence_field() {
     let f = fixture().await;
     let p = project(&f, "PRS", true).await;
     let area = f.projects.add_area(who(ALICE), p.clone(), "ui".into()).await.unwrap();
-    let bare = create(&f, &p, "bare wombat", |_| {}).await;
-    let set = create(&f, &p, "set quokka", |new| {
-        new.priority = "later".into();
-        new.flags = vec!["security".into()];
-        new.area = area.id.clone();
-        new.delegate = "Bob#0002".into();
-        new.on_behalf_of = "Bob#0002".into();
-        new.model = "opus".into();
-    })
-    .await;
-    // The bare item keeps no owner, so every presence field is unset on it.
-    sqlx::query("UPDATE tracker.items SET owner = NULL WHERE id = $1::uuid").bind(&bare.id).execute(&testdb::test_pool().await.unwrap()).await.unwrap();
-    for field in PRESENCE_FIELDS {
-        assert_eq!(keys(&f, &p, &format!("has:{field}")).await, vec![set.key.clone()], "has:{field}");
-        assert_eq!(keys(&f, &p, &format!("no:{field}")).await, vec![bare.key.clone()], "no:{field}");
+    let pool = testdb::test_pool().await.unwrap();
+    // One item per presence field holding that field alone, so a filter reading another field's
+    // column answers another item.
+    let mut holders = Vec::new();
+    for field in PRESENCE_FIELDS.iter() {
+        let item = create(&f, &p, &format!("only {field}"), |new| match *field {
+            "priority" => new.priority = "later".into(),
+            "flag" => new.flags = vec!["security".into()],
+            "area" => new.area = area.id.clone(),
+            "owner" => {}
+            "delegate" => new.delegate = "Bob#0002".into(),
+            "on_behalf_of" => new.on_behalf_of = "Bob#0002".into(),
+            "model" => new.model = "opus".into(),
+            other => panic!("no item sets the presence field {other}"),
+        })
+        .await;
+        if *field != "owner" {
+            sqlx::query("UPDATE tracker.items SET owner = NULL WHERE id = $1::uuid").bind(&item.id).execute(&pool).await.unwrap();
+        }
+        holders.push((*field, item.key));
+    }
+    let newest_first: Vec<String> = holders.iter().rev().map(|(_, key)| key.clone()).collect();
+    for (field, key) in &holders {
+        let others: Vec<String> = newest_first.iter().filter(|other| *other != key).cloned().collect();
+        assert_eq!(keys(&f, &p, &format!("has:{field}")).await, vec![key.clone()], "has:{field}");
+        assert_eq!(keys(&f, &p, &format!("no:{field}")).await, others, "no:{field}");
     }
     assert_refused(list_as(&f, ALICE, &p, "no:state", &[], "", 0).await, Status::Invalid, &format!("no: one of {}", PRESENCE_FIELDS.join(", ")));
     assert_refused(list_as(&f, ALICE, &p, "has:title", &[], "", 0).await, Status::Invalid, &format!("has: one of {}", PRESENCE_FIELDS.join(", ")));
@@ -142,6 +153,51 @@ async fn words_match_a_close_title_or_every_word_of_title_and_body() {
     assert_eq!(keys(&f, &p, "gateway sockets").await, vec![body.key.clone()]);
     assert_eq!(keys(&f, &p, "gateway sockets state:done").await, Vec::<String>::new());
     assert_eq!(keys(&f, &p, "zebra").await, Vec::<String>::new());
+}
+
+/// A session threshold above the title's similarity does not hide it: the list sets its own for
+/// its transaction. The words name no title word, so only the trigram match can answer.
+#[tokio::test]
+async fn a_session_similarity_threshold_does_not_change_the_words_match() {
+    let f = fixture().await;
+    let p = project(&f, "THR", true).await;
+    create(&f, &p, "login crashes on startup", |_| {}).await;
+    let pool = testdb::test_pool().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL pg_trgm.similarity_threshold = 0.95").execute(&mut *tx).await.unwrap();
+    let titles: Vec<String> = sqlx::query_scalar(
+        "SELECT out_title FROM tracker.list_items($1::uuid, 9223372036854775807, 10, false, '{}', '{}', '{}', \
+         '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}'::bigint[], $2, $3, true, '{}')",
+    )
+    .bind(&p)
+    .bind("login crashs on startp")
+    .bind(SIMILARITY_THRESHOLD)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(titles, ["login crashes on startup"]);
+}
+
+/// Every name of `QUERY_FIELDS` and every presence field parses into the query, so the list and
+/// the parser's match arms cannot drift apart.
+#[test]
+fn every_listed_query_field_parses() {
+    for field in QUERY_FIELDS.iter() {
+        let value = match *field {
+            "state" => STATES[0],
+            _ => "x",
+        };
+        let token = format!("{field}:{value}");
+        assert_ne!(parse(&token).unwrap(), Query::default(), "{token}");
+    }
+    for prefix in ["has", "no", "linked"] {
+        let values: &[&str] = if prefix == "linked" { &["LST-1"] } else { &PRESENCE_FIELDS[..] };
+        for value in values {
+            let token = format!("{prefix}:{value}");
+            assert_ne!(parse(&token).unwrap(), Query::default(), "{token}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -259,6 +315,11 @@ async fn the_caps_and_unknown_names_are_invalid() {
     let err = refused("state:closed".into()).await;
     assert_eq!(err.status, Status::Invalid);
     assert!(err.msg.starts_with("state: one of open, in-progress"), "{}", err.msg);
+    for field in ["owner", "delegate", "on_behalf_of"] {
+        assert!(list_as(&f, ALICE, &p, &format!("{field}:{}", "a".repeat(MAX_HANDLE_BYTES)), &[], "", 0).await.is_err_and(|err| !err.msg.contains("at most")));
+        let err = refused(format!("{field}:{}", "a".repeat(MAX_HANDLE_BYTES + 1))).await;
+        assert_eq!((err.status, err.msg), (Status::Invalid, format!("{field}: at most {MAX_HANDLE_BYTES} bytes")));
+    }
     let err = refused("state:".into()).await;
     assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "state: a value is needed"));
     let long = "A".repeat(MAX_CURSOR_BYTES + 1);
@@ -266,6 +327,7 @@ async fn the_caps_and_unknown_names_are_invalid() {
     assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "cursor: at most 256 bytes"));
     let err = list_as(&f, ALICE, &p, "", &[], "", -1).await.unwrap_err();
     assert_eq!(err.status, Status::Invalid);
-    // A word with a colon that names no field, such as a URL's scheme with digits, stays a word.
+    // Only a prefix of lowercase letters and underscores names a field; any other, such as a
+    // capitalised one, leaves the token a word.
     assert!(list_as(&f, ALICE, &p, "Http:x", &[], "", 0).await.is_ok());
 }
