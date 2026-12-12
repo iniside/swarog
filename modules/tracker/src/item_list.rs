@@ -1,0 +1,121 @@
+//! The item list (`trackerapi::Items::list_items`): the query, the fields and the cursor's cap are
+//! checked before any I/O, then the project is read (NotFound when unreadable), the cursor is held to
+//! it, the handles the query names resolve, and one statement (`tracker.list_items`) reads the page.
+//! A summary shows its users as [`item_of`] does, deleted users included.
+
+use std::collections::HashMap;
+
+use authzapi::Principal;
+use opsapi::Error;
+use trackerapi::{Item, ItemPage, ItemSummary, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
+
+use crate::item_store::{self, ListFilter};
+use crate::items::item_of;
+use crate::link_store::Scope;
+use crate::query::{self, check_cursor_cap, decode_cursor, encode_cursor};
+use crate::service::{internal, Projects, NEGATIVE_LIMIT, REGISTRATION_PENDING};
+
+/// The arguments of [`trackerapi::Items::list_items`] after the identity.
+pub(crate) struct ListItems {
+    pub(crate) project: String,
+    pub(crate) query: String,
+    pub(crate) fields: Vec<String>,
+    pub(crate) cursor: String,
+    pub(crate) limit: i64,
+}
+
+fn summary_of(item: Item, fields: &[&str]) -> ItemSummary {
+    let has = |field: &str| fields.contains(&field);
+    ItemSummary {
+        id: has("id").then_some(item.id),
+        title: has("title").then_some(item.title),
+        body: has("body").then_some(item.body),
+        item_type: has("item_type").then_some(item.item_type),
+        priority: has("priority").then_some(item.priority),
+        flags: has("flags").then_some(item.flags),
+        area: has("area").then_some(item.area),
+        state: has("state").then_some(item.state),
+        decision_subject: has("decision_subject").then_some(item.decision_subject),
+        owner: has("owner").then_some(item.owner),
+        delegate: has("delegate").then_some(item.delegate),
+        version: has("version").then_some(item.version),
+        created_by: has("created_by").then_some(item.created_by),
+        on_behalf_of: has("on_behalf_of").then_some(item.on_behalf_of),
+        model: has("model").then_some(item.model),
+        created_at: has("created_at").then_some(item.created_at),
+        updated_at: has("updated_at").then_some(item.updated_at),
+        key: item.key,
+    }
+}
+
+impl Projects {
+    /// The ids of `handles`, named for `field`; a handle no user has is Invalid naming it.
+    async fn user_ids(&self, field: &str, handles: Vec<String>) -> Result<Vec<String>, Error> {
+        let mut ids = Vec::with_capacity(handles.len());
+        for handle in handles {
+            match self.users.find_by_handle(handle.clone()).await? {
+                Some(found) => ids.push(found.user_id),
+                None => return Err(Error::invalid(format!("{field}: no user has the handle {handle}"))),
+            }
+        }
+        Ok(ids)
+    }
+
+    pub(crate) async fn item_list(&self, caller: Principal, list: ListItems) -> Result<ItemPage, Error> {
+        let parsed = query::parse(&list.query)?;
+        let fields = query::selected(&list.fields)?;
+        check_cursor_cap(&list.cursor)?;
+        if list.limit < 0 {
+            return Err(Error::invalid(NEGATIVE_LIMIT));
+        }
+        let limit = if list.limit == 0 { DEFAULT_PAGE_LIMIT } else { list.limit.min(MAX_PAGE_LIMIT) };
+        let (row, held) = self.visible(&caller, &list.project).await?;
+        if !row.granted {
+            return Err(Error::unavailable(REGISTRATION_PENDING));
+        }
+        let before = decode_cursor(&list.cursor, &row.id)?.unwrap_or(i64::MAX);
+        let (linked_keys, linked_ns): (Vec<String>, Vec<i64>) = parsed.linked.into_iter().unzip();
+        let scope = if linked_keys.is_empty() { Scope::default() } else { self.read_scope(&caller, &held, &row.id).await? };
+        let filter = ListFilter {
+            owners: self.user_ids("owner", parsed.owners).await?,
+            delegates: self.user_ids("delegate", parsed.delegates).await?,
+            on_behalf_of: self.user_ids("on_behalf_of", parsed.on_behalf_of).await?,
+            states: parsed.states,
+            types: parsed.types,
+            priorities: parsed.priorities,
+            flags: parsed.flags,
+            areas: parsed.areas,
+            models: parsed.models,
+            has: parsed.has,
+            no: parsed.no,
+            linked_keys,
+            linked_ns,
+            words: parsed.words.join(" "),
+        };
+        let mut rows = item_store::list(&self.pipe, &row, &filter, &scope, before, limit + 1, fields.contains(&"body"))
+            .await
+            .map_err(internal)?;
+        let next = if rows.len() as i64 > limit {
+            rows.truncate(limit as usize);
+            rows.last().map(|(n, _)| encode_cursor(&row.id, *n)).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let users = ["owner", "delegate", "created_by", "on_behalf_of"];
+        let handles = if users.iter().any(|field| fields.contains(field)) {
+            let mut ids: Vec<String> = rows
+                .iter()
+                .flat_map(|(_, item)| [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of])
+                .flatten()
+                .cloned()
+                .collect();
+            ids.sort();
+            ids.dedup();
+            self.handles(ids).await?
+        } else {
+            HashMap::new()
+        };
+        let items = rows.into_iter().map(|(_, item)| summary_of(item_of(item, &handles), &fields)).collect();
+        Ok(ItemPage { items, next })
+    }
+}

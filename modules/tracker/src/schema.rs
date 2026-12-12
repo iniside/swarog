@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
+use crate::list_schema::LIST_DDL;
 use crate::purge_schema::PURGE_DDL;
 
 /// `pg_trgm` lives in schema `tracker`, so `DROP SCHEMA tracker CASCADE` drops it with the
@@ -196,6 +197,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(ITEM_DDL)
         .sql(LINK_DDL)
         .sql(ITEM_WRITE_DDL)
+        .sql(LIST_DDL)
         .sql(PURGE_DDL)
         .index(
             "tracker.projects_key_idx",

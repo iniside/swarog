@@ -11,6 +11,7 @@ mod areas;
 pub mod conformance;
 mod catalog;
 mod item_schema;
+mod item_list;
 mod item_store;
 mod item_write_schema;
 mod item_writes;
@@ -18,9 +19,11 @@ mod items;
 mod link_schema;
 mod link_store;
 mod links;
+mod list_schema;
 mod members;
 mod purge;
 mod purge_schema;
+mod query;
 mod schema;
 mod service;
 mod store;
@@ -40,6 +43,8 @@ mod item_writes_tests;
 mod items_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod list_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]

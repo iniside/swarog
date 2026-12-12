@@ -89,6 +89,40 @@ pub const LINK_PAIRS: [(&str, &str); 10] = [
     (LINK_MENTIONS, OBJECT_GIT_COMMIT),
 ];
 
+/// Bytes of a list query.
+pub const MAX_QUERY_BYTES: usize = 512;
+/// Whitespace-separated tokens of a list query.
+pub const MAX_QUERY_TOKENS: usize = 16;
+/// Bytes of a list cursor.
+pub const MAX_CURSOR_BYTES: usize = 256;
+/// The fields a list query filters on as `field:value`; `owner`, `delegate` and `on_behalf_of` take
+/// a handle, `area` an area id or name.
+pub const QUERY_FIELDS: [&str; 9] = ["state", "type", "priority", "flag", "area", "owner", "delegate", "on_behalf_of", "model"];
+/// The fields a list query names in `no:field` and `has:field`.
+pub const PRESENCE_FIELDS: [&str; 7] = ["priority", "flag", "area", "owner", "delegate", "on_behalf_of", "model"];
+/// The fields of [`ItemSummary`] a list may select, beside `key`, which is always there.
+pub const SUMMARY_FIELDS: [&str; 17] = [
+    "id",
+    "title",
+    "body",
+    "item_type",
+    "priority",
+    "flags",
+    "area",
+    "state",
+    "decision_subject",
+    "owner",
+    "delegate",
+    "version",
+    "created_by",
+    "on_behalf_of",
+    "model",
+    "created_at",
+    "updated_at",
+];
+/// The fields a list that selects none answers.
+pub const DEFAULT_SUMMARY_FIELDS: [&str; 7] = ["title", "item_type", "priority", "state", "owner", "delegate", "updated_at"];
+
 /// A link written by [`Items::link`].
 pub const SOURCE_MANUAL: &str = "manual";
 /// A link written for an item key in an item body or a comment.
@@ -135,6 +169,55 @@ pub struct Item {
     pub created_at: String,
     /// RFC 3339, UTC.
     pub updated_at: String,
+}
+
+/// The fields of an [`Item`] a list selected, each as there; an unselected one is `None` and left
+/// out of the answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemSummary {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_behalf_of: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+/// One page of [`Items::list_items`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemPage {
+    pub items: Vec<ItemSummary>,
+    /// The cursor of the next page; empty on the last.
+    pub next: String,
 }
 
 /// A comment on an item. Users are shown as in [`Item`].
@@ -257,6 +340,31 @@ pub trait Items: Send + Sync {
            path_args(key = "key"))]
     #[retry_safe]
     async fn get_item(&self, identity: Identity, key: String) -> Result<ItemDetail, Error>;
+
+    /// The items of `project` matching `query`, newest first; a project the caller cannot read is
+    /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
+    /// tokens) holds `field:value` for a field of [`QUERY_FIELDS`] (`state` one of [`STATES`]),
+    /// `no:field` and `has:field` for one of [`PRESENCE_FIELDS`], `linked:KEY-n` for an item
+    /// linked either way to that item when the caller reads it, and words, matched as at
+    /// [`Self::create_item`] (a close title, or every word in the title and body); every token must
+    /// hold. An unknown field, a state not in [`STATES`] or a handle no user has is Invalid naming it.
+    /// `fields` selects the fields of [`ItemSummary`] answered ([`SUMMARY_FIELDS`], else Invalid;
+    /// none is [`DEFAULT_SUMMARY_FIELDS`]). A page holds `limit` items (0 for
+    /// [`crate::DEFAULT_PAGE_LIMIT`], at most [`crate::MAX_PAGE_LIMIT`], negative Invalid) and
+    /// `cursor` (at most [`MAX_CURSOR_BYTES`]) is the `next` of the page before; one malformed or of
+    /// another project is Invalid.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/items/list", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn list_items(
+        &self,
+        identity: Identity,
+        project: String,
+        query: String,
+        fields: Vec<String>,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ItemPage, Error>;
 
     /// Adds a comment (1 to [`MAX_COMMENT_BYTES`]) to the item `key`; access is as at
     /// [`Self::set_fields`]. Every item key in `body` (`SWG-12`, at most [`MAX_MENTIONS`]) of an item the

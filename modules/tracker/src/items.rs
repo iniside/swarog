@@ -12,10 +12,11 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Comment, CreateResult, Item, ItemDetail, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    check_key, Comment, CreateResult, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
     MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
+use crate::item_list::ListItems;
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::item_writes::{SetFields, SetState};
 use crate::link_store;
@@ -388,6 +389,18 @@ impl Items for Projects {
 
     async fn get_item(&self, identity: Identity, key: String) -> Result<ItemDetail, Error> {
         self.item_get(user(&identity)?, key).await
+    }
+
+    async fn list_items(
+        &self,
+        identity: Identity,
+        project: String,
+        query: String,
+        fields: Vec<String>,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ItemPage, Error> {
+        self.item_list(user(&identity)?, ListItems { project, query, fields, cursor, limit }).await
     }
 
     async fn comment(

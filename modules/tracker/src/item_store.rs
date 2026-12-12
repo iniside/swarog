@@ -326,6 +326,76 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
     })
 }
 
+/// What a list keeps; every list is ANDed, an empty one no filter, every user an id.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListFilter {
+    pub(crate) states: Vec<String>,
+    pub(crate) types: Vec<String>,
+    pub(crate) priorities: Vec<String>,
+    pub(crate) flags: Vec<String>,
+    pub(crate) areas: Vec<String>,
+    pub(crate) owners: Vec<String>,
+    pub(crate) delegates: Vec<String>,
+    pub(crate) on_behalf_of: Vec<String>,
+    pub(crate) models: Vec<String>,
+    pub(crate) has: Vec<String>,
+    pub(crate) no: Vec<String>,
+    pub(crate) linked_keys: Vec<String>,
+    pub(crate) linked_ns: Vec<i64>,
+    /// The words, space-separated; empty for none.
+    pub(crate) words: String,
+}
+
+/// The page of items of `project` below `before`, newest first, at most `limit`, with their `n`;
+/// `body` empty unless `with_body`. `scope` is what a `linked:` far end must be read through.
+pub(crate) async fn list(
+    pipe: &Pipe,
+    project: &ProjectRow,
+    filter: &ListFilter,
+    scope: &Scope,
+    before: i64,
+    limit: i64,
+    with_body: bool,
+) -> Result<Vec<(i64, ItemRow)>, Error> {
+    let sql = "SELECT * FROM tracker.list_items($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[]::uuid[], \
+               $11::text[]::uuid[], $12::text[]::uuid[], $13, $14, $15, $16, $17, $18, $19, $20, $21::text[]::uuid[])";
+    let rows = pipe
+        .query(
+            sql,
+            &[
+                (&project.id, Type::TEXT),
+                (&before, Type::INT8),
+                (&limit, Type::INT8),
+                (&with_body, Type::BOOL),
+                (&filter.states, Type::TEXT_ARRAY),
+                (&filter.types, Type::TEXT_ARRAY),
+                (&filter.priorities, Type::TEXT_ARRAY),
+                (&filter.flags, Type::TEXT_ARRAY),
+                (&filter.areas, Type::TEXT_ARRAY),
+                (&filter.owners, Type::TEXT_ARRAY),
+                (&filter.delegates, Type::TEXT_ARRAY),
+                (&filter.on_behalf_of, Type::TEXT_ARRAY),
+                (&filter.models, Type::TEXT_ARRAY),
+                (&filter.has, Type::TEXT_ARRAY),
+                (&filter.no, Type::TEXT_ARRAY),
+                (&filter.linked_keys, Type::TEXT_ARRAY),
+                (&filter.linked_ns, Type::INT8_ARRAY),
+                (&filter.words, Type::TEXT),
+                (&SIMILARITY_THRESHOLD, Type::FLOAT4),
+                (&scope.all, Type::BOOL),
+                (&scope.readable, Type::TEXT_ARRAY),
+            ],
+        )
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let n: i64 = row.get(0);
+            (n, ItemRow::from_row(row, 1, format!("{}-{n}", project.key), project.id.clone()))
+        })
+        .collect())
+}
+
 /// The item `n` of the project keyed `project_key`, with its project's row.
 pub(crate) async fn by_key(pipe: &Pipe, project_key: &str, n: i64) -> Result<Option<(ProjectRow, ItemRow)>, Error> {
     let sql = "SELECT p.id::text, p.key, p.name, p.description, p.public, p.registered_by::text, p.granted, c.* \
