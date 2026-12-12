@@ -8,6 +8,16 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-2-items step 9)
+
+- [ ] **A granted project keeps a purged user's registered_by**
+  Sweep entry 1 (`modules/tracker/src/purge_schema.rs:22`, condition at :47) deletes only pending
+  registrations, so `projects.registered_by` (`modules/tracker/src/schema.rs:53`, NOT NULL) keeps the
+  purged user's id for the project's life, though nothing reads it after the grant
+  (`modules/tracker/src/service.rs:252` and `modules/tracker/src/store.rs:96-128` read it only for
+  pending rows). `purge_columns_tests.rs` pins this. Fix: make the column nullable and clear it on
+  grant or in the sweep (DROP + boot fresh).
+
 ### Known limits (tracker-f1-2-items step 8)
 
 - [ ] **Public reads fail while the accounts directory is down**

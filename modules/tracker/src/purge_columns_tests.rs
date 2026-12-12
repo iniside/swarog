@@ -1,7 +1,7 @@
 //! The purge sweep as a whole: every user column of every tracker table has a sweep entry, and one
 //! user planted in every entry, in more rows than one fire takes, is swept as the entry says.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::PgPool;
 
@@ -13,9 +13,6 @@ const NOT_A_USER: [&str; 5] = ["id", "project_id", "item_id", "area_id", "claim_
 
 /// The one uuid column holding a user the sweep leaves: the tombstone itself.
 const TOMBSTONE: (&str, &str) = ("purged_users", "user_id");
-
-/// The history keys that hold a user id (shared rules of the plan: ids only, never handles).
-const HISTORY_USER_KEYS: [&str; 4] = ["owner", "delegate", "claimed_by", "claimed_for"];
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -36,10 +33,10 @@ async fn run(pool: &PgPool, sql: String) {
     sqlx::query(sqlx::AssertSqlSafe(sql.clone())).execute(pool).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
 }
 
-/// `(table, column)` of every uuid column of a tracker table that can hold a user, from information_schema.
+/// `(table, column)` of every uuid or uuid[] column of a tracker table that can hold a user, from information_schema.
 async fn user_columns(pool: &PgPool) -> BTreeSet<(String, String)> {
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT c.table_name::text, c.column_name::text FROM information_schema.columns c          JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name          WHERE c.table_schema = 'tracker' AND t.table_type = 'BASE TABLE' AND c.data_type = 'uuid'",
+        "SELECT c.table_name::text, c.column_name::text FROM information_schema.columns c          JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name          WHERE c.table_schema = 'tracker' AND t.table_type = 'BASE TABLE' AND (c.data_type = 'uuid' OR c.udt_name = '_uuid')",
     )
     .fetch_all(pool)
     .await
@@ -59,6 +56,31 @@ async fn mark_columns(pool: &PgPool) -> BTreeSet<(String, String)> {
     .unwrap()
     .into_iter()
     .collect()
+}
+
+/// The history keys that hold a user, from production: `tracker.item_changes` from an item with every
+/// user column NULL to one with each user column of `items` a distinct id; a key whose pair carries
+/// one of those ids holds a user.
+async fn history_user_keys(pool: &PgPool, columns: &BTreeSet<(String, String)>) -> BTreeSet<String> {
+    let item_columns: Vec<&str> = columns.iter().filter(|(t, _)| t == "items").map(|(_, c)| c.as_str()).collect();
+    assert!(!item_columns.is_empty(), "items has no user column");
+    let ids: Vec<String> = (1..=item_columns.len()).map(|i| format!("00000000-0000-4000-9000-{i:012x}")).collect();
+    let new = format!(
+        "{{{}}}",
+        item_columns.iter().zip(&ids).map(|(c, id)| format!("\"{c}\": \"{id}\"")).collect::<Vec<_>>().join(", ")
+    );
+    let keys: Vec<String> = sqlx::query_scalar(
+        "SELECT e.key FROM jsonb_each(tracker.item_changes(\
+             jsonb_populate_record(NULL::tracker.items, '{}'::jsonb), \
+             jsonb_populate_record(NULL::tracker.items, $1::text::jsonb))) e \
+         WHERE e.value::text ~ $2",
+    )
+    .bind(&new)
+    .bind(ids.join("|"))
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    keys.into_iter().collect()
 }
 
 /// `(pos, table, column, action)` of every sweep entry.
@@ -84,8 +106,10 @@ async fn every_tracker_user_column_has_a_sweep_entry_and_every_entry_a_column() 
     assert_eq!(swept_set.len(), swept_columns.len(), "one entry per column: {swept_columns:?}");
     assert_eq!(columns, swept_set, "a uuid column of a tracker table with no sweep entry (or the reverse)");
 
-    let keys: BTreeSet<&str> = all.iter().filter(|e| e.3 == "null-history-key").map(|e| e.2.as_str()).collect();
-    assert_eq!(keys, HISTORY_USER_KEYS.into_iter().collect::<BTreeSet<_>>(), "history jsonb user keys");
+    let keys: BTreeSet<String> = all.iter().filter(|e| e.3 == "null-history-key").map(|e| e.2.clone()).collect();
+    let derived = history_user_keys(&pool, &columns).await;
+    assert!(!derived.is_empty(), "item_changes names no user key");
+    assert_eq!(keys, derived, "a history key holding a user with no null-history-key entry (or the reverse)");
     assert!(all.iter().filter(|e| e.3 == "null-history-key").all(|e| e.1 == "item_history"));
 
     let marked: BTreeSet<(String, String)> = all
@@ -107,20 +131,31 @@ async fn bystander(pool: &PgPool) -> String {
     .unwrap()
 }
 
-/// An md5 of every row of every tracker table a sweep may change.
-async fn everything(pool: &PgPool) -> String {
-    let mut parts = Vec::new();
-    for table in ["projects", "items", "item_history", "comments", "links", "decisions", "purged_users"] {
-        parts.push(count_text(pool, table).await);
-    }
-    parts.join("|")
+/// Every base table of schema tracker, from information_schema.
+async fn tables(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables \
+         WHERE table_schema = 'tracker' AND table_type = 'BASE TABLE' ORDER BY table_name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
-async fn count_text(pool: &PgPool, table: &str) -> String {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT coalesce(md5(string_agg(t::text, ',' ORDER BY t::text)), '') FROM tracker.{table} t")))
+/// An md5 of every row of every tracker table, by table; a tombstone's `swept_at` is left out.
+async fn everything(pool: &PgPool) -> BTreeMap<String, String> {
+    let mut hashes = BTreeMap::new();
+    for table in tables(pool).await {
+        let row = if table == TOMBSTONE.0 { "(to_jsonb(t) - 'swept_at')::text" } else { "t::text" };
+        let hash: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT coalesce(md5(string_agg({row}, ',' ORDER BY {row})), '') FROM tracker.{table} t"
+        )))
         .fetch_one(pool)
         .await
-        .unwrap()
+        .unwrap();
+        hashes.insert(table, hash);
+    }
+    hashes
 }
 
 /// Plants `BOB` in every user column and history key, in `rows` rows each, and `CAROL` in a bystander item.
@@ -275,7 +310,25 @@ async fn one_user_planted_in_every_entry_in_more_rows_than_per_fire_is_swept_as_
     let ids = count(&pool, "SELECT count(*) FROM tracker.items WHERE title LIKE 'bob %' AND version = 1".into()).await;
     assert_eq!(ids, 0, "every item that held the user was versioned");
 
+    // No row of any tracker table names the user but the tombstone and a granted project's registrant.
+    for table in tables(&pool).await {
+        if table == TOMBSTONE.0 {
+            continue;
+        }
+        let kept = if table == "projects" { " AND key <> 'KEPT'" } else { "" };
+        let left = count(&pool, format!("SELECT count(*) FROM tracker.{table} x WHERE x::text LIKE '%{BOB}%'{kept}")).await;
+        assert_eq!(left, 0, "tracker.{table}: a row still names the user");
+    }
+    // A granted project keeps its registrant (docs/todo/tracker.md, a known limit).
+    let registrant: String =
+        sqlx::query_scalar("SELECT registered_by::text FROM tracker.projects WHERE key = 'KEPT'").fetch_one(&pool).await.unwrap();
+    assert_eq!(registrant, BOB.to_string(), "a granted project's registered_by");
+
+    // A second sweep of the same user, unmarked so every entry runs again, finds nothing to change.
+    run(&pool, "UPDATE tracker.purged_users SET swept_at = NULL".into()).await;
     let settled = everything(&pool).await;
     assert_eq!(sweep(&pool).await, 0, "a second sweep changes no row");
-    assert_eq!(everything(&pool).await, settled);
+    assert_eq!(everything(&pool).await, settled, "a second sweep changed a row");
+    let swept: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM tracker.purged_users").fetch_one(&pool).await.unwrap();
+    assert!(swept, "the second sweep marks the tombstone again");
 }
