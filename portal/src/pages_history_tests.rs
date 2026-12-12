@@ -178,6 +178,75 @@ fn newer_goes_back_one_page_through_the_trail_and_older_carries_the_trail_on() {
     assert!(page.contains(&link("Older", "older=07070707")), "the first page starts no trail: {page}");
 }
 
+#[test]
+fn the_pager_links_keep_the_branch_after_the_trail() {
+    let revisions = vec![listed(8, 40, "jonas.l", "Old work", NOW - 60_000)];
+    let trail = ["0c0c".to_string(), "0d0d".to_string()];
+    let mut repo = view();
+    repo.on = format!("?branch={}", crate::merge_request_pages::query_value("feat/a&b"));
+    assert_eq!(repo.on, "?branch=feat%2Fa%26b");
+    let page = history(HistoryInput {
+        user: user(),
+        repo,
+        revisions: &revisions,
+        more: true,
+        from: Some("0e0e"),
+        trail: &trail,
+        path: None,
+        names: &Names::default(),
+        now_ms: NOW,
+    });
+    let page = render("history.html", &page);
+    let link = |label: &str, query: &str| format!(r#"<a class="btn sm" href="{}/history?{query}">{label}</a>"#, href());
+    assert!(page.contains(&link("Newer", "older=0d0d&amp;trail=0c0c&amp;branch=feat%2Fa%26b")), "{page}");
+    assert!(page.contains(&link("Older", "older=07070707&amp;trail=0c0c%2C0d0d%2C0e0e&amp;branch=feat%2Fa%26b")), "{page}");
+}
+
+#[test]
+fn the_trail_keeps_only_its_last_cursors_and_newer_then_reaches_the_first_page() {
+    use crate::cursor_trail::{trail_of, trail_text, MAX_TRAIL};
+    let cursor = |n: usize| format!("{n:04x}");
+    let full: Vec<String> = (0..MAX_TRAIL).map(cursor).collect();
+    let revisions = vec![listed(8, 40, "jonas.l", "Old work", NOW - 60_000)];
+    let page = history(HistoryInput {
+        user: user(),
+        repo: view(),
+        revisions: &revisions,
+        more: true,
+        from: Some("ffff"),
+        trail: &full,
+        path: None,
+        names: &Names::default(),
+        now_ms: NOW,
+    });
+    let page = render("history.html", &page);
+    let link = |label: &str, query: &str| format!(r#"<a class="btn sm" href="{}/history?{query}">{label}</a>"#, href());
+    // Older carries the trail plus this page's cursor: one past the cap, so the oldest cursor is dropped.
+    let carried: Vec<String> = (1..MAX_TRAIL).map(cursor).chain(["ffff".to_string()]).collect();
+    assert!(page.contains(&link("Older", &format!("older=07070707&amp;trail={}", carried.join("%2C")))), "{page}");
+    // Newer still goes back one page.
+    let before: Vec<String> = (0..MAX_TRAIL - 1).map(cursor).collect();
+    assert!(page.contains(&link("Newer", &format!("older={}&amp;trail={}", cursor(MAX_TRAIL - 1), before.join("%2C")))), "{page}");
+    // A typed trail longer than the cap is read as its last cursors.
+    let long: Vec<String> = (0..MAX_TRAIL + 10).map(cursor).collect();
+    assert_eq!(trail_of(&long.join(",")), long[10..].to_vec());
+    assert_eq!(trail_of(&trail_text(&long)), long[10..].to_vec());
+    // A trail walked back to its end: Newer goes to the first page, not further back.
+    let page = history(HistoryInput {
+        user: user(),
+        repo: view(),
+        revisions: &revisions,
+        more: true,
+        from: Some("0000"),
+        trail: &[],
+        path: None,
+        names: &Names::default(),
+        now_ms: NOW,
+    });
+    let page = render("history.html", &page);
+    assert!(page.contains(&format!(r#"href="{}/history">Newer"#, href())), "{page}");
+}
+
 fn change(path: &str, action: Action, from: bool, to: bool) -> DiffChange {
     let address = |n: u8| Some(Address { hash: Bytes::from(vec![n; 2]), context: Bytes::new() });
     DiffChange {

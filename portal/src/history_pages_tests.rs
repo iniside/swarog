@@ -139,4 +139,6 @@ async fn a_trail_that_is_not_hex_is_not_found_and_a_trail_without_older_is_the_f
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("commit r70<") && body.contains("head of main"), "{body}");
     assert_eq!(pager(&body, "Newer"), None, "{body}");
+    let older = pager(&body, "Older").expect("an Older link");
+    assert_eq!(older, format!("{r}/history?older={}", hex(&sig("r40"))), "the ignored trail is not carried on: {body}");
 }
