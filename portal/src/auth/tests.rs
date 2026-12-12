@@ -13,7 +13,7 @@ use axum::Router;
 use tower::ServiceExt as _;
 use url::Url;
 
-use super::routes::safe_return_to;
+use super::routes::{landing, safe_return_to};
 use super::{deadline, Timeouts, MAX_TOKEN_LIFETIME};
 use crate::limiter::Limiter;
 use crate::config::{self, Config};
@@ -126,8 +126,7 @@ async fn a_sign_in_lands_on_the_requested_page_with_a_session() {
     }
     let (code, state) = authorize(&url).await;
     let response = callback(&app, &cookie, &code, &state).await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert_eq!(location(&response), "/?tab=files");
+    assert_eq!(response.status(), StatusCode::OK, "the finishing sign-in page, not a redirect");
     assert_eq!(set_cookie(&response, LOGIN_COOKIE).as_deref(), Some(""), "the pre-login cookie is cleared");
     let set = response.headers().get_all(header::SET_COOKIE).iter().map(|v| v.to_str().unwrap().to_string());
     let session_header = set.filter(|v| v.starts_with(SESSION_COOKIE)).collect::<Vec<_>>().join("");
@@ -137,6 +136,9 @@ async fn a_sign_in_lands_on_the_requested_page_with_a_session() {
     let session = set_cookie(&response, SESSION_COOKIE).expect("session cookie");
     let stored = portal.sessions.get(&session, Instant::now()).expect("stored session");
     assert_eq!((stored.user_id.as_str(), stored.handle.as_str()), (USER_ID, HANDLE));
+    let interim = finishing(response).await;
+    assert!(interim.contains(r#"<meta http-equiv="refresh" content="0;url=/?tab=files">"#), "{interim}");
+    assert!(interim.contains(r#"<a href="/?tab=files">the page you asked for</a>: <span class="mono">/</span>."#), "{interim}");
 
     let page = get(&app, "/", Some(&session)).await;
     assert_eq!(page.status(), SIGNED_IN);
@@ -165,7 +167,7 @@ async fn a_replayed_callback_is_refused() {
     let (app, _) = app(&issuer);
     let (cookie, url) = start(&app, "/").await;
     let (code, state) = authorize(&url).await;
-    assert_eq!(callback(&app, &cookie, &code, &state).await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(callback(&app, &cookie, &code, &state).await.status(), StatusCode::OK);
 
     let replay = callback(&app, &cookie, &code, &state).await;
     assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
@@ -227,7 +229,7 @@ async fn a_token_endpoint_that_never_answers_times_out_to_the_retry_page() {
 async fn an_extreme_expires_in_is_cut_to_the_longest_token_lifetime() {
     let fault = Faults { expires_in: Some(u64::MAX), ..Faults::default() };
     let (response, portal, _issuer) = sign_in_with(fault, Timeouts::DEFAULT).await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(portal.sessions.len(), 1);
     let now = Instant::now();
     assert!(deadline(now, u64::MAX) == Some(now + MAX_TOKEN_LIFETIME));
@@ -246,7 +248,7 @@ async fn the_pre_login_map_stays_at_its_cap_and_the_newest_sign_in_completes() {
     assert_eq!(portal.logins.len(), 3);
     let (cookie, url) = last.unwrap();
     let (code, state) = authorize(&url).await;
-    assert_eq!(callback(&app, &cookie, &code, &state).await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(callback(&app, &cookie, &code, &state).await.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -336,4 +338,72 @@ async fn forwarded_for_names_the_client_behind_a_trusted_proxy() {
     let spoofed_left = start_from(&app, "192.0.2.7:5000", &["198.51.100.2, 198.51.100.1"]).await;
     assert_eq!(spoofed_left.status(), StatusCode::TOO_MANY_REQUESTS, "the proxy's rightmost hop is the client");
     assert_eq!(portal.logins.len(), 2);
+}
+
+/// The finishing sign-in page `response` answers: the shared parts every one shows (state, handle,
+/// no script), checked here; its body with minijinja's escaped slashes read back as `/`.
+async fn finishing(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = body(response).await.replace("&#x2f;", "/");
+    assert!(page.contains(r#"<div class="state-title">Finishing sign-in</div>"#), "{page}");
+    assert!(page.contains("Verifying your Swarog session and loading your repositories."), "{page}");
+    assert_eq!(page.matches(r#"<div class="sk""#).count(), 2, "{page}");
+    assert!(page.contains(&format!(r#"Signed in as <span class="mono">{HANDLE}</span>. You will land on "#)), "{page}");
+    assert!(!page.to_ascii_lowercase().contains("<script"), "no script on the finishing page: {page}");
+    page
+}
+
+/// A full sign-in returning to `next`, up to the callback's answer.
+async fn sign_in_to(next: &str) -> Response {
+    let issuer = FakeIssuer::start().await;
+    let (app, _) = app(&issuer);
+    let (cookie, url) = start(&app, next).await;
+    let (code, state) = authorize(&url).await;
+    callback(&app, &cookie, &code, &state).await
+}
+
+#[tokio::test]
+async fn the_finishing_page_names_a_plain_path_and_hides_a_repository_id() {
+    let response = sign_in_to("/merge-requests?state=open").await;
+    assert!(set_cookie(&response, SESSION_COOKIE).is_some(), "the session cookie is set");
+    assert_eq!(set_cookie(&response, LOGIN_COOKIE).as_deref(), Some(""), "the pre-login cookie is cleared");
+    let page = finishing(response).await;
+    assert!(page.contains(r#"content="0;url=/merge-requests?state=open""#), "{page}");
+    assert!(page.contains(r#"the page you asked for</a>: <span class="mono">/merge-requests</span>."#), "{page}");
+
+    let id = "0123456789abcdef0123456789abcdef";
+    let page = finishing(sign_in_to(&format!("/r/{id}/tree/main/art")).await).await;
+    assert!(page.contains(&format!(r#"content="0;url=/r/{id}/tree/main/art""#)), "{page}");
+    assert!(page.contains(&format!(r#"<a href="/r/{id}/tree/main/art">the page you asked for</a>."#)), "{page}");
+    assert!(!page.contains(r#"</a>: <span class="mono">"#), "no target for a repository page: {page}");
+}
+
+#[tokio::test]
+async fn the_finishing_page_escapes_the_return_target() {
+    let page = finishing(sign_in_to(r#"/locks?q="><script>x</script>"#).await).await;
+    assert!(page.contains(r#"content="0;url=/locks?q=&quot;&gt;&lt;script&gt;x&lt;/script&gt;""#), "{page}");
+}
+
+#[test]
+fn a_landing_target_is_the_path_unless_it_is_a_repository_page() {
+    assert_eq!(landing("/"), Some("/"));
+    assert_eq!(landing("/locks?mine=1#top"), Some("/locks"));
+    assert_eq!(landing("/repositories"), Some("/repositories"));
+    for repository in ["/r", "/r/abc", "/r/abc/mr/7?tab=files"] {
+        assert_eq!(landing(repository), None, "{repository}");
+    }
+}
+
+#[tokio::test]
+async fn the_sign_in_heading_uses_the_display_name_then_the_deployment_name() {
+    let mut vars = complete();
+    vars.insert(config::DEPLOYMENT_NAME, "emberline-prod".to_string());
+    let deployment = Portal::new(load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
+    vars.insert(config::DISPLAY_NAME, " Emberline ".to_string());
+    let display = Portal::new(load(&vars).unwrap(), Timeouts::DEFAULT).unwrap();
+    for (portal, h1) in [(display, "Emberline"), (deployment, "emberline-prod")] {
+        let page = portal.views.sign_in(&portal.config, None, "/").unwrap();
+        assert!(page.contains(&format!(r#"margin: 0 0 6px">Sign in to {h1}</h1>"#)), "{page}");
+        assert!(page.contains(r#"font-size: 11px">emberline-prod</div>"#), "the brand line keeps the deployment: {page}");
+    }
 }

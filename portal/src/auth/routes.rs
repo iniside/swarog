@@ -161,12 +161,27 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
     let id = random_token();
     let signed_in = Login { access_token: tokens.access_token, refresh_token: tokens.refresh_token, expires };
     let session_deadline = signed_in.session_deadline(now);
+    let handle = who.handle.clone();
     portal.sessions.insert(id.clone(), Session::new(who.user_id, who.handle, signed_in), session_deadline, now);
     let cookies = AppendHeaders([
         (SET_COOKIE, cookie(&portal, LOGIN_COOKIE, "", Some(0))),
         (SET_COOKIE, cookie(&portal, SESSION_COOKIE, &id, None)),
     ]);
-    (cookies, Redirect::to(&login.return_to)).into_response()
+    let target = landing(&login.return_to);
+    match portal.views.finishing_sign_in(&handle, &login.return_to, target) {
+        Ok(html) => (cookies, Html(html)).into_response(),
+        Err(error) => {
+            tracing::error!("render the finishing sign-in page: {error:#}");
+            (cookies, Redirect::to(&login.return_to)).into_response()
+        }
+    }
+}
+
+/// The readable name of the page a sign-in lands on: its path, query dropped. A repository page
+/// (`/r/{id}/...`) has none, since its name would cost a call and its id is never shown.
+pub(crate) fn landing(return_to: &str) -> Option<&str> {
+    let path = return_to.split(['?', '#']).next().unwrap_or_default();
+    (path != "/r" && !path.starts_with("/r/")).then_some(path)
 }
 
 /// Passes a request with a live session on, its login refreshed when due ([`keep_fresh`]) and both

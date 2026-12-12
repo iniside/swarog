@@ -37,6 +37,8 @@ pub(crate) const COOKIE_SECURE: &str = "PORTAL_COOKIE_SECURE";
 pub(crate) const TRUSTED_PROXIES: &str = "PORTAL_TRUSTED_PROXIES";
 /// Optional name of the deployment, shown on the sign-in page and in the shell.
 pub(crate) const DEPLOYMENT_NAME: &str = "PORTAL_DEPLOYMENT_NAME";
+/// Optional name the sign-in heading signs in to ("Sign in to <name>"); unset falls back to the deployment name.
+pub(crate) const DISPLAY_NAME: &str = "PORTAL_DISPLAY_NAME";
 /// The anonymous client's id at the issuer; set with [`PUBLIC_CLIENT_SECRET`] (both or neither), it
 /// opens the browse pages to visitors without a session.
 pub(crate) const PUBLIC_CLIENT_ID: &str = "PORTAL_PUBLIC_CLIENT_ID";
@@ -64,6 +66,7 @@ pub(crate) struct Config {
     pub(crate) cookie_secure: bool,
     pub(crate) trusted_proxies: Vec<IpNet>,
     pub(crate) deployment_name: Option<String>,
+    pub(crate) display_name: Option<String>,
     /// The anonymous client; `None` keeps every browse page behind a session.
     pub(crate) public_client: Option<PublicClient>,
     pub(crate) gateway_url: Url,
@@ -156,6 +159,7 @@ impl Config {
             None => Vec::new(),
         };
         let deployment_name = value(DEPLOYMENT_NAME);
+        let display_name = value(DISPLAY_NAME);
         let public_secret = get(PUBLIC_CLIENT_SECRET).filter(|v| !v.trim().is_empty());
         let public_client = match (value(PUBLIC_CLIENT_ID), public_secret) {
             (Some(id), Some(secret)) => Some(PublicClient { id, secret: ClientSecret(secret) }),
@@ -182,6 +186,7 @@ impl Config {
             cookie_secure,
             trusted_proxies,
             deployment_name,
+            display_name,
             public_client,
             gateway_url,
             api_key,

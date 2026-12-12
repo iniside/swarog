@@ -25,7 +25,7 @@ async fn sign_in(app: &Router) -> String {
     let (cookie, url) = start(app, "/").await;
     let (code, state) = authorize(&url).await;
     let response = callback(app, &cookie, &code, &state).await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.status(), StatusCode::OK, "the finishing sign-in page");
     set_cookie(&response, SESSION_COOKIE).expect("session cookie")
 }
 

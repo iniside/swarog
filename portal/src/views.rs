@@ -155,6 +155,7 @@ impl Views {
         env.set_undefined_behavior(UndefinedBehavior::SemiStrict);
         env.add_template("shell.html", include_str!("templates/shell.html"))?;
         env.add_template("sign-in.html", include_str!("templates/sign-in.html"))?;
+        env.add_template("finishing-sign-in.html", include_str!("templates/finishing-sign-in.html"))?;
         for (name, source) in crate::pages::TEMPLATES {
             env.add_template(name, source)?;
         }
@@ -180,6 +181,23 @@ impl Views {
             error,
             next => return_to,
             retry,
+            title => sign_in_title(config),
         })
     }
+
+    /// The page a finished sign-in answers: it moves on to `return_to` by a meta refresh and a plain
+    /// link (no script), naming `handle` and the readable `target` when there is one.
+    pub(crate) fn finishing_sign_in(
+        &self,
+        handle: &str,
+        return_to: &str,
+        target: Option<&str>,
+    ) -> Result<String, minijinja::Error> {
+        self.env.get_template("finishing-sign-in.html")?.render(context! { handle, return_to, target })
+    }
+}
+
+/// What the sign-in heading signs in to: the display name, else the deployment name, else "Lore".
+fn sign_in_title(config: &Config) -> &str {
+    config.display_name.as_deref().or(config.deployment_name.as_deref()).unwrap_or("Lore")
 }
