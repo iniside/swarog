@@ -41,6 +41,9 @@ const READS_AT_ONCE: usize = 4;
 /// How long one page waits for its diff pairs or branch details together; past it the page shows
 /// what was read and says so.
 pub(crate) const READS_TIME: Duration = Duration::from_secs(15);
+/// The most branches, after the filter, whose heads the branches page reads to sort them by age: each is one
+/// `RevisionInfo` call, so a longer list offers no Active and Stale segments and reads only its rows' heads.
+const HEAD_SCAN_CAP: usize = 200;
 
 /// The outputs of `reads`, at most [`READS_AT_ONCE`] in flight, in order, until all are done or
 /// `deadline` passes; `true` with them when it passed first.
@@ -329,12 +332,16 @@ async fn branches(
             .iter()
             .filter(|branch| needle.is_empty() || branch.name.to_lowercase().contains(&needle))
             .collect();
-        let mine = |branch: &Branch| session.is_some_and(|s| !branch.creator.is_empty() && branch.creator == s.user_id);
+        let mine = |branch: &Branch| session.is_some_and(|s| !branch.creator.is_empty() && branch.creator.eq_ignore_ascii_case(&s.user_id));
+        // Past HEAD_SCAN_CAP the list is not sorted by age: no Active or Stale segment, and a link to one lists all.
+        let aged = listed.len() <= HEAD_SCAN_CAP;
+        let show = if aged { show } else { match show { pages_history::Show::Active | pages_history::Show::Stale => pages_history::Show::All, show => show } };
         let repository = RepositoryId::parse(&id).map(|id| id.hex()).unwrap_or_default();
         let deadline = tokio::time::Instant::now() + READS_TIME;
         let (repo, default) = (&opened.repo, &opened.default_branch);
         // Active and Stale read the head of every branch the filter keeps: the page's reads when the segment needs
-        // them to pick its rows, a count under COUNT_BUDGET otherwise, read beside the page's own rows.
+        // them to pick its rows, a count under COUNT_BUDGET otherwise, read beside the page's own rows; none past
+        // HEAD_SCAN_CAP.
         let (heads, selected, divergences, late, open_sources) = if matches!(show, pages_history::Show::Active | pages_history::Show::Stale) {
             let reads = listed.iter().map(|branch| head_of(repo, branch)).collect();
             let ((heads, late), open_sources) = tokio::join!(heads_by(reads, deadline), merge_requests(&portal, session, &repository));
@@ -357,7 +364,7 @@ async fn branches(
                     async move { tokio::join!(head_of(repo, branch), divergence_of(repo, branch, default)) }
                 })
                 .collect();
-            let others: Vec<usize> = (0..listed.len()).filter(|i| !shown.contains(i)).collect();
+            let others: Vec<usize> = if aged { (0..listed.len()).filter(|i| !shown.contains(i)).collect() } else { Vec::new() };
             let counting = others.iter().map(|&i| head_of(repo, listed[i])).collect();
             let ((mut details, late), (counted, _), open_sources) = tokio::join!(
                 gather(details, deadline),
@@ -381,12 +388,13 @@ async fn branches(
         } else {
             0
         };
-        let activity = activity(&heads, now);
+        let activity = activity(&heads, now).filter(|_| aged);
         let counts = BranchCounts {
             all: listed.len(),
             mine: session.map(|_| listed.iter().filter(|branch| mine(branch)).count()),
             active: activity.map(|(active, _)| active),
             stale: activity.map(|(_, stale)| stale),
+            aged,
         };
         let shown: Vec<usize> = selected.iter().skip(from).take(BRANCH_PAGE).copied().collect();
         let inputs = shown

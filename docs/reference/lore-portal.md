@@ -41,7 +41,8 @@ requested, Mine, All) and a repository's list have Open, Drafts, Merged and Clos
 requests that are not drafts. The repositories list's open merge request count comes from one `review.openCounts`
 call per page, drafts included. Files, folders, a file and History take `?branch=<name>` (the default branch without
 it) with a branch switcher; a name the repository lacks shows a page linking the default branch. On Branches a branch
-that is the source of an open merge request shows Open draft or View merge request instead of New merge request.
+that is the source of an open merge request shows its number with an open or draft badge in the Merge request column
+and an Open button to it instead of New merge request.
 Review opens a draft into the default branch on the first push of a new branch, titled with the branch name and
 authored by the pusher if they read the repository; none when the pusher is unknown, the branch ever had a merge
 request or the repository has no default branch.

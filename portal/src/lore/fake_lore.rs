@@ -77,6 +77,8 @@ pub(crate) struct State {
     pub(crate) revisions: HashMap<Vec<u8>, thin::Revision>,
     /// `RevisionInfo`'s answer to any other query; none is `NOT_FOUND`.
     pub(crate) revision: Option<thin::Revision>,
+    /// Every `RevisionInfo` call for a signature here is answered after its wait.
+    pub(crate) late_revisions: HashMap<Vec<u8>, Duration>,
     /// `RevisionDiff`'s stream.
     pub(crate) diff: Vec<thin::RevisionDiffResponse>,
     /// Every `RevisionDiff` call from the revision with this signature is answered after this wait.
@@ -413,6 +415,15 @@ impl ThinClientService for FakeLore {
 
     async fn revision_info(&self, request: Request<thin::RevisionInfoRequest>) -> Answer<thin::RevisionInfoResponse> {
         self.take("RevisionInfo", &request).await?;
+        let wait = match &request.get_ref().query {
+            Some(thin::revision_info_request::Query::Signature(signature)) => {
+                self.state.lock().unwrap().late_revisions.get(signature.as_ref()).copied()
+            }
+            _ => None,
+        };
+        if let Some(wait) = wait {
+            tokio::time::sleep(wait).await;
+        }
         let state = self.state.lock().unwrap();
         let kept = match &request.get_ref().query {
             Some(thin::revision_info_request::Query::Signature(signature)) => state.revisions.get(signature.as_ref()),

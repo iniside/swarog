@@ -303,6 +303,94 @@ async fn a_head_not_read_leaves_the_active_and_stale_counts_out_and_a_stale_list
     let (_, body) = get_page(&app, &format!("{base}?show=stale"), &session).await;
     assert_eq!(branch_rows(&body), ["spike/old"], "{body}");
     assert!(body.contains("1 branch is left out of this list: its head was not read."), "{body}");
+    assert!(body.contains("Showing 1 of 1+ branches."), "a list that left branches out may hold more: {body}");
+    let (_, body) = get_page(&app, &format!("{base}?show=active"), &session).await;
+    assert_eq!(branch_rows(&body), ["main", "feature/fog"], "{body}");
+    assert!(body.contains("Showing 2 of 2+ branches."), "{body}");
+}
+
+#[tokio::test]
+async fn a_slow_head_of_a_branch_off_the_page_leaves_the_counts_out_within_the_count_budget() {
+    let issuer = FakeIssuer::start().await;
+    let names: Vec<String> = (0..BRANCH_PAGE).map(|n| format!("b{n:03}")).collect();
+    let mut branches: Vec<(&str, &str, Option<u64>)> = names.iter().map(|name| (name.as_str(), "x", None)).collect();
+    branches.push(("slow", "x", Some(1)));
+    let fake = with_branches(&branches);
+    fake.state.lock().unwrap().late_revisions.insert(sig("head-slow").to_vec(), READS_TIME * 4);
+    let (app, session) = portal(&issuer, &fake).await;
+    let started = std::time::Instant::now();
+    let (status, body) = get_page(&app, &format!("/r/{REPO}/branches"), &session).await;
+    let took = started.elapsed();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(took < READS_TIME / 2, "the counts wait COUNT_BUDGET, not the page's deadline: {took:?}");
+    assert_eq!(branch_rows(&body).len(), BRANCH_PAGE, "{body}");
+    assert!(!branch_rows(&body).contains(&"slow".to_string()), "{body}");
+    let labels: Vec<_> = segments(&body).into_iter().map(|(label, _, _)| label).collect();
+    assert_eq!(labels, [format!("All {}", BRANCH_PAGE + 2), "Mine 0".to_string(), "Active".to_string(), "Stale".to_string()], "{body}");
+    assert!(!body.contains("did not answer in time"), "the page's own rows were read: {body}");
+}
+
+/// The head reads `fake` took.
+fn head_reads(fake: &FakeLore) -> usize {
+    fake.seen().iter().filter(|seen| seen.method == "RevisionInfo").count()
+}
+
+#[tokio::test]
+async fn a_list_longer_than_the_head_scan_cap_offers_no_active_or_stale_and_reads_only_its_rows_heads() {
+    let issuer = FakeIssuer::start().await;
+    let base = format!("/r/{REPO}/branches");
+    // At the cap (main and 199 branches nothing was pushed to) the segments are offered with their counts.
+    let names: Vec<String> = (0..HEAD_SCAN_CAP - 1).map(|n| format!("b{n:03}")).collect();
+    let fresh: Vec<(&str, &str, Option<u64>)> = names.iter().map(|name| (name.as_str(), "x", None)).collect();
+    let fake = with_branches(&fresh);
+    let (app, session) = portal(&issuer, &fake).await;
+    let (_, body) = get_page(&app, &format!("{base}?show=active"), &session).await;
+    let labels: Vec<_> = segments(&body).into_iter().map(|(label, _, on)| (label, on)).collect();
+    let expected = [(format!("All {HEAD_SCAN_CAP}"), false), ("Mine 0".to_string(), false), ("Active 1".to_string(), true), ("Stale 0".to_string(), false)];
+    assert_eq!(labels, expected, "{body}");
+    assert_eq!(branch_rows(&body), ["main"], "{body}");
+
+    // One past it (main and 200 pushed branches): no Active or Stale, no head read past the rows' own.
+    let names: Vec<String> = (0..HEAD_SCAN_CAP).map(|n| format!("b{n:03}")).collect();
+    let pushed: Vec<(&str, &str, Option<u64>)> = names.iter().map(|name| (name.as_str(), "x", Some(1))).collect();
+    let fake = with_branches(&pushed);
+    let (app, session) = portal(&issuer, &fake).await;
+    let before = head_reads(&fake);
+    let (status, body) = get_page(&app, &base, &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(head_reads(&fake) - before, BRANCH_PAGE, "only the page's rows read their heads");
+    let all = format!("All {}", HEAD_SCAN_CAP + 1);
+    let expected = vec![(all.clone(), base.clone(), true), ("Mine 0".to_string(), format!("{base}?show=mine"), false)];
+    assert_eq!(segments(&body), expected, "{body}");
+    assert_eq!(branch_rows(&body).len(), BRANCH_PAGE, "{body}");
+    for show in ["active", "stale"] {
+        let (status, body) = get_page(&app, &format!("{base}?show={show}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{show}: {body}");
+        assert_eq!(segments(&body), expected, "{show} falls back to All: {body}");
+        assert_eq!(branch_rows(&body).len(), BRANCH_PAGE, "{show}: {body}");
+        assert!(!body.contains(r#"name="show""#), "{show}: {body}");
+        assert!(body.contains(&format!("Showing {BRANCH_PAGE} of {} branches.", HEAD_SCAN_CAP + 1)), "{show}: {body}");
+    }
+    // The filter brings the list under the cap: the segments are offered again.
+    let (_, body) = get_page(&app, &format!("{base}?q=b0"), &session).await;
+    let labels: Vec<_> = segments(&body).into_iter().map(|(label, _, _)| label).collect();
+    assert_eq!(labels.len(), 4, "{body}");
+    assert!(labels[2].starts_with("Active") && labels[3].starts_with("Stale"), "{body}");
+}
+
+#[tokio::test]
+async fn mine_matches_the_creator_ignoring_ascii_case() {
+    let issuer = FakeIssuer::start().await;
+    let upper = USER_ID.to_ascii_uppercase();
+    assert_ne!(upper, USER_ID);
+    let fake = with_branches(&[("feature/fog", upper.as_str(), Some(1)), ("other", "someone-else", None)]);
+    let (app, session) = portal(&issuer, &fake).await;
+    let base = format!("/r/{REPO}/branches");
+    let (_, body) = get_page(&app, &base, &session).await;
+    let labels: Vec<_> = segments(&body).into_iter().map(|(label, _, _)| label).collect();
+    assert_eq!(labels[1], "Mine 1", "{body}");
+    let (_, body) = get_page(&app, &format!("{base}?show=mine"), &session).await;
+    assert_eq!(branch_rows(&body), ["feature/fog"], "{body}");
 }
 
 #[tokio::test]

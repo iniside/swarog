@@ -24,7 +24,11 @@
       <div class="banner warn">{{ unread }} {{ "branch is" if unread == 1 else "branches are" }} left out of this list: {{ "its head was" if unread == 1 else "their heads were" }} not read.</div>
       {%- endif %}
       {%- if late %}
+      {%- if show == "active" or show == "stale" %}
+      <div class="banner warn">Loreserver did not answer in time: some branches are left out of this list or shown without their movement.</div>
+      {%- else %}
       <div class="banner warn">Loreserver did not answer in time: some branches are shown without their head and movement.</div>
+      {%- endif %}
       {%- endif %}
       <div class="panel">
         <form class="tbl-toolbar" method="get" action="{{ repo.href }}/branches" role="search">

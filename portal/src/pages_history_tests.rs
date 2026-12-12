@@ -474,6 +474,30 @@ fn a_page_whose_reads_ran_late_says_loreserver_did_not_answer_in_time() {
     assert!(page.contains(banner), "{page}");
     let page = render("branches.html", &branches_of(user(), &main, &inputs, false, false));
     assert!(!page.contains("did not answer in time"), "{page}");
+    // An Active or Stale list leaves a branch whose head was not read out, and draws a read one without its movement.
+    let names = Names::default();
+    for show in [Show::Active, Show::Stale] {
+        let model = pages_history::branches(BranchesInput {
+            user: user(),
+            repo: view(),
+            default: &main,
+            inputs: &inputs,
+            query: "",
+            show,
+            counts: BranchCounts { all: 1, aged: true, ..BranchCounts::default() },
+            total: 1,
+            from: 0,
+            unread: 0,
+            cut: false,
+            late: true,
+            names: &names,
+            merge_requests: None,
+            now_ms: NOW,
+        });
+        let page = render("branches.html", &model);
+        let banner = "Loreserver did not answer in time: some branches are left out of this list or shown without their movement.";
+        assert!(page.contains(banner) && !page.contains("without their head"), "{show:?}: {page}");
+    }
 }
 
 fn branch(n: u8, name: &str) -> Branch {
@@ -615,7 +639,7 @@ fn the_toolbar_keeps_the_filter_and_segment_and_the_pager_links_the_pages_around
             now_ms: NOW,
         })
     };
-    let counts = BranchCounts { all: 120, mine: None, active: Some(9), stale: None };
+    let counts = BranchCounts { all: 120, mine: None, active: Some(9), stale: None, aged: true };
     let page = render("branches.html", &base("a&<b>", Show::Active, counts, 120, BRANCH_PAGE, 0, false)).replace("&amp;", "&");
     let list = format!("{}/branches", href());
     assert!(page.contains(&format!(r#"<form class="tbl-toolbar" method="get" action="{list}" role="search">"#)), "{page}");
@@ -631,10 +655,12 @@ fn the_toolbar_keeps_the_filter_and_segment_and_the_pager_links_the_pages_around
     assert!(page.contains("Showing 1 of 120 branches."), "{page}");
 
     // Past a cut listing a count is a floor; the last page has no Next; a left-out branch is named.
-    let counts = BranchCounts { all: 1000, mine: Some(3), active: None, stale: None };
+    // A list too long to sort by age offers no Active or Stale segment.
+    let counts = BranchCounts { all: 1000, mine: Some(3), active: None, stale: None, aged: false };
     let page = render("branches.html", &base("", Show::All, counts, 1000, 999, 2, true)).replace("&amp;", "&");
     assert!(page.contains(r#"<a class="on" href="/r/"#) && page.contains(">All 1000+</a>") && page.contains(">Mine 3+</a>"), "{page}");
     assert!(page.contains("Showing 1 of 1000+ branches."), "{page}");
+    assert!(!page.contains(">Active") && !page.contains(">Stale") && !page.contains("show=active"), "{page}");
     assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Next</button>"#), "{page}");
     assert!(page.contains(&format!(r#"href="{list}?from={}">Previous</a>"#, 999 - BRANCH_PAGE)), "{page}");
     assert!(page.contains("2 branches are left out of this list: their heads were not read."), "{page}");

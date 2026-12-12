@@ -848,6 +848,8 @@ pub(crate) struct BranchCounts {
     pub(crate) mine: Option<usize>,
     pub(crate) active: Option<usize>,
     pub(crate) stale: Option<usize>,
+    /// The Active and Stale segments are offered: the filter keeps few enough branches to read every head.
+    pub(crate) aged: bool,
 }
 
 /// What the branches page is built from.
@@ -938,7 +940,8 @@ pub(crate) struct BranchesPage {
     show: &'static str,
     segments: Vec<SegmentTab>,
     count: usize,
-    /// How many branches the filter and the segment keep: "23", or "1000+" over a cut listing.
+    /// How many branches the filter and the segment keep: "23", or "1000+" over a cut listing or a list that left
+    /// unread branches out.
     total: String,
     previous: Option<String>,
     next: Option<String>,
@@ -1047,7 +1050,9 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
     if let Some(mine) = counts.mine {
         segments.push((Show::Mine, Some(mine)));
     }
-    segments.extend([(Show::Active, counts.active), (Show::Stale, counts.stale)]);
+    if counts.aged {
+        segments.extend([(Show::Active, counts.active), (Show::Stale, counts.stale)]);
+    }
     let segments = segments
         .into_iter()
         .map(|(segment, count)| SegmentTab {
@@ -1067,7 +1072,8 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
         show: show.key(),
         segments,
         count: rows.len(),
-        total: counted(total, cut),
+        // An Active or Stale list that left branches out may hold more.
+        total: counted(total, cut || unread > 0),
         previous,
         next,
         unread,
