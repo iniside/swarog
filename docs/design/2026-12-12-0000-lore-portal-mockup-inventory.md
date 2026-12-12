@@ -214,7 +214,7 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | Copy (revision id) button per row | 91 | 25 | ok |
 | Browse files button per row | 91 | none | missing |
 | Foot "Showing 8 of 18 422 revisions" | 103 | "Showing N revisions; older revisions follow", no total (32) | differs |
-| Pager Newer / Older | 103 | 32; Newer links the newest page, not the previous one | differs |
+| Pager Newer / Older | 103 | 32; Newer goes back one page through a `trail=` of the last 50 page sources, then to the newest page (lore-portal-portal-only step 7b) | ok |
 | Path banner, "Times are UTC", "No revisions." row | none | 12, 18, 28 | extra |
 
 ## Revision
