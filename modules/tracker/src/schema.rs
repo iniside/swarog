@@ -134,7 +134,7 @@ DECLARE
     v_items text[];
 BEGIN
     PERFORM 1 FROM tracker.projects WHERE id = p_id FOR UPDATE;
-    -- In id order, as a vocabulary remap and the purge sweep (all its items up front) lock items, so a
+    -- In id order, as a vocabulary remap and the purge sweep (the ids its fire may change, up front) lock items, so a
     -- remap or a sweep over these items and this delete wait for each other instead of deadlocking.
     PERFORM 1 FROM tracker.items WHERE project_id = p_id ORDER BY id FOR UPDATE;
     SELECT coalesce(array_agg(id::text), '{}') INTO v_items FROM tracker.items WHERE project_id = p_id;
