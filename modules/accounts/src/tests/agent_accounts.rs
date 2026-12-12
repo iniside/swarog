@@ -146,6 +146,37 @@ async fn the_cap_and_the_display_name_refuse_a_create() {
     assert_eq!(status(anonymous).0, Status::Invalid, "no caller identity");
 }
 
+/// A display name whose every discriminator is reserved is Conflict, as register answers it,
+/// and creates no agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exhausted_display_name_is_conflict() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = parent(&svc, "AgOpsFull").await;
+    let name = format!("AgFull{}", suffix());
+    sqlx::query(
+        "INSERT INTO accounts.handles (display_name_lower, discriminator, user_id) \
+         SELECT lower($1), lpad(n::text, 4, '0'), NULL FROM generate_series(0, 9999) n \
+         ON CONFLICT (display_name_lower, discriminator) DO NOTHING",
+    )
+    .bind(&name)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let created = svc.create_agent(Identity::user(&pid), name.clone()).await;
+    let listed = svc.list_agents(Identity::user(&pid)).await.unwrap().len();
+    cleanup_family(&pool, &pid).await;
+    sqlx::query("DELETE FROM accounts.handles WHERE display_name_lower = lower($1)")
+        .bind(&name)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(status(created), (Status::Conflict, "display name has no free handle".to_string()));
+    assert_eq!(listed, 0, "the refused create leaves no agent");
+}
+
 /// The monolith serves both ops in-process (`ops::register_user_ops`, the LOCAL_SLOT the
 /// gateway's LocalBackend invokes) and `init` describes them, so gateway-svc's describe pass
 /// routes them to accounts-svc.

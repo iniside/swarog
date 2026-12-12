@@ -119,7 +119,7 @@ impl PasswordRefusal {
     fn conflict(&self) -> Error {
         match self {
             PasswordRefusal::EmailTaken => Error::conflict("email already registered"),
-            PasswordRefusal::NoFreeHandle => Error::conflict("display name has no free handle"),
+            PasswordRefusal::NoFreeHandle => no_free_handle(),
         }
     }
 }
@@ -531,6 +531,11 @@ fn invalid_client() -> Error {
 /// The answer to a mint for a suspended account (its own suspension or its parent's).
 pub(crate) fn account_suspended() -> Error {
     Error::unauthorized(accountsapi::ACCOUNT_SUSPENDED)
+}
+
+/// The answer to a user mint whose display name has every handle taken or reserved.
+fn no_free_handle() -> Error {
+    Error::conflict("display name has no free handle")
 }
 
 /// Folds any lower-level error into an `Internal` operation error.
@@ -1104,9 +1109,7 @@ impl Service {
             Err(StoreError::Taken) => {
                 return Err(Error::internal("identity was taken while its writer lock was held"));
             }
-            Err(StoreError::HandleExhausted) => {
-                return Err(Error::conflict("display name has no free handle"));
-            }
+            Err(StoreError::HandleExhausted) => return Err(no_free_handle()),
             Err(StoreError::Db(e)) => return Err(internal(e)),
         };
         self.emit_registered_tx(tx, &p, provider).await?;
@@ -1932,13 +1935,15 @@ impl accountsapi::AgentAccounts for Service {
             return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS));
         }
         if self.store.suspended_tx(&mut tx, parent).await.map_err(internal)? {
-            return Err(Error::unauthorized(accountsapi::ACCOUNT_SUSPENDED));
+            return Err(account_suspended());
         }
-        let id = match self.store.insert_agent_user_tx(&mut tx, parent, &display_name).await.map_err(internal)? {
-            store::AgentInsert::Created(user) => user.id,
-            store::AgentInsert::CapReached => return Err(Error::conflict("agent limit reached")),
-            store::AgentInsert::NoParent => return Err(Error::not_found("user not found")),
-            store::AgentInsert::ParentIsAgent => return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS)),
+        let id = match self.store.insert_agent_user_tx(&mut tx, parent, &display_name).await {
+            Ok(store::AgentInsert::Created(user)) => user.id,
+            Ok(store::AgentInsert::CapReached) => return Err(Error::conflict("agent limit reached")),
+            Ok(store::AgentInsert::NoParent) => return Err(Error::not_found("user not found")),
+            Ok(store::AgentInsert::ParentIsAgent) => return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS)),
+            Err(StoreError::HandleExhausted) => return Err(no_free_handle()),
+            Err(e) => return Err(internal(e)),
         };
         let row = self
             .store

@@ -578,8 +578,8 @@ pub struct AgentSummary {
 pub trait AgentAccounts: Send + Sync {
     /// Creates an agent owned by the caller. The display name is required and capped at
     /// [`MAX_DISPLAY_NAME_BYTES`] (`Invalid`, 400); a caller owning
-    /// [`MAX_AGENTS_PER_PARENT`] agents is `Conflict` (409); a suspended caller is
-    /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. 201.
+    /// [`MAX_AGENTS_PER_PARENT`] agents is `Conflict` (409), as is a display name with no free
+    /// handle left; a suspended caller is `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. 201.
     #[http(verb = "POST", path = "/accounts/agents", auth = "user", success = 201, body_names(display_name = "displayName"))]
     async fn create_agent(&self, identity: Identity, display_name: String) -> Result<AgentSummary, Error>;
 
