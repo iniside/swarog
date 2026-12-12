@@ -115,6 +115,13 @@ fn rpc_modules() -> Vec<RpcModule> {
             accountsapi::agent_accounts_rpc::describe().ops,
         ),
         (
+            "accountsapi::agents_rpc",
+            accountsapi::agents_rpc::route_bindings(),
+            accountsapi::agents_rpc::wire_ops(),
+            accountsapi::agents_rpc::body_shapes(),
+            accountsapi::agents_rpc::describe().ops,
+        ),
+        (
             "accountsapi::auth_rpc",
             accountsapi::auth_rpc::route_bindings(),
             accountsapi::auth_rpc::wire_ops(),

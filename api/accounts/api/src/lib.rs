@@ -323,6 +323,26 @@ pub trait ClientDirectory: Send + Sync {
     async fn find_client(&self, client_id: String) -> Result<Option<ClientSummary>, Error>;
 }
 
+/// One agent and the parent that owns it, as [`Agents::parents_of`] answers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentParent {
+    pub agent_id: String,
+    pub parent_id: String,
+}
+
+/// The server-known agent-to-parent relation, for a module that must treat an agent as its parent's
+/// (the tracker's ownership checks). WIRE-ONLY, like [`Directory`]: no `#[http]`, so no caller
+/// can walk the relation through the front door. A pure read, hence `#[retry_safe]`.
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait Agents: Send + Sync {
+    /// The parent of each agent among `user_ids`. An id that names no user, a user that is not an
+    /// agent, or a non-canonical uuid is OMITTED: the answer is a short vector, never an error.
+    /// Order does not follow `user_ids`. More than [`MAX_LOOKUP_IDS`] ids is `Invalid` (400).
+    #[retry_safe]
+    async fn parents_of(&self, user_ids: Vec<String>) -> Result<Vec<AgentParent>, Error>;
+}
+
 /// The public half of an ES256 signing key as a JWK (RFC 7517); it has no member a private
 /// key could fill.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

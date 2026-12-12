@@ -67,6 +67,7 @@ fn workspace_root() -> PathBuf {
 fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::DescribeManifest)> {
     vec![
         ("accountsapi::agent_accounts_rpc", accountsapi::agent_accounts_rpc::route_bindings(), accountsapi::agent_accounts_rpc::describe()),
+        ("accountsapi::agents_rpc", accountsapi::agents_rpc::route_bindings(), accountsapi::agents_rpc::describe()),
         ("accountsapi::auth_rpc", accountsapi::auth_rpc::route_bindings(), accountsapi::auth_rpc::describe()),
         ("accountsapi::client_directory_rpc", accountsapi::client_directory_rpc::route_bindings(), accountsapi::client_directory_rpc::describe()),
         ("accountsapi::directory_rpc", accountsapi::directory_rpc::route_bindings(), accountsapi::directory_rpc::describe()),

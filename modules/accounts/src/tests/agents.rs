@@ -254,3 +254,26 @@ async fn a_malformed_id_leaves_the_transaction_usable() {
     assert!(!lifted);
     assert_eq!(after, 1);
 }
+
+/// `Agents::parents_of` answers each agent with its parent and leaves out a parent, an unknown id and
+/// a malformed one; past `MAX_LOOKUP_IDS` ids is `Invalid` before the store.
+#[tokio::test(flavor = "multi_thread")]
+async fn parents_of_answers_agents_only_and_caps_the_batch() {
+    use accountsapi::Agents as _;
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let pid = parent(&svc, "AgPoPar").await;
+    let mut tx = pool.begin().await.unwrap();
+    let a = agent(&svc, &mut tx, &pid, "AgPoA").await;
+    tx.commit().await.unwrap();
+
+    let ids = vec![a.clone(), pid.clone(), "nope".to_string(), "00000000-0000-4000-8000-00000000ffff".to_string()];
+    let answered = svc.parents_of(ids).await;
+    let too_many = svc.parents_of(vec!["x".to_string(); accountsapi::MAX_LOOKUP_IDS + 1]).await;
+    let at_cap = svc.parents_of(vec!["x".to_string(); accountsapi::MAX_LOOKUP_IDS]).await;
+    cleanup_family(&pool, &pid).await;
+
+    assert_eq!(answered.unwrap(), vec![accountsapi::AgentParent { agent_id: a, parent_id: pid }]);
+    assert_eq!(too_many.unwrap_err().status, opsapi::Status::Invalid);
+    assert_eq!(at_cap.unwrap(), vec![]);
+}

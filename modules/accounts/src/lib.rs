@@ -24,6 +24,8 @@
 //!   - `accounts.directory` ([`accountsapi::Directory`]) — wire-only user lookup by
 //!     id or `Name#1234` handle, for a consumer that renders or validates a user
 //!     other than its own caller.
+//!   - `accounts.agents` ([`accountsapi::Agents`]) — wire-only agent-to-parent lookup (`parents_of`,
+//!     at most `MAX_LOOKUP_IDS` ids) for a module that treats an agent as its parent's.
 //!   - `accounts.client_directory` ([`accountsapi::ClientDirectory`]) — wire-only OIDC
 //!     client lookup by id, for authz to check a client principal before a write.
 //!   - `accounts.token_verifier` ([`accountsapi::TokenVerifier`]) — wire-only verification of
@@ -1696,6 +1698,27 @@ impl accountsapi::ClientDirectory for Service {
 }
 
 #[async_trait]
+impl accountsapi::Agents for Service {
+    /// The parent of each agent among `user_ids`; every other id is left out. Over
+    /// [`accountsapi::MAX_LOOKUP_IDS`] ids is `Invalid`, checked before the store round-trip.
+    async fn parents_of(&self, user_ids: Vec<String>) -> Result<Vec<accountsapi::AgentParent>, Error> {
+        if user_ids.len() > accountsapi::MAX_LOOKUP_IDS {
+            return Err(Error::invalid("too many ids"));
+        }
+        let mut found: Vec<accountsapi::AgentParent> = self
+            .store
+            .parents_of(&user_ids)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .map(|(agent_id, parent_id)| accountsapi::AgentParent { agent_id, parent_id })
+            .collect();
+        found.sort_by(|a, b| a.agent_id.cmp(&b.agent_id));
+        Ok(found)
+    }
+}
+
+#[async_trait]
 impl accountsapi::ServiceTokens for Service {
     async fn mint_service_token(
         &self,
@@ -2566,6 +2589,7 @@ impl Accounts {
                 accountsrpc::token_state_rpc::register_server(server, svc.clone());
                 accountsrpc::directory_rpc::register_server(server, svc.clone());
                 accountsrpc::client_directory_rpc::register_server(server, svc.clone());
+                accountsrpc::agents_rpc::register_server(server, svc.clone());
                 accountsrpc::token_verifier_rpc::register_server(server, svc.clone());
                 accountsrpc::service_tokens_rpc::register_server(server, svc.clone());
                 accountsrpc::agent_accounts_rpc::register_server(server, svc.clone());
@@ -2589,6 +2613,7 @@ impl Accounts {
                 accountsrpc::token_state_rpc::describe(),
                 accountsrpc::directory_rpc::describe(),
                 accountsrpc::client_directory_rpc::describe(),
+                accountsrpc::agents_rpc::describe(),
                 accountsrpc::token_verifier_rpc::describe(),
                 accountsrpc::service_tokens_rpc::describe(),
             ]),
@@ -2604,8 +2629,8 @@ impl Module for Accounts {
     }
 
     /// Phase 1, BEFORE any `init`: builds the store-backed service and offers it
-    /// under all seven capability keys — `accounts.token_state` (the gateway's verifier
-    /// resolves it), `accounts.auth`, `accounts.agent_accounts`, `accounts.directory`,
+    /// under all eight capability keys — `accounts.token_state` (the gateway's verifier
+    /// resolves it), `accounts.auth`, `accounts.agent_accounts`, `accounts.agents`, `accounts.directory`,
     /// `accounts.client_directory`, `accounts.token_verifier` and `accounts.service_tokens` — so a dependent's `require` resolves regardless of
     /// registration order.
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
@@ -2653,6 +2678,8 @@ impl Module for Accounts {
             accountsapi::client_directory_rpc::REGISTRY_KEY,
             svc.clone(),
         );
+        ctx.registry()
+            .provide::<dyn accountsapi::Agents>(accountsapi::agents_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry().provide::<dyn accountsapi::TokenVerifier>(
             accountsapi::token_verifier_rpc::REGISTRY_KEY,
             svc.clone(),

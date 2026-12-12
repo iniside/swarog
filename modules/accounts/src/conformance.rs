@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{AgentAccounts as _, Auth as _, ClientDirectory as _, Directory as _, ServiceTokens as _, TokenVerifier as _};
+use accountsapi::{AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, Directory as _, ServiceTokens as _, TokenVerifier as _};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -685,6 +685,15 @@ pub fn conformance_mint_audience_rejected(len: usize) -> bool {
     let prefix = "https://lore.example/";
     let audience = format!("{prefix}{}", "a".repeat(len.saturating_sub(prefix.len())));
     mint_refused("c_svc".to_string(), "cs_secret".to_string(), audience, opsapi::Status::Invalid)
+}
+
+/// `accountsapi::MAX_LOOKUP_IDS`, an ITEM count, executed through `Agents::parents_of` itself with
+/// `count` distinct canonical uuids, so the at-cap batch is never filtered empty and reaches the dead
+/// store as `Internal`; over the cap only the batch bound answers `Invalid`.
+#[doc(hidden)]
+pub fn conformance_parents_of_rejected(count: usize) -> bool {
+    let ids: Vec<String> = (0..count).map(|i| format!("00000000-0000-4000-8000-{i:012x}")).collect();
+    directory_rejected(|svc| async move { svc.parents_of(ids).await })
 }
 
 /// `accountsapi::MAX_LOOKUP_IDS`, an ITEM count, executed through
