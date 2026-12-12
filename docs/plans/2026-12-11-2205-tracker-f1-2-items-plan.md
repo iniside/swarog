@@ -1,6 +1,8 @@
 # Tracker F1.2: item operations
 
-Status: approved 2026-12-11 ("zaczynaj")
+Status: done 2026-12-12 (steps 1-10 landed; step 11 dropped by the owner)
+
+Approved 2026-12-11 ("zaczynaj")
 
 ## Context
 

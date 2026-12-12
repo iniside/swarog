@@ -13,10 +13,17 @@ _None._
 - [ ] **A granted project keeps a purged user's registered_by**
   Sweep entry 1 (`modules/tracker/src/purge_schema.rs:22`, condition at :47) deletes only pending
   registrations, so `projects.registered_by` (`modules/tracker/src/schema.rs:53`, NOT NULL) keeps the
-  purged user's id for the project's life, though nothing reads it after the grant
-  (`modules/tracker/src/service.rs:252` and `modules/tracker/src/store.rs:96-128` read it only for
-  pending rows). `purge_columns_tests.rs` pins this. Fix: make the column nullable and clear it on
+  purged user's id for the project's life, though nothing uses it after the grant
+  (`modules/tracker/src/service.rs:252` and `modules/tracker/src/store.rs:96-128` use it only for
+  pending rows; `modules/tracker/src/item_store.rs:446` selects it into `ProjectRow` unused). `purge_columns_tests.rs` pins this. Fix: make the column nullable and clear it on
   grant or in the sweep (DROP + boot fresh).
+- [ ] **Hand-built history payloads escape the purge key check**
+  `purge_columns_tests.rs` derives the history user keys from `tracker.item_changes`, but create,
+  links, decisions and the purge build their `changes` by hand (`item_schema.rs:290-303`,
+  `link_schema.rs`, `item_write_schema.rs`, `purge_schema.rs:88-96`). None carries a user id today;
+  a future hand-built key holding one (e.g. `decided_by`) would pass both the key check and the
+  leftover scan. Fix: build those payloads through one helper the test can call, or plant history
+  through the real writers.
 
 ### Known limits (tracker-f1-2-items step 8)
 
