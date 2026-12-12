@@ -162,8 +162,6 @@ _None._
 - [ ] **No repository, label or target-branch filters, no title search in the lists**
   The mockup's filter chips (Repository, Author, Reviewer, Label, Target branch) and the title/!id search box are
   not drawn; only who=review/mine/all exists. Needs these filters in `review.list`.
-- [ ] **No Review requested / Mine counts in the portal sidebar**
-  Drawing them costs two extra `review.list` reads on every signed-in page.
 
 ### Known limits (lore-portal-review step 3)
 

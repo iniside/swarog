@@ -439,17 +439,19 @@ _None._
 
 Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` unless a path is given.
 
-- [ ] **Shell: Home item, repository sub-items and search** [B, C: pins, D]
+- [ ] **Shell: repository sub-items and search** [B, C: pins, D]
+  The Home item landed in lore-portal-portal-only step 3.
   Lore has no search RPC (its thin-client service is ContentDiff, RevisionInfo, RevisionDiff, RevisionTree).
   Mockup `index.html:30,32-34,56`; portal `shell.html:29,53-56`. No search read is designed.
   [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
-- [ ] **Shell: My locks count and display name** [B, C: accounts for the display name]
-  Mockup `index.html:42,47-50`; portal `shell.html:39,46-49` (handle only). The display name waits for
+- [ ] **Shell: display name** [C: accounts]
+  Mockup `index.html:47-50`; portal `shell.html` sidebar foot (handle only). The My locks count landed in
+  lore-portal-portal-only step 3. The display name waits for
   "Profile fields beyond the handle" in `docs/todo/accounts.md` (owner, 2026-12-12): today's `display_name` is the
   handle's base, not a name the user sets. [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
-- [ ] **Home page** [B, C: lore for recent activity, C: pins]
-  Mockup `index.html:55-173`; the portal routes `/` to the Repositories list (`portal/src/browse_pages.rs:36`).
-  Recent activity needs a read across repositories, pinned repositories a place to keep pins. [Home](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#home).
+- [ ] **Home page: recent activity, pinned repositories and reviewer columns** [B, C: lore for recent activity, C: pins]
+  Mockup `index.html:55-173`; Home (`portal/src/home_pages.rs`) landed in lore-portal-portal-only step 3 without
+  Recent activity, Pinned repositories, Other reviewers, Reviewers and Merge columns. Recent activity needs a read across repositories, pinned repositories a place to keep pins. [Home](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#home).
 - [ ] **Repository files: sidebar and file actions** [B, C: lore for Lead, D]
   Lore has no revision count RPC and no branch protection read (only BranchProtect/BranchUnprotect).
   Go to file, About rows, Your access, Open merge requests panel: mockup

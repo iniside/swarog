@@ -29,12 +29,12 @@ Every signed-in page. Template `portal/src/templates/shell.html`; mockup lines f
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
 | Brand + deployment name | 21-27 | 22-25 | ok |
-| Home nav item | 30 | none (the first item is Repositories, 29) | missing |
-| Repositories nav item | 31 | 29 (always marked active) | ok |
+| Home nav item | 30 | `shell.html` Home item (lore-portal-portal-only step 3) | ok |
+| Repositories nav item | 31 | `shell.html`, active only on pages with no other nav entry | ok |
 | Repository sub-items under Repositories | 32-34 | none | missing |
 | Merge requests section, Review requested / Mine | 36-39 | 33-37 | ok |
-| Counts on Review requested / Mine | 38-39 | none | missing (recorded) |
-| My locks count (warn) | 42 | 39, no count | missing |
+| Counts on Review requested / Mine | 38-39 | `shell.html`, open non-draft counts under the count budget, "100+" cap (lore-portal-portal-only step 3) | ok |
+| My locks count (warn) | 42 | `shell.html`, up to 100 locks read, "100+" cap (lore-portal-portal-only step 3) | ok |
 | Notifications unread count | 43 | 40 | ok |
 | Sidebar foot: display name + login | 47-50 | 46-49, handle only | differs |
 | Breadcrumbs | 55 | 54 | ok |
@@ -61,23 +61,23 @@ repository merge requests, repository locks, repository settings). Mockup lines 
 
 ## Home
 
-`UILayout/portal/index.html`. No route: `/` is the Repositories list (`portal/src/browse_pages.rs:36`).
+`UILayout/portal/index.html`. Route `/` (`portal/src/home_pages.rs`), template `portal/src/templates/home.html`;
+a signed-out `/` redirects to `/repositories`.
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| `/` opens Home | 30, 55 | `/` opens Repositories | differs |
-| Crumb "Home", h1, "Reviews, merge requests and locks across your N repositories" | 55, 71-76 | none | missing |
-| Review requested from you panel (Merge request, Branches, Author, Other reviewers, Updated; View all) | 80-103 | none | missing |
-| Your open merge requests panel (Repository, Reviewers, Merge) | 105-128 | none | missing |
+| `/` opens Home | 30, 55 | `/` opens Home (lore-portal-portal-only step 3) | ok |
+| Crumb "Home", h1, "Reviews, merge requests and locks across your N repositories" | 55, 71-76 | `home.html` (lore-portal-portal-only step 3) | ok |
+| Review requested from you panel (Merge request, Branches, Author, Other reviewers, Updated; View all) | 80-103 | `home.html`, no Other reviewers column (lore-portal-portal-only step 3) | differs |
+| Your open merge requests panel (Repository, Reviewers, Merge) | 105-128 | `home.html`, no Reviewers or Merge column (lore-portal-portal-only step 3) | differs |
 | Recent activity in your repositories timeline | 130-145 | none | missing |
-| Your locks panel (Manage, stale badge) | 149-160 | none | missing |
+| Your locks panel (Manage, stale badge) | 149-160 | `home.html`, no "limit 14 d" (no stale age in the lock data) (lore-portal-portal-only step 3) | ok |
 | Pinned repositories panel | 162-173 | none | missing |
 
-Pieces exist elsewhere (`/merge-requests`, `/locks`); no page puts them together.
 
 ## Repositories
 
-`UILayout/portal/repositories.html`, `repositories-anon.html`. Route `/` (`portal/src/browse_pages.rs:36`),
+`UILayout/portal/repositories.html`, `repositories-anon.html`. Route `/repositories` (`portal/src/browse_pages.rs:39`),
 template `portal/src/templates/repositories.html`.
 
 | Element | Mockup | Portal | Status |
