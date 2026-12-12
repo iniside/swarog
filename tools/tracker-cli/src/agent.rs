@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::args::{self, Args};
 use crate::auth::{self, Tokens};
 use crate::config::{self, Profile, Store, DEFAULT_CLIENT_ID};
-use crate::http::Session;
+use crate::http::{parse, Session};
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
 
@@ -36,10 +36,6 @@ struct AgentSession {
     #[serde(default)]
     refresh_token: String,
     access_expires_in_secs: i64,
-}
-
-fn parse<T: for<'de> Deserialize<'de>>(value: Value, what: &str) -> Result<T, Fail> {
-    serde_json::from_value(value).map_err(|err| Fail::failed(format!("unreadable {what} answer: {err}")))
 }
 
 fn line(agent: &Agent) -> String {

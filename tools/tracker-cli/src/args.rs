@@ -3,7 +3,8 @@
 
 use crate::Fail;
 
-const VALUE_FLAGS: &[&str] = &["profile", "gateway", "api-key-file", "client-id", "project", "from"];
+const VALUE_FLAGS: &[&str] =
+    &["profile", "gateway", "api-key-file", "client-id", "project", "from", "claim", "ttl", "for", "model", "limit", "cursor"];
 const BOOL_FLAGS: &[&str] = &["json"];
 /// Flags every command accepts.
 const GLOBAL_FLAGS: &[&str] = &["profile", "json"];
@@ -82,6 +83,13 @@ impl Args {
             None => Ok(()),
         }
     }
+}
+
+/// The flag's value as an integer.
+pub fn int(args: &Args, name: &str) -> Result<Option<i64>, Fail> {
+    args.value(name)?
+        .map(|value| value.parse().map_err(|_| Fail::usage(format!("`--{name} {value}`: expected an integer"))))
+        .transpose()
 }
 
 /// The one remaining command word, named `what` in the error.

@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
 use crate::config::{self, Profile, Store};
@@ -47,10 +48,19 @@ impl Session {
         &self.profile
     }
 
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
     pub fn call(&self, route: &Route, path_args: &[(&str, &str)], body: Option<&Value>) -> Result<Value, Fail> {
         let bearer = auth::bearer(&self.store, &self.name, &self.profile, &self.http)?;
         send(&self.http, &self.profile, route.method, &fill_path(route.path, path_args), &bearer, body)
     }
+}
+
+/// An answer as the type it is sent as; `what` names it in the error.
+pub fn parse<T: DeserializeOwned>(value: Value, what: &str) -> Result<T, Fail> {
+    serde_json::from_value(value).map_err(|err| Fail::failed(format!("unreadable {what} answer: {err}")))
 }
 
 /// One request; a `POST` without `body` sends `{}`, a `GET` sends no body.

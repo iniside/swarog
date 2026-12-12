@@ -1,7 +1,8 @@
 //! The config root, profiles and the `profile add|list|use` commands.
 //!
 //! Layout under the root: `config.json` (the default profile), `profiles/<name>.json`,
-//! `tokens/<name>.json` and `locks/<name>.refresh.lock`.
+//! `tokens/<name>.json`, `locks/<name>.refresh.lock` and `claims/<name>/<session>.json`
+//! (each with its `.lock`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -98,6 +99,15 @@ impl Store {
         self.root.join("locks").join(format!("{name}.refresh.lock"))
     }
 
+    pub fn claim_path(&self, name: &str, session: &str) -> PathBuf {
+        self.root.join("claims").join(name).join(format!("{session}.json"))
+    }
+
+    /// The profile's claim files.
+    pub fn claim_files(&self, name: &str) -> Result<Vec<PathBuf>, Fail> {
+        json_files(&self.root.join("claims").join(name))
+    }
+
     pub fn settings(&self) -> Result<Settings, Fail> {
         Ok(read_json(&self.root.join("config.json"))?.unwrap_or_default())
     }
@@ -115,24 +125,27 @@ impl Store {
     }
 
     pub fn profile_names(&self) -> Result<Vec<String>, Fail> {
-        let dir = self.root.join("profiles");
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(Fail::failed(format!("{}: {err}", dir.display()))),
-        };
-        let mut names = Vec::new();
-        for entry in entries {
-            let path = entry.map_err(|err| Fail::failed(format!("{}: {err}", dir.display())))?.path();
-            if path.extension().is_some_and(|ext| ext == "json") {
-                if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-                    names.push(stem.to_string());
-                }
-            }
-        }
-        names.sort();
-        Ok(names)
+        let paths = json_files(&self.root.join("profiles"))?;
+        Ok(paths.iter().filter_map(|path| path.file_stem().and_then(|stem| stem.to_str()).map(str::to_string)).collect())
     }
+}
+
+/// The `.json` files of `dir`, sorted; none when it does not exist.
+fn json_files(dir: &Path) -> Result<Vec<PathBuf>, Fail> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(Fail::failed(format!("{}: {err}", dir.display()))),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|err| Fail::failed(format!("{}: {err}", dir.display())))?.path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
 }
 
 /// The parsed file, or `None` when it does not exist.

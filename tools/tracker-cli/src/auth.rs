@@ -108,7 +108,7 @@ struct TokenAnswer {
 /// once: the server may have rotated the token and lost only the answer, and the retry with the
 /// same token lands inside its reuse grace window, while a waiter taking the lock over later would not.
 fn refresh_grant(http: &reqwest::blocking::Client, profile: &Profile, name: &str, refresh: &str) -> Result<Tokens, Fail> {
-    let url = format!("{}/accounts/oidc/token", profile.gateway);
+    let url = format!("{}{}", profile.gateway, crate::login::TOKEN);
     let form = [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", profile.client_id.as_str())];
     let attempt = || -> Result<(u16, String), String> {
         let response = http.post(&url).form(&form).send().map_err(|err| format!("no answer from {url}: {err}"))?;
@@ -134,15 +134,15 @@ pub fn token_answer(status: u16, text: &str) -> Result<Tokens, Fail> {
     Ok(Tokens { access_token: answer.access_token, refresh_token, expires_at: now_secs() + answer.expires_in })
 }
 
-/// The profile's refresh lock: a file created exclusively, holding `{pid, at, nonce}`. Dropping
-/// it removes the file only while it still holds this holder's content.
-struct Lock {
+/// A lock file created exclusively, holding `{pid, at, nonce}`: the profile's refresh lock, and
+/// a claim file's. Dropping it removes the file only while it still holds this holder's content.
+pub struct Lock {
     path: PathBuf,
     content: String,
 }
 
 impl Lock {
-    fn acquire(path: &Path, deadline: Duration) -> Result<Lock, Fail> {
+    pub fn acquire(path: &Path, deadline: Duration) -> Result<Lock, Fail> {
         let io = |err: std::io::Error| Fail::failed(format!("{}: {err}", path.display()));
         if let Some(dir) = path.parent() {
             create_dirs(dir).map_err(io)?;
@@ -173,7 +173,7 @@ impl Lock {
                     }
                     if started.elapsed() >= deadline {
                         return Err(Fail::failed(format!(
-                            "the refresh lock {} is still held after {}s: remove it if no tracker process is refreshing",
+                            "the lock {} is still held after {}s: remove it if no tracker process is running",
                             path.display(),
                             deadline.as_secs()
                         )));

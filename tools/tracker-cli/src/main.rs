@@ -4,10 +4,13 @@
 mod agent;
 mod args;
 mod auth;
+mod claims;
 mod config;
 mod http;
 mod login;
+mod projects;
 mod routes;
+mod session;
 
 #[cfg(test)]
 mod test_support;
@@ -59,8 +62,16 @@ commands:
   agent list
   agent session <agent> --profile <target> [--from <caller>] [--client-id <id>]
   agent disable|enable|delete <agent>
+  ready [--project <key>] [--limit <n>]
+  claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
+  unclaim [--claim <item>]
+  renew [--claim <item>] [--ttl <secs>]
+  mine [--cursor <cursor>] [--limit <n>]
 
 <agent> is an agent's id or its Name#1234 handle.
+A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
+CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else
+TRACKER_CLAIM, else the file's one live claim.
 ";
 
 fn main() {
@@ -98,6 +109,11 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Wri
         ["agent", "list", rest @ ..] => agent::list(ctx, args, rest, out),
         ["agent", "session", rest @ ..] => agent::session(ctx, args, rest, out),
         ["agent", verb @ ("disable" | "enable" | "delete"), rest @ ..] => agent::change(ctx, args, verb, rest, out),
+        ["ready", rest @ ..] => claims::ready(ctx, args, rest, out),
+        ["claim", rest @ ..] => claims::claim(ctx, args, rest, out),
+        ["unclaim", rest @ ..] => claims::unclaim(ctx, args, rest, out),
+        ["renew", rest @ ..] => claims::renew(ctx, args, rest, out),
+        ["mine", rest @ ..] => claims::mine(ctx, args, rest, out),
         _ => Err(Fail::usage(format!("unknown command `{}`", words.join(" ")))),
     }
 }
