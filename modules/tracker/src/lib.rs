@@ -60,6 +60,8 @@ mod members_tests;
 #[cfg(test)]
 mod public_tests;
 #[cfg(test)]
+mod purge_columns_tests;
+#[cfg(test)]
 mod purge_tests;
 #[cfg(test)]
 mod service_tests;
