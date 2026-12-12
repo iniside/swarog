@@ -1,6 +1,6 @@
 # Processctl
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## In progress
 
@@ -11,7 +11,7 @@ _None._
 - [ ] **Fleet services are hand-listed in code**
   `split_fleet` in tools/processctl/src/fleet.rs lists every svc, its ports, peers and dependencies by hand
   (gateway-svc's peer list at :994-1010, its dependencies at :1023-1028, admin-svc's at :1036-1066), and
-  fleet_tests.rs:200-222 repeats them. A new module needs edits in both, and nothing fails when gateway-svc's
+  fleet_tests.rs:200-224 repeats them. A new module needs edits in both, and nothing fails when gateway-svc's
   `ADDR_SPECS` name a provider the fleet does not run (step 10d1c of review-module shipped exactly that). Investigate
   deriving the fleet from the module and svc metadata instead. The `peer(...)` env lines are unpinned too: the
   snapshot rows hold no env, and each port is kept in three places (fleet edge port, `peer(...)` call, the cmd
@@ -33,20 +33,20 @@ _None._
   module.
   Source: docs/plans/2026-07-14-1721-guardian-argv0-shim-fix-plan.md:198 (2026-07-14).
 - [ ] **MSVC discovery has no hermetic test**
-  PROCESSCTL-05. `append_msvc_linker_path` (tools/processctl/src/fleet.rs:699-772) reads
+  PROCESSCTL-05. `append_msvc_linker_path` (tools/processctl/src/fleet.rs:768) reads
   `ProgramFiles`/`ProgramFiles(x86)` from the snapshot map but scans the real filesystem, so
-  `sanitized_build_path_contains_the_discovered_msvc_linker` (tools/processctl/src/fleet_tests.rs:641) proves the
+  `sanitized_build_path_contains_the_discovered_msvc_linker` (tools/processctl/src/fleet_tests.rs:798) proves the
   64-bit Program Files root only on a host with VS there; on a Build-Tools-under-(x86) host it passes with or
   without that scan, and newest-version-wins across roots is never pinned. Needs a tempdir test that passes fake
   roots through `EnvironmentSnapshot::from_values`.
   Source: proof-auditor review of 08be12df (2026-11-01).
 - [ ] **MSVC linker test only checks INCLUDE exists**
-  PROCESSCTL-06. tools/processctl/src/fleet_tests.rs:679 asserts `contains_key("INCLUDE")`; an INCLUDE with no
+  PROCESSCTL-06. tools/processctl/src/fleet_tests.rs:836 asserts `contains_key("INCLUDE")`; an INCLUDE with no
   existing dirs passes (fleet.rs inserts `join_paths` of an empty list). Should assert an entry holding
   `vcruntime.h` and one holding `windows.h`/`stdio.h`.
   Source: proof-auditor review of 08be12df (2026-11-01).
 - [ ] **MSVC and SDK versions compared as text**
-  PROCESSCTL-07. MSVC version dirs (tools/processctl/src/fleet.rs:662) and `newest_directory` sort `OsString`
+  PROCESSCTL-07. MSVC version dirs and `newest_directory` (tools/processctl/src/fleet.rs:844) sort `OsString`
   names lexicographically, so a hypothetical `14.100.x` loses to `14.99.x`. Does not bite with current
   fixed-width versions.
   Source: core-reviewer + proof-auditor reviews of da737d80 / 08be12df (2026-11-01).
@@ -100,8 +100,8 @@ _None._
     default.
   The last one was found by the proof-auditor of oidc-signing-keys Step 2 (2026-11-26).
   The split gateway has the same split: its `PORT` env comes from `split_gateway_port!()`
-  (tools/processctl/src/fleet.rs:889), but its spec repeats `http_port: 8082` and `client_port: Some(9100)`
-  as literals (fleet.rs:917, :919), tied only by fleet_tests.rs:259. Found by the core-reviewer of
+  (tools/processctl/src/fleet.rs:987), but its spec repeats `http_port: 8082` and `client_port: Some(9100)`
+  as literals (fleet.rs:1020, :1022), tied only by fleet_tests.rs:222 and :272. Found by the core-reviewer of
   6055e52f (oidc-signing-keys Step 4, 2026-11-26).
   Source: owner, after oidc-signing-keys Step 1 ("cos tu jest przekombinowane, zbadamy to pozniej", 2026-11-26).
 
@@ -118,14 +118,14 @@ _None._
 - [ ] **A missing peer address in the fleet goes unnoticed**
   Every Edge address default in `cmd/gateway-svc/src/addrs.rs` (e.g. lore's `127.0.0.1:9019`, :247-252, and the
   stub default in `cmd/gateway-svc/src/lib.rs:187-190`) equals the port the proof fleet gives that service
-  (`tools/processctl/src/fleet.rs:917`), so a `*_EDGE_ADDR` the fleet forgets to set still dials the right process and
+  (`tools/processctl/src/fleet.rs:994-1010`), so a `*_EDGE_ADDR` the fleet forgets to set still dials the right process and
   no check goes red. Found by the proof-auditor of 8c6c8536 (2026-12-10). Owner 2026-12-10: record it, fix later
   (move the proof fleet's ports off the defaults, or check every gateway Edge env key is set).
 
 ### Known limits (lore-token-exchange step 6)
 
 - [ ] **The fleet test builds its own Lore resource server**
-  `lore_resource_server_env_in_both_topologies` (tools/processctl/src/fleet_tests.rs:401-408) validates a hand-built
+  `lore_resource_server_env_in_both_topologies` (tools/processctl/src/fleet_tests.rs:420) validates a hand-built
   `ResourceServer` (`actions: ["read"]`, its own resource id template) instead of lore's `catalog::resource_server`
   (modules/lore/src/catalog.rs:77-98, `pub(crate)`), so a lore rule that ties the audience or template to the other fields
   is caught only when lore fails at boot. The `PROOF_LORE_*` constants also serve the Development flavor; the prefix

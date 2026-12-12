@@ -39,13 +39,15 @@ _None._
   locks and then moves nothing (`Remapped(0)`).
 - [ ] **A remap's CASE in WHERE forces a sequential scan**
   The item selection and the lock in `tracker.remap_value` (`vocabulary_schema.rs:172-181`) switch on
-  the kind with a `CASE` in `WHERE`, so the planner cannot use a plain filter on the kind's column; the scan was not measured.
+  the kind with a `CASE` in `WHERE`, so the planner cannot use a plain filter on the kind's column. The cause is that `tracker.items` has no index on
+  type, priority or flags (`schema.rs:247-258`), so a remap and `delete_value`'s `EXISTS` check scan every item; the `CASE`
+  is only a second hurdle for a future index. The scan was not measured.
 
 ### Known limits (tracker-f1-3-vocabulary step 2)
 
-- [ ] **The COLLATE "C" ordering rule is written twice**
-  `modules/tracker/src/vocabulary_store.rs:98` and `modules/tracker/src/item_schema.rs:149` each spell
-  `name COLLATE "C"` for the vocabulary order; one should derive from the other.
+- [ ] **The COLLATE "C" ordering rule is written four times**
+  `modules/tracker/src/item_schema.rs:149`, `:157` and `:164` and `modules/tracker/src/vocabulary_store.rs:98` each spell
+  `name COLLATE "C"` for the vocabulary order; they should derive from one source.
 
 ### Known limits (tracker-f1-2-items step 9)
 
