@@ -64,6 +64,7 @@ window.REG = (() => {
   // entity.user.tab — the entity detail for kind "user" is built from these.
   const userTabs = [
     { module: "accounts", id: "profile", label: "Profile & identities", prim: "PropertyList + DataTable" },
+    { module: "accounts", id: "agents", label: "Agents", prim: "DataTable", when: u => u.kind !== "agent", count: u => D.users.filter(a => a.parent === u.handle).length },
     { module: "characters", id: "characters", label: "Characters", prim: "DataTable", count: u => D.characters.filter(c => c.user_id === u.id).length },
     { module: "wallet", id: "wallet", label: "Wallet", prim: "KpiTile + DataTable", state: "error" },
     { module: "inventory", id: "inventory", label: "Inventory", prim: "DataTable", count: u => D.holdings.filter(h => h.owner_type === "user" ? h.owner_id === u.id : D.characters.some(c => c.id === h.owner_id && c.user_id === u.id)).length },
@@ -77,6 +78,8 @@ window.REG = (() => {
   // entity.user.summary_field — facts shown in the entity header.
   const userFacts = [
     { module: "accounts", render: u => `${icon("hash")} <span class="mono">${u.id.slice(0, 8)}</span>` },
+    { module: "accounts", render: u => u.parent ? `${icon("user")} Agent of ${UI.userCell(u.parent)}` : "" },
+    { module: "accounts", render: u => u.status === "suspended" ? `${icon("ban")} suspended by ${u.suspendedBy === "parent" ? "parent" + (u.suspendedNote ? " (" + u.suspendedNote + ")" : "") : "operator"}` : "" },
     { module: "accounts", render: u => `${icon("clock")} joined ${u.created}` },
     { module: "characters", render: u => `${icon("swords")} ${D.characters.filter(c => c.user_id === u.id).length} characters` },
     { module: "wallet", render: () => `<span style="color:var(--err)">${icon("alert")} wallet unavailable</span>` },
@@ -111,14 +114,16 @@ window.REG = (() => {
   // entity.user.header_action
   const userHeaderActions = [
     { module: "notifications", label: "Notify", icon: "send", run: "UI.toast('Compose notification…','info')" },
-    { module: "accounts", label: "Suspend", icon: "ban", danger: true, run: "PAGES.suspend()" },
+    { module: "accounts", label: "Suspend", icon: "ban", danger: true, when: u => u.status !== "suspended", run: "PAGES.suspend()" },
+    { module: "accounts", label: "Enable", icon: "check", when: u => u.status === "suspended", run: "PAGES.enable()" },
   ];
 
   // entity.user.row_action — grouped per module in the row menu.
   const userRowActions = [
     { module: "accounts", items: [
       { label: "Open detail", icon: "external", run: "location.href='user.html?u=$'" },
-      { label: "Suspend account…", icon: "ban", run: "PAGES.suspend('$')" },
+      { label: "Suspend account…", icon: "ban", when: u => u.status !== "suspended", run: "PAGES.suspend('$')" },
+      { label: "Enable account…", icon: "check", when: u => u.status === "suspended", run: "PAGES.enable('$')" },
       { label: "Delete account…", icon: "trash", danger: true, run: "PAGES.deleteAccount('$')" },
     ] },
     { module: "wallet", note: "unavailable", items: [
@@ -137,7 +142,7 @@ window.REG = (() => {
     return userRowActions.filter(g => !g.when || g.when(u)).map(g => ({
       c: { module: g.module, point: "entity.user.row_action", prim: "MenuAction" },
       label: g.module, note: g.note ? `<span style="color:var(--err)">${g.note}</span>` : "",
-      items: g.items.map(it => ({ ...it, run: (it.run || "").replace(/\$/g, handle) })),
+      items: g.items.filter(it => !it.when || it.when(u)).map(it => ({ ...it, run: (it.run || "").replace(/\$/g, handle) })),
     }));
   });
 

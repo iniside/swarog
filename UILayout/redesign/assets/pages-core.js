@@ -14,9 +14,16 @@ window.PAGES = window.PAGES || {};
     c: { module: "accounts", point: "entity.user.row_action", prim: "ConfirmAction" },
     title: `Suspend ${h}?`, tone: "warn", icon: "ban",
     body: "The user is signed out everywhere and cannot sign in until reinstated. Game data is kept.",
-    impact: [["Active sessions", "2 (revoked now)"], ["Lore access", D.byHandle[h]?.loreRole ? "blocked; still counted as a seat" : "none"], ["Reversible", "yes — Reinstate"]],
+    impact: [["Active sessions", "2 (revoked now)"], ["Lore access", D.byHandle[h]?.loreRole ? "blocked; still counted as a seat" : "none"], ["Agents covered", D.users.filter(a => a.parent === h).length ? `${D.users.filter(a => a.parent === h).length} agents are suspended with it` : "none"], ["Reversible", "yes — Enable"]],
     reason: "e.g. offboarding, chargeback, CS ticket #", confirm: "Suspend", done: `${h} suspended`,
   });
+  P.enable = (h = P.currentUser?.handle) => { const u = D.byHandle[h]; const covered = D.users.filter(a => a.parent === h && a.suspendedBy === "parent"); return UI.confirm({
+    c: { module: "accounts", point: "entity.user.row_action", prim: "ConfirmAction" },
+    title: `Enable ${h}?`, tone: "info", icon: "check",
+    body: u?.parent ? "The agent can be issued sessions again. If its parent is suspended it stays suspended until the parent is enabled." : "The user can sign in again. Game data was kept while suspended.",
+    impact: [["Status", `${status("suspended")} → ${status("active")}`], ["Suspended by", u?.suspendedBy === "parent" ? "parent" : "operator"], ...(u?.kind === "agent" ? [] : [["Agents covered", covered.length ? `${covered.length} become active again` : "none"]])],
+    reason: "e.g. appeal accepted, CS ticket #", confirm: "Enable", done: `${h} enabled`,
+  }); };
   P.deleteAccount = h => UI.confirm({
     c: { module: "accounts", point: "entity.user.row_action", prim: "ConfirmAction" },
     title: `Delete account ${h}?`, body: "Starts the deletion saga: every module purges its data for this user (accounts.deleted). This cannot be undone.",
@@ -149,12 +156,22 @@ window.PAGES = window.PAGES || {};
   const sessions = [["Windows · Ashfall client 0.9.214", "83.4.112.9", "today 08:12", "in 6 h"], ["Admin portal · Chrome", "83.4.112.9", "today 08:12", "in 11 h"]];
 
   tabRender.profile = u => `<div class="grid g-2">
-    ${panel({ c: { module: "accounts", point: "entity.user.tab", prim: "PropertyList" }, title: "Profile", body: props([["User id", `<span class="mono">${u.id}</span> ${UI.ref("user", u.id)}`], ["Handle", esc(u.handle)], ["Display name", esc(u.name)], ["Kind", badge(u.kind, u.kind === "staff" ? "accent" : "", true)], ["Status", status(u.status)], ["Created", u.created], ["Last seen", u.lastSeen]]) })}
+    ${panel({ c: { module: "accounts", point: "entity.user.tab", prim: "PropertyList" }, title: "Profile", body: props([["User id", `<span class="mono">${u.id}</span> ${UI.ref("user", u.id)}`], ["Handle", esc(u.handle)], ["Display name", esc(u.name)], ["Kind", badge(u.kind, u.kind === "staff" ? "accent" : "", true)], ["Status", status(u.status) + (u.status === "suspended" ? ` <span class="muted">by ${u.suspendedBy === "parent" ? "parent" + (u.suspendedNote ? " (" + esc(u.suspendedNote) + ")" : "") : "operator"}</span>` : "")], ...(u.parent ? [["Agent of", userCell(u.parent)]] : []), ["Created", u.created], ["Last seen", u.lastSeen]]) })}
     ${panel({ c: { module: "accounts", point: "entity.user.tab", prim: "DataTable" }, title: "Linked identities", meta: `${u.providers.length}`, flush: true,
       body: table({ pager: false, cols: [{ label: "Provider" }, { label: "Subject" }, { label: "Linked" }, { label: "Last used" }], rows: u.providers.map((p, i) => [`<span class="tag">${p}</span>`, `<span class="mono">${p === "google" ? "1094…" + u.id.slice(0, 4) : p === "epic" ? "epic|" + u.id.slice(2, 8) : u.id}</span>`, u.created, i ? "3 d ago" : u.lastSeen]) }) })}
     ${panel({ c: { module: "accounts", point: "entity.user.tab", prim: "DataTable" }, title: "Active sessions", meta: "2", flush: true, tools: `<button class="btn sm danger-ghost" onclick="PAGES.revokeAllSessions('${esc(u.handle)}')">Revoke all</button>`,
       body: table({ pager: false, cols: [{ label: "Client" }, { label: "IP" }, { label: "Started" }, { label: "Expires" }, { label: "" }], rows: sessions.map(s => [...s.map(x => esc(x)), `<button class="btn sm ghost" onclick="UI.toast('Session revoked')">Revoke</button>`]) }) })}
   </div>`;
+  tabRender.agents = u => {
+    const list = D.users.filter(a => a.parent === u.handle);
+    return panel({ c: { module: "accounts", point: "entity.user.tab", prim: "DataTable" }, title: "Agents", meta: `${list.length} of 32 · flat, owned by ${esc(u.handle)}`, flush: true,
+      tools: `<button class="btn sm" onclick="UI.toast('Create agent…','info')">${icon("plus")} Create agent…</button>`,
+      emptyTitle: "No agents", emptyDetail: "This user has not created an agent account.",
+      body: table({ pager: false, cols: [{ label: "Agent" }, { label: "Handle" }, { label: "Created" }, { label: "Status" }, { label: "" }],
+        rows: list.map(a => ({ id: a.handle, href: `user.html?u=${a.handle}`, cells: [esc(a.name), `<span class="mono">${esc(a.handle)}</span>`, a.created,
+          status(a.status) + (a.status === "suspended" ? ` <span class="muted">${a.suspendedBy === "parent" ? "parent" : "operator"}${u.status === "suspended" ? " (parent suspended)" : ""}</span>` : ""),
+          `<a href="user.html?u=${a.handle}">Open user</a>`] })) }) });
+  };
   tabRender.characters = u => {
     const list = D.characters.filter(c => c.user_id === u.id);
     return panel({ c: { module: "characters", point: "entity.user.tab", prim: "DataTable" }, title: "Characters", meta: P.plural(list.length, "character", "characters"), flush: true,
