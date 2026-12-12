@@ -232,6 +232,13 @@ Split by the lead (2026-12-12) to fit one agent each:
   done file, "Ask to release" stays open as C: lore. "File page lock state past 1000 locks" (:35) moves to done.
 - Tests: `locks_pages_tests.rs`, `pages_tests.rs` (release and lock forms; refused write shows the banner; missing CSRF
   refused; Query failure falls back; released row gone right after the redirect; no lock actions on a pinned page).
+- Split (lead, 2026-12-12), so each part fits one agent:
+  - **Step 9b1**: the lock list pages. Release on Repository locks and My locks (with the footer), Repository locks
+    All/Mine counts and the Holder chip from `query_repo` with the `lore.locks` fallback, the POST + `csrf_ok` +
+    redirect form, the refused banner, the released row gone after the redirect. Tests in `locks_pages_tests.rs`.
+  - **Step 9b2**: the file asset lockbox. Lock and Release there (write access, branch head only, none on a pinned
+    page), `file_locks` replaced by `query(branch, path)` with the `lore.locks` walk as fallback, the new lock shown
+    after the redirect, and the two `expect(dead_code)` markers from 9a removed. Tests in `pages_tests.rs`.
 
 ### Step 10 — Sign-in and page states [mockup-implementer, opus, medium]
 
