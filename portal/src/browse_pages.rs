@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
@@ -585,7 +585,7 @@ async fn file(
         let (reason, whole) = match content {
             Content::Bytes(bytes) => match text(bytes) {
                 Ok(text) => return Ok(Built::Text(pages::file_text(input, &text))),
-                Err(_) => ("binary, not shown as text", true),
+                Err(_) => ("binary, not diffable as text", true),
             },
             Content::TooLarge { .. } => ("larger than 1 MiB, not shown as text", false),
             Content::CannotPreview { .. } => ("stored with a codec the portal cannot preview", false),
@@ -658,10 +658,24 @@ async fn download(
     serve(&portal, session.as_deref(), &id, &path, &params, Serve::Download).await
 }
 
+/// [`content_of`] with `nosniff` on every answer, the error pages too, so no answer of these routes is sniffed.
+async fn serve(
+    portal: &Portal,
+    session: Option<&Session>,
+    id: &str,
+    path: &str,
+    params: &FilesParam,
+    how: Serve,
+) -> Response {
+    let mut response = content_of(portal, session, id, path, params, how).await;
+    response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    response
+}
+
 /// The content of file `path` of repository `id` on the branch or revision `params` names, as the file page reads
 /// it, served `how`. A folder, or a repository nothing was pushed to, is Not found; a file the portal cannot read
 /// whole (past [`crate::lore::content::CONTENT_CAP`], or a codec it cannot decode) is the state page saying so.
-async fn serve(
+async fn content_of(
     portal: &Portal,
     session: Option<&Session>,
     id: &str,

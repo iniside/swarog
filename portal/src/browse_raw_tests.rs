@@ -87,7 +87,7 @@ async fn binary_content_is_served_as_octet_stream_at_the_pinned_revision_and_the
     assert_eq!(status, StatusCode::OK, "{body}");
     let body = unescaped(&body);
     assert!(body.contains(&format!(r#"<a class="btn sm" href="{r}/download/hero.psd{on}">Download</a>"#)), "{body}");
-    assert!(body.contains("Photoshop image · binary, not shown as text"), "{body}");
+    assert!(body.contains("Photoshop image · binary, not diffable as text"), "{body}");
 }
 
 #[tokio::test]
@@ -107,6 +107,7 @@ async fn an_unknown_revision_a_folder_and_a_missing_file_serve_nothing() {
         let response = get(&app, &path, &session).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         assert_eq!(header_of(&response, header::CONTENT_DISPOSITION), None, "{path}");
+        assert_eq!(header_of(&response, header::X_CONTENT_TYPE_OPTIONS), Some("nosniff"), "{path}");
     }
 }
 
@@ -127,5 +128,31 @@ async fn a_file_past_the_content_cap_is_not_served_and_its_page_draws_download_d
     assert_eq!(status, StatusCode::OK, "{body}");
     let body = unescaped(&body);
     assert!(body.contains("Unreal level · larger than 1 MiB, not shown as text"), "{body}");
+    assert!(body.contains(r#"<button class="btn sm" type="button" disabled"#) && !body.contains("/download/"), "{body}");
+}
+
+/// The flag of a blob stored with Oodle, a codec the portal cannot decode (`crate::lore::content`).
+const OODLE: u32 = 0b100;
+
+#[tokio::test]
+async fn a_file_with_a_codec_the_portal_cannot_decode_is_not_served_and_its_page_draws_download_disabled() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore(vec![node("Frost.umap", 0)]);
+    let blob = Fragment { flags: OODLE, size_payload: 5, size_content: 10 };
+    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, b"oodle".to_vec()));
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    for route in ["raw", "download"] {
+        let response = get(&app, &format!("{r}/{route}/Frost.umap"), &session).await;
+        assert_eq!(header_of(&response, header::X_CONTENT_TYPE_OPTIONS), Some("nosniff"), "{route}");
+        assert_eq!(header_of(&response, header::CONTENT_DISPOSITION), None, "{route}");
+        let (status, body) = page(&app, &format!("{r}/{route}/Frost.umap"), &session).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{route}: {body}");
+        assert!(body.contains("The portal cannot serve this file"), "{route}: {body}");
+    }
+    let (status, body) = page(&app, &format!("{r}/blob/Frost.umap"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = unescaped(&body);
+    assert!(body.contains("Unreal level · stored with a codec the portal cannot preview"), "{body}");
     assert!(body.contains(r#"<button class="btn sm" type="button" disabled"#) && !body.contains("/download/"), "{body}");
 }

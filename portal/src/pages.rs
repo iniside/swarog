@@ -674,7 +674,7 @@ pub(crate) struct FileAssetPage {
     history: String,
     last: Option<LastChange>,
     kind: String,
-    /// The file's type and why it is not shown as text: "Unreal level · binary, not shown as text".
+    /// The file's type and why it is not shown as text: "Unreal level · binary, not diffable as text".
     type_line: String,
     size: String,
     hash: String,

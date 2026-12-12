@@ -1051,7 +1051,7 @@ async fn a_files_page_pinned_by_rev_reads_that_revision_keeps_it_on_every_link_a
     assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("old")))), "{asked:?}");
 
     let (_, pinned) = page(&app, &format!("{r}/blob/hero.psd{on}"), &cookie).await;
-    assert!(!pinned.contains("lockbox") && pinned.contains("Photoshop image · binary, not shown as text"), "{pinned}");
+    assert!(!pinned.contains("lockbox") && pinned.contains("Photoshop image · binary, not diffable as text"), "{pinned}");
     assert_eq!(repository_lock_reads(&gateway), 0, "a pinned page reads no lock");
     let (_, head) = page(&app, &format!("{r}/blob/hero.psd"), &cookie).await;
     assert!(head.contains("lockbox") && head.contains(r#"<span class="k">Branch</span>main"#), "{head}");
