@@ -101,8 +101,10 @@ accept file and no crawl); Weles (`weles/fleet.split.toml` is not edited); demos
   takes the target row `FOR SHARE` (an archive of the target waits; writers setting the target
   share it), then the items holding the source `ORDER BY id FOR UPDATE`, as the purge sweep does,
   and never the project row. Item writers lock one item at a time and the purge sweep locks every
-  item any of its entries may change up front in one `ORDER BY id FOR UPDATE` (review fix: locking
-  per entry restarted the id order at each entry and could deadlock with a remap), so the id order cannot deadlock against them; `delete_project` is changed in step 4 to lock
+  item its item entries may change in a fire (each entry's `p_per_fire` lowest ids under its own
+  predicate) up front in one `ORDER BY id FOR UPDATE`, and an entry changes only items so locked
+  (review fix: locking per entry restarted the id order at each entry and could deadlock with a
+  remap; locking every matching item ignored the per-fire bound), so the id order cannot deadlock against them; `delete_project` is changed in step 4 to lock
   its items `ORDER BY id FOR UPDATE` before its `DELETE`. Never hold a vocabulary row
   `FOR UPDATE` while waiting for an item.
 - Timeouts of a remap: it runs in a `Pipe::transaction` (no session `lock_timeout`) that sets

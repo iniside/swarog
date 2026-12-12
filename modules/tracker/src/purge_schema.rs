@@ -13,8 +13,9 @@
 //! a purged user's id written as JSON null (the deleted mark `null-history-key` leaves) and never the id.
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
-//! without seeing the tombstone commits before the sweep reads that user's rows, then every item
-//! any entry may change in one id order, before the first entry.
+//! without seeing the tombstone commits before the sweep reads that user's rows, then, in one id
+//! order before the first entry, the items the fire's item entries may change: under each item
+//! entry's predicate its `p_per_fire` lowest ids. An item entry changes only items so locked.
 
 pub(crate) const PURGE_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION tracker.purge_entries()
@@ -54,7 +55,9 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION tracker.purge_entry(p_tbl text, p_col text, p_action text, p_users uuid[], p_limit bigint)
+-- p_items: the items an item entry may change (locked by the sweep); other entries ignore it.
+CREATE OR REPLACE FUNCTION tracker.purge_entry(p_tbl text, p_col text, p_action text, p_users uuid[], p_limit bigint,
+                                               p_items uuid[])
 RETURNS bigint
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -67,7 +70,7 @@ BEGIN
             USING p_users, p_users::text[], p_limit;
     ELSIF p_action IN ('clear-item', 'clear-item-deleted') THEN
         EXECUTE format(
-            'WITH picked AS (SELECT id FROM tracker.items WHERE %s ORDER BY id LIMIT $3 FOR UPDATE), '
+            'WITH picked AS (SELECT id FROM tracker.items WHERE %s AND id = ANY($4) ORDER BY id LIMIT $3 FOR UPDATE), '
             || 'changed AS (UPDATE tracker.items i SET %I = NULL%s, version = i.version + 1, updated_at = now() '
             || 'FROM picked WHERE i.id = picked.id RETURNING i.id, i.version, i.updated_at) '
             || 'INSERT INTO tracker.item_history (item_id, version, at, reason, changes) '
@@ -76,11 +79,11 @@ BEGIN
             v_where, p_col,
             CASE WHEN p_action = 'clear-item-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
             p_col)
-            USING p_users, p_users::text[], p_limit;
+            USING p_users, p_users::text[], p_limit, p_items;
     ELSIF p_action = 'release-claim' THEN
         EXECUTE format(
             'WITH picked AS (SELECT id, claimed_by, claimed_for, claim_model FROM tracker.items WHERE %s '
-            || 'ORDER BY id LIMIT $3 FOR UPDATE), '
+            || 'AND id = ANY($4) ORDER BY id LIMIT $3 FOR UPDATE), '
             || 'changed AS (UPDATE tracker.items i SET state = ''open'', claimed_by = NULL, claimed_for = NULL, '
             || 'claim_model = '''', claim_token = NULL, claim_expires_at = NULL, version = i.version + 1, '
             || 'updated_at = now() FROM picked WHERE i.id = picked.id '
@@ -97,7 +100,7 @@ BEGIN
             || 'ELSE jsonb_build_object(''claim_model'', jsonb_build_array(claim_model, '''')) END '
             || 'FROM changed',
             v_where)
-            USING p_users, p_users::text[], p_limit;
+            USING p_users, p_users::text[], p_limit, p_items;
     ELSIF p_action IN ('clear-history', 'clear-history-deleted') THEN
         EXECUTE format(
             'UPDATE tracker.item_history SET %I = NULL%s WHERE (item_id, version) IN '
@@ -154,26 +157,35 @@ DECLARE
     v_done bigint;
     v_total bigint := 0;
     v_items_where text;
+    v_items uuid[] := '{}';
 BEGIN
     SELECT coalesce(array_agg(user_id ORDER BY user_id), '{}') INTO v_users
     FROM (SELECT user_id FROM tracker.purged_users WHERE swept_at IS NULL ORDER BY user_id LIMIT p_per_fire) pending;
     FOR v_key IN SELECT DISTINCT hashtext(u::text) FROM unnest(v_users) AS u ORDER BY 1 LOOP
         PERFORM pg_advisory_xact_lock(1953655669, v_key);
     END LOOP;
-    -- Every item an entry may change, locked once ORDER BY id FOR UPDATE before any entry runs, as a
-    -- vocabulary remap and tracker.delete_project lock items. Locking per entry would restart the id
-    -- order at each entry, and a remap holding a lower id than one entry locked would deadlock with
-    -- the next entry. The users' locks keep new rows from matching after this.
-    SELECT string_agg(format('(%s)', tracker.purge_predicate(e.col, e.action)), ' OR ' ORDER BY e.pos)
+    -- The items the item entries may change, locked once ORDER BY id FOR UPDATE before any entry
+    -- runs, as a vocabulary remap and tracker.delete_project lock items. Locking per entry would
+    -- restart the id order at each entry, and a remap holding a lower id than one entry locked would
+    -- deadlock with the next entry. An entry picks its v_left <= p_per_fire lowest ids, and an earlier
+    -- entry only takes rows out of its predicate, each such row counted in v_left, so its pick lies in
+    -- the p_per_fire lowest ids of its predicate taken here; the users' locks keep new rows from
+    -- matching. A row a concurrent write takes out of a predicate before it is locked here can still
+    -- let an entry reach past these ids, so the entries change only items in v_items.
+    SELECT string_agg(format('(SELECT id FROM tracker.items WHERE %s ORDER BY id LIMIT $3)',
+                             tracker.purge_predicate(e.col, e.action)), ' UNION ALL ' ORDER BY e.pos)
         INTO v_items_where
     FROM tracker.purge_entries() e WHERE e.tbl = 'items';
     IF cardinality(v_users) > 0 THEN
-        EXECUTE format('SELECT 1 FROM tracker.items WHERE %s ORDER BY id FOR UPDATE', v_items_where)
-            USING v_users, v_users::text[];
+        EXECUTE format('SELECT coalesce(array_agg(id ORDER BY id), ''{}'') FROM '
+                       || '(SELECT id FROM tracker.items WHERE id IN (%s) ORDER BY id FOR UPDATE) locked',
+                       v_items_where)
+            INTO v_items
+            USING v_users, v_users::text[], p_per_fire;
     END IF;
     FOR v_entry IN SELECT * FROM tracker.purge_entries() ORDER BY pos LOOP
         EXIT WHEN v_left <= 0;
-        v_done := tracker.purge_entry(v_entry.tbl, v_entry.col, v_entry.action, v_users, v_left);
+        v_done := tracker.purge_entry(v_entry.tbl, v_entry.col, v_entry.action, v_users, v_left, v_items);
         v_left := v_left - v_done;
         v_total := v_total + v_done;
     END LOOP;

@@ -867,3 +867,106 @@ async fn a_purge_sweep_and_a_remap_over_the_same_items_both_finish() {
     let types: Vec<&str> = items.iter().map(|it| it.2.as_str()).collect();
     assert_eq!(types, ["bug", "vt-dst", "vt-dst"]);
 }
+
+#[tokio::test]
+async fn a_purge_fire_locks_only_the_items_its_entries_may_change() {
+    use crate::purge::sweep_tx;
+
+    // Sorts before any other tombstone, so a fire of two takes it.
+    const PURGED: &str = "00000000-0000-0000-0000-000000000001";
+    const IDS: [&str; 3] = [
+        "00000000-0000-4000-8000-0000000000b1",
+        "00000000-0000-4000-8000-0000000000b2",
+        "00000000-0000-4000-8000-0000000000b3",
+    ];
+    let f = fixture().await;
+    let p = f.voc_project().await;
+    for (n, id) in IDS.iter().enumerate() {
+        f.insert_item(id, &p, n as i64 + 1, "bug").await;
+    }
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    sqlx::query("UPDATE tracker.items SET owner = $1::uuid")
+        .bind(PURGED)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)")
+        .bind(PURGED)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let swept = sweep_tx(&mut tx, 2).await;
+    let mut lock = Vec::new();
+    for id in IDS {
+        let locked =
+            sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE NOWAIT")
+                .bind(id)
+                .execute(&pool)
+                .await;
+        lock.push(locked.map(|_| ()).map_err(|e| sqlstate(&e)));
+    }
+    tx.rollback().await.unwrap();
+    sqlx::query("DELETE FROM tracker.purged_users WHERE user_id = $1::uuid")
+        .bind(PURGED)
+        .execute(&pool)
+        .await
+        .unwrap();
+    f.clear_items().await;
+    // The owner entry clears the two lowest ids; the third, past the fire's bound, stays free.
+    assert_eq!(swept.map_err(|e| sqlstate(&e)), Ok(2));
+    let busy = Err(Some("55P03".to_string()));
+    assert_eq!(lock, [busy.clone(), busy, Ok(())]);
+}
+
+#[tokio::test]
+async fn an_item_purge_entry_changes_only_the_items_the_sweep_locked() {
+    const PURGED: &str = "00000000-0000-4000-8000-00000000d0e1";
+    const LOW: &str = "00000000-0000-4000-8000-0000000000c1";
+    const HIGH: &str = "00000000-0000-4000-8000-0000000000c2";
+    let f = fixture().await;
+    let p = f.voc_project().await;
+    f.insert_item(LOW, &p, 1, "bug").await;
+    f.insert_item(HIGH, &p, 2, "bug").await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    sqlx::query("UPDATE tracker.items SET owner = $1::uuid, claimed_by = $1::uuid, state = 'in-progress', \
+         claim_token = gen_random_uuid(), claim_expires_at = now() + interval '1 hour'")
+        .bind(PURGED)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut done = Vec::new();
+    for (col, action) in [("owner", "clear-item"), ("claimed_by", "release-claim")] {
+        let (n,): (i64,) = sqlx::query_as(
+            "SELECT tracker.purge_entry('items', $1, $2, ARRAY[$3::uuid], 10, ARRAY[$4::uuid])",
+        )
+        .bind(col)
+        .bind(action)
+        .bind(PURGED)
+        .bind(HIGH)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        done.push(n);
+    }
+    let left: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id::text, owner::text, claimed_by::text FROM tracker.items ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    f.clear_items().await;
+    // LOW matches both entries but is not in the locked set, so both leave it.
+    assert_eq!(done, [1, 1]);
+    assert_eq!(
+        left,
+        [
+            (
+                LOW.to_string(),
+                Some(PURGED.to_string()),
+                Some(PURGED.to_string())
+            ),
+            (HIGH.to_string(), None, None)
+        ]
+    );
+}
