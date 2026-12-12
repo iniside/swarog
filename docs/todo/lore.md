@@ -32,11 +32,6 @@ _None._
 
 ### Known limits (lore-portal-review step 7a)
 
-- [ ] **File page lock state past 1000 locks**
-  The portal's file page finds its file's lock by walking `lore.locks` for the default branch, at most 10 pages of
-  100 (`portal/src/browse_pages.rs` `file_locks`); past that it shows "unknown". The fix is a `path` filter on
-  `lore.locks` (contract change), not a bigger cap.
-
 ### Known limits (lore-portal-review step 5)
 
 - [ ] **User lock reads live in admin-named files**
@@ -202,18 +197,10 @@ _None._
   a codec the portal cannot preview." on its asset page.
 - [ ] **No per-line attribution in the portal's file view**
   The text view has no attribution column: Lore has no blame RPC.
-- [ ] **Lock and release from the portal** [B, C: lore for Ask to release]
-  The file-asset page shows the lock state read-only (`lore.locks`); it has no lock or release button. The
-  Step 13 mockups (`repo-locks.html`, `my-locks.html`, `notifications.html`, `merge-request-files.html`) draw
-  Release lock, bulk release, Ask to release and Lock it now. Owner, 2026-12-12: build it; the portal calls Lore's
-  `LockService` Lock/Unlock with the user's exchanged repository token (replaces the 2026-12-10 read-only ruling).
-  Lock and Unlock need `write`; unlocking another user's lock needs owner/admin (loreserver
-  `lock_service.rs:455-477,555-566`). The Resource is {branch = 16-byte BranchId, hash = blake3 of the
-  repo-relative path bytes, description = the path} (`lore-revision/src/lock/util.rs:90`). Before building: check
-  that Swarog's own Resource (`modules/lore/src/client.rs:181`) uses the same hash and the same path normalisation.
-  `lore.locks` and review events lag until the bridge stream or reconcile picks the change up, so the page must
-  not read back its own write from `lore.locks` at once. Ask to release still needs a Swarog op and a lock
-  notification kind.
+- [ ] **Ask to release a lock from the portal** [C: lore, notifications]
+  Lock and Release landed (lore-portal-portal-only steps 9b1, 9b2). The mockups' Ask to release
+  (`file-asset.html`, `repo-locks.html`, `notifications.html`) needs a Swarog op (Lore has no such RPC) with a
+  durable event and a lock notification kind.
 
 ### Known limits (lore-portal-login-browse step 4c)
 
@@ -471,13 +458,13 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   `repo-files.html:98,153-157,161-173`; portal `repo-files.html:60-70`. Protected branches depends on
   "The Protection switch always starts off". [Repository files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-files).
 - [ ] **Folder listing: file counts and lock chips** [B]
-  Mockup `repo-folder.html:113-117,122`. Folder rows show a byte size (`portal/src/pages.rs:486`). Lock chips depend on "File page lock state past 1000 locks".
+  Mockup `repo-folder.html:113-117,122`. Folder rows show a byte size (`portal/src/pages.rs:486`). Lock chips need the folder's locks: a path-prefix filter on `lore.locks`, or one `LockService.Query` per row.
   [Repository folder](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#repository-folder).
 - [ ] **File text: syntax colours** [B]
   Syntax colours (owner-deferred 2026-12-12): mockup `file-text.html:104-132`; portal `file-text.html:22-36`. [File text](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-text).
 - [ ] **File asset: layout, lock details and file history** [B, C: lore for lock id, D]
   Lore has no preview RPC, no lockable attribute, no machine on `Lock`, and BranchRevisionList takes no path
-  filter. Lock button: decided (owner, 2026-12-12), see "Lock and release from the portal".
+  filter.
   The two-column grid has an empty right column (`file-asset.html:42`): the mockup's holds only the lock-states gallery
   and Referenced in (D); the owner keeps the grid (2026-12-12). The
   portal keeps a History button the mockup lacks.
@@ -503,9 +490,7 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   Lore's `Lock` carries no machine (resource, owner, `locked_at` only).
   Mockup `my-locks.html:97,110-112`; portal `my-locks.html:17,36`. `Lock` has no lock id or machine. The
   subtitle's repository count and 14 d rule are B, as on Repository locks. A stale lock on another page of the
-  list is not named in the banner (B).
-  Footer "Releasing a lock does not discard your local changes" (mockup :116): keep it; it ships with
-  "Lock and release from the portal" (owner, 2026-12-12). [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
+  list is not named in the banner (B). [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
 - [ ] **Sign-in page details** [B]
   The "Finishing sign-in" screen, and a display name apart from the deployment id in the h1 (needs config).
   Mockup `sign-in.html:29,38-55`; portal `sign-in.html:25`. [Sign-in](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#sign-in).

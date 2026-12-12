@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-12
 
+- [x] **File asset: Lock and Release in the lockbox** (2026-12-12, lore-portal-portal-only step 9b2)
+  A writer locks a free file and the holder (or an admin/owner) releases it through `LockService` with the user's
+  token; a reader sees a read-only note, an anonymous or `?rev=` page no buttons. The lock state comes from
+  `LockService.Query` by exact path under `COUNT_BUDGET`, so it is right at once after a write.
+- [x] **File page lock state past 1000 locks** (2026-12-12, lore-portal-portal-only step 9b2)
+  The file page asks `LockService.Query` for its own path; the capped `lore.locks` walk is only the fallback when
+  Query fails or is late.
+- [x] **Lock and release from the portal** (2026-12-12, lore-portal-portal-only step 9b2)
+  Release on Repository locks and My locks (step 9b1) and Lock/Release on the file asset page (step 9b2). Ask to
+  release stays open.
 - [x] **File text: changed-line highlight** (2026-12-12, lore-portal-portal-only step 8c)
   Lines changed in the file's latest revision carry `hl` and the footer legend, from a `similar` diff against the
   parent's content; any failed or late read draws no highlight.

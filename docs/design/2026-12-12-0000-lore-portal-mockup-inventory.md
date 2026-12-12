@@ -167,9 +167,9 @@ The "Lock states of this card" panel (131-159) is a gallery of lockbox states, n
 | Size, Content hash, Last revision | 99-101 | 25-28 | ok |
 | Lockable, Revisions ("27 revisions · 2.3 GB stored") | 102-103 | none | missing |
 | Lockbox "Locked by you" | 105-108 | 36 | ok |
-| Lock id, machine and branch in the lockbox | 107 | only "Since", 36 | missing |
+| Lock id, machine and branch in the lockbox | 107 | only "Since", 36 | missing (no lock id by owner 2026-12-12; machine is D) |
 | Stale lockbox state (badge and the 14 d limit text) | 147-149 (gallery) | none | missing |
-| Lock button, read-only text | 138, 155 (gallery) | none | missing (recorded) |
+| Lock button, Release, read-only text | 138, 155 (gallery) | lockbox forms, POST `/r/{id}/locks/lock` and `/locks/release`, state from LockService.Query (lore-portal-portal-only step 9b2) | ok |
 | History of this file panel (Size, Change columns, Show N older) | 113-127 | none | missing |
 | Referenced in panel | 161-167 | none | missing |
 | "Lock state unavailable" | none | 33-34 | extra |
