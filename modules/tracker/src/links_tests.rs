@@ -72,7 +72,7 @@ fn edge(from: &str, kind: &str, to: &str, source: &str) -> (String, String, Stri
 async fn link_history(pool: &PgPool, item_id: &str) -> Vec<(String, Option<String>, Option<String>, Option<String>, i32)> {
     sqlx::query_as(
         "SELECT reason, changes #>> '{links,0,0,source}', changes #>> '{links,1,0,source}', \
-                changes #>> '{links,1,0,source_ref}', coalesce(jsonb_array_length(changes #> '{links,1}'), 0) \
+                changes #>> '{links,1,0,source_ref}', CASE jsonb_typeof(changes #> '{links,1}') WHEN 'array' THEN jsonb_array_length(changes #> '{links,1}') ELSE 0 END \
          FROM tracker.item_history WHERE item_id = $1::uuid AND changes ? 'links' ORDER BY version",
     )
     .bind(item_id)

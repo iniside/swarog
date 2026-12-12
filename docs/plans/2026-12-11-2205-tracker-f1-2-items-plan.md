@@ -240,6 +240,25 @@ called.
   `FOR UPDATE`); unlisted pair refused; mention idempotent across two saves; mention
   of an unreadable item not stored; `duplicate` and `blocked` now accepted with links;
   purge sweep anonymises comment authors and link creators.
+- Errata (2026-12-12, implementation): `create_item` locks its project `FOR NO KEY UPDATE`, not
+  `FOR UPDATE`, so two creates whose bodies mention items of each other's projects cannot
+  deadlock; `delete_project`'s `FOR UPDATE` still waits for it. Link writes, `set_fields` and
+  `set_state` take their project `FOR KEY SHARE`, which that `FOR UPDATE` also waits for.
+- Errata (2026-12-12, implementation): a comment that adds mentions bumps the item's version
+  (history reason `mention`), as every link change does; the mentions of a body go in the
+  history row of the write that saved it (create's row 1, the `set_fields` row), not a row of
+  their own. `get_item` answers `ItemDetail` (the item, its comments and links, each list
+  with its "more" flag). Linking a pair already linked is Invalid, not a no-op.
+- Errata (2026-12-12, implementation): comment authors and link creators get no `_deleted`
+  mark: the purge sweep sets them NULL, and NULL in an always-set column already means a
+  deleted user; `on_behalf_of` keeps its mark as elsewhere.
+- Errata (2026-12-12, lead decision): unlinking the `duplicates` link of an item already in
+  `duplicate` leaves its state, and `blocked` counts only a `blocks` link from an item the
+  caller reads; both are checked at the transition only.
+- Errata (2026-12-12, lead accepted): project delete removes incoming links from other
+  projects' items without a history row on those items, since writing one would lock their
+  projects after this one and invert the lock order. History link entries store the far
+  item's uuid, not its key.
 
 ### Step 5: list and search [core-implementer, opus]
 - (a) `api/tracker/api`, `modules/tracker/src/{items,store,conformance}.rs`, a new

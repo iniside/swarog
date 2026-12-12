@@ -20,6 +20,7 @@ use trackerapi::{Items as _, User as _};
 
 use crate::item_writes::{SetFields, SetState};
 use crate::items::CreateItem;
+use crate::links::LinkWrite;
 use crate::service::Projects;
 
 /// A well-formed user id for the directory to look up.
@@ -435,4 +436,91 @@ pub fn conformance_set_state_model_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_set_state_on_behalf_of_rejected(len: usize) -> bool {
     set_state_rejected(|write| write.on_behalf_of = filler(len))
+}
+
+
+/// `Items::comment` on `NO_ITEM` with one field set by `set`; every other field passes its cap.
+fn comment_rejected(set: impl FnOnce(&mut (String, String, String))) -> bool {
+    let mut write = ("body".to_string(), String::new(), String::new());
+    set(&mut write);
+    invalid(|svc, id| async move {
+        let (body, on_behalf_of, model) = write;
+        svc.comment(id, NO_ITEM.into(), body, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_COMMENT_BYTES`, through `Items::comment`.
+#[doc(hidden)]
+pub fn conformance_comment_body_rejected(len: usize) -> bool {
+    comment_rejected(|write| write.0 = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::comment`.
+#[doc(hidden)]
+pub fn conformance_comment_model_rejected(len: usize) -> bool {
+    comment_rejected(|write| write.2 = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::comment`.
+#[doc(hidden)]
+pub fn conformance_comment_on_behalf_of_rejected(len: usize) -> bool {
+    comment_rejected(|write| write.1 = filler(len))
+}
+
+/// `Items::link` (or `Items::unlink` when `unlink`) of `NO_ITEM` by `blocks` to an item, with one
+/// field set by `set`; every other field passes its cap.
+fn link_rejected(unlink: bool, set: impl FnOnce(&mut LinkWrite)) -> bool {
+    let mut write = LinkWrite {
+        key: NO_ITEM.into(),
+        kind: trackerapi::LINK_BLOCKS.into(),
+        to_kind: String::new(),
+        to: NO_ITEM.into(),
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut write);
+    invalid(|svc, id| async move {
+        let LinkWrite { key, kind, to_kind, to, on_behalf_of, model } = write;
+        if unlink {
+            svc.unlink(id, key, kind, to_kind, to, on_behalf_of, model).await
+        } else {
+            svc.link(id, key, kind, to_kind, to, on_behalf_of, model).await.map(|_| ())
+        }
+    })
+}
+
+/// `trackerapi::MAX_REF_BYTES` on `to`, through `Items::link`.
+#[doc(hidden)]
+pub fn conformance_link_to_rejected(len: usize) -> bool {
+    link_rejected(false, |write| write.to = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::link`.
+#[doc(hidden)]
+pub fn conformance_link_model_rejected(len: usize) -> bool {
+    link_rejected(false, |write| write.model = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::link`.
+#[doc(hidden)]
+pub fn conformance_link_on_behalf_of_rejected(len: usize) -> bool {
+    link_rejected(false, |write| write.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_REF_BYTES` on `to`, through `Items::unlink`.
+#[doc(hidden)]
+pub fn conformance_unlink_to_rejected(len: usize) -> bool {
+    link_rejected(true, |write| write.to = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::unlink`.
+#[doc(hidden)]
+pub fn conformance_unlink_model_rejected(len: usize) -> bool {
+    link_rejected(true, |write| write.model = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::unlink`.
+#[doc(hidden)]
+pub fn conformance_unlink_on_behalf_of_rejected(len: usize) -> bool {
+    link_rejected(true, |write| write.on_behalf_of = filler(len))
 }
