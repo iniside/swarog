@@ -515,10 +515,10 @@ tokens. Roadmap Step 12c (`docs/plans/2026-11-24-0004-lore-integration-roadmap-p
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
 | Brand + deployment | 24-27 | 20-23 | ok |
-| h1 names the deployment ("Sign in to Emberline") | 29 | 25, the raw deployment id | differs (a display name apart from the id needs config) |
+| h1 names the deployment ("Sign in to Emberline") | 29 | 25, `PORTAL_DISPLAY_NAME`, else the deployment name (lore-portal-portal-only step 10a) | ok |
 | Intro text names reviews and locks | 30 | 26, "see your locks" for "manage your locks" | differs (wording) |
 | Continue with Swarog, issuer note, error banner + Try again | 32-33, 58 | 28-35 | ok |
-| "Finishing sign-in" screen after the redirect | 38-55 | none | missing |
+| "Finishing sign-in" screen after the redirect | 38-55 | `finishing-sign-in.html`, a 200 with a meta refresh and a link; no repository name for `/r/...` targets (lore-portal-portal-only step 10a) | ok |
 
 ## Device approval
 

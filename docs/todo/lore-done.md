@@ -2,6 +2,9 @@
 
 Last updated: 2026-12-12
 
+- [x] **Sign-in page details** (2026-12-12, lore-portal-portal-only step 10a)
+  The callback answers a "Finishing sign-in" page (meta refresh and a link to the page asked for), and optional
+  `PORTAL_DISPLAY_NAME` names the deployment in the sign-in h1.
 - [x] **File asset: Lock and Release in the lockbox** (2026-12-12, lore-portal-portal-only step 9b2)
   A writer locks a free file and the holder (or an admin/owner) releases it through `LockService` with the user's
   token; a reader sees a read-only note, an anonymous or `?rev=` page no buttons. The lock state comes from

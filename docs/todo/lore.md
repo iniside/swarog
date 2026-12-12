@@ -491,9 +491,6 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   Mockup `my-locks.html:97,110-112`; portal `my-locks.html:17,36`. `Lock` has no lock id or machine. The
   subtitle's repository count and 14 d rule are B, as on Repository locks. A stale lock on another page of the
   list is not named in the banner (B). [My locks](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#my-locks).
-- [ ] **Sign-in page details** [B]
-  The "Finishing sign-in" screen, and a display name apart from the deployment id in the h1 (needs config).
-  Mockup `sign-in.html:29,38-55`; portal `sign-in.html:25`. [Sign-in](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#sign-in).
 - [ ] **State panels** [A/B, C: lore, review]
   Mockup `states.html:105`; portal `state.html`, `repo.html:29-31`. [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
 - [ ] **Profile page** [A/B, C: accounts, authz, D]
