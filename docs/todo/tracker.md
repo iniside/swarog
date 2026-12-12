@@ -8,6 +8,22 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-2-items step 8)
+
+- [ ] **Public reads fail while the accounts directory is down**
+  `public_project`, `public_projects`, `public_item` and `public_items` resolve handles through
+  `accountsapi::Directory`, so they answer Unavailable while accounts is down. F1.7 may want to show
+  no handles instead.
+- [ ] **Anonymous handle filters reveal whether a handle exists**
+  Anonymous `public_items` with `owner:`, `delegate:`, `claimed_for:` or `on_behalf_of:` and an
+  unknown handle answers Invalid "no user has the handle", a handle-existence check open to any API-key
+  holder. Not new (a guest token already allows it); decide whether an anonymous unknown handle should
+  match nothing instead.
+- [ ] **The dev client key cannot call the public tracker reads**
+  `DEV_CLIENT_POLICY` in `modules/apikeys/src/lib.rs` lists no `tracker.*` op, so `dev-key-client`
+  gets 403 on the public reads (lore lists its public ops there). Needed for the F1.6 split proof and
+  F1.7.
+
 ### Known limits (tracker-f1-2-items step 7)
 
 - [ ] **`set_item_fields` repeats the item lock order inline**

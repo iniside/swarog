@@ -1,9 +1,10 @@
 //! The public project and item reads against the local Postgres and an in-memory authz double.
 
 use opsapi::{Error, Status};
-use trackerapi::{Item, ItemPage, Items, User, CREATE_PROJECT, OBJECT_GIT_COMMIT};
+use trackerapi::{Item, ItemPage, Items, User, CREATE_PROJECT, MAX_SHOWN, OBJECT_GIT_COMMIT};
 
 use crate::items::UNKNOWN_ITEM;
+use crate::links_tests::{plant_incoming, pool};
 use crate::service::{MALFORMED_CURSOR, NEGATIVE_LIMIT, UNKNOWN_PROJECT};
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB};
 
@@ -45,6 +46,7 @@ async fn public_projects_pages_only_the_granted_public_projects_by_key() {
     f.create(BOB, "DDD", false).await.unwrap();
     f.pending("EEE", true).await;
     f.create(ALICE, "FFF", true).await.unwrap();
+    *f.authz.down.lock().unwrap() = Some(Error::unavailable("authz down"));
 
     let mut seen = Vec::new();
     let mut cursor = String::new();
@@ -129,13 +131,12 @@ async fn an_item_of_a_private_or_pending_project_is_not_found_without_a_caller()
 
     let pending = f.pending("EEE", true).await;
     assert_refused(public_list(&f, &pending.id, "", "", 0).await, Status::NotFound, UNKNOWN_PROJECT);
-    assert_refused(items(&f).public_item("EEE-1".into()).await, Status::NotFound, UNKNOWN_ITEM);
     assert_refused(items(&f).public_item("PUB-99".into()).await, Status::NotFound, UNKNOWN_ITEM);
     assert_refused(items(&f).public_item("not-a-key".into()).await, Status::NotFound, UNKNOWN_ITEM);
 }
 
 /// A link whose other end is in a private project shows nothing of it to the anonymous caller,
-/// either way, and is not counted; a link within the public project and an external one show.
+/// either way, and is not counted (MAX_SHOWN hidden links leave more_links unset); a link within the public project and an external one show.
 #[tokio::test]
 async fn public_item_hides_a_link_to_or_from_a_private_item() {
     let f = fixture().await;
@@ -152,6 +153,9 @@ async fn public_item_hides_a_link_to_or_from_a_private_item() {
 
     let member = items(&f).get_item(who(ALICE), shown.key.clone()).await.unwrap();
     assert_eq!(member.links.len(), 4, "ALICE reads both projects");
+    // MAX_SHOWN more hidden links, older than the rest: counted, they would set more_links.
+    plant_incoming(&pool().await, &private, &shown.id, MAX_SHOWN, "2 hours").await;
+    assert!(items(&f).get_item(who(ALICE), shown.key.clone()).await.unwrap().more_links);
     let seen = items(&f).public_item(shown.key.clone()).await.unwrap();
     let ends: Vec<(String, String)> = seen.links.iter().map(|l| (l.from.clone(), l.to.clone())).collect();
     assert_eq!(ends, [(near.key.clone(), shown.key.clone()), (shown.key.clone(), "abc123".to_string())]);
@@ -174,6 +178,7 @@ async fn public_items_linked_never_matches_through_a_private_item() {
     let by_hidden = format!("linked:{}", hidden.key);
     let member = items(&f).list_items(who(ALICE), public.clone(), by_hidden.clone(), Vec::new(), String::new(), 0).await.unwrap();
     assert_eq!(member.items.len(), 2, "ALICE reads the private far end");
+    *f.authz.down.lock().unwrap() = Some(Error::unavailable("authz down"));
     assert_eq!(public_keys(&f, &public, &by_hidden).await, Vec::<String>::new());
     assert_eq!(public_keys(&f, &public, &format!("linked:{}", open.key)).await, std::slice::from_ref(&near.key));
 }

@@ -16,7 +16,7 @@ use crate::members::UNKNOWN_USER_NAME;
 use crate::purge::sweep_tx;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
 
-async fn pool() -> PgPool {
+pub(crate) async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
 }
 
@@ -434,7 +434,7 @@ async fn creates_mentioning_each_others_projects_do_not_wait_on_each_other() {
 
 /// Plants `count` items of `project` (numbered from 1000), each with a `blocks` link to `to`, created
 /// `age` ago.
-async fn plant_incoming(pool: &PgPool, project: &str, to: &str, count: usize, age: &str) {
+pub(crate) async fn plant_incoming(pool: &PgPool, project: &str, to: &str, count: usize, age: &str) {
     sqlx::query(
         "WITH planted AS ( \
            INSERT INTO tracker.items (id, project_id, n, title, type) \
