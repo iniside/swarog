@@ -31,6 +31,9 @@ pub const MAX_DISPLAY_NAME_BYTES: usize = 128;
 /// discriminator.
 pub const MAX_HANDLE_BYTES: usize = MAX_DISPLAY_NAME_BYTES + 5;
 
+/// The most agent accounts one user may own.
+pub const MAX_AGENTS_PER_PARENT: usize = 32;
+
 /// Maximum number of ids one [`Directory::users_by_id`] call may carry — the bound
 /// on the work a single batched lookup can ask of the store.
 pub const MAX_LOOKUP_IDS: usize = 256;

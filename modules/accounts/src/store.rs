@@ -7,6 +7,9 @@ use base64::Engine as _;
 use rand::RngCore as _;
 use sqlx::{PgConnection, PgPool};
 
+mod agents;
+pub(crate) use agents::{AgentInsert, SUSPENDED_BY_PARENT};
+
 /// The access token lifetime as the `int4` the SQL intervals bind. Short on purpose: a
 /// leaked bearer dies within minutes and the client renews through its rotating refresh
 /// token.
@@ -469,7 +472,32 @@ impl Store {
         display_name: &str,
         secret_hash: Option<&str>,
     ) -> Result<User, StoreError> {
-        let mut minted: Option<String> = None;
+        let id = self.mint_user_row_tx(&mut *conn, display_name).await?;
+        let display_name = display_name.to_string();
+        let res = sqlx::query(
+            "INSERT INTO accounts.identities (provider, subject, user_id, secret_hash) \
+             VALUES ($1, $2, $3::uuid, $4)",
+        )
+        .bind(provider)
+        .bind(subject)
+        .bind(&id)
+        .bind(secret_hash)
+        .execute(&mut *conn)
+        .await;
+        match res {
+            Ok(_) => Ok(User { id, display_name }),
+            Err(e) if is_unique_violation(&e) => Err(StoreError::Taken),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Claims a free handle for `display_name` and inserts the user row holding it,
+    /// answering the new user's id.
+    async fn mint_user_row_tx(
+        &self,
+        conn: &mut PgConnection,
+        display_name: &str,
+    ) -> Result<String, StoreError> {
         for _ in 0..HANDLE_MINT_ATTEMPTS {
             let discriminator = new_discriminator();
             let Some(id) = self
@@ -487,28 +515,9 @@ impl Store {
             .bind(&discriminator)
             .execute(&mut *conn)
             .await?;
-            minted = Some(id);
-            break;
+            return Ok(id);
         }
-        let Some(id) = minted else {
-            return Err(StoreError::HandleExhausted);
-        };
-        let display_name = display_name.to_string();
-        let res = sqlx::query(
-            "INSERT INTO accounts.identities (provider, subject, user_id, secret_hash) \
-             VALUES ($1, $2, $3::uuid, $4)",
-        )
-        .bind(provider)
-        .bind(subject)
-        .bind(&id)
-        .bind(secret_hash)
-        .execute(&mut *conn)
-        .await;
-        match res {
-            Ok(_) => Ok(User { id, display_name }),
-            Err(e) if is_unique_violation(&e) => Err(StoreError::Taken),
-            Err(e) => Err(e.into()),
-        }
+        Err(StoreError::HandleExhausted)
     }
 
     /// Claims one `(lower(display_name), discriminator)` pair, answering the user id

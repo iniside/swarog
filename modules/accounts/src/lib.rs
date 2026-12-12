@@ -233,6 +233,22 @@ CREATE TABLE IF NOT EXISTS accounts.deletion_receipts (
 	deleted_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- An agent account: a user with no identity of its own, owned by `parent_id`. RESTRICT on
+-- the parent, so deleting a parent must delete its agents first.
+CREATE TABLE IF NOT EXISTS accounts.agents (
+	agent_id   uuid PRIMARY KEY REFERENCES accounts.users(id) ON DELETE CASCADE,
+	parent_id  uuid        NOT NULL REFERENCES accounts.users(id) ON DELETE RESTRICT,
+	created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- A suspended account; an agent whose parent has a row here is suspended too.
+-- `suspended_by` is `operator:<login>` or `parent`.
+CREATE TABLE IF NOT EXISTS accounts.suspensions (
+	user_id      uuid PRIMARY KEY REFERENCES accounts.users(id) ON DELETE CASCADE,
+	suspended_by text        NOT NULL,
+	created_at   timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS accounts.identities (
 	provider    text NOT NULL,
 	subject     text NOT NULL,
@@ -2000,6 +2016,10 @@ impl Accounts {
                 "accounts.accounts_handle_idx",
                 "CREATE UNIQUE INDEX accounts_handle_idx \
                  ON accounts.users (lower(display_name), discriminator)",
+            )
+            .index(
+                "accounts.agents_parent_idx",
+                "CREATE INDEX agents_parent_idx ON accounts.agents(parent_id)",
             )
             .index(
                 "accounts.identities_user_idx",

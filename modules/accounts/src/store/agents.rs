@@ -1,0 +1,173 @@
+//! Agent accounts (`accounts.agents`) and suspensions (`accounts.suspensions`).
+
+use super::{is_canonical_uuid, rfc3339, render_handle, Store, StoreError, User};
+use sqlx::PgConnection;
+use std::collections::HashMap;
+
+/// The `suspended_by` of a suspension a parent placed on its agent.
+pub(crate) const SUSPENDED_BY_PARENT: &str = "parent";
+
+/// The outcome of [`Store::insert_agent_user_tx`].
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AgentInsert {
+    Created(User),
+    /// The parent already owns [`accountsapi::MAX_AGENTS_PER_PARENT`] agents.
+    CapReached,
+    /// No user row for the parent.
+    NoParent,
+}
+
+/// One agent of a parent, as [`Store::agents_of_tx`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentRow {
+    pub id: String,
+    pub display_name: String,
+    pub handle: String,
+    pub created_at: String,
+}
+
+impl Store {
+    /// Creates an agent user owned by `parent_id`: a handle claim and a user row, no
+    /// identity. Takes the parent's row lock itself (a no-op when the caller already holds
+    /// it), so the cap is always counted under that lock.
+    pub async fn insert_agent_user_tx(
+        &self,
+        conn: &mut PgConnection,
+        parent_id: &str,
+        display_name: &str,
+    ) -> Result<AgentInsert, StoreError> {
+        if !is_canonical_uuid(parent_id) || !self.lock_user_row_tx(&mut *conn, parent_id).await? {
+            return Ok(AgentInsert::NoParent);
+        }
+        let (owned,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM accounts.agents WHERE parent_id = $1::uuid")
+                .bind(parent_id)
+                .fetch_one(&mut *conn)
+                .await?;
+        if owned >= accountsapi::MAX_AGENTS_PER_PARENT as i64 {
+            return Ok(AgentInsert::CapReached);
+        }
+        let id = self.mint_user_row_tx(&mut *conn, display_name).await?;
+        sqlx::query("INSERT INTO accounts.agents (agent_id, parent_id) VALUES ($1::uuid, $2::uuid)")
+            .bind(&id)
+            .bind(parent_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(AgentInsert::Created(User { id, display_name: display_name.to_string() }))
+    }
+
+    /// The agents of `parent_id`, ordered by id (the order their rows are locked in).
+    pub async fn agents_of_tx(
+        &self,
+        conn: &mut PgConnection,
+        parent_id: &str,
+    ) -> Result<Vec<AgentRow>, sqlx::Error> {
+        if !is_canonical_uuid(parent_id) {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "SELECT u.id::text, u.display_name, u.discriminator, {} \
+               FROM accounts.agents a JOIN accounts.users u ON u.id = a.agent_id \
+              WHERE a.parent_id = $1::uuid ORDER BY u.id",
+            rfc3339("a.created_at"),
+        );
+        let rows: Vec<(String, String, String, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(parent_id).fetch_all(&mut *conn).await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, display_name, discriminator, created_at)| AgentRow {
+                handle: render_handle(&display_name, &discriminator),
+                id,
+                display_name,
+                created_at,
+            })
+            .collect())
+    }
+
+    /// The parent of `user_id`, or `None` when it is not an agent.
+    pub async fn parent_of_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+    ) -> Result<Option<String>, sqlx::Error> {
+        if !is_canonical_uuid(user_id) {
+            return Ok(None);
+        }
+        sqlx::query_scalar("SELECT parent_id::text FROM accounts.agents WHERE agent_id = $1::uuid")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await
+    }
+
+    /// Agent id to parent id for the agents among `ids`; other ids are left out.
+    pub async fn parents_of(&self, ids: &[String]) -> Result<HashMap<String, String>, sqlx::Error> {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).filter(|id| is_canonical_uuid(id)).collect();
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT agent_id::text, parent_id::text FROM accounts.agents \
+              WHERE agent_id = ANY($1::uuid[])",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Suspends `user_id` on behalf of `by` (`operator:<login>` or
+    /// [`SUSPENDED_BY_PARENT`]). An existing row is kept, except that an operator takes over
+    /// a parent's suspension. Answers whether a row was written.
+    pub async fn suspend_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+        by: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query(
+            "INSERT INTO accounts.suspensions (user_id, suspended_by) VALUES ($1::uuid, $2) \
+             ON CONFLICT (user_id) DO UPDATE SET suspended_by = EXCLUDED.suspended_by \
+              WHERE accounts.suspensions.suspended_by = $3 AND EXCLUDED.suspended_by <> $3",
+        )
+        .bind(user_id)
+        .bind(by)
+        .bind(SUSPENDED_BY_PARENT)
+        .execute(&mut *conn)
+        .await?;
+        Ok(res.rows_affected() == 1)
+    }
+
+    /// Lifts the suspension of `user_id`; with `only_by`, only one placed by that
+    /// suspender. Answers whether a row was deleted.
+    pub async fn unsuspend_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+        only_by: Option<&str>,
+    ) -> Result<bool, sqlx::Error> {
+        let res = sqlx::query(
+            "DELETE FROM accounts.suspensions \
+              WHERE user_id = $1::uuid AND ($2::text IS NULL OR suspended_by = $2)",
+        )
+        .bind(user_id)
+        .bind(only_by)
+        .execute(&mut *conn)
+        .await?;
+        Ok(res.rows_affected() == 1)
+    }
+
+    /// Whether `user_id` is suspended: its own suspension or its parent's.
+    pub async fn suspended_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
+        if !is_canonical_uuid(user_id) {
+            return Ok(false);
+        }
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM accounts.suspensions s \
+              WHERE s.user_id = $1::uuid \
+                 OR s.user_id = (SELECT parent_id FROM accounts.agents WHERE agent_id = $1::uuid))",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *conn)
+        .await
+    }
+}
