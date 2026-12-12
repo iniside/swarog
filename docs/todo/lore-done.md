@@ -2,6 +2,13 @@
 
 Last updated: 2026-12-12
 
+- [x] **A repository or branch not found is an answer** (2026-12-12, lore-portal-portal-only step 12c)
+  A merge request on a repository the user cannot open no longer marks Home, Reviews or My locks stale for good; a
+  source branch not found past a cut listing shows "None" on the lock row, not "Unknown". Real failures still mark.
+- [x] **Close-out error pages, names and Retry** (2026-12-12, lore-portal-portal-only step 12a)
+  A page that fails to render is the Failed state page with 500 and the request id; an answer missing its branch or
+  revision is a failure, not a 404; a user `lore.users` does not name shows as "unknown user"; "unknown repository"
+  is lower case; Retry on the stale banner and the state pages is a GET form button, as in `states.html`.
 - [x] **Stale banner for every partial read** (2026-12-12, lore-portal-portal-only step 10d3)
   `portal/src/read_budget.rs` is the one helper for reads under a budget or a deadline; every read the portal leaves
   out or replaces on a failure or a miss marks the page (steps 10d1-10d3, swept from the source). A definite not
