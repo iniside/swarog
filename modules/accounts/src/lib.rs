@@ -526,6 +526,11 @@ fn invalid_client() -> Error {
     Error::unauthorized("invalid client")
 }
 
+/// The answer to a mint for a suspended account (its own suspension or its parent's).
+pub(crate) fn account_suspended() -> Error {
+    Error::unauthorized(accountsapi::ACCOUNT_SUSPENDED)
+}
+
 /// Folds any lower-level error into an `Internal` operation error.
 fn internal<E: std::fmt::Display>(e: E) -> Error {
     Error::internal(e.to_string())
@@ -720,7 +725,8 @@ impl Service {
     }
 
     /// Mints and signs the next access token of family `family_id` for `user_id`
-    /// ([`store::Store::mint_access_tx`]), reading the client's audience and root domains,
+    /// ([`store::Store::mint_access_tx`]), refusing a suspended account with
+    /// [`account_suspended`], reading the client's audience and root domains,
     /// the user's handle and a stale signing key on `conn`, the caller's transaction.
     async fn sign_access(
         &self,
@@ -728,7 +734,10 @@ impl Service {
         user_id: &str,
         family_id: &str,
     ) -> Result<(String, store::MintedAccess), Error> {
-        let minted = self.store.mint_access_tx(conn, family_id).await.map_err(internal)?;
+        let minted = match self.store.mint_access_tx(conn, user_id, family_id).await.map_err(internal)? {
+            store::MintAccess::Minted(minted) => minted,
+            store::MintAccess::Suspended => return Err(account_suspended()),
+        };
         let claims = self.tokens.claims(user_id, family_id, &minted);
         let token = self.tokens.sign(conn, &claims).await.map_err(|e| internal(format!("{e:#}")))?;
         Ok((token, minted))
@@ -1228,6 +1237,42 @@ impl Service {
             .map_err(internal)
     }
 
+    /// Suspends `user_id` on behalf of `by` (`operator:<login>` or
+    /// [`store::SUSPENDED_BY_PARENT`]): under the user row lock and then its agents' rows in
+    /// id order, writes the suspension and one user revocation for the user and each agent,
+    /// which cuts every live access token; families and refresh tokens are kept for
+    /// [`Service::enable_user`]. A repeat is a no-op apart from fresh revocations; an
+    /// unknown user is `NotFound`.
+    pub async fn suspend_user(&self, user_id: &str, by: &str) -> Result<(), Error> {
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        if !store::is_canonical_uuid(user_id) || !self.store.lock_user_row_tx(&mut tx, user_id).await.map_err(internal)? {
+            return Err(Error::not_found("user not found"));
+        }
+        let agents = self.store.agents_of_tx(&mut tx, user_id).await.map_err(internal)?;
+        for agent in &agents {
+            self.store.lock_user_row_tx(&mut tx, &agent.id).await.map_err(internal)?;
+        }
+        self.store.suspend_tx(&mut tx, user_id, by).await.map_err(internal)?;
+        for id in std::iter::once(user_id).chain(agents.iter().map(|a| a.id.as_str())) {
+            self.store
+                .insert_revocation_tx(&mut tx, store::Revocation::User(id))
+                .await
+                .map_err(internal)?;
+        }
+        tx.commit().await.map_err(internal)
+    }
+
+    /// Lifts `user_id`'s own suspension under its row lock, whoever placed it; a parent's
+    /// suspension still refuses its agents. Idempotent; an unknown user is `NotFound`.
+    pub async fn enable_user(&self, user_id: &str) -> Result<(), Error> {
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        if !store::is_canonical_uuid(user_id) || !self.store.lock_user_row_tx(&mut tx, user_id).await.map_err(internal)? {
+            return Err(Error::not_found("user not found"));
+        }
+        self.store.unsuspend_tx(&mut tx, user_id, None).await.map_err(internal)?;
+        tx.commit().await.map_err(internal)
+    }
+
     /// The `{user_id, display_name, handle, identities}` view of one user — shared
     /// by `me` and `link` so both answer with the same read.
     async fn me_view(&self, user_id: &str) -> Result<accountsapi::MeView, Error> {
@@ -1259,23 +1304,30 @@ impl Service {
     /// Refuses `presenter` a token of family `family_id`: on the op path any token of a
     /// confidential client's family, at `/token` one of another client's family, and, when
     /// `rotating` (a rotation or a grace replay), one whose client no longer lists
-    /// `refresh_token`. A reuse outside the grace window passes `rotating = false`, so the
-    /// family's own presenter still kills it after its client dropped the grant. The caller
-    /// rolls back on the refusal, so nothing is consumed or killed.
+    /// `refresh_token`. `rotating` names the family's user on a rotation or a grace replay,
+    /// which is refused first while that user is suspended. A reuse outside the grace window
+    /// passes `None`: it mints nothing, so the family's own presenter still kills it after its
+    /// client dropped the grant or while its user is suspended. The caller rolls back on the
+    /// refusal, so nothing is consumed or killed.
     async fn refresh_allowed_tx(
         &self,
         conn: &mut PgConnection,
         family_id: &str,
         presenter: RefreshPresenter<'_>,
-        rotating: bool,
+        rotating: Option<&str>,
     ) -> Result<(), Error> {
+        if let Some(user_id) = rotating {
+            if self.store.suspended_tx(conn, user_id).await.map_err(internal)? {
+                return Err(account_suspended());
+            }
+        }
         let client = self
             .store
             .family_client_tx(conn, family_id, REFRESH_TOKEN)
             .await
             .map_err(internal)?;
         let allowed = client.is_some_and(|c| {
-            (c.lists_grant || !rotating)
+            (c.lists_grant || rotating.is_none())
                 && match presenter {
                     RefreshPresenter::OpPath => !c.confidential,
                     RefreshPresenter::Client(client_id) => c.client_id == client_id,
@@ -1331,7 +1383,7 @@ impl Service {
             store::RefreshVerdict::Rotate {
                 user_id,
                 family_id,
-            } => match self.refresh_allowed_tx(&mut tx, &family_id, presenter, true).await {
+            } => match self.refresh_allowed_tx(&mut tx, &family_id, presenter, Some(&user_id)).await {
                 Ok(()) => {
                     self.complete_rotation_tx(&mut tx, &user_id, &family_id, &refresh_token, successor)
                         .await
@@ -1345,7 +1397,7 @@ impl Service {
                 user_id,
                 family_id,
                 successor,
-            } => match self.refresh_allowed_tx(&mut tx, &family_id, presenter, true).await {
+            } => match self.refresh_allowed_tx(&mut tx, &family_id, presenter, Some(&user_id)).await {
                 Ok(()) => {
                     self.issue_access_in_family_tx(&mut tx, &user_id, &family_id, successor)
                         .await
@@ -1356,7 +1408,7 @@ impl Service {
                 }
             },
             store::RefreshVerdict::Revoke { family_id } => {
-                if let Err(err) = self.refresh_allowed_tx(&mut tx, &family_id, presenter, false).await {
+                if let Err(err) = self.refresh_allowed_tx(&mut tx, &family_id, presenter, None).await {
                     tx.rollback().await.ok();
                     return Err(err);
                 }

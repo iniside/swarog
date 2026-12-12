@@ -29,6 +29,7 @@ mod registration_gate;
 mod revoke;
 mod service_tokens;
 mod signing_keys;
+mod suspension;
 mod token;
 mod token_verifier;
 mod tokens;

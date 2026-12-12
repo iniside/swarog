@@ -59,6 +59,9 @@ pub(crate) enum TokenError {
     AccessDenied,
     /// RFC 8628 §3.5: the device code expired, or its approving browser session ended.
     ExpiredToken,
+    /// The subject's account or its parent is suspended: `invalid_grant` described by
+    /// [`accountsapi::ACCOUNT_SUSPENDED`].
+    AccountSuspended,
     /// The database failed; never folded into a client error.
     Unavailable,
     /// authz answered a list-only token (`authzapi::ResourceAccess::Listing`) for one resource,
@@ -71,7 +74,7 @@ impl IntoResponse for TokenError {
         let (status, error) = match self {
             TokenError::InvalidRequest => (StatusCode::BAD_REQUEST, "invalid_request"),
             TokenError::InvalidClient { .. } => (StatusCode::UNAUTHORIZED, "invalid_client"),
-            TokenError::InvalidGrant => (StatusCode::BAD_REQUEST, "invalid_grant"),
+            TokenError::InvalidGrant | TokenError::AccountSuspended => (StatusCode::BAD_REQUEST, "invalid_grant"),
             TokenError::UnauthorizedClient => (StatusCode::BAD_REQUEST, "unauthorized_client"),
             TokenError::UnsupportedGrantType => (StatusCode::BAD_REQUEST, "unsupported_grant_type"),
             TokenError::InvalidScope => (StatusCode::BAD_REQUEST, "invalid_scope"),
@@ -83,7 +86,13 @@ impl IntoResponse for TokenError {
             TokenError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable"),
             TokenError::ListOnly => (StatusCode::INTERNAL_SERVER_ERROR, "server_error"),
         };
-        let mut resp = no_store((status, Json(serde_json::json!({ "error": error }))).into_response());
+        let body = match self {
+            TokenError::AccountSuspended => {
+                serde_json::json!({ "error": error, "error_description": accountsapi::ACCOUNT_SUSPENDED })
+            }
+            _ => serde_json::json!({ "error": error }),
+        };
+        let mut resp = no_store((status, Json(body)).into_response());
         if self == (TokenError::InvalidClient { basic: true }) {
             resp.headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"accounts\""));
@@ -104,11 +113,12 @@ pub(crate) fn unavailable(what: &str, e: impl std::fmt::Display) -> TokenError {
     TokenError::Unavailable
 }
 
-/// A failure of the mint core or the rotation: a store failure is 503, every refusal
-/// `invalid_grant`.
+/// A failure of the mint core or the rotation: a store failure is 503, a suspended account
+/// [`TokenError::AccountSuspended`], every other refusal `invalid_grant`.
 fn grant_error(what: &str, e: Error) -> TokenError {
     match e.status {
         Status::Internal | Status::Unavailable => unavailable(what, e),
+        Status::Unauthorized if e.msg == accountsapi::ACCOUNT_SUSPENDED => TokenError::AccountSuspended,
         _ => TokenError::InvalidGrant,
     }
 }
@@ -363,7 +373,9 @@ async fn exchange_grant(
 /// client delete nor a Revoke all, which take those rows FOR UPDATE in the same order, can
 /// deadlock with it. Each of them deletes what it revokes, so a row gone here is a revocation
 /// committed after [`Tokens::verify_subject`] read the token state: `invalid_grant`, as is a
-/// client that no longer lists the grant. Then [`refuse_unsafe_audience`].
+/// client that no longer lists the grant. A suspension keeps both rows, and its
+/// `suspend_user` holds the user row FOR UPDATE, so the suspension check after the lock sees
+/// one committed before it. Then [`refuse_unsafe_audience`].
 async fn mint_exchange_tx(
     svc: &Service,
     conn: &mut PgConnection,
@@ -387,6 +399,14 @@ async fn mint_exchange_tx(
         .map_err(|e| unavailable("exchange subject lock", e))?;
     if !held {
         return Err(TokenError::InvalidGrant);
+    }
+    let suspended = svc
+        .store
+        .suspended_tx(conn, &subject.sub)
+        .await
+        .map_err(|e| unavailable("exchange suspension check", e))?;
+    if suspended {
+        return Err(TokenError::AccountSuspended);
     }
     refuse_unsafe_audience(svc, conn, &answer.audience).await?;
     svc.tokens
@@ -701,7 +721,7 @@ pub(crate) async fn mint_code<'a>(
 /// too), then the client row and the user row FOR KEY SHARE, the order of every login.
 /// The client must list the grant's name. After the user's key share it re-reads the
 /// grant's row in its own table, which a reset or Revoke all that held the user first has
-/// deleted, so no grant redeemed before one mints after it.
+/// deleted, so no grant redeemed before one mints after it, and refuses a suspended user.
 async fn mint_code_tx(
     svc: &Service,
     conn: &mut PgConnection,
@@ -722,6 +742,9 @@ async fn mint_code_tx(
     };
     if !svc.store.key_share_user_tx(conn, code.user_id).await.map_err(internal)? {
         return Err(invalid_grant());
+    }
+    if svc.store.suspended_tx(conn, code.user_id).await.map_err(internal)? {
+        return Err(crate::account_suspended());
     }
     if !svc.store.redeemed_grant_kept_tx(conn, code).await.map_err(internal)? {
         return Err(invalid_grant());

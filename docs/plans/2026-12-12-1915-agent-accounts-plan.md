@@ -167,6 +167,11 @@ op exposes it. (c) `lib.rs`, `store.rs`, `web/token.rs`, `tests/suspension.rs`: 
 is consumed (password, refresh, authorization code, device, exchange of a pre-suspension token including a suspension committed between verify and lock, revocation in
 `token_state`), enable restores refresh, a parent's suspension refuses its agent. (d) core-implementer, opus, effort medium.
 
+Errata (step 2 as landed): the refusal message is `accountsapi::ACCOUNT_SUSPENDED` (a new constant in
+`api/accounts/api`); at `/token` it is `400 invalid_grant` with that constant as `error_description`.
+A refresh replayed outside the grace window skips the suspension check: it mints nothing and still kills
+its family.
+
 ### Step 3: `AgentAccounts` contract, create and list [opus]
 
 (a) New trait `accountsapi::AgentAccounts` (`#[rpc(prefix = "accounts")]`, `#[http] auth = "user"`,

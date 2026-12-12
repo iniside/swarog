@@ -142,6 +142,13 @@ pub(crate) struct MintedAccess {
     pub(crate) handle: String,
 }
 
+/// The outcome of [`Store::mint_access_tx`].
+pub(crate) enum MintAccess {
+    Minted(MintedAccess),
+    /// The user or its parent is suspended ([`Store::suspended_tx`]); nothing was stamped.
+    Suspended,
+}
+
 /// The ONE rendering of a `"Name#1234"` handle.
 pub(crate) fn render_handle(display_name: &str, discriminator: &str) -> String {
     format!("{display_name}#{discriminator}")
@@ -952,8 +959,9 @@ impl Store {
         .await
     }
 
-    /// Stamps the access token family `family_id` mints next, on the caller's tx: answers its
-    /// [`MintedAccess`], and moves the family's `access_expires_at` to that token's `exp`. A
+    /// Stamps the access token family `family_id` mints next for `user_id`, on the caller's tx:
+    /// [`MintAccess::Suspended`] with nothing stamped while `user_id` is suspended
+    /// ([`Store::suspended_tx`]), else its [`MintedAccess`], and moves the family's `access_expires_at` to that token's `exp`. A
     /// vanished family surfaces as `RowNotFound`.
     ///
     /// `iat` is the database clock in whole seconds, raised past every live user and
@@ -966,8 +974,12 @@ impl Store {
     pub async fn mint_access_tx(
         &self,
         conn: &mut PgConnection,
+        user_id: &str,
         family_id: &str,
-    ) -> Result<MintedAccess, sqlx::Error> {
+    ) -> Result<MintAccess, sqlx::Error> {
+        if self.suspended_tx(&mut *conn, user_id).await? {
+            return Ok(MintAccess::Suspended);
+        }
         let (client_id, iat, audience, root_domains, display_name, discriminator): MintRow = sqlx::query_as(
             "WITH mint AS ( \
                SELECT f.id, c.audience, c.root_domains, p.display_name, p.discriminator, greatest( \
@@ -996,7 +1008,7 @@ impl Store {
         .fetch_one(&mut *conn)
         .await?;
         let handle = render_handle(&display_name, &discriminator);
-        Ok(MintedAccess { client_id, iat, audience, root_domains, handle })
+        Ok(MintAccess::Minted(MintedAccess { client_id, iat, audience, root_domains, handle }))
     }
 
     /// Inserts the first refresh token of family `family_id` on the caller's tx: the only
