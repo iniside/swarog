@@ -572,7 +572,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Repository sub-items | C | Stored pins (module: owner's call); B fallback: first N rows of `lore.list` (hypothesis: meaning) | `UILayout/portal/index.html:32-34` |
 | Review requested / Mine counts | B | Two `review.list` calls with `reviewer_id` / `author_id` | `api/review/api/src/lib.rs:259-268` |
 | My locks count | B | Walk the `lore.myLocks` pages (C for a count op) | `portal/src/gateway.rs:381` |
-| Display name + login | B | `accounts.me` at sign-in, name kept in the session | `api/accounts/api/src/lib.rs:510`; `portal/src/session.rs:50` |
+| Display name + login | C: accounts (owner, 2026-12-12) | A user-set display name and a show-as choice ("Profile fields beyond the handle", `docs/todo/accounts.md`); today's `display_name` is the handle's base | `api/accounts/api/src/lib.rs:510`; `portal/src/session.rs:50` |
 | Search | D | No search RPC in Lore; MR text query and people lookup would be C | `thin_client.proto:12-23` |
 | Bell menu | B | Newest `notifications.list` rows in a dropdown | `portal/src/browse_pages.rs:44-57` |
 

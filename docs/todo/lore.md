@@ -443,10 +443,10 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   Lore has no search RPC (its thin-client service is ContentDiff, RevisionInfo, RevisionDiff, RevisionTree).
   Mockup `index.html:30,32-34,56`; portal `shell.html:29,53-56`. No search read is designed.
   [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
-- [ ] **Shell: My locks count and display name** [B]
-  Mockup `index.html:42,47-50`; portal `shell.html:39,46-49` (handle only). `loreapi::UserProfile` already returns
-  `display_name` (`api/lore/api/src/lib.rs:141-147`); the portal's account keeps only id and handle
-  (`portal/src/gateway.rs:156`). [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
+- [ ] **Shell: My locks count and display name** [B, C: accounts for the display name]
+  Mockup `index.html:42,47-50`; portal `shell.html:39,46-49` (handle only). The display name waits for
+  "Profile fields beyond the handle" in `docs/todo/accounts.md` (owner, 2026-12-12): today's `display_name` is the
+  handle's base, not a name the user sets. [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
 - [ ] **Repository header: access badge and Locks tab count** [B]
   Mockup `repo-files.html:78,89`; portal `repo.html:25,38`. The portal derives only `manages()` from
   `Repository.actions` (`portal/src/lore/mod.rs:139-140`), so a read/write/admin label needs a mapping;

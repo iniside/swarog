@@ -30,6 +30,12 @@ _None._
   modules/accounts/src (Grep, lower bound); the display name is immutable.
   Source: docs/roadmap/feature-tracker.md:146 @ fd797b3a (2026-09-06); see
   docs/plans/2026-09-05-1921-friends-module-plan.md:589.
+  Owner, 2026-12-12: a user sets their own display name and chooses whether others see them under it or under
+  their handle. `accounts.users.display_name` (`modules/accounts/src/lib.rs:196`) is the base of the permanent
+  `Name#1234` handle (`accounts.handles`), so the free name is a separate, non-unique, editable field beside it,
+  with a user op to set both and `me`, `Directory` and `lore.users` answering the name to show; mentions and
+  reviewer handles stay on the handle. Names already copied into events (e.g. `actor_handle`) keep the old one.
+  The Lore portal's sidebar foot (display name + login) waits for it.
 - [ ] **`user.promoted` `from_provider` is the constant `guest`**
   ACCOUNTS-14. modules/accounts/src/lib.rs:562 sets `from_provider: GUEST`; only
   guest accounts are promotable today. Source: modules/accounts/src/lib.rs:562
