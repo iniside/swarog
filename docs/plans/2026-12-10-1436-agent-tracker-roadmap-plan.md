@@ -279,7 +279,7 @@ F1.6 → F1.7.
   another schema (today `IF NOT EXISTS` passes silently and the first trigram query fails).
 - Lane: core-implementer, top tier, one per step.
 
-### F1.3 Vocabulary admin page
+### F1.3 Vocabulary admin page (done 2026-12-12)
 - Expected steps: (1) Provider backend in `modules/tracker` (pattern
   `modules/config/src/admin.rs`, wallet currencies): add, rename, archive, remap global
   types/flags/priorities with hard caps; (2) the view from existing primitives.

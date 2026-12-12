@@ -1,6 +1,6 @@
 # Tracker F1.3: vocabulary admin page
 
-Status: approved 2026-12-12
+Status: done
 
 ## Context
 
