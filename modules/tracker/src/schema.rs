@@ -24,6 +24,10 @@ use crate::purge_schema::PURGE_DDL;
 /// a VOLATILE function reads a fresh snapshot, so the sweep's delete sees what committed while it
 /// waited for a lock.
 ///
+/// A vocabulary row's `version` is bumped by every edit of that row, the compare-and-set of the
+/// operator's vocabulary page. Its name and description CHECKs repeat the caps of
+/// `vocabulary_store.rs`.
+///
 /// A project's delete is `tracker.delete_project`, so whatever refers to its items goes in that one
 /// transaction: their comments by cascade, and every link from or to one of them, which has no foreign
 /// key. Its `FOR UPDATE` waits for every write holding the row `FOR KEY SHARE` or `FOR NO KEY UPDATE`.
@@ -65,24 +69,33 @@ CREATE TABLE IF NOT EXISTS tracker.areas (
 );
 
 CREATE TABLE IF NOT EXISTS tracker.types (
-    name        text     CONSTRAINT types_pkey PRIMARY KEY,
-    description text     NOT NULL DEFAULT '',
+    name        text     CONSTRAINT types_pkey PRIMARY KEY
+                         CONSTRAINT types_name_check CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
+    description text     NOT NULL DEFAULT ''
+                         CONSTRAINT types_description_check CHECK (octet_length(description) <= 512),
     position    smallint NOT NULL,
-    archived    boolean  NOT NULL DEFAULT false
+    archived    boolean  NOT NULL DEFAULT false,
+    version     integer  NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS tracker.flags (
-    name        text     CONSTRAINT flags_pkey PRIMARY KEY,
-    description text     NOT NULL DEFAULT '',
+    name        text     CONSTRAINT flags_pkey PRIMARY KEY
+                         CONSTRAINT flags_name_check CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
+    description text     NOT NULL DEFAULT ''
+                         CONSTRAINT flags_description_check CHECK (octet_length(description) <= 512),
     position    smallint NOT NULL,
-    archived    boolean  NOT NULL DEFAULT false
+    archived    boolean  NOT NULL DEFAULT false,
+    version     integer  NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS tracker.priorities (
-    name        text     CONSTRAINT priorities_pkey PRIMARY KEY,
-    description text     NOT NULL DEFAULT '',
+    name        text     CONSTRAINT priorities_pkey PRIMARY KEY
+                         CONSTRAINT priorities_name_check CHECK (name ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
+    description text     NOT NULL DEFAULT ''
+                         CONSTRAINT priorities_description_check CHECK (octet_length(description) <= 512),
     position    smallint NOT NULL,
-    archived    boolean  NOT NULL DEFAULT false
+    archived    boolean  NOT NULL DEFAULT false,
+    version     integer  NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS tracker.purged_users (
@@ -159,7 +172,7 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
 ON CONFLICT (name) DO NOTHING;"#;
 
 /// Columns added to a table after its first release; `migrate` refuses a table without one.
-pub(crate) const ADDED_COLUMNS: [(&str, &str); 11] = [
+pub(crate) const ADDED_COLUMNS: [(&str, &str); 15] = [
     ("projects", "next_n"),
     ("items", "on_behalf_of_deleted"),
     ("items", "decision_subject"),
@@ -171,6 +184,10 @@ pub(crate) const ADDED_COLUMNS: [(&str, &str); 11] = [
     ("items", "claim_expires_at"),
     ("item_history", "on_behalf_of_deleted"),
     ("decisions", "n"),
+    ("types", "version"),
+    ("flags", "version"),
+    ("priorities", "version"),
+    ("item_history", "operator"),
 ];
 
 /// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`]. An absent table passes;

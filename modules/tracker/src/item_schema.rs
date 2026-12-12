@@ -2,7 +2,8 @@
 //! project row's `next_n`, bumped under that row's lock only after every check passed, so a refused
 //! create takes no number. `on_behalf_of_deleted` marks an `on_behalf_of` the purge sweep
 //! cleared, in `items` and in `item_history`. `item_history` keeps one row per version: the
-//! writer (NULL for a deleted user or the purge sweep), the reason and the field changes as
+//! writer (NULL for a deleted user or the purge sweep; NULL with `operator`, the operator's login,
+//! for an operator's vocabulary remap), the reason and the field changes as
 //! `{"field": [old, new]}`, a user only as an id under `owner`, `delegate`, `claimed_by` or
 //! `claimed_for`. `decision_subject` is set exactly while the item is `needs-decision`. `search` is
 //! the title and body under the `simple` text search configuration, which stems nothing.
@@ -76,7 +77,10 @@ CREATE TABLE IF NOT EXISTS tracker.item_history (
     at           timestamptz NOT NULL DEFAULT now(),
     reason       text        NOT NULL,
     changes      jsonb       NOT NULL,
-    CONSTRAINT item_history_pkey PRIMARY KEY (item_id, version)
+    operator     text,
+    CONSTRAINT item_history_pkey PRIMARY KEY (item_id, version),
+    CONSTRAINT item_history_operator_check CHECK (
+        operator IS NULL OR (actor IS NULL AND octet_length(operator) BETWEEN 1 AND 128))
 );
 
 -- The one SQL statement of who reads a project's items, the twin of `service::readable`: a granted

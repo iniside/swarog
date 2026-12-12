@@ -1,6 +1,9 @@
 use sqlx::PgPool;
 
 use crate::schema::migrate;
+use crate::vocabulary_store::{
+    valid_description, valid_name, Kind, MAX_DESCRIPTION_BYTES, MAX_FLAGS, MAX_NAME_BYTES, MAX_PRIORITIES, MAX_TYPES,
+};
 
 pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -218,6 +221,76 @@ async fn item_checks_match_the_contract_limits() {
     let subject = "s".repeat(trackerapi::MAX_SUBJECT_BYTES + 1);
     let err = insert_decision_item(&pool, "t", "", 0, needs, "", Some(&subject)).await.unwrap_err();
     assert_eq!(err, "items_decision_subject_check");
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+}
+
+/// A vocabulary insert; the refusing constraint's name on error.
+async fn insert_vocabulary(pool: &PgPool, kind: Kind, name: &str, description: &str) -> Result<(), String> {
+    let sql = format!("INSERT INTO {} (name, description, position) VALUES ($1, $2, 99)", kind.table());
+    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(name).bind(description).execute(pool).await
+        .map(|_| ())
+        .map_err(|e| e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default().to_owned())
+}
+
+/// A history row of a fresh item, with an actor or none; the refusing constraint's name on error.
+async fn insert_history(pool: &PgPool, actor: bool, operator: Option<&str>) -> Result<(), String> {
+    sqlx::query(
+        "WITH p AS (INSERT INTO tracker.projects (id, key, name, registered_by) \
+                    VALUES (gen_random_uuid(), translate(substr(md5(random()::text), 1, 9), '0123456789abcdef', 'ABCDEFGHIJKLMNOP'), \
+                            'n', gen_random_uuid()) RETURNING id), \
+              i AS (INSERT INTO tracker.items (id, project_id, n, title, type, state) \
+                    SELECT gen_random_uuid(), p.id, 1, 't', 'bug', 'open' FROM p RETURNING id) \
+         INSERT INTO tracker.item_history (item_id, version, actor, reason, changes, operator) \
+         SELECT i.id, 2, CASE WHEN $1 THEN gen_random_uuid() END, 'remap', '{}', $2 FROM i",
+    ).bind(actor).bind(operator).execute(pool).await
+        .map(|_| ())
+        .map_err(|e| e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default().to_owned())
+}
+
+#[tokio::test]
+async fn vocabulary_and_history_checks_match_the_caps() {
+    let _lock = DB_LOCK.lock().await;
+    let pool = pool().await;
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    let longest = "a".repeat(MAX_NAME_BYTES);
+    let too_long = "a".repeat(MAX_NAME_BYTES + 1);
+    let names = ["x", "0-9", "a-", "re-name2", &longest, "", "-a", "Bug", "a_b", "a b", "é", &too_long];
+    for kind in Kind::ALL {
+        let table = kind.table().trim_start_matches("tracker.");
+        for name in names {
+            let inserted = insert_vocabulary(&pool, kind, name, "").await;
+            if valid_name(name) {
+                inserted.unwrap_or_else(|e| panic!("{table} refused {name:?}: {e}"));
+            } else {
+                assert_eq!(inserted.unwrap_err(), format!("{table}_name_check"), "{name:?}");
+            }
+        }
+        let description = "d".repeat(MAX_DESCRIPTION_BYTES);
+        assert!(valid_description(&description));
+        insert_vocabulary(&pool, kind, "longest-description", &description).await.unwrap();
+        let description = "é".repeat(MAX_DESCRIPTION_BYTES / 2 + 1);
+        assert!(!valid_description(&description));
+        let err = insert_vocabulary(&pool, kind, "too-long-description", &description).await.unwrap_err();
+        assert_eq!(err, format!("{table}_description_check"));
+        let version: i32 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT version FROM {} WHERE name = 'x'", kind.table())))
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(version, 1);
+        assert_eq!(Kind::parse(kind.as_str()), Some(kind));
+    }
+    assert_eq!(Kind::parse("types"), None);
+    assert_eq!(Kind::ALL.map(Kind::cap), [MAX_TYPES, MAX_FLAGS, MAX_PRIORITIES]);
+
+    let operator = "o".repeat(controlplane::MAX_OPERATOR_BYTES);
+    insert_history(&pool, false, Some(&operator)).await.unwrap();
+    insert_history(&pool, true, None).await.unwrap();
+    insert_history(&pool, false, None).await.unwrap();
+    let operator = "o".repeat(controlplane::MAX_OPERATOR_BYTES + 1);
+    for (actor, operator) in [(false, Some(operator.as_str())), (false, Some("")), (true, Some("admin"))] {
+        let err = insert_history(&pool, actor, operator).await.unwrap_err();
+        assert_eq!(err, "item_history_operator_check", "{actor} {operator:?}");
+    }
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
 }
