@@ -1,5 +1,5 @@
 //! The text file page's changed-line highlight over the fake loreserver: the lines the file's latest revision changed
-//! from its parent, on the branch and pinned by `?rev=`, with the footer saying what they mean; none for a first
+//! from its parent, on the branch, pinned by `?rev=` and across a rename, with the footer saying what they mean; none for a first
 //! revision, a parent read that fails, runs late, is binary or past the content cap, a change that does not end at
 //! the shown content, and a copy;
 //! and the line diff itself, none past its deadline.
@@ -103,6 +103,20 @@ async fn the_text_page_highlights_the_lines_the_files_latest_revision_changed_on
         assert_eq!(body.matches(r#"class="hl""#).count(), 2, "{query}: {body}");
         assert!(body.contains(FOOTER), "{query}: {body}");
     }
+}
+
+#[tokio::test]
+async fn a_file_renamed_and_edited_in_its_latest_revision_highlights_the_lines_it_changed() {
+    let fake = edited(true);
+    if let Some(DiffPayload::Change(change)) = &mut fake.state.lock().unwrap().diff[0].payload {
+        change.action = Action::Move as i32;
+        change.path_from = "old-notes.txt".to_string();
+    }
+    let body = notes(&fake, "").await;
+    for (n, changed) in [(1, false), (2, true), (3, false), (4, false), (5, true)] {
+        assert!(body.contains(&row(n, changed)), "line {n}: {body}");
+    }
+    assert!(body.contains(FOOTER), "{body}");
 }
 
 #[tokio::test]
