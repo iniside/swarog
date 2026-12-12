@@ -26,7 +26,8 @@ impl Seen {
 }
 
 /// Serves the canned (status, body) answers in order, one per connection, and sends back each
-/// request it read. A body starting with `{` goes out as JSON, any other as `text/plain`.
+/// request it read. A body starting with `{` goes out as JSON, any other as `text/plain`. Status
+/// 0 reads the request and closes the connection without an answer (a lost response).
 pub fn stub(answers: Vec<(u16, &'static str)>) -> (String, mpsc::Receiver<Seen>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().expect("addr"));
@@ -57,13 +58,19 @@ pub fn stub(answers: Vec<(u16, &'static str)>) -> (String, mpsc::Receiver<Seen>)
             reader.read_exact(&mut request_body).expect("body");
             let content_type = if body.starts_with('{') { "application/json" } else { "text/plain; charset=utf-8" };
             let mut stream = reader.into_inner();
+            let seen = Seen { line: line.trim_end().to_string(), headers, body: String::from_utf8(request_body).expect("utf-8") };
+            if status == 0 {
+                drop(stream);
+                let _ = sent.send(seen);
+                continue;
+            }
             write!(
                 stream,
                 "HTTP/1.1 {status} Stub\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )
             .expect("answer");
-            let _ = sent.send(Seen { line: line.trim_end().to_string(), headers, body: String::from_utf8(request_body).expect("utf-8") });
+            let _ = sent.send(seen);
         }
     });
     (base, received)

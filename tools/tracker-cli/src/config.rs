@@ -144,16 +144,32 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Fail> {
     }
 }
 
-/// Writes through a temporary file and a rename, so a parallel reader never sees half a file.
+/// Writes through a temporary file, synced and renamed, so a parallel reader never sees half a
+/// file and a crash never leaves an empty one. On Unix the file is private (0600).
 pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), Fail> {
     let io = |err: std::io::Error| Fail::failed(format!("{}: {err}", path.display()));
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(io)?;
+        create_dirs(dir).map_err(io)?;
     }
     let bytes = serde_json::to_vec_pretty(value).map_err(|err| Fail::failed(format!("{}: {err}", path.display())))?;
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, bytes).map_err(io)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&tmp).map_err(io)?;
+    file.write_all(&bytes).and_then(|()| file.sync_all()).map_err(io)?;
+    drop(file);
     fs::rename(&tmp, path).map_err(io)
+}
+
+/// Creates `dir` and its missing parents; on Unix each created directory is private (0700).
+pub fn create_dirs(dir: &Path) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
 }
 
 /// Profile names become file names: letters, digits, `.`, `_` and `-`, not starting with `.`.

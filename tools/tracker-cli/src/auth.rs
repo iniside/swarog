@@ -4,24 +4,32 @@
 //! reused outside the server's grace window kills the whole family. So one process refreshes at
 //! a time: it takes the profile's lock file, re-reads the token file, and refreshes only when no
 //! other process already did. A lock older than [`STALE_LOCK_SECS`] is taken over, so a crashed
-//! holder never blocks the profile.
+//! holder never blocks the profile, and a waiter gives up after [`LOCK_DEADLINE`].
+//!
+//! The holder must finish inside the stale age, or a waiter takes over with the token the server
+//! already rotated: the HTTP timeout ([`crate::http::TIMEOUT`]) times the two attempts of
+//! [`refresh_grant`] stays below [`STALE_LOCK_SECS`].
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::config::{read_json, write_json, Profile, Store};
+use crate::config::{create_dirs, read_json, write_json, Profile, Store};
 use crate::Fail;
 
 /// An access token with less than this left is refreshed before use.
 pub const REFRESH_MARGIN_SECS: u64 = 60;
 pub const STALE_LOCK_SECS: u64 = 30;
+/// A waiter that still has no lock after this fails, naming the lock file: a lock whose `at` lies
+/// in the future (the clock moved back) or that keeps failing to read is never taken over.
+pub const LOCK_DEADLINE: Duration = Duration::from_secs(STALE_LOCK_SECS + 10);
 const LOCK_POLL: Duration = Duration::from_millis(50);
+const _: () = assert!(2 * crate::http::TIMEOUT.as_secs() < STALE_LOCK_SECS);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tokens {
@@ -60,7 +68,7 @@ pub fn bearer(store: &Store, name: &str, profile: &Profile, http: &reqwest::bloc
     if seen.fresh(now_secs()) {
         return Ok(seen.access_token);
     }
-    let _lock = Lock::acquire(&store.lock_path(name))?;
+    let _lock = Lock::acquire(&store.lock_path(name), LOCK_DEADLINE)?;
     let current = load(store, name)?.ok_or_else(|| not_logged_in(name))?;
     if current.fresh(now_secs()) {
         return Ok(current.access_token);
@@ -81,12 +89,19 @@ struct TokenAnswer {
     refresh_token: Option<String>,
 }
 
+/// The refresh grant. A transport failure (no answer, or an answer cut off) is retried once at
+/// once: the server may have rotated the token and lost only the answer, and the retry with the
+/// same token lands inside its reuse grace window, while a waiter taking the lock over later would not.
 fn refresh_grant(http: &reqwest::blocking::Client, profile: &Profile, name: &str, refresh: &str) -> Result<Tokens, Fail> {
     let url = format!("{}/accounts/oidc/token", profile.gateway);
     let form = [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", profile.client_id.as_str())];
-    let response = http.post(&url).form(&form).send().map_err(|err| Fail::failed(format!("no answer from {url}: {err}")))?;
-    let status = response.status().as_u16();
-    let text = response.text().map_err(|err| Fail::Failed { status: Some(status), message: format!("unreadable answer: {err}") })?;
+    let attempt = || -> Result<(u16, String), String> {
+        let response = http.post(&url).form(&form).send().map_err(|err| format!("no answer from {url}: {err}"))?;
+        let status = response.status().as_u16();
+        let text = response.text().map_err(|err| format!("unreadable answer from {url} (HTTP {status}): {err}"))?;
+        Ok((status, text))
+    };
+    let (status, text) = attempt().or_else(|_| attempt()).map_err(Fail::failed)?;
     if !(200..300).contains(&status) {
         return Err(Fail::Failed {
             status: Some(status),
@@ -106,27 +121,41 @@ struct Lock {
 }
 
 impl Lock {
-    fn acquire(path: &Path) -> Result<Lock, Fail> {
+    fn acquire(path: &Path, deadline: Duration) -> Result<Lock, Fail> {
         let io = |err: std::io::Error| Fail::failed(format!("{}: {err}", path.display()));
         if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(io)?;
+            create_dirs(dir).map_err(io)?;
         }
+        let started = Instant::now();
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         loop {
             let content = json!({ "pid": std::process::id(), "at": now_secs(), "nonce": nonce.to_string() }).to_string();
             match OpenOptions::new().write(true).create_new(true).open(path) {
                 Ok(mut file) => {
-                    file.write_all(content.as_bytes()).map_err(io)?;
+                    if let Err(err) = file.write_all(content.as_bytes()) {
+                        drop(file);
+                        let _ = fs::remove_file(path);
+                        return Err(io(err));
+                    }
                     return Ok(Lock { path: path.to_path_buf(), content });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                     // Two processes taking over the same stale lock can both end up refreshing;
                     // the server's reuse grace window absorbs that pair.
+                    // Between the re-read and the removal another process can take over and be
+                    // removed in turn; that is the same pair, absorbed the same way.
                     if let Some(stale) = stale_content(path) {
                         if fs::read_to_string(path).ok().as_deref() == Some(stale.as_str()) {
                             let _ = fs::remove_file(path);
                         }
                         continue;
+                    }
+                    if started.elapsed() >= deadline {
+                        return Err(Fail::failed(format!(
+                            "the refresh lock {} is still held after {}s: remove it if no tracker process is refreshing",
+                            path.display(),
+                            deadline.as_secs()
+                        )));
                     }
                     thread::sleep(LOCK_POLL);
                 }

@@ -137,3 +137,16 @@ impl Profile {
         self
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn written_files_and_created_dirs_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let path = dir.path.join("fresh").join("tokens").join("me.json");
+    write_json(&path, &json!({ "a": 1 })).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(path.parent().unwrap()), 0o700);
+    assert_eq!(mode(&dir.path.join("fresh")), 0o700);
+}

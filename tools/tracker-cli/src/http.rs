@@ -10,7 +10,9 @@ use crate::config::{self, Profile, Store};
 use crate::routes::Route;
 use crate::{auth, Ctx, Fail};
 
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// Well below the refresh lock's stale age (`auth::STALE_LOCK_SECS`): a refresh and its one
+/// retry must end before a waiter may take the lock over.
+pub const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]

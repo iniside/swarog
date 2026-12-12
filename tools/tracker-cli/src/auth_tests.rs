@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::test_support::{profile, stub, TempDir};
@@ -81,6 +81,34 @@ fn a_stale_lock_is_taken_over() {
     assert_eq!(bearer(&store, "me", &profile, &crate::http::client().unwrap()).unwrap(), "access-2");
     assert_eq!(seen.recv_timeout(WAIT).unwrap().line, "POST /accounts/oidc/token HTTP/1.1");
     assert!(!store.lock_path("me").exists());
+}
+
+#[test]
+fn a_lost_refresh_answer_is_retried_at_once_with_the_same_token() {
+    let (base, seen) = stub(vec![(0, ""), (200, ROTATED)]);
+    let dir = TempDir::new();
+    let (store, profile) = setup(&dir, &base, now_secs().saturating_sub(5));
+    assert_eq!(bearer(&store, "me", &profile, &crate::http::client().unwrap()).unwrap(), "access-2");
+    for _ in 0..2 {
+        assert!(seen.recv_timeout(WAIT).unwrap().body.contains("refresh_token=refresh-1"));
+    }
+    let written = load(&store, "me").unwrap().unwrap();
+    assert_eq!((written.access_token.as_str(), written.refresh_token.as_deref()), ("access-2", Some("refresh-2")));
+    assert!(!store.lock_path("me").exists());
+}
+
+#[test]
+fn a_lock_from_the_future_fails_after_the_deadline_naming_the_lock() {
+    let dir = TempDir::new();
+    let store = dir.store();
+    write_lock(&store, now_secs() + 3600);
+    let path = store.lock_path("me");
+    let started = Instant::now();
+    let fail = Lock::acquire(&path, Duration::from_millis(300)).err().expect("the lock was taken");
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    let shown = path.display().to_string();
+    assert!(matches!(&fail, Fail::Failed { status: None, message } if message.contains(&shown)), "{fail:?}");
+    assert!(path.exists(), "a waiter that gave up removed the holder's lock");
 }
 
 #[test]
