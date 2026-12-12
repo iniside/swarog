@@ -18,17 +18,53 @@ pub(crate) struct User {
     pub(crate) csrf: String,
     /// The inbox's unread count for the shell's bell; none when it could not be read. 0 and none draw no badge.
     pub(crate) unread: Option<i64>,
+    /// The bell's popover: the newest unread notifications. None draws the bell as a plain link to the notifications
+    /// page (a failed read, or the notifications page itself).
+    pub(crate) bell: Option<Bell>,
+}
+
+/// The shell bell's popover: up to [`BELL_ROWS`] unread notifications, newest first.
+#[derive(Serialize)]
+pub(crate) struct Bell {
+    pub(crate) rows: Vec<BellRow>,
+    /// The newest row's position, the `up_to` of the popover's Mark all as read; empty when there is no row.
+    pub(crate) newest: String,
+}
+
+/// How many unread notifications the bell's popover lists.
+pub(crate) const BELL_ROWS: i64 = 4;
+
+/// One line of the bell's popover.
+#[derive(Serialize)]
+pub(crate) struct BellRow {
+    /// The notification's kind, which picks its icon.
+    pub(crate) kind: String,
+    /// The icon's tone: `info`, `accent`, `ok`, `warn` or empty.
+    pub(crate) tone: &'static str,
+    pub(crate) actor: String,
+    /// What happened, after the actor.
+    pub(crate) verb: String,
+    /// The merge request's number, 0 for none.
+    pub(crate) number: i64,
+    /// "3 h ago"; empty when the module sent no time.
+    pub(crate) when: String,
 }
 
 impl User {
     /// The user `handle` is, with the CSRF token their sign-out form posts.
     pub(crate) fn new(handle: &str, csrf: &str) -> Self {
-        User { handle: handle.to_string(), initials: initials(handle), csrf: csrf.to_string(), unread: None }
+        User { handle: handle.to_string(), initials: initials(handle), csrf: csrf.to_string(), unread: None, bell: None }
     }
 
     /// The user with the inbox's unread count `unread` (none: unknown).
     pub(crate) fn with_unread(mut self, unread: Option<i64>) -> Self {
         self.unread = unread;
+        self
+    }
+
+    /// The user with the bell's popover `bell` (none: the bell is a plain link).
+    pub(crate) fn with_bell(mut self, bell: Option<Bell>) -> Self {
+        self.bell = bell;
         self
     }
 }

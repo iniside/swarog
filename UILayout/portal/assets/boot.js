@@ -23,7 +23,11 @@
   style.textContent = ".acct { position: relative; display: inline-flex; }" +
     ".acct .menu { display: none; position: absolute; right: 0; top: calc(100% + 6px); }" +
     ".acct.open .menu { display: block; }" +
-    ".acct .menu-item { text-decoration: none; }";
+    ".acct .menu-item { text-decoration: none; }" +
+    "[data-pop] { position: relative; display: inline-flex; }" +
+    "[data-pop] > .menu, [data-pop] > .popover { display: none; position: absolute; top: calc(100% + 6px); z-index: 55; }" +
+    "[data-pop] > .menu { left: 0; } [data-pop] > .popover { right: 0; }" +
+    "[data-pop].open > .menu, [data-pop].open > .popover { display: block; }";
   document.head.appendChild(style);
 
   document.addEventListener("click", function (e) {
@@ -35,6 +39,24 @@
       acct.classList.toggle("open", open);
       acct.querySelector('[aria-label="Account menu"]').setAttribute("aria-expanded", String(open));
     }
+  });
+
+  // Popovers, in the portal and the mockups: a [data-pop-toggle] button opens or closes its closest [data-pop] (the
+  // bell's list, a filter chip's options); a click anywhere outside an open one closes it.
+  function setOpen(pop, open) {
+    pop.classList.toggle("open", open);
+    var toggle = pop.querySelector("[data-pop-toggle]");
+    if (toggle) toggle.setAttribute("aria-expanded", String(open));
+  }
+  document.addEventListener("click", function (e) {
+    var toggle = e.target.closest("[data-pop-toggle]");
+    var mine = toggle ? toggle.closest("[data-pop]") : null;
+    var inside = e.target.closest("[data-pop]");
+    var open = document.querySelectorAll("[data-pop].open");
+    for (var i = 0; i < open.length; i++) {
+      if (open[i] !== mine && open[i] !== inside) setOpen(open[i], false);
+    }
+    if (mine) setOpen(mine, !mine.classList.contains("open"));
   });
 
   // Copy buttons: a button copies its data-copy value; one without it (a mockup's bare Copy) does nothing. On success

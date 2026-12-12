@@ -87,7 +87,7 @@ fn days_before(ms: u64, now_ms: u64) -> u64 {
 }
 
 /// The heading of the day `ms` falls on: "Today · 23 Nov 2026", "Yesterday · ...", or the date.
-fn day_label(ms: u64, now_ms: u64) -> String {
+pub(crate) fn day_label(ms: u64, now_ms: u64) -> String {
     match days_before(ms, now_ms) {
         0 => format!("Today · {}", date(ms)),
         1 => format!("Yesterday · {}", date(ms)),

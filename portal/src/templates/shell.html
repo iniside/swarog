@@ -12,6 +12,14 @@
     .nav-item.sub { padding-left: 32px; }
     .acct form { margin: 0; }
     .acct button.menu-item { width: 100%; box-sizing: border-box; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; color: inherit; }
+    .small { font-size: 12px; }
+    .bell form { margin: 0; }
+    .n-ico { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--muted-soft); color: var(--text-3); flex: none; }
+    .n-ico svg.i { width: 13px; height: 13px; }
+    .n-ico.warn { background: var(--warn-soft); color: var(--warn); }
+    .n-ico.ok { background: var(--ok-soft); color: var(--ok); }
+    .n-ico.info { background: var(--info-soft); color: var(--info); }
+    .n-ico.accent { background: var(--accent-soft); color: var(--accent-fg); }
   </style>
   {%- block head %}{% endblock %}
   <script src="/assets/boot.js" defer></script>
@@ -53,7 +61,33 @@
   <header class="topbar">
     <nav class="crumbs" aria-label="Breadcrumbs">{% block crumbs %}<span class="cur">{{ title }}</span>{% endblock %}</nav>
     {%- if user %}
+    {%- if user.bell is none %}
     <a class="top-btn" href="/notifications" aria-label="Notifications{% if user.unread %}, {{ user.unread }} unread{% endif %}"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>{% if user.unread %}<span class="pip"></span>{% endif %}</a>
+    {%- else %}
+    {%- from "notification-icon.html" import n_icon %}
+    <div class="bell" data-pop>
+      <button class="top-btn" type="button" data-pop-toggle aria-label="Notifications{% if user.unread %}, {{ user.unread }} unread{% endif %}" aria-haspopup="true" aria-expanded="false"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>{% if user.unread %}<span class="pip"></span>{% endif %}</button>
+      <div class="popover" role="dialog" aria-label="Unread notifications">
+        <div class="popover-head"><b class="grow">Notifications</b>{% if user.unread is not none %}<span class="dim small">{{ user.unread }} unread</span>{% endif %}</div>
+        {%- for n in user.bell.rows %}
+        <div class="pop-row">{{ n_icon(n.kind, n.tone) }}<div class="grow small">{% if n.actor %}<b>{{ n.actor }}</b> {% endif %}{{ n.verb }}{% if n.number > 0 %} <span class="mono">!{{ n.number }}</span>{% endif %}{% if n.when %}<div class="dim">{{ n.when }}</div>{% endif %}</div></div>
+        {%- else %}
+        <div class="pop-row"><div class="grow small dim">No unread notifications</div></div>
+        {%- endfor %}
+        <div class="pop-row" style="justify-content: space-between">
+          {%- if user.bell.newest %}
+          <form method="post" action="/notifications/read">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <input type="hidden" name="tab" value="unread">
+            <input type="hidden" name="up_to" value="{{ user.bell.newest }}">
+            <button class="btn sm ghost" type="submit">Mark all as read</button>
+          </form>
+          {%- else %}<span></span>{% endif %}
+          <a class="btn sm" href="/notifications">See all</a>
+        </div>
+      </div>
+    </div>
+    {%- endif %}
     <div class="acct">
       <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar">{{ user.initials }}</span></button>
       <div class="menu" role="menu">

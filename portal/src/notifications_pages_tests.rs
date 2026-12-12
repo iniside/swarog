@@ -4,7 +4,9 @@
 //! tab, a refusal's banner. Merge requests show as `!number` (one sequence for every repository) on a list, a page header and a row,
 //! never as their id. The shell's bell: its unread count from one list read on an ordinary signed-in page (none
 //! for a count of 0 or a failed read, which never fails the page), the notifications page's own read reused, and no
-//! call for a signed-out page.
+//! call for a signed-out page. The Repository and Reason chips (links that keep the tab and the other filter, forms
+//! that carry both), the day groups, each kind's icon and Start review; the bell's popover of up to four unread rows,
+//! empty, or a plain link after a failed read.
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
@@ -267,7 +269,7 @@ async fn the_bell_shows_the_unread_count_from_one_list_read_on_an_ordinary_signe
         let calls = f.inbox_calls("/notifications/list");
         assert_eq!(calls.len(), before + 1, "{path}: one list call per page");
         let body = &calls.last().unwrap().body;
-        assert_eq!((&body["limit"], &body["unread_only"], &body["cursor"]), (&json!(1), &json!(1), &json!("")), "{path}: {body}");
+        assert_eq!((&body["limit"], &body["unread_only"], &body["cursor"]), (&json!(4), &json!(1), &json!("")), "{path}: {body}");
     }
 }
 
@@ -303,6 +305,8 @@ async fn the_notifications_page_takes_the_bell_from_its_own_list_read() {
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(f.inbox_calls("/notifications/list").len(), 1, "one list call, the page's own");
     assert!(page.contains(&bell(2)), "the bell carries the inbox's unread count: {page}");
+    assert!(page.contains(r#"<a class="top-btn" href="/notifications" aria-label="Notifications, 2 unread">"#), "the bell is a plain link here: {page}");
+    assert!(!page.contains("See all"), "no popover on the page that lists the inbox: {page}");
 }
 
 #[tokio::test]
@@ -314,4 +318,192 @@ async fn a_signed_out_page_makes_no_inbox_call() {
         assert!(!page.contains(r#"aria-label="Notifications"#), "{path} {status}: no bell: {page}");
     }
     assert!(f.inbox_calls("/notifications/list").is_empty(), "no inbox call");
+}
+
+/// The row of `title` on `page`, from its start up to the title.
+fn row_to(page: &str, title: &str) -> String {
+    let at = page.find(title).unwrap_or_else(|| panic!("{title} not shown: {page}"));
+    let start = page[..at].rfind("<div class=\"n-row").unwrap();
+    page[start..at].to_string()
+}
+
+/// The row of `title` on `page`, from the title to the next row.
+fn row_from(page: &str, title: &str) -> String {
+    let at = page.find(title).unwrap_or_else(|| panic!("{title} not shown: {page}"));
+    let end = page[at..].find("<div class=\"n-row").map_or(page.len(), |end| at + end);
+    page[at..end].to_string()
+}
+
+const AT_SIGN: &str = "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8";
+const BUBBLE: &str = "M5 6h14v9H9l-4 4z";
+const BRANCH: &str = "M18 16V9a3 3 0 0 0-3-3h-4";
+const CHECK: &str = "M5 12l5 5 9-10";
+const MERGE: &str = "M6 8c0 4 4 4 10 4";
+const BELL: &str = "M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8";
+
+#[tokio::test]
+async fn the_chips_filter_the_list_and_each_link_keeps_the_tab_and_the_other_filter() {
+    let f = fixture().await;
+    let asked = f.inbox_notify("review.requested", "Asked MR", false);
+    f.inbox_amend(&asked, json!({ "subject": f.mine, "actor_handle": "Bob#5678" }));
+    f.inbox_notify("operator.mail", "Plain mail", false);
+
+    let (status, page) = f.page("/notifications?tab=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for label in ["Repository", "Reason"] {
+        let chip = format!(r#"<button class="filter-chip add" type="button" data-pop-toggle aria-haspopup="menu" aria-expanded="false">{label}</button>"#);
+        assert!(page.contains(&chip), "{chip} missing: {page}");
+    }
+    let game = format!(r#"href="{}">game</a>"#, escaped(&format!("/notifications?tab=all&repository={REPO}")));
+    assert!(page.contains(&game), "the repository option by name: {game} missing: {page}");
+    for (kind, label) in [("review.requested", "Review requested"), ("review.mentioned", "Mentioned"), ("review.changes_requested", "Changes requested")] {
+        let option = format!(r#"href="{}">{label}</a>"#, escaped(&format!("/notifications?tab=all&kind={kind}")));
+        assert!(page.contains(&option), "{option} missing: {page}");
+    }
+    let body = f.inbox_calls("/notifications/list").last().unwrap().body.clone();
+    assert_eq!((&body["repository"], &body["kind"]), (&json!(""), &json!("")), "no chip filters nothing: {body}");
+
+    let filtered = format!("/notifications?tab=all&repository={REPO}&kind=review.requested");
+    let (status, page) = f.page(&filtered).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let body = f.inbox_calls("/notifications/list").last().unwrap().body.clone();
+    assert_eq!((&body["repository"], &body["kind"], &body["unread_only"]), (&json!(REPO), &json!("review.requested"), &json!(0)), "{body}");
+    assert!(page.contains("Asked MR") && !page.contains("Plain mail"), "{page}");
+    let clear_repository = format!(r#"href="{}" aria-label="Clear the Repository filter">Repository: <b>game</b>"#, escaped("/notifications?tab=all&kind=review.requested"));
+    assert!(page.contains(&clear_repository), "{clear_repository} missing: {page}");
+    let clear_reason = format!(r#"href="{}" aria-label="Clear the Reason filter">Reason: <b>Review requested</b>"#, escaped(&format!("/notifications?tab=all&repository={REPO}")));
+    assert!(page.contains(&clear_reason), "{clear_reason} missing: {page}");
+    let unread_tab = format!(r#"class="tab" href="{}">Unread"#, escaped(&format!("/notifications?tab=unread&repository={REPO}&kind=review.requested")));
+    assert!(page.contains(&unread_tab), "the tabs keep the filters: {page}");
+    assert!(!page.contains(&format!("<b>{REPO}</b>")), "the chip shows the name, never the id: {page}");
+    assert_eq!(page.matches(&format!(r#"name="repository" value="{REPO}""#)).count(), 2, "both forms carry the repository: {page}");
+    assert_eq!(page.matches(r#"name="kind" value="review.requested""#).count(), 2, "both forms carry the kind: {page}");
+
+    let (_, page) = f.page("/notifications?kind=nonsense").await;
+    let body = f.inbox_calls("/notifications/list").last().unwrap().body.clone();
+    assert_eq!(body["kind"], json!(""), "an unknown kind filters nothing: {body}");
+    assert!(page.contains("Plain mail"), "{page}");
+}
+
+#[tokio::test]
+async fn the_forms_keep_the_filters_and_mark_all_as_read_stamps_only_the_filtered_rows() {
+    let f = fixture().await;
+    let asked = f.inbox_notify("review.requested", "Asked MR", false);
+    f.inbox_amend(&asked, json!({ "subject": f.mine }));
+    f.inbox_notify("operator.mail", "Plain mail", false);
+    let back = format!("/notifications?tab=unread&repository={REPO}&kind=review.requested");
+
+    let form = format!("csrf={}&tab=unread&repository={REPO}&kind=review.requested&up_to=n1", f.csrf_token());
+    let (status, location, _) = f.inbox_post("/notifications/read", &form).await;
+    assert_eq!((status, location.as_deref()), (StatusCode::SEE_OTHER, Some(back.as_str())));
+    let calls = f.inbox_calls("/notifications/read");
+    assert_eq!(calls.len(), 1, "sent once");
+    assert_eq!(calls[0].body, json!({ "up_to": "n1", "repository": REPO, "kind": "review.requested" }));
+    let (_, page) = f.page("/notifications").await;
+    assert!(page.contains("Plain mail") && !page.contains("Asked MR"), "only the filtered row is read: {page}");
+
+    let path = format!("/notifications/{asked}/read");
+    let (status, location, _) = f.inbox_post(&path, &format!("csrf={}&tab=unread&repository={REPO}&kind=review.requested", f.csrf_token())).await;
+    assert_eq!((status, location.as_deref()), (StatusCode::SEE_OTHER, Some(back.as_str())), "back to the filtered tab");
+}
+
+#[tokio::test]
+async fn rows_are_grouped_by_day_newest_first() {
+    let f = fixture().await;
+    let older = f.inbox_notify("operator.mail", "Older note", false);
+    f.inbox_amend(&older, json!({ "created_at": "2020-01-20T09:00:00Z" }));
+    let newer = f.inbox_notify("operator.mail", "Newer note", false);
+    f.inbox_amend(&newer, json!({ "created_at": "2020-01-21T09:00:00Z" }));
+    let newest = f.inbox_notify("operator.mail", "Newest note", false);
+    f.inbox_amend(&newest, json!({ "created_at": "2020-01-21T10:00:00Z" }));
+    let (status, page) = f.page("/notifications?tab=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let heading = |label: &str| format!(r#"<div class="tl-day" style="padding: 8px 14px 0">{label}</div>"#);
+    let at = |text: &str| page.find(text).unwrap_or_else(|| panic!("{text} missing: {page}"));
+    assert_eq!(page.matches(&heading("21 Jan 2020")).count(), 1, "one heading per day: {page}");
+    assert_eq!(page.matches(&heading("20 Jan 2020")).count(), 1, "{page}");
+    let order = [at(&heading("21 Jan 2020")), at("Newest note"), at("Newer note"), at(&heading("20 Jan 2020")), at("Older note")];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "days and rows newest first: {order:?}: {page}");
+}
+
+#[tokio::test]
+async fn each_kind_draws_its_icon_and_a_review_request_offers_start_review() {
+    let f = fixture().await;
+    let add = |kind: &str, title: &str| {
+        let id = f.inbox_notify(kind, title, false);
+        f.inbox_amend(&id, json!({ "subject": f.mine, "actor_handle": "Bob#5678" }));
+    };
+    add("review.requested", "Asked MR");
+    add("review.mentioned", "Mentioned MR");
+    add("review.commented", "Talked MR");
+    add("review.approved", "Approved MR");
+    add("review.merged", "Merged MR");
+    f.inbox_notify("operator.mail", "Plain mail", false);
+    let (status, page) = f.page("/notifications?tab=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for (title, tone, path) in [
+        ("Asked MR", "info", BRANCH),
+        ("Mentioned MR", "accent", AT_SIGN),
+        ("Talked MR", "", BUBBLE),
+        ("Approved MR", "ok", CHECK),
+        ("Merged MR", "ok", MERGE),
+        ("Plain mail", "", BELL),
+    ] {
+        let row = row_to(&page, title);
+        assert!(row.contains(&format!(r#"<span class="n-ico {tone}">"#)) && row.contains(path), "{title}: {path} in tone {tone:?}: {row}");
+    }
+    let start = format!(r#"<a class="btn sm primary" href="{}">Start review</a>"#, escaped(&format!("/r/{REPO}/mr/{}/files", f.mine)));
+    assert!(row_from(&page, "Asked MR").contains(&start), "{start} missing: {page}");
+    assert_eq!(page.matches("Start review").count(), 1, "a review request only: {page}");
+}
+
+#[tokio::test]
+async fn the_bell_lists_the_four_newest_unread_rows_with_mark_all_and_see_all() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "Note 0", false);
+    f.inbox_notify("operator.mail", "Old read", true);
+    for i in 1..=3 {
+        f.inbox_notify("operator.mail", &format!("Note {i}"), false);
+    }
+    let asked = f.inbox_notify("review.requested", "Asked MR", false);
+    f.inbox_amend(&asked, json!({ "subject": f.mine, "actor_handle": "Bob#5678" }));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let body = f.inbox_calls("/notifications/list").last().unwrap().body.clone();
+    assert_eq!((&body["limit"], &body["unread_only"]), (&json!(4), &json!(1)), "{body}");
+    let toggle = r#"<button class="top-btn" type="button" data-pop-toggle aria-label="Notifications, 5 unread" aria-haspopup="true" aria-expanded="false">"#;
+    assert!(page.contains(toggle), "{toggle} missing: {page}");
+    let start = page.find(r#"<div class="popover""#).unwrap_or_else(|| panic!("no popover: {page}"));
+    let popover = &page[start..start + page[start..].find("See all</a>").expect("See all") + 11];
+    assert!(popover.contains(r#"<span class="dim small">5 unread</span>"#), "{popover}");
+    let at = |text: &str| popover.find(text).unwrap_or_else(|| panic!("{text} missing: {popover}"));
+    let order = [at(r#"<b>Bob#5678</b> requested your review on <span class="mono">!1</span>"#), at("Note 3"), at("Note 2"), at("Note 1")];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "newest first: {popover}");
+    assert!(!popover.contains("Note 0") && !popover.contains("Old read"), "four unread rows at most: {popover}");
+    assert_eq!(popover.matches(r#"<div class="pop-row">"#).count(), 4, "{popover}");
+    assert!(popover.contains(BRANCH) && popover.contains(r#"<span class="n-ico info">"#), "the kind's icon: {popover}");
+    assert!(popover.contains(r#"action="/notifications/read""#) && popover.contains(r#"name="up_to" value="n6""#), "Mark all as read up to the newest: {popover}");
+    assert!(popover.contains(r#"<a class="btn sm" href="/notifications">See all</a>"#), "{popover}");
+}
+
+#[tokio::test]
+async fn an_empty_bell_says_so_and_offers_no_mark_all() {
+    let f = fixture().await;
+    f.inbox_notify("operator.mail", "Old read", true);
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let start = page.find(r#"<div class="popover""#).unwrap_or_else(|| panic!("no popover: {page}"));
+    let popover = &page[start..];
+    assert!(popover.contains("No unread notifications") && popover.contains("See all"), "{popover}");
+    assert!(!popover[..popover.find("See all").unwrap()].contains("Mark all as read"), "{popover}");
+}
+
+#[tokio::test]
+async fn a_failed_bell_read_draws_the_plain_link() {
+    let f = fixture().await;
+    f.gateway.state.lock().unwrap().inbox_list_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.page("/locks").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains(r#"<a class="top-btn" href="/notifications" aria-label="Notifications">"#), "{page}");
+    assert!(!page.contains("See all"), "{page}");
 }
