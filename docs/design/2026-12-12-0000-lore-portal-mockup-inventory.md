@@ -39,7 +39,7 @@ Every signed-in page. Template `portal/src/templates/shell.html`; mockup lines f
 | Sidebar foot: display name + login | 47-50 | 46-49, handle only | differs |
 | Breadcrumbs | 55 | 54 | ok |
 | Search trigger "Search repositories, files, merge requests, people", Ctrl K | 56 | none | missing |
-| Bell with pip | 57, a button that opens the bell menu (`notifications.html:128-140`) | 56, a link to `/notifications` | differs |
+| Bell with pip | 57, a button that opens the bell menu (`notifications.html:128-140`) | `shell.html`, a popover (plain link on the notifications page) (lore-portal-portal-only step 2) | ok |
 | Account menu, Signed in as, Sign out | 58-66 | 57-68 (sign-out is a POST form) | ok |
 | Signed-out Sign in button | `repositories-anon.html:40` | 70 | ok |
 
@@ -478,16 +478,16 @@ template `portal/src/templates/merge-request-new.html`.
 | Subtitle "…merge requests, reviews and locks. Kept for 90 d." | 97 | 31, no locks, no 90 d note | differs |
 | Mark all as read | 99 | 33-40, hidden when nothing is unread | ok |
 | Tabs Unread with count, All | 103-106 | 46-50 | ok |
-| Repository and Reason filter chips | 108-109 | none | missing |
+| Repository and Reason filter chips | 108-109 | `notifications.html` (lore-portal-portal-only step 2) | ok |
 | "Newest first" note | 111 | 51 | ok |
-| Day groups Today / Yesterday | 114, 119 | none | missing |
+| Day groups Today / Yesterday | 114, 119 | `day_label` headings ("Today · 23 Nov 2026") (lore-portal-portal-only step 2) | ok |
 | Unread dot, actor, verb, `!N` and title link, quoted body, meta, per-row Mark as read | 115-122 | 57 | ok |
-| Icon per kind (lock, branch, @, comment, merge, check) | 115-122 | 57 always draws a bell; only the colour tone varies | differs |
+| Icon per kind (lock, branch, @, comment, merge, check) | 115-122 | `notification-icon.html`; lock kinds have no notification kind and keep the bell (lore-portal-portal-only step 2) | ok |
 | Lock notification kinds ("asked you to release", "released the lock") | 115, 121 | none | missing (recorded) |
-| "Start review" primary button | 116 | none | missing |
+| "Start review" primary button | 116 | `notifications.html` (lore-portal-portal-only step 2) | ok |
 | Merged row: "into main" and "as rev:9b31e07" | 120 | the verb "merged" only | missing |
 | Footer "4 unread", "Show older" | 124 | 63 | ok |
-| Bell menu popover (rows, Mark all, See all), opened from the topbar bell | 127-140 (the side column holds only this demo) | none; the bell is a link (`shell.html:56`) | missing |
+| Bell menu popover (rows, Mark all, See all), opened from the topbar bell | 127-140 (the side column holds only this demo) | `shell.html` (lore-portal-portal-only step 2) | ok |
 | Refusal banner, "Inbox could not be read", empty states, "Newest" pager button | none | 42-44, 54, 60, 63 | extra |
 
 ## Profile
