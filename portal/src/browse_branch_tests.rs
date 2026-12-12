@@ -41,7 +41,7 @@ fn branched() -> FakeLore {
 }
 
 /// `body` with the escapes the templates write in an attribute undone.
-fn unescaped(body: &str) -> String {
+pub(super) fn unescaped(body: &str) -> String {
     body.replace("&#x2f;", "/").replace("&quot;", "\"").replace("&#x27;", "'").replace("&amp;", "&")
 }
 
@@ -168,7 +168,7 @@ async fn the_file_page_reads_the_lock_on_the_branch_it_shows() {
 
 /// [`forked`] with its feature branch named FEATURE and holding f1..f31 on top of the fork at m1, one more than a
 /// history page lists.
-fn feature_history() -> FakeLore {
+pub(super) fn feature_history() -> FakeLore {
     let fake = forked();
     let mut state = fake.state.lock().unwrap();
     let feature_id = Bytes::from_static(b"feature-id");

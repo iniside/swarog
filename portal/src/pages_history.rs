@@ -124,6 +124,8 @@ struct HistoryRow {
     number: u64,
     /// The full revision id, for Copy.
     id: String,
+    /// The Files tab pinned to this revision, on the page's branch.
+    browse: String,
 }
 
 #[derive(Serialize)]
@@ -185,6 +187,7 @@ pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
             author: names.of(&revision.created_by),
             number: revision.number,
             id: hex(&revision.id),
+            browse: browse_at(&repo, &revision.id),
         };
         if let Some(day) = days.last_mut() {
             day.rows.push(row);
@@ -337,6 +340,8 @@ pub(crate) struct RevisionPage {
     number: u64,
     /// The full revision id, for Copy id.
     id: String,
+    /// The Files tab pinned to this revision.
+    browse: String,
     headline: String,
     body: Option<String>,
     initials: String,
@@ -725,6 +730,11 @@ pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: I
     Diffs { diffs, files, added, removed, binary }
 }
 
+/// The Files tab of `repo` pinned to the revision `signature` (`?rev=`), naming the page's branch for the links back.
+fn browse_at(repo: &RepoView, signature: &[u8]) -> String {
+    format!("{}?rev={}{}", repo.href, hex(signature), repo.on.replacen('?', "&", 1))
+}
+
 /// The revision page: its header, the changed files and a diff of each of the first [`MAX_DIFFS`].
 pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
     let RevisionInput { user, repo, revision, diff, reads, late, deadline, known, names, now_ms } = input;
@@ -744,6 +754,7 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
         initials: initials(&names.of(&revision.created_by)),
         author: names.of(&revision.created_by),
         id: hex(&revision.signature),
+        browse: browse_at(&repo, &revision.signature),
         committed: day_and_time(revision.timestamp, now_ms),
         merge: revision.parent_other.is_some(),
         parents,

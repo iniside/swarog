@@ -344,11 +344,12 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
         owner_handle: owner_handle.to_string(),
         locked_at: Some("2027-01-15T01:00:00.000000Z".to_string()),
     };
-    let render = |lock: LockView| {
+    let render_lock = |lock: Option<LockView>| {
         let input = file_input(&tree, node, path, &known);
         let model = pages::file_asset(input, "Binary content, not shown as text.", lock);
         render("file-asset.html", &model)
     };
+    let render = |lock: LockView| render_lock(Some(lock));
     let free = render(pages::lock_view(Some(&[]), path, Some(USER), NOW));
     assert!(free.contains("Not locked") && free.contains("Frost&lt;1&gt;.umap") && free.contains("91.9 MB"), "{free}");
     assert!(free.contains("7e1fa0") && free.contains("rev:42") && free.contains("Binary content"), "{free}");
@@ -366,6 +367,9 @@ fn the_asset_page_shows_metadata_and_the_lock_state_without_a_lock_button() {
     assert!(mine.contains("Locked by you") && mine.contains("lockbox mine"), "{mine}");
     let unknown = render(pages::lock_view(None, path, Some(USER), NOW));
     assert!(unknown.contains("Lock state unavailable"), "{unknown}");
+    // A page pinned to a revision has no lock to show: no lockbox at all.
+    let pinned = render_lock(None);
+    assert!(!pinned.contains("lockbox") && !pinned.contains("Not locked") && pinned.contains(copy), "{pinned}");
     for page in [&free, &other, &no_handle, &mine, &unknown] {
         assert!(!page.contains("<button") || !page.contains("Lock</button>"), "{page}");
         assert!(!page.contains("Release lock") && !page.contains("Ask to release"), "{page}");

@@ -15,19 +15,22 @@ use axum::{Extension, Router};
 use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, TreeNode};
 use serde::{Deserialize, Serialize};
+use tonic::codegen::Bytes;
 
-use crate::branch_switch::{open_on, refused, view_at, BranchParam, Opening};
+use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
 use crate::gateway::Lock;
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
+use crate::lore::history::RevisionRef;
 use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP};
 use crate::history_pages;
 use crate::home_pages;
 use crate::notifications_pages;
 use crate::merge_request_pages::{query_value, token};
 use crate::pages::{self, FileInput, FolderInput, RepoView, StateKind};
+use crate::pages_history::{hex, unhex};
 use crate::session::Session;
 use crate::shell;
 use crate::views::{Accounts, Bell, User, BELL_ROWS};
@@ -169,6 +172,14 @@ pub(crate) struct Opened<'a> {
     pub(crate) branch: Branch,
     /// What the Merge requests tab counts.
     pub(crate) merge_requests: Option<i64>,
+    /// The revision a Files tab page reads in place of the branch's head (`?rev=`, [`open_files`]); none on the head.
+    pinned: Option<Pinned>,
+}
+
+/// A revision a Files tab page is pinned to: the signature its tree requests name and the number it is shown by.
+struct Pinned {
+    signature: Bytes,
+    number: u64,
 }
 
 /// [`open_counting`] with the Merge requests tab's count read.
@@ -219,7 +230,40 @@ pub(crate) async fn open_counting<'a>(
     let branches = branches?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
     let branch = default_branch.clone();
-    Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, branch, merge_requests })
+    Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, branch, merge_requests, pinned: None })
+}
+
+/// The query of a Files tab page: the branch it reads, and the revision (its signature in hex) it reads instead of
+/// that branch's head. With both, `rev` is what the page reads and `branch` the branch its links back name.
+#[derive(Default, Deserialize)]
+struct FilesParam {
+    branch: Option<String>,
+    rev: Option<String>,
+}
+
+/// Repository `id` opened for a Files tab page on `params`' branch ([`open_on`]), pinned to its revision when it
+/// names one. A `rev` that is not hex is Not found before any call; one the repository does not hold is Not found
+/// from its `RevisionInfo`, before any tree or content read. Locks belong to a branch, not to a revision, so a
+/// pinned page reads none.
+async fn open_files<'a>(
+    portal: &'a Portal,
+    session: Option<&Session>,
+    id: &str,
+    params: &FilesParam,
+) -> Result<Opened<'a>, Opening> {
+    let signature = match params.rev.as_deref().filter(|rev| !rev.is_empty()) {
+        None => None,
+        Some(rev) => match unhex(rev).filter(|bytes| !unpushed(bytes)) {
+            Some(bytes) => Some(Bytes::from(bytes)),
+            None => return Err(not_found(format_args!("the revision {rev:?} in the URL is not a revision id")).into()),
+        },
+    };
+    let mut opened = open_on(portal, session, id, params.branch.as_deref(), "").await?;
+    if let Some(signature) = signature {
+        let revision = opened.repo.revision(RevisionRef::Signature(signature.clone())).await?;
+        opened.pinned = Some(Pinned { signature, number: revision.number });
+    }
+    Ok(opened)
 }
 
 /// How long a page waits for a count it decorates with: its open merge request counts (a repository's Merge requests
@@ -328,6 +372,10 @@ impl Opened<'_> {
             view.branch = self.branch.name.clone();
             view.on = format!("?branch={}", query_value(&self.branch.name));
         }
+        if let Some(pinned) = &self.pinned {
+            view.revision = Some(pinned.number);
+            view.on = format!("?rev={}{}", hex(&pinned.signature), view.on.replacen('?', "&", 1));
+        }
         view
     }
 
@@ -345,7 +393,7 @@ impl Opened<'_> {
     /// every Files tab path of the default branch answers there, with the repository's header and tabs, before any
     /// tree request.
     async fn empty(&self, portal: &Portal, session: Option<&Session>) -> Option<Built> {
-        if !self.unpushed() || !self.on_default() {
+        if self.pinned.is_some() || !self.unpushed() || !self.on_default() {
             return None;
         }
         Some(Built::Empty(pages::empty(signed_in(portal, session).await, self.view(portal), &portal.config.clone_host)))
@@ -358,8 +406,16 @@ impl Opened<'_> {
     /// this one's. loreserver refuses the tree of a zeroed revision, and every Files tab path of the
     /// default branch answers [`Opened::empty`] before it asks for one: a query of an unpushed default
     /// branch is a bug, refused as [`BrowseError::Failed`], and one of another unpushed branch is
-    /// [`BrowseError::NotFound`], both with no request made.
+    /// [`BrowseError::NotFound`], both with no request made. A page pinned to a revision ([`open_files`]) names that
+    /// revision instead.
     fn query(&self, folder: &Reached) -> Result<TreeQuery, BrowseError> {
+        if let Some(pinned) = &self.pinned {
+            return Ok(TreeQuery {
+                revision: pinned.signature.clone(),
+                path_prefix: (!folder.0.is_empty()).then(|| folder.0.clone()),
+                last_revision: true,
+            });
+        }
         if self.unpushed() && self.on_default() {
             return Err(BrowseError::Failed("a tree query of a default branch nothing was pushed to".into()));
         }
@@ -418,19 +474,19 @@ async fn root(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path(id): Path<String>,
-    Query(params): Query<BranchParam>,
+    Query(params): Query<FilesParam>,
 ) -> Response {
-    folder_page(&portal, session.as_deref(), &id, "", params.branch.as_deref()).await
+    folder_page(&portal, session.as_deref(), &id, "", &params).await
 }
 
 async fn folder(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, path)): Path<(String, String)>,
-    Query(params): Query<BranchParam>,
+    Query(params): Query<FilesParam>,
 ) -> Response {
     match clean(&path) {
-        Some(path) => folder_page(&portal, session.as_deref(), &id, &path, params.branch.as_deref()).await,
+        Some(path) => folder_page(&portal, session.as_deref(), &id, &path, &params).await,
         None => {
             let error = not_found(format_args!("the folder path {path:?} is not clean"));
             failed(&portal, session.as_deref(), &error).await
@@ -438,9 +494,9 @@ async fn folder(
     }
 }
 
-async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folder: &str, branch: Option<&str>) -> Response {
+async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folder: &str, params: &FilesParam) -> Response {
     let built: Result<Built, Opening> = async {
-        let opened = open_on(portal, session, id, branch, "").await?;
+        let opened = open_files(portal, session, id, params).await?;
         if let Some(empty) = opened.empty(portal, session).await {
             return Ok(empty);
         }
@@ -483,14 +539,14 @@ async fn file(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, path)): Path<(String, String)>,
-    Query(params): Query<BranchParam>,
+    Query(params): Query<FilesParam>,
 ) -> Response {
     let Some(path) = clean(&path) else {
         let error = not_found(format_args!("the file path {path:?} is not clean"));
         return failed(&portal, session.as_deref(), &error).await;
     };
     let built: Result<Built, Opening> = async {
-        let opened = open_on(&portal, session.as_deref(), &id, params.branch.as_deref(), "").await?;
+        let opened = open_files(&portal, session.as_deref(), &id, &params).await?;
         if let Some(empty) = opened.empty(&portal, session.as_deref()).await {
             return Ok(empty);
         }
@@ -543,8 +599,15 @@ async fn file(
             Content::TooLarge { .. } => "Larger than 1 MiB, not shown as text.",
             Content::CannotPreview { .. } => "Stored with a codec the portal cannot preview.",
         };
-        let held = file_locks(&portal, &opened, session.as_deref(), &path).await;
-        let lock = pages::lock_view(held.as_deref(), &path, session.as_deref().map(|s| s.user_id.as_str()), now_ms());
+        // A pinned page shows no lockbox: a lock is held on a branch, not on a revision.
+        let lock = match opened.pinned {
+            Some(_) => None,
+            None => {
+                let held = file_locks(&portal, &opened, session.as_deref(), &path).await;
+                let user_id = session.as_deref().map(|s| s.user_id.as_str());
+                Some(pages::lock_view(held.as_deref(), &path, user_id, now_ms()))
+            }
+        };
         Ok(Built::Asset(pages::file_asset(input, reason, lock)))
     }
     .await;

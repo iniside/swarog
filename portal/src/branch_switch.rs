@@ -3,7 +3,6 @@
 
 use axum::http::StatusCode;
 use axum::response::Response;
-use serde::Deserialize;
 
 use crate::browse_pages::{failed, open, page, signed_in, Opened};
 use crate::lore::browse::BrowseError;
@@ -12,11 +11,6 @@ use crate::merge_request_pages::query_value;
 use crate::pages::{self, BranchLink, RepoView};
 use crate::session::Session;
 use crate::Portal;
-
-#[derive(Default, Deserialize)]
-pub(crate) struct BranchParam {
-    pub(crate) branch: Option<String>,
-}
 
 /// Why a page on a named branch did not open.
 pub(crate) enum Opening {

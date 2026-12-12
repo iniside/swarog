@@ -263,6 +263,8 @@ pub(crate) struct RepoView {
     pub(crate) on: String,
     /// The branch switcher's entries: the same page on each branch.
     pub(crate) switch: Vec<BranchLink>,
+    /// The number of the revision a Files tab page is pinned to (`?rev=`): the picker names it in place of the branch.
+    pub(crate) revision: Option<u64>,
 }
 
 /// A link to a page on one branch.
@@ -300,6 +302,7 @@ impl RepoView {
             default_branch: repo.default_branch.clone(),
             on: String::new(),
             switch: Vec::new(),
+            revision: None,
         }
     }
 
@@ -646,7 +649,8 @@ pub(crate) struct FileAssetPage {
     reason: &'static str,
     size: String,
     hash: String,
-    lock: LockView,
+    /// None on a page pinned to a revision: a lock is held on a branch, not on a revision.
+    lock: Option<LockView>,
 }
 
 /// What a file page is built from.
@@ -688,8 +692,8 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str) -> FileTextPage {
     }
 }
 
-/// The asset file page: metadata and the lock state, read only.
-pub(crate) fn file_asset(input: FileInput<'_>, reason: &'static str, lock: LockView) -> FileAssetPage {
+/// The asset file page: metadata and the lock state, read only; none on a page pinned to a revision.
+pub(crate) fn file_asset(input: FileInput<'_>, reason: &'static str, lock: Option<LockView>) -> FileAssetPage {
     let (crumbs, name, history, last) = input.parts();
     FileAssetPage {
         title: name.clone(),

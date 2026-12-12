@@ -5,7 +5,9 @@
 //! repository, a folder a `/blob/` URL names, redirected to its folder page, and the list's `?q=`
 //! filter, a query that does not parse filtering nothing; the file page's lock read through
 //! `lore.locks`, "mine" by the user id, unknown past the page cap and when `lore.locks` fails; the Clone panel's
-//! "Connect a device" link to the configured issuer's device approval page.
+//! "Connect a device" link to the configured issuer's device approval page; a Files tab page pinned by `?rev=` (read at
+//! that revision, `rev` over `branch`, Not found for an unknown or malformed one, no lock) and the History and
+//! Revision pages' links to it.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -957,4 +959,134 @@ async fn a_failed_count_call_hides_only_its_count() {
     let (status, body) = page(&app, "/repositories", &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(badges(&body), [Some("2".into()), Some("3".into()), None]);
+}
+
+/// `lore` with `main` and `feat/x` (at `feature-tip`), a root of `docs` and the binary `hero.psd`, `docs` holding
+/// `b.txt`; RevisionInfo knows only `old`, rev 5.
+fn pinnable() -> FakeLore {
+    let fake = rooted(lore(vec![node("docs/b.txt", 0)]), vec![typed("docs", NodeType::Directory, 0), node("hero.psd", 0)]);
+    let mut state = fake.state.lock().unwrap();
+    let feature =
+        Branch { id: Bytes::from_static(b"feature-id"), name: "feat/x".to_string(), latest: sig("feature-tip"), ..Default::default() };
+    state.branches.push(feature);
+    let old = Revision { signature: sig("old"), number: 5, ..Default::default() };
+    state.revisions.insert(sig("old").to_vec(), old);
+    let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
+    state.blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
+    drop(state);
+    fake
+}
+
+/// The revisions every tree request of `fake` named.
+fn tree_revisions(fake: &FakeLore) -> Vec<Option<TreeAt>> {
+    fake.state.lock().unwrap().trees.iter().map(|tree| tree.query.clone()).collect()
+}
+
+/// The `lore.locks` reads of repository REPO `gateway` took.
+fn repository_lock_reads(gateway: &FakeGateway) -> usize {
+    let path = format!("/lore/repositories/{REPO}/locks/list");
+    gateway.calls().iter().filter(|call| call.path == path).count()
+}
+
+#[tokio::test]
+async fn a_files_page_pinned_by_rev_reads_that_revision_keeps_it_on_every_link_and_shows_no_lock() {
+    let issuer = FakeIssuer::start().await;
+    let fake = pinnable();
+    let gateway = FakeGateway::over(&fake);
+    let (app, cookie, _) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
+    let r = format!("/r/{REPO}");
+    let on = format!("?rev={}", hex(b"old"));
+    let pages = [
+        (String::new(), vec![format!("{r}/tree/docs{on}"), format!("{r}/blob/hero.psd{on}")]),
+        ("/tree/docs".to_string(), vec![format!("{r}/blob/docs/b.txt{on}"), format!("{r}{on}")]),
+        ("/blob/hero.psd".to_string(), vec![format!("{r}{on}")]),
+    ];
+    for (route, links) in pages {
+        let (status, body) = page(&app, &format!("{r}{route}{on}"), &cookie).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {body}");
+        let body = super::branch_tests::unescaped(&body);
+        assert!(body.contains(r#"<span class="k">Revision</span>rev:5"#), "{route}: {body}");
+        for href in links {
+            assert!(body.contains(&format!("href=\"{href}\"")), "{route} {href}: {body}");
+        }
+        // The switcher links back to each branch's head of the same page, the pin dropped.
+        assert!(body.contains(&format!("href=\"{r}{route}\" aria-current=\"page\">main<")), "{route}: {body}");
+        assert!(body.contains(&format!("href=\"{r}{route}?branch=feat%2Fx\">feat/x<")), "{route}: {body}");
+    }
+    let asked = tree_revisions(&fake);
+    assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("old")))), "{asked:?}");
+
+    let (_, pinned) = page(&app, &format!("{r}/blob/hero.psd{on}"), &cookie).await;
+    assert!(!pinned.contains("lockbox") && pinned.contains("Binary content"), "{pinned}");
+    assert_eq!(repository_lock_reads(&gateway), 0, "a pinned page reads no lock");
+    let (_, head) = page(&app, &format!("{r}/blob/hero.psd"), &cookie).await;
+    assert!(head.contains("lockbox") && head.contains(r#"<span class="k">Branch</span>main"#), "{head}");
+    assert_eq!(repository_lock_reads(&gateway), 1, "the branch head's page reads its lock");
+}
+
+#[tokio::test]
+async fn with_both_rev_and_branch_the_page_reads_the_revision_and_its_links_name_the_branch() {
+    let issuer = FakeIssuer::start().await;
+    let fake = pinnable();
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    let rev = hex(b"old");
+    let both = format!("?rev={rev}&branch=feat%2Fx");
+    for query in [both.clone(), format!("?branch=feat%2Fx&rev={rev}")] {
+        let (status, body) = page(&app, &format!("{r}/tree/docs{query}"), &session).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        let body = super::branch_tests::unescaped(&body);
+        assert!(body.contains(r#"<span class="k">Revision</span>rev:5"#), "{query}: {body}");
+        assert!(body.contains(&format!("href=\"{r}/blob/docs/b.txt{both}\"")), "{query}: {body}");
+        assert!(body.contains(&format!("href=\"{r}/tree/docs?branch=feat%2Fx\" aria-current=\"page\">feat/x<")), "{query}: {body}");
+    }
+    let asked = tree_revisions(&fake);
+    assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("old")))), "{asked:?}");
+}
+
+#[tokio::test]
+async fn an_unknown_or_malformed_rev_is_not_found_before_any_tree_or_content_read() {
+    let issuer = FakeIssuer::start().await;
+    let fake = pinnable();
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    let unknown = format!("?rev={}", hex(b"gone"));
+    for route in ["", "/tree/docs", "/blob/hero.psd"] {
+        let (status, body) = page(&app, &format!("{r}{route}{unknown}"), &session).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{route}: {body}");
+    }
+    assert!(methods(&fake).contains(&"RevisionInfo"), "an unknown revision is asked for");
+    let asked = fake.seen().len();
+    let zeroed = format!("?rev={}", "00".repeat(32));
+    for query in ["?rev=zz", "?rev=abc", zeroed.as_str()] {
+        let (status, body) = page(&app, &format!("{r}/blob/hero.psd{query}"), &session).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{query}: {body}");
+    }
+    let after: Vec<_> = methods(&fake).into_iter().skip(asked).collect();
+    assert!(!after.contains(&"RevisionInfo"), "a malformed rev asks Lore nothing about it: {after:?}");
+    assert!(tree_revisions(&fake).is_empty(), "no tree is read for a rev that is not the repository's");
+}
+
+#[tokio::test]
+async fn history_rows_and_the_revision_page_link_the_files_tab_pinned_to_their_revision() {
+    let issuer = FakeIssuer::start().await;
+    let fake = forked();
+    let (app, session) = portal(&issuer, &fake).await;
+    let r = format!("/r/{REPO}");
+    let m1 = hex(&sig("m1"));
+    let (status, body) = page(&app, &format!("{r}/history"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = super::branch_tests::unescaped(&body);
+    assert!(body.contains(&format!("href=\"{r}?rev={m1}\">Browse files</a>")), "{body}");
+    // A row of a named branch's history keeps that branch for the pinned page's links back.
+    let (app, session) = portal(&issuer, &super::branch_tests::feature_history()).await;
+    let (status, body) = page(&app, &format!("{r}/history?branch=feat%2Fa%26b"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = super::branch_tests::unescaped(&body);
+    let f31 = hex(&sig("f31"));
+    assert!(body.contains(&format!("href=\"{r}?rev={f31}&branch=feat%2Fa%26b\">Browse files</a>")), "{body}");
+    let (status, body) = page(&app, &format!("{r}/rev/{m1}"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body = super::branch_tests::unescaped(&body);
+    assert!(body.contains(&format!("href=\"{r}?rev={m1}\">Browse files at this revision</a>")), "{body}");
 }
