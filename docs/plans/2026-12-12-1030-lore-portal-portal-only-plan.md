@@ -191,6 +191,12 @@ Split by the lead (2026-12-12) to fit one agent each:
 - Tests: `browse_pages_tests.rs`, `pages_tests.rs` (revision pinned, Raw content type, Download disposition, unknown
   revision 404, highlight lines).
 
+Split by the lead (2026-12-12) to fit one agent each:
+
+- **Step 8a** — `?rev=` on the file, folder and asset routes; rev wins over branch; pinned pages show no lock actions or lockbox; "Browse files" links from History rows and the Revision page.
+- **Step 8b** — Raw and Download routes, the Code/Raw switch and the asset Download button; `portal/src/file_types.rs` language label and type line.
+- **Step 8c** — changed-line highlight on a pinned file page via `similar` against `parent_self`.
+
 ### Step 9a — Lore lock client [core-implementer, opus, medium]
 
 - (a) New `portal/src/lore/locks.rs` on the session's Lore channel and token: `query(repo, branch_id, description?)`,
