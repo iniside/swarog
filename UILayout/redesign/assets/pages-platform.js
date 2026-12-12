@@ -111,6 +111,69 @@
     },
   };
 
+
+  // ---------- tracker vocabulary ----------
+  // Spec for the tracker vocabulary page. Reads need tracker.read (Viewer); every write needs the Operator role.
+  const vocabKinds = [["types", "Types", "type"], ["flags", "Flags", "flag"], ["priorities", "Priorities", "priority"]];
+  const vc = pg("tracker", "ConfirmAction");
+  P.vocabMenu = (kind, name) => {
+    const v = D.vocabulary[kind].find(x => x.name === name);
+    const live = D.vocabulary[kind].filter(x => !x.archived && x !== v).map(x => x.name);
+    const none = kind !== "types"; // flags and priorities may be remapped to "none"
+    return [{ c: { module: "tracker", point: "entity.vocabulary.row_action", prim: "MenuAction" }, label: name, items: [
+      { label: "Edit", icon: "edit", run: `UI.toast('Saved ${name}')` },
+      { label: v.archived ? "Unarchive" : "Archive", icon: v.archived ? "refresh" : "ban", run: `UI.toast('${v.archived ? "Unarchived" : "Archived"} ${name}')` },
+      v.archived ? { label: "Rename", icon: "edit", disabled: "unarchive it first", danger: true } : { label: "Rename", icon: "edit", danger: true, run: `PAGES.vocabRename('${kind}','${name}')` },
+      v.archived ? { label: "Remap", icon: "right", danger: true, run: `PAGES.vocabRemap('${kind}','${name}')` } : { label: "Remap", icon: "right", danger: true, disabled: "archive it first" },
+      v.archived ? { label: "Delete", icon: "trash", danger: true, run: `PAGES.vocabDelete('${kind}','${name}')` } : { label: "Delete", icon: "trash", danger: true, disabled: "archive it first" },
+    ] }];
+  };
+  for (const [k] of vocabKinds) UI.defineMenu("vocab-" + k, name => P.vocabMenu(k, name));
+  P.vocabRename = (kind, name) => UI.confirm({ c: vc, title: `Rename ${name}?`, icon: "edit",
+    body: `<div style="font-size:12px;margin-bottom:4px">New name</div><input class="input mono" style="width:100%" placeholder="new_name"><div class="muted" style="margin-top:8px;font-size:12px">Items holding ${name} are moved to the new name in three steps. If it stops half way: finish with Remap ${name} &rarr; new name, then Delete.</div>`,
+    impact: [["Items moved", String(D.vocabulary[kind].find(x => x.name === name).items)]], confirm: "Rename", done: `${D.vocabulary[kind].find(x => x.name === name).items} items moved` });
+  P.vocabRemap = (kind, name) => { const live = D.vocabulary[kind].filter(x => !x.archived).map(x => x.name); if (kind !== "types") live.push("none");
+    return UI.confirm({ c: vc, title: `Remap ${name}?`, icon: "right",
+      body: `<div style="font-size:12px;margin-bottom:4px">Move its items onto</div><select class="select" style="width:100%">${live.map(x => `<option>${x}</option>`).join("")}</select>`,
+      impact: [["Items moved", String(D.vocabulary[kind].find(x => x.name === name).items)]], confirm: "Remap", done: `${D.vocabulary[kind].find(x => x.name === name).items} items moved` }); };
+  P.vocabDelete = (kind, name) => UI.confirm({ c: vc, title: `Delete ${name}?`, body: "Refused while any item still holds it; remap its items first.", confirm: "Delete", done: "Value deleted" });
+  P.vocabNew = (kind, label) => UI.modal(frag(pg("tracker", "Form"), `<div class="modal-head"><div class="modal-icon ok">${icon("plus")}</div><div><h2>New ${label}</h2></div></div><div class="modal-body">${UI.form({ actions: false, fields: [
+    { label: "Name", required: true, mono: true, placeholder: "snake_case" },
+    { label: "Description" },
+    { label: "Position", value: "0", mono: true, typeName: "i16" },
+  ] })}</div><div class="modal-foot"><button class="btn" onclick="UI.closeModal()">Cancel</button><button class="btn primary" onclick="UI.toast('Value created');UI.closeModal()">Create</button></div>`, { left: true }));
+  P.trackerVocabulary = {
+    meta: { nav: "tracker-vocabulary", crumbs: [plat, ["Tracker vocabulary"]] },
+    render: () => {
+      const viewer = new URLSearchParams(location.search).get("viewer");
+      const dis = viewer ? " disabled" : "";
+      const panels = vocabKinds.map(([k, title, one]) => {
+        const rows = D.vocabulary[k];
+        const cap = D.vocabulary.caps[k];
+        return panel({ c: pg("tracker", "DataTable"), flush: true, title, meta: `${rows.length} of ${cap} (archived rows count)`, state: viewer ? "readonly" : "ok",
+          readonlyText: "Viewer: reads only. Writing the vocabulary needs the Operator role.",
+          tools: `<button class="btn sm primary"${dis} onclick="PAGES.vocabNew('${k}','${one}')">${icon("plus")} New value</button>`,
+          body: table({ pager: false, cols: [{ label: "Name" }, { label: "Description" }, { label: "Position", num: true }, { label: "Items", num: true }, { label: "State" }, { label: "" }],
+            rows: rows.map(v => [`<span class="mono" style="font-weight:500">${v.name}</span>`, esc(v.desc), v.pos, v.items, v.archived ? badge("archived", "warn") : badge("live", "ok"),
+              viewer ? `<button class="btn sm icon ghost" disabled aria-label="Row actions">${icon("more")}</button>` : rowMenuBtn("vocab-" + k, v.name)]) }) });
+      }).join("");
+      const msgs = [
+        ["Taken", "A value with this name already exists."],
+        ["CapReached", "The table is full (64 types, 64 flags, 16 priorities; archived rows count). A full table also refuses a rename."],
+        ["Stale", "Someone changed it. Reload the page."],
+        ["InUse", "Delete refused: items still hold this value."],
+        ["Delete of a live value", "Archive it first."],
+        ["Rename of an archived value", "Unarchive it first."],
+        ["Busy", "Items busy, retry."],
+        ["Remap / rename result", "N items moved (including 0 items moved)."],
+        ["Unfinished rename", "Finish with Remap old &rarr; new, then Delete."],
+      ];
+      const m = panel({ c: pg("tracker", "PropertyList"), title: "Refusals and results the page shows", meta: "spec", body: props(msgs.map(([k, v]) => [k, v])) });
+      return P.head("Tracker vocabulary", "Types, flags and priorities the tracker's items may hold. Viewer reads, Operator writes.", "") +
+        `<div class="banner err">${icon("alert")} Busy: items busy, retry.</div><div class="stack">${panels}${m}</div>`;
+    },
+  };
+
   // ---------- audit ----------
   P.audit = {
     meta: { nav: "audit", crumbs: [plat, ["Audit log"]] },

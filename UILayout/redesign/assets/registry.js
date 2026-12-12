@@ -31,6 +31,7 @@ window.REG = (() => {
     { module: "mail", section: "platform", id: "mail", label: "Mail outbox", icon: "mail", href: "mail.html", count: "312", countTone: "warn" },
     { module: "scheduler", section: "platform", id: "scheduler", label: "Scheduler", icon: "clock", href: "scheduler.html" },
     { module: "config", section: "platform", id: "config", label: "Config & flags", icon: "sliders", href: "config.html" },
+    { module: "tracker", section: "platform", id: "tracker-vocabulary", label: "Tracker vocabulary", icon: "list", href: "tracker-vocabulary.html" },
     { module: "audit", section: "platform", id: "audit", label: "Audit log", icon: "list", href: "audit.html" },
     { module: "core.events", section: "platform", id: "events", label: "Event plane", icon: "zap", href: "events.html", count: "1 paused", countTone: "alert" },
     { module: "portal", section: "design", id: "catalog", label: "Primitive catalog", icon: "book", href: "catalog.html" },

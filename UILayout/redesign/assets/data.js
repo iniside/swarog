@@ -200,6 +200,29 @@ window.DATA = (() => {
     { at: "03:30:00", id: "storage.gc" },
   ];
 
+  const vocabulary = {
+    types: [
+      { name: "weapon", desc: "Held in a hand slot", pos: 0, items: 41, archived: false },
+      { name: "armor", desc: "Worn on the body", pos: 1, items: 36, archived: false },
+      { name: "consumable", desc: "Used up on use", pos: 2, items: 58, archived: false },
+      { name: "cosmetic", desc: "Visual only", pos: 3, items: 22, archived: false },
+      { name: "trinket", desc: "Retired in season 3", pos: 4, items: 3, archived: true },
+      { name: "relic", desc: "Replaces trinket", pos: 5, items: 0, archived: true },
+    ],
+    flags: [
+      { name: "tradable", desc: "May be traded between users", pos: 0, items: 87, archived: false },
+      { name: "soulbound", desc: "Bound on pickup", pos: 1, items: 24, archived: false },
+      { name: "seasonal", desc: "Only in the season it dropped", pos: 2, items: 9, archived: true },
+    ],
+    priorities: [
+      { name: "common", desc: "Default drop weight", pos: 0, items: 102, archived: false },
+      { name: "rare", desc: "Boss drops", pos: 1, items: 31, archived: false },
+      { name: "legendary", desc: "Event only", pos: 2, items: 4, archived: false },
+      { name: "mythic", desc: "Never shipped", pos: 3, items: 0, archived: true },
+    ],
+    caps: { types: 64, flags: 64, priorities: 16 },
+  };
+
   const config = [
     { key: "season4.enabled", type: "bool", value: "true", rev: 41, by: "jonas.l", at: "09:30" },
     { key: "match.max_party_size", type: "int", value: "4", rev: 12, by: "marta.k", at: "Oct 03" },
@@ -321,5 +344,5 @@ window.DATA = (() => {
       ] },
   ];
 
-  return { authz, users, byHandle, byId, characters, items, holdings, groups, memberships, repos, locks, branches, roles, actions, overrides, loreEvents, services, apiRoles, apiKeys, mail, subs, audit, ledger, currencies, schedules, fires, config, billing };
+  return { authz, users, byHandle, byId, characters, items, holdings, groups, memberships, repos, locks, branches, roles, actions, overrides, loreEvents, services, apiRoles, apiKeys, mail, subs, audit, ledger, currencies, schedules, fires, config, vocabulary, billing };
 })();
