@@ -15,6 +15,7 @@
 - [Out of scope by owner](owner-out-of-scope.md) — C# client, all of Weles, admindiff, admincheck: never plan, run or raise
 
 ## Project / architecture / decisions
+- [Portal acts as Lore client](decision-portal-acts-as-lore-client.md) — 2026-12-12: portal may lock/release and do other thin-client Lore ops with the user's token
 - [Hetzner test host](hetzner-test-host.md) — ssh hetzner, profile-lore + portal, redeploy with host profile, what not to touch
 - [Player→user rename now](decision-player-to-user-rename.md) — 2026-12-11: full scope, wipe OK, before tracker/sweep; player only for real game domain
 - [Local Postgres](reference_local_postgres.md) — role/db/DSN; tests use local PG, never Docker
