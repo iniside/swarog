@@ -29,7 +29,7 @@ use crate::clients::{
 use crate::signing_keys::{KeyRow, RotateRefusal, KEYS_SHOWN, PUBLISH_WINDOW, RETIRE_AFTER};
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
-use crate::store::{render_handle, FamilyRow, IdentityRow, UserListRow, UserListing};
+use crate::store::{render_handle, AccountState, FamilyRow, IdentityRow, UserListRow, UserListing};
 use crate::web::session::BrowserSessionRow;
 use crate::{
     display_name_within_cap, email_within_cap, normalize_email, PasswordRefusal, PasswordReset,
@@ -47,6 +47,9 @@ const USERS: &str = "users";
 const HEADER: &str = "header";
 const FACT_ID: &str = "fact.id";
 const FACT_JOINED: &str = "fact.joined";
+const FACT_PARENT: &str = "fact.parent";
+const FACT_SUSPENDED: &str = "fact.suspended";
+const AGENTS: &str = "agents";
 const PROFILE: &str = "profile";
 const IDENTITIES: &str = "identities";
 const SESSIONS: &str = "sessions";
@@ -56,6 +59,8 @@ const LABEL_CLIENT: &str = "label.client";
 const SUSPEND: &str = "suspend";
 const DELETE_ACCOUNT: &str = "delete-account";
 const SUSPEND_HEADER: &str = "suspend-header";
+const ENABLE: &str = "enable";
+const ENABLE_HEADER: &str = "enable-header";
 pub(crate) const REVOKE_ALL: &str = "revoke-all";
 pub(crate) const REVOKE_SESSION: &str = "revoke-session";
 pub(crate) const CREATE_ACCOUNT: &str = "create-account";
@@ -94,10 +99,33 @@ const FILTER_KIND: &str = "kind";
 const FILTER_STATUS: &str = "status";
 const FILTER_PROVIDER: &str = "provider";
 
-/// Every account is this kind: operators live in `admin.users`, not here.
+/// An account is a user or an agent; operators live in `admin.users`, not here.
 const ACCOUNT_KIND: &str = "user";
-/// Every account has this status: no suspension or ban exists.
-const ACCOUNT_STATUS: &str = "active";
+const AGENT_KIND: &str = "agent";
+/// An account is active or suspended (its own suspension, or its parent's).
+const STATUS_ACTIVE: &str = "active";
+const STATUS_SUSPENDED: &str = "suspended";
+
+fn kind_of(state: &AccountState) -> &'static str {
+    if state.is_agent() { AGENT_KIND } else { ACCOUNT_KIND }
+}
+
+fn status_of(state: &AccountState) -> &'static str {
+    if state.suspended() { STATUS_SUSPENDED } else { STATUS_ACTIVE }
+}
+
+/// Who suspended the account, `None` while it is active: an operator by login, or its parent.
+fn suspended_by(state: &AccountState) -> Option<String> {
+    let by = |raw: &str| match raw.strip_prefix("operator:") {
+        Some(login) => format!("operator {login}"),
+        None => "parent".to_string(),
+    };
+    match (&state.own_suspension, &state.parent_suspension) {
+        (Some(own), _) => Some(by(own)),
+        (None, Some(_)) => Some("parent (its parent is suspended)".to_string()),
+        (None, None) => None,
+    }
+}
 
 const PAGE_SIZE: usize = 25;
 /// The most live sessions, refresh families and browser sessions together, the Active
@@ -672,6 +700,50 @@ fn tab(id: &str, order: i32, title: &str) -> ContributionDecl {
     contribution(id, point, order, title, "", None)
 }
 
+/// The Agents tab of a user's page: its own tab, beside Profile & identities.
+fn agents_tab() -> ContributionDecl {
+    let point = Point::EntityTab {
+        kind: KIND.to_string(),
+        tab: AGENTS.to_string(),
+        tab_label: "Agents".to_string(),
+        columns: 1,
+        params: Vec::new(),
+    };
+    contribution(AGENTS, point, order::user_tab::ACCOUNTS_AGENTS, "Agents", "", None)
+}
+
+/// `suspend`'s modal; `prepare` names the account and the agents suspended with it.
+fn suspend_spec(title: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
+    ConfirmSpec {
+        title,
+        body: "The account is signed out everywhere and cannot sign in until enabled; its agents \
+               are refused with it. Game data is kept."
+            .to_string(),
+        tone: ConfirmTone::Warn,
+        impact,
+        reason: ReasonReq::Optional,
+        reason_hint: Some("e.g. offboarding, chargeback, CS ticket #".to_string()),
+        type_to_confirm: None,
+        confirm_label: "Suspend".to_string(),
+    }
+}
+
+/// `enable`'s modal; `prepare` names the account, who suspended it and the agents it frees.
+fn enable_spec(title: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
+    ConfirmSpec {
+        title,
+        body: "The account can sign in again. An agent whose parent is suspended stays refused until \
+               the parent is enabled."
+            .to_string(),
+        tone: ConfirmTone::Info,
+        impact,
+        reason: ReasonReq::Optional,
+        reason_hint: Some("e.g. appeal accepted, CS ticket #".to_string()),
+        type_to_confirm: None,
+        confirm_label: "Enable".to_string(),
+    }
+}
+
 /// An action no module function backs yet: rendered disabled, never invoked.
 fn not_implemented(
     id: &str,
@@ -869,6 +941,23 @@ fn manifest() -> Manifest {
                 "clock",
                 None,
             ),
+            contribution(
+                FACT_PARENT,
+                Point::EntitySummary(KIND.to_string()),
+                order::user_fact::ACCOUNTS_PARENT,
+                "Agent of",
+                "user",
+                None,
+            ),
+            contribution(
+                FACT_SUSPENDED,
+                Point::EntitySummary(KIND.to_string()),
+                order::user_fact::ACCOUNTS_SUSPENDED,
+                "Suspended",
+                "ban",
+                None,
+            ),
+            agents_tab(),
             tab(PROFILE, order::user_tab::ACCOUNTS_PROFILE, "Profile"),
             tab(IDENTITIES, order::user_tab::ACCOUNTS_IDENTITIES, "Linked identities"),
             tab(SESSIONS, order::user_tab::ACCOUNTS_SESSIONS, "Active sessions"),
@@ -902,16 +991,32 @@ fn manifest() -> Manifest {
                     Then::Confirm(reset_password_spec("Reset password?".to_string(), Vec::new())),
                 )
             },
-            // NEW: no suspension exists.
-            not_implemented(
-                SUSPEND,
-                row(),
-                "Suspend account…",
-                "ban",
-                order::user_row_action::ACCOUNTS_SUSPEND,
-                false,
-                plain,
-            ),
+            // The portal cannot show an action by state: both Suspend and Enable are declared,
+            // and the one that does not apply answers NoOp.
+            ActionDecl {
+                icon: "ban".to_string(),
+                order: order::user_row_action::ACCOUNTS_SUSPEND,
+                ..implemented(
+                    SUSPEND,
+                    row(),
+                    "Suspend account…",
+                    false,
+                    plain,
+                    Then::Confirm(suspend_spec("Suspend the account?".to_string(), Vec::new())),
+                )
+            },
+            ActionDecl {
+                icon: "check".to_string(),
+                order: order::user_row_action::ACCOUNTS_ENABLE,
+                ..implemented(
+                    ENABLE,
+                    row(),
+                    "Enable account…",
+                    false,
+                    plain,
+                    Then::Confirm(enable_spec("Enable the account?".to_string(), Vec::new())),
+                )
+            },
             // NEW: deletion is the user's own two-step flow, with no operator path.
             not_implemented(
                 DELETE_ACCOUNT,
@@ -922,15 +1027,30 @@ fn manifest() -> Manifest {
                 true,
                 plain,
             ),
-            not_implemented(
-                SUSPEND_HEADER,
-                ActionPoint::HeaderAction(KIND.to_string()),
-                "Suspend",
-                "ban",
-                order::user_header_action::ACCOUNTS_SUSPEND,
-                true,
-                plain,
-            ),
+            ActionDecl {
+                icon: "ban".to_string(),
+                order: order::user_header_action::ACCOUNTS_SUSPEND,
+                ..implemented(
+                    SUSPEND_HEADER,
+                    ActionPoint::HeaderAction(KIND.to_string()),
+                    "Suspend",
+                    true,
+                    plain,
+                    Then::Confirm(suspend_spec("Suspend the account?".to_string(), Vec::new())),
+                )
+            },
+            ActionDecl {
+                icon: "check".to_string(),
+                order: order::user_header_action::ACCOUNTS_ENABLE,
+                ..implemented(
+                    ENABLE_HEADER,
+                    ActionPoint::HeaderAction(KIND.to_string()),
+                    "Enable",
+                    false,
+                    plain,
+                    Then::Confirm(enable_spec("Enable the account?".to_string(), Vec::new())),
+                )
+            },
             implemented(
                 REVOKE_ALL,
                 tool(SESSIONS),
@@ -1017,6 +1137,165 @@ impl AccountsAdmin {
             .ok_or_else(|| Error::not_found(format!("accounts: no user {id}")))
     }
 
+    async fn user_by_id(&self, id: &str) -> Result<UserListRow, Error> {
+        self.svc
+            .store
+            .user_row(id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Error::not_found(format!("accounts: no user {id}")))
+    }
+
+    /// The [`AccountState`] of one existing user.
+    async fn state(&self, id: &str) -> Result<AccountState, Error> {
+        let states = self.svc.store.account_states(&[id.to_string()]).await.map_err(internal)?;
+        states.get(id).cloned().ok_or_else(|| Error::not_found(format!("accounts: no user {id}")))
+    }
+
+    /// The "Agent of <parent>" fact; empty for a user.
+    async fn fact_parent(&self, req: &PanelQuery) -> Result<Primitive, Error> {
+        let state = self.state(user_id(req)?).await?;
+        Ok(match state.parent {
+            Some((id, handle)) => Primitive::Cell(Cell {
+                link: Some(Link::Entity(user_ref(&id))),
+                ..text(CellKind::User, handle)
+            }),
+            None => Primitive::Empty { title: String::new(), detail: String::new() },
+        })
+    }
+
+    /// "Suspended by <who>"; empty while the account is active.
+    async fn fact_suspended(&self, req: &PanelQuery) -> Result<Primitive, Error> {
+        let state = self.state(user_id(req)?).await?;
+        Ok(match suspended_by(&state) {
+            Some(by) => Primitive::Cell(text(CellKind::Text, format!("suspended by {by}"))),
+            None => Primitive::Empty { title: String::new(), detail: String::new() },
+        })
+    }
+
+    /// The agents of the page's user, with "n of 32" as the meta; a user that is itself an agent
+    /// owns none.
+    async fn agents_tab(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
+        let id = user_id(req)?;
+        let store = &self.svc.store;
+        let mut conn = store.pool.acquire().await.map_err(internal)?;
+        let agents = store.agents_of_tx(&mut conn, id).await.map_err(internal)?;
+        drop(conn);
+        let ids: Vec<String> = agents.iter().map(|a| a.id.clone()).collect();
+        let states = store.account_states(&ids).await.map_err(internal)?;
+        if agents.is_empty() {
+            let empty = Primitive::Empty {
+                title: "No agents".to_string(),
+                detail: "This user has not created an agent account.".to_string(),
+            };
+            let meta = format!("0 of {}", accountsapi::MAX_AGENTS_PER_PARENT);
+            return Ok(PanelBody { meta: Some(meta), ..PanelBody::new(empty) });
+        }
+        let rows: Vec<Row> = agents
+            .iter()
+            .map(|a| {
+                let state = states.get(&a.id).cloned().unwrap_or_default();
+                let agent = Cell {
+                    link: Some(Link::Entity(user_ref(&a.id))),
+                    ..text(CellKind::User, a.display_name.clone())
+                };
+                Row {
+                    entity: Some(user_ref(&a.id)),
+                    cells: vec![
+                        agent,
+                        text(CellKind::Mono, a.handle.clone()),
+                        text(CellKind::Muted, a.created_at.clone()),
+                        text(CellKind::Badge, status_of(&state)),
+                    ],
+                    highlight: false,
+                    item: None,
+                    actions: Vec::new(),
+                }
+            })
+            .collect();
+        let meta = format!("{} of {}", rows.len(), accountsapi::MAX_AGENTS_PER_PARENT);
+        let table = DataTable {
+            columns: vec![
+                column("agent", "Agent", CellKind::User),
+                column("handle", "Handle", CellKind::Mono),
+                column("created", "Created", CellKind::Muted),
+                column("status", "Status", CellKind::Badge),
+            ],
+            page: PageInfo { next_cursor: None, size: rows.len() as u32, total: Some(rows.len() as u64) },
+            rows,
+            filters: Vec::new(),
+            search_placeholder: None,
+            selectable: false,
+            list_columns_for: None,
+            list_columns_at: 0,
+            item_noun: Some(Noun::new("agent", "agents")),
+        };
+        Ok(PanelBody { meta: Some(meta), ..PanelBody::new(Primitive::DataTable(table)) })
+    }
+
+    /// Suspends the bound account as `operator:<login>` ([`Service::suspend_user`]); one already
+    /// suspended by its own row is NoOp.
+    async fn suspend(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let user = bound_user(req.entity.as_ref())?;
+        if self.state(user).await?.own_suspension.is_some() {
+            return Ok(InvokeOutcome::NoOp { message: "The account is already suspended".to_string() });
+        }
+        self.svc.suspend_user(user, &format!("operator:{}", req.operator)).await?;
+        Ok(done("Account suspended"))
+    }
+
+    /// Lifts the bound account's own suspension ([`Service::enable_user`]). An active account is
+    /// NoOp, and so is an agent held only by its parent's suspension.
+    async fn enable(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
+        let user = bound_user(req.entity.as_ref())?;
+        let state = self.state(user).await?;
+        if state.own_suspension.is_none() {
+            let message = if state.parent_suspension.is_some() {
+                "The account is suspended through its parent; enable the parent"
+            } else {
+                "The account is not suspended"
+            };
+            return Ok(InvokeOutcome::NoOp { message: message.to_string() });
+        }
+        self.svc.enable_user(user).await?;
+        Ok(done("Account enabled"))
+    }
+
+    /// The state of each agent of `user`.
+    async fn agent_states(&self, user: &str) -> Result<Vec<AccountState>, Error> {
+        let store = &self.svc.store;
+        let mut conn = store.pool.acquire().await.map_err(internal)?;
+        let agents = store.agents_of_tx(&mut conn, user).await.map_err(internal)?;
+        drop(conn);
+        let ids: Vec<String> = agents.into_iter().map(|a| a.id).collect();
+        let mut states = store.account_states(&ids).await.map_err(internal)?;
+        Ok(ids.iter().filter_map(|id| states.remove(id)).collect())
+    }
+
+    async fn prepare_suspend(&self, req: &PrepareCall) -> Result<Then, Error> {
+        let user = bound_user(req.entity.as_ref())?;
+        let row = self.user_by_id(user).await?;
+        let agents = self.agent_states(user).await?;
+        let handle = render_handle(&row.display_name, &row.discriminator);
+        let impact = vec![("Agents covered".to_string(), text(CellKind::Text, agents.len().to_string()))];
+        Ok(Then::Confirm(suspend_spec(format!("Suspend {handle}?"), impact)))
+    }
+
+    async fn prepare_enable(&self, req: &PrepareCall) -> Result<Then, Error> {
+        let user = bound_user(req.entity.as_ref())?;
+        let row = self.user_by_id(user).await?;
+        let state = self.state(user).await?;
+        let freed = self.agent_states(user).await?.iter().filter(|a| a.own_suspension.is_none()).count();
+        let handle = render_handle(&row.display_name, &row.discriminator);
+        let by = suspended_by(&state).unwrap_or_else(|| "nobody".to_string());
+        let impact = vec![
+            ("Status".to_string(), text(CellKind::Text, format!("{STATUS_SUSPENDED} → {STATUS_ACTIVE}"))),
+            ("Suspended by".to_string(), text(CellKind::Text, by)),
+            ("Agents covered".to_string(), text(CellKind::Text, freed.to_string())),
+        ];
+        Ok(Then::Confirm(enable_spec(format!("Enable {handle}?"), impact)))
+    }
+
     async fn nav_counter(&self) -> Result<Primitive, Error> {
         let users = self.svc.store.user_count().await.map_err(internal)?;
         if users == 0 {
@@ -1049,7 +1328,14 @@ impl AccountsAdmin {
                 "accounts: the search is longer than {MAX_NEEDLE_BYTES} bytes"
             )));
         }
-        // The Kind and Status chips are inert: every account is a user and active.
+        let kind = req.params.get(FILTER_KIND).map(String::as_str);
+        if let Some(k) = kind.filter(|k| ![ACCOUNT_KIND, AGENT_KIND].contains(k)) {
+            return Err(Error::invalid(format!("accounts: unknown kind {k:?}")));
+        }
+        let status = req.params.get(FILTER_STATUS).map(String::as_str);
+        if let Some(s) = status.filter(|s| ![STATUS_ACTIVE, STATUS_SUSPENDED].contains(s)) {
+            return Err(Error::invalid(format!("accounts: unknown status {s:?}")));
+        }
         let provider = req.params.get(FILTER_PROVIDER).map(String::as_str);
         if let Some(p) = provider.filter(|p| !PROVIDERS.contains(p)) {
             return Err(Error::invalid(format!("accounts: unknown provider {p:?}")));
@@ -1060,6 +1346,8 @@ impl AccountsAdmin {
             provider,
             after,
             limit: PAGE_SIZE as i64 + 1,
+            kind,
+            status,
         };
         let mut rows = self.svc.store.users_page(&listing).await.map_err(internal)?;
         let next_cursor = if rows.len() > PAGE_SIZE {
@@ -1068,7 +1356,9 @@ impl AccountsAdmin {
         } else {
             None
         };
-        let total = if needle.is_some() || provider.is_some() {
+        let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+        let states = self.svc.store.account_states(&ids).await.map_err(internal)?;
+        let total = if needle.is_some() || provider.is_some() || kind.is_some() || status.is_some() {
             None
         } else {
             Some(self.svc.store.user_count().await.map_err(internal)?.max(0) as u64)
@@ -1086,15 +1376,15 @@ impl AccountsAdmin {
                 column("last_seen", "Last seen", CellKind::Time),
                 created,
             ],
-            rows: rows.iter().map(user_row).collect(),
+            rows: rows.iter().map(|r| user_row(r, &states.get(&r.id).cloned().unwrap_or_default())).collect(),
             page: PageInfo {
                 next_cursor,
                 size: PAGE_SIZE as u32,
                 total,
             },
             filters: vec![
-                enum_filter(FILTER_KIND, "Kind", &[ACCOUNT_KIND]),
-                enum_filter(FILTER_STATUS, "Status", &[ACCOUNT_STATUS]),
+                enum_filter(FILTER_KIND, "Kind", &[ACCOUNT_KIND, AGENT_KIND]),
+                enum_filter(FILTER_STATUS, "Status", &[STATUS_ACTIVE, STATUS_SUSPENDED]),
                 enum_filter(FILTER_PROVIDER, "Provider", &PROVIDERS),
             ],
             search_placeholder: Some("Handle, name, email or user id".to_string()),
@@ -1109,20 +1399,30 @@ impl AccountsAdmin {
 
     async fn header(&self, req: &PanelQuery) -> Result<Primitive, Error> {
         let row = self.user(req).await?;
+        let state = self.state(&row.id).await?;
         let handle = render_handle(&row.display_name, &row.discriminator);
         Ok(Primitive::EntityHeader(EntityHeader {
             title: row.display_name.clone(),
             crumb: Some(handle.clone()),
             subtitle: format!("@{handle}"),
-            status: Some(text(CellKind::Badge, ACCOUNT_STATUS)),
-            badges: vec![text(CellKind::Label, ACCOUNT_KIND)],
+            status: Some(text(CellKind::Badge, status_of(&state))),
+            badges: vec![text(CellKind::Label, kind_of(&state))],
             avatar_seed: handle,
         }))
     }
 
     async fn profile(&self, req: &PanelQuery) -> Result<Primitive, Error> {
         let row = self.user(req).await?;
+        let state = self.state(&row.id).await?;
         let prop = |label: &str, cell: Cell| (label.to_string(), cell);
+        let mut extra = Vec::new();
+        if let Some(by) = suspended_by(&state) {
+            extra.push(prop("Suspended by", text(CellKind::Text, by)));
+        }
+        if let Some((parent_id, parent_handle)) = &state.parent {
+            let link = Cell { link: Some(Link::Entity(user_ref(parent_id))), ..text(CellKind::User, parent_handle.clone()) };
+            extra.push(prop("Agent of", link));
+        }
         let id = Cell {
             more: vec![text(CellKind::Ref, format!("{KIND}:{}", row.id))],
             ..text(CellKind::Mono, row.id.clone())
@@ -1132,11 +1432,16 @@ impl AccountsAdmin {
                 prop("User id", id),
                 prop("Handle", text(CellKind::Text, render_handle(&row.display_name, &row.discriminator))),
                 prop("Display name", text(CellKind::Text, row.display_name.clone())),
-                prop("Kind", text(CellKind::Label, ACCOUNT_KIND)),
-                prop("Status", text(CellKind::Badge, ACCOUNT_STATUS)),
+                prop("Kind", text(CellKind::Label, kind_of(&state))),
+                prop("Status", text(CellKind::Badge, status_of(&state))),
+            ]
+            .into_iter()
+            .chain(extra)
+            .chain([
                 prop("Created", text(CellKind::Text, row.created.clone())),
                 prop("Last seen", text(CellKind::Text, last_seen(&row))),
-            ],
+            ])
+            .collect(),
             columns: 1,
             item: None,
             code: None,
@@ -1463,7 +1768,7 @@ impl AccountsAdmin {
     }
 }
 
-fn user_row(row: &UserListRow) -> Row {
+fn user_row(row: &UserListRow, state: &AccountState) -> Row {
     let user = Cell {
         link: Some(Link::Entity(user_ref(&row.id))),
         ..text(CellKind::User, render_handle(&row.display_name, &row.discriminator))
@@ -1472,8 +1777,8 @@ fn user_row(row: &UserListRow) -> Row {
         entity: Some(user_ref(&row.id)),
         cells: vec![
             user,
-            text(CellKind::Label, ACCOUNT_KIND),
-            text(CellKind::Badge, ACCOUNT_STATUS),
+            text(CellKind::Label, kind_of(state)),
+            text(CellKind::Badge, status_of(state)),
             providers_cell(&row.providers),
             text(CellKind::Time, last_seen(row)),
             text(CellKind::Muted, row.created.clone()),
@@ -1570,6 +1875,9 @@ impl Provider for AccountsAdmin {
                 let joined = format!("joined {}", row.created);
                 Ok(PanelBody::new(Primitive::Cell(text(CellKind::Text, joined))))
             }
+            FACT_PARENT => self.fact_parent(&req).await.map(PanelBody::new),
+            FACT_SUSPENDED => self.fact_suspended(&req).await.map(PanelBody::new),
+            AGENTS => self.agents_tab(&req).await,
             PROFILE => self.profile(&req).await.map(PanelBody::new),
             IDENTITIES => self.identities(&req).await,
             SESSIONS => self.sessions(&req).await,
@@ -1593,15 +1901,22 @@ impl Provider for AccountsAdmin {
             provider: None,
             after: None,
             limit: i64::from(req.limit.min(PAGE_SIZE as u32)),
+            kind: None,
+            status: None,
         };
         let rows = self.svc.store.users_page(&listing).await.map_err(internal)?;
+        let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+        let states = self.svc.store.account_states(&ids).await.map_err(internal)?;
         Ok(rows
             .iter()
-            .map(|row| SearchHit {
-                link: Link::Entity(user_ref(&row.id)),
-                title: render_handle(&row.display_name, &row.discriminator),
-                subtitle: format!("{ACCOUNT_KIND} · {}", row.id),
-                badge: Some(ACCOUNT_STATUS.to_string()),
+            .map(|row| {
+                let state = states.get(&row.id).cloned().unwrap_or_default();
+                SearchHit {
+                    link: Link::Entity(user_ref(&row.id)),
+                    title: render_handle(&row.display_name, &row.discriminator),
+                    subtitle: format!("{} · {}", kind_of(&state), row.id),
+                    badge: Some(status_of(&state).to_string()),
+                }
             })
             .collect())
     }
@@ -1622,9 +1937,9 @@ impl Provider for AccountsAdmin {
             DELETE_CLIENT => self.delete_client(&req).await,
             SET_DEVICE_CODE_TTL => self.set_device_code_ttl(&req).await,
             ROTATE_SIGNING_KEY => self.rotate_signing_key().await,
-            SUSPEND | DELETE_ACCOUNT | SUSPEND_HEADER => {
-                Err(Error::forbidden("not implemented yet"))
-            }
+            SUSPEND | SUSPEND_HEADER => self.suspend(&req).await,
+            ENABLE | ENABLE_HEADER => self.enable(&req).await,
+            DELETE_ACCOUNT => Err(Error::forbidden("not implemented yet")),
             other => Err(Error::not_found(format!("{MODULE} has no action {other:?}"))),
         }
     }
@@ -1632,6 +1947,8 @@ impl Provider for AccountsAdmin {
     async fn prepare(&self, req: PrepareCall) -> Result<Then, Error> {
         match req.action.as_str() {
             REVOKE_ALL => self.prepare_revoke_all(&req).await,
+            SUSPEND | SUSPEND_HEADER => self.prepare_suspend(&req).await,
+            ENABLE | ENABLE_HEADER => self.prepare_enable(&req).await,
             CREATE_ACCOUNT => Ok(Then::Form(create_form())),
             RESET_PASSWORD => self.prepare_reset_password(&req).await,
             DELETE_CLIENT => self.prepare_delete_client(&req).await,

@@ -8,7 +8,7 @@ use rand::RngCore as _;
 use sqlx::{PgConnection, PgPool};
 
 mod agents;
-pub(crate) use agents::{AgentInsert, AgentRow, SUSPENDED_BY_PARENT};
+pub(crate) use agents::{AccountState, AgentInsert, AgentRow, SUSPENDED_BY_PARENT};
 
 /// The access token lifetime as the `int4` the SQL intervals bind. Short on purpose: a
 /// leaked bearer dies within minutes and the client renews through its rotating refresh
@@ -356,6 +356,10 @@ pub(crate) struct UserListing<'a> {
     /// The `(created_at µs, id)` keyset of the last row already shown.
     pub after: Option<(i64, &'a str)>,
     pub limit: i64,
+    /// Only "user" or only "agent" accounts.
+    pub kind: Option<&'a str>,
+    /// Only "active" or only "suspended" accounts (a suspended parent suspends its agents).
+    pub status: Option<&'a str>,
 }
 
 /// One identity as the admin portal shows it.
@@ -1610,6 +1614,14 @@ impl Store {
                                  WHERE f.user_id = p.id AND f.provider = $6)) \
                 AND ($7::int8 IS NULL \
                      OR (p.created_at, p.id) < (to_timestamp(0) + $7 * interval '1 microsecond', $8::uuid)) \
+                AND ($11::text IS NULL \
+                     OR (CASE WHEN EXISTS (SELECT 1 FROM accounts.agents ag WHERE ag.agent_id = p.id) \
+                              THEN 'agent' ELSE 'user' END) = $11) \
+                AND ($12::text IS NULL \
+                     OR EXISTS (SELECT 1 FROM accounts.suspensions s \
+                                 WHERE s.user_id = p.id \
+                                    OR s.user_id = (SELECT parent_id FROM accounts.agents WHERE agent_id = p.id)) \
+                        = ($12 = 'suspended')) \
               ORDER BY p.created_at DESC, p.id DESC \
               LIMIT $9"
         )))
@@ -1623,6 +1635,8 @@ impl Store {
         .bind(listing.after.map(|(_, id)| id))
         .bind(listing.limit)
         .bind(needle.map(crate::normalize_email))
+        .bind(listing.kind)
+        .bind(listing.status)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(user_list_row).collect())

@@ -2603,7 +2603,7 @@ impl Accounts {
         // `__describe` op iff this process serves an edge. `auth_rpc` carries the
         // register/login/loginFederated/me HTTP ops and `agent_accounts_rpc` the
         // `/accounts/agents` ones; `token_state_rpc`, `directory_rpc`,
-        // `client_directory_rpc`, `token_verifier_rpc` and `service_tokens_rpc` are wire-only (empty
+        // `client_directory_rpc`, `agents_rpc`, `token_verifier_rpc` and `service_tokens_rpc` are wire-only (empty
         // `describe()`) — concatenated so a future `#[http]` op on any of them flows through.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,

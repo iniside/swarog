@@ -28,7 +28,61 @@ pub(crate) struct AgentRow {
     pub created_at: String,
 }
 
+/// What the admin portal shows of one account beyond its `users` row: whether it is an agent,
+/// whose, and who suspended it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct AccountState {
+    /// The owner's `(id, handle)` when the account is an agent.
+    pub parent: Option<(String, String)>,
+    /// The `suspended_by` of the account's own suspension.
+    pub own_suspension: Option<String>,
+    /// The `suspended_by` of its parent's suspension (an agent only).
+    pub parent_suspension: Option<String>,
+}
+
+impl AccountState {
+    pub fn is_agent(&self) -> bool {
+        self.parent.is_some()
+    }
+
+    /// Suspended by its own row or its parent's: the predicate of [`Store::suspended_tx`].
+    pub fn suspended(&self) -> bool {
+        self.own_suspension.is_some() || self.parent_suspension.is_some()
+    }
+}
+
 impl Store {
+    /// The [`AccountState`] of each of `ids` in one read; a malformed or unknown id is left out.
+    pub async fn account_states(&self, ids: &[String]) -> Result<HashMap<String, AccountState>, sqlx::Error> {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).filter(|i| is_canonical_uuid(i)).collect();
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> =
+            sqlx::query_as(
+                "SELECT u.id::text, a.parent_id::text, p.display_name, p.discriminator, own.suspended_by, par.suspended_by \
+                   FROM accounts.users u \
+                   LEFT JOIN accounts.agents a ON a.agent_id = u.id \
+                   LEFT JOIN accounts.users p ON p.id = a.parent_id \
+                   LEFT JOIN accounts.suspensions own ON own.user_id = u.id \
+                   LEFT JOIN accounts.suspensions par ON par.user_id = a.parent_id \
+                  WHERE u.id = ANY($1::uuid[])",
+            )
+            .bind(&ids)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, parent_id, name, discriminator, own_suspension, parent_suspension)| {
+                let parent = parent_id.map(|pid| {
+                    let handle = render_handle(name.as_deref().unwrap_or_default(), discriminator.as_deref().unwrap_or_default());
+                    (pid, handle)
+                });
+                (id, AccountState { parent, own_suspension, parent_suspension })
+            })
+            .collect())
+    }
+
     /// Creates an agent user owned by `parent_id`: a handle claim and a user row, no
     /// identity. Takes the parent's row lock itself (a no-op when the caller already holds
     /// it), so the cap is always counted under that lock.

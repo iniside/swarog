@@ -49,6 +49,7 @@ pub mod dashboard_wide {
 /// `Point::EntityTab` on the `user` kind.
 pub mod user_tab {
     pub const ACCOUNTS_PROFILE: i32 = 10;
+    pub const ACCOUNTS_AGENTS: i32 = 15;
     pub const CHARACTERS: i32 = 20;
     pub const ACCOUNTS_IDENTITIES: i32 = 30;
     pub const WALLET: i32 = 30;
@@ -64,6 +65,8 @@ pub mod user_tab {
 pub mod user_fact {
     pub const ACCOUNTS_ID: i32 = 10;
     pub const ACCOUNTS_JOINED: i32 = 20;
+    pub const ACCOUNTS_PARENT: i32 = 21;
+    pub const ACCOUNTS_SUSPENDED: i32 = 22;
     pub const CHARACTERS: i32 = 30;
     pub const WALLET: i32 = 50;
 }
@@ -78,12 +81,14 @@ pub mod user_column {
 pub mod user_header_action {
     pub const NOTIFICATIONS_NOTIFY: i32 = 20;
     pub const ACCOUNTS_SUSPEND: i32 = 30;
+    pub const ACCOUNTS_ENABLE: i32 = 31;
 }
 
 /// `ActionPoint::RowAction` on the `user` kind: one group per module.
 pub mod user_row_action {
     pub const ACCOUNTS_RESET_PASSWORD: i32 = 10;
     pub const ACCOUNTS_SUSPEND: i32 = 20;
+    pub const ACCOUNTS_ENABLE: i32 = 25;
     pub const ACCOUNTS_DELETE: i32 = 30;
     pub const WALLET: i32 = 40;
     pub const INVENTORY: i32 = 50;

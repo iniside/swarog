@@ -382,6 +382,8 @@ fn manifest_declares_only_the_actions_the_portal_can_refuse() {
             "delete-account",
             "delete-client",
             "device-code-ttl",
+            "enable",
+            "enable-header",
             "reset-password",
             "revoke-all",
             "revoke-session",
@@ -451,7 +453,113 @@ async fn a_removed_action_is_not_found_and_a_declared_one_is_forbidden() {
     for gone in ["export-csv", "edit-profile", "link-identity", "unlink-identity"] {
         assert_eq!(admin.invoke(call(gone)).await.unwrap_err().status, Status::NotFound, "{gone}");
     }
-    assert_eq!(admin.invoke(call("suspend")).await.unwrap_err().status, Status::Forbidden);
+    assert_eq!(admin.invoke(call("delete-account")).await.unwrap_err().status, Status::Forbidden);
+}
+
+/// Deletes `parent_id`'s agents, then the parent (the RESTRICT key refuses the reverse).
+async fn cleanup_family(pool: &PgPool, parent_id: &str) {
+    let _ = sqlx::query(
+        "DELETE FROM accounts.users WHERE id IN (SELECT agent_id FROM accounts.agents WHERE parent_id = $1::uuid)",
+    )
+    .bind(parent_id)
+    .execute(pool)
+    .await;
+    cleanup_user(pool, parent_id).await;
+}
+
+fn user_call(action: &str, id: &str, operator: &str) -> InvokeCall {
+    InvokeCall {
+        module: "accounts".to_string(),
+        action: action.to_string(),
+        entity: Some(EntityRef { kind: "user".to_string(), id: id.to_string() }),
+        input: BTreeMap::new(),
+        expected_revision: None,
+        reason: None,
+        operator: operator.to_string(),
+        item: None,
+        items: Vec::new(),
+        request_id: None,
+    }
+}
+
+fn is_ok(outcome: &InvokeOutcome) -> bool {
+    matches!(outcome, InvokeOutcome::Ok { .. })
+}
+
+/// Suspend writes `operator:<login>` and covers the agents; Enable on the parent frees them,
+/// Enable on an agent held by its parent and on an active account is NoOp; the header, the
+/// Agents tab and the list filters read the same state.
+#[tokio::test(flavor = "multi_thread")]
+async fn operator_suspend_and_enable_cover_agents_and_show_in_the_panels() {
+    use accountsapi::AgentAccounts as _;
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let admin = AccountsAdmin::new(Arc::clone(&svc));
+    let pid = svc
+        .register(format!("adm-susp-{}@test.local", suffix()), "pw".into(), "AdmSusp".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
+    let agent = svc.create_agent(opsapi::Identity::user(&pid), "AdmSuspBot".into()).await.unwrap();
+
+    let idle_enable = admin.invoke(user_call("enable", &pid, "ops")).await.unwrap();
+    let suspended = admin.invoke(user_call("suspend-header", &pid, "ops")).await.unwrap();
+    let again = admin.invoke(user_call("suspend", &pid, "ops")).await.unwrap();
+    let by: String = sqlx::query_scalar("SELECT suspended_by FROM accounts.suspensions WHERE user_id = $1::uuid")
+        .bind(&pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let states = svc.store.account_states(&[pid.clone(), agent.id.clone()]).await.unwrap();
+    let parent_header = format!("{:?}", admin.panel(user_query("header", &pid)).await.unwrap().primitive);
+    let agent_header = format!("{:?}", admin.panel(user_query("header", &agent.id)).await.unwrap().primitive);
+    let agent_profile = format!("{:?}", admin.panel(user_query("profile", &agent.id)).await.unwrap().primitive);
+    let tab = admin.panel(user_query("agents", &pid)).await.unwrap();
+    let agent_tab = admin.panel(user_query("agents", &agent.id)).await.unwrap();
+    let by_status = |kind: Option<&str>, status: &str| {
+        let mut q = users_query(Some("AdmSusp"), None, None);
+        q.params.insert("status".to_string(), status.to_string());
+        if let Some(k) = kind {
+            q.params.insert("kind".to_string(), k.to_string());
+        }
+        admin.panel(q)
+    };
+    let suspended_rows = row_ids(&table(by_status(None, "suspended").await.unwrap()));
+    let active_agents = row_ids(&table(by_status(Some("agent"), "active").await.unwrap()));
+    let agent_enable = admin.invoke(user_call("enable", &agent.id, "ops")).await.unwrap();
+    let enabled = admin.invoke(user_call("enable-header", &pid, "ops")).await.unwrap();
+    let after = svc.store.account_states(&[pid.clone(), agent.id.clone()]).await.unwrap();
+    let enable_modal = admin
+        .prepare(PrepareCall {
+            module: "accounts".to_string(),
+            action: "enable".to_string(),
+            entity: Some(EntityRef { kind: "user".to_string(), id: pid.clone() }),
+            item: None,
+            items: Vec::new(),
+            operator: "ops".to_string(),
+        })
+        .await;
+    cleanup_family(&pool, &pid).await;
+
+    assert!(matches!(idle_enable, InvokeOutcome::NoOp { .. }), "enable on an active account");
+    assert!(is_ok(&suspended));
+    assert!(matches!(again, InvokeOutcome::NoOp { .. }), "a second suspend");
+    assert_eq!(by, "operator:ops");
+    assert!(states[&pid].suspended() && states[&agent.id].suspended(), "the parent's suspension covers its agent");
+    assert!(states[&agent.id].own_suspension.is_none());
+    assert_eq!(states[&agent.id].parent.as_ref().map(|p| p.0.as_str()), Some(pid.as_str()));
+    assert!(parent_header.contains("suspended"), "{parent_header}");
+    assert!(agent_header.contains("agent") && agent_header.contains("suspended"), "{agent_header}");
+    assert!(agent_profile.contains("Agent of") && agent_profile.contains("AdmSusp#"), "{agent_profile}");
+    assert_eq!(tab.meta.as_deref(), Some("1 of 32"));
+    assert_eq!(table(tab).rows.len(), 1);
+    assert_eq!(agent_tab.meta.as_deref(), Some("0 of 32"), "an agent owns none");
+    assert!(suspended_rows.contains(&pid) && suspended_rows.contains(&agent.id));
+    assert!(active_agents.is_empty());
+    assert!(matches!(agent_enable, InvokeOutcome::NoOp { .. }), "its parent still suspends it");
+    assert!(is_ok(&enabled));
+    assert!(!after[&pid].suspended() && !after[&agent.id].suspended());
+    assert!(matches!(enable_modal, Ok(Then::Confirm(_))));
 }
 
 #[tokio::test]
