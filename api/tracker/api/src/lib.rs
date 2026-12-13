@@ -98,7 +98,8 @@ pub struct Project {
     /// The caller's tracker actions on the project, global and on it, in catalog order.
     pub actions: Vec<String>,
     /// The Lore repository the project is linked to (its 32 lowercase hex id), EMPTY when
-    /// unlinked; at most one project links a repository ([`User::set_repository`]).
+    /// unlinked; at most one project links a repository ([`User::set_repository`]). The public
+    /// reads ([`User::public_project`], [`User::public_projects`]) always answer it EMPTY.
     pub repository: String,
 }
 
@@ -215,13 +216,13 @@ pub trait User: Send + Sync {
     async fn get(&self, identity: Identity, project: String) -> Result<Project, Error>;
 
     /// One page of the public projects, paged as [`User::list`] pages them for a caller holding
-    /// no grant: `actions` is empty in every row. A pending project is never listed.
+    /// no grant: `actions` and `repository` are empty in every row. A pending project is never listed.
     #[http(verb = "POST", path = "/tracker/public/projects/list", auth = "none", success = 200)]
     #[retry_safe]
     async fn public_projects(&self, cursor: String, limit: i64) -> Result<ProjectPage, Error>;
 
-    /// `project` as [`User::get`] answers it to a caller holding no grant, `actions` empty; a
-    /// private or pending project is NotFound.
+    /// `project` as [`User::get`] answers it to a caller holding no grant, `actions` and
+    /// `repository` empty; a private or pending project is NotFound.
     #[http(verb = "POST", path = "/tracker/public/projects/{id}/get", auth = "none", success = 200,
            path_args(project = "id"))]
     #[retry_safe]

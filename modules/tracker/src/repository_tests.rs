@@ -46,6 +46,20 @@ async fn an_admin_on_both_links_and_unlinks() {
 }
 
 #[tokio::test]
+async fn the_public_reads_hide_the_link_and_a_signed_in_read_keeps_it() {
+    let f = fixture().await;
+    let id = f.create(ALICE, "SWG", true).await.unwrap().id;
+    f.authz.holds_lore_on(ALICE, REPO, &[loreapi::ADMIN_ACTION]);
+    set(&f, ALICE, &id, REPO, "").await.unwrap();
+    assert_eq!(linked(&f, &id).await, REPO, "a signed-in read shows the link");
+    let seen = f.projects.public_project(id.clone()).await.unwrap();
+    assert_eq!(seen.repository, "", "the public read hides the link");
+    let page = f.projects.public_projects(String::new(), 0).await.unwrap();
+    assert_eq!(page.projects.len(), 1);
+    assert_eq!(page.projects[0].repository, "", "the public list hides the link");
+}
+
+#[tokio::test]
 async fn a_global_lore_admin_or_owner_links_any_repository() {
     let f = fixture().await;
     let id = f.create(ALICE, "SWG", false).await.unwrap().id;

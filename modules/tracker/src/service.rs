@@ -124,6 +124,16 @@ fn project(row: ProjectRow, actions: Vec<String>) -> Project {
     }
 }
 
+/// `row` as `caller` reads it: the anonymous caller (`None`, the public reads) is never told
+/// the linked repository, which may be private.
+fn project_for(caller: Option<&Principal>, row: ProjectRow, held: &Actions) -> Project {
+    let mut seen = project(row, project_actions(held));
+    if caller.is_none() {
+        seen.repository.clear();
+    }
+    seen
+}
+
 fn check_fields(new: &NewProject) -> Result<(), Error> {
     check_key(&new.key)?;
     if new.name.is_empty() || new.name.len() > MAX_NAME_BYTES {
@@ -199,7 +209,7 @@ impl Projects {
         let mut projects = Vec::with_capacity(rows.len());
         for row in rows {
             let held = self.held_on(caller, &row.id).await?;
-            projects.push(project(row, project_actions(&held)));
+            projects.push(project_for(caller, row, &held));
         }
         Ok(ProjectPage { projects, next })
     }
@@ -210,7 +220,7 @@ impl Projects {
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }
-        Ok(project(row, project_actions(&held)))
+        Ok(project_for(caller, row, &held))
     }
 
     /// [`Self::visible`] for a granted project on which `caller` holds [`ADMIN`]: a pending one is
