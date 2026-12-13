@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::metadata::Meta;
-use crate::reconcile::{cut, RECONCILE_REVISIONS};
+use crate::reconcile::{committed_at, cut, RECONCILE_REVISIONS};
 use loreevents::{MAX_MESSAGE_BYTES, MAX_PUSHED_REVISIONS};
 
 /// Revision `n` of a test line: never [`NONE`].
@@ -317,6 +317,39 @@ async fn an_unread_blob_carries_metadata_read_false() {
     assert_eq!(pushed.1["revisions_truncated"], true);
     let read: Vec<bool> = pushed.1["revisions"].as_array().unwrap().iter().map(|r| r["metadata_read"].as_bool().unwrap()).collect();
     assert_eq!(read, [true, false]);
+}
+
+/// A metadata read that answers nothing, as one past the reconcile's deadline does, leaves a revision
+/// with the zero metadata hash read: its metadata is empty, never asked for.
+#[tokio::test]
+async fn empty_metadata_is_read_when_the_metadata_read_answers_nothing() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    let reads = FakeReads::default();
+    reads.set_branches(vec![at(MAIN, "main", 0)]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    reads.line(0, 1);
+    reads.empty_metadata.lock().unwrap().insert(sig(1));
+    reads.fail_messages.store(true, Ordering::SeqCst);
+    reads.set_branches(vec![at(MAIN, "main", 1)]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+
+    let pushed = &last(&pool, &id, 1).await[0];
+    assert_eq!(pushed.1["revisions_truncated"], false, "empty metadata is no failed read");
+    let revisions: Vec<loreevents::PushedRevision> = serde_json::from_value(pushed.1["revisions"].clone()).unwrap();
+    let want = loreevents::PushedRevision { signature: to_hex(&sig(1)), metadata_read: true, ..Default::default() };
+    assert_eq!(revisions, [want]);
+}
+
+#[test]
+fn a_timestamp_past_i64_in_microseconds_is_left_out() {
+    assert_eq!(committed_at(1_765_630_000_123), Some(1_765_630_000_123_000));
+    assert_eq!(committed_at(i64::MAX as u64 / 1000), Some(i64::MAX / 1000 * 1000));
+    assert_eq!(committed_at(i64::MAX as u64 / 1000 + 1), None, "past i64 once in microseconds");
+    assert_eq!(committed_at(u64::MAX), None, "past i64 already");
 }
 
 /// A body of `n` bytes of `unit` (repeated whole), a blank line and `trailers`.

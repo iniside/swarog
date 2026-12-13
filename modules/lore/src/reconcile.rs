@@ -342,7 +342,7 @@ async fn walk(
                 PushedRevision {
                     signature: to_hex(&revision.signature),
                     message: cut(meta.message.unwrap_or_default()),
-                    committed_at: meta.timestamp.and_then(|ms| i64::try_from(ms).ok()?.checked_mul(1000)),
+                    committed_at: meta.timestamp.and_then(committed_at),
                     committed_by: meta.committed_by,
                     created_by: meta.created_by,
                     metadata_read,
@@ -351,6 +351,16 @@ async fn walk(
             .collect();
         walked.insert(key, Walked { revisions, truncated });
     }
+}
+
+/// Lore's commit timestamp `ms`, in milliseconds, as microseconds since the epoch; `None` (logged)
+/// when that is past `i64`.
+pub(crate) fn committed_at(ms: u64) -> Option<i64> {
+    let at = i64::try_from(ms).ok().and_then(|ms| ms.checked_mul(1000));
+    if at.is_none() {
+        tracing::warn!(timestamp = ms, "lore: revision metadata timestamp is out of range; left out");
+    }
+    at
 }
 
 /// `message` cut to [`MAX_MESSAGE_BYTES`]. A longer message whose last paragraph (the text after

@@ -45,6 +45,8 @@ struct FakeReads {
     /// The whole metadata of a revision, by its metadata hash; it takes precedence over `messages`.
     /// A hash in neither is metadata that could not be read.
     metadata: Mutex<HashMap<Vec<u8>, Meta>>,
+    /// Revisions stored with the zero metadata hash, as Lore stores empty metadata.
+    empty_metadata: Mutex<std::collections::HashSet<Signature>>,
     /// Every message read answers `None`, as a failed fetch does.
     fail_messages: AtomicBool,
     /// The id `default_branch_id` answers.
@@ -121,6 +123,7 @@ impl LoreReads for FakeReads {
                 .unwrap();
         }
         let parents = self.parents.lock().unwrap().clone();
+        let empty = self.empty_metadata.lock().unwrap().clone();
         if parents.is_empty() {
             return (Vec::new(), false);
         }
@@ -136,7 +139,8 @@ impl LoreReads for FakeReads {
             if line.len() == max || line.len() == budget.revisions {
                 break true;
             }
-            line.push(Revision { signature: next.to_vec(), metadata: next.to_vec(), state: Vec::new() });
+            let metadata = if empty.contains(&next) { vec![0; 32] } else { next.to_vec() };
+            line.push(Revision { signature: next.to_vec(), metadata, state: Vec::new() });
             next = parents.get(&next).copied().unwrap_or(NONE);
         };
         budget.revisions -= line.len();

@@ -65,7 +65,9 @@ pub struct BranchPushed {
 /// The most revisions one [`BranchPushed`] or [`BranchCreated`] carries.
 pub const MAX_PUSHED_REVISIONS: usize = 50;
 
-/// The most bytes of a [`PushedRevision::message`]; a longer message is cut on a char boundary.
+/// The most bytes of a [`PushedRevision::message`]; a longer message keeps its last paragraph when that
+/// is at most half the limit, after its start cut on a char boundary and a blank line, and otherwise
+/// only its start, cut on a char boundary.
 pub const MAX_MESSAGE_BYTES: usize = 1024;
 
 /// One revision a push put on a branch.
@@ -203,7 +205,7 @@ pub static REPOSITORY_CHANGED: LazyLock<EventType<RepositoryChanged>> =
 /// serde's actual JSON keys land in the golden and a silent `#[serde(rename)]` or a
 /// reshaped field fails the blocking stage instead of poisoning retained durable JSON.
 /// [`BranchPushed`] and [`BranchCreated`] have a second sample with their `Option` fields
-/// `None` and their revisions empty, pinning their `null` shape (the Option-None convention).
+/// `None`, their revisions' too, pinning their `null` shape (the Option-None convention).
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     const REPOSITORY: &str = "0123456789abcdef0123456789abcdef";
@@ -246,7 +248,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 pushed_by: None,
                 revision_number: None,
                 first_push: false,
-                revisions: Vec::new(),
+                revisions: vec![PushedRevision { signature: "cc".repeat(32), ..PushedRevision::default() }],
                 revisions_truncated: false,
                 on_default_branch: false,
             })
@@ -265,8 +267,10 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 revisions: vec![PushedRevision {
                     signature: "aa".repeat(32),
                     message: "Start the level".to_string(),
+                    committed_at: Some(1_765_630_000_000_000),
+                    committed_by: Some("user-1".to_string()),
+                    created_by: Some("user-1".to_string()),
                     metadata_read: true,
-                    ..PushedRevision::default()
                 }],
                 revisions_truncated: true,
                 on_default_branch: true,
@@ -283,7 +287,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 head: "bb".repeat(32),
                 pushed_by: None,
                 seeded: false,
-                revisions: Vec::new(),
+                revisions: vec![PushedRevision { signature: "bb".repeat(32), ..PushedRevision::default() }],
                 revisions_truncated: false,
                 on_default_branch: false,
             })

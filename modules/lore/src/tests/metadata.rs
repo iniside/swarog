@@ -88,6 +88,18 @@ async fn the_reference_fragments_decode_to_their_metadata_through_get() {
 }
 
 #[tokio::test]
+async fn a_stored_blob_with_no_entries_is_empty_metadata() {
+    let header = blob(&[]);
+    assert_eq!(decode(&header), Ok(None));
+    let fake = FakeLore::default();
+    let fragment = Fragment { flags: 0, size_payload: header.len() as u32, size_content: header.len() as u64 };
+    fake.state.lock().unwrap().blobs.insert(vec![5; 32], (fragment, header));
+    let lore = client_over(&fake).await;
+    assert_eq!(lore.revision_metadata(&REPO, &[vec![5; 32]]).await, [Some(Meta::default())]);
+    assert_eq!(fake.state.lock().unwrap().got.len(), 1, "the blob was asked for");
+}
+
+#[tokio::test]
 async fn a_failed_fetch_gives_no_metadata_for_every_hash() {
     let fake = FakeLore::default();
     fake.state.lock().unwrap().break_after = Some(0);
