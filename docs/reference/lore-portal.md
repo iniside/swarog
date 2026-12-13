@@ -22,7 +22,8 @@ modules it names). The plan it landed under:
   live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
   `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
   `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility` and `/r/{id}/delete`,
-  each a lore user op through the gateway (`portal/src/manage_pages.rs`); and the review screens: `/merge-requests`,
+  each a lore user op through the gateway (`portal/src/manage_pages.rs`); `GET /agents` with `POST /agents/create`,
+  `/agents/disable`, `/agents/enable` and `/agents/delete` (My agents, below); and the review screens: `/merge-requests`,
   `/r/{id}/merge-requests`, `/r/{id}/compare`, `/r/{id}/mr/new`, `/r/{id}/mr/{mr}` with `/files`, `/revisions` and
   their forms, `/r/{id}/locks`, `/locks` and `/notifications`.
 
@@ -34,6 +35,17 @@ badge (a signed-in list adds the Private ones the user may read); a repository t
 repositories" page. A visitor is limited per client address; over the limit the answer is a plain-text 429. A
 visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. Without
 the two variables, browsing requires a session as before.
+
+**My agents.** The nav entry "My agents" (`GET /agents`, `portal/src/agents_pages.rs`) lists the agent accounts the
+signed-in user owns with "n of 32" (`accounts.listAgents`), a Create form (`accounts.createAgent`), and per agent its
+handle, creation time and status. Active has Disable; disabled by the owner has Enable; suspended by an operator, or
+held because the owner's own account is suspended, has no button. A row's Delete opens a panel that deletes only when
+the typed text equals the agent's handle, read from the caller's own list. Each row shows the command
+`tracker agent session '<handle>' --profile <name>` (POSIX single-quoted, `<name>` left for the user), to run where the
+agent works ([tracker-cli](tracker-cli.md)); the portal never issues a session and shows no token. Every op is the
+signed-in user's own (`POST /accounts/agents...`, `api/accounts/api/src/lib.rs`), none retried. A 403 is told apart: an
+agent caller ("an agent cannot own agents"), the API key's policy lacking the op (rerun the installer), or an operator's
+suspension on Enable. At 32 agents Create is disabled and a refused create shows the limit.
 
 **Review screens.** A merge request is shown as `!number` (one sequence for every repository) in its crumb,
 heading and Id, on the lists, on My locks and on a notification row that has one. `/merge-requests` (Review
@@ -69,7 +81,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_DISPLAY_NAME` | Optional. The name the sign-in heading signs in to ("Sign in to <name>"); unset uses `PORTAL_DEPLOYMENT_NAME`, then "Lore". The brand line under "Lore Portal" keeps the deployment name. |
 | `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore and review user ops (`POST /lore/...`, `api/lore/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore user ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review user op (fourteen, `review.openCounts` among them) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`). From the environment only; never logged. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore user ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review user op (fourteen, `review.openCounts` among them) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`) and the agent ops `accounts.listAgents`, `accounts.createAgent`, `accounts.disableAgent`, `accounts.enableAgent`, `accounts.deleteAgent` (not `accounts.issueAgentSession`). From the environment only; never logged. |
 
 ## Client registration
 
