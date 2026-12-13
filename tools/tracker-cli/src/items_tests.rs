@@ -1,0 +1,263 @@
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::auth::{self, Tokens};
+use crate::claims::{ClaimFile, Held};
+use crate::config::{write_json, Env, Settings};
+use crate::test_support::{profile, run, stub, Seen, TempDir};
+
+const WAIT: Duration = Duration::from_secs(5);
+const PROJECT_ID: &str = "0b0b0b0b-0000-4000-8000-000000000001";
+const TOKEN_A: &str = "11111111-1111-4111-8111-111111111111";
+const TOKEN_B: &str = "22222222-2222-4222-8222-222222222222";
+const CREATED: &str = r#"{"created":{"key":"TRK-7","title":"Fix it","state":"open","version":1},"candidates":[]}"#;
+const DUPLICATES: &str = r#"{"created":null,"candidates":[{"key":"TRK-3","title":"Fix the thing","state":"open","score":0.81}]}"#;
+const DETAIL: &str = r#"{"item":{"key":"TRK-7","title":"Fix it","body":"Details","state":"open","priority":"high","version":4,"owner":"Boss#0001"},"comments":[{"body":"first"}],"links":[],"more_comments":false,"more_links":false}"#;
+const ITEM: &str = r#"{"key":"TRK-7","title":"Fix it","state":"in_progress","version":5}"#;
+const PAGE: &str = r#"{"items":[{"key":"TRK-7","title":"Fix it","state":"open","priority":"high"}],"next":"c2"}"#;
+
+/// A config root whose default profile `me` is logged in against `base` with project TRK cached.
+fn caller(base: &str, on_behalf_of: Option<&str>) -> TempDir {
+    let dir = TempDir::new();
+    let store = dir.store();
+    let mut stored = profile(base);
+    stored.project = Some("TRK".into());
+    stored.projects.insert("TRK".into(), PROJECT_ID.into());
+    stored.on_behalf_of = on_behalf_of.map(str::to_string);
+    store.save_profile("me", &stored).unwrap();
+    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
+    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "me", &tokens).unwrap();
+    dir
+}
+
+fn env(dir: &TempDir, vars: &[(&str, &str)]) -> Env {
+    let root = dir.path.to_str().unwrap();
+    let mut pairs = vec![("TRACKER_CONFIG_DIR", root)];
+    pairs.extend_from_slice(vars);
+    Env::from_pairs(&pairs)
+}
+
+fn hold(dir: &TempDir, session: &str, claims: &[(&str, &str)]) {
+    let claims = claims.iter().map(|(key, token)| Held { key: key.to_string(), token: token.to_string(), expires_at: auth::now_secs() + 600 }).collect();
+    write_json(&dir.store().claim_path("me", session), &ClaimFile { claims }).unwrap();
+}
+
+fn next(seen: &Receiver<Seen>) -> (String, Value) {
+    let seen = seen.recv_timeout(WAIT).unwrap();
+    assert_eq!(seen.header("authorization"), Some("Bearer access"));
+    assert_eq!(seen.header("x-api-key"), Some("key-1"));
+    (seen.line, serde_json::from_str(&seen.body).unwrap())
+}
+
+fn parsed(out: &str) -> Value {
+    serde_json::from_str(out).unwrap_or_else(|err| panic!("not one JSON document ({err}): {out}"))
+}
+
+#[test]
+fn create_sends_every_field_and_the_one_live_claims_token() {
+    let (base, seen) = stub(vec![(200, CREATED)]);
+    let dir = caller(&base, Some("Boss#0001"));
+    hold(&dir, "s-1", &[("TRK-5", TOKEN_A)]);
+    let env = env(&dir, &[("TRACKER_SESSION_ID", "s-1"), ("TRACKER_MODEL", "opus")]);
+    let argv = [
+        "create", "Fix it", "--type", "bug", "--priority", "high", "--flag", "a", "--flag", "b", "--area", "core", "--owner", "Own#1",
+        "--delegate", "Del#2", "--distinct-because", "other", "--body", "Details",
+    ];
+    let (code, out, err) = run(&env, &argv);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim(), "created TRK-7  Fix it");
+    let expected = json!({
+        "title": "Fix it", "body": "Details", "item_type": "bug", "priority": "high", "flags": ["a", "b"], "area": "core",
+        "owner": "Own#1", "delegate": "Del#2", "on_behalf_of": "Boss#0001", "model": "opus", "distinct_because": "other",
+        "claim_token": TOKEN_A,
+    });
+    assert_eq!(next(&seen), (format!("POST /tracker/projects/{PROJECT_ID}/items HTTP/1.1"), expected));
+}
+
+#[test]
+fn create_without_one_live_claim_or_with_no_claim_sends_no_token() {
+    let (base, seen) = stub(vec![(200, CREATED), (200, CREATED), (200, CREATED), (200, CREATED)]);
+    let dir = caller(&base, None);
+    // No session key.
+    assert_eq!(run(&dir.env(), &["create", "T"]).0, 0);
+    assert_eq!(next(&seen).1["claim_token"], "");
+    next_none(&seen);
+    // Several claims.
+    hold(&dir, "s-1", &[("TRK-5", TOKEN_A), ("TRK-6", TOKEN_B)]);
+    let several = env(&dir, &[("TRACKER_SESSION_ID", "s-1")]);
+    assert_eq!(run(&several, &["create", "T"]).0, 0);
+    assert_eq!(next(&seen).1["claim_token"], "");
+    // --no-claim beats the one claim; --claim names one of several.
+    assert_eq!(run(&several, &["create", "T", "--no-claim"]).0, 0);
+    assert_eq!(next(&seen).1["claim_token"], "");
+    assert_eq!(run(&several, &["create", "T", "--claim", "TRK-6"]).0, 0);
+    assert_eq!(next(&seen).1["claim_token"], TOKEN_B);
+}
+
+fn next_none(seen: &Receiver<Seen>) {
+    assert!(seen.try_recv().is_err());
+}
+
+#[test]
+fn create_reads_the_body_from_a_file_and_flags_beat_env_and_profile() {
+    let (base, seen) = stub(vec![(200, CREATED)]);
+    let dir = caller(&base, Some("Profile#1"));
+    let path = dir.path.join("body.md");
+    std::fs::write(&path, "from file").unwrap();
+    let env = env(&dir, &[("TRACKER_ON_BEHALF_OF", "Env#2"), ("TRACKER_MODEL", "env-model")]);
+    let (code, _, err) = run(&env, &["create", "T", "--body-file", path.to_str().unwrap(), "--on-behalf-of", "Flag#3", "--model", "m"]);
+    assert_eq!(code, 0, "{err}");
+    let (_, body) = next(&seen);
+    assert_eq!((body["body"].as_str(), body["on_behalf_of"].as_str(), body["model"].as_str()), (Some("from file"), Some("Flag#3"), Some("m")));
+}
+
+#[test]
+fn env_on_behalf_of_beats_the_profile() {
+    let (base, seen) = stub(vec![(200, CREATED)]);
+    let dir = caller(&base, Some("Profile#1"));
+    assert_eq!(run(&env(&dir, &[("TRACKER_ON_BEHALF_OF", "Env#2")]), &["create", "T"]).0, 0);
+    assert_eq!(next(&seen).1["on_behalf_of"], "Env#2");
+}
+
+#[test]
+fn create_duplicates_exit_three_with_the_candidates_in_text_and_json() {
+    let (base, _seen) = stub(vec![(200, DUPLICATES), (200, DUPLICATES)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["create", "Fix"]);
+    assert_eq!(code, crate::EXIT_DUPLICATES);
+    assert_eq!(out, "");
+    assert!(err.contains("TRK-3") && err.contains("Fix the thing") && err.contains("0.81") && err.contains("--distinct-because"), "{err}");
+    let (code, out, _) = run(&dir.env(), &["--json", "create", "Fix"]);
+    assert_eq!(code, crate::EXIT_DUPLICATES);
+    assert_eq!(parsed(&out), serde_json::from_str::<Value>(DUPLICATES).unwrap());
+}
+
+#[test]
+fn create_needs_a_title_and_a_project() {
+    let (base, _seen) = stub(vec![]);
+    let dir = caller(&base, None);
+    assert_eq!(run(&dir.env(), &["create"]).0, crate::EXIT_USAGE);
+    assert_eq!(run(&dir.env(), &["create", "T", "--body", "x", "--body-file", "y"]).0, crate::EXIT_USAGE);
+    let mut stored = dir.store().profile("me").unwrap().unwrap();
+    stored.project = None;
+    dir.store().save_profile("me", &stored).unwrap();
+    let (code, _, err) = run(&dir.env(), &["create", "T"]);
+    assert_eq!(code, crate::EXIT_USAGE);
+    assert!(err.contains("--project"), "{err}");
+}
+
+#[test]
+fn show_prints_the_item_and_json_is_the_answer() {
+    let (base, seen) = stub(vec![(200, DETAIL), (200, DETAIL)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["show", "TRK-7"]);
+    assert_eq!(code, 0, "{err}");
+    for part in ["TRK-7", "Fix it", "Details", "version: 4", "owner: Boss#0001", "comment: first"] {
+        assert!(out.contains(part), "{part}: {out}");
+    }
+    assert_eq!(next(&seen), ("POST /tracker/items/TRK-7/get HTTP/1.1".into(), json!({})));
+    let (code, out, _) = run(&dir.env(), &["--json", "show", "TRK-7"]);
+    assert_eq!((code, parsed(&out)["item"]["version"].as_i64()), (0, Some(4)));
+}
+
+#[test]
+fn list_sends_query_fields_and_cursor() {
+    let (base, seen) = stub(vec![(200, PAGE), (200, PAGE)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["list", "--query", "state:open", "--fields", "key,title", "--cursor", "c1", "--limit", "7"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("TRK-7  high  open  Fix it") && out.contains("more: tracker list --cursor c2"), "{out}");
+    let expected = json!({ "query": "state:open", "fields": ["key", "title"], "cursor": "c1", "limit": 7 });
+    assert_eq!(next(&seen), (format!("POST /tracker/projects/{PROJECT_ID}/items/list HTTP/1.1"), expected));
+    let (code, out, _) = run(&dir.env(), &["--json", "list"]);
+    assert_eq!((code, parsed(&out)["next"].as_str()), (0, Some("c2")));
+    assert_eq!(next(&seen).1, json!({ "query": "", "fields": [], "cursor": "", "limit": 0 }));
+}
+
+#[test]
+fn comment_and_decide_post_their_bodies() {
+    let (base, seen) = stub(vec![(200, r#"{"body":"hi"}"#), (200, r#"{"what":"ship"}"#), (200, r#"{"what":"ship"}"#)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["comment", "TRK-7", "--body", "hi"]);
+    assert_eq!((code, out.trim()), (0, "commented on TRK-7"), "{err}");
+    assert_eq!(
+        next(&seen),
+        ("POST /tracker/items/TRK-7/comment HTTP/1.1".into(), json!({ "body": "hi", "on_behalf_of": "", "model": "" }))
+    );
+    let (code, _, err) = run(&dir.env(), &["decide", "TRK-7", "--what", "ship", "--quote", "go", "--by", "Boss#1"]);
+    assert_eq!(code, 0, "{err}");
+    let expected = json!({ "decided_by": "Boss#1", "what": "ship", "quote": "go", "on_behalf_of": "", "model": "" });
+    assert_eq!(next(&seen), ("POST /tracker/items/TRK-7/decision HTTP/1.1".into(), expected));
+    let (code, out, _) = run(&dir.env(), &["--json", "decide", "TRK-7", "--what", "ship", "--quote", "go"]);
+    assert_eq!((code, parsed(&out)["what"].as_str()), (0, Some("ship")));
+}
+
+#[test]
+fn comment_needs_a_body_and_decide_a_quote() {
+    let (base, _seen) = stub(vec![]);
+    let dir = caller(&base, None);
+    assert_eq!(run(&dir.env(), &["comment", "TRK-7"]).0, crate::EXIT_USAGE);
+    assert_eq!(run(&dir.env(), &["decide", "TRK-7", "--what", "x"]).0, crate::EXIT_USAGE);
+}
+
+#[test]
+fn state_current_reads_the_version_first_and_expected_version_does_not() {
+    let (base, seen) = stub(vec![(200, DETAIL), (200, ITEM), (200, ITEM)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["state", "TRK-7", "in_progress", "--current"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim(), "TRK-7 is now in_progress  (version 5)");
+    assert_eq!(next(&seen).0, "POST /tracker/items/TRK-7/get HTTP/1.1");
+    let (line, body) = next(&seen);
+    assert_eq!(line, "POST /tracker/items/TRK-7/state HTTP/1.1");
+    assert_eq!(body["expected_version"], 4);
+    assert_eq!(body["state"], "in_progress");
+    let (code, out, _) = run(&dir.env(), &["--json", "state", "TRK-7", "in_progress", "--expected-version", "9"]);
+    assert_eq!((code, parsed(&out)["version"].as_i64()), (0, Some(5)));
+    assert_eq!(next(&seen).1["expected_version"], 9);
+}
+
+#[test]
+fn state_needs_exactly_one_version_source() {
+    let (base, _seen) = stub(vec![]);
+    let dir = caller(&base, None);
+    assert_eq!(run(&dir.env(), &["state", "TRK-7", "done"]).0, crate::EXIT_USAGE);
+    assert_eq!(run(&dir.env(), &["state", "TRK-7", "done", "--current", "--expected-version", "1"]).0, crate::EXIT_USAGE);
+    assert_eq!(run(&dir.env(), &["state", "TRK-7", "--current"]).0, crate::EXIT_USAGE);
+}
+
+#[test]
+fn state_conflict_is_shown_verbatim() {
+    let (base, _seen) = stub(vec![(409, "tracker: version conflict")]);
+    let dir = caller(&base, None);
+    let (code, _, err) = run(&dir.env(), &["state", "TRK-7", "done", "--expected-version", "1"]);
+    assert_eq!((code, err.trim()), (crate::EXIT_FAILED, "tracker: version conflict"));
+}
+
+#[test]
+fn link_posts_kind_target_and_json_parses() {
+    let (base, seen) = stub(vec![(200, r#"{"kind":"blocks","to":"TRK-8"}"#)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["--json", "link", "TRK-7", "blocks", "item", "TRK-8"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(parsed(&out)["to"], "TRK-8");
+    let expected = json!({ "kind": "blocks", "to_kind": "item", "to": "TRK-8", "on_behalf_of": "", "model": "" });
+    assert_eq!(next(&seen), ("POST /tracker/items/TRK-7/link HTTP/1.1".into(), expected));
+    assert_eq!(run(&dir.env(), &["link", "TRK-7", "blocks"]).0, crate::EXIT_USAGE);
+}
+
+#[test]
+fn a_refusal_is_json_with_the_status_on_every_command() {
+    let (base, _seen) = stub(vec![(403, "no"), (403, "no"), (403, "no")]);
+    let dir = caller(&base, None);
+    for argv in [vec!["show", "TRK-7"], vec!["list"], vec!["create", "T"]] {
+        let mut argv = argv;
+        argv.insert(0, "--json");
+        let (code, out, _) = run(&dir.env(), &argv);
+        assert_eq!(code, crate::EXIT_FAILED);
+        assert_eq!(parsed(&out), json!({ "error": { "status": 403, "message": "no" } }));
+    }
+}

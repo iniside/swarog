@@ -7,6 +7,7 @@ mod auth;
 mod claims;
 mod config;
 mod http;
+mod items;
 mod login;
 mod projects;
 mod routes;
@@ -21,6 +22,8 @@ use serde_json::Value;
 
 pub const EXIT_FAILED: i32 = 1;
 pub const EXIT_USAGE: i32 = 2;
+/// `create` found duplicates and created nothing.
+pub const EXIT_DUPLICATES: i32 = 3;
 
 /// Why a command did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +33,8 @@ pub enum Fail {
     /// Refused by the server or failed locally: exit 1. `status` is the HTTP status when a
     /// server answered; `message` is its body text as sent.
     Failed { status: Option<u16>, message: String },
+    /// `create` found likely duplicates and created nothing: exit 3. `json` is the `CreateResult` as sent.
+    Duplicates { text: String, json: Value },
 }
 
 impl Fail {
@@ -67,6 +72,17 @@ commands:
   unclaim [--claim <item>]
   renew [--claim <item>] [--ttl <secs>]
   mine [--cursor <cursor>] [--limit <n>]
+  create <title> [--project <key>] [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
+         [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
+  show <item>
+  list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
+  comment <item> (--body <text> | --body-file <path|->)
+  decide <item> --what <text> --quote <text> [--by <handle>]
+  state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
+  link <item> <kind> <to-kind> <to>
+
+Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
+model with --model, else TRACKER_MODEL. create exits 3 when it found likely duplicates and created nothing.
 
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
@@ -109,6 +125,13 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Wri
         ["agent", "list", rest @ ..] => agent::list(ctx, args, rest, out),
         ["agent", "session", rest @ ..] => agent::session(ctx, args, rest, out),
         ["agent", verb @ ("disable" | "enable" | "delete"), rest @ ..] => agent::change(ctx, args, verb, rest, out),
+        ["create", rest @ ..] => items::create(ctx, args, rest, out),
+        ["show", rest @ ..] => items::show(ctx, args, rest, out),
+        ["list", rest @ ..] => items::list(ctx, args, rest, out),
+        ["comment", rest @ ..] => items::comment(ctx, args, rest, out),
+        ["decide", rest @ ..] => items::decide(ctx, args, rest, out),
+        ["state", rest @ ..] => items::state(ctx, args, rest, out),
+        ["link", rest @ ..] => items::link(ctx, args, rest, out),
         ["ready", rest @ ..] => claims::ready(ctx, args, rest, out),
         ["claim", rest @ ..] => claims::claim(ctx, args, rest, out),
         ["unclaim", rest @ ..] => claims::unclaim(ctx, args, rest, out),
@@ -131,6 +154,14 @@ pub fn report(fail: &Fail, json: bool, out: &mut dyn Write, err: &mut dyn Write)
         Fail::Usage(message) => {
             let _ = writeln!(err, "tracker: {message} (see `tracker help`)");
             EXIT_USAGE
+        }
+        Fail::Duplicates { text, json: document } => {
+            if json {
+                let _ = writeln!(out, "{document}");
+            } else {
+                let _ = writeln!(err, "{text}");
+            }
+            EXIT_DUPLICATES
         }
         Fail::Failed { status, message } => {
             if json {

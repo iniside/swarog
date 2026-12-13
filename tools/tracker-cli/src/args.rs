@@ -4,8 +4,11 @@
 use crate::Fail;
 
 const VALUE_FLAGS: &[&str] =
-    &["profile", "gateway", "api-key-file", "client-id", "project", "from", "claim", "ttl", "for", "model", "limit", "cursor"];
-const BOOL_FLAGS: &[&str] = &["json"];
+    &["profile", "gateway", "api-key-file", "client-id", "project", "from", "claim", "ttl", "for", "model", "limit", "cursor",
+    "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "on-behalf-of", "query",
+    "fields", "expected-version", "what", "quote", "by", "subject",
+];
+const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current"];
 /// Flags every command accepts.
 const GLOBAL_FLAGS: &[&str] = &["profile", "json"];
 
@@ -70,6 +73,16 @@ impl Args {
             return Err(Fail::usage(format!("`--{name}` given twice")));
         }
         Ok(first.and_then(|(_, value)| value.as_deref()))
+    }
+
+    /// Every value of a flag that may repeat, in the order given.
+    pub fn values(&self, name: &str) -> Vec<&str> {
+        self.flags.iter().filter(|(flag, _)| flag == name).filter_map(|(_, value)| value.as_deref()).collect()
+    }
+
+    /// Whether a bool flag was given.
+    pub fn has(&self, name: &str) -> bool {
+        self.flags.iter().any(|(flag, _)| flag == name)
     }
 
     pub fn require(&self, name: &str) -> Result<&str, Fail> {

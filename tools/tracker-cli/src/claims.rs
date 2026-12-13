@@ -182,7 +182,7 @@ fn ttl(args: &Args) -> Result<i64, Fail> {
 }
 
 /// One line of an `ItemPage` item.
-fn summary(item: &Value) -> String {
+pub fn summary(item: &Value) -> String {
     let field = |name: &str| item[name].as_str().unwrap_or_default();
     let mut line = field("key").to_string();
     for name in ["priority", "state", "title"] {
@@ -200,7 +200,7 @@ fn summary(item: &Value) -> String {
     line
 }
 
-fn items(answer: &Value) -> &[Value] {
+pub fn items(answer: &Value) -> &[Value] {
     answer["items"].as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
