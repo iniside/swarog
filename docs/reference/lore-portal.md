@@ -41,7 +41,7 @@ signed-in user owns with "n of 32" (`accounts.listAgents`), a Create form (`acco
 handle, creation time and status. Active has Disable; disabled by the owner has Enable; suspended by an operator, or
 held because the owner's own account is suspended, has no button. A row's Delete opens a panel that deletes only when
 the typed text equals the agent's handle, read from the caller's own list. Each row shows the command
-`tracker agent session '<handle>' --profile <name>` (POSIX single-quoted, `<name>` left for the user), to run where the
+`tracker agent session <id> --profile agent-<first 8 hex of the id>` (the agent's id and a default profile name, so it needs no quoting in any shell), to run where the
 agent works ([tracker-cli](tracker-cli.md)); the portal never issues a session and shows no token. Every op is the
 signed-in user's own (`GET /accounts/agents` lists; `POST /accounts/agents`, `/disable`, `/enable`, `/delete`;
 `api/accounts/api/src/lib.rs`), none retried. A 403 is told apart: an

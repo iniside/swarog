@@ -1,5 +1,5 @@
 //! The my agents page end to end over the fake gateway: the list (one GET `accounts.listAgents` on the session's
-//! bearer) with every row state and its one action, the shell-quoted session command, "n of 32" with Create disabled at
+//! bearer) with every row state and its one action, the session command by id, "n of 32" with Create disabled at
 //! the limit, the empty list; the Create, Disable, Enable and typed-handle Delete forms (CSRF first, one op call, 303 to
 //! the page, a refusal's banner, the module's refusals the fake does not decide, an unavailable accounts and the API-key
 //! policy on a form, the delete reading the list once); and a refused list told apart by its body: an agent caller, the
@@ -36,9 +36,9 @@ impl Fixture {
     }
 }
 
-/// The text of the session command for `handle` as the page escapes it.
-fn shown_command(handle: &str) -> String {
-    format!("tracker agent session &#x27;{handle}&#x27; --profile &lt;name&gt;")
+/// The text of the session command for agent `id` as the page shows it.
+fn shown_command(id: &str) -> String {
+    format!("tracker agent session {id} --profile agent-{}", &id[..8])
 }
 
 /// The row of the page whose display name is `name`.
@@ -49,7 +49,7 @@ fn row<'a>(page: &'a str, name: &str) -> &'a str {
 }
 
 #[tokio::test]
-async fn the_page_lists_every_state_with_its_one_action_and_the_quoted_session_command() {
+async fn the_page_lists_every_state_with_its_one_action_and_the_session_command_by_id() {
     let f = fixture().await;
     let (live, live_handle) = f.agent("Build helper", "none");
     let (disabled, _) = f.agent("Lighting bot", "parent");
@@ -68,7 +68,7 @@ async fn the_page_lists_every_state_with_its_one_action_and_the_quoted_session_c
     assert!(active.contains(r#"<span class="badge ok">active</span>"#), "{active}");
     assert!(active.contains(r#"action="/agents/disable""#) && active.contains(&format!(r#"name="agent_id" value="{live}""#)), "{active}");
     assert!(!active.contains("/agents/enable"), "{active}");
-    assert!(active.contains(&shown_command(&live_handle)), "{active}");
+    assert!(active.contains(&shown_command(&live)), "{active}");
     assert_eq!(live_handle, "Build helper#1001");
 
     let parent = row(&page, "Lighting bot");
@@ -228,9 +228,13 @@ async fn a_list_the_gateway_refuses_the_session_for_is_the_error_page() {
 }
 
 #[test]
-fn the_session_command_single_quotes_the_handle() {
-    assert_eq!(session_command("Build helper#4821"), "tracker agent session 'Build helper#4821' --profile <name>");
-    assert_eq!(session_command("Bob's bot#0001"), r"tracker agent session 'Bob'\''s bot#0001' --profile <name>");
+fn the_session_command_is_by_id_with_no_quoting() {
+    let id = "3f2a9c1e-7b4d-4e6a-9d10-5a8b2c4e6f70";
+    let cmd = session_command(id);
+    assert_eq!(cmd, "tracker agent session 3f2a9c1e-7b4d-4e6a-9d10-5a8b2c4e6f70 --profile agent-3f2a9c1e");
+    assert!(!cmd.contains(['\'', '"', '<', '>', '#']), "no quote or redirect character: {cmd}");
+    assert_eq!(cmd.split(' ').count(), 6, "space-free arguments: {cmd}");
+    assert!(cmd.contains(id), "the id of the row: {cmd}");
 }
 
 #[test]

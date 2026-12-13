@@ -1,6 +1,6 @@
 //! The my agents page, `GET /agents`: the signed-in user's agent accounts (`accounts.listAgents`) with "n of 32", a Create
 //! form, and per agent its status, Disable or Enable, a Delete confirmed by typing the agent's handle, and the
-//! `tracker agent session` command to copy, the handle shell-quoted. The page never issues a session nor shows a token.
+//! `tracker agent session` command to copy, by the agent's id with a default profile name, so it needs no quoting. The page never issues a session nor shows a token.
 //! Its forms `POST /agents/create`, `/agents/disable`, `/agents/enable` and `/agents/delete` check the session's CSRF
 //! token before any call, send their op once and answer 303 to `/agents`; a refusal is the page again with the refusal
 //! as a banner. A list the gateway refuses is told apart by its body: an agent caller, or the portal's API-key policy.
@@ -70,14 +70,16 @@ impl Row {
             (true, SuspendedBy::None) => ("held", None),
         };
         let created = rfc3339_ms(&agent.created_at).map(|ms| format!("{} {} UTC", date(ms), clock(ms))).unwrap_or(agent.created_at);
-        let command = session_command(&agent.handle);
+        let command = session_command(&agent.id);
         Row { id: agent.id, display_name: agent.display_name, handle: agent.handle, created, status, action, command }
     }
 }
 
-/// The CLI command that opens a session for the agent `handle`; a handle holds spaces, so it is single-quoted.
-fn session_command(handle: &str) -> String {
-    format!("tracker agent session '{}' --profile <name>", handle.replace('\'', r"'\''"))
+/// The CLI command that opens a session for the agent `id` (a UUID) into profile `agent-<first 8 hex of the id>`.
+/// Both are `[A-Za-z0-9-]`, so the command needs no quoting and runs verbatim in bash, cmd and PowerShell.
+fn session_command(id: &str) -> String {
+    let short: String = id.chars().take(8).collect();
+    format!("tracker agent session {id} --profile agent-{short}")
 }
 
 #[derive(Serialize)]

@@ -48,7 +48,7 @@ tracker agent disable|enable|delete <agent>
 `--from`, else `TRACKER_PROFILE`, else the default profile. An agent's access token is refreshed like any other, but its
 refresh token family lives at most 30 days; after that the parent runs `agent session` again.
 
-The Lore portal's My agents page creates, disables, enables and deletes agents and shows the `agent session` command per
+The Lore portal's My agents page creates, disables, enables and deletes agents and shows the `agent session <id> --profile agent-<8 hex>` command per
 agent; the portal never issues the session ([lore-portal](lore-portal.md)).
 
 ## Commands
