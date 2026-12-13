@@ -315,7 +315,7 @@ async fn an_approval_of_an_older_revision_is_not_counted_and_says_so_with_the_ro
         let mut state = f.gateway.state.lock().unwrap();
         state.reviews.reviewers.insert(f.mine.clone(), reviewers);
         // Round 2 is the default limit, which lifts the gate; this test is about the stale approval.
-        state.reviews.round_limit = 3;
+        state.reviews.rules = Some(json!({ "review_required": true, "round_limit": 3, "approvals_required": 1, "override_allowed": true, "revision": 0 }));
     }
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");

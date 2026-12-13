@@ -940,6 +940,7 @@ async fn each_merge_rules_refusal_is_its_banner_on_the_panel() {
     let cases = [
         (StatusCode::CONFLICT, "the rules changed", "The merge rules changed since you loaded this page. Reload and try again."),
         (StatusCode::FORBIDDEN, "needs admin", "Only a lore admin or owner may change the merge rules."),
+        (StatusCode::BAD_REQUEST, "round_limit must be 1 to 20", "The merge rules are refused: round_limit must be 1 to 20."),
     ];
     for (status, reason, text) in cases {
         let f = fixture(&["read", "admin"]).await;

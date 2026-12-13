@@ -74,13 +74,14 @@
             </div>
           </div>
           {%- endif %}
-          {%- if rules %}
+          {%- if rules or rules_banner %}
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Merge rules</div>{% if rules_default %}<div class="panel-meta"><span class="badge plain">defaults</span></div>{% endif %}</div>
             <div class="panel-body">
               {%- if rules_banner %}
               <div class="banner {{ rules_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ rules_banner.tail }}</div></div>
               {%- endif %}
+              {%- if rules %}
               <form class="form" method="post" action="{{ repo.href }}/rules">
                 <input type="hidden" name="csrf" value="{{ user.csrf }}">
                 <input type="hidden" name="shown_revision" value="{{ rules.revision }}">
@@ -94,6 +95,7 @@
                 <div><input id="ar" name="approvals_required" class="input mono" type="number" min="0" max="10" style="width: 80px" value="{{ rules.approvals_required }}"></div>
                 <div class="form-actions"><button class="btn primary" type="submit">Save merge rules</button></div>
               </form>
+              {%- endif %}
             </div>
             <div class="panel-foot"><span class="dim small">Defaults apply until the rules are saved for the first time. Only lore admin or owner may save.</span></div>
           </div>

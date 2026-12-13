@@ -37,8 +37,6 @@ pub(crate) struct Reviews {
     pub(crate) unreadable: Vec<String>,
     /// The answer every op on one merge request but `get` gives, when set.
     pub(crate) write_refusal: Option<(StatusCode, &'static str)>,
-    /// The rounds at which a reviewer's review lifts the gate, as review's default repository rules (round limit 2).
-    pub(crate) round_limit: i64,
     /// The stored merge rules (`reviewapi::RepositoryRules`), `None` for the defaults at revision 0.
     pub(crate) rules: Option<Value>,
     /// The answer `review.setRules` gives instead of writing, when set.
@@ -62,7 +60,6 @@ impl Default for Reviews {
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
             write_refusal: None,
-            round_limit: 2,
             rules: None,
             rules_refusal: None,
             next_id: 0,
@@ -290,7 +287,7 @@ impl Reviews {
     }
 
     /// Why the author may not merge yet, in the words of review's `merge_blockers` under its default rules (review
-    /// required, one approval, the round limit of [`Reviews::round_limit`], no override): the open state and the draft
+    /// required, one approval, the stored `rules`, or the defaults): the open state and the draft
     /// first, then, unless a reviewer's rounds reached the limit, the current change requests and the approvals.
     fn blockers(&self, merge_request: &Value, reviewers: &[Value], approvals: usize) -> Vec<String> {
         if merge_request["state"] != "open" {
@@ -300,15 +297,18 @@ impl Reviews {
         if merge_request["draft"] == 1 {
             blockers.push("the merge request is a draft".to_string());
         }
-        if reviewers.iter().any(|r| r["rounds"].as_i64().unwrap_or(0) >= self.round_limit) {
+        let rules = self.rules.clone().unwrap_or_else(default_rules);
+        let round_limit = rules["round_limit"].as_i64().unwrap_or(2);
+        let required = rules["approvals_required"].as_i64().unwrap_or(1);
+        if rules["review_required"] == false || reviewers.iter().any(|r| r["rounds"].as_i64().unwrap_or(0) >= round_limit) {
             return blockers;
         }
         for r in reviewers.iter().filter(|r| r["state"] == "changes_requested" && r["current"] == true) {
             let who = r["handle"].as_str().filter(|h| !h.is_empty()).or(r["user_id"].as_str()).unwrap_or_default();
             blockers.push(format!("{who} requested changes at the current head"));
         }
-        if approvals < 1 {
-            blockers.push(format!("{approvals} of 1 required approvals at the current head"));
+        if (approvals as i64) < required {
+            blockers.push(format!("{approvals} of {required} required approvals at the current head"));
         }
         blockers
     }
@@ -648,8 +648,9 @@ async fn rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(b
     Json(stored.unwrap_or_else(default_rules)).into_response()
 }
 
-/// `review.setRules`: the caller needs lore admin or owner (the fake's `actions` hold neither: Forbidden), the
-/// `revision` must be the stored one (Conflict), and the stored revision rises by one.
+/// `review.setRules`: Forbidden comes from the `rules_refusal` knob, a `round_limit` or `approvals_required` out of
+/// range is Invalid (review's `check_rules` wording), the `revision` must be the stored one (Conflict), and the
+/// stored revision rises by one.
 async fn set_rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
     if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
@@ -657,6 +658,13 @@ async fn set_rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Js
     let mut state = fake.state.lock().unwrap();
     if let Some(refusal) = state.reviews.rules_refusal {
         return refusal.into_response();
+    }
+    let (limit, approvals) = (body["rules"]["round_limit"].as_i64(), body["rules"]["approvals_required"].as_i64());
+    if !limit.is_some_and(|n| (1..=20).contains(&n)) {
+        return (StatusCode::BAD_REQUEST, "round_limit must be 1 to 20").into_response();
+    }
+    if !approvals.is_some_and(|n| (0..=10).contains(&n)) {
+        return (StatusCode::BAD_REQUEST, "approvals_required must be 0 to 10").into_response();
     }
     let stored = state.reviews.rules.clone().unwrap_or_else(default_rules);
     let revision = stored["revision"].as_i64().unwrap_or(0);
