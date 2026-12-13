@@ -89,7 +89,9 @@ $$;
 
 -- Replaces the 'addresses' links of the document p_document that its body wrote (source 'mention') with one
 -- to every item keyed (p_keys[i], p_ns[i]) whose project is readable (`tracker.project_readable`); a link with
--- another source stays. The caller holds the document row FOR UPDATE: documents lock before items, and this
+-- another source stays. A mention link to an item this writer cannot read is dropped, even when an earlier writer
+-- who could read it wrote it. Precondition: the caller holds the document's project FOR NO KEY UPDATE, then the
+-- document row FOR UPDATE (as tracker.sync_document does); documents lock before items, and this
 -- takes no item row lock, only the target projects FOR KEY SHARE in id order (as add_mentions does), then the
 -- document's addresses links FOR UPDATE in id order (as delete_project locks links). It writes no item_history
 -- and bumps no item's version. Answers the number of links added plus removed.

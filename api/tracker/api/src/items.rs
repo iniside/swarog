@@ -190,7 +190,7 @@ pub const SOURCE_DISCOVERED: &str = "discovered";
 pub const SOURCE_COMMIT: &str = "commit";
 /// A link written for an item key in a merge request's title or description.
 pub const SOURCE_REVIEW: &str = "review";
-/// A link written by a document sync.
+/// A part-of link written by a document sync.
 pub const SOURCE_SYNC: &str = "sync";
 
 /// An item the caller can read. Every user is shown by handle, an empty one being no user. A
