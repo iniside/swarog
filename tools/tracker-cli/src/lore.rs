@@ -1,7 +1,8 @@
 //! `tracker lore -- <lore args...>`: runs the Lore CLI as the profile's agent. The Lore session's
 //! access token goes to the child only in its `LORE_IDENTITY_TOKEN` environment variable, never in
-//! its arguments; the child inherits stdio and the rest of the environment, and its exit code is
-//! tracker's.
+//! its arguments; the child inherits stdio and the rest of the environment except `LORE_ACCESS_TOKEN`,
+//! which the Lore CLI would send as the caller's credential and is removed. The child's exit code is
+//! tracker's own exit code (a signal-killed child exits 1), so codes 2 and 3 are the Lore CLI's.
 
 use std::process::{Command, Stdio};
 
@@ -14,15 +15,18 @@ use crate::{http, Ctx, Fail, EXIT_FAILED};
 pub const TOKEN_VAR: &str = "LORE_IDENTITY_TOKEN";
 /// Names the Lore binary; `lore` on PATH when unset.
 pub const BIN_VAR: &str = "LORE_BIN";
+/// Variables removed from the child environment: the Lore CLI sends this one as the caller's
+/// credential, which would override the agent.
+pub const REMOVED_VARS: &[&str] = &["LORE_ACCESS_TOKEN"];
 
-/// Starts a child process with extra environment variables on top of the inherited ones.
+/// Starts a child process: the inherited environment, minus `remove`, plus `env`.
 pub trait Runner {
     /// Runs with inherited stdio; the child's exit code.
-    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)]) -> Result<i32, Fail>;
+    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail>;
     /// Runs with stdout captured and stderr inherited; the exit code and stdout.
     // Called by plan step 12.
     #[allow(dead_code)]
-    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)]) -> Result<(i32, String), Fail>;
+    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<(i32, String), Fail>;
 }
 
 /// The real process runner.
@@ -37,16 +41,23 @@ fn code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(EXIT_FAILED)
 }
 
+fn command(program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args).envs(env.iter().copied());
+    for name in remove {
+        command.env_remove(name);
+    }
+    command
+}
+
 impl Runner for Process {
-    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)]) -> Result<i32, Fail> {
-        let status = Command::new(program).args(args).envs(env.iter().copied()).status().map_err(|err| spawn_failure(program, err))?;
+    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail> {
+        let status = command(program, args, env, remove).status().map_err(|err| spawn_failure(program, err))?;
         Ok(code(status))
     }
 
-    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)]) -> Result<(i32, String), Fail> {
-        let output = Command::new(program)
-            .args(args)
-            .envs(env.iter().copied())
+    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<(i32, String), Fail> {
+        let output = command(program, args, env, remove)
             .stdin(Stdio::inherit())
             .stderr(Stdio::inherit())
             .output()
@@ -68,12 +79,19 @@ pub fn token(ctx: &Ctx) -> Result<String, Fail> {
     auth::bearer(&store, &name, Slot::Lore, &profile, &http::client()?)
 }
 
-/// `lore`: the words after it go to the Lore binary verbatim.
+/// `lore`: `tracker lore [--profile p] -- <lore args...>`; the words after `--` go to the Lore binary
+/// verbatim. Without `--` right after the `lore` word tracker's own flags would swallow Lore's.
 pub fn lore(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runner) -> Result<i32, Fail> {
     args.only(&[])?;
+    if args.separator != Some(1) {
+        return Err(Fail::usage("usage: tracker lore [--profile <name>] -- <lore args...>"));
+    }
+    if args.has("json") {
+        return Err(Fail::usage("`--json` before `--` is tracker's flag; put it after `--` to give it to lore"));
+    }
     let token = token(ctx)?;
     let lore_args: Vec<String> = rest.iter().map(|arg| arg.to_string()).collect();
-    runner.run(&program(ctx), &lore_args, &[(TOKEN_VAR, &token)])
+    runner.run(&program(ctx), &lore_args, &[(TOKEN_VAR, &token)], REMOVED_VARS)
 }
 
 #[cfg(test)]

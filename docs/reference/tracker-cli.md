@@ -61,6 +61,12 @@ slot is refused. A profile name may not end in `.lore`.
 The Lore portal's My agents page creates, disables, enables and deletes agents and shows the `agent session <id> --profile agent-<8 hex>` command per
 agent; the portal never issues the session ([lore-portal](lore-portal.md)).
 
+`tracker lore [--profile <name>] -- <lore args...>` runs `LORE_BIN` (else `lore` on PATH) as the profile's agent: the Lore slot's
+access token goes to the child in `LORE_IDENTITY_TOKEN` only, and `LORE_ACCESS_TOKEN` is removed from the child's environment
+so an operator's credential cannot override the agent. The `--` must directly follow `lore`; only `--profile` may come before
+it (`--json` there is a usage error), and every word after it, `--json` and `--profile` included, goes to Lore unchanged.
+The exit code is Lore's own (a signal-killed child exits 1). A profile with an inherited key is refused.
+
 ## Commands
 
 ```
@@ -124,6 +130,8 @@ Human text by default, one JSON document with `--json`.
 | 1 | refused or failed: the server's message verbatim on stderr; `--json`: `{"error":{"status":<http>,"message":"..."}}` on stdout |
 | 2 | usage error |
 | 3 | `create` found likely duplicates and created nothing (`--json`: the `CreateResult` as sent) |
+
+`tracker lore` is the exception: its exit code is the Lore CLI's own, so a 2 or 3 there is Lore's, not tracker's; a child killed by a signal exits 1. Tracker's own refusals before the child starts (usage, no Lore session, inherited key) keep the codes above.
 
 ## Limits
 

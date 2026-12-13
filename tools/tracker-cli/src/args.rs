@@ -17,6 +17,8 @@ pub struct Args {
     pub words: Vec<String>,
     pub json: bool,
     pub profile: Option<String>,
+    /// How many command words came before the first `--`; `None` when there was no `--`.
+    pub separator: Option<usize>,
     flags: Vec<(String, Option<String>)>,
 }
 
@@ -31,6 +33,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Fail> {
         }
         if arg == "--" {
             words_only = true;
+            args.separator = Some(args.words.len());
             continue;
         }
         let Some(flag) = arg.strip_prefix("--") else {

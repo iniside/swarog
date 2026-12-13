@@ -12,6 +12,7 @@ struct Call {
     program: String,
     args: Vec<String>,
     env: Vec<(String, String)>,
+    remove: Vec<String>,
 }
 
 /// Records each call and answers with a fixed exit code.
@@ -25,20 +26,21 @@ impl Recording {
         Recording { calls: RefCell::new(Vec::new()), code }
     }
 
-    fn record(&self, program: &str, args: &[String], env: &[(&str, &str)]) {
+    fn record(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) {
         let env = env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
-        self.calls.borrow_mut().push(Call { program: program.to_string(), args: args.to_vec(), env });
+        let remove = remove.iter().map(|name| name.to_string()).collect();
+        self.calls.borrow_mut().push(Call { program: program.to_string(), args: args.to_vec(), env, remove });
     }
 }
 
 impl Runner for Recording {
-    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)]) -> Result<i32, Fail> {
-        self.record(program, args, env);
+    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail> {
+        self.record(program, args, env, remove);
         Ok(self.code)
     }
 
-    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)]) -> Result<(i32, String), Fail> {
-        self.record(program, args, env);
+    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<(i32, String), Fail> {
+        self.record(program, args, env, remove);
         Ok((self.code, String::new()))
     }
 }
@@ -130,4 +132,40 @@ fn a_tracker_flag_before_the_separator_is_refused() {
     let runner = Recording::new(0);
     assert!(matches!(lore_with(&dir.env(), &["lore", "--project", "x", "--", "status"], &runner), Err(Fail::Usage(_))));
     assert!(runner.calls.borrow().is_empty());
+}
+
+#[test]
+fn lore_access_token_is_removed_from_the_child_env_for_run_and_capture() {
+    let dir = root(true, false);
+    let runner = Recording::new(0);
+    assert_eq!(lore_with(&dir.env(), &["lore", "--", "status"], &runner), Ok(0));
+    runner.capture("lore", &[], &[], REMOVED_VARS).unwrap();
+    let calls = runner.calls.borrow();
+    assert_eq!(calls.len(), 2);
+    for call in calls.iter() {
+        assert!(call.remove.iter().any(|name| name == "LORE_ACCESS_TOKEN"), "{call:?}");
+    }
+}
+
+#[test]
+fn lore_words_without_the_separator_are_refused_and_nothing_runs() {
+    let dir = root(true, false);
+    let runner = Recording::new(0);
+    for argv in [
+        &["lore", "issue", "list", "--json"][..],
+        &["lore", "status"],
+        &["lore", "issue", "--", "list"],
+        &["lore", "--json", "--", "status"],
+    ] {
+        assert!(matches!(lore_with(&dir.env(), argv, &runner), Err(Fail::Usage(_))), "{argv:?}");
+    }
+    assert!(runner.calls.borrow().is_empty());
+}
+
+#[test]
+fn json_after_the_separator_goes_to_the_child() {
+    let dir = root(true, false);
+    let runner = Recording::new(0);
+    assert_eq!(lore_with(&dir.env(), &["lore", "--profile", "me", "--", "status", "--json"], &runner), Ok(0));
+    assert_eq!(runner.calls.borrow()[0].args, ["status", "--json"]);
 }
