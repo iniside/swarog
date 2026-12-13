@@ -43,7 +43,8 @@ held because the owner's own account is suspended, has no button. A row's Delete
 the typed text equals the agent's handle, read from the caller's own list. Each row shows the command
 `tracker agent session '<handle>' --profile <name>` (POSIX single-quoted, `<name>` left for the user), to run where the
 agent works ([tracker-cli](tracker-cli.md)); the portal never issues a session and shows no token. Every op is the
-signed-in user's own (`POST /accounts/agents...`, `api/accounts/api/src/lib.rs`), none retried. A 403 is told apart: an
+signed-in user's own (`GET /accounts/agents` lists; `POST /accounts/agents`, `/disable`, `/enable`, `/delete`;
+`api/accounts/api/src/lib.rs`), none retried. A 403 is told apart: an
 agent caller ("an agent cannot own agents"), the API key's policy lacking the op (rerun the installer), or an operator's
 suspension on Enable. At 32 agents Create is disabled and a refused create shows the limit.
 
@@ -80,7 +81,7 @@ fails startup. A blank value counts as unset.
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_DISPLAY_NAME` | Optional. The name the sign-in heading signs in to ("Sign in to <name>"); unset uses `PORTAL_DEPLOYMENT_NAME`, then "Lore". The brand line under "Lore Portal" keeps the deployment name. |
-| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore and review user ops (`POST /lore/...`, `api/lore/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
+| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore and review user ops (`POST /lore/...`, `api/lore/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`), its inbox user ops (`portal/src/gateway/inbox.rs`) and the agent account ops (`GET`/`POST /accounts/agents...`, `api/accounts/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
 | `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore user ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review user op (fourteen, `review.openCounts` among them) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`) and the agent ops `accounts.listAgents`, `accounts.createAgent`, `accounts.disableAgent`, `accounts.enableAgent`, `accounts.deleteAgent` (not `accounts.issueAgentSession`). From the environment only; never logged. |
 
 ## Client registration

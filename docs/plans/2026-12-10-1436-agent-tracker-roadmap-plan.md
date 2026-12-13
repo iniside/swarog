@@ -428,6 +428,12 @@ F1.6 → F1.7.
   default the CLI refuses rather than use another account. This separates roles inside
   one harness session (claims stay per session), but only against mistakes: an agent
   that names another profile on purpose is not stopped, only the server roles bound it.
+- Open question for the F6 research (owner 2026-12-13): different repositories may need different
+  agent roles. Today an agent's per-repository rights come from its authz role on that repository or
+  project, and its apikeys role is one global upper bound per key; the workflow rules (review on/off,
+  round limit, who merges) are per-user CLI settings. Decide whether those rules move to a
+  per-repository setting the CLI and review ops honour, and whether an agent role is just a
+  per-repository authz role (no separate agent-type registry).
 - Option for the F6 research (owner 2026-12-11): an asymmetric signing key per agent
   account, SSH style: the public key registered at the account on the server, the
   private key outside the repo with the CLI or a key agent, and the definition naming
