@@ -72,7 +72,9 @@ fn dev_client_policy_entries_are_wire_methods() {
 /// passes for any well-formed string, so a renamed op (`accounts.loginEpic` ->
 /// `accounts.loginFederated`) would leave this hand-maintained const stale with no
 /// gate red — the only symptom being a runtime 403 for `dev-key-client`.
-/// `opscatalog::OPERATIONS` is the codegen-freshness-gated method authority.
+/// `opscatalog::OPERATIONS` is the method authority; its freshness against the live op
+/// surface is gated by `opscatalog-gen`'s `the_committed_catalog_is_fresh` test and by
+/// verifyctl's `codegen-freshness` stage, so this test holds only while that one is green.
 #[test]
 fn dev_client_policy_entries_exist_in_the_op_catalog() {
     let catalog: std::collections::BTreeSet<&str> =

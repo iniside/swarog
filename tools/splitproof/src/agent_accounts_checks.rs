@@ -249,8 +249,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
 /// One bearer call through a front door with the dev server API key, retrying only past the
 /// always-on 429 (the bound `post_json` uses), answering `(status, body)`; a body that is not
 /// json (the gateway's plain-text error message) is a json string. A `Null` request body sends none (the GET ops). The key is
-/// `dev-key-server` (policy `full`): the `dev-client` role's op list holds neither the agent ops
-/// nor tracker's, and the gate under test here is the bearer, not the API key.
+/// `dev-key-server` (policy `full`) because this check tests the bearer token, not the API key.
 async fn call(ctx: &Ctx, method: &str, url: &str, token: &str, body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
     for _ in 0..15 {
         let req = match method {

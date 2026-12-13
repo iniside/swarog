@@ -1,6 +1,6 @@
 # Demoseed
 
-Last updated: 2026-12-11
+Last updated: 2026-12-13
 
 ## In progress
 
@@ -14,6 +14,13 @@ _None._
   Source: db-round-trips plan end, owner asked to record it (2026-12-03).
   Still failing on 2026-12-11 with more ops: the list now also lacks 19 `lore.*` ops (`lore.create`, `lore.locks`,
   `lore.users`, …), `notifications.markAllRead` and `review.openCounts`/`review.ready` (workspace run).
+  The catalog refresh of 2026-12-13 (tracker-f1-5-dogfood-prep step 4) adds 33 `tracker.*` and 6 agent
+  ops to the gap. The real demoseed run is red too, not only the scenario test: `Report::render`
+  (`tools/demoseed/src/report.rs:232`) marks every uncovered op failed, and `main.rs:25` renders
+  against the whole catalog.
+  Proposed fix: a reviewed `NOT_DRIVEN` list of `(op, reason)` in `tools/demoseed/src/ops.rs`, one op
+  per entry and no prefix exclusion, which `Report::coverage` (`report.rs:179`) skips; plus a test that
+  every entry is in the catalog and is not an op demoseed calls.
 - [ ] **Monolith logs empty under `devctl up`**
   DEMOSEED-03. `run/devctl/monolith.out.log` / `.err.log` stayed 0 bytes during a full demoseed run
   although the server answered every call; check whether logging is off (`RUST_LOG`) or routed

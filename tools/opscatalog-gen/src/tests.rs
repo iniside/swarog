@@ -1,8 +1,25 @@
 use super::{
-    collect_rows, render_rows, rpc_modules, rpc_modules_from_fs_at, self_check_rpc_list,
-    self_check_rpc_list_at, Row,
+    collect_rows, render, render_rows, rpc_modules, rpc_modules_from_fs_at, self_check_rpc_list,
+    self_check_rpc_list_at, workspace_root, Row,
 };
 use std::path::{Path, PathBuf};
+
+/// The committed `opscatalog/src/generated.rs` is what `main` would write now: the same
+/// `render()` over the same linked contract crates, compared byte for byte as verifyctl's
+/// `codegen-freshness` stage does. Without this a per-step `cargo test` never sees a stale
+/// catalog, and every test reading `opscatalog::OPERATIONS` checks against the old op set.
+#[test]
+fn the_committed_catalog_is_fresh() {
+    let rendered = render().expect("render the ops catalog");
+    let path = workspace_root().join("opscatalog/src/generated.rs");
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    assert!(
+        rendered == committed,
+        "opscatalog/src/generated.rs is stale against the live #[http] op surface: \
+         run cargo run -p opscatalog-gen"
+    );
+}
 
 /// The retarget must not weaken the didn't-forget check for a SERVED domain: dropping one
 /// real entry from the hand-list still dies, naming it. Runs against the real `api/` tree,
