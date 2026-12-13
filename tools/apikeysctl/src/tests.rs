@@ -289,7 +289,7 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
     let want_implementer = "tracker.list tracker.get tracker.areas tracker.vocabulary tracker.createItem tracker.getItem \
         tracker.listItems tracker.comment tracker.recordDecision tracker.decisions tracker.link tracker.unlink \
         tracker.setFields tracker.setState tracker.ready tracker.claim tracker.renew tracker.unclaim tracker.myClaims tracker.commits \
-        review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers \
+        tracker.syncDocument review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers \
         review.comment review.resolve review.viewed review.viewedFiles review.close review.reopen review.rules \
         review.overrideReview";
     let want_reviewer = "tracker.list tracker.get tracker.areas tracker.vocabulary tracker.getItem tracker.listItems \
@@ -297,7 +297,7 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         review.review review.viewed review.viewedFiles review.rules";
     // The ops each role is refused: one explicit deny list per role.
     let deny_implementer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "review.setRules", "review.review"];
-    let deny_reviewer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "review.setRules", "review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen", "review.overrideReview", "tracker.createItem", "tracker.recordDecision", "tracker.link", "tracker.unlink", "tracker.setFields", "tracker.setState", "tracker.ready", "tracker.claim", "tracker.renew", "tracker.unclaim", "tracker.myClaims"];
+    let deny_reviewer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "review.setRules", "review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen", "review.overrideReview", "tracker.createItem", "tracker.recordDecision", "tracker.link", "tracker.unlink", "tracker.setFields", "tracker.setState", "tracker.ready", "tracker.claim", "tracker.renew", "tracker.unclaim", "tracker.myClaims", "tracker.syncDocument"];
     let sorted = |ops: &[&str]| -> Vec<String> {
         let mut v: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
         v.sort();

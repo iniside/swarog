@@ -203,7 +203,7 @@ pub(crate) enum Written {
     Unexpected(String),
 }
 
-fn refusal(status: &str) -> Option<Refusal> {
+pub(crate) fn refusal(status: &str) -> Option<Refusal> {
     Some(match status {
         "type" => Refusal::Type,
         "priority" => Refusal::Priority,

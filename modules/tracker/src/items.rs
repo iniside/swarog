@@ -13,14 +13,15 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Claim, Comment, CommitPage, CreateResult, Decision, DecisionPage, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
-    MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
+    check_key, Claim, Comment, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentSynced, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::claims::check_token;
 use crate::commits::CommitFilter;
 use crate::decision_store;
 use crate::decisions::{decision_of, decision_users, ListDecisions, RecordDecision};
+use crate::documents::SyncDocument;
 use crate::item_list::ListItems;
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
 use crate::item_writes::{SetFields, SetState};
@@ -253,7 +254,7 @@ impl Projects {
             Some(owner) => Some(owner),
             None => on_behalf_of.clone(),
         };
-        let mut mentions = self.mentions(&caller, &held, &row.id, &new.body).await?;
+        let mut mentions = self.mentions(&caller, &held, &row.id, &new.body, MAX_MENTIONS).await?;
         // The claimed item must be one the caller reads, as a mentioned one.
         if !new.claim_token.is_empty() && mentions.keys.is_empty() {
             mentions.scope = self.read_scope(&caller, &held, &row.id).await?;
@@ -640,5 +641,23 @@ impl Items for Projects {
     ) -> Result<CommitPage, Error> {
         let filter = CommitFilter { pushed_by, model, agent_type, kind, task, item, repository };
         self.commit_page(user(&identity)?, project, filter, cursor, limit).await
+    }
+
+    async fn sync_document(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        doc_type: String,
+        status: String,
+        title: String,
+        body: String,
+        steps: Vec<DocStep>,
+        expected_version: i64,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<DocumentSynced, Error> {
+        let sync = SyncDocument { project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model };
+        self.document_sync(user(&identity)?, sync).await
     }
 }

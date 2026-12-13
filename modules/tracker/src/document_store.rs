@@ -1,6 +1,13 @@
 //! The document sync (`tracker.sync_document`): one transaction that stores a plan file's text as the document's
 //! next revision and keeps one `task` item per step, joined by a `document_steps` row and a `part-of` link.
 
+use pgpipe::tokio_postgres::types::Type;
+use pgpipe::{Error, Pipe};
+use trackerapi::{DocumentSynced, StepTask, CLOSED_STATES};
+
+use crate::item_store::{refusal, Refusal};
+use crate::link_store::Mentions;
+
 pub(crate) const DOCUMENT_STORE_DDL: &str = r#"
 -- Syncs the document p_slug of p_project from its file as p_actor. p_steps is a jsonb array of
 -- {id, key, title, start, end}: start and end are byte offsets of the step's text in p_body; key is '' for a step
@@ -222,3 +229,104 @@ BEGIN
 END;
 $$;
 "#;
+
+/// What [`sync`] stores: the checked op input, the caller and the body's mentions; an empty `on_behalf_of` is none.
+pub(crate) struct SyncWrite<'a> {
+    pub(crate) project: &'a str,
+    pub(crate) slug: &'a str,
+    pub(crate) doc_type: &'a str,
+    pub(crate) status: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) body: &'a str,
+    /// The steps as `tracker.sync_document` takes them, a jsonb array.
+    pub(crate) steps: String,
+    pub(crate) expected: i64,
+    pub(crate) actor: &'a str,
+    pub(crate) on_behalf_of: &'a str,
+    pub(crate) model: &'a str,
+    pub(crate) mentions: &'a Mentions,
+}
+
+/// What [`sync`] answers, one variant per status of `tracker.sync_document`.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Synced {
+    Ok(DocumentSynced),
+    /// A user of the write is deleted.
+    Purged(String),
+    Gone,
+    Pending,
+    /// The stored version.
+    Stale(String),
+    /// The live document types.
+    DocType(String),
+    Refused { what: Refusal, live: String },
+    /// The step id.
+    Range(String),
+    Obsolete(String),
+    Behind(String),
+    /// The message naming the key and the step id.
+    Key(String),
+    Unexpected(String),
+}
+
+pub(crate) async fn sync(pipe: &Pipe, write: &SyncWrite<'_>) -> Result<Synced, Error> {
+    let sql = "SELECT out_status, out_detail, out_version, out_steps::text, out_obsoleted, out_kept \
+               FROM tracker.sync_document($1::uuid, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::uuid, NULLIF($10, '')::uuid, \
+               $11, $12::text[], $13::bigint[], $14, $15::text[]::uuid[], $16::text[])";
+    let closed = CLOSED_STATES.to_vec();
+    let rows = pipe
+        .query(
+            sql,
+            &[
+                (&write.project, Type::TEXT),
+                (&write.slug, Type::TEXT),
+                (&write.doc_type, Type::TEXT),
+                (&write.status, Type::TEXT),
+                (&write.title, Type::TEXT),
+                (&write.body, Type::TEXT),
+                (&write.steps, Type::TEXT),
+                (&write.expected, Type::INT8),
+                (&write.actor, Type::TEXT),
+                (&write.on_behalf_of, Type::TEXT),
+                (&write.model, Type::TEXT),
+                (&write.mentions.keys, Type::TEXT_ARRAY),
+                (&write.mentions.ns, Type::INT8_ARRAY),
+                (&write.mentions.scope.all, Type::BOOL),
+                (&write.mentions.scope.readable, Type::TEXT_ARRAY),
+                (&closed, Type::TEXT_ARRAY),
+            ],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(Synced::Unexpected("no row".to_string()));
+    };
+    let status: String = row.get(0);
+    let detail: String = row.get::<_, Option<String>>(1).unwrap_or_default();
+    Ok(match status.as_str() {
+        "ok" => {
+            let steps: Option<String> = row.get(3);
+            let Ok(steps) = serde_json::from_str::<Vec<StepTask>>(steps.as_deref().unwrap_or("[]")) else {
+                return Ok(Synced::Unexpected("ok with malformed steps".to_string()));
+            };
+            Synced::Ok(DocumentSynced {
+                version: row.get::<_, Option<i64>>(2).unwrap_or_default(),
+                steps,
+                obsoleted: row.get::<_, Option<Vec<String>>>(4).unwrap_or_default(),
+                kept: row.get::<_, Option<Vec<String>>>(5).unwrap_or_default(),
+            })
+        }
+        "purged" => Synced::Purged(detail),
+        "gone" => Synced::Gone,
+        "pending" => Synced::Pending,
+        "stale" => Synced::Stale(detail),
+        "doc-type" => Synced::DocType(detail),
+        "range" => Synced::Range(detail),
+        "obsolete" => Synced::Obsolete(detail),
+        "behind" => Synced::Behind(detail),
+        "key" => Synced::Key(detail),
+        other => match refusal(other) {
+            Some(what) => Synced::Refused { what, live: detail },
+            None => Synced::Unexpected(status),
+        },
+    })
+}

@@ -3,7 +3,7 @@
 //! filter is checked before any I/O, the project is read as `list_items` reads it, and one statement
 //! reads the page. The cursor carries the project and the last commit's `seq`.
 
-use authzapi::Principal;
+use authzapi::{Actions, Principal};
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
 use trackerapi::{
@@ -76,10 +76,10 @@ const PAGE_SQL: &str = "SELECT c.repository, c.signature, c.branch, c.pushed_by:
        ORDER BY c.seq DESC LIMIT $10";
 
 impl Projects {
-    /// `project` by its id or its key, when the caller reads it; NotFound otherwise.
-    async fn commits_project(&self, caller: &Principal, project: &str) -> Result<ProjectRow, Error> {
+    /// `project` by its id or its key and what the caller holds on it, when the caller reads it; NotFound otherwise.
+    pub(crate) async fn project_by_id_or_key(&self, caller: &Principal, project: &str) -> Result<(ProjectRow, Actions), Error> {
         if is_uuid(project) {
-            return Ok(self.visible(caller, project).await?.0);
+            return self.visible(caller, project).await;
         }
         if check_key(project).is_err() {
             return Err(Error::not_found(UNKNOWN_PROJECT));
@@ -87,7 +87,7 @@ impl Projects {
         let Some(row) = store::by_key(&self.pipe, project).await.map_err(internal)? else {
             return Err(Error::not_found(UNKNOWN_PROJECT));
         };
-        Ok(self.readable_to(Some(caller), row).await?.0)
+        self.readable_to(Some(caller), row).await
     }
 
     pub(crate) async fn commit_page(
@@ -112,7 +112,7 @@ impl Projects {
         // Only the cursor's cap is checked before I/O, as at list_items.
         check_cursor_cap(&cursor)?;
         let limit = page_limit(limit)?;
-        let row = self.commits_project(&caller, &project).await?;
+        let (row, _) = self.project_by_id_or_key(&caller, &project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }

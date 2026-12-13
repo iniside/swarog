@@ -122,6 +122,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "tracker.setRepository", verb: "POST", path: "/tracker/projects/{id}/repository", auth: "user", success: 204, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.setState", verb: "POST", path: "/tracker/items/{key}/state", auth: "user", success: 200, path_args: &[("key", "key")] },
     OpInfo { method: "tracker.setVisibility", verb: "POST", path: "/tracker/projects/{id}/visibility", auth: "user", success: 204, path_args: &[("project", "id")] },
+    OpInfo { method: "tracker.syncDocument", verb: "POST", path: "/tracker/projects/{id}/documents", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.unclaim", verb: "POST", path: "/tracker/items/{key}/unclaim", auth: "user", success: 200, path_args: &[("key", "key")] },
     OpInfo { method: "tracker.unlink", verb: "POST", path: "/tracker/items/{key}/unlink", auth: "user", success: 200, path_args: &[("key", "key")] },
     OpInfo { method: "tracker.vocabulary", verb: "POST", path: "/tracker/vocabulary", auth: "user", success: 200, path_args: &[] },

@@ -5,7 +5,7 @@
 
 use authzapi::Principal;
 use opsapi::Error;
-use trackerapi::{Item, CLEARABLE, DECIDE, MAX_SUBJECT_BYTES, STATES, STATE_BLOCKED, STATE_NEEDS_DECISION, WRITE};
+use trackerapi::{Item, CLEARABLE, DECIDE, MAX_MENTIONS, MAX_SUBJECT_BYTES, STATES, STATE_BLOCKED, STATE_NEEDS_DECISION, WRITE};
 
 use crate::claims::{CLAIMED, NOT_CLAIMABLE, NOT_YOURS, NO_CLAIM, STALE_TOKEN};
 use crate::decisions::{check_decision, DECISION_NEEDED, DECISION_UNUSED};
@@ -162,7 +162,7 @@ impl Projects {
         let delegate = self.named_member("delegate", &project.id, write.delegate).await?;
         let mentions = match write.body.is_empty() {
             true => Mentions::default(),
-            false => self.mentions(&caller, &held, &project.id, &write.body).await?,
+            false => self.mentions(&caller, &held, &project.id, &write.body, MAX_MENTIONS).await?,
         };
         let mut handles = self.item_handles(&item).await?;
         for Named { id, handle } in [&owner, &delegate].into_iter().flatten().cloned() {

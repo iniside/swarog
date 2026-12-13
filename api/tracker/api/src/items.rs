@@ -11,6 +11,8 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+use crate::{DocStep, DocumentSynced};
+
 pub const STATE_OPEN: &str = "open";
 pub const STATE_IN_PROGRESS: &str = "in-progress";
 pub const STATE_NEEDS_DECISION: &str = "needs-decision";
@@ -776,4 +778,37 @@ pub trait Items: Send + Sync {
         cursor: String,
         limit: i64,
     ) -> Result<CommitPage, Error>;
+
+    /// Stores a plan file as the document `slug` of `project` (its id or its key; one the caller cannot read is
+    /// NotFound): the next revision when `title`, `body`, `doc_type` or `status` changed, and one
+    /// [`crate::LINK_PART_OF`] `task` item per step. The caller needs [`crate::WRITE`] (else Forbidden), as at
+    /// [`Self::create_item`]. `expected_version` is the version the file was synced at, 0 for a new document; any
+    /// other is Conflict naming the stored one. A step naming no key gets a new task; a keyed step's task (the key
+    /// must be that step's) follows its title (`<id>: <title>`) and text; a step gone from the file makes its open
+    /// task obsolete, or keeps it in needs-decision. A keyless step whose id already has a task is Conflict (the
+    /// file is behind), and Invalid when that task is obsolete. The item keys the body names outside its
+    /// `### Step` headings are linked as [`crate::LINK_ADDRESSES`], at most [`crate::MAX_DOC_MENTIONS`].
+    ///
+    /// Invalid before any I/O: a `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]), a `status` not one of
+    /// [`crate::DOC_STATUSES`], a `title` empty or over [`MAX_TITLE_BYTES`], a `body` over
+    /// [`crate::MAX_DOC_BODY_BYTES`], step ids malformed, repeated or not ascending, a step key that is no item
+    /// key, a step title empty or over [`MAX_TITLE_BYTES`] with its id prefix, a step range outside the body, off
+    /// a character boundary, over [`MAX_BODY_BYTES`] or overlapping another, and `on_behalf_of` and `model` as
+    /// at [`Self::create_item`]. A `doc_type` that is no live type is Invalid naming the live ones.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/documents", auth = "user", success = 200,
+           path_args(project = "id"))]
+    async fn sync_document(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        doc_type: String,
+        status: String,
+        title: String,
+        body: String,
+        steps: Vec<DocStep>,
+        expected_version: i64,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<DocumentSynced, Error>;
 }

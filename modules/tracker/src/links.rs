@@ -206,9 +206,9 @@ impl Projects {
         })
     }
 
-    /// The item keys `text` mentions, with the scope they are kept to; no authz call without a key.
-    pub(crate) async fn mentions(&self, caller: &Principal, held: &Actions, own: &str, text: &str) -> Result<Mentions, Error> {
-        let (keys, ns) = mentioned(text, MAX_MENTIONS);
+    /// The first `cap` item keys `text` mentions, with the scope they are kept to; no authz call without a key.
+    pub(crate) async fn mentions(&self, caller: &Principal, held: &Actions, own: &str, text: &str, cap: usize) -> Result<Mentions, Error> {
+        let (keys, ns) = mentioned(text, cap);
         if keys.is_empty() {
             return Ok(Mentions::default());
         }
@@ -230,7 +230,7 @@ impl Projects {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
         let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, on_behalf_of).await?;
-        let mentions = self.mentions(&caller, &held, &project.id, &body).await?;
+        let mentions = self.mentions(&caller, &held, &project.id, &body, MAX_MENTIONS).await?;
         let handles = self.handles(vec![caller.id.clone()]).await?;
         let obo = id_of(&on_behalf_of);
         let by = Writer { actor: &caller.id, on_behalf_of: &obo, model: &model };

@@ -39,6 +39,7 @@ mod commits;
 mod decision_schema;
 mod document_schema;
 mod document_store;
+mod documents;
 mod decision_store;
 mod decisions;
 mod item_schema;
@@ -104,6 +105,8 @@ mod public_tests;
 mod document_schema_tests;
 #[cfg(test)]
 mod document_store_tests;
+#[cfg(test)]
+mod documents_tests;
 #[cfg(test)]
 mod purge_columns_tests;
 #[cfg(test)]

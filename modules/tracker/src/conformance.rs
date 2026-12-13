@@ -22,6 +22,7 @@ use trackerapi::{Items as _, User as _};
 
 use crate::admin::{action_id, TrackerAdmin, Verb, FIELD_DESCRIPTION, FIELD_NAME, FIELD_POSITION};
 use crate::decisions::RecordDecision;
+use crate::documents::SyncDocument;
 use crate::item_writes::{SetFields, SetState};
 use crate::items::CreateItem;
 use crate::links::LinkWrite;
@@ -671,6 +672,66 @@ pub fn conformance_commits_kind_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_commits_cursor_rejected(len: usize) -> bool {
     commits_rejected(String::new(), String::new(), String::new(), filler(len))
+}
+
+/// `Items::sync_document` in `NO_PROJECT` with one field set by `set`; every other field passes its check.
+fn sync_document_rejected(set: impl FnOnce(&mut SyncDocument)) -> bool {
+    let mut d = SyncDocument {
+        project: NO_PROJECT.into(),
+        slug: "a-plan".into(),
+        doc_type: "plan".into(),
+        status: "draft".into(),
+        title: "title".into(),
+        body: String::new(),
+        steps: Vec::new(),
+        expected_version: 0,
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut d);
+    invalid(|svc, id| async move {
+        let SyncDocument { project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model } = d;
+        svc.sync_document(id, project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `Items::sync_document`.
+#[doc(hidden)]
+pub fn conformance_sync_document_slug_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.slug = filler(len))
+}
+
+/// `trackerapi::MAX_TITLE_BYTES`, through `Items::sync_document`.
+#[doc(hidden)]
+pub fn conformance_sync_document_title_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.title = filler(len))
+}
+
+/// `trackerapi::MAX_DOC_BODY_BYTES`, through `Items::sync_document` with no steps.
+#[doc(hidden)]
+pub fn conformance_sync_document_body_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.body = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::sync_document`.
+#[doc(hidden)]
+pub fn conformance_sync_document_model_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.model = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES`, through `Items::sync_document`'s `on_behalf_of`.
+#[doc(hidden)]
+pub fn conformance_sync_document_on_behalf_of_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_TITLE_BYTES` less the `1: ` prefix, through `Items::sync_document` with one step `1`, an
+/// empty text at the start of the body.
+#[doc(hidden)]
+pub fn conformance_sync_document_step_title_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| {
+        d.steps = vec![trackerapi::DocStep { id: "1".into(), key: String::new(), title: filler(len), start: 0, end: 0 }]
+    })
 }
 
 /// `Items::record_decision` on `NO_ITEM` with one field set by `set`; every other field passes its cap.
