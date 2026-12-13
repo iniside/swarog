@@ -83,13 +83,15 @@ END;
 $$;
 
 -- Links the items of the project linked to p_repository that the pushed revisions name: the triples
--- (p_refs[i], p_keys[i], p_ns[i]) are a revision signature and an item key it names; a key of another
--- project names nothing. Each new edge is an implemented-by link to the lore-revision p_refs[i]
--- (source 'commit', source_ref the signature) and one link_history row; an edge already there is left
--- as it is, with no version bump. p_by is the pusher: a user uuid as text, else created_by is NULL,
--- as it is for a purged user. Answers the edges it added.
-CREATE OR REPLACE FUNCTION tracker.add_commit_links(p_repository text, p_refs text[], p_keys text[], p_ns bigint[],
-                                                    p_by text)
+-- (p_refs[i], p_keys[i], p_ns[i]) are a revision signature or a merge request id and an item key it
+-- names; a key of another project names nothing. Each new edge is an implemented-by link to the
+-- p_to_kind object p_refs[i] (source p_source, 'commit' or 'review', source_ref p_refs[i]) and one
+-- link_history row with reason p_source; an edge already there is left as it is, with no version bump.
+-- p_by is the pusher, author or actor: a user uuid as text, else created_by is NULL, as it is for a
+-- purged user. Answers the edges it added.
+DROP FUNCTION IF EXISTS tracker.add_commit_links(text, text[], text[], bigint[], text);
+CREATE OR REPLACE FUNCTION tracker.add_ref_links(p_repository text, p_to_kind text, p_source text, p_refs text[],
+                                                 p_keys text[], p_ns bigint[], p_by text)
 RETURNS integer
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
@@ -102,6 +104,9 @@ DECLARE
     v_status text;
     v_added integer := 0;
 BEGIN
+    IF p_source NOT IN ('commit', 'review') THEN
+        RAISE EXCEPTION 'tracker: add_ref_links source %', p_source;
+    END IF;
     IF coalesce(cardinality(p_refs), 0) = 0 THEN
         RETURN 0;
     END IF;
@@ -127,13 +132,13 @@ BEGIN
         CONTINUE WHEN v_status IS NOT NULL;
         FOREACH v_ref IN ARRAY v_refs LOOP
             INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, source_ref, created_by)
-            VALUES (gen_random_uuid(), 'item', v_item::text, 'implemented-by', 'lore-revision', v_ref, 'commit', v_ref,
+            VALUES (gen_random_uuid(), 'item', v_item::text, 'implemented-by', p_to_kind, v_ref, p_source, v_ref,
                     v_actor)
             ON CONFLICT (from_kind, from_id, kind, to_kind, to_id) DO NOTHING;
             IF FOUND THEN
-                PERFORM tracker.link_history(v_item, v_actor, NULL, '', 'commit',
+                PERFORM tracker.link_history(v_item, v_actor, NULL, '', p_source,
                     jsonb_build_object('links', jsonb_build_array(NULL::jsonb,
-                        jsonb_build_array(tracker.link_entry('implemented-by', 'lore-revision', v_ref, 'commit', v_ref)))));
+                        jsonb_build_array(tracker.link_entry('implemented-by', p_to_kind, v_ref, p_source, v_ref)))));
                 v_added := v_added + 1;
             END IF;
         END LOOP;

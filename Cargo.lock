@@ -5965,6 +5965,7 @@ dependencies = [
  "loreevents",
  "opsapi",
  "pgpipe",
+ "reviewevents",
  "schedulerevents",
  "serde_json",
  "sqlx",

@@ -32,6 +32,9 @@ schedulerevents = { workspace = true }
 # lore.repository_changed `unregistered` unlinks the repository; lore.branch_pushed and
 # lore.branch_created link and close the items their revisions name (commit_links.rs).
 loreevents = { workspace = true }
+# review.opened, review.updated and review.merged link and close the items a merge request names
+# (review_links.rs).
+reviewevents = { workspace = true }
 futures = { workspace = true }
 # The list cursor is base64url-no-pad over `"{project_id}|{n}"`.
 base64 = { workspace = true }

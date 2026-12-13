@@ -4,7 +4,7 @@
 //! tables `item_schema.rs` and `item_write_schema.rs`, the comments and links `link_schema.rs`, the decision records `decision_schema.rs`, the closing intents and the automatic close `close_schema.rs`, the purge sweep `purge_schema.rs`, the vocabulary caps and kinds `vocabulary_store.rs`, the vocabulary writes `vocabulary_schema.rs`. `start` declares the kind and
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
 //! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
-//! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`, the vocabulary read `vocabulary.rs`. `on_behalf_of`, `claimed_for` and `decided_by` of an agent caller name its parent, resolved through `accountsapi::Agents` (`Projects::effective_member`, `items.rs`). A deleted user's rows are swept on the `user-purge` fire (`purge.rs`). Subscriptions: `user.deleted` and `scheduler.fired` (`purge.rs`), `lore.repository_changed`, whose `unregistered` unlinks the repository from its project (`repository.rs`), `lore.branch_pushed` and `lore.branch_created`, whose revisions link the items their messages name and record, or on a push to the default branch apply, the closes their closing keywords name (`commit_links.rs`).
+//! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`, the vocabulary read `vocabulary.rs`. `on_behalf_of`, `claimed_for` and `decided_by` of an agent caller name its parent, resolved through `accountsapi::Agents` (`Projects::effective_member`, `items.rs`). A deleted user's rows are swept on the `user-purge` fire (`purge.rs`). Subscriptions: `user.deleted` and `scheduler.fired` (`purge.rs`), `lore.repository_changed`, whose `unregistered` unlinks the repository from its project (`repository.rs`), `lore.branch_pushed` and `lore.branch_created`, whose revisions link the items their messages name and record, or on a push to the default branch apply, the closes their closing keywords name (`commit_links.rs`), and `review.opened`, `review.updated` and `review.merged`, whose title and description link the items they name to the merge request, and whose merge by a writer applies the closes of its source branch and its own closing keywords (`review_links.rs`).
 //!
 //! The vocabulary page: `init` contributes `admin::TrackerAdmin` to `controlplane::PROVIDER_SLOT` in
 //! whichever process hosts tracker. Its page `tracker-vocabulary` is read by a Viewer; its 21 actions
@@ -52,6 +52,7 @@ mod purge;
 mod purge_schema;
 mod query;
 mod repository;
+mod review_links;
 mod schema;
 mod service;
 mod store;
@@ -68,6 +69,8 @@ mod claims_tests;
 mod close_tests;
 #[cfg(test)]
 mod commit_links_tests;
+#[cfg(test)]
+mod review_links_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]
@@ -191,8 +194,10 @@ impl Module for Tracker {
             .map_err(|_| anyhow::anyhow!("tracker.init ran twice"))?;
         ctx.contribute(httpmw::READINESS_SLOT, catalog::readiness_check(self.catalog_state.clone()));
 
-        // A push to the default branch checks its pusher's right to close (`commit_links.rs`).
+        // A push to the default branch, or a merge, checks its actor's right to close (`commit_links.rs`,
+        // `review_links.rs`).
         let closer = query.clone();
+        let merged_closer = query.clone();
         let projects = Arc::new(service::Projects {
             pipe: self.store().pipe.clone(),
             query,
@@ -232,6 +237,11 @@ impl Module for Tracker {
         });
         ctx.bus().on_tx(commit_links::CREATED_SUB, &loreevents::BRANCH_CREATED, move |delivery, e| {
             commit_links::on_branch_created(created_closer.clone(), delivery, e)
+        });
+        ctx.bus().on_tx(review_links::OPENED_SUB, &reviewevents::OPENED, review_links::on_opened);
+        ctx.bus().on_tx(review_links::UPDATED_SUB, &reviewevents::UPDATED, review_links::on_updated);
+        ctx.bus().on_tx(review_links::MERGED_SUB, &reviewevents::MERGED, move |delivery, e| {
+            review_links::on_merged(merged_closer.clone(), delivery, e)
         });
         Ok(())
     }

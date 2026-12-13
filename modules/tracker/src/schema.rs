@@ -344,6 +344,11 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
             "CREATE INDEX decisions_on_behalf_of_idx ON tracker.decisions (on_behalf_of)",
         )
         .index("tracker.decisions_decided_by_idx", "CREATE INDEX decisions_decided_by_idx ON tracker.decisions (decided_by)")
+        // A merge's lookup of its source branch's unapplied intents (`review_links.rs`).
+        .index(
+            "tracker.close_intents_branch_idx",
+            "CREATE INDEX close_intents_branch_idx ON tracker.close_intents (repository, branch) WHERE applied_at IS NULL",
+        )
         .sql(VOCABULARY_SEED_DDL)
         .run()
         .await?;
