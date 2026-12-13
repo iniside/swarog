@@ -1,6 +1,6 @@
 # Agent tracker: roadmap
 
-Status: approved (revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", 2026-12-13: order and priorities rewritten, decision H; 2026-12-13: F1.8 → F1.9 → F1.10 first, F1.6/F1.7 later, decision I); revision 1 approved 2026-12-10 (owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"), revision 4 additions agreed 2026-12-11; F1.0-F1.4, agent accounts and portal My agents done
+Status: approved (revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", 2026-12-13: order and priorities rewritten, decision H; 2026-12-13: F1.8 → F1.9 → F1.10 first, F1.6/F1.7 later, decision I; 2026-12-13: F1.12 commit provenance after F1.9, decision J); revision 1 approved 2026-12-10 (owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"), revision 4 additions agreed 2026-12-11; F1.0-F1.4, agent accounts and portal My agents done
 
 Erratum (2026-12-11, before implementation): the player → user rename landed first; the body was updated to the new vocabulary (cited line ranges re-checked at dc90354b, unchanged). Every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
@@ -174,10 +174,11 @@ plans, commits and research use the old numbers:
 | F1.5 | F1.9 | Automatic commit links |
 | F1.7 | F1.10 | Portal views |
 | F1.6 | F1.11 | Split proof |
+| — | F1.12 | Commit provenance (new, decision J; runs after F1.9) |
 
 F1.0-F1.4 keep their numbers (done 2026-12-10 … 2026-12-13); agent accounts and the
-portal My agents page ran between F1.3 and F1.5 as their own plans. Order (decision I): F1.5 → F1.8 →
-F1.9 → F1.10 → F1.11 → F1.6 → F1.7 → F2 → F3 → F4; F5 (import of `docs/todo`) blocks
+portal My agents page ran between F1.3 and F1.5 as their own plans. Order (decisions I, J): F1.5 → F1.8 →
+F1.9 → F1.12 → F1.10 → F1.11 → F1.6 → F1.7 → F2 → F3 → F4; F5 (import of `docs/todo`) blocks
 nothing and runs whenever useful (owner 2026-12-13).
 
 Done phases (kept for their decisions):
@@ -455,6 +456,29 @@ Done phases (kept for their decisions):
     `version`, so a concurrent human edit then gets `Conflict` and reloads.
 - Lane: core-implementer, top tier, one per step.
 
+### F1.12 Commit provenance (added 2026-12-13, decision J)
+- Goal: the tracker knows who made which change, with which model and agent, for which task, and can search it
+  through an index without asking Lore. Today a commit's trailers (`Co-Authored-By`, `Claude-Session`,
+  `Kind`) and the plan step in its subject live only in the message text in Lore; F1.9 reads the message,
+  extracts item keys and closing keywords, and drops it.
+- Expected steps (the phase plan settles them):
+  1. Trailer vocabulary: which trailers an agent commit carries (today `Co-Authored-By`, `Claude-Session`,
+     `Kind`; new ones such as an agent type and a task are to be named in the plan), parsed by one pure
+     function with bounds (count, key and value length).
+  2. lore: the F1.9 push events carry, per new revision, the subject, `committed_by` and the parsed
+     trailers next to the signature (`pushed_by` is already on the event). The schema rule (DROP + fresh boot)
+     applies to any breaking change.
+  3. tracker: a `tracker.commits` projection (repository, signature, branch, pushed_by, committed_by, time,
+     subject, trailers as `jsonb` with a GIN index, plus columns for model, session, kind and task), joined to
+     `tracker.links` by signature; read ops to list by actor, model, kind, task or item.
+  4. The account is the trusted source: `pushed_by` is checked by Lore; the model and agent type of an agent
+     account come from `accounts` (through its contract or events), and a trailer only adds detail. A
+     trailer that disagrees with the account is stored as given and marked as declared.
+- Invariants and tests: the tracker never calls lore synchronously; redelivery writes no duplicate row; a
+  trailer past its bounds is cut or dropped, never fails the push event; no backfill of revisions pushed
+  before the phase lands.
+- Lane: core-implementer, top tier, one per step.
+
 ### F1.10 Portal views
 - The Lore review plan it waited for landed (eace8030, 183f58e8).
 - Schema (research 2026-12-13): no tracker schema change. Every view reads existing tables (`projects`, `areas`, `items`, `item_history`, `comments`, `links`, `decisions`, vocabulary); missing are only read ops over them (item history, comment/link paging past `MAX_SHOWN`=200, public variants of `areas`, `vocabulary` and `decisions`). The repository setting and the repo Issues tab use the F1.5 column.
@@ -572,6 +596,10 @@ Done phases (kept for their decisions):
   F1.10 → F1.11 → F1.6 → F1.7 → F2-F4; F5 unchanged. F1.6 (a one-shot copy of the git
   history into Lore, new commits made from this directory) and F1.7 (deploy) wait; their
   plans stay parked. F1.8 and F1.9 work on any Lore repository.
+- **J. Commit provenance as its own phase (owner 2026-12-13):** "nie, dopisz do do radmapy, zrobimy to jako
+  kolejny plan." Storing who made which change (account, model, agent type, task) and searching it is F1.12, the
+  plan after F1.9, not part of the F1.9 plan. Order: F1.5 → F1.8 → F1.9 → F1.12 → F1.10 → F1.11 → F1.6 → F1.7 →
+  F2-F4; F5 unchanged.
 - **E. Red self-checks between steps (owner 2026-12-11):** a list or test that is red
   between steps of a plan (an svc without its checkmodules entry, say) is fine until the
   plan ends. It is neither a finding nor a reason to reorder steps.
