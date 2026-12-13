@@ -5,15 +5,20 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::args::Args;
+use std::io::Write;
+
+use crate::args::{self, Args};
 use crate::http::Session;
 use crate::routes::{route, Route};
-use crate::Fail;
+use crate::{emit, Ctx, Fail};
 
 #[derive(Debug, Deserialize)]
 struct Project {
     id: String,
     key: String,
+    /// The linked Lore repository, empty when unlinked.
+    #[serde(default)]
+    repository: String,
 }
 
 /// `trackerapi::ProjectPage` as sent.
@@ -80,3 +85,44 @@ fn resolve(session: &Session, key: &str) -> Result<String, Fail> {
     }
     found.ok_or_else(|| Fail::failed(format!("no project `{key}` among the projects you can read")))
 }
+
+/// `tracker project show`: the project as `tracker.get` answers it.
+pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project"])?;
+    args::no_words(rest)?;
+    let session = Session::open(ctx)?;
+    let key = key(args, &session)?;
+    let answer = call(&session, &key, route("tracker.get"), &json!({}))?;
+    let text = |name: &str| answer[name].as_str().unwrap_or_default().to_string();
+    let repository = text("repository");
+    let actions: Vec<&str> = answer["actions"].as_array().map(|all| all.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let rendered = format!(
+        "{}  {}\nvisibility  {}\nrepository  {}\nactions  {}",
+        text("key"),
+        text("name"),
+        if answer["public"].as_bool().unwrap_or(false) { "public" } else { "private" },
+        if repository.is_empty() { "(none)" } else { &repository },
+        actions.join(", ")
+    );
+    emit(ctx, out, &rendered, &answer)
+}
+
+/// `tracker project repository <repo-id | ->`: reads the project's link, then sets it (`-` unlinks)
+/// against what was read.
+pub fn repository(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project"])?;
+    let word = args::one_word(rest, "a repository id, or - to unlink")?;
+    let wanted = if word == "-" { "" } else { word };
+    let session = Session::open(ctx)?;
+    let key = key(args, &session)?;
+    let shown = call(&session, &key, route("tracker.get"), &json!({}))?;
+    let shown_repository = shown["repository"].as_str().unwrap_or_default();
+    let request = json!({ "repository": wanted, "shown_repository": shown_repository });
+    call(&session, &key, route("tracker.setRepository"), &request)?;
+    let text = if wanted.is_empty() { format!("{key} repository unlinked") } else { format!("{key} repository {wanted}") };
+    emit(ctx, out, &text, &json!({ "project": key, "repository": wanted }))
+}
+
+#[cfg(test)]
+#[path = "projects_tests.rs"]
+mod projects_tests;

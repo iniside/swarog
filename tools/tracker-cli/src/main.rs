@@ -67,6 +67,8 @@ commands:
   agent list
   agent session <agent> --profile <target> [--from <caller>] [--client-id <id>] [--replace]
   agent disable|enable|delete <agent>
+  project show [--project <key>]
+  project repository [--project <key>] <repo-id | ->
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
   unclaim [--claim <item>]
@@ -133,6 +135,8 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Wri
         ["agent", "list", rest @ ..] => agent::list(ctx, args, rest, out),
         ["agent", "session", rest @ ..] => agent::session(ctx, args, rest, out),
         ["agent", verb @ ("disable" | "enable" | "delete"), rest @ ..] => agent::change(ctx, args, verb, rest, out),
+        ["project", "show", rest @ ..] => projects::show(ctx, args, rest, out),
+        ["project", "repository", rest @ ..] => projects::repository(ctx, args, rest, out),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),
         ["list", rest @ ..] => items::list(ctx, args, rest, out),

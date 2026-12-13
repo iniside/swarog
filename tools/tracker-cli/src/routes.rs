@@ -18,6 +18,8 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "accounts.deleteAgent", method: Method::Post, path: "/accounts/agents/delete" },
     Route { wire: "accounts.issueAgentSession", method: Method::Post, path: "/accounts/agents/session" },
     Route { wire: "tracker.list", method: Method::Post, path: "/tracker/projects/list" },
+    Route { wire: "tracker.get", method: Method::Post, path: "/tracker/projects/{id}/get" },
+    Route { wire: "tracker.setRepository", method: Method::Post, path: "/tracker/projects/{id}/repository" },
     Route { wire: "tracker.ready", method: Method::Post, path: "/tracker/projects/{id}/items/ready" },
     Route { wire: "tracker.claim", method: Method::Post, path: "/tracker/items/{key}/claim" },
     Route { wire: "tracker.renew", method: Method::Post, path: "/tracker/items/{key}/renew" },
