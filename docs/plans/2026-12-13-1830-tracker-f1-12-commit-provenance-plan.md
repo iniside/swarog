@@ -178,7 +178,7 @@ regenerated with `cargo run -p opscatalog-gen` (checked by `tools/opscatalog-gen
 `tools/conformance/src/policy.rs` entry per string input (project, pushed_by, model, agent_type, kind, task, item,
 repository, cursor), each Validated one with a `conformance_*` probe in `modules/tracker/src/conformance.rs`
 (`input_inventory.rs:652`). (b) After the table. (c) Service tests per filter, paging, NotFound for an unreadable
-project. `cargo test -p tracker -p trackerapi -p apikeys -p apikeysctl -p opscatalog-gen -p conformance`.
+project. `cargo test -p tracker -p trackerapi -p apikeys -p apikeysctl -p opscatalog-gen -p conformancecheck`.
 (d) core-implementer, opus, effort medium.
 
 ### Step 5b: CLI tracker commits [core-implementer, sonnet]

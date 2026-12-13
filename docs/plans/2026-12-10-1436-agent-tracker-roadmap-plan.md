@@ -480,6 +480,15 @@ Done phases (kept for their decisions):
   trailer past its bounds is cut or dropped, never fails the push event; no backfill of revisions pushed
   before the phase lands.
 - Lane: core-implementer, top tier, one per step.
+- Done 2026-12-13 (plan `2026-12-13-1830-tracker-f1-12-commit-provenance-plan.md`, steps 1-7). Decisions that replace the
+  expected steps above: model and agent type are declared per commit in trailers (`Co-Authored-By` or `Model:`, `Agent:`,
+  `Task:`, `Kind:`, `Claude-Session:`), stored as declared and not checked against the account (nothing is stored per
+  account); `pushed_by` is the only verified field. Lore's events carry `committed_at`, `committed_by`, `created_by` and a cut
+  that keeps the last paragraph; tracker parses the trailers (`trailers.rs`) and writes `tracker.commits`, keyed on
+  (repository, signature), in the link transaction. A `lore-revision` link is `<repository>:<signature>`. New item type
+  `task`; read op `tracker.commits`, CLI `tracker commits`; `tracker lore --` signs commits. Reference:
+  `docs/reference/tracker-cli.md`, open limits `docs/todo/tracker.md`. F3 note: a plan step heading carries the task key,
+  `part-of` ties a task to exactly one plan, and `addresses` is many-to-many.
 
 ### F1.10 Portal views
 - The Lore review plan it waited for landed (eace8030, 183f58e8).

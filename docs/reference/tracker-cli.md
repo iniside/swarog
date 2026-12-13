@@ -64,8 +64,22 @@ agent; the portal never issues the session ([lore-portal](lore-portal.md)).
 `tracker lore [--profile <name>] -- <lore args...>` runs `LORE_BIN` (else `lore` on PATH) as the profile's agent: the Lore slot's
 access token goes to the child in `LORE_IDENTITY_TOKEN` only, and `LORE_ACCESS_TOKEN` is removed from the child's environment
 so an operator's credential cannot override the agent. The `--` must directly follow `lore`; only `--profile` may come before
-it (`--json` there is a usage error), and every word after it, `--json` and `--profile` included, goes to Lore unchanged.
-The exit code is Lore's own (a signal-killed child exits 1). A profile with an inherited key is refused.
+it (`--json` there is a usage error), and every word after it, `--json` and `--profile` included, goes to Lore unchanged,
+except the message of a signed command (below). The exit code is Lore's own (a signal-killed child exits 1). A profile
+with an inherited key is refused.
+
+`tracker lore [--profile <name>] [--task <key>] [--agent <type>] [--model <model>] -- <lore args...>` signs the commits it
+makes. Signed are `commit <message>`, `revision commit <message>` and `revision amend <message>` (Lore's message is a
+positional argument; its commit has no `-m`; Lore's global value flags may stand before or after the command words, and the
+commit's own `--link`, `--layer`, `--link-message` and `--layer-message` values are skipped to find the message). The message
+gains trailer lines, joining its last paragraph when that holds only trailers, else a new paragraph: `Task: <key>` (`--task`,
+else the profile's one claimed item; none or several claims without `--task` is a usage error), `Agent: <type>` (`--agent`)
+and `Model: <model>` (`--model`; not added when the message holds `Co-Authored-By` or `Model:`), each only when given and
+not already in the message. A `Task:` the tracker does not know (`tracker.getItem` fails) is refused before Lore runs; a
+message already holding `Task:` is checked, not doubled, and one that disagrees with `--task` is a usage error. A flag value
+must be one non-empty line. `--task`, `--agent` and `--model` on any other Lore command are a usage error. Every other
+command passes through verbatim, merge, cherry-pick and revert and the per-link and per-layer messages unsigned (a known
+limit in `docs/todo/tracker.md`). The profile's account is not changed by `--model`; the model is per commit.
 
 ## Commands
 
@@ -84,6 +98,8 @@ list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n
 comment <item> (--body <text> | --body-file <path|->)
 decide <item> --what <text> --quote <text> [--by <handle>]
 decisions [--project <key>] [--item <item>] [--by <handle>] [--cursor <c>] [--limit <n>]
+commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item>] [--item <item>] [--by <user-id>]
+        [--limit <n>] [--cursor <c>]
 state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
 set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
            [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
@@ -102,6 +118,14 @@ unlink <item> <kind> <to-kind> <to>
   `project repository <repo-id>` links the project to a Lore repository and `-` unlinks it. Linking needs project admin
   plus Lore `admin` or `owner` on the repository; unlinking needs only project admin; a repository is linked to one
   project at most.
+- `commits` lists the pushed commits `tracker.commits` holds for the project (`--project`, else the profile's), newest push
+  first (the order they were first seen), one line per commit: the first 12 characters of the signature, `seen_at`, model,
+  kind, task key and subject, a missing field as `-`; `more:` prints the command with `--cursor` for the next page. It needs
+  read on the project. `--by` is the pusher's user id (not a handle), `--agent` the `Agent:` trailer, `--task` the `Task:` key
+  and `--item` an item the commit's `implemented-by` link names. There is no `--repo` filter in the CLI. Every value but the
+  pusher is declared in the commit message, not verified.
+- `link` and `unlink` of a `lore-revision` take `<repository-id>:<signature>` as `<to>`, 32 and 64 lowercase hex digits; any
+  other shape is Invalid. Kind `implemented-by` stays refused for a manual link.
 - `state` moving an item out of `in-progress` deletes that claim from the local claim file, because the server
   releases a lease when its item leaves `in-progress`.
 - `unclaim` for an agent caller records the agent's parent as `on_behalf_of` in the item's history. A key without a
@@ -208,8 +232,8 @@ Human text by default, one JSON document with `--json`.
 ## Automatic links
 
 The tracker links items to Lore work with no CLI call (`modules/tracker/src/commit_links.rs`, `review_links.rs`). A key
-(`AB-1`) in a pushed commit message makes an `implemented-by` link to a `lore-revision` (`source` `commit`, `source_ref`
-the signature); a key in a merge request's title or description makes one to a `lore-review` (`source` `review`). Only
+(`AB-1`) in a pushed commit message makes an `implemented-by` link to a `lore-revision` named `<repository>:<signature>`
+(`source` `commit`, `source_ref` the same `<repository>:<signature>`; closing intents keep the bare signature); a key in a merge request's title or description makes one to a `lore-review` (`source` `review`). Only
 keys of the project linked to that repository count; an unknown key or another project's key makes nothing. A manual
 link of kind `implemented-by` is refused (Invalid); `unlink` works, and a redelivered event may add the edge back.
 An edit of a merge request adds links, never removes.
@@ -227,10 +251,19 @@ already `done`, `obsolete`, `duplicate` or `needs-decision`. The actor needs `wr
   and carries those intents to the target branch;
 - an authz error fails the handler, so the event is redelivered (worker backoff, pause after 20 failures).
 
+The same delivery writes a `tracker.commits` row per revision of a repository linked to a project, keyed on (repository,
+signature), whether or not the message names an item: the pusher (`pushed_by`, the one verified field), Lore's
+`committed_by`, `created_by` and `committed_at`, the subject, and what the message's last paragraph declares when every line
+of it is `Token: value` (the commit hook's grammar, `modules/tracker/src/trailers.rs`): `Model:` else the name of the first
+`Co-Authored-By:`, `Agent:`, `Task:` (kept as `task_key`, and as `task_item` when it names an item of that project), `Kind:`,
+`Claude-Session:`, and the `(<plan> step <id>)` suffix of the subject. These are declared by whoever made the commit and never
+checked against the account. A redelivery or rewind writes nothing new; a row written while Lore's metadata could not be read
+is filled by a later delivery that read it. Read with `tracker commits`.
+
 An item a human reopens is not closed again by a redelivery. The new subscriptions (`tracker.commit-links-pushed.v1`,
 `tracker.commit-links-created.v1`, `tracker.review-links-opened.v1`, `-updated.v1`, `-merged.v1`, all `AfterRegistration`)
 join the topic and subscription goldens at F1.11. Boot refuses a `tracker` schema without the `commit` and `review` link
-sources or a `close_intents` key with `branch`: `DROP SCHEMA tracker CASCADE`; Hetzner needs it at deploy, with the owner's go.
+sources or a `close_intents` key with `branch`, or a `links` table without `links_lore_revision_check`: `DROP SCHEMA tracker CASCADE`; Hetzner needs it at deploy, with the owner's go.
 
 ## Limits
 

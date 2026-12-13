@@ -106,8 +106,9 @@ commands:
          [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
   link <item> <kind> <to-kind> <to>
   unlink <item> <kind> <to-kind> <to>
-  lore [--profile <name>] -- <lore args...>   (runs LORE_BIN, else lore on PATH, as the profile's Lore session;
-    the `--` is required; its exit code is the Lore CLI's own, a signal-killed child exits 1)
+  lore [--profile <name>] [--task <item>] [--agent <type>] [--model <m>] -- <lore args...>   (runs LORE_BIN, else lore on PATH,
+    as the profile's Lore session; the `--` is required; its exit code is the Lore CLI's own, a signal-killed child exits 1;
+    commit, revision commit and revision amend get Task:, Agent: and Model: trailers: --task, else the profile's one claim)
 
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
 model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its repeated

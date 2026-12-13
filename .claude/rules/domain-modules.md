@@ -171,8 +171,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   repository's first committed one (`lore.reconciled_repositories`, written in its transaction; a first reconcile
   listing no branch counts, a branch after every branch was deleted is unseeded); a branch created unseeded with no pusher waits in
   `lore.first_pushes`, and its first head change is emitted as `lore.branch_pushed` with `first_push`. Both events also carry `revisions` (first-parent
-  line from the new head to the old head or fork point, at most 50, messages cut to 1 KiB; none for a seeded branch),
-  `revisions_truncated` and `on_default_branch` (`docs/reference/lore.md`).
+  line from the new head to the old head or fork point, at most 50, each with `message`, `committed_at`, `committed_by`, `created_by` and `metadata_read`; a message over 1024 bytes keeps
+  its last paragraph when that is at most half the limit; none for a seeded branch), `revisions_truncated` and `on_default_branch`
+  (`docs/reference/lore.md`).
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
   schema `review`; contracts `reviewapi`, `reviewevents`). Seventeen `#[http]` user ops (`api/review/api/src/lib.rs`): under
   `/review/merge-requests` list, open_counts, get, create, ready, edit, set_reviewers,
@@ -368,7 +369,12 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   clears the link on `unregistered`. Subscriptions `tracker.commit-links-pushed/-created.v1` and
   `tracker.review-links-opened/-updated/-merged.v1` (`AfterRegistration`) link keys in pushed commit messages and merge
   request titles and descriptions as `implemented-by` and record closing keywords as `tracker.close_intents`; rules and
-  who may close: `docs/reference/tracker-cli.md` Automatic links. Open work: `docs/todo/tracker.md`.
+  who may close: `docs/reference/tracker-cli.md` Automatic links. A `lore-revision` link value is
+  `<repository>:<signature>` (check `links_lore_revision_check`), intents keep the bare signature. The commit subscriptions also
+  write `tracker.commits` (`commit_schema.rs`, keyed on (repository, signature)) in the delivery transaction: the pusher, Lore's
+  metadata and the trailers the message declares (`trailers.rs`), all declared except `pushed_by`; read op `tracker.commits`
+  (`commits.rs`, project read; CLI `tracker commits`); item type `task` is seeded; `tracker lore --` signs commits with `Task:`,
+  `Agent:` and `Model:`. Open work: `docs/todo/tracker.md`.
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and
   the module never reads env. Passthrough origins (`/admin`, `/accounts/epic`, `/accounts/oidc`) are

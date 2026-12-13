@@ -154,7 +154,8 @@ fn is_user_id(id: &str) -> bool {
         })
 }
 
-/// A signature or merge request id a link and an intent can hold.
+/// A signature or merge request id of at most [`MAX_REF_BYTES`], as an intent's `source_ref` and a review link hold it; a
+/// revision link's value is `<repository>:<signature>`, checked by [`is_revision_ref`].
 pub(crate) fn usable(signature: &str) -> bool {
     !signature.is_empty() && signature.len() <= MAX_REF_BYTES
 }

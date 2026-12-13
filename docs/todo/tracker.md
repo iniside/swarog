@@ -8,6 +8,38 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-12-commit-provenance step 7)
+
+- [ ] **Merge, cherry-pick, revert and per-link or per-layer messages are unsigned**
+  `tracker lore --` signs only `commit`, `revision commit` and `revision amend` (`tools/tracker-cli/src/lore.rs`); the
+  other commands that write a message pass through, so their commits carry no `Task:`, `Agent:` or `Model:`.
+- [ ] **A repository relinked to another project keeps its commits under the first**
+  `tracker.commits` is keyed on (repository, signature), so a commit already seen under the first project is not written
+  again for the second.
+- [ ] **A `Task:` item past the mention cap is locked out of order**
+  `commits_tx` (`modules/tracker/src/commit_links.rs`) locks the `task_item` rows `FOR KEY SHARE` after the item rows the links
+  lock, which `MAX_MENTIONS` (20) bounds; a `Task:` item cut by that cap is taken after higher item ids, so a remap,
+  `delete_project` or the purge sweep can deadlock with it. Postgres aborts one side and the delivery retries.
+- [ ] **`tracker.commits` has no `ADDED_COLUMNS` guard**
+  `migrate` (`modules/tracker/src/schema.rs`) does not check the table's columns, so a later added column is not refused on
+  an old table.
+- [ ] **`tracker commits` has no `--repo` and `--by` takes a user id**
+  The op filters by `repository` and the CLI sends none (`tools/tracker-cli/src/commits.rs`); `--by` is the pusher's uuid,
+  not a handle.
+- [ ] **The `more:` line of `tracker commits` omits `--profile`**
+  Also `tools/tracker-cli/src/items.rs` (lines 177 and 362) and `claims.rs` (line 307): the printed command runs against the
+  default profile.
+- [ ] **`tracker commits` tests miss three cases**
+  `tools/tracker-cli/src/commits_tests.rs` has no test of a cursor with quotes, a bad `--limit` or a missing project.
+- [ ] **Lore signing mirrors Lore's flag table by hand**
+  `GLOBAL_VALUE_FLAGS` in `tools/tracker-cli/src/lore.rs` copies Lore's clap flags; a global value flag Lore adds later is
+  read as the message, and an abbreviated flag is not handled.
+- [ ] **`link_tx` keeps a redundant `usable` branch**
+  `link_tx` (`modules/tracker/src/commit_links.rs`) checks `usable` before `is_revision_ref`, which already refuses an over-long
+  signature.
+- [ ] **No test of a mixed bad and good revision**
+  No test pushes a revision with a malformed signature beside a good one and checks the good one is still linked.
+
 ### Known limits (tracker-f1-5-dogfood-prep step 8)
 
 - [ ] **Genesis replay can clear a relinked repository**

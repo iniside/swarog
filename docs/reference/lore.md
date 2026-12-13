@@ -169,8 +169,13 @@ at once per process (`modules/lore/src/reconcile.rs`).
 
 `lore.branch_pushed` and `lore.branch_created` also carry `revisions` (`PushedRevision { signature, message }`, newest
 first): the first-parent line from the new head down to the old head (a created branch: to its fork point, or the whole
-line when Lore names none), at most 50, each message cut to 1 KiB on a char boundary and read from the revision's
-metadata blob (`modules/lore/src/metadata.rs`; `api/lore/events/src/lib.rs`). A branch created `seeded` carries none.
+line when Lore names none), at most 50, each a `PushedRevision` of `signature`, `message`, `committed_at` (microseconds), `committed_by`, `created_by`
+and `metadata_read`, read from the revision's metadata blob (`modules/lore/src/metadata.rs`; `api/lore/events/src/lib.rs`).
+`committed_by` and `created_by` are declared by the Lore client, never verified, and not necessarily a user id; `pushed_by`
+of the event is the only verified actor. `metadata_read` is false for a blob that could not be read, whose fields are then
+empty. A message over `MAX_MESSAGE_BYTES` (1024) keeps its last paragraph (its trailers) when that is at most half the limit,
+with the start of the body before it cut on a char boundary, else only its start; tracker parses the trailers
+(`docs/reference/tracker-cli.md` Automatic links). A branch created `seeded` carries none.
 `revisions_truncated` is true when the list may be short: more than 50, the reconcile's shared budget spent (200
 revisions, 16 calls and one `READ_DEADLINE` for the whole reconcile, not per branch), a failed read, a line that never
 met its end (a rewind or force-push) or a message not read (left empty). A walk failure never fails the event.
