@@ -484,8 +484,8 @@ fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mu
 }
 
 /// `tracker mr merge <id> [--override <reason>]`: merges when review's gate allows it (`merge_allowed`, with
-/// `merge_blockers` printed when not). `--override` first records the author's override at the shown source
-/// head. The merge runs in the current directory's Lore working copy, which is left on the target; review
+/// `merge_blockers` printed when not). `--override` records the author's override at the shown source head only
+/// when the first read says the gate blocks; an already-passing gate is merged without it. The merge runs in the current directory's Lore working copy, which is left on the target; review
 /// marks the merge request merged when the push arrives, and this command does not wait for that.
 pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
     args.only(&["override"])?;
@@ -493,7 +493,8 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
     let reason = args.value("override")?;
     let session = own_session(ctx)?;
     let mut view = get(&session, id, "", 1)?;
-    if let Some(reason) = reason {
+    let blocked = !view["merge_allowed"].as_bool().unwrap_or(false);
+    if let (Some(reason), true) = (reason, blocked) {
         let head = text(&view["merge_request"], "source_head");
         let request = json!({ "head": head, "reason": reason });
         session.call(route("review.overrideReview"), &[("id", id)], Some(&request)).map_err(|fail| head_conflict(fail, id))?;

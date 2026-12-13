@@ -143,7 +143,7 @@ mr merge <id> [--override <reason>]
   ready unless `--draft`. Only the draft's author may edit it; another caller gets the 403 naming the draft and its author.
   `edit` keeps the text of the field not given. `reviewers` replaces the whole list.
 - `approve` and `request-changes` refuse a `--head` that is no longer the source head (Conflict, nothing recorded).
-- `merge` reads `show`'s gate; with `--override <reason>` it first records the author's override at the shown source head.
+- `merge` reads `show`'s gate; with `--override <reason>` it records the author's override at the shown source head only when that read says the gate blocks (an already-passing gate is merged without an override or its comment).
   When `merge allowed` is no it stops with the blockers. Otherwise, in the current directory's Lore working copy and as
   the profile's agent, it runs `lore branch info <source>` and refuses unless its Latest revision is the reviewed head
   (unreviewed local revisions), then `branch switch <target>`, `branch merge start <source>`, and `push`. A Lore

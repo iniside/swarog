@@ -578,6 +578,18 @@ fn override_posts_at_the_shown_head_then_rereads_and_merges() {
 }
 
 #[test]
+fn override_is_skipped_when_the_gate_already_allows() {
+    let (base, seen) = stub(vec![(200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--override", "only nits left"], &runner);
+    assert_eq!(result, Ok(()));
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
+    assert!(seen.try_recv().is_err(), "one read, no override request");
+    assert_eq!(runner.commands(), SIX);
+}
+
+#[test]
 fn a_local_source_ahead_of_the_reviewed_head_is_refused_before_the_switch() {
     let (base, _seen) = stub(vec![(200, ALLOWED)]);
     let dir = lore_caller(&base);
