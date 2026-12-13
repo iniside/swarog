@@ -195,7 +195,7 @@ pub struct Reviewer {
     /// RFC3339 time of the latest verdict, empty when they never gave one.
     #[serde(default)]
     pub reviewed_at: String,
-    /// How many verdicts the reviewer gave; changing the reviewer list keeps it.
+    /// How many verdicts the reviewer gave; a reviewer kept by `set_reviewers` keeps it, a removed one loses it.
     #[serde(default)]
     pub rounds: i64,
     /// Whether `reviewed_head` is the merge request's current source head.

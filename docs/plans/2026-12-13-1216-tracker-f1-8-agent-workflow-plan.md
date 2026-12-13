@@ -345,4 +345,7 @@ request from push to merged, one round with changes requested.
   covers it.
 - **Advisory gate.** A developer can still push a merge to the target with plain `lore`; protecting the
   target (lead only) narrows that to leads.
+- **Removing a reviewer drops their verdict and rounds** (`replace_reviewers_tx`). An author can remove a
+  reviewer who requested changes; the approvals rule still needs a current approval, so this reaches no further
+  than the override, which the repository rule controls (step 1 review, 2026-12-13).
 - **Round count is per reviewer.** The limit is reached when any one reviewer reaches it (decision 5).
