@@ -1,6 +1,6 @@
 # sqlx → tokio-postgres and one function call per DB op
 
-Status: approved 2026-12-06 (amended 2026-12-07: keep `bus.emit_tx` in Rust, add Step 23a probe plan fix)
+Status: approved 2026-12-06 (amended 2026-12-07: keep `bus.emit_tx` in Rust, add Step 23a probe plan fix; amended 2026-12-13: the index and probe plan fix moved to Step 0)
 
 Erratum (2026-12-11, before the remaining steps run): the player → user rename landed first, so every table column is `user_id`, every function takes a user id, and the purge sweep is `user-purge`; see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
@@ -38,8 +38,9 @@ Not doing); the C# client; Rust functions inside Postgres (idea only).
    folded domain function + `bus.emit_tx` on a pipe transaction (`PGPIPE_TX_CONNECTIONS` raised from 4 to 16 in Step 5
    so setup emit bursts don't starve).
 2. A cross-service call (Directory, authz, loreserver, SMTP) runs before the transaction; the rest is one function.
-3. Event plane: a `claim_next` function (6+N → 5+N statements per delivery). The SAVEPOINT stays. Plus Step 23a fixes
-   the `DUE_SUBS_SQL` / `NEXT_EVENT_SQL` skewed-distribution `events_pkey` fallback (441 s PG CPU in `20261206-110847`).
+3. Event plane: a `claim_next` function (6+N → 5+N statements per delivery). The SAVEPOINT stays. Plus Step 0
+   (moved from Step 23a, 2026-12-13) fixes the `DUE_SUBS_SQL` / `NEXT_EVENT_SQL` skewed-distribution `events_pkey`
+   fallback (441 s PG CPU in `20261206-110847`); Step 23b keeps `claim_next` off `events_pkey`.
 4. One `statement_timeout` at connection level (pgpipe, 30 s); `SET LOCAL statement_timeout` goes. Long sweeps are
    bounded by the `clock_timestamp()` budget (7). Exceptions: see Open question Q1 (mail) and decision 8.
 5. Request-path prunes move to the scheduler (`/authorize` prune_oidc_codes, `/device_authorization` prune_device_codes,
@@ -137,6 +138,32 @@ medium; [docs] = `docs-writer` sonnet. A **step is one commit**; a **part** (a, 
 step land together in its commit. After every part one `core-reviewer` (≥ author tier) on the working-tree diff;
 `proof-auditor` added on Steps 26 and 27. Per-step check: the touched crates' tests. End of each phase:
 `cargo run -p verifyctl -- --fast`. Test files over 1500 lines get their own part.
+
+### Phase 0 — probe plan fix on sqlx (before Phase A)
+
+**Step 0 — `events_scan` widened and the skewed-distribution plan fix [opus]**
+(a) `core/asyncevents/src/store.rs` (the `events_scan` `DO` block, `:113-119`), `worker.rs` (`DUE_SUBS_SQL`,
+`NEXT_EVENT_SQL`, `connect` `:174`), `retention.rs` (`GC_BATCH_SQL`, only if its plan test needs it), `worker_tests.rs`,
+`docs/reference/event-plane-ops.md:168-183` (the index shape and the plan tests).
+(b) Independent of pgpipe: runs on today's sqlx, first, so the 441 s PG CPU fallback is gone before any sweep
+measurement and the asyncevents schema does not change again during the sweep. Owner, 2026-12-13: moved here from
+Step 23a; the sweep runs before the lore deploy.
+(c) In `run/loadgen/20261206-110847`, `DUE_SUBS_SQL` burned 441 s of PG CPU (1.167B shared blocks) and `NEXT_EVENT_SQL`
+50.7 s because the generic plan fell back to an unbounded `events_pkey` scan on a skewed topic distribution despite
+the existing uniform-seed plan tests (`worker_tests.rs:975,996,1018`). Keep `events_pkey (generation, producer_xid,
+tie_breaker)` (used by `plane_metrics.rs:180` `frontier_age`); widen `events_scan` to `(topic, contract_version,
+generation, producer_xid, tie_breaker)` (enabling Index-Only Scan for the probe); make the probe and the next-event
+select never pick `events_pkey` on skewed tables — either `SET plan_cache_mode = force_custom_plan` on the delivery
+session in `connect` (next to `idle_in_transaction_session_timeout`; Step 23b keeps today's session settings, so it
+carries over to pgpipe) or a query shape whose generic plan stays on `events_scan`, proven by
+`EXPLAIN (GENERIC_PLAN)`. `V2_DDL_STATEMENT_COUNT` stays 15. Tests: a skewed seed next to `seed_private_events`
+(`worker_tests.rs:885`, whose `LIKE ... INCLUDING ALL` copy picks up the widened index) and a regression test that
+reproduces the `events_pkey` fallback with the pre-fix text and proves `events_scan` with the fixed one, for
+`DUE_SUBS_SQL` and `NEXT_EVENT_SQL`; the three existing plan tests stay green.
+(d) Wipe: the index is created only when missing (`to_regclass` probe), so an existing database keeps the old
+shape silently. `DROP SCHEMA asyncevents CASCADE` on the local `gamebackend` database before the step's tests, and
+any existing deployment drops `asyncevents` before it boots this code (contract breaks are DROP + boot fresh).
+Check: `cargo test -p asyncevents`.
 
 ### Phase A — core foundations
 
@@ -248,22 +275,17 @@ The delivery type, the handlers and every plane constructor caller must change t
 between. The parts are dispatched and reviewed one by one on the working tree, nothing is committed in between, and the
 gate runs once after the last part.
 
-**Step 23 — asyncevents on pgpipe and probe plan fix [opus], three parts**
-(a) `DUE_SUBS_SQL` / `NEXT_EVENT_SQL` plan fix: `store.rs` (`events_scan`), `worker.rs`, `worker_tests.rs`. In
-`run/loadgen/20261206-110847`, `DUE_SUBS_SQL` burned 441 s of PG CPU (1.167B shared blocks) and `NEXT_EVENT_SQL`
-50.7 s because the generic plan fell back to an unbounded `events_pkey` scan on a skewed topic distribution despite
-the existing uniform-seed plan test. Keep `events_pkey (generation, producer_xid, tie_breaker)` (used by
-`plane_metrics.rs:180` `frontier_age`), widen `events_scan` to `(topic, contract_version, generation, producer_xid,
-tie_breaker)` (enabling Index-Only Scan for the probe), and ensure both the probe and `claim_next` never pick
-`events_pkey` on skewed tables (e.g. `SET plan_cache_mode = force_custom_plan` on the SQL functions or query shape
-proven by `EXPLAIN (GENERIC_PLAN)`). Add a skewed-distribution regression test in `worker_tests.rs` that reproduces
-the `events_pkey` fallback pre-fix and proves `events_scan` post-fix.
+**Step 23 — asyncevents on pgpipe [opus], two parts** (b) and (c); the former (a) is Step 0, the letters stay so the
+Step 23b / 23c references hold.
 (b) delivery on pgpipe: `worker.rs`, `lib.rs` (stop/terminate `:89-98`), `wakeup.rs`, `store.rs` (`claim_next`),
 `worker_tests.rs`. Workers and the control/terminate path use `Session`s with today's session settings
 (`idle_in_transaction_session_timeout`, `statement_timeout '15s'`, lock_timeout). `asyncevents.claim_next` folds the
 subscription lock and the next-event read (6+N → 5+N); SAVEPOINT kept. Delivery passes `AnyTx::new(&mut client)` with
 `pgpipe::Client`. Wake-up uses `Session::notifications()`. Tests: poison/skip/terminate paths and a handler that fails
-after the savepoint.
+after the savepoint. `claim_next` keeps the Step 0 guarantee: its plan never picks
+`events_pkey` on a skewed table (`SET plan_cache_mode = force_custom_plan` on the function, or a query shape proven by
+`EXPLAIN (GENERIC_PLAN)`), with a plan test on the Step 0 skewed seed; the Step 0 plan tests move to pgpipe with the rest
+of `worker_tests.rs`.
 (c) the rest of asyncevents: `catalog.rs`, `retention.rs`, `plane_metrics.rs`, `admin.rs`, `testing` and its tests
 (`tests.rs`, `admin_tests.rs`, `retention_tests.rs`); `Plane::new(Pipe, dsn)` (`lib.rs:263`), `testing::transport(Pipe)`;
 `core/app/src/lib.rs:935` plane wiring; drop the temporary `sqlx::PgConnection` arm from `LogTransport::enqueue_tx`
