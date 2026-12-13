@@ -119,7 +119,10 @@ fn agent_status_cell(state: &AccountState) -> Cell {
     if !state.suspended() {
         return badge;
     }
-    let who = if state.own_suspension.is_some() { "operator" } else { "parent" };
+    let who = match holder(state) {
+        Some(Holder::Operator(_)) => "operator",
+        _ => "parent",
+    };
     let note = if state.parent_suspension.is_some() { format!("{who} (parent suspended)") } else { who.to_string() };
     Cell { row: true, more: vec![text(CellKind::Muted, note)], ..badge }
 }
@@ -128,17 +131,32 @@ fn status_of(state: &AccountState) -> &'static str {
     if state.suspended() { STATUS_SUSPENDED } else { STATUS_ACTIVE }
 }
 
-/// Who suspended the account, `None` while it is active: an operator by login, or its parent.
-fn suspended_by(state: &AccountState) -> Option<String> {
-    let by = |raw: &str| match raw.strip_prefix("operator:") {
-        Some(login) => format!("operator {login}"),
-        None => "parent".to_string(),
-    };
+/// Who holds an account's suspension: the one decoder of the stored `suspended_by`
+/// (`operator:<login>` or `parent`).
+enum Holder {
+    Operator(String),
+    /// The parent disabled the agent (`own`), or the parent's own suspension covers it.
+    Parent { own: bool },
+}
+
+fn holder(state: &AccountState) -> Option<Holder> {
     match (&state.own_suspension, &state.parent_suspension) {
-        (Some(own), _) => Some(by(own)),
-        (None, Some(_)) => Some("parent (its parent is suspended)".to_string()),
+        (Some(own), _) => Some(match own.strip_prefix("operator:") {
+            Some(login) => Holder::Operator(login.to_string()),
+            None => Holder::Parent { own: true },
+        }),
+        (None, Some(_)) => Some(Holder::Parent { own: false }),
         (None, None) => None,
     }
+}
+
+/// Who suspended the account, `None` while it is active: an operator by login, or its parent.
+fn suspended_by(state: &AccountState) -> Option<String> {
+    holder(state).map(|h| match h {
+        Holder::Operator(login) => format!("operator {login}"),
+        Holder::Parent { own: true } => "parent".to_string(),
+        Holder::Parent { own: false } => "parent (its parent is suspended)".to_string(),
+    })
 }
 
 const PAGE_SIZE: usize = 25;

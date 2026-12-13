@@ -422,6 +422,9 @@ fn manifest_declares_only_the_actions_the_portal_can_refuse() {
     assert!(matches!(rotate.then, Then::Confirm(_)));
     assert_eq!(rotate.min_role, controlplane::Role::Operator, "a Viewer cannot rotate");
     assert!(matches!(rotate.point, controlplane::ActionPoint::PageHead(ref p) if p == CLIENTS_PAGE));
+    let create_agent = action("create-agent");
+    assert!(matches!(create_agent.point, controlplane::ActionPoint::PanelTool(ref c) if c == "agents"));
+    assert!(!create_agent.implemented && create_agent.when_empty, "drawn disabled, also on an empty panel");
     let clients = m.pages.iter().find(|p| p.id == CLIENTS_PAGE).unwrap();
     assert!(clients.head_actions.iter().any(|a| a == ROTATE_SIGNING_KEY), "Rotate sits on the clients page head");
 }
@@ -604,7 +607,14 @@ async fn operator_suspend_takes_over_a_parents_suspension_of_its_agent() {
         .bind(&agent.id)
         .fetch_one(&pool);
     let before = by_of().await.unwrap();
+    let note_of = || async {
+        let t = table(admin.panel(user_query("agents", &pid)).await.unwrap());
+        let c = &t.rows[0].cells[3];
+        (c.value.clone(), c.more[0].value.clone())
+    };
+    let parent_note = note_of().await;
     let suspended = admin.invoke(user_call("suspend", &agent.id, "ops")).await.unwrap();
+    let operator_note = note_of().await;
     let after = by_of().await.unwrap();
     let again = admin.invoke(user_call("suspend", &agent.id, "ops")).await.unwrap();
     let enable = svc.enable_agent(opsapi::Identity::user(&pid), agent.id.clone()).await;
@@ -612,6 +622,8 @@ async fn operator_suspend_takes_over_a_parents_suspension_of_its_agent() {
     cleanup_family(&pool, &pid).await;
 
     assert_eq!(before, "parent");
+    assert_eq!(parent_note, ("suspended".to_string(), "parent".to_string()), "disabled by its parent");
+    assert_eq!(operator_note, ("suspended".to_string(), "operator".to_string()), "suspended by an operator");
     assert!(is_ok(&suspended), "the operator's suspend is not a NoOp over the parent's");
     assert_eq!(after, "operator:ops");
     assert!(matches!(again, InvokeOutcome::NoOp { .. }), "a second operator suspend");

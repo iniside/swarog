@@ -68,15 +68,17 @@ modules/accounts/src/admin.rs, as committed in admin-control-plane-redesign step
   refresh family id, never the token: a refresh family stores neither. Replaced by: the
   client and address recorded when a family is born.
 - [ ] **Suspend and Enable both shown**
-  ADMIN2-75. `ActionDecl` has no show-when, so the accounts user page declares Suspend and Enable
+  ADMIN2-75. Also on the Users page, where the mockup shows Suspend on an active user and Enable on a
+  suspended one (pages-core.js Users page, `when`). `ActionDecl` has no show-when, so the accounts user page declares Suspend and Enable
   together (row menu and header) and the one that does not apply answers NoOp
   (modules/accounts/src/admin.rs, the `SUSPEND` and `ENABLE` declarations). Replaced by: a
   show-when field in the `controlplane` action contract.
-- [ ] **Agents panel "Create agent…" has no action**
-  ADMIN2-76. Mockup (agent-accounts step 8): the user page's Agents panel has a "Create agent…" tool.
-  No admin action backs it; an agent is created only by `accounts.createAgent`
-  (`POST /accounts/agents`, the parent's own session). Replaced by: an operator action that creates
-  an agent for the bound user, or dropping the tool from the mockup.
+- [ ] **Agents panel "Create agent…" has no backend**
+  ADMIN2-76. Mockup: the user page's Agents panel has a "Create agent…" tool. The action `create-agent`
+  exists as `implemented: false` (a `PanelTool` on `agents`, drawn disabled, `when_empty`); no admin
+  operation backs it, an agent is created only by `accounts.createAgent` (`POST /accounts/agents`, the
+  parent's own session). Replaced by: an operator form creating an agent for the bound user, then set
+  `implemented: true`; or dropping the tool from the mockup.
 - [ ] **Delete account by an operator**
   ADMIN2-28. Mockup: the row menu's "Delete account…". Action `DELETE_ACCOUNT`,
   `implemented: false`: modules/accounts/src/admin.rs:412; deletion is the user's own
@@ -277,22 +279,11 @@ gaps go to the next iteration.
   (Step 23) in its page's accept file. Mockup: pages-platform.js:101-102. No carrier
   draws an unsaved change against the stored revision (step 23 checklist D6). Closed by:
   a diff-preview carrier on the form or timeline; then delete the accept line.
-- [ ] **Users: Suspend and Enable shown by state**
-  Agent-accounts step 9b. The mockup shows Suspend on an active user and Enable on a suspended
-  one (pages-core.js Users page, `when`); `ActionDecl` has no per-entity condition, so
-  `modules/accounts/src/admin.rs` declares both and the one that does not apply answers NoOp.
-  Closed by: a state condition on `ActionDecl` evaluated by the provider per entity or row;
-  then declare one action per state.
 - [ ] **Users: Agents tab hidden for an agent**
-  Agent-accounts step 9b. The mockup hides the Agents tab on an agent page (`kind !== "agent"`);
-  an `EntityTab` contribution has no per-entity condition, so the tab is declared for every
-  account (an agent sees "No agents" and a 0 count). Closed by: a per-entity visibility
-  condition on `Point::EntityTab`; then hide the tab for an agent.
-- [ ] **Users: Create agent action has no backend**
-  Agent-accounts step 9b. `create-agent` on the Agents panel is `implemented: false` (drawn
-  disabled; the mockup's button is only a toast): no operator path creates an agent, only the
-  parent through `AgentAccounts::create_agent`. Closed by: an operator create-agent form
-  creating an agent for the bound user; then set `implemented: true`.
+  ADMIN2-77. Mockup: pages-core.js:165-173 (`tabRender.agents`; the tab is hidden on an agent page,
+  `kind !== "agent"`). An `EntityTab` contribution has no per-entity condition, so the tab is
+  declared for every account (an agent sees "No agents" and a 0 count). Closed by: a per-entity
+  visibility condition on `Point::EntityTab`; then hide the tab for an agent.
 
 ## Mail nav counter with only parked rows
 
