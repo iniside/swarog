@@ -1,10 +1,11 @@
 //! `tracker.sync_document` against the local Postgres: a first sync creates a task per step, a re-sync of an
-//! unchanged file writes nothing, a step's task follows its text, a step gone from the file goes obsolete, and every
+//! unchanged file writes nothing, a step's task follows its text, a step gone from the file goes obsolete (one in
+//! needs-decision is kept), a keyed step follows its text in any state, and every
 //! refusal or failing step leaves the database as it was.
 
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use trackerapi::MAX_DOC_MENTIONS;
+use trackerapi::{CLOSED_STATES, MAX_DOC_MENTIONS};
 
 use crate::links::mentioned;
 use crate::test_support::{fixture, new_item, ALICE};
@@ -40,6 +41,7 @@ struct Synced {
     version: Option<i64>,
     steps: Value,
     obsoleted: Vec<String>,
+    kept: Vec<String>,
 }
 
 impl Synced {
@@ -59,10 +61,11 @@ async fn sync_on<'e>(
 ) -> Result<Synced, sqlx::Error> {
     let text = body.lines().filter(|l| !l.starts_with("### Step ")).collect::<Vec<_>>().join("\n");
     let (keys, ns) = mentioned(&text, MAX_DOC_MENTIONS);
-    let row: (String, Option<String>, Option<i64>, Option<String>, Option<Vec<String>>) = sqlx::query_as(
-        "SELECT out_status, out_detail, out_version, out_steps::text, out_obsoleted FROM tracker.sync_document(\
+    type Row = (String, Option<String>, Option<i64>, Option<String>, Option<Vec<String>>, Option<Vec<String>>);
+    let row: Row = sqlx::query_as(
+        "SELECT out_status, out_detail, out_version, out_steps::text, out_obsoleted, out_kept FROM tracker.sync_document(\
          $1::uuid, $2, 'plan', 'draft', 'A plan', $3, $4::jsonb, $5, $6::uuid, NULL, 'test-model', $7::text[], \
-         $8::bigint[], true, '{}'::uuid[])",
+         $8::bigint[], true, '{}'::uuid[], $9::text[])",
     )
     .bind(project)
     .bind(slug)
@@ -72,6 +75,7 @@ async fn sync_on<'e>(
     .bind(ALICE)
     .bind(keys)
     .bind(ns)
+    .bind(CLOSED_STATES.to_vec())
     .fetch_one(e)
     .await?;
     Ok(Synced {
@@ -80,6 +84,7 @@ async fn sync_on<'e>(
         version: row.2,
         steps: row.3.map(|s| serde_json::from_str(&s).unwrap()).unwrap_or(Value::Null),
         obsoleted: row.4.unwrap_or_default(),
+        kept: row.5.unwrap_or_default(),
     })
 }
 
@@ -224,8 +229,77 @@ async fn a_removed_claimed_step_goes_obsolete_with_its_claim_released_and_its_id
     let before = snapshot(&pool).await;
     let reused = sync(&pool, &p, "a-plan", &plan("", &[Step("1", &k1, "A", "a"), Step("2", "", "B again", "b")]), 2).await;
     refused(&reused, "obsolete", "2");
+    assert_eq!(snapshot(&pool).await, before);
     let keyed = sync(&pool, &p, "a-plan", &plan("", &[Step("1", &k1, "A", "a"), Step("2", &k2, "B", "b")]), 2).await;
-    refused(&keyed, "obsolete", "2");
+    ok(&keyed, 3);
+    assert_eq!(task(&pool, &k2).await.2, "obsolete", "a keyed step back in the file leaves its task's state");
+}
+
+/// Sets the state of the item `key` by hand, with `subject` as its decision subject.
+async fn set_state(pool: &PgPool, key: &str, state: &str, subject: Option<&str>) {
+    sqlx::query(
+        "UPDATE tracker.items i SET state = $2, decision_subject = $3 \
+         FROM tracker.projects p WHERE p.id = i.project_id AND p.key || '-' || i.n = $1",
+    )
+    .bind(key)
+    .bind(state)
+    .bind(subject)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_removed_step_in_needs_decision_is_kept_with_its_subject() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let p = f.create(ALICE, "DOC", false).await.unwrap().id;
+    let first = sync(&pool, &p, "a-plan", &plan("", &[Step("1", "", "A", "a"), Step("2", "", "B", "b")]), 0).await;
+    let [k1, k2] = <[String; 2]>::try_from(first.keys()).unwrap();
+    set_state(&pool, &k2, "needs-decision", Some("which schema")).await;
+
+    let synced = sync(&pool, &p, "a-plan", &plan("", &[Step("1", &k1, "A", "a")]), 1).await;
+    ok(&synced, 2);
+    assert!(synced.obsoleted.is_empty(), "{synced:?}");
+    assert_eq!(synced.kept, [k2.clone()]);
+    let (_, _, state, version, ..) = task(&pool, &k2).await;
+    assert_eq!((state.as_str(), version), ("needs-decision", 1));
+    let subject: Option<String> = sqlx::query_scalar(
+        "SELECT i.decision_subject FROM tracker.items i JOIN tracker.projects p ON p.id = i.project_id \
+         WHERE p.key || '-' || i.n = $1",
+    )
+    .bind(&k2)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(subject.as_deref(), Some("which schema"));
+    let history = "SELECT count(*) FROM tracker.item_history h JOIN tracker.items i ON i.id = h.item_id \
+                   JOIN tracker.projects p ON p.id = i.project_id WHERE p.key || '-' || i.n = $1";
+    assert_eq!(count(&pool, history, &k2).await, 1, "no sync history row for the kept task");
+}
+
+#[tokio::test]
+async fn a_keyed_step_of_a_closed_task_follows_its_text_and_a_keyless_reuse_of_an_obsolete_id_is_refused() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let p = f.create(ALICE, "DOC", false).await.unwrap().id;
+    let first = sync(&pool, &p, "a-plan", &plan("", &[Step("1", "", "A", "a"), Step("2", "", "B", "b")]), 0).await;
+    let [k1, k2] = <[String; 2]>::try_from(first.keys()).unwrap();
+    set_state(&pool, &k1, "obsolete", None).await;
+    set_state(&pool, &k2, "duplicate", None).await;
+
+    let synced = sync(&pool, &p, "a-plan", &plan("", &[Step("1", &k1, "A2", "a2"), Step("2", &k2, "B2", "b2")]), 1).await;
+    ok(&synced, 2);
+    let (title, body, state, version, ..) = task(&pool, &k1).await;
+    assert_eq!((title.as_str(), body.as_str(), state.as_str(), version), ("1: A2", "a2", "obsolete", 2));
+    let (title, _, state, version, ..) = task(&pool, &k2).await;
+    assert_eq!((title.as_str(), state.as_str(), version), ("2: B2", "duplicate", 2));
+
+    let before = snapshot(&pool).await;
+    let reused = sync(&pool, &p, "a-plan", &plan("", &[Step("1", "", "A3", "a"), Step("2", &k2, "B2", "b2")]), 2).await;
+    refused(&reused, "obsolete", "1");
+    let behind = sync(&pool, &p, "a-plan", &plan("", &[Step("1", &k1, "A2", "a2"), Step("2", "", "B3", "b2")]), 2).await;
+    refused(&behind, "behind", "2");
     assert_eq!(snapshot(&pool).await, before);
 }
 

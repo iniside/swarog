@@ -6,23 +6,27 @@ pub(crate) const DOCUMENT_STORE_DDL: &str = r#"
 -- {id, key, title, start, end}: start and end are byte offsets of the step's text in p_body; key is '' for a step
 -- the file names no key for. p_expected is the version the file was synced at, 0 for a new document. p_keys/p_ns are
 -- the item keys the body names outside its step headings, refreshed as the document's addresses links in scope
--- (p_all, p_readable).
+-- (p_all, p_readable). p_closed is trackerapi::CLOSED_STATES.
 --
 -- Lock order, the system order of documents (id order) before items (id order) that delete_project and the purge
 -- sweep follow: lock_users (a purged actor or on_behalf_of), the project FOR NO KEY UPDATE (it numbers the new step
 -- items, and a project delete's FOR UPDATE waits for it), the document FOR UPDATE, every step item of the document
 -- in id order, then add_doc_mentions' target projects FOR KEY SHARE in id order and the document's addresses links.
 --
--- Every refusal is found before the first write. Answers 'ok' with the document version, [{id, key}] per step in
--- request order and the obsoleted keys; else the refusal: 'purged' (the user), 'gone', 'pending', 'stale' (the
+-- Every refusal of valid input is found before the first write; malformed input (a title over 255 bytes, duplicate or
+-- null step ids, overlapping ranges) is the caller's to validate and rolls the whole sync back. Answers 'ok' with the
+-- document version, [{id, key}] per step in request order, the obsoleted keys and the kept keys (a removed step whose
+-- task is in needs-decision, left as it is); else the refusal: 'purged' (the user), 'gone', 'pending', 'stale' (the
 -- stored version, 0 without a document), 'doc-type' or check_vocabulary's refusal (the live names), 'range' (the
--- step id: an offset outside the body or inside a character), 'obsolete' (the step id of an obsolete task), 'behind'
--- (the step id: a keyless step that has a row) or 'key' (the message naming the key and step id).
+-- step id: an offset outside the body or inside a character), 'obsolete' (the step id: a keyless step whose row's
+-- task is obsolete, an id reused), 'behind' (the step id: a keyless step that has any other row) or 'key' (the message
+-- naming the key and step id). A keyed step's task follows its title and text whatever its state, closed included.
 CREATE OR REPLACE FUNCTION tracker.sync_document(
     p_project uuid, p_slug text, p_doc_type text, p_status text, p_title text, p_body text, p_steps jsonb,
     p_expected bigint, p_actor uuid, p_on_behalf_of uuid, p_model text, p_keys text[], p_ns bigint[], p_all boolean,
-    p_readable uuid[])
-RETURNS TABLE(out_status text, out_detail text, out_version bigint, out_steps jsonb, out_obsoleted text[])
+    p_readable uuid[], p_closed text[])
+RETURNS TABLE(out_status text, out_detail text, out_version bigint, out_steps jsonb, out_obsoleted text[],
+              out_kept text[])
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
     v_user uuid;
@@ -52,26 +56,27 @@ DECLARE
     v_at timestamptz;
     v_steps jsonb := '[]'::jsonb;
     v_obsoleted text[] := '{}';
+    v_kept text[] := '{}';
 BEGIN
     v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of]);
     IF v_user IS NOT NULL THEN
-        RETURN QUERY SELECT 'purged'::text, v_user::text, NULL::bigint, NULL::jsonb, NULL::text[];
+        RETURN QUERY SELECT 'purged'::text, v_user::text, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
         RETURN;
     END IF;
     SELECT p.key, p.granted INTO v_key, v_granted FROM tracker.projects p WHERE p.id = p_project FOR NO KEY UPDATE;
     IF NOT FOUND THEN
-        RETURN QUERY SELECT 'gone'::text, NULL::text, NULL::bigint, NULL::jsonb, NULL::text[];
+        RETURN QUERY SELECT 'gone'::text, NULL::text, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
         RETURN;
     END IF;
     IF NOT v_granted THEN
-        RETURN QUERY SELECT 'pending'::text, NULL::text, NULL::bigint, NULL::jsonb, NULL::text[];
+        RETURN QUERY SELECT 'pending'::text, NULL::text, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
         RETURN;
     END IF;
     SELECT * INTO v_doc FROM tracker.documents d WHERE d.project_id = p_project AND d.slug = p_slug FOR UPDATE;
     v_found := FOUND;
     v_version := CASE WHEN v_found THEN v_doc.version ELSE 0 END;
     IF v_version <> p_expected THEN
-        RETURN QUERY SELECT 'stale'::text, v_version::text, NULL::bigint, NULL::jsonb, NULL::text[];
+        RETURN QUERY SELECT 'stale'::text, v_version::text, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
         RETURN;
     END IF;
     IF NOT v_found OR v_doc.doc_type <> p_doc_type THEN
@@ -79,14 +84,14 @@ BEGIN
         IF NOT FOUND THEN
             RETURN QUERY SELECT 'doc-type'::text,
                 (SELECT string_agg(name, ', ' ORDER BY position, name COLLATE "C") FROM tracker.doc_types WHERE NOT archived),
-                NULL::bigint, NULL::jsonb, NULL::text[];
+                NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
             RETURN;
         END IF;
     END IF;
     IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_steps_in) s WHERE coalesce(s->>'key', '') = '') THEN
         SELECT c.refusal, c.live INTO v_refusal, v_live FROM tracker.check_vocabulary('task', NULL, NULL, p_project, NULL) c;
         IF v_refusal IS NOT NULL THEN
-            RETURN QUERY SELECT v_refusal, v_live, NULL::bigint, NULL::jsonb, NULL::text[];
+            RETURN QUERY SELECT v_refusal, v_live, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
             RETURN;
         END IF;
     END IF;
@@ -103,22 +108,22 @@ BEGIN
         IF v_start IS NULL OR v_end IS NULL OR v_start < 0 OR v_end < v_start OR v_end > v_len
            OR (v_start < v_len AND get_byte(v_bytes, v_start) & 192 = 128)
            OR (v_end < v_len AND get_byte(v_bytes, v_end) & 192 = 128) THEN
-            RETURN QUERY SELECT 'range'::text, v_id, NULL::bigint, NULL::jsonb, NULL::text[];
+            RETURN QUERY SELECT 'range'::text, v_id, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
             RETURN;
         END IF;
         SELECT i.state, i.n INTO v_state, v_n
         FROM tracker.document_steps ds JOIN tracker.items i ON i.id = ds.item_id
         WHERE ds.document_id = v_doc.id AND ds.step_id = v_id;
         v_has := FOUND;
-        IF v_has AND v_state = 'obsolete' THEN
-            RETURN QUERY SELECT 'obsolete'::text, v_id, NULL::bigint, NULL::jsonb, NULL::text[];
+        IF v_has AND v_step_key IS NULL AND v_state = 'obsolete' THEN
+            RETURN QUERY SELECT 'obsolete'::text, v_id, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
             RETURN;
         ELSIF v_has AND v_step_key IS NULL THEN
-            RETURN QUERY SELECT 'behind'::text, v_id, NULL::bigint, NULL::jsonb, NULL::text[];
+            RETURN QUERY SELECT 'behind'::text, v_id, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
             RETURN;
         ELSIF v_step_key IS NOT NULL AND (NOT v_has OR v_step_key <> v_key || '-' || v_n) THEN
             RETURN QUERY SELECT 'key'::text, format('%s is not step %s of this document', v_step_key, v_id),
-                                NULL::bigint, NULL::jsonb, NULL::text[];
+                                NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
             RETURN;
         END IF;
     END LOOP;
@@ -186,21 +191,25 @@ BEGIN
         v_steps := v_steps || jsonb_build_array(jsonb_build_object('id', v_id, 'key', v_step_key));
     END LOOP;
 
-    -- A step gone from the file keeps its task, obsolete; a closed one stays as it is. Obsolete is outside
-    -- in-progress and needs-decision, so the claim and the decision subject end with it.
+    -- A step gone from the file keeps its task, obsolete; a closed one stays as it is, and so does one in
+    -- needs-decision, kept: leaving that state takes a decision (set_item_state), which a sync cannot record.
+    -- Obsolete is outside in-progress, so the claim ends with it.
     FOR v_old IN
         SELECT i.* FROM tracker.document_steps ds JOIN tracker.items i ON i.id = ds.item_id
         WHERE ds.document_id = v_doc.id
           AND ds.step_id <> ALL (ARRAY(SELECT s->>'id' FROM jsonb_array_elements(v_steps_in) AS s))
-          AND i.state NOT IN ('done', 'obsolete', 'duplicate')
+          AND i.state <> ALL (p_closed)
         ORDER BY i.n
     LOOP
+        IF v_old.state = 'needs-decision' THEN
+            v_kept := v_kept || (v_key || '-' || v_old.n);
+            CONTINUE;
+        END IF;
         v_new := v_old;
         v_new.state := 'obsolete';
-        v_new.decision_subject := NULL;
         v_new.claimed_by := NULL; v_new.claimed_for := NULL; v_new.claim_model := ''; v_new.claim_token := NULL;
         v_new.claim_expires_at := NULL;
-        UPDATE tracker.items SET state = 'obsolete', decision_subject = NULL, claimed_by = NULL, claimed_for = NULL,
+        UPDATE tracker.items SET state = 'obsolete', claimed_by = NULL, claimed_for = NULL,
             claim_model = '', claim_token = NULL, claim_expires_at = NULL, version = version + 1, updated_at = now()
         WHERE id = v_old.id RETURNING version, updated_at INTO v_new.version, v_at;
         INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
@@ -209,7 +218,7 @@ BEGIN
     END LOOP;
 
     PERFORM tracker.add_doc_mentions(v_doc.id, p_keys, p_ns, p_all, p_readable, p_actor, p_on_behalf_of, p_model);
-    RETURN QUERY SELECT 'ok'::text, NULL::text, v_doc.version, v_steps, v_obsoleted;
+    RETURN QUERY SELECT 'ok'::text, NULL::text, v_doc.version, v_steps, v_obsoleted, v_kept;
 END;
 $$;
 "#;
