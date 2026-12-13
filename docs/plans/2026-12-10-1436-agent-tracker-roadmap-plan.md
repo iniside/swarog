@@ -177,8 +177,8 @@ plans, commits and research use the old numbers:
 | — | F1.12 | Commit provenance (new, decision J; runs after F1.9) |
 
 F1.0-F1.4 keep their numbers (done 2026-12-10 … 2026-12-13); agent accounts and the
-portal My agents page ran between F1.3 and F1.5 as their own plans. Order (decisions I, J): F1.5 → F1.8 →
-F1.9 → F1.12 → F1.10 → F1.11 → F1.6 → F1.7 → F2 → F3 → F4; F5 (import of `docs/todo`) blocks
+portal My agents page ran between F1.3 and F1.5 as their own plans. Order (decisions I, J, K): F1.5 → F1.8 →
+F1.9 → F1.12 → F3 → F1.10 → F1.11 → F1.6 → F1.7 → F2 → F4; F5 (import of `docs/todo`) blocks
 nothing and runs whenever useful (owner 2026-12-13).
 
 Done phases (kept for their decisions):
@@ -458,7 +458,7 @@ Done phases (kept for their decisions):
     `version`, so a concurrent human edit then gets `Conflict` and reloads.
 - Lane: core-implementer, top tier, one per step.
 
-### F1.12 Commit provenance (added 2026-12-13, decision J)
+### F1.12 Commit provenance (added 2026-12-13, decision J; done 2026-12-13)
 - Goal: the tracker knows who made which change, with which model and agent, for which task, and can search it
   through an index without asking Lore. Today a commit's trailers (`Co-Authored-By`, `Claude-Session`,
   `Kind`) and the plan step in its subject live only in the message text in Lore; F1.9 reads the message,
@@ -491,6 +491,8 @@ Done phases (kept for their decisions):
   `part-of` ties a task to exactly one plan, and `addresses` is many-to-many.
 
 ### F1.10 Portal views
+- Decision K: also the F3 portal part (Docs tab, document page with its items and commits, an item page listing
+  its documents).
 - The Lore review plan it waited for landed (eace8030, 183f58e8).
 - Schema (research 2026-12-13): no tracker schema change. Every view reads existing tables (`projects`, `areas`, `items`, `item_history`, `comments`, `links`, `decisions`, vocabulary); missing are only read ops over them (item history, comment/link paging past `MAX_SHOWN`=200, public variants of `areas`, `vocabulary` and `decisions`). The repository setting and the repo Issues tab use the F1.5 column.
 - Expected steps: (1) mockups in `UILayout/portal/` (owner sees them first); (2) portal
@@ -509,7 +511,7 @@ Done phases (kept for their decisions):
 - Lane: core-implementer for client and handlers, mockup-implementer sonnet for templates.
 
 ### F1.11 Split proof
-- Covers F1.5, F1.8 and F1.9 as well.
+- Covers F1.5, F1.8, F1.9, F1.12 and F3 as well.
 - Named `tools/splitproof` assertions through gateway-svc with the seeded `tracker`
   apikeys role key, DB-verified: create with structured duplicate candidates and
   override, OCC stale-version conflict, state preconditions (incl. `on_behalf_of` never
@@ -530,7 +532,12 @@ Done phases (kept for their decisions):
   the dedupe job is idempotent per week and never merges on its own; a merge moves every
   link and comment in one transaction.
 
-### F3 Documents
+### F3 Documents (runs after F1.12, decision K)
+- Decision K: the backend and the CLI `doc` commands run right after F1.12, before F1.10; agents need plans and
+  steps in the tracker to follow the workflow. The portal Docs tab and the document page move into F1.10; F1.11
+  covers F3. The F3 plan settles how an agent works with a plan (recommendation: `tracker doc create` instead of a
+  markdown file, plan steps as `task` items linked `part-of` the plan, a commit signed `Task:` reaches the plan
+  through its task).
 - Plans, research and reference as first-class objects (object kind `document` in the F1
   link table, no new link mechanism) with types from the vocabulary, `version` OCC on
   edits, provenance (`on_behalf_of`, `model`), and `decision` records linkable to
@@ -611,6 +618,9 @@ Done phases (kept for their decisions):
   kolejny plan." Storing who made which change (account, model, agent type, task) and searching it is F1.12, the
   plan after F1.9, not part of the F1.9 plan. Order: F1.5 → F1.8 → F1.9 → F1.12 → F1.10 → F1.11 → F1.6 → F1.7 →
   F2-F4; F5 unchanged.
+- **K. Documents before the portal (owner 2026-12-13, replaces J's order):** "punkt f3 jest za daleko bo bez
+  niego agenty nie beda dzialac z naszym workflow"; "przepisz". Order: F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend
+  and CLI) → F1.10 (with the F3 portal part) → F1.11 → F1.6 → F1.7 → F2 → F4; F5 unchanged.
 - **E. Red self-checks between steps (owner 2026-12-11):** a list or test that is red
   between steps of a plan (an svc without its checkmodules entry, say) is fine until the
   plan ends. It is neither a finding nor a reason to reorder steps.
