@@ -30,6 +30,7 @@ fn opened(draft: i64, reviewers: &[&str]) -> reviewevents::Opened {
         source_branch: "feature".into(),
         target_branch: "main".into(),
         title: "Add the thing".into(),
+        description: "Details".into(),
         author_id: AUTHOR.into(),
         author_handle: "Author#0001".into(),
         draft,
@@ -50,6 +51,7 @@ fn updated(change: Change, draft: i64, actor: &str, reviewers: &[&str], added: &
         draft,
         reviewer_ids: ids(reviewers),
         added_reviewer_ids: ids(added),
+        description: "Details".into(),
     }
 }
 
@@ -192,6 +194,8 @@ fn merged_closed_and_reopened_tell_the_author() {
         title: "Add the thing".into(),
         author_id: AUTHOR.into(),
         target_branch: "main".into(),
+        source_branch: "feature".into(),
+        description: "Details".into(),
         source_head: "s".into(),
         target_head: "t".into(),
         merged_by_id: None,
@@ -516,6 +520,8 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
         title: "Add the thing".into(),
         author_id: authors[6].clone(),
         target_branch: "main".into(),
+        source_branch: "feature".into(),
+        description: "Details".into(),
         source_head: "s".into(),
         target_head: "t".into(),
         merged_by_id: None,
