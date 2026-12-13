@@ -4,7 +4,10 @@ use super::*;
 use crate::args;
 use crate::auth::Tokens;
 use crate::config::{Env, Settings};
-use crate::test_support::{profile, TempDir};
+use crate::test_support::{profile, stub, TempDir};
+use std::time::Duration;
+
+const WAIT: Duration = Duration::from_secs(5);
 
 /// One child the runner was asked to start.
 #[derive(Debug)]
@@ -47,9 +50,13 @@ impl Runner for Recording {
 
 /// A config root whose default profile `me` holds a fresh Lore session, unless `lore` is false.
 fn root(lore: bool, inherited: bool) -> TempDir {
+    root_at("http://127.0.0.1:9", lore, inherited)
+}
+
+fn root_at(gateway: &str, lore: bool, inherited: bool) -> TempDir {
     let dir = TempDir::new();
     let store = dir.store();
-    let mut me = profile("http://127.0.0.1:9");
+    let mut me = profile(gateway);
     me.lore_client_id = "lore-cli".into();
     me.api_key_inherited = inherited;
     store.save_profile("me", &me).unwrap();
@@ -168,4 +175,94 @@ fn json_after_the_separator_goes_to_the_child() {
     let runner = Recording::new(0);
     assert_eq!(lore_with(&dir.env(), &["lore", "--profile", "me", "--", "status", "--json"], &runner), Ok(0));
     assert_eq!(runner.calls.borrow()[0].args, ["status", "--json"]);
+}
+
+const ITEM: &str = r#"{"key":"TRK-5","title":"Fix it","state":"in_progress"}"#;
+const ONE_CLAIM: &str = r#"{"items":[{"key":"TRK-7","title":"Mine","state":"in_progress"}],"next":""}"#;
+const TWO_CLAIMS: &str = r#"{"items":[{"key":"TRK-7"},{"key":"TRK-8"}],"next":""}"#;
+
+fn signed(base: &str, argv: &[&str]) -> (Result<i32, Fail>, Recording) {
+    let dir = root_at(base, true, false);
+    let runner = Recording::new(0);
+    let result = lore_with(&dir.env(), argv, &runner);
+    (result, runner)
+}
+
+fn message_of(runner: &Recording) -> String {
+    let calls = runner.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    calls[0].args.last().unwrap().clone()
+}
+
+#[test]
+fn commit_gains_a_trailer_paragraph_from_the_flags() {
+    let (base, _seen) = stub(vec![(200, ITEM)]);
+    let argv = ["lore", "--task", "TRK-5", "--agent", "implementer", "--model", "opus", "--", "commit", "fix: a thing"];
+    let (result, runner) = signed(&base, &argv);
+    assert_eq!(result, Ok(0));
+    assert_eq!(message_of(&runner), "fix: a thing\n\nTask: TRK-5\nAgent: implementer\nModel: opus");
+}
+
+#[test]
+fn the_one_claim_is_the_task_and_an_existing_paragraph_is_extended() {
+    let (base, seen) = stub(vec![(200, ONE_CLAIM)]);
+    let (result, runner) = signed(&base, &["lore", "--agent", "dev", "--", "commit", "fix: x\n\nbody\n\nSigned-off-by: Me"]);
+    assert_eq!(result, Ok(0));
+    assert_eq!(message_of(&runner), "fix: x\n\nbody\n\nSigned-off-by: Me\nTask: TRK-7\nAgent: dev");
+    assert!(seen.recv_timeout(WAIT).unwrap().line.contains("/tracker/my-claims"));
+}
+
+#[test]
+fn amend_is_signed_and_link_message_values_are_skipped() {
+    let (base, _seen) = stub(vec![(200, ITEM)]);
+    let argv = ["lore", "--task", "TRK-5", "--", "revision", "amend", "--link", "L", "--link-message", "a", "b", "the message"];
+    let (result, runner) = signed(&base, &argv);
+    assert_eq!(result, Ok(0));
+    let calls = runner.calls.borrow();
+    assert_eq!(calls[0].args, ["revision", "amend", "--link", "L", "--link-message", "a", "b", "the message\n\nTask: TRK-5"]);
+}
+
+#[test]
+fn co_authored_by_suppresses_the_model_trailer() {
+    let (base, _seen) = stub(vec![(200, ITEM)]);
+    let argv = ["lore", "--task", "TRK-5", "--model", "opus", "--", "commit", "x\n\nCo-Authored-By: A <a@b>"];
+    let (result, runner) = signed(&base, &argv);
+    assert_eq!(result, Ok(0));
+    assert_eq!(message_of(&runner), "x\n\nCo-Authored-By: A <a@b>\nTask: TRK-5");
+}
+
+#[test]
+fn a_message_holding_task_is_checked_not_doubled() {
+    let (base, seen) = stub(vec![(200, ITEM)]);
+    let (result, runner) = signed(&base, &["lore", "--", "commit", "x\n\nTask: TRK-5"]);
+    assert_eq!(result, Ok(0));
+    assert_eq!(message_of(&runner), "x\n\nTask: TRK-5");
+    assert!(seen.recv_timeout(WAIT).unwrap().line.contains("TRK-5"));
+}
+
+#[test]
+fn no_claim_or_several_claims_without_task_are_refused() {
+    for answer in [r#"{"items":[],"next":""}"#, TWO_CLAIMS] {
+        let (base, _seen) = stub(vec![(200, answer)]);
+        let (result, runner) = signed(&base, &["lore", "--", "commit", "x"]);
+        assert!(matches!(result, Err(Fail::Usage(_))), "{result:?}");
+        assert!(runner.calls.borrow().is_empty());
+    }
+}
+
+#[test]
+fn an_unknown_key_is_refused_before_lore_runs() {
+    let (base, _seen) = stub(vec![(404, "tracker: not found")]);
+    let (result, runner) = signed(&base, &["lore", "--task", "TRK-99", "--", "commit", "x"]);
+    assert!(matches!(result, Err(Fail::Failed { status: Some(404), .. })), "{result:?}");
+    assert!(runner.calls.borrow().is_empty());
+}
+
+#[test]
+fn other_lore_commands_pass_through_untouched() {
+    let (result, runner) = signed("http://127.0.0.1:9", &["lore", "--", "revision", "merge", "a message"]);
+    assert_eq!(result, Ok(0));
+    assert_eq!(runner.calls.borrow()[0].args, ["revision", "merge", "a message"]);
+    let (result, _) = signed("http://127.0.0.1:9", &["lore", "--task", "TRK-5", "--", "status"]);
+    assert!(matches!(result, Err(Fail::Usage(_))));
 }
