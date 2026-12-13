@@ -8,7 +8,7 @@ use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict};
 use lore_wire::lore::model::v1::Branch;
 use tonic::codegen::Bytes;
 
-use super::{changed, commands, locked_detail, merge_box, merge_message, shell_safe, Held, HeldRow, Mergeability, Reads, Unknown, MERGE_SUBCOMMANDS};
+use super::{Gate, changed, commands, locked_detail, merge_box, merge_message, shell_safe, Held, HeldRow, Mergeability, Reads, Unknown, MERGE_SUBCOMMANDS};
 use crate::branch_names::{Ends, UNKNOWN_BRANCH};
 use crate::gateway::review::{MergeRequest, Reviewer};
 use crate::gateway::Lock;
@@ -154,7 +154,7 @@ fn conflicts_text(own: usize, linked: usize, cut: bool) -> String {
     let paths = if own == 0 { Vec::new() } else { vec!["a".to_string()] };
     let mergeability = Mergeability::Conflicts { paths, own, linked, cut };
     let reads = Reads { mergeability, kinds: Vec::new(), locks: None };
-    merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).mergeable.conflicts_text
+    merge_box(&open(), &ends("feature", "main"), &[], &Gate::default(), "", Some(reads), "/r", |at| at.to_string()).mergeable.conflicts_text
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn conflicts_only_in_linked_content_are_named_without_a_file_count() {
 #[test]
 fn the_box_names_the_branches_read_by_id_and_never_shows_an_id() {
     let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
-    let shown = merge_box(&open(), &ends("feature/fog", "main"), &[], "", Some(reads), "/r", |at| at.to_string());
+    let shown = merge_box(&open(), &ends("feature/fog", "main"), &[], &Gate::default(), "", Some(reads), "/r", |at| at.to_string());
     assert_eq!((shown.source.as_str(), shown.target.as_str()), ("feature/fog", "main"));
     let lines: Vec<&str> = shown.commands.iter().map(|line| line.text.as_str()).collect();
     assert!(lines.contains(&"lore branch switch -- main") && lines.iter().any(|l| l.ends_with("-- feature/fog")), "{lines:?}");
@@ -178,7 +178,7 @@ fn the_box_names_the_branches_read_by_id_and_never_shows_an_id() {
 fn a_branch_not_read_is_unknown_and_its_commands_are_a_note() {
     let unread = Ends { source: None, ..ends("feature", "main") };
     let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
-    let shown = merge_box(&open(), &unread, &[], "", Some(reads), "/r", |at| at.to_string());
+    let shown = merge_box(&open(), &unread, &[], &Gate::default(), "", Some(reads), "/r", |at| at.to_string());
     assert_eq!((shown.source.as_str(), shown.target.as_str()), (UNKNOWN_BRANCH, "main"));
     assert_eq!(shown.commands.len(), 1);
     assert!(shown.commands[0].note, "{}", shown.commands[0].text);
@@ -198,7 +198,7 @@ fn the_merge_message_names_the_branch_and_keeps_only_quote_safe_title_characters
 fn both_sides(own: usize, linked: usize, cut: bool) -> String {
     let paths = if own == 0 { Vec::new() } else { vec!["a".to_string()] };
     let reads = Reads { mergeability: Mergeability::Conflicts { paths, own, linked, cut }, kinds: Vec::new(), locks: None };
-    merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string()).mergeable.both_sides
+    merge_box(&open(), &ends("feature", "main"), &[], &Gate::default(), "", Some(reads), "/r", |at| at.to_string()).mergeable.both_sides
 }
 
 #[test]
@@ -227,14 +227,46 @@ fn the_locked_detail_names_each_holder_once_and_counts_the_locks() {
 }
 
 fn reviewer(handle: &str, state: &str) -> Reviewer {
-    Reviewer { user_id: format!("id-{handle}"), handle: handle.to_string(), state: state.to_string() }
+    Reviewer {
+        user_id: format!("id-{handle}"),
+        handle: handle.to_string(),
+        state: state.to_string(),
+        reviewed_head: String::new(),
+        reviewed_at: String::new(),
+        rounds: 1,
+        current: true,
+    }
+}
+
+#[test]
+fn a_stale_approval_is_listed_apart_and_not_counted_as_current() {
+    let mut old = reviewer("ann", "approved");
+    old.current = false;
+    let reviewers = [old, reviewer("bob", "approved")];
+    let gate = Gate { allowed: false, blockers: vec!["Not approved at this revision.".to_string()], overridden: None };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, &gate, "1 approval", Some(reads), "/r", |at| at.to_string());
+    let json = serde_json::to_value(&shown).unwrap();
+    assert_eq!((json["approved"].clone(), json["stale"].clone()), (serde_json::json!(["bob"]), serde_json::json!(["ann"])));
+    assert_eq!(json["kind"], "blocked");
+    assert_eq!(json["blockers"], serde_json::json!(["Not approved at this revision."]));
+}
+
+#[test]
+fn an_active_override_is_named_with_who_requested_changes_and_why() {
+    let reviewers = [reviewer("cy", "changes_requested")];
+    let gate = Gate { allowed: true, blockers: Vec::new(), overridden: Some("urgent".to_string()) };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, &gate, "", Some(reads), "/r", |at| at.to_string());
+    let json = serde_json::to_value(&shown).unwrap();
+    assert_eq!((json["kind"].clone(), json["overridden"].clone()), ("ready".into(), "merged despite changes requested by cy: urgent".into()));
 }
 
 #[test]
 fn a_requested_reviewer_is_pending_and_one_without_a_handle_is_left_out() {
     let reviewers = [reviewer("ann", "requested"), reviewer("", "requested"), reviewer("bob", "approved"), reviewer("cy", "changes_requested")];
     let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
-    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, "", Some(reads), "/r", |at| at.to_string());
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, &Gate::default(), "", Some(reads), "/r", |at| at.to_string());
     assert_eq!(shown.pending, ["ann"]);
     assert_eq!((shown.approved.as_slice(), shown.changes.as_slice()), (&["bob".to_string()][..], &["cy".to_string()][..]));
     assert!(!shown.pending.iter().any(|h| h.starts_with("id-")), "names, never ids: {:?}", shown.pending);
@@ -247,7 +279,7 @@ fn mine(path: &str) -> Lock {
 /// The box's locks check and its rows for `held`.
 fn locks_shown(held: Held) -> (String, Vec<String>, Vec<(String, bool)>) {
     let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: Some(held) };
-    let shown = merge_box(&open(), &ends("feature", "main"), &[], "", Some(reads), "/r", |at| at.to_string());
+    let shown = merge_box(&open(), &ends("feature", "main"), &[], &Gate::default(), "", Some(reads), "/r", |at| at.to_string());
     let rows = |rows: &[HeldRow]| rows.iter().map(|row| (row.path.clone(), row.stale)).collect::<Vec<_>>();
     (shown.locks.map(|check| check.text).unwrap_or_default(), shown.held.iter().map(|row| row.path.clone()).collect(), rows(&shown.mine))
 }
@@ -279,8 +311,8 @@ fn closed() -> MergeRequest {
 
 #[test]
 fn a_closed_merge_request_says_its_source_branch_still_exists_only_when_it_was_read() {
-    let shown = merge_box(&closed(), &ends("feature", "main"), &[], "", None, "/r", |at| at.to_string());
+    let shown = merge_box(&closed(), &ends("feature", "main"), &[], &Gate::default(), "", None, "/r", |at| at.to_string());
     assert!(shown.source_exists);
     let gone = Ends { source: None, ..ends("feature", "main") };
-    assert!(!merge_box(&closed(), &gone, &[], "", None, "/r", |at| at.to_string()).source_exists);
+    assert!(!merge_box(&closed(), &gone, &[], &Gate::default(), "", None, "/r", |at| at.to_string()).source_exists);
 }

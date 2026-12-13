@@ -50,7 +50,7 @@
         {{ actions.edit_pop(href, user.csrf, cursor, edit_title, edit_description, false) }}
         {%- endif %}
         {%- if may.review %}
-        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, false, false) }}
+        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, false, false, revision) }}
         {%- endif %}
       </div>
       {% include "merge-request-tabs.html" %}
@@ -97,7 +97,7 @@
         <span class="small muted">{{ viewed_count }}</span>
         {%- endif %}
         {%- if may.review %}
-        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, false, true) }}
+        {{ actions.review_pop(href, user.csrf, cursor, review_body, review_verdict, cancel, false, true, revision) }}
         {%- endif %}
       </div>
       <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">

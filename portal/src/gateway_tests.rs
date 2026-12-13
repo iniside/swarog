@@ -184,7 +184,7 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     let viewed = review.viewed_files(id, "", 10).await.unwrap();
     assert_eq!(viewed.items, [ViewedFile { file: "a.txt".to_string(), revision: revision.clone() }]);
     fake.state.lock().unwrap().reviews.caller_id = "user-bob".to_string();
-    let approval = review.review(id, "approve", "Ship it").await.unwrap();
+    let approval = review.review(id, "approve", "Ship it", "").await.unwrap();
     assert_eq!((approval.handle.as_str(), approval.state.as_str()), ("Bob#5678", "approved"));
 
     let view = review.get(id, "", 50).await.unwrap();
@@ -224,7 +224,7 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
         (at("viewed"), json!({ "file": "b.txt", "revision": revision, "viewed": 1 })),
         (at("viewed"), json!({ "file": "b.txt", "revision": revision, "viewed": 0 })),
         (at("viewed/list"), json!({ "cursor": "", "limit": 10 })),
-        (at("review"), json!({ "verdict": "approve", "body": "Ship it" })),
+        (at("review"), json!({ "verdict": "approve", "body": "Ship it", "head": "" })),
         (at("get"), json!({ "cursor": "", "limit": 50 })),
         (at("close"), json!({})),
         ("/review/merge-requests/list".to_string(), json!({
@@ -285,7 +285,7 @@ async fn every_review_op(gateway: &Gateway, id: &str) -> Vec<(&'static str, Resu
         ("set_reviewers", review.set_reviewers(id, &[]).await.map(drop)),
         ("comment", review.comment(id, &NewComment { body: "b", ..Default::default() }).await.map(drop)),
         ("resolve", review.resolve(id, "c").await),
-        ("review", review.review(id, "approve", "").await.map(drop)),
+        ("review", review.review(id, "approve", "", "").await.map(drop)),
         ("viewed", review.viewed(id, "f", &"c".repeat(64), true).await),
         ("viewed_files", review.viewed_files(id, "", 0).await.map(drop)),
         ("close", review.close(id).await.map(drop)),
@@ -336,13 +336,13 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     assert!(matches!(review.get(MISSING, "", 0).await, Err(OpError::NotFound)));
     assert!(matches!(review.edit(&theirs, "t", "").await, Err(OpError::Forbidden(_))));
     assert!(matches!(review.edit(&theirs, "", "").await, Err(OpError::Invalid(_))));
-    assert!(matches!(review.review("mr-none", "maybe", "").await, Err(OpError::NotFound)));
-    assert!(matches!(review.review(MISSING, "maybe", "").await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.review("mr-none", "maybe", "", "").await, Err(OpError::NotFound)));
+    assert!(matches!(review.review(MISSING, "maybe", "", "").await, Err(OpError::Invalid(_))));
     assert!(matches!(review.comment(&closed, &NewComment { body: "b", ..Default::default() }).await, Err(OpError::Conflict(_))));
     let orphan = NewComment { body: "b", thread_root: "c-none", ..Default::default() };
     assert!(matches!(review.comment(&open, &orphan).await, Err(OpError::Invalid(_))));
     assert!(matches!(review.ready(&open).await, Err(OpError::Invalid(_))));
-    assert!(matches!(review.review(&open, "approve", "").await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.review(&open, "approve", "", "").await, Err(OpError::Invalid(_))));
     let again = NewMergeRequest { repository: "r1", source_branch: A, target_branch: MAIN, title: "t", ..Default::default() };
     assert!(matches!(review.create(&again).await, Err(OpError::Conflict(_))));
     let named = NewMergeRequest { source_branch: "feature", ..again };

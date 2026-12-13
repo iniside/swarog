@@ -265,12 +265,15 @@ impl Reviews {
     fn get(&mut self, id: &str, body: &Value) -> Answer {
         let merge_request = self.find(id)?.clone();
         let reviewers = self.reviewers.get(id).cloned().unwrap_or_default();
-        let approvals = reviewers.iter().filter(|r| r["state"] == "approved").count();
+        let approvals = reviewers.iter().filter(|r| r["state"] == "approved" && r["current"] == true).count();
+        let blocked = reviewers.iter().any(|r| r["state"] == "changes_requested" && r["current"] == true);
         let (comments, next_cursor) = page(self.comments.get(id).cloned().unwrap_or_default(), body)?;
         let view = json!({
             "merge_request": merge_request,
             "reviewers": reviewers,
             "approvals": approvals,
+            "merge_allowed": !blocked,
+            "merge_blockers": if blocked { vec!["Changes were requested at this revision."] } else { vec![] },
             "comments": comments,
             "next_cursor": next_cursor,
         });
@@ -385,7 +388,15 @@ impl Reviews {
             return Err((INVALID, "the author cannot review their own merge request"));
         }
         self.open(id)?;
-        let reviewer = json!({ "user_id": caller, "handle": self.handle_of(&caller), "state": state });
+        let source_head = self.find(id)?["source_head"].clone();
+        let asked = text(body, "head");
+        if !asked.is_empty() && source_head != asked.as_str() {
+            return Err((StatusCode::CONFLICT, "HEAD_MOVED"));
+        }
+        let reviewer = json!({
+            "user_id": caller, "handle": self.handle_of(&caller), "state": state,
+            "reviewed_head": source_head, "reviewed_at": "", "rounds": 1, "current": true,
+        });
         let reviewers = self.reviewers.entry(id.to_string()).or_default();
         match reviewers.iter_mut().find(|r| r["user_id"] == caller.as_str()) {
             Some(held) => *held = reviewer.clone(),

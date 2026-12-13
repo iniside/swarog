@@ -65,6 +65,17 @@ pub(crate) struct Reviewer {
     pub(crate) handle: String,
     /// `requested`, `approved` or `changes_requested`.
     pub(crate) state: String,
+    /// The source head of the latest verdict; empty when none.
+    #[serde(default)]
+    pub(crate) reviewed_head: String,
+    #[serde(default)]
+    pub(crate) reviewed_at: String,
+    /// How many verdicts the reviewer gave.
+    #[serde(default)]
+    pub(crate) rounds: i64,
+    /// The latest verdict is at the merge request's current source head.
+    #[serde(default)]
+    pub(crate) current: bool,
 }
 
 /// A comment (`reviewapi::ReviewComment`): `thread_root` empty on a top-level comment, `file` empty on one
@@ -94,6 +105,19 @@ pub(crate) struct MergeRequestView {
     pub(crate) approvals: i64,
     pub(crate) comments: Vec<ReviewComment>,
     pub(crate) next_cursor: String,
+    /// The repository's merge rules let the author merge now.
+    #[serde(default)]
+    pub(crate) merge_allowed: bool,
+    /// Why not, one sentence each.
+    #[serde(default)]
+    pub(crate) merge_blockers: Vec<String>,
+    /// The source head the author overrode the review at; counts only while it is the source head.
+    #[serde(default)]
+    pub(crate) override_head: String,
+    #[serde(default)]
+    pub(crate) override_reason: String,
+    #[serde(default)]
+    pub(crate) override_by: String,
 }
 
 /// A file the caller marked viewed, at the revision of its latest mark (`reviewapi::ViewedFile`).
@@ -266,9 +290,9 @@ impl Review<'_> {
     }
 
     /// Records the caller's `verdict` (`approve` or `request_changes`) on `id`, `body` non-empty stored as a
-    /// comment (`review.review`).
-    pub(crate) async fn review(&self, id: &str, verdict: &str, body: &str) -> Result<Reviewer, OpError> {
-        let body = serde_json::json!({ "verdict": verdict, "body": body });
+    /// comment, `head` the source head the verdict covers, empty for unchecked (`review.review`).
+    pub(crate) async fn review(&self, id: &str, verdict: &str, body: &str, head: &str) -> Result<Reviewer, OpError> {
+        let body = serde_json::json!({ "verdict": verdict, "body": body, "head": head });
         self.call(&merge_request_path(id, "review")?, &body).await
     }
 

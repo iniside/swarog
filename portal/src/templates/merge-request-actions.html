@@ -23,12 +23,12 @@
           </form>
         </details>
 {%- endmacro %}
-{% macro review_pop(href, csrf, cursor, body, verdict, cancel, open, small) %}
+{% macro review_pop(href, csrf, cursor, body, verdict, cancel, open, small, source_head) %}
         <details class="pop-anchor"{% if open %} open{% endif %}>
           <summary class="btn{{ " sm" if small else " primary" }}">Review<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></summary>
           <form class="popover review-pop" method="post" action="{{ href }}/review" role="dialog" aria-label="Finish your review">
             <div class="popover-head">Finish your review</div>
-            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cursor" value="{{ cursor }}"><input type="hidden" name="head" value="{{ source_head }}">
             <div style="padding: 10px 12px" class="stack">
               <textarea class="textarea" name="body" style="min-height: 80px; font-family: var(--font-sans)" aria-label="Review summary">{{ body }}</textarea>
               <div class="stack" style="gap: 6px; font-size: 12.5px">

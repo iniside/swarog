@@ -12,7 +12,7 @@ use tonic::codegen::Bytes;
 use crate::branch_names::Ends;
 use crate::browse_pages::COUNT_BUDGET;
 use crate::history_pages::gather;
-use crate::gateway::review::{MergeRequest, Reviewer};
+use crate::gateway::review::{MergeRequest, MergeRequestView, Reviewer};
 use crate::gateway::LOCK_PAGE;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lock_rows::{changed, held, plural, Held, HeldRow};
@@ -199,6 +199,26 @@ struct Check {
     text: String,
 }
 
+/// What review says of the merge: `merge_allowed`, its blockers and an override active at the source head.
+#[derive(Default)]
+pub(crate) struct Gate {
+    allowed: bool,
+    blockers: Vec<String>,
+    /// The override's reason while it is active.
+    overridden: Option<String>,
+}
+
+impl Gate {
+    pub(crate) fn of(view: &MergeRequestView) -> Gate {
+        let active = !view.override_head.is_empty() && view.override_head.eq_ignore_ascii_case(&view.merge_request.source_head);
+        Gate {
+            allowed: view.merge_allowed,
+            blockers: view.merge_blockers.clone(),
+            overridden: active.then(|| view.override_reason.clone()),
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Line {
     text: String,
@@ -206,7 +226,7 @@ struct Line {
 }
 
 /// The box as the template draws it; `kind` picks its head: `merged`, `closed`, `draft`, `conflicts`,
-/// `changes`, `unknown`, `locked` or `ready`.
+/// `changes`, `blocked`, `unknown`, `locked` or `ready`.
 #[derive(Serialize)]
 pub(crate) struct MergeBox {
     kind: &'static str,
@@ -226,6 +246,12 @@ pub(crate) struct MergeBox {
     approved: Vec<String>,
     /// The reviewers who have not reviewed yet, by handle.
     pending: Vec<String>,
+    /// Reviewers whose approval is of an older revision: not counted.
+    stale: Vec<String>,
+    /// The blockers review names; the `blocked` head shows them.
+    blockers: Vec<String>,
+    /// "merged despite changes requested by <handle>: <reason>" while an override is active, else empty.
+    overridden: String,
     changes: Vec<String>,
     /// The `locked` head's detail naming who holds the locks; empty when no lock shown names its holder.
     locked_detail: String,
@@ -390,22 +416,32 @@ pub(crate) fn merge_box(
     mr: &MergeRequest,
     ends: &Ends,
     reviewers: &[Reviewer],
+    gate: &Gate,
     approvals: &str,
     reads: Option<Reads>,
     repo_href: &str,
     when: impl Fn(&str) -> String,
 ) -> MergeBox {
-    let handles = |state: &str| -> Vec<String> {
-        reviewers.iter().filter(|r| r.state == state).map(|r| r.handle.clone()).filter(|h| !h.is_empty()).collect()
+    let handles = |state: &str, current: bool| -> Vec<String> {
+        reviewers
+            .iter()
+            .filter(|r| r.state == state && (r.current == current || state != "approved"))
+            .map(|r| r.handle.clone())
+            .filter(|h| !h.is_empty())
+            .collect()
     };
-    let (approved, changes) = (handles("approved"), handles("changes_requested"));
+    let (approved, stale, changes) = (handles("approved", true), handles("approved", false), handles("changes_requested", true));
     let pending: Vec<String> = reviewers
         .iter()
         .filter(|r| !matches!(r.state.as_str(), "approved" | "changes_requested"))
         .map(|r| r.handle.clone())
         .filter(|h| !h.is_empty())
         .collect();
-    let changes_requested = reviewers.iter().any(|r| r.state == "changes_requested");
+    let changes_requested = reviewers.iter().any(|r| r.state == "changes_requested" && r.current);
+    let overridden = gate.overridden.as_ref().map(|reason| {
+        let who = if changes.is_empty() { "a reviewer".to_string() } else { changes.join(", ") };
+        format!("merged despite changes requested by {who}: {reason}")
+    });
     let mut shown = MergeBox {
         kind: "ready",
         icon: "ok",
@@ -420,6 +456,9 @@ pub(crate) fn merge_box(
         approvals: Check { class: if approved.is_empty() { "muted" } else { "ok" }, text: approvals.to_string() },
         approved,
         pending,
+        stale,
+        blockers: if gate.allowed { Vec::new() } else { gate.blockers.clone() },
+        overridden: overridden.unwrap_or_default(),
         changes,
         locked_detail: String::new(),
         locks: None,
@@ -492,8 +531,10 @@ pub(crate) fn merge_box(
         ("draft", "muted")
     } else if conflicts {
         ("conflicts", "err")
-    } else if changes_requested {
+    } else if changes_requested && !gate.allowed {
         ("changes", "err")
+    } else if !gate.allowed && !gate.blockers.is_empty() {
+        ("blocked", "warn")
     } else if shown.mergeable.mergeable == "unknown" {
         ("unknown", "warn")
     } else if locked {
@@ -501,6 +542,9 @@ pub(crate) fn merge_box(
     } else {
         ("ready", "ok")
     };
+    if shown.mergeable.mergeable != "" && !shown.blockers.is_empty() {
+        shown.approvals = Check { class: "warn", text: if shown.stale.is_empty() { approvals.to_string() } else { format!("{approvals} at this revision") } };
+    }
     if !matches!(shown.kind, "draft" | "changes") {
         shown.commands = commands(mr, ends, conflicts);
     }

@@ -100,7 +100,7 @@ pub(crate) async fn fixture() -> Fixture {
         let mine = id(reviews.add(REPO, &branch_hex(MINE), &main, "Mine open", USER_ID, "open"));
         let theirs = id(reviews.add(REPO, &branch_hex("feature/theirs"), &main, "Theirs open", BOB, "open"));
         let elsewhere = id(reviews.add(OTHER, &branch_hex("feature/else"), &main, "Elsewhere open", BOB, "open"));
-        let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved" });
+        let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved", "current": true, "rounds": 1 });
         reviews.reviewers.insert(mine.clone(), vec![reviewer]);
         (mine, theirs, elsewhere)
     };
@@ -291,7 +291,7 @@ async fn the_details_id_is_mr_and_the_number() {
 async fn reviewers_who_have_not_reviewed_are_pending_chips_beside_the_approvals() {
     let f = fixture().await;
     let reviewers = vec![
-        json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved" }),
+        json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved", "current": true, "rounds": 1 }),
         json!({ "user_id": "carl-id", "handle": "Carl#9012", "state": "requested" }),
     ];
     f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), reviewers);
@@ -303,6 +303,21 @@ async fn reviewers_who_have_not_reviewed_are_pending_chips_beside_the_approvals(
     let pending = r#"<span class="rs pending"><span class="dot"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle></svg></span>Carl#9012</span>"#;
     assert!(row.contains(pending), "the pending reviewer's chip in the approvals row: {row}");
     assert!(!body.contains("carl-id"), "a user id is never shown: {body}");
+}
+
+#[tokio::test]
+async fn an_approval_of_an_older_revision_is_not_counted_and_says_so_with_the_round() {
+    let f = fixture().await;
+    let reviewers = vec![
+        json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved", "current": false, "rounds": 2 }),
+    ];
+    f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), reviewers);
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Approved an older revision") && body.contains("round 2"), "{body}");
+    assert!(body.contains("Bob#5678 approved an older revision"), "the box lists it apart: {body}");
+    assert!(body.contains("0 approvals"), "it is not counted: {body}");
+    assert!(!body.contains(r#"<span class="rs approved">"#), "{body}");
 }
 
 #[tokio::test]
@@ -358,6 +373,12 @@ async fn each_form_succeeds_and_redirects_to_the_page() {
     let (status, body) = f.posted(&theirs, "review", "verdict=request_changes&body=Fix+the+fog").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(r#"<span class="rs changes">"#) && body.contains("Fix the fog"), "{body}");
+    let head = "a".repeat(64);
+    let (status, body) = f.posted(&theirs, "review", &format!("verdict=approve&body=&head={head}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = f.gateway.calls().into_iter().rfind(|c| c.path.ends_with("/review")).unwrap();
+    assert_eq!(sent.body["head"], json!(head), "the review post carries the page's head");
+    assert!(body.contains(&format!(r#"name="head" value="{head}""#)), "the form posts the head: {body}");
     let (status, body) = f.posted(&mine, "reviewers", "reviewers=+Bob%235678+,").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let sent = f.gateway.calls().into_iter().rfind(|c| c.path.ends_with("/reviewers")).unwrap();
@@ -760,7 +781,7 @@ async fn a_conflict_hidden_in_linked_content_is_never_clean() {
 #[tokio::test]
 async fn changes_requested_heads_the_box_with_no_merge_commands() {
     let f = fixture().await;
-    let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "changes_requested" });
+    let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "changes_requested", "current": true, "rounds": 1 });
     f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), vec![reviewer]);
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");

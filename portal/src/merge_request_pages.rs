@@ -83,6 +83,8 @@ struct ReviewForm {
     cursor: String,
     verdict: String,
     body: String,
+    /// The source head the page showed; empty: unchecked.
+    head: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -168,6 +170,9 @@ struct ReviewerRow {
     initials: String,
     class: &'static str,
     label: &'static str,
+    /// Approved, but at an older revision than the source head.
+    stale: bool,
+    rounds: i64,
 }
 
 #[derive(Serialize)]
@@ -230,6 +235,8 @@ struct ConversationPage {
     comment: String,
     review_body: String,
     review_verdict: String,
+    /// The source head the review form posts as `head`.
+    source_head: String,
     reviewers_text: String,
     edit_title: String,
     edit_description: String,
@@ -334,11 +341,12 @@ fn threads(comments: &[ReviewComment], open: bool, kept: &Kept, repo_href: &str,
 
 fn reviewer_row(reviewer: &Reviewer) -> ReviewerRow {
     let (class, label) = match reviewer.state.as_str() {
+        "approved" if !reviewer.current => ("pending", "Approved an older revision"),
         "approved" => ("approved", "Approved"),
         "changes_requested" => ("changes", "Changes requested"),
         _ => ("pending", "Pending"),
     };
-    ReviewerRow { handle: reviewer.handle.clone(), initials: initials(&reviewer.handle), class, label }
+    ReviewerRow { handle: reviewer.handle.clone(), initials: initials(&reviewer.handle), class, label, stale: reviewer.state == "approved" && !reviewer.current, rounds: reviewer.rounds }
 }
 
 /// The author, then each other comment author of this page, each once.
@@ -389,7 +397,8 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     };
     let current = view.reviewers.iter().map(|r| r.handle.as_str()).collect::<Vec<_>>().join(", ");
     let (edit_title, edit_description) = kept.edit.unwrap_or_else(|| (mr.title.clone(), mr.description.clone()));
-    let merge = merge_box::merge_box(mr, &ends, &view.reviewers, &approvals, reads, &repo_href, |text| when(text, now));
+    let gate = merge_box::Gate::of(&view);
+    let merge = merge_box::merge_box(mr, &ends, &view.reviewers, &gate, &approvals, reads, &repo_href, |text| when(text, now));
     ConversationPage {
         title: mr.title.clone(),
         user,
@@ -414,6 +423,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         comment: kept.comment,
         review_body: kept.review_body,
         review_verdict: kept.review_verdict,
+        source_head: mr.source_head.clone(),
         reviewers_text: kept.reviewers.unwrap_or(current),
         edit_title,
         edit_description,
@@ -710,7 +720,7 @@ async fn review(
         return refusal;
     }
     let token = token(&session).await;
-    let sent = portal.gateway.review(&token).review(&mr, &form.verdict, &form.body).await.map(drop);
+    let sent = portal.gateway.review(&token).review(&mr, &form.verdict, &form.body, &form.head).await.map(drop);
     let kept = Kept { review_body: form.body, review_verdict: form.verdict, open: "review", ..Kept::default() };
     answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Reviewing", kept).await
 }
