@@ -31,7 +31,11 @@ stage: see `docs/reference/loadtest.md`.
   crate-wide `src/tests.rs`.
 - Tests that need a `cmd` crate's real wiring — its binary, its module set, or the
   glue crates only a composition root may depend on — live in `cmd/<name>/tests/`;
-  `cmd/server/tests/tls_front.rs` is the one that spawns the real binary.
+  `cmd/server/tests/tls_front.rs` and `cmd/server/tests/tracker_cli.rs` spawn the real binary.
+- `cmd/server/tests/tracker_cli.rs` (the tracker CLI end to end, dev seeds on) is `#[ignore]`d and
+  needs a prebuilt CLI, since `server` may not depend on it: `cargo build -p tracker-cli`, then
+  `TRACKER_CLI_BIN=target/debug/tracker.exe cargo test -p server --test tracker_cli -- --ignored`
+  (`target/debug/tracker` off Windows). It is one rollout: run it alone.
 
 ## Fixture isolation on the shared database
 

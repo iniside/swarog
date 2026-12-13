@@ -4942,6 +4942,8 @@ dependencies = [
  "review",
  "rustls",
  "scheduler",
+ "serde_json",
+ "sqlx",
  "storage",
  "testdb",
  "tokio",
