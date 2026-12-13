@@ -30,7 +30,9 @@ client id `scripts/lore-install.sh` prints, together with `/etc/swarog/tracker-c
 ## Login and agents
 
 `tracker login` runs the device authorization grant (RFC 8628) for the profile's client and stores the tokens;
-`tracker logout` deletes them. Every request sends `X-Api-Key` and `Authorization: Bearer`. An access token with less than 60 s left is refreshed first,
+`tracker logout` deletes them. While it polls for the answer, a transport error, an unreadable answer or a 5xx
+doubles the poll interval (while the code lives); an `invalid_grant` after such a retry means the answer was lost, and
+the CLI says to run `tracker login` again. Every request sends `X-Api-Key` and `Authorization: Bearer`. An access token with less than 60 s left is refreshed first,
 one process at a time per profile (a lock file; a lock older than 30 s is taken over), because every parallel session
 of a profile shares one refresh token and a rotated token reused outside the server's grace window kills its family.
 
@@ -39,12 +41,13 @@ A human account owns agent accounts; an agent never logs in itself, and accounts
 ```
 tracker agent create <role>
 tracker agent list
-tracker agent session <agent> --profile <target> [--from <caller>] [--client-id <id>]
+tracker agent session <agent> --profile <target> [--from <caller>] [--client-id <id>] [--replace]
 tracker agent disable|enable|delete <agent>
 ```
 
 `<agent>` is an id or a `Name#1234` handle. `agent session` writes the minted tokens into profile `<target>`
-(created from the caller's gateway, API key and client id when absent), never into the caller's own; the caller is
+(created from the caller's gateway, API key and client id when absent), never into the caller's own. A target profile that already holds tokens is refused unless `--replace`, which
+overwrites them and revokes nothing on the server (the old refresh family expires on its own). The caller is
 `--from`, else `TRACKER_PROFILE`, else the default profile. An agent's access token is refreshed like any other, but its
 refresh token family lives at most 30 days; after that the parent runs `agent session` again.
 
@@ -55,6 +58,8 @@ agent; the portal never issues the session ([lore-portal](lore-portal.md)).
 
 ```
 ready [--project <key>] [--limit <n>]
+project show [--project <key>]
+project repository [--project <key>] <repo-id | ->
 claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
 unclaim [--claim <item>]
 renew [--claim <item>] [--ttl <secs>]
@@ -65,8 +70,12 @@ show <item>
 list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
 comment <item> (--body <text> | --body-file <path|->)
 decide <item> --what <text> --quote <text> [--by <handle>]
+decisions [--project <key>] [--item <item>] [--by <handle>] [--cursor <c>] [--limit <n>]
 state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
+set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
+           [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
 link <item> <kind> <to-kind> <to>
+unlink <item> <kind> <to-kind> <to>
 ```
 
 - `create` requires `--type`. It links the new item to the session's claim: `--claim` (or `TRACKER_CLAIM`) names one,
@@ -74,6 +83,12 @@ link <item> <kind> <to-kind> <to>
   linked and nothing is refused.
 - Writes name the user they act for with `--on-behalf-of`, else `TRACKER_ON_BEHALF_OF`, else the profile's, and the
   model with `--model`, else `TRACKER_MODEL`.
+- `set-fields` sends only the fields given; the repeated `--flag` values are the item's whole new set, and `--clear`
+  (`delegate`, `area`, `flags`, `body` or `priority`) empties a field.
+- `project show` prints the project's key, name, visibility, linked Lore repository and the actions the caller holds.
+  `project repository <repo-id>` links the project to a Lore repository and `-` unlinks it. Linking needs project admin
+  plus Lore `admin` or `owner` on the repository; unlinking needs only project admin; a repository is linked to one
+  project at most.
 - `state` moving an item out of `in-progress` deletes that claim from the local claim file, because the server
   releases a lease when its item leaves `in-progress`.
 - `unclaim` for an agent caller records the agent's parent as `on_behalf_of` in the item's history. A key without a

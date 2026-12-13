@@ -8,6 +8,13 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-5-dogfood-prep step 8)
+
+- [ ] **Genesis replay can clear a relinked repository**
+  On first registration `tracker.repository-changed.v1` replays up to 30 days of `lore.repository_changed`. An
+  `unregistered` event for an id that was later registered again and relinked during the replay clears the valid link.
+  Unlinking and relinking by hand fixes it.
+
 ### Known limits (tracker-f1-5-dogfood-prep step 6)
 
 - [ ] **A global lore admin can link an unregistered repository**

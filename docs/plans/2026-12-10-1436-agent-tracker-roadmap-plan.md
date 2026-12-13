@@ -326,7 +326,7 @@ Done phases (kept for their decisions):
   safe-verification).
 - Lane: core-implementer, opus.
 
-### F1.5 Dogfood prep
+### F1.5 Dogfood prep (done 2026-12-13)
 - Owner 2026-12-13. Small items that block daily agent use, plus the one schema change
   known ahead, so it lands before any dogfood data exists.
 - Expected steps:

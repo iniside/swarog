@@ -210,6 +210,9 @@ opus, effort medium.
 `Project` (`projects.rs:14`) gains `repository`. Tests through `stub`. Tests: `cargo test -p tracker-cli
 -p apikeysctl`. (d) core-implementer, sonnet, effort medium.
 
+Erratum (Step 10): Step 9's clause that the hand-copied `Project` (`projects.rs:14`) gains `repository` is superseded; the
+commands read the raw JSON and the field was dropped in review.
+
 ### Step 10: docs [docs-writer, sonnet]
 
 (a) `docs/reference/tracker-cli.md` (new commands, `--replace`, login retry), `docs/reference/lore-portal.md`

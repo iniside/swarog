@@ -120,7 +120,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   admin page reads the same columns), with the pusher's handle from one accounts lookup per page (a failed lookup leaves the handles `None`, the
   list still answers), and the lock count (`None` without the bridge). The user ops (`loreapi::User`, through the
   gateway with a user token; `modules/lore/src/user.rs`, `members.rs`) are `list`, `create`, `delete`, `members`,
-  `addMember`, `changeMember`, `removeMember` (these four need `admin` or `owner`; without `read` NotFound), `protect` (`set-protected`),
+  `addMember`, `changeMember`, `removeMember` (these four need `admin` or `owner`, the `loreapi::ADMIN_ACTION` and `OWNER_ACTION` names tracker's link check also reads; without `read` NotFound), `protect` (`set-protected`),
   `setVisibility` (`owner`), `locks` (`read`; a repository's locks as the bridge last saw them, one branch or all), `myLocks` (the caller's locks in the repositories they read; both Unavailable without the bridge), `users` (`read`; at most 256 user ids to `{id, handle, display_name}` from one accounts lookup, unknown ids left out) and `publicList` (`auth = "none"`: the rows `LORE_PUBLIC_CLIENT_ID` reads, an empty page
   when unset), with `publicLocks` beside it (a repository that client reads, else NotFound). `create` (global `create-repo`) and `delete` (`owner`) write a `lore.repository_intents` row, then call
   loreserver with the bridge's service token; the bridge client's register or unregister then acts as that intent's
@@ -355,7 +355,11 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   item) and writes `item_history` rows with `actor` NULL and `operator` the login; nothing reads that
   column yet. A rename is three transactions, so a failure can leave the old name archived. Schema
   changes are DROP + boot fresh: `DROP SCHEMA tracker CASCADE` before the rollout (`migrate` refuses a
-  table lacking a newer column). Open work: `docs/todo/tracker.md`.
+  table lacking a newer column). A project links to one Lore repository (`tracker.setRepository`, `Project.repository`;
+  one project per repository, a second is Conflict): linking needs tracker project admin and lore `admin` or `owner`
+  held by the caller itself, global or on the repository, read through `AuthzQuery` on kind `lore` (no `requires(lore)`);
+  unlinking needs only project admin. Subscription `tracker.repository-changed.v1` (Genesis) on `lore.repository_changed`
+  clears the link on `unregistered`. Open work: `docs/todo/tracker.md`.
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and
   the module never reads env. Passthrough origins (`/admin`, `/accounts/epic`, `/accounts/oidc`) are
