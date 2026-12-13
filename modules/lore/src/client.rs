@@ -49,6 +49,7 @@ use tonic::metadata::{AsciiMetadataValue, BinaryMetadataValue};
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Streaming};
 
+use crate::ancestry::{self, Budget, Signature};
 use crate::bridge::{Bridge, BridgeConfig, HealthTarget, Secret};
 use crate::metadata;
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
@@ -519,6 +520,21 @@ impl LoreReads for LoreClient {
             })
             .await?;
         Ok(locks.into_iter().filter_map(|lock| lock_of(repository, lock)).collect())
+    }
+
+    async fn first_parent_line(
+        &self,
+        repository: &RepositoryId,
+        head: Signature,
+        stop_at: Signature,
+        max: usize,
+        budget: &mut Budget,
+    ) -> (Vec<Revision>, bool) {
+        ancestry::first_parent_line(self, repository, head, stop_at, max, budget).await
+    }
+
+    async fn revision_messages(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>> {
+        LoreClient::revision_messages(self, repository, hashes).await
     }
 }
 

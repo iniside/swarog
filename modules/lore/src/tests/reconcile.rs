@@ -3,6 +3,8 @@
 //! waits on a clock.
 
 use super::*;
+use crate::ancestry::{Budget, Signature};
+use crate::client::Revision;
 use crate::reconcile::{
     reconcile, reconcile_within, Branch, Hint, Lock, LoreReads, Reconciled, CONCURRENT_RECONCILES, TRIES,
 };
@@ -78,6 +80,21 @@ impl LoreReads for FakeReads {
 
     async fn locks(&self, _: &RepositoryId) -> anyhow::Result<Vec<Lock>> {
         Ok(self.locks.lock().unwrap().clone())
+    }
+
+    async fn first_parent_line(
+        &self,
+        _: &RepositoryId,
+        _: Signature,
+        _: Signature,
+        _: usize,
+        _: &mut Budget,
+    ) -> (Vec<Revision>, bool) {
+        (Vec::new(), false)
+    }
+
+    async fn revision_messages(&self, _: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>> {
+        vec![None; hashes.len()]
     }
 }
 

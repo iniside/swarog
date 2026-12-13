@@ -495,3 +495,81 @@ async fn the_walk_is_unavailable_past_its_deadline() {
     let answer = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], Budget::per_request()).await.unwrap();
     assert_eq!(answer, (vec![true], false));
 }
+
+/// `ancestry::first_parent_line` over [`history_client`]'s fake, with `budget` spent as it goes.
+async fn line_of(
+    lore: &LoreClient,
+    head: &RevisionItem,
+    stop_at: [u8; 32],
+    max: usize,
+    budget: &mut Budget,
+) -> (Vec<[u8; 32]>, bool) {
+    let (line, truncated) = ancestry::first_parent_line(lore, &REPO, sig(head), stop_at, max, budget).await;
+    (line.iter().map(|revision| <[u8; 32]>::try_from(revision.signature.as_slice()).unwrap()).collect(), truncated)
+}
+
+#[tokio::test]
+async fn the_first_parent_line_never_walks_a_merged_parent_or_a_page_item() {
+    let t0 = revision_item(0, [ZERO, ZERO]);
+    let s1 = revision_item(1, [sig(&t0), ZERO]);
+    let s2 = revision_item(2, [sig(&s1), ZERO]);
+    let m = revision_item(3, [sig(&t0), sig(&s2)]);
+    let mut n = revision_item(4, [sig(&m), ZERO]);
+    n.metadata = b"meta-n".to_vec().into();
+    let newer = revision_item(5, [sig(&n), ZERO]);
+    let (fake, lore) = history_client(vec![t0.clone(), s1.clone(), s2.clone(), m.clone(), n.clone()]).await;
+    // Every page starts with a revision above the head, which the walk must not take for the line.
+    fake.state.lock().unwrap().newer = vec![newer.clone(), s2.clone()];
+    let mut spent = budget(MAX_WALK, MAX_CALLS);
+    let (line, truncated) = ancestry::first_parent_line(&lore, &REPO, sig(&n), ZERO, MAX_WALK, &mut spent).await;
+    let signatures: Vec<[u8; 32]> = line.iter().map(|r| r.signature.as_slice().try_into().unwrap()).collect();
+    assert_eq!((signatures, truncated), (vec![sig(&n), sig(&m), sig(&t0)], false), "the merge's s2 and s1 are not on the line");
+    assert_eq!(line[0].metadata, b"meta-n", "a revision carries its metadata");
+    assert_eq!(line[0].state, n.state.to_vec(), "and the state that checked out");
+    assert_eq!((spent.revisions, spent.calls), (MAX_WALK - 3, MAX_CALLS - 1), "one page held the line");
+}
+
+#[tokio::test]
+async fn the_first_parent_line_ends_before_stop_at_and_at_max() {
+    let c = chain(5);
+    let (_fake, lore) = history_client(c.clone()).await;
+    let mut spent = budget(MAX_WALK, MAX_CALLS);
+    let answer = line_of(&lore, &c[4], sig(&c[1]), MAX_WALK, &mut spent).await;
+    assert_eq!(answer, (vec![sig(&c[4]), sig(&c[3]), sig(&c[2])], false), "stop_at itself is not on the line");
+    assert_eq!(line_of(&lore, &c[4], sig(&c[4]), MAX_WALK, &mut spent).await, (vec![], false), "no push, no line");
+    assert_eq!(line_of(&lore, &c[4], ZERO, MAX_WALK, &mut spent).await.0.len(), 5, "no stop_at reads to the first");
+
+    let answer = line_of(&lore, &c[4], ZERO, 2, &mut spent).await;
+    assert_eq!(answer, (vec![sig(&c[4]), sig(&c[3])], true), "max stops a line that goes on");
+    let answer = line_of(&lore, &c[4], sig(&c[1]), 3, &mut spent).await;
+    assert_eq!(answer.1, false, "max reached right at stop_at is the whole line");
+    let answer = line_of(&lore, &c[4], ZERO, 5, &mut spent).await;
+    assert_eq!(answer.1, false, "max reached at the first revision is the whole line");
+}
+
+#[tokio::test]
+async fn a_spent_budget_truncates_the_first_parent_line() {
+    let c = chain(4);
+    let (_fake, lore) = history_client(c.clone()).await;
+    let mut shared = budget(3, MAX_CALLS);
+    let answer = line_of(&lore, &c[3], ZERO, MAX_WALK, &mut shared).await;
+    assert_eq!(answer, (vec![sig(&c[3]), sig(&c[2]), sig(&c[1])], true), "the budget's revisions stop it");
+    assert_eq!(shared.revisions, 0);
+    // A second walk on the same budget reads nothing.
+    assert_eq!(line_of(&lore, &c[1], ZERO, MAX_WALK, &mut shared).await, (vec![], true));
+
+    let mut no_calls = budget(MAX_WALK, 0);
+    assert_eq!(line_of(&lore, &c[3], ZERO, MAX_WALK, &mut no_calls).await, (vec![], true), "no call left");
+    // A passed deadline is truncated, not an error: a push event never fails on its line.
+    // Well past, so the timer fires on its first poll rather than racing a fast local answer.
+    let (_fake, lore) = history_client(c.clone()).await;
+    let passed = Instant::now() - std::time::Duration::from_secs(1);
+    let mut late = Budget { revisions: MAX_WALK, calls: MAX_CALLS, deadline: passed };
+    assert_eq!(line_of(&lore, &c[3], ZERO, MAX_WALK, &mut late).await, (vec![], true), "past the deadline");
+    assert_eq!(late.calls, MAX_CALLS - 1, "the call given up is spent");
+    // A state that does not check out ends the line there, truncated.
+    let forged = signed(9, vec![0; 320]);
+    let (_fake, lore) = history_client(vec![forged.clone()]).await;
+    let mut fresh = budget(MAX_WALK, MAX_CALLS);
+    assert_eq!(line_of(&lore, &forged, ZERO, MAX_WALK, &mut fresh).await, (vec![], true), "a bad state");
+}

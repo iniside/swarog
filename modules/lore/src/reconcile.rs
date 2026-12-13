@@ -21,6 +21,8 @@ use loreevents::{
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Semaphore;
 
+use crate::ancestry::{Budget, Signature};
+use crate::client::Revision;
 use crate::event_log::{record, Row};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
@@ -66,13 +68,26 @@ pub(crate) struct Hint {
     pub(crate) revision_number: u64,
 }
 
-/// The two reads of one repository's current state in Lore.
+/// The reads of one repository in Lore: its current state, and what a push put on a branch.
 #[async_trait]
 pub(crate) trait LoreReads: Send + Sync {
     /// Every live branch of `repository`.
     async fn branches(&self, repository: &RepositoryId) -> anyhow::Result<Vec<Branch>>;
     /// Every lock held in `repository`.
     async fn locks(&self, repository: &RepositoryId) -> anyhow::Result<Vec<Lock>>;
+    /// The revisions on `head`'s first-parent line above `stop_at`, newest first, and whether the
+    /// line went on past them ([`crate::ancestry::first_parent_line`]); never fails.
+    async fn first_parent_line(
+        &self,
+        repository: &RepositoryId,
+        head: Signature,
+        stop_at: Signature,
+        max: usize,
+        budget: &mut Budget,
+    ) -> (Vec<Revision>, bool);
+    /// The commit message of each revision metadata blob of `hashes`, in their order, `None` for
+    /// one that cannot be read; never fails.
+    async fn revision_messages(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>>;
 }
 
 /// What a reconcile did.

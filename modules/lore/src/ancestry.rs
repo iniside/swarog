@@ -16,6 +16,11 @@
 //!
 //! Every state used is decoded fail-closed ([`parents`]): a state that does not check out is
 //! Internal naming its revision, never a walk that misses a candidate.
+//!
+//! [`first_parent_line`] is the second walk, over the same pages and checks: the revisions a push
+//! put on a branch, following only `parent[0]` from the new head down to the old one. It never
+//! fails: whatever stops it early (a spent budget, its `max`, a slow or failing loreserver, a state
+//! that does not check out) answers what it read and truncated, so a push event never waits on it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -56,7 +61,9 @@ pub(crate) const STATE_FORMATS: [u32; 2] = [1, 2];
 pub(crate) const PARENTS_AT: usize = 32;
 
 /// What one request may spend; spending its revisions or calls answers truncated, passing its
-/// deadline is Unavailable.
+/// deadline is Unavailable to [`merged`] and truncated to [`first_parent_line`], which takes it by
+/// `&mut` and leaves in it what is left, so several walks share one.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Budget {
     /// Revisions walked.
     pub(crate) revisions: usize,
@@ -113,7 +120,7 @@ pub(crate) async fn merged(
     if head == NONE {
         return Ok((reached, false));
     }
-    let mut pages = Pages { lore, repository, budget, calls: 0, states: HashMap::new(), verified: HashMap::new() };
+    let mut pages = Pages::new(lore, repository, budget);
     let mut below = HashSet::new();
     if stop_at != NONE {
         below.insert(stop_at);
@@ -150,6 +157,48 @@ pub(crate) async fn merged(
     Ok((reached, false))
 }
 
+/// The revisions on `head`'s first-parent line, newest first: `head`, its `parent[0]`, that
+/// revision's `parent[0]` and so on, ending before `stop_at` or after the first revision; a
+/// `parent[1]` is never followed, and a page's other items are used only once such a link reaches
+/// them. `true` beside them when the line went on past what was read: `max` revisions read,
+/// `budget`'s revisions or calls spent, its deadline passed, or a read or a state that failed
+/// (logged). A `stop_at` that is not on the line reads it down to the first revision or a limit.
+/// What the walk spent is taken off `budget`.
+pub(crate) async fn first_parent_line(
+    lore: &LoreClient,
+    repository: &RepositoryId,
+    head: Signature,
+    stop_at: Signature,
+    max: usize,
+    budget: &mut Budget,
+) -> (Vec<Revision>, bool) {
+    let mut line = Vec::new();
+    let mut pages = Pages::new(lore, repository, *budget);
+    let mut next = head;
+    let truncated = loop {
+        if next == NONE || next == stop_at {
+            break false;
+        }
+        if line.len() == max || line.len() == pages.budget.revisions {
+            break true;
+        }
+        match pages.parents(&next).await {
+            Ok(Some([first, _])) => {
+                line.push(pages.revisions.remove(&next).expect("a revision whose parents checked out is kept"));
+                next = first;
+            }
+            Ok(None) => break true,
+            Err(e) => {
+                tracing::warn!(repository = %to_hex(repository), "lore: a first-parent line stops short: {}", e.msg);
+                break true;
+            }
+        }
+    };
+    budget.revisions -= line.len();
+    budget.calls -= pages.calls;
+    (line, truncated)
+}
+
 /// Marks `revision` if it is a candidate; [`NONE`] is never one.
 fn mark(reached: &mut [bool], candidates: &[Signature], revision: Signature) {
     for (reached, candidate) in reached.iter_mut().zip(candidates) {
@@ -166,12 +215,26 @@ struct Pages<'a> {
     budget: Budget,
     calls: usize,
     /// Page items not yet used, unchecked.
-    states: HashMap<Signature, Vec<u8>>,
+    states: HashMap<Signature, Revision>,
     /// The parents of each state that checked out.
     verified: HashMap<Signature, [Signature; 2]>,
+    /// Each revision whose state checked out, until a walk takes it.
+    revisions: HashMap<Signature, Revision>,
 }
 
-impl Pages<'_> {
+impl<'a> Pages<'a> {
+    fn new(lore: &'a LoreClient, repository: &'a RepositoryId, budget: Budget) -> Pages<'a> {
+        Pages {
+            lore,
+            repository,
+            budget,
+            calls: 0,
+            states: HashMap::new(),
+            verified: HashMap::new(),
+            revisions: HashMap::new(),
+        }
+    }
+
     /// The parents of `signature`, read from a page anchored at it unless an earlier page held it;
     /// `None` once the budget's calls are spent; Unavailable once its deadline passes.
     async fn parents(&mut self, signature: &Signature) -> Result<Option<[Signature; 2]>, Error> {
@@ -185,29 +248,27 @@ impl Pages<'_> {
             self.calls += 1;
             let read = self.lore.revision_list(self.repository, signature);
             let Ok(page) = tokio::time::timeout_at(self.budget.deadline, read).await else {
-                return Err(Error::unavailable(format!(
-                    "lore: the ancestry walk ran past its {} s deadline",
-                    WALK_DEADLINE.as_secs()
-                )));
+                return Err(Error::unavailable("lore: the ancestry walk ran past its deadline"));
             };
             let page = page
                 .map_err(|e| Error::unavailable(format!("{e:#}")))?
                 .ok_or_else(|| Error::internal(format!("lore: loreserver knows no revision {}", to_hex(signature))))?;
-            for Revision { signature: listed, state, .. } in page {
-                let Ok(listed) = Signature::try_from(listed.as_slice()) else { continue };
+            for revision in page {
+                let Ok(listed) = Signature::try_from(revision.signature.as_slice()) else { continue };
                 if !self.verified.contains_key(&listed) {
-                    self.states.entry(listed).or_insert(state);
+                    self.states.entry(listed).or_insert(revision);
                 }
             }
         }
-        let state = self.states.remove(signature).ok_or_else(|| {
+        let revision = self.states.remove(signature).ok_or_else(|| {
             Error::internal(format!(
                 "lore: loreserver's RevisionList page anchored at {} lacks that revision",
                 to_hex(signature)
             ))
         })?;
-        let parents = parents(signature, &state)?;
+        let parents = parents(signature, &revision.state)?;
         self.verified.insert(*signature, parents);
+        self.revisions.insert(*signature, revision);
         Ok(Some(parents))
     }
 
