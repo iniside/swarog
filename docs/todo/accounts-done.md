@@ -1,7 +1,11 @@
 # Accounts
 
-Last updated: 2026-12-11
+Last updated: 2026-12-13
 
+- [x] **Portal "my agents" page** (2026-12-13, portal-my-agents step 3)
+  A parent manages agents only through `/accounts/agents` and the admin users page; the Lore portal
+  had no page for it. Fixed: `portal/src/agents_pages.rs`, `GET /agents` with create, disable, enable
+  and a typed-handle delete.
 - [x] **The Swarog-audience refusal is not tested on its own** (2026-11-29, lore-token-exchange step 4c)
   The setup client carries `swarog`, so deleting `audience == SWAROG_AUDIENCE` (token.rs:371) leaves
   `an_audience_a_client_carries_is_never_minted` green. Source: core-reviewer and proof-auditor of df93504c

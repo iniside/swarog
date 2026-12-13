@@ -4,6 +4,7 @@
 //! user ops (JSON over HTTP), and loreserver only over gRPC, and depends on no workspace crate but `lore-wire` (archcheck rule 24).
 //! The browser never holds a token; pages are minijinja templates rendered here.
 
+mod agents_pages;
 mod assets;
 mod auth;
 mod branch_names;
@@ -170,6 +171,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             counted(notifications_pages::routes(), &portal)
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            counted(agents_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(auth::routes::routes())

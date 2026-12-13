@@ -558,8 +558,8 @@ fn an_anonymous_repository_page_says_public_and_no_access_and_not_found_offers_s
     assert!(page.contains(r#"<div class="panel-head"><div class="panel-title">Repository</div></div>"#), "{page}");
     assert!(page.contains(r#"<rect x="5" y="11" width="14" height="10" rx="2"></rect>"#), "{page}");
     let page = render("state.html", &pages::state(user(), StateKind::NotFound));
-    // The one rect is the My locks nav icon.
-    assert!(!page.contains("panel-head") && page.matches("<rect").count() == 1, "signed in, no lock head: {page}");
+    // The one lock rect is the My locks nav icon.
+    assert!(!page.contains("panel-head") && page.matches(r#"<rect x="5" y="11""#).count() == 1, "signed in, no lock head: {page}");
 }
 
 #[test]

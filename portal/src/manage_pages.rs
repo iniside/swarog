@@ -45,7 +45,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
 }
 
 /// One banner of a form: `lead`, then `name` in mono, then `tail`.
-#[derive(Serialize)]
+#[derive(PartialEq, Serialize)]
 pub(crate) struct Banner {
     class: &'static str,
     lead: &'static str,

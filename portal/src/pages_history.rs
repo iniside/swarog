@@ -71,13 +71,13 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 const DAY_MS: u64 = 86_400_000;
 
 /// "23 Nov 2026" for Unix milliseconds `ms`, in UTC.
-fn date(ms: u64) -> String {
+pub(crate) fn date(ms: u64) -> String {
     let (year, month, day) = civil(i64::try_from(ms / DAY_MS).unwrap_or(0));
     format!("{day} {} {year}", MONTHS[month as usize - 1])
 }
 
 /// "13:58" for Unix milliseconds `ms`, in UTC.
-fn clock(ms: u64) -> String {
+pub(crate) fn clock(ms: u64) -> String {
     let minutes = ms / 60_000 % (24 * 60);
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }

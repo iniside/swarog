@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 ## In progress
 
@@ -375,10 +375,6 @@ _None._
   An agent holds its own authz grants and resource claims; nothing caps them at its parent's. The
   parent or a project admin grants roles explicitly. Deferred by the owner: about five separate authz
   queries plus resource claims frozen in tokens at mint.
-  Source: docs/plans/2026-12-12-1915-agent-accounts-plan.md, Exclusions.
-- [ ] **Portal "my agents" page**
-  A parent manages agents only through `/accounts/agents` and the admin users page; the Lore portal
-  has no page for it (portal code is out of that plan).
   Source: docs/plans/2026-12-12-1915-agent-accounts-plan.md, Exclusions.
 
 ### Known limits (accounts tests)

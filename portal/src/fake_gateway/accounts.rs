@@ -40,6 +40,23 @@ impl Agents {
         row
     }
 
+    /// Holds every agent as its parent's own suspension does: `suspended` with `suspended_by` left as it is.
+    pub(crate) fn hold_all(&mut self) {
+        for row in &mut self.rows {
+            row["suspended"] = json!(true);
+        }
+    }
+
+    /// The agents' display names, in order.
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.rows.iter().map(|row| row["display_name"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    /// The `suspended_by` of the agent `id`.
+    pub(crate) fn suspended_by(&self, id: &str) -> Option<String> {
+        self.rows.iter().find(|row| row["id"] == id).map(|row| row["suspended_by"].as_str().unwrap_or_default().to_string())
+    }
+
     fn list(&self) -> Answer {
         Ok(Json(json!(self.rows)).into_response())
     }
