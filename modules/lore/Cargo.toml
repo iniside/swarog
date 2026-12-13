@@ -63,6 +63,9 @@ async-trait = { workspace = true }
 tracing = { workspace = true }
 # The New repository action's random repository and default-branch ids.
 rand = { workspace = true }
+# A blob read over storage `Get`: LZ4 raw blocks and Zstd frames (`fragment.rs`).
+lz4_flex = { workspace = true }
+ruzstd = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

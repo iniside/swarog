@@ -2335,10 +2335,12 @@ async fn the_bridge_without_a_delete_intent_may_not_unregister() {
 }
 
 mod admin;
+mod blobs;
 mod bridge_config;
 mod default_role;
 mod event_log;
 mod fake_lore;
+mod fake_storage;
 mod leader;
 mod locks;
 mod lore_client;

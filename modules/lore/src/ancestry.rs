@@ -193,7 +193,7 @@ impl Pages<'_> {
             let page = page
                 .map_err(|e| Error::unavailable(format!("{e:#}")))?
                 .ok_or_else(|| Error::internal(format!("lore: loreserver knows no revision {}", to_hex(signature))))?;
-            for Revision { signature: listed, state } in page {
+            for Revision { signature: listed, state, .. } in page {
                 let Ok(listed) = Signature::try_from(listed.as_slice()) else { continue };
                 if !self.verified.contains_key(&listed) {
                     self.states.entry(listed).or_insert(state);

@@ -1,5 +1,6 @@
 //! lore's gRPC client to loreserver over one channel: the bridge's `BranchList` and lock `Query`
-//! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet`, `RevisionList` and `RepositoryGet`; the admin
+//! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet`, `RevisionList` and `RepositoryGet`; storage `Get` of
+//! whole blobs; the admin
 //! provider's force `Unlock`, legacy `BranchProtect`/`BranchUnprotect`, `RepositoryCreate` and
 //! `ServerInfo`. Every call but
 //! `ServerInfo` carries the service token as its bearer, and every call on a repository names it in
@@ -10,6 +11,7 @@
 //!
 //! [`health`] is the one HTTP call: `GET /health_check` on loreserver's HTTP listener.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
@@ -17,8 +19,10 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use anyhow::Context as _;
 use async_trait::async_trait;
 use hyper_util::rt::TokioIo;
+use lore_wire::lore::model::v1::Address;
 use lore_wire::lore::notification::notification_service_client::NotificationServiceClient;
 use lore_wire::lore::notification::{Event, SubscribeRequest};
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
@@ -27,6 +31,8 @@ use lore_wire::lore::revision::v1::{
 };
 use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
 use lore_wire::lore::repository::v1::{repository_get_request, RepositoryCreateRequest, RepositoryDeleteRequest, RepositoryGetRequest};
+use lore_wire::lore::storage::v1::storage_service_client::StorageServiceClient;
+use lore_wire::lore::storage::v1::GetResponse;
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
 use lore_wire::urc::lock::{QueryRequest, Resource, UnlockRequest};
 use lore_wire::urc::model::{BranchProtectRequest, BranchUnprotectRequest};
@@ -44,6 +50,7 @@ use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Streaming};
 
 use crate::bridge::{Bridge, BridgeConfig, HealthTarget, Secret};
+use crate::fragment;
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
@@ -92,10 +99,12 @@ pub(crate) struct NewRepository {
     pub(crate) default_branch_name: String,
 }
 
-/// One revision of a `RevisionList` page: its signature and its serialized state header.
+/// One revision of a `RevisionList` page: its signature, the hash of its metadata blob and its
+/// serialized state header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Revision {
     pub(crate) signature: Vec<u8>,
+    pub(crate) metadata: Vec<u8>,
     pub(crate) state: Vec<u8>,
 }
 
@@ -305,9 +314,63 @@ impl LoreClient {
         Ok(items.map(|items| {
             items
                 .into_iter()
-                .map(|item| Revision { signature: item.signature.to_vec(), state: item.state.to_vec() })
+                .map(|item| Revision {
+                    signature: item.signature.to_vec(),
+                    metadata: item.metadata.to_vec(),
+                    state: item.state.to_vec(),
+                })
                 .collect()
         }))
+    }
+
+    /// The content of the blob `hash` of `repository`, as [`Self::fetch_blobs`] reads it.
+    pub(crate) async fn fetch_blob(&self, repository: &RepositoryId, hash: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
+        let mut blobs = self.fetch_blobs(repository, &[hash.to_vec()]).await?;
+        Ok(blobs.pop().flatten())
+    }
+
+    /// The content of each blob of `hashes`, in their order, read over one `Get` stream with an
+    /// empty addressing context; `None` for a blob loreserver does not hold (`NOT_FOUND`) or holds
+    /// in a form lore does not read ([`fragment::decode`]). loreserver answers in any order, each
+    /// answer naming its address.
+    pub(crate) async fn fetch_blobs(
+        &self,
+        repository: &RepositoryId,
+        hashes: &[Vec<u8>],
+    ) -> anyhow::Result<Vec<Option<Vec<u8>>>> {
+        if hashes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut wanted: Vec<&[u8]> = hashes.iter().map(Vec::as_slice).collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let wanted = &wanted;
+        let answers = self
+            .authorized("Get", |token| async move {
+                let addresses: Vec<Address> = wanted
+                    .iter()
+                    .map(|hash| Address { hash: Bytes::copy_from_slice(hash), context: Bytes::new() })
+                    .collect();
+                let request = self.request(futures::stream::iter(addresses), Some(repository), &token, Some(self.deadline))?;
+                let mut stream = StorageServiceClient::new(self.channel.clone()).get(request).await?.into_inner();
+                let mut answers: HashMap<Vec<u8>, GetResponse> = HashMap::new();
+                while answers.len() < wanted.len() {
+                    let Some(answer) = stream.message().await? else { break };
+                    let hash = answer.address.as_ref().map(|address| address.hash.to_vec()).unwrap_or_default();
+                    if wanted.binary_search(&hash.as_slice()).is_ok() {
+                        answers.insert(hash, answer);
+                    }
+                }
+                Ok(answers)
+            })
+            .await?;
+        hashes
+            .iter()
+            .map(|hash| match answers.get(hash.as_slice()) {
+                Some(answer) => blob_of(hash, answer),
+                None => anyhow::bail!("lore: Get: the stream ended before blob {} was answered", to_hex(hash)),
+            })
+            .collect()
     }
 
     /// loreserver's version, features, settings and host. `ServerInfo` needs no token and no
@@ -410,6 +473,25 @@ impl LoreReads for LoreClient {
 }
 
 /// `status` as the [`Answered`] error of the call `what`.
+/// One `Get` answer's blob: a per-item status other than `OK` decides it before its fragment is read.
+fn blob_of(hash: &[u8], answer: &GetResponse) -> anyhow::Result<Option<Vec<u8>>> {
+    if let Some(status) = answer.status.as_ref().filter(|status| status.code != Code::Ok as u32) {
+        if status.code == Code::NotFound as u32 {
+            return Ok(None);
+        }
+        let code = Code::from(status.code as i32);
+        anyhow::bail!("lore: Get {}: {code:?}: {}", to_hex(hash), status.message);
+    }
+    let fragment = answer
+        .fragment
+        .ok_or_else(|| anyhow::anyhow!("lore: Get {}: an answer without its fragment", to_hex(hash)))?;
+    let blob = fragment::decode(&fragment, &answer.payload).with_context(|| format!("lore: Get {}", to_hex(hash)))?;
+    if blob.is_none() {
+        tracing::warn!(hash = %to_hex(hash), flags = fragment.flags, "lore: a blob stored in a form lore does not read");
+    }
+    Ok(blob)
+}
+
 pub(crate) fn answered(what: &str, status: &tonic::Status) -> Answered {
     Answered {
         code: status.code(),

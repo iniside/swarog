@@ -60,7 +60,12 @@ fn revisions_over(addr: Option<std::net::SocketAddr>) -> LoreRevisions {
 #[tokio::test]
 async fn branch_get_and_revision_list_carry_partition_bearer_and_deadline() {
     let (fake, addr) = serve_fake().await;
-    let item = RevisionItem { number: 4, signature: b"sig-4".to_vec().into(), state: b"state-4".to_vec().into(), ..Default::default() };
+    let item = RevisionItem {
+        number: 4,
+        signature: b"sig-4".to_vec().into(),
+        metadata: b"meta-4".to_vec().into(),
+        state: b"state-4".to_vec().into(),
+    };
     fake.state.lock().unwrap().revisions = vec![item];
     let config = http_config(addr);
     let lore = LoreClient::new(&config, Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config))).unwrap();
@@ -68,7 +73,7 @@ async fn branch_get_and_revision_list_carry_partition_bearer_and_deadline() {
     let main = lore.branch_get(&REPO, &MAIN).await.unwrap();
     assert_eq!(main, Some(Branch { id: MAIN.to_vec(), name: "main".into(), head: HEAD_A.to_vec() }));
     let page = lore.revision_list(&REPO, b"sig-4").await.unwrap();
-    assert_eq!(page, Some(vec![Revision { signature: b"sig-4".to_vec(), state: b"state-4".to_vec() }]));
+    assert_eq!(page, Some(vec![Revision { signature: b"sig-4".to_vec(), metadata: b"meta-4".to_vec(), state: b"state-4".to_vec() }]));
     assert_eq!(lore.revision_list(&REPO, b"sig-5").await.unwrap(), None, "an unknown revision");
 
     let starts: Vec<_> = [b"sig-4", b"sig-5"].map(|anchor| Some(Start::Signature(anchor.to_vec().into()))).into();

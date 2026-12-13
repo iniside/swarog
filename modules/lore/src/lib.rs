@@ -95,6 +95,7 @@ mod catalog;
 mod client;
 mod default_role;
 mod event_log;
+mod fragment;
 mod grpc;
 mod leader;
 mod locks;

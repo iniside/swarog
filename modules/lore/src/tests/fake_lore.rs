@@ -1,6 +1,6 @@
 //! A fake loreserver for the client's tests: lore-wire's server side of `RevisionService`,
 //! `LockService`, `NotificationService`, `RepositoryService`, `urc.rpc.AdminService` and the legacy
-//! `urc.rpc.RevisionService` on a loopback HTTP/2 listener, in clear or over TLS. It records each
+//! `urc.rpc.RevisionService`, with `StorageService` from `fake_storage.rs`, on a loopback HTTP/2 listener, in clear or over TLS. It records each
 //! call's scheme, partition, bearer and `grpc-timeout`, and answers `UNAUTHENTICATED` to a bearer
 //! other than the accepted one, except on `ServerInfo`, which needs no token.
 
@@ -125,6 +125,12 @@ pub(super) struct FakeState {
     pub(super) repository_answer: Option<tonic::Code>,
     /// The repositories `RepositoryGet` knows by id; any other is `NOT_FOUND`.
     pub(super) repositories: Vec<WireRepository>,
+    /// The blobs storage `Get` answers by hash ([`super::fake_storage`]).
+    pub(super) blobs: HashMap<Vec<u8>, super::fake_storage::Blob>,
+    /// Hashes storage `Get` answers this per-item code to.
+    pub(super) item_errors: Vec<(Vec<u8>, tonic::Code)>,
+    /// The address of each storage `Get` request, in arrival order.
+    pub(super) got: Vec<lore_wire::lore::model::v1::Address>,
 }
 
 #[derive(Clone, Default)]
@@ -240,7 +246,7 @@ impl FakeLore {
     }
 
     /// Records the call and refuses a bearer other than the accepted one.
-    fn check<M>(&self, method: &'static str, request: &Request<M>) -> Result<(), GrpcStatus> {
+    pub(super) fn check<M>(&self, method: &'static str, request: &Request<M>) -> Result<(), GrpcStatus> {
         if self.record(method, request) {
             Ok(())
         } else {
@@ -278,6 +284,7 @@ impl FakeLore {
         use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
         use lore_wire::urc::rpc::admin_service_server::SERVICE_NAME as ADMIN;
         use lore_wire::urc::rpc_legacy::revision_service_server::SERVICE_NAME as LEGACY_REVISION;
+        use lore_wire::lore::storage::v1::storage_service_server::{StorageServiceServer, SERVICE_NAME as STORAGE};
         axum::Router::new()
             .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
             .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(self.clone()))
@@ -285,6 +292,7 @@ impl FakeLore {
             .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
             .route_service(&format!("/{ADMIN}/{{*method}}"), AdminServiceServer::new(self.clone()))
             .route_service(&format!("/{LEGACY_REVISION}/{{*method}}"), LegacyRevisionServiceServer::new(self.clone()))
+            .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()))
     }
 
     /// Serves the fake on a loopback port, over TLS when `tls` is set.
