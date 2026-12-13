@@ -16,9 +16,6 @@ use crate::{emit, Ctx, Fail};
 struct Project {
     id: String,
     key: String,
-    /// The linked Lore repository, empty when unlinked.
-    #[serde(default)]
-    repository: String,
 }
 
 /// `trackerapi::ProjectPage` as sent.
