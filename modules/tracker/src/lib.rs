@@ -56,6 +56,9 @@ mod review_links;
 mod schema;
 mod service;
 mod store;
+// Read by the commit store of the next step.
+#[allow(dead_code)]
+mod trailers;
 mod vocabulary;
 mod vocabulary_schema;
 mod vocabulary_store;
@@ -103,6 +106,8 @@ mod repository_tests;
 mod service_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod trailers_tests;
 #[cfg(test)]
 mod vocabulary_tests;
 
