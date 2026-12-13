@@ -385,6 +385,7 @@ fn manifest_declares_only_the_actions_the_portal_can_refuse() {
         ids,
         [
             "create-account",
+            "create-agent",
             "create-client",
             "delete-account",
             "delete-client",
@@ -523,6 +524,12 @@ async fn operator_suspend_and_enable_cover_agents_and_show_in_the_panels() {
     let agent_profile = format!("{:?}", admin.panel(user_query("profile", &agent.id)).await.unwrap().primitive);
     let tab = admin.panel(user_query("agents", &pid)).await.unwrap();
     let agent_tab = admin.panel(user_query("agents", &agent.id)).await.unwrap();
+    let count_of = |p: PanelBody| match p.primitive {
+        Primitive::Cell(c) => c.value,
+        other => panic!("{other:?}"),
+    };
+    let agents_count = count_of(admin.panel(user_query("tab.agents-count", &pid)).await.unwrap());
+    let agent_count = count_of(admin.panel(user_query("tab.agents-count", &agent.id)).await.unwrap());
     let by_status = |kind: Option<&str>, status: &str| {
         let mut q = users_query(Some("AdmSusp"), None, None);
         q.params.insert("status".to_string(), status.to_string());
@@ -559,7 +566,16 @@ async fn operator_suspend_and_enable_cover_agents_and_show_in_the_panels() {
     assert!(agent_header.contains("agent") && agent_header.contains("suspended"), "{agent_header}");
     assert!(agent_profile.contains("Agent of") && agent_profile.contains("AdmSusp#"), "{agent_profile}");
     assert_eq!(tab.meta.as_deref(), Some("1 of 32"));
-    assert_eq!(table(tab).rows.len(), 1);
+    let agents_table = table(tab);
+    assert_eq!(agents_table.rows.len(), 1);
+    assert_eq!(agents_table.columns.len(), 5, "the trailing Open user column");
+    let row = &agents_table.rows[0];
+    assert_eq!(row.cells[4].value, "Open user");
+    assert!(matches!(&row.cells[4].link, Some(Link::Entity(e)) if e.id == agent.id));
+    assert_eq!(row.cells[3].value, "suspended");
+    assert_eq!(row.cells[3].more[0].value, "parent (parent suspended)");
+    assert_eq!(agents_count, "1");
+    assert_eq!(agent_count, "0", "an agent owns none");
     assert_eq!(agent_tab.meta.as_deref(), Some("0 of 32"), "an agent owns none");
     assert!(suspended_rows.contains(&pid) && suspended_rows.contains(&agent.id));
     assert!(active_agents.is_empty());

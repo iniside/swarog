@@ -50,6 +50,7 @@ const FACT_JOINED: &str = "fact.joined";
 const FACT_PARENT: &str = "fact.parent";
 const FACT_SUSPENDED: &str = "fact.suspended";
 const AGENTS: &str = "agents";
+const AGENTS_COUNT: &str = "tab.agents-count";
 const PROFILE: &str = "profile";
 const IDENTITIES: &str = "identities";
 const SESSIONS: &str = "sessions";
@@ -57,6 +58,7 @@ const LABEL: &str = "label";
 const LABEL_CLIENT: &str = "label.client";
 
 const SUSPEND: &str = "suspend";
+const CREATE_AGENT: &str = "create-agent";
 const DELETE_ACCOUNT: &str = "delete-account";
 const SUSPEND_HEADER: &str = "suspend-header";
 const ENABLE: &str = "enable";
@@ -108,6 +110,18 @@ const STATUS_SUSPENDED: &str = "suspended";
 
 fn kind_of(state: &AccountState) -> &'static str {
     if state.is_agent() { AGENT_KIND } else { ACCOUNT_KIND }
+}
+
+/// The Agents table's Status cell: the badge, and while suspended who holds it, as the mockup
+/// draws it ("operator", "parent", with " (parent suspended)" when its parent's row is the cause).
+fn agent_status_cell(state: &AccountState) -> Cell {
+    let badge = text(CellKind::Badge, status_of(state));
+    if !state.suspended() {
+        return badge;
+    }
+    let who = if state.own_suspension.is_some() { "operator" } else { "parent" };
+    let note = if state.parent_suspension.is_some() { format!("{who} (parent suspended)") } else { who.to_string() };
+    Cell { row: true, more: vec![text(CellKind::Muted, note)], ..badge }
 }
 
 fn status_of(state: &AccountState) -> &'static str {
@@ -958,6 +972,14 @@ fn manifest() -> Manifest {
                 None,
             ),
             agents_tab(),
+            contribution(
+                AGENTS_COUNT,
+                Point::EntityTabCount { kind: KIND.to_string(), tab: AGENTS.to_string() },
+                0,
+                "Agents",
+                "",
+                None,
+            ),
             tab(PROFILE, order::user_tab::ACCOUNTS_PROFILE, "Profile"),
             tab(IDENTITIES, order::user_tab::ACCOUNTS_IDENTITIES, "Linked identities"),
             tab(SESSIONS, order::user_tab::ACCOUNTS_SESSIONS, "Active sessions"),
@@ -1015,6 +1037,19 @@ fn manifest() -> Manifest {
                     false,
                     plain,
                     Then::Confirm(enable_spec("Enable the account?".to_string(), Vec::new())),
+                )
+            },
+            // The mockup draws the button but no operator path creates an agent yet.
+            ActionDecl {
+                when_empty: true,
+                ..not_implemented(
+                    CREATE_AGENT,
+                    ActionPoint::PanelTool(AGENTS.to_string()),
+                    "Create agent…",
+                    "plus",
+                    10,
+                    false,
+                    plain,
                 )
             },
             // NEW: deletion is the user's own two-step flow, with no operator path.
@@ -1173,6 +1208,16 @@ impl AccountsAdmin {
         })
     }
 
+    /// The Agents tab's count: the user's agents, 0 for an agent (it owns none), so the count
+    /// always draws.
+    async fn agents_count(&self, req: &PanelQuery) -> Result<Primitive, Error> {
+        let id = user_id(req)?;
+        let store = &self.svc.store;
+        let mut conn = store.pool.acquire().await.map_err(internal)?;
+        let agents = store.agents_of_tx(&mut conn, id).await.map_err(internal)?;
+        Ok(Primitive::Cell(text(CellKind::Number, agents.len().to_string())))
+    }
+
     /// The agents of the page's user, with "n of 32" as the meta; a user that is itself an agent
     /// owns none.
     async fn agents_tab(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
@@ -1205,7 +1250,11 @@ impl AccountsAdmin {
                         agent,
                         text(CellKind::Mono, a.handle.clone()),
                         text(CellKind::Muted, a.created_at.clone()),
-                        text(CellKind::Badge, status_of(&state)),
+                        agent_status_cell(&state),
+                        Cell {
+                            link: Some(Link::Entity(user_ref(&a.id))),
+                            ..text(CellKind::Text, "Open user")
+                        },
                     ],
                     highlight: false,
                     item: None,
@@ -1220,6 +1269,7 @@ impl AccountsAdmin {
                 column("handle", "Handle", CellKind::Mono),
                 column("created", "Created", CellKind::Muted),
                 column("status", "Status", CellKind::Badge),
+                column("open", "", CellKind::Text),
             ],
             page: PageInfo { next_cursor: None, size: rows.len() as u32, total: Some(rows.len() as u64) },
             rows,
@@ -1879,6 +1929,7 @@ impl Provider for AccountsAdmin {
             FACT_PARENT => self.fact_parent(&req).await.map(PanelBody::new),
             FACT_SUSPENDED => self.fact_suspended(&req).await.map(PanelBody::new),
             AGENTS => self.agents_tab(&req).await,
+            AGENTS_COUNT => self.agents_count(&req).await.map(PanelBody::new),
             PROFILE => self.profile(&req).await.map(PanelBody::new),
             IDENTITIES => self.identities(&req).await,
             SESSIONS => self.sessions(&req).await,

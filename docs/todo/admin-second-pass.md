@@ -1,6 +1,6 @@
 # Admin second pass
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 The admin redesign ships mockup elements the backend cannot back as deterministic fakes
 (`// FAKE: <why>`, plan R1) and not-yet-possible actions as `implemented: false`, rendered
@@ -277,6 +277,22 @@ gaps go to the next iteration.
   (Step 23) in its page's accept file. Mockup: pages-platform.js:101-102. No carrier
   draws an unsaved change against the stored revision (step 23 checklist D6). Closed by:
   a diff-preview carrier on the form or timeline; then delete the accept line.
+- [ ] **Users: Suspend and Enable shown by state**
+  Agent-accounts step 9b. The mockup shows Suspend on an active user and Enable on a suspended
+  one (pages-core.js Users page, `when`); `ActionDecl` has no per-entity condition, so
+  `modules/accounts/src/admin.rs` declares both and the one that does not apply answers NoOp.
+  Closed by: a state condition on `ActionDecl` evaluated by the provider per entity or row;
+  then declare one action per state.
+- [ ] **Users: Agents tab hidden for an agent**
+  Agent-accounts step 9b. The mockup hides the Agents tab on an agent page (`kind !== "agent"`);
+  an `EntityTab` contribution has no per-entity condition, so the tab is declared for every
+  account (an agent sees "No agents" and a 0 count). Closed by: a per-entity visibility
+  condition on `Point::EntityTab`; then hide the tab for an agent.
+- [ ] **Users: Create agent action has no backend**
+  Agent-accounts step 9b. `create-agent` on the Agents panel is `implemented: false` (drawn
+  disabled; the mockup's button is only a toast): no operator path creates an agent, only the
+  parent through `AgentAccounts::create_agent`. Closed by: an operator create-agent form
+  creating an agent for the bound user; then set `implemented: true`.
 
 ## Mail nav counter with only parked rows
 
