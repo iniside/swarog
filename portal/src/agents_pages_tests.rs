@@ -1,7 +1,9 @@
 //! The my agents page end to end over the fake gateway: the list (one GET `accounts.listAgents` on the session's
 //! bearer) with every row state and its one action, the shell-quoted session command, "n of 32" with Create disabled at
 //! the limit, the empty list; the Create, Disable, Enable and typed-handle Delete forms (CSRF first, one op call, 303 to
-//! the page, a refusal's banner); and a refused list told apart by its body: an agent caller, the API-key policy.
+//! the page, a refusal's banner, the module's refusals the fake does not decide, an unavailable accounts and the API-key
+//! policy on a form, the delete reading the list once); and a refused list told apart by its body: an agent caller, the
+//! API-key policy.
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
@@ -232,12 +234,71 @@ fn the_session_command_single_quotes_the_handle() {
 }
 
 #[test]
-fn create_refusals_without_a_fake_rule_have_their_own_banners() {
-    let (status, banner) = refusal(&OpError::Invalid("display name too long".into()), "Creating an agent").unwrap();
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(banner == crate::manage_pages::Banner::err("Display name is too long. Shorten the display name and try again."));
-    let (status, banner) = refusal(&OpError::Conflict("display name has no free handle".into()), "Creating an agent").unwrap();
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert!(banner == crate::manage_pages::Banner::err("No free handle: every handle for that display name is taken. Choose a different display name."));
+fn an_unauthorized_or_failed_op_is_no_banner() {
     assert!(refusal(&OpError::Unauthorized, "x").is_none() && refusal(&OpError::Failed("x".into()), "x").is_none());
+}
+
+/// The module's create refusals the fake does not decide (its byte cap and handle draw, `modules/accounts`
+/// `create_agent`) and an unavailable accounts, each a banner over the list with the name kept.
+#[tokio::test]
+async fn create_refusals_the_fake_does_not_decide_are_banners_over_the_list() {
+    let cases = [
+        (StatusCode::BAD_REQUEST, "display name too long", "Display name is too long. Shorten the display name and try again."),
+        (
+            StatusCode::CONFLICT,
+            "display name has no free handle",
+            "No free handle: every handle for that display name is taken. Choose a different display name.",
+        ),
+        (StatusCode::SERVICE_UNAVAILABLE, "accounts unavailable", "Creating an agent is unavailable right now. Try again later."),
+    ];
+    for (code, body, banner) in cases {
+        let f = fixture().await;
+        f.agent("Build helper", "none");
+        f.gateway.state.lock().unwrap().agents_write_status = Some((code, body.to_string()));
+        let (status, _, page) = f.agents_post("/agents/create", "display_name=One+more", true).await;
+        assert_eq!(status, code, "{body}: {page}");
+        assert!(page.contains(banner), "{body}: {page}");
+        assert!(page.contains("Agents you own. 1 of 32.") && page.contains("Build helper"), "the list is shown: {page}");
+        assert!(page.contains(r#"value="One more""#), "the name sent stays: {page}");
+        let creates = f.agent_calls().into_iter().filter(|c| c.method == "POST").count();
+        assert_eq!(creates, 1, "{body}: the op is sent once");
+    }
+}
+
+#[tokio::test]
+async fn a_form_the_api_key_policy_refuses_says_rerun_the_installer_over_the_list() {
+    let f = fixture().await;
+    let (id, _) = f.agent("Build helper", "none");
+    f.gateway.state.lock().unwrap().agents_write_status = Some((StatusCode::FORBIDDEN, "api key policy forbids this operation".to_string()));
+    let (status, _, page) = f.agents_post("/agents/disable", &format!("agent_id={id}"), true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{page}");
+    assert!(page.contains("Refused by the API-key policy") && page.contains("Rerun the installer to refresh it"), "{page}");
+    assert!(page.contains("Agents you own. 1 of 32.") && page.contains("Build helper"), "the list is shown: {page}");
+}
+
+/// The delete's own list read is the only one: a refused read is one banner, a not-listed id or a mismatched handle is
+/// shown over that same read.
+#[tokio::test]
+async fn delete_reads_the_list_once_whatever_refuses_it() {
+    let lists = |f: &Fixture| f.agent_calls().into_iter().filter(|c| c.method == "GET" && c.path == "/accounts/agents").count();
+    let f = fixture().await;
+    let (id, handle) = f.agent("Build helper", "none");
+    f.gateway.state.lock().unwrap().status = Some((StatusCode::SERVICE_UNAVAILABLE, String::new()));
+    let (status, _, page) = f.agents_post("/agents/delete", &format!("agent_id={id}&confirm_name={}", encoded(&handle)), true).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{page}");
+    assert_eq!(page.matches("unavailable right now").count(), 1, "one banner: {page}");
+    assert!(page.contains("Deleting the agent is unavailable right now. Try again later."), "{page}");
+    assert!(page.contains("Agents unknown"), "never an empty list: {page}");
+    assert_eq!(lists(&f), 1, "one list call: {:?}", f.agent_calls());
+    assert!(f.agent_calls().iter().all(|c| c.path != "/accounts/agents/delete"), "no delete is sent");
+
+    let f = fixture().await;
+    let (id, _) = f.agent("Build helper", "none");
+    let (status, _, page) = f.agents_post("/agents/delete", "agent_id=nope&confirm_name=x", true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{page}");
+    assert!(page.contains("That agent is not one of yours.") && page.contains("Build helper"), "{page}");
+    let (status, _, page) = f.agents_post("/agents/delete", &format!("agent_id={id}&confirm_name=x"), true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+    assert!(page.contains("Agents you own. 1 of 32."), "{page}");
+    assert_eq!(lists(&f), 2, "one list call per form: {:?}", f.agent_calls());
 }

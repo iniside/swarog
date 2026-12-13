@@ -135,10 +135,15 @@ fn refusal(error: &OpError, doing: &str) -> Option<(StatusCode, Banner)> {
                 other => Banner::err(format!("{doing} was refused: {other}")),
             },
         ),
-        OpError::NotFound => (StatusCode::NOT_FOUND, Banner::err("That agent is not one of yours. It may have been deleted.")),
+        OpError::NotFound => (StatusCode::NOT_FOUND, not_yours()),
         OpError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, Banner::err(format!("{doing} is unavailable right now. Try again later."))),
         OpError::Unauthorized | OpError::Failed(_) => return None,
     })
+}
+
+/// The banner of an agent id the caller's list does not hold.
+fn not_yours() -> Banner {
+    Banner::err("That agent is not one of yours. It may have been deleted.")
 }
 
 /// The page with `banner` over it, answered with `status` (a refused list answers its own).
@@ -146,12 +151,25 @@ async fn render(portal: &Portal, session: &Session, banner: Option<Banner>, stat
     let token = token(session).await;
     let agents = portal.gateway.agents(&token);
     let (listed, user) = tokio::join!(agents.list(), signed_in(portal, Some(session)));
+    listed_page(portal, session, Listed { listed, user, listing: "Listing your agents" }, banner, status, kept).await
+}
+
+/// A list already read: its outcome, the signed-in user, and what a refusal of it says was being done.
+struct Listed<'a> {
+    listed: Result<Vec<AgentSummary>, OpError>,
+    user: Option<crate::views::User>,
+    listing: &'a str,
+}
+
+/// The page over the list `read`, with `banner` over it, answered with `status` (a refused list answers its own).
+async fn listed_page(portal: &Portal, session: &Session, read: Listed<'_>, banner: Option<Banner>, status: StatusCode, kept: Kept) -> Response {
+    let Listed { listed, user, listing } = read;
     let mut banners: Vec<Banner> = banner.into_iter().collect();
     let mut status = status;
     let rows = match listed {
         Ok(listed) => Some(listed.into_iter().map(Row::of).collect::<Vec<_>>()),
         Err(error) => {
-            let Some((refused, shown)) = refusal(&error, "Listing your agents") else {
+            let Some((refused, shown)) = refusal(&error, listing) else {
                 return failed(portal, Some(session), &BrowseError::from(error)).await;
             };
             tracing::warn!("the agents of {} were not listed: {error}", session.user_id);
@@ -261,7 +279,8 @@ async fn enable(State(portal): State<Arc<Portal>>, Extension(session): Extension
 }
 
 /// Deletes the agent the form names once the typed handle is its handle, read from the caller's list; a mismatch is
-/// the page with the delete form still open.
+/// the page with the delete form still open. A refusal before the delete is sent shows that one list read, never a
+/// second one.
 async fn delete(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>, Form(form): Form<DeleteForm>) -> Response {
     if let Some(refused) = csrf_refused(&session, form.csrf.as_deref(), "deleting an agent") {
         return refused;
@@ -269,20 +288,30 @@ async fn delete(State(portal): State<Arc<Portal>>, Extension(session): Extension
     let token = token(&session).await;
     let agents = portal.gateway.agents(&token);
     let doing = "Deleting the agent";
-    let listed = match agents.list().await {
-        Ok(listed) => listed,
-        Err(error) => return answered(&portal, &session, Err::<(), _>(error), doing, Kept::default()).await,
+    let (listed, user) = tokio::join!(agents.list(), signed_in(&portal, Some(&session)));
+    let found = listed.as_ref().ok().and_then(|rows| rows.iter().find(|agent| agent.id == form.agent_id));
+    let (id, handle) = match found {
+        Some(agent) => (agent.id.clone(), agent.handle.clone()),
+        None => {
+            let (banner, status) = match &listed {
+                Ok(_) => {
+                    tracing::warn!("{doing} for {} refused: agent {} is not listed", session.user_id, form.agent_id);
+                    (Some(not_yours()), StatusCode::NOT_FOUND)
+                }
+                Err(_) => (None, StatusCode::OK),
+            };
+            let read = Listed { listed, user, listing: doing };
+            return listed_page(&portal, &session, read, banner, status, Kept::default()).await;
+        }
     };
-    let Some(agent) = listed.into_iter().find(|agent| agent.id == form.agent_id) else {
-        return answered(&portal, &session, Err::<(), _>(OpError::NotFound), doing, Kept::default()).await;
-    };
-    if form.confirm_name != agent.handle {
-        tracing::warn!("the delete of agent {} refused: the typed handle is not its handle", agent.id);
-        let banner = Banner::err(format!("Type the handle {} exactly to delete this agent.", agent.handle));
-        let kept = Kept { deleting: agent.id, confirm: form.confirm_name, ..Kept::default() };
-        return render(&portal, &session, Some(banner), StatusCode::BAD_REQUEST, kept).await;
+    if form.confirm_name != handle {
+        tracing::warn!("the delete of agent {id} refused: the typed handle is not its handle");
+        let banner = Banner::err(format!("Type the handle {handle} exactly to delete this agent."));
+        let kept = Kept { deleting: id, confirm: form.confirm_name, ..Kept::default() };
+        let read = Listed { listed, user, listing: "Listing your agents" };
+        return listed_page(&portal, &session, read, Some(banner), StatusCode::BAD_REQUEST, kept).await;
     }
-    let sent = agents.delete(&agent.id).await;
+    let sent = agents.delete(&id).await;
     answered(&portal, &session, sent, doing, Kept::default()).await
 }
 

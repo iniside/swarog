@@ -1,7 +1,9 @@
 //! The agent account ops on the fake gateway, served from an in-memory list (`Agents`): `GET /accounts/agents`
 //! (`accounts.listAgents`), `POST /accounts/agents` (`accounts.createAgent`) and `POST /accounts/agents/disable`,
 //! `.../enable` and `.../delete`. Every agent is the caller's. It keeps the module's rules: a blank name is Invalid,
-//! a create at the limit Conflict, an unknown id NotFound and an enable of an operator's suspension Forbidden.
+//! a create at the limit Conflict, an unknown id NotFound and an enable of an operator's suspension Forbidden; a too-long
+//! name and a name with no free handle are not kept (the module's byte cap and handle draw), so a test answers them
+//! through `agents_write_status`.
 
 use axum::extract::State as Extract;
 use axum::http::{StatusCode, Uri};
@@ -143,8 +145,10 @@ async fn delete(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(
 }
 
 fn write(fake: &FakeGateway, uri: Uri, head: &Head, body: &Value, op: fn(&mut Agents, &Value) -> Answer) -> Response {
-    if let Some(status) = record(fake, uri.path().to_string(), head, body) {
+    let status = record(fake, uri.path().to_string(), head, body);
+    let mut state = fake.state.lock().unwrap();
+    if let Some(status) = status.or_else(|| state.agents_write_status.clone()) {
         return status.into_response();
     }
-    answer(op(&mut fake.state.lock().unwrap().agents, body))
+    answer(op(&mut state.agents, body))
 }

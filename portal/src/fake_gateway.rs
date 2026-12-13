@@ -112,6 +112,9 @@ pub(crate) struct State {
     pub(crate) inbox: inbox::Inbox,
     /// The agents the agent account ops serve.
     pub(crate) agents: accounts::Agents,
+    /// Every agent account write (create, disable, enable, delete) answers this status, with `body` as its text;
+    /// `accounts.listAgents` still answers.
+    pub(crate) agents_write_status: Option<(StatusCode, String)>,
     pub(crate) calls: Vec<Call>,
 }
 
