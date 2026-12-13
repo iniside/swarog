@@ -134,7 +134,8 @@ swarog_policy_same() {
   [ "$(tr ',' '\n' <<<"$1" | sort -u)" = "$(tr ',' '\n' <<<"$2" | sort -u)" ]
 }
 
-# swarog_portal_role_policy output role policy apikeysctl...: settles role after
+# swarog_portal_role_policy output role policy apikeysctl...: settles role (the
+# portal's lore-portal, the tracker CLI's tracker) after
 # the apikeysctl create-role that wrote output. A role created there, or one that
 # holds policy, is left; one holding another policy is set to policy by
 # `apikeysctl... set-policy`, compare-and-set on the stored policy output names (a
@@ -146,14 +147,14 @@ swarog_portal_role_policy() {
   if ! swarog_env_get stored "$output" stored_policy; then
     echo "${SWAROG_INSTALLER:-portal}: created API key role $role"
   elif swarog_policy_same "$stored" "$policy"; then
-    echo "${SWAROG_INSTALLER:-portal}: API key role $role exists with the portal's policy, kept"
+    echo "${SWAROG_INSTALLER:-portal}: API key role $role exists with its policy, kept"
   else
     "$@" set-policy --name "$role" --from "$stored" --policy "$policy" >/dev/null || rc=$?
     if [ "$rc" != 0 ]; then
       _swarog_err "apikeysctl set-policy $role failed (exit $rc)"
       return 1
     fi
-    echo "${SWAROG_INSTALLER:-portal}: API key role $role held the policy '$stored'; set to the portal's '$policy'"
+    echo "${SWAROG_INSTALLER:-portal}: API key role $role held the policy '$stored'; set to '$policy'"
   fi
 }
 

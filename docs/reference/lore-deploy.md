@@ -46,12 +46,13 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    the gRPC host), `LORE_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lore`. The answer for
    `LORE_DEFAULT_GLOBAL_ROLE` is appended when the file holds none (a file from an older run gets it on a re-run);
    no key it holds is rewritten.
-4. Starts `swarog.service`, then creates four OIDC clients with `accountsctl create-client` and records them in
+4. Starts `swarog.service`, then creates five OIDC clients with `accountsctl create-client` and records them in
    `/etc/swarog/clients.conf` (mode 600): the Lore CLI (public, device code, audience `lore-cli`), the portal
    (confidential, redirect `https://<lore-domain>/callback`, audience `swarog`: it calls the gateway's lore user
    ops with its login token), the bridge (confidential, `client_credentials`) and the anonymous browsing client (confidential,
    `client_credentials`, default audience `LORE_AUDIENCE`, no global role: lore's admin visibility toggle grants it
-   per repository). A client is created only when
+   per repository) and the tracker CLI (public, device code and `refresh_token`, audience `swarog`: it calls the
+   gateway's tracker and accounts agent user ops). A client is created only when
    the id stored in `clients.conf` no longer exists (`accountsctl client-exists`). An existing client whose
    audience is not the one above (a portal client from an older run has `lore-cli`) stops the run with its id: the
    installer never edits a client, so delete it on the admin's OIDC clients page and re-run, which creates a new one.
@@ -65,7 +66,11 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    `apikeysctl set-policy --from <the stored policy>`, the old one printed; a role edited between the two calls is
    refused and the run stops. Then, only when `portal.env` holds no
    `PORTAL_API_KEY`, creates one key `lore-portal-<UTC timestamp>` under it with `apikeysctl create-key --out` into a
-   0700 temp directory (the secret never reaches argv or the terminal).
+   0700 temp directory (the secret never reaches argv or the terminal). The same for the tracker CLI: the role
+   `tracker` with every `auth = "user"` op of `trackerapi` plus the six `accounts` agent ops
+   (`SWAROG_TRACKER_API_POLICY` in `scripts/lib/tracker.sh`, checked by `apikeysctl`'s tests), reset the same way,
+   and, only when `/etc/swarog/tracker-cli.key` holds none, one key `tracker-<UTC timestamp>` written there alone
+   (mode 600). The run ends by printing the `tracker profile add` command naming the tracker CLI's client id.
 7. Writes `/etc/swarog/portal.env` (with `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET`, the anonymous
    client, `PORTAL_GATEWAY_URL=http://127.0.0.1:8080` and `PORTAL_API_KEY`) and starts `swarog-portal.service` on `127.0.0.1:8081`. It sets
    `PORTAL_LORE_RESOURCE_TEMPLATE`, equal to Swarog's `LORE_RESOURCE_TEMPLATE`; the two must match, see
@@ -76,7 +81,7 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    discovery document and the portal's `/healthz` answer through Caddy, certificate issuance included.
 9. With `--admin`, `adminctl create-user`.
 
-Layout: `/etc/swarog/` holds `swarog.env`, `install.conf`, `clients.conf`, `portal.env`, `bridge.env` and, with a CA,
+Layout: `/etc/swarog/` holds `swarog.env`, `install.conf`, `clients.conf`, `portal.env`, `tracker-cli.key`, `bridge.env` and, with a CA,
 `lore-ca.pem`; the units are `swarog.service`, `swarog-portal.service` and `swarog-caddy.service`. Swarog and the portal
 run as user `swarog` and listen on 127.0.0.1 only; Caddy runs as user `caddy` and is the only listener on 80 and 443.
 
@@ -90,7 +95,7 @@ first. The Caddyfile is rewritten on every run.
 
 A re-run rebuilds, replaces the binaries, rewrites the units and the Caddyfile, keeps `swarog.env`, regenerates
 `portal.env` (carrying its `PORTAL_API_KEY` over, so no second key is created) and `bridge.env`, and creates a client
-only when its stored id is gone. A lost `portal.env` makes a new key; revoke the old `lore-portal-*` one on the API
+only when its stored id is gone. `tracker-cli.key` is kept the same way; a lost one makes a new `tracker-*` key. A lost `portal.env` makes a new key; revoke the old `lore-portal-*` one on the API
 keys page. To replace the portal's key, revoke it on the API keys page, delete `portal.env` and re-run: a kept
 `PORTAL_API_KEY` is not checked against the database. The domains and the gRPC URL cannot change: a run that gives
 other ones than `install.conf` or `swarog.env` records is refused. To change them, stop swarog, delete `swarog.env`, `install.conf`, `clients.conf` and

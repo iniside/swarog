@@ -176,7 +176,7 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
 }
 
 /// `value` as one POSIX shell word: as it is when it needs no quoting, else single-quoted.
-fn shell_word(value: &str) -> String {
+pub(crate) fn shell_word(value: &str) -> String {
     let plain = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.,:/#@=+%".contains(&b));
     if plain { value.to_string() } else { format!("'{}'", value.replace('\'', "'\\''")) }
 }

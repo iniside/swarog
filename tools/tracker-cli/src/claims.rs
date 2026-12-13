@@ -297,7 +297,8 @@ pub fn mine(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         lines.push("no claims".to_string());
     }
     if let Some(next) = answer["next"].as_str().filter(|next| !next.is_empty()) {
-        lines.push(format!("more: tracker mine --cursor {next}"));
+        let limit = args.value("limit")?.map(|limit| format!(" --limit {}", crate::items::shell_word(limit))).unwrap_or_default();
+        lines.push(format!("more: tracker mine{limit} --cursor {}", crate::items::shell_word(next)));
     }
     emit(ctx, out, &lines.join("\n"), &answer)
 }

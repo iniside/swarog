@@ -23,6 +23,10 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 loreapi = { workspace = true }
 reviewapi = { workspace = true }
 notificationsapi = { workspace = true }
+# The tracker user ops and the accounts agent ops, against which a test checks the policy it gives the tracker CLI's role.
+trackerapi = { workspace = true }
+accountsapi = { workspace = true }
+opsapi = { workspace = true }
 lifecycle = { workspace = true }
 testdb = { workspace = true }
 sha2 = { workspace = true }

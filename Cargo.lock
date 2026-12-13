@@ -268,16 +268,19 @@ dependencies = [
 name = "apikeysctl"
 version = "0.1.0"
 dependencies = [
+ "accountsapi",
  "apikeys",
  "base64 0.22.1",
  "lifecycle",
  "loreapi",
  "notificationsapi",
+ "opsapi",
  "reviewapi",
  "sha2 0.10.9",
  "sqlx",
  "testdb",
  "tokio",
+ "trackerapi",
 ]
 
 [[package]]

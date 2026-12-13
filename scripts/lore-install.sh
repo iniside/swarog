@@ -28,9 +28,10 @@
 # kept in /etc/swarog/install.conf and reused on a re-run, which rebuilds,
 # rewrites the units and the Caddyfile, keeps swarog.env, regenerates portal.env
 # (keeping its API key) and bridge.env, and creates an OIDC client only when its
-# stored id is gone and an API key only when portal.env holds none. It never edits
-# a client: one that differs is reported. The portal's API key role is set to the
-# portal's policy when it holds another one.
+# stored id is gone and an API key only when portal.env (the portal's) or
+# tracker-cli.key (the tracker CLI's) holds none. It never edits a client: one
+# that differs is reported. The API key roles lore-portal and tracker are set to
+# their policies when they hold others.
 # The domains and the gRPC URL cannot change without a wipe. Needs systemd,
 # rustup + cargo, a C linker, curl, tar, sha512sum and ss; installs Caddy
 # v2.11.9 (x86_64). Secrets are never put on argv or printed.
@@ -88,12 +89,15 @@ SWAROG_INSTALLER=lore-install
 . scripts/lib/portal.sh
 # shellcheck source=lib/proxy.sh
 . scripts/lib/proxy.sh
+# shellcheck source=lib/tracker.sh
+. scripts/lib/tracker.sh
 
 etc=/etc/swarog
 env_file="$etc/swarog.env"
 conf="$etc/install.conf"
 clients="$etc/clients.conf"
 portal_env="$etc/portal.env"
+tracker_key_file="$etc/tracker-cli.key"
 bridge_env="$etc/bridge.env"
 ca_copy="$etc/lore-ca.pem"
 bin=/opt/swarog/bin
@@ -327,9 +331,13 @@ ensure_client BRIDGE 1 swarog --name "Lore bridge" --confidential --grant client
 # with no audience, so the default audience is Lore's.
 ensure_client PUBLIC 1 swarog --name "Lore portal (anonymous)" --confidential --grant client_credentials \
   --default-audience "$lore_audience"
+# The tracker CLI signs in by the device grant and refreshes; its tokens carry
+# swarog, as it calls the gateway's tracker and accounts agent user ops.
+ensure_client TRACKER_CLI 0 swarog --name "Tracker CLI" --public --grant "$device_code" --grant refresh_token
 
-cli_id="" portal_id="" portal_secret="" bridge_id="" bridge_secret="" public_id="" public_secret=""
+cli_id="" tracker_cli_id="" portal_id="" portal_secret="" bridge_id="" bridge_secret="" public_id="" public_secret=""
 swarog_env_get cli_id "$clients" LORE_CLI_CLIENT_ID || die "no LORE_CLI_CLIENT_ID in $clients"
+swarog_env_get tracker_cli_id "$clients" TRACKER_CLI_CLIENT_ID || die "no TRACKER_CLI_CLIENT_ID in $clients"
 swarog_env_get portal_id "$clients" PORTAL_CLIENT_ID || die "no PORTAL_CLIENT_ID in $clients"
 swarog_env_get portal_secret "$clients" PORTAL_CLIENT_SECRET || die "no PORTAL_CLIENT_SECRET in $clients"
 swarog_env_get bridge_id "$clients" BRIDGE_CLIENT_ID || die "no BRIDGE_CLIENT_ID in $clients"
@@ -362,37 +370,67 @@ swarog_wait_http "swarog after the restart" "http://127.0.0.1:8080/readyz" "jour
 # (its secret is shown once, so portal.env carries it over). A role that exists
 # with another policy (an older install's, before an op was added) is set to the
 # portal's policy (swarog_portal_role_policy).
-portal_role=lore-portal
-out="$(umask 077 && mktemp "$etc/.apikeys.XXXXXX")"
-rc=0
-with_swarog_env "$bin/apikeysctl" create-role --name "$portal_role" --policy "$SWAROG_PORTAL_API_POLICY" >"$out" || rc=$?
-if [ "$rc" != 0 ]; then
+# ensure_api_role role policy: creates the API key role with policy, or sets an
+# existing one holding another policy to it (swarog_portal_role_policy).
+ensure_api_role() {
+  local role="$1" policy="$2" out rc=0
+  out="$(umask 077 && mktemp "$etc/.apikeys.XXXXXX")"
+  with_swarog_env "$bin/apikeysctl" create-role --name "$role" --policy "$policy" >"$out" || rc=$?
+  if [ "$rc" != 0 ]; then
+    rm -f "$out"
+    die "apikeysctl create-role $role failed (exit $rc)"
+  fi
+  swarog_portal_role_policy "$out" "$role" "$policy" with_swarog_env "$bin/apikeysctl" || rc=$?
   rm -f "$out"
-  die "apikeysctl create-role $portal_role failed (exit $rc)"
-fi
-swarog_portal_role_policy "$out" "$portal_role" "$SWAROG_PORTAL_API_POLICY" with_swarog_env "$bin/apikeysctl" || rc=$?
-rm -f "$out"
-[ "$rc" = 0 ] || exit 1
-api_key=""
-swarog_env_get api_key "$portal_env" PORTAL_API_KEY || api_key=""
-if [ -n "$api_key" ]; then
-  echo "lore-install: the portal's API key in $portal_env is kept"
-else
-  # A revoked key keeps its name, so each new key gets its own.
-  key_name="lore-portal-$(date -u +%Y%m%d%H%M%S)"
+  [ "$rc" = 0 ] || exit 1
+}
+
+# new_api_key OUTVAR role for: creates a key under role and puts its secret in
+# OUTVAR (never on argv or the terminal). A revoked key keeps its name, so each
+# new key gets its own: <role>-<UTC time>.
+new_api_key() {
+  local role="$2" key_name key_dir rc=0 secret=""
+  key_name="$role-$(date -u +%Y%m%d%H%M%S)"
   key_dir="$(umask 077 && mktemp -d "$etc/.apikey.XXXXXX")"
-  rc=0
-  with_swarog_env "$bin/apikeysctl" create-key --name "$key_name" --role "$portal_role" --out "$key_dir/key" \
+  with_swarog_env "$bin/apikeysctl" create-key --name "$key_name" --role "$role" --out "$key_dir/key" \
     >/dev/null || rc=$?
   if [ "$rc" != 0 ]; then
     rm -rf "$key_dir"
     die "apikeysctl create-key $key_name failed (exit $rc)"
   fi
-  IFS= read -r api_key <"$key_dir/key" || true
+  IFS= read -r secret <"$key_dir/key" || true
   rm -rf "$key_dir"
-  [ -n "$api_key" ] || die "apikeysctl create-key $key_name wrote no secret"
-  echo "lore-install: created API key $key_name under role $portal_role for the portal"
+  [ -n "$secret" ] || die "apikeysctl create-key $key_name wrote no secret"
+  printf -v "$1" '%s' "$secret"
+  echo "lore-install: created API key $key_name under role $role for $3"
+}
+
+portal_role=lore-portal
+ensure_api_role "$portal_role" "$SWAROG_PORTAL_API_POLICY"
+api_key=""
+swarog_env_get api_key "$portal_env" PORTAL_API_KEY || api_key=""
+if [ -n "$api_key" ]; then
+  echo "lore-install: the portal's API key in $portal_env is kept"
+else
+  new_api_key api_key "$portal_role" "the portal"
 fi
+
+# The tracker CLI's API key: the role tracker with every tracker user op plus the
+# accounts agent ops (SWAROG_TRACKER_API_POLICY), reset like the portal's, and
+# one key under it in tracker-cli.key, created only when that file holds none.
+# The file holds the secret alone, for `tracker profile add --api-key-file`.
+ensure_api_role tracker "$SWAROG_TRACKER_API_POLICY"
+tracker_key=""
+if [ -e "$tracker_key_file" ]; then
+  IFS= read -r tracker_key <"$tracker_key_file" || true
+fi
+if [ -n "$tracker_key" ]; then
+  echo "lore-install: the tracker CLI's API key in $tracker_key_file is kept"
+else
+  new_api_key tracker_key tracker "the tracker CLI"
+  printf '%s\n' "$tracker_key" | swarog_write_private "$tracker_key_file" || die "writing $tracker_key_file failed"
+fi
+unset tracker_key
 
 # The portal.
 swarog_portal_env "$swarog_domain" "$lore_domain" "$grpc_url" "$lore_host" "$ca_env" "$portal_id" "$portal_secret" \
@@ -443,6 +481,8 @@ echo "lore-install: Swarog:  https://$swarog_domain (admin: https://$swarog_doma
 echo "lore-install: portal:  https://$lore_domain"
 echo "lore-install: Swarog's /readyz check lore-bridge goes green only once loreserver runs with the settings below"
 echo "lore-install: the OIDC client ids and secrets are in $clients (mode 600)"
+echo "lore-install: the tracker CLI's API key is in $tracker_key_file (mode 600); a profile for it:"
+echo "lore-install:   $(swarog_tracker_profile_hint "$swarog_domain" "$tracker_cli_id" "$tracker_key_file")"
 echo
 echo "Apply to loreserver's config (and restart it), then log in with 'lore login lore://$lore_host':"
 echo

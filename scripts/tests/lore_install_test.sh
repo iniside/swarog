@@ -65,6 +65,8 @@ fi
 . "$lib/portal.sh"
 # shellcheck source=../lib/proxy.sh
 . "$lib/proxy.sh"
+# shellcheck source=../lib/tracker.sh
+. "$lib/tracker.sh"
 SWAROG_INSTALLER=lore_install_test
 perm_checked=1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) perm_checked=0 ;; esac
@@ -269,6 +271,34 @@ else
   fail "a failed set-policy: rc $rc, $log"
 fi
 stub_rc=0
+
+# The tracker CLI's role: the same settling under its own name and policy, which
+# names the six accounts agent ops, no public read and no op twice
+# (tools/apikeysctl's tests check it against the contracts).
+rm -f "$tmp/argv"
+printf 'stored_policy=%s\n' "$SWAROG_PORTAL_API_POLICY" >"$tmp/out"
+log="$(swarog_portal_role_policy "$tmp/out" tracker "$SWAROG_TRACKER_API_POLICY" apikeysctl_stub 2>&1)"
+rc=$?
+want="$(printf '%s\n' set-policy --name tracker --from "$SWAROG_PORTAL_API_POLICY" --policy "$SWAROG_TRACKER_API_POLICY")"
+expect "a tracker role holding another policy is set to the tracker's" "$rc $(cat "$tmp/argv" 2>/dev/null)" "0 $want"
+rm -f "$tmp/argv"
+printf 'stored_policy=%s\n' "$SWAROG_TRACKER_API_POLICY" >"$tmp/out"
+log="$(swarog_portal_role_policy "$tmp/out" tracker "$SWAROG_TRACKER_API_POLICY" apikeysctl_stub 2>&1)"
+if [ "$?" = 0 ] && [ ! -e "$tmp/argv" ]; then pass "a tracker role with its policy is kept"; else fail "a kept tracker role: $log"; fi
+tracker_ops="$(tr ',' '\n' <<<"$SWAROG_TRACKER_API_POLICY")"
+expect "the tracker policy names no op twice" "$(sort <<<"$tracker_ops" | uniq -d)" ""
+expect "the tracker policy's accounts ops are the six agent ops" "$(grep '^accounts\.' <<<"$tracker_ops" | sort | tr '\n' ' ')" \
+  "accounts.createAgent accounts.deleteAgent accounts.disableAgent accounts.enableAgent accounts.issueAgentSession accounts.listAgents "
+expect "the tracker policy has no public read" "$(grep -ci 'public' <<<"$tracker_ops")" 0
+expect "the tracker policy has only tracker and accounts ops" "$(grep -cv '^tracker\.\|^accounts\.' <<<"$tracker_ops")" 0
+if swarog_policy_same "$SWAROG_TRACKER_API_POLICY" "$SWAROG_PORTAL_API_POLICY"; then fail "the tracker policy equals the portal's"; else pass "the tracker policy is not the portal's"; fi
+expect "the tracker profile hint" "$(swarog_tracker_profile_hint s.example c_trk1 /etc/swarog/tracker-cli.key)" \
+  "tracker profile add <name> --gateway https://s.example --api-key-file <a copy of /etc/swarog/tracker-cli.key> --client-id c_trk1"
+# The installer's tracker CLI client: public, audience swarog, the device and
+# refresh grants only (a root-only step, so its line is checked as written).
+tracker_client="$(grep '^ensure_client TRACKER_CLI ' "$script")"
+expect "the tracker CLI client line" "$tracker_client" \
+  'ensure_client TRACKER_CLI 0 swarog --name "Tracker CLI" --public --grant "$device_code" --grant refresh_token'
 
 # The default global role's name check mirrors authzapi::check_name.
 for r in repo-creator a 0.b_c-d "$(printf 'a%.0s' {1..64})"; do

@@ -268,6 +268,6 @@ fn mine_posts_the_page_and_names_the_next_cursor() {
     let dir = caller(&base);
     let (code, out, err) = run(&dir.env(), &["mine", "--cursor", "c1", "--limit", "10"]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(out.trim(), format!("TRK-5  in_progress  (claimed until {LIVE})  for Boss#0001\nmore: tracker mine --cursor c2"));
+    assert_eq!(out.trim(), format!("TRK-5  in_progress  (claimed until {LIVE})  for Boss#0001\nmore: tracker mine --limit 10 --cursor c2"));
     assert_eq!(next(&seen), ("POST /tracker/my-claims HTTP/1.1".into(), json!({ "cursor": "c1", "limit": 10 })));
 }

@@ -204,3 +204,43 @@ fn the_installer_portal_policy_is_lore_ops_review_ops_and_three_inbox_ops() {
     assert!(inbox.contains(&"notifications.delete"));
     assert!(!wanted.contains(&"notifications.delete"));
 }
+
+/// The policy `scripts/lore-install.sh` gives the tracker CLI's role (`SWAROG_TRACKER_API_POLICY` in
+/// `scripts/lib/tracker.sh`) names every `auth = "user"` op of `trackerapi::User` and
+/// `trackerapi::Items` plus the six `accountsapi::AgentAccounts` ops, and no `auth = "none"` op
+/// (the public reads need no user and the CLI never calls them), so a tracker user op added to the
+/// contract fails here instead of on a deployed CLI.
+#[test]
+fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
+    let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/tracker.sh"))
+        .expect("scripts/lib/tracker.sh is readable");
+    let policy = lib
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("SWAROG_TRACKER_API_POLICY="))
+        .expect("tracker.sh sets SWAROG_TRACKER_API_POLICY");
+    let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
+    let tracker: Vec<opsapi::RouteBinding> =
+        trackerapi::user_rpc::route_bindings().into_iter().chain(trackerapi::items_rpc::route_bindings()).collect();
+    let agents = accountsapi::agent_accounts_rpc::route_bindings();
+    assert_eq!(agents.len(), 6, "AgentAccounts has six http ops");
+    let user = |binding: &&opsapi::RouteBinding| matches!(binding.operation.auth, opsapi::AuthReq::User);
+    let mut ops: Vec<&str> = tracker.iter().chain(&agents).filter(user).map(|b| b.operation.method.as_str()).collect();
+    wanted.sort_unstable();
+    ops.sort_unstable();
+
+    assert_eq!(wanted, ops);
+
+    // Every tracker wire op is http-bound, so the user ops above are all a gateway caller can reach,
+    // and the public reads exist and stay out.
+    let wire: Vec<&str> = trackerapi::user_rpc::wire_ops()
+        .iter()
+        .chain(trackerapi::items_rpc::wire_ops().iter())
+        .map(|op| op.method)
+        .collect();
+    assert_eq!(wire.len(), tracker.len(), "a wire-only tracker op needs a decision for the CLI's policy");
+    let public: Vec<&str> = tracker.iter().filter(|b| !user(b)).map(|b| b.operation.method.as_str()).collect();
+    assert!(!public.is_empty());
+    for name in public {
+        assert!(!wanted.contains(&name), "{name} is auth = none and stays out of the policy");
+    }
+}
