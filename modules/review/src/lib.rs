@@ -16,16 +16,21 @@
 //! (`store::lock_users_tx`) and refuses a purged one. `create` meeting a swept tombstone is
 //! NotFound, a pending one or one marked to clear Unavailable. `purge` plants the tombstones and
 //! drains them on the `user-purge` fire.
+//!
+//! `review.repository_rules` keeps one row of merge rules per repository (`rules`); `get`
+//! computes the merge gate from it and the reviewers' verdicts at the current head.
 
 mod auto_open;
 mod checks;
 pub mod conformance;
 mod merge_checks;
 mod purge;
+mod rules;
 mod service;
 mod store;
 mod store_auto_open;
 mod store_purge;
+mod store_rules;
 #[cfg(test)]
 mod tests;
 
@@ -152,6 +157,16 @@ CREATE TABLE IF NOT EXISTS review.purged_repositories (
 CREATE TABLE IF NOT EXISTS review.repository_generations (
     repository text PRIMARY KEY,
     generation bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review.repository_rules (
+    repository         text PRIMARY KEY,
+    review_required    boolean NOT NULL,
+    round_limit        bigint NOT NULL,
+    approvals_required bigint NOT NULL,
+    override_allowed   boolean NOT NULL,
+    revision           bigint NOT NULL,
+    updated_by         text NOT NULL,
+    updated_at         timestamptz NOT NULL
 );
 CREATE TABLE IF NOT EXISTS review.auto_opens (
     id            uuid PRIMARY KEY,

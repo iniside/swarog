@@ -3,7 +3,7 @@
 //!
 //! Every probe runs a `reviewapi::User` op on a `Service` whose pool cannot connect and
 //! whose authz answers every call Unavailable. Only the field under test varies and every other
-//! input is valid, so within the cap `create`, `list` and `open_counts` pass their checks and answer
+//! input is valid, so within the cap `create`, `list`, `open_counts`, `rules` and `set_rules` pass their checks and answer
 //! Unavailable from authz, a merge request id that is not one of ours answers NotFound, and the
 //! ops on a merge request fail Internal on their first store read; past the cap `Invalid` can
 //! come only from that field's own check. A cursor or a comment id at its cap is still not one of
@@ -337,6 +337,16 @@ pub fn conformance_review_body_rejected(len: usize) -> bool {
         |svc| async move { svc.review(user(), MERGE_REQUEST_ID.into(), "approve".into(), "b".repeat(len), String::new()).await },
         invalid,
     )
+}
+
+#[doc(hidden)]
+pub fn conformance_rules_repository_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.rules(user(), hex(len)).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_set_rules_repository_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.set_rules(user(), hex(len), reviewapi::RepositoryRules::default(), 0).await }, invalid)
 }
 
 #[doc(hidden)]

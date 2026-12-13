@@ -15,7 +15,7 @@ use crate::store::Position;
 /// The one answer for a merge request that does not exist and one the caller cannot read.
 pub(crate) const NO_MERGE_REQUEST: &str = "merge request not found";
 
-/// What `list` and `create` answer for a repository the caller cannot read.
+/// What `list`, `create`, `rules` and `set_rules` answer for a repository the caller cannot read.
 pub(crate) const NO_REPOSITORY: &str = "repository not found";
 
 /// What `create` answers past the read check while the repository's purge is pending or its
@@ -58,6 +58,12 @@ pub(crate) const NOT_A_DRAFT: &str = "merge request is not a draft";
 
 /// What `review` answers when the head the reviewer saw is no longer the source head (Conflict).
 pub(crate) const HEAD_MOVED: &str = "the merge request moved on; review the new head";
+
+/// What `set_rules` answers a reader who holds neither lore `admin` nor `owner` (Forbidden).
+pub(crate) const MAY_NOT_SET_RULES: &str = "only a repository admin or owner may change its merge rules";
+
+/// What `set_rules` answers when the stored rules moved past the revision it was given (Conflict).
+pub(crate) const RULES_MOVED: &str = "the merge rules changed; reload them";
 
 /// What `reopen` answers for an open merge request (Conflict).
 pub(crate) const NOT_CLOSED: &str = "merge request is not closed";

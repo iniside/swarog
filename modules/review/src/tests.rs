@@ -54,6 +54,8 @@ mod viewed;
 mod state;
 #[path = "schema_tests.rs"]
 mod schema;
+#[path = "rules_tests.rs"]
+mod rules;
 
 /// Held by every test that plants a repository or user tombstone, since a sweep drains every
 /// pending one. A test that also holds `PASSES` takes it first.
@@ -115,6 +117,8 @@ struct FakeAuthz {
     global_readers: Mutex<Vec<String>>,
     unreachable_for: Mutex<Vec<String>>,
     resource_pages: Mutex<u32>,
+    /// `(user, repository, action)`, `None` for a global grant, beside the read grants.
+    actions: Mutex<Vec<(String, Option<String>, String)>>,
 }
 
 impl FakeAuthz {
@@ -125,7 +129,13 @@ impl FakeAuthz {
             global_readers: Mutex::new(Vec::new()),
             unreachable_for: Mutex::new(Vec::new()),
             resource_pages: Mutex::new(0),
+            actions: Mutex::new(Vec::new()),
         }
+    }
+
+    /// `user` holds `action` on `repository`, or globally with `None`.
+    fn grant_action(&self, user: &str, repository: Option<&str>, action: &str) {
+        self.actions.lock().unwrap().push((user.to_string(), repository.map(str::to_string), action.to_string()));
     }
 
     fn grant_read(&self, user: &str, repository: &str) {
@@ -167,14 +177,22 @@ impl AuthzQuery for FakeAuthz {
         assert_eq!(principal.kind, PrincipalKind::User);
         // A held action other than read must not let the caller in.
         let other = vec!["comment".to_string()];
-        let global = if self.global_readers.lock().unwrap().contains(&principal.id) {
+        let mut global = if self.global_readers.lock().unwrap().contains(&principal.id) {
             vec!["read".to_string()]
         } else {
             other.clone()
         };
         let resource = resource.expect("review always asks on the repository");
         let held = self.readers.lock().unwrap().iter().any(|(p, r)| *p == principal.id && *r == resource);
-        Ok(Actions { global, resource: if held { vec!["read".to_string()] } else { other } })
+        let mut on_resource = if held { vec!["read".to_string()] } else { other };
+        for (_, on, action) in self.actions.lock().unwrap().iter().filter(|(user, _, _)| *user == principal.id) {
+            match on {
+                None => global.push(action.clone()),
+                Some(r) if *r == resource => on_resource.push(action.clone()),
+                Some(_) => {}
+            }
+        }
+        Ok(Actions { global, resource: on_resource })
     }
 
     /// One resource per page, so a caller that stops before `next` runs out misses some.
@@ -437,7 +455,7 @@ fn lore_id() -> String {
 }
 
 /// Deletes every row and event the tests wrote for `repositories`: merge requests (reviewers and
-/// comments cascade), merge checks, auto-opens, tombstones, and the events named by those merge requests' ids.
+/// comments cascade), merge checks, auto-opens, tombstones, merge rules, and the events named by those merge requests' ids.
 async fn cleanup(pool: &PgPool, repositories: &[String]) {
     let _ = sqlx::query(
         "DELETE FROM asyncevents.events WHERE payload->>'merge_request_id' IN \
@@ -463,6 +481,10 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         .execute(pool)
         .await;
     let _ = sqlx::query("DELETE FROM review.repository_generations WHERE repository = ANY($1)")
+        .bind(repositories)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM review.repository_rules WHERE repository = ANY($1)")
         .bind(repositories)
         .execute(pool)
         .await;

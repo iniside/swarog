@@ -253,8 +253,10 @@ review.resolve	merge_request_id	external
 review.review	body	external
 review.review	merge_request_id	external
 review.review	verdict	external
+review.rules	repository	external
 review.setReviewers	merge_request_id	external
 review.setReviewers	reviewers	external
+review.setRules	repository	external
 review.viewed	file	external
 review.viewed	merge_request_id	external
 review.viewed	revision	external

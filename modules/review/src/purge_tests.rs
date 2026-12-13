@@ -23,7 +23,7 @@ pub(super) async fn repository_changed(f: &Fixture, pool: &PgPool, repository: &
     tx.commit().await.unwrap();
 }
 
-async fn user_deleted(f: &Fixture, pool: &PgPool, user_id: &str) {
+pub(super) async fn user_deleted(f: &Fixture, pool: &PgPool, user_id: &str) {
     let mut tx = pool.begin().await.unwrap();
     let event = accountsevents::UserDeleted { user_id: user_id.to_string(), handle: "Gone#0000".to_string() };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
@@ -31,7 +31,7 @@ async fn user_deleted(f: &Fixture, pool: &PgPool, user_id: &str) {
     tx.commit().await.unwrap();
 }
 
-async fn fired(f: &Fixture, pool: &PgPool, name: &str) {
+pub(super) async fn fired(f: &Fixture, pool: &PgPool, name: &str) {
     let mut tx = pool.begin().await.unwrap();
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
     on_fired(f.svc.clone(), delivery, schedulerevents::Fired { name: name.to_string() }).await.unwrap();
@@ -90,7 +90,7 @@ async fn authored(pool: &PgPool, user_id: &str) -> i64 {
 }
 
 /// `with_cleanup` that also deletes the tests' user tombstones.
-async fn with_purge_cleanup<Fut>(pool: &PgPool, repositories: Vec<String>, users: Vec<String>, body: Fut)
+pub(super) async fn with_purge_cleanup<Fut>(pool: &PgPool, repositories: Vec<String>, users: Vec<String>, body: Fut)
 where
     Fut: Future<Output = ()> + Send + 'static,
 {
@@ -109,7 +109,7 @@ where
 }
 
 /// A reader of `repository` with a handle.
-fn reader(f: &Fixture, repository: &str, handle: &str) -> String {
+pub(super) fn reader(f: &Fixture, repository: &str, handle: &str) -> String {
     let id = user();
     f.authz.grant_read(&id, repository);
     f.directory.insert(&id, handle);

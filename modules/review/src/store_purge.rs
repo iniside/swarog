@@ -55,7 +55,7 @@ impl Store {
         .await
     }
 
-    /// Deletes `repository`'s merge checks, auto-opens and up to `limit` of its merge requests; once none is
+    /// Deletes `repository`'s merge checks, auto-opens, merge rules and up to `limit` of its merge requests; once none is
     /// left it deletes a tombstone marked to clear, else stamps it swept. Answers the merge requests
     /// deleted. The caller holds the repository's lock.
     pub(crate) async fn sweep_repository_tx(&self, conn: &mut PgConnection, repository: &str, limit: i64) -> Result<i64, sqlx::Error> {
@@ -64,6 +64,10 @@ impl Store {
             .execute(&mut *conn)
             .await?;
         sqlx::query("DELETE FROM review.auto_opens WHERE repository = $1")
+            .bind(repository)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("DELETE FROM review.repository_rules WHERE repository = $1")
             .bind(repository)
             .execute(&mut *conn)
             .await?;
@@ -184,13 +188,18 @@ impl Store {
         Ok(deleted.rows_affected() as i64)
     }
 
-    /// Deletes a purged user's viewed files and the auto-opens they pushed, and stamps the tombstone swept.
+    /// Deletes a purged user's viewed files and the auto-opens they pushed, clears them as the last
+    /// writer of merge rules, and stamps the tombstone swept.
     pub(crate) async fn finish_purged_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM review.viewed_files WHERE user_id = $1")
             .bind(user_id)
             .execute(&mut *conn)
             .await?;
         sqlx::query("DELETE FROM review.auto_opens WHERE pushed_by = $1")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("UPDATE review.repository_rules SET updated_by = '' WHERE updated_by = $1")
             .bind(user_id)
             .execute(&mut *conn)
             .await?;

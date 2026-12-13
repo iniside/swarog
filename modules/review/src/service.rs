@@ -8,8 +8,8 @@ use bus::{AnyTx, Bus};
 use loreapi::{Revisions, AUTHZ_KIND, READ_ACTION};
 use opsapi::{Error, Identity};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, MergeRequestView, User, RepositoryCount, ReviewComment, Reviewer, ViewedFilePage,
-    MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
+    MergeRequest, MergeRequestPage, MergeRequestView, User, RepositoryCount, RepositoryRules, ReviewComment, Reviewer,
+    ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
     REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE,
     VERDICT_REQUEST_CHANGES,
 };
@@ -23,6 +23,7 @@ use crate::checks::{
     UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::internal;
+use crate::rules::{approvals_at_head, merge_blockers};
 use crate::store::{is_open_pair_violation, ListFilter, NewComment, NewMergeRequest, Store};
 
 pub struct Service {
@@ -64,15 +65,20 @@ impl Service {
             .ok_or_else(|| Error::invalid("missing user identity"))
     }
 
-    /// Whether `caller` holds `read` on `repository`, globally or on the repository.
-    pub(crate) async fn may_read(&self, caller: &str, repository: &str) -> Result<bool, Error> {
+    /// The lore actions `caller` holds on `repository`, globally or on the repository.
+    pub(crate) async fn held_actions(&self, caller: &str, repository: &str) -> Result<Vec<String>, Error> {
         let principal = Principal { kind: PrincipalKind::User, id: caller.to_string() };
         let held = self
             .query()
             .actions(principal, AUTHZ_KIND.into(), Some(repository.to_string()))
             .await
             .map_err(authz_error)?;
-        Ok(held.global.iter().chain(&held.resource).any(|action| action == READ_ACTION))
+        Ok(held.global.into_iter().chain(held.resource).collect())
+    }
+
+    /// Whether `caller` holds `read` on `repository`, globally or on the repository.
+    pub(crate) async fn may_read(&self, caller: &str, repository: &str) -> Result<bool, Error> {
+        Ok(self.held_actions(caller, repository).await?.iter().any(|action| action == READ_ACTION))
     }
 
     /// The repositories `caller` may read: `None` when its global role holds `read`, else every one
@@ -413,11 +419,24 @@ impl User for Service {
         let after = decode_cursor(&cursor)?;
         let limit = resolve_limit(limit)?;
         let merge_request = self.readable(&caller, &id).await?;
-        let reviewers = self.store.reviewers(&id).await.map_err(internal)?;
-        let approvals = reviewers.iter().filter(|r| r.current && r.state == REVIEWER_APPROVED).count() as i64;
-        let rows = self.store.comments(&id, after.as_ref(), limit + 1).await.map_err(internal)?;
+        let (reviewers, rules, rows) = futures::try_join!(
+            self.store.reviewers(&id),
+            self.store.rules(&merge_request.repository),
+            self.store.comments(&id, after.as_ref(), limit + 1),
+        )
+        .map_err(internal)?;
+        let approvals = approvals_at_head(&reviewers);
+        let merge_blockers = merge_blockers(&merge_request, &reviewers, &rules);
         let (comments, next_cursor) = page(rows, limit);
-        Ok(MergeRequestView { merge_request, reviewers, approvals, comments, next_cursor })
+        Ok(MergeRequestView {
+            merge_request,
+            reviewers,
+            approvals,
+            comments,
+            next_cursor,
+            merge_allowed: merge_blockers.is_empty(),
+            merge_blockers,
+        })
     }
 
     async fn create(
@@ -851,5 +870,16 @@ impl User for Service {
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         Ok(reopened)
+    }
+
+    async fn rules(&self, identity: Identity, repository: String) -> Result<RepositoryRules, Error> {
+        let caller = Self::caller(&identity)?;
+        self.repository_rules(&caller, &repository).await
+    }
+
+    async fn set_rules(&self, identity: Identity, repository: String, rules: RepositoryRules, revision: i64)
+        -> Result<RepositoryRules, Error> {
+        let caller = Self::caller(&identity)?;
+        self.set_repository_rules(&caller, &repository, &rules, revision).await
     }
 }

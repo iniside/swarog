@@ -14,9 +14,9 @@
 //! [`opsapi::Status::Invalid`]; bounds are byte counts (`str::len()`). A NUL byte in a stored
 //! string is Invalid.
 //!
-//! **Scalars here are `i64` and `String` only**: `tools/csharp-client-gen`'s type lattice
-//! refuses `bool` and the unsigned integers (`UNMODELLED_SCALARS`), so a flag is an `i64`
-//! that is `0` or `1`.
+//! Scalars are `i64`, `String` and `bool`. The flags of the merge request types are an `i64`
+//! that is `0` or `1`; [`Reviewer::current`], [`RepositoryRules`] and the merge gate of
+//! [`MergeRequestView`] are `bool`.
 
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
@@ -225,7 +225,7 @@ pub struct ReviewComment {
 }
 
 /// The answer of [`User::get`]: the merge request, its reviewers, the number of
-/// [`REVIEWER_APPROVED`] reviewers at the current head and one page of comments (oldest first; `next_cursor`
+/// [`REVIEWER_APPROVED`] reviewers at the current head, the merge gate and one page of comments (oldest first; `next_cursor`
 /// is EMPTY on the last page). Viewed files are not in it: [`User::viewed_files`] reads
 /// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +236,57 @@ pub struct MergeRequestView {
     pub approvals: i64,
     pub comments: Vec<ReviewComment>,
     pub next_cursor: String,
+    /// Whether the repository's [`RepositoryRules`] let the author merge now: `merge_blockers` is empty.
+    /// The gate is advisory; a merge is a Lore push review only observes.
+    #[serde(default)]
+    pub merge_allowed: bool,
+    /// Why the merge is not allowed, one sentence each: the merge request is not open, is a draft, a
+    /// reviewer requested changes at the current head while no reviewer's `rounds` reached
+    /// [`RepositoryRules::round_limit`], or (with `review_required`) fewer current approvals than
+    /// [`RepositoryRules::approvals_required`] while no reviewer's `rounds` reached the limit.
+    #[serde(default)]
+    pub merge_blockers: Vec<String>,
+}
+
+/// [`RepositoryRules::round_limit`] of a repository without stored rules.
+pub const DEFAULT_ROUND_LIMIT: i64 = 2;
+
+/// [`RepositoryRules::approvals_required`] of a repository without stored rules.
+pub const DEFAULT_APPROVALS_REQUIRED: i64 = 1;
+
+/// Highest [`RepositoryRules::round_limit`]; the lowest is `1`.
+pub const MAX_ROUND_LIMIT: i64 = 20;
+
+/// Highest [`RepositoryRules::approvals_required`]; the lowest is `0`.
+pub const MAX_APPROVALS_REQUIRED: i64 = 10;
+
+/// The merge rules of one repository. A repository without stored rules answers
+/// [`RepositoryRules::default`]: review required, [`DEFAULT_ROUND_LIMIT`],
+/// [`DEFAULT_APPROVALS_REQUIRED`], override allowed, `revision` `0`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryRules {
+    /// Whether a merge needs `approvals_required` approvals at the current head.
+    pub review_required: bool,
+    /// The verdicts one reviewer may give before the gate stops waiting for review: once any
+    /// reviewer's [`Reviewer::rounds`] reaches it, approvals and changes requested no longer block.
+    pub round_limit: i64,
+    pub approvals_required: i64,
+    /// Whether the author may merge despite changes requested.
+    pub override_allowed: bool,
+    /// Raised by every [`User::set_rules`]; `0` while the repository has no stored rules.
+    pub revision: i64,
+}
+
+impl Default for RepositoryRules {
+    fn default() -> Self {
+        RepositoryRules {
+            review_required: true,
+            round_limit: DEFAULT_ROUND_LIMIT,
+            approvals_required: DEFAULT_APPROVALS_REQUIRED,
+            override_allowed: true,
+            revision: 0,
+        }
+    }
 }
 
 /// A file the caller marked viewed by [`User::viewed`], at the `revision` of its latest
@@ -453,6 +504,27 @@ pub trait User: Send + Sync {
     #[http(verb = "POST", path = "/review/merge-requests/{id}/reopen", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn reopen(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
+
+    /// The merge rules of `repository` (exactly [`LORE_ID_LEN`] lowercase hex, else Invalid);
+    /// [`RepositoryRules::default`] when none are stored. A repository the caller cannot read is
+    /// [`opsapi::Status::NotFound`].
+    #[http(verb = "POST", path = "/review/repositories/{id}/rules/get", auth = "user", success = 200,
+           path_args(repository = "id"))]
+    #[retry_safe]
+    async fn rules(&self, identity: Identity, repository: String) -> Result<RepositoryRules, Error>;
+
+    /// Replaces the merge rules of `repository` and answers them with the new revision; the wire
+    /// method is `review.setRules`. Needs lore `admin` or `owner`, globally or on the
+    /// repository: a reader without either is [`opsapi::Status::Forbidden`], a caller without
+    /// `read` NotFound. `revision` is the one [`User::rules`] answered (`0` for none stored);
+    /// when the stored rules moved past it the call is [`opsapi::Status::Conflict`] and writes
+    /// nothing. `rules.revision` is ignored. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
+    /// an `approvals_required` outside `0..=`[`MAX_APPROVALS_REQUIRED`] or a negative `revision` is
+    /// Invalid. An unregistered repository is NotFound once its merge requests are deleted.
+    #[http(verb = "POST", path = "/review/repositories/{id}/rules", auth = "user", success = 200,
+           path_args(repository = "id"))]
+    async fn set_rules(&self, identity: Identity, repository: String, rules: RepositoryRules, revision: i64)
+        -> Result<RepositoryRules, Error>;
 }
 
 #[cfg(test)]
