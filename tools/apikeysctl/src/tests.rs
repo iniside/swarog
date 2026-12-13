@@ -176,11 +176,12 @@ async fn create_key_stores_only_the_digest_once() {
 }
 
 /// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
-/// `scripts/lib/portal.sh`) names every lore and review user op plus exactly the notifications
-/// `list`, `markRead` and `markAllRead` (never `delete`), so an op added to `loreapi::User` or
-/// `reviewapi::User` fails here instead of on a deployed portal.
+/// `scripts/lib/portal.sh`) names every lore and review user op, exactly the notifications `list`,
+/// `markRead` and `markAllRead` (never `delete`) and every `accountsapi::AgentAccounts` op but
+/// `issueAgentSession`, so an op added to `loreapi::User`, `reviewapi::User` or `AgentAccounts` fails
+/// here instead of on a deployed portal.
 #[test]
-fn the_installer_portal_policy_is_lore_ops_review_ops_and_three_inbox_ops() {
+fn the_installer_portal_policy_is_lore_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))
         .expect("scripts/lib/portal.sh is readable");
     let policy = lib
@@ -191,6 +192,10 @@ fn the_installer_portal_policy_is_lore_ops_review_ops_and_three_inbox_ops() {
     let mut ops: Vec<&str> = loreapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
     ops.extend(reviewapi::user_rpc::wire_ops().iter().map(|op| op.method));
     ops.extend(["notifications.list", "notifications.markRead", "notifications.markAllRead"]);
+    let agents: Vec<String> =
+        accountsapi::agent_accounts_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
+    assert!(agents.iter().any(|op| op == ISSUE_AGENT_SESSION), "AgentAccounts binds {ISSUE_AGENT_SESSION}");
+    ops.extend(agents.iter().map(String::as_str).filter(|op| *op != ISSUE_AGENT_SESSION));
     wanted.sort_unstable();
     ops.sort_unstable();
 
@@ -203,7 +208,11 @@ fn the_installer_portal_policy_is_lore_ops_review_ops_and_three_inbox_ops() {
     }
     assert!(inbox.contains(&"notifications.delete"));
     assert!(!wanted.contains(&"notifications.delete"));
+    assert!(!wanted.contains(&ISSUE_AGENT_SESSION), "the portal never issues an agent a session");
 }
+
+/// The one agent op the portal neither calls nor is allowed.
+const ISSUE_AGENT_SESSION: &str = "accounts.issueAgentSession";
 
 /// The policy `scripts/lore-install.sh` gives the tracker CLI's role (`SWAROG_TRACKER_API_POLICY` in
 /// `scripts/lib/tracker.sh`) names every `auth = "user"` op of `trackerapi::User` and
@@ -245,9 +254,10 @@ fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
     }
 }
 
-/// One `Route { wire: "..", method: Method::.., path: ".." },` line of `tools/tracker-cli/src/routes.rs`,
-/// in exactly that shape, as (wire, upper-case method, path).
-fn tracker_cli_route(line: &str) -> Option<(String, String, String)> {
+/// One `Route { wire: "..", method: Method::.., path: ".." },` line of a route table (the tracker CLI's
+/// `tools/tracker-cli/src/routes.rs`, the portal's `portal/src/gateway/accounts.rs`), in exactly that shape, as
+/// (wire, upper-case method, path).
+fn route_line(line: &str) -> Option<(String, String, String)> {
     let rest = line.trim().strip_prefix("Route { wire: \"")?;
     let (wire, rest) = rest.split_once("\", method: Method::")?;
     let (method, rest) = rest.split_once(", path: \"")?;
@@ -259,10 +269,10 @@ fn tracker_cli_route(line: &str) -> Option<(String, String, String)> {
     Some((wire.to_string(), method.to_ascii_uppercase(), path.to_string()))
 }
 
-/// Every entry of the `ROUTES: &[ .. ];` table in a `routes.rs` text: each non-blank, non-comment line
+/// Every entry of the `ROUTES: &[Route] = &[ .. ];` table in a source text: each non-blank, non-comment line
 /// between the opening and the closing line must parse as one entry, so an entry in another shape (a
 /// helper call, a reformatted literal) fails instead of being skipped.
-fn tracker_cli_routes(text: &str) -> Result<Vec<(String, String, String)>, String> {
+fn route_table(text: &str) -> Result<Vec<(String, String, String)>, String> {
     let start = text.find("ROUTES: &[Route] = &[").ok_or("no ROUTES table")?;
     let body = &text[start..];
     let body = &body[body.find('\n').ok_or("ROUTES opens on its own line")? + 1..];
@@ -270,23 +280,23 @@ fn tracker_cli_routes(text: &str) -> Result<Vec<(String, String, String)>, Strin
     body.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
-        .map(|line| tracker_cli_route(line).ok_or_else(|| format!("unparsed route line: {line}")))
+        .map(|line| route_line(line).ok_or_else(|| format!("unparsed route line: {line}")))
         .collect()
 }
 
 #[test]
 fn the_route_table_parser_refuses_a_line_in_another_shape() {
     let good = "pub const ROUTES: &[Route] = &[\n    // a comment\n\n    Route { wire: \"a.b\", method: Method::Post, path: \"/a/{id}\" },\n];\n";
-    assert_eq!(tracker_cli_routes(good).unwrap(), vec![("a.b".into(), "POST".into(), "/a/{id}".into())]);
+    assert_eq!(route_table(good).unwrap(), vec![("a.b".into(), "POST".into(), "/a/{id}".into())]);
     for bad in [
         "    Route { wire:\"a.c\", method: Method::Post, path: \"/a\" },",
         "    route_for(\"a.c\"),",
         "    Route { wire: \"a.c\", path: \"/a\", method: Method::Post },",
     ] {
         let text = good.replace("    // a comment", bad);
-        assert!(tracker_cli_routes(&text).is_err(), "accepted: {bad}");
+        assert!(route_table(&text).is_err(), "accepted: {bad}");
     }
-    assert!(tracker_cli_routes("pub const ROUTES: &[Route] = &[\n").is_err(), "an unclosed table");
+    assert!(route_table("pub const ROUTES: &[Route] = &[\n").is_err(), "an unclosed table");
 }
 
 /// The string literal of `const {name}: &str = "..";` in a source text.
@@ -329,7 +339,7 @@ fn the_tracker_cli_client_id_and_oidc_paths_match_accounts() {
 fn the_tracker_cli_routes_match_the_contract_bindings() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tracker-cli/src/routes.rs"))
         .expect("tools/tracker-cli/src/routes.rs is readable");
-    let routes = tracker_cli_routes(&text).unwrap_or_else(|e| panic!("tools/tracker-cli/src/routes.rs: {e}"));
+    let routes = route_table(&text).unwrap_or_else(|e| panic!("tools/tracker-cli/src/routes.rs: {e}"));
     assert_eq!(routes.len(), text.matches("wire: \"").count(), "every route entry is in the table");
     assert!(routes.len() >= 6, "the table lists the six agent ops and the tracker ops: {routes:?}");
 
@@ -338,15 +348,45 @@ fn the_tracker_cli_routes_match_the_contract_bindings() {
         .chain(trackerapi::items_rpc::route_bindings())
         .chain(accountsapi::agent_accounts_rpc::route_bindings())
         .collect();
+    assert_routes_bound("the CLI", &routes, &bindings);
+}
+
+/// Each of `routes` (`client`'s table) is listed once, with the wire name, upper-case method and path one of
+/// `bindings` has.
+fn assert_routes_bound(client: &str, routes: &[(String, String, String)], bindings: &[opsapi::RouteBinding]) {
     let mut seen: Vec<&str> = Vec::new();
-    for (wire, method, path) in &routes {
-        assert!(!seen.contains(&wire.as_str()), "{wire} is listed twice");
+    for (wire, method, path) in routes {
+        assert!(!seen.contains(&wire.as_str()), "{client}: {wire} is listed twice");
         seen.push(wire);
         let bound = bindings
             .iter()
             .find(|b| b.operation.method == *wire)
-            .unwrap_or_else(|| panic!("{wire} is not an http op of trackerapi or accountsapi::AgentAccounts"));
+            .unwrap_or_else(|| panic!("{client}: {wire} is not an http op of the contracts it calls"));
         let contract = (bound.operation.verb.to_ascii_uppercase(), bound.operation.path.as_str());
-        assert_eq!((method.clone(), path.as_str()), contract, "{wire}: the CLI's method and path differ from the contract");
+        assert_eq!((method.clone(), path.as_str()), contract, "{wire}: {client}'s method and path differ from the contract");
     }
+}
+
+/// The portal's agent route table (`portal/src/gateway/accounts.rs`, read as text: the portal shares no
+/// workspace crate but `lore-wire`) names every `accountsapi::AgentAccounts` op but `issueAgentSession`, each
+/// with the method and path the contract binds, and its hand-copied `MAX_AGENTS_PER_PARENT` is the contract's.
+#[test]
+fn the_portal_agent_routes_and_limit_match_the_contract() {
+    let text = repo_text("portal/src/gateway/accounts.rs");
+    let routes = route_table(&text).unwrap_or_else(|e| panic!("portal/src/gateway/accounts.rs: {e}"));
+    assert_eq!(routes.len(), text.matches("wire: \"").count(), "every route entry is in the table");
+
+    let bindings = accountsapi::agent_accounts_rpc::route_bindings();
+    assert_routes_bound("the portal", &routes, &bindings);
+    let mut listed: Vec<&str> = routes.iter().map(|(wire, _, _)| wire.as_str()).collect();
+    let mut bound: Vec<&str> =
+        bindings.iter().map(|b| b.operation.method.as_str()).filter(|op| *op != ISSUE_AGENT_SESSION).collect();
+    listed.sort_unstable();
+    bound.sort_unstable();
+    assert_eq!(listed, bound, "the portal calls every agent op but {ISSUE_AGENT_SESSION}");
+
+    let marker = "const MAX_AGENTS_PER_PARENT: usize = ";
+    let rest = &text[text.find(marker).expect("the portal copies MAX_AGENTS_PER_PARENT as a usize") + marker.len()..];
+    let copied: usize = rest[..rest.find(';').expect("a closed constant")].parse().expect("a number literal");
+    assert_eq!(copied, accountsapi::MAX_AGENTS_PER_PARENT);
 }

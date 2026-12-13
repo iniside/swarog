@@ -6,7 +6,7 @@
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
 //! `.../visibility` (`lore.setVisibility`), `.../locks/list` (`lore.locks`) and
-//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), `.../users` (`lore.users`), the fourteen review ops (`review`) and the inbox ops (`inbox`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), `.../users` (`lore.users`), the fourteen review ops (`review`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::net::SocketAddr;
@@ -24,6 +24,7 @@ use crate::gateway::API_KEY_HEADER;
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::RepositoryId;
 
+pub(crate) mod accounts;
 pub(crate) mod inbox;
 pub(crate) mod review;
 
@@ -106,6 +107,8 @@ pub(crate) struct State {
     pub(crate) reviews: review::Reviews,
     /// The notifications the inbox ops serve, for the caller of `reviews`.
     pub(crate) inbox: inbox::Inbox,
+    /// The agents the agent account ops serve.
+    pub(crate) agents: accounts::Agents,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -143,6 +146,7 @@ impl FakeGateway {
             .route("/lore/my-locks/list", post(my_locks))
             .merge(review::routes())
             .merge(inbox::routes())
+            .merge(accounts::routes())
             .fallback(unrouted)
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -16,15 +16,15 @@ use crate::fake_gateway::FakeGateway;
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::RepositoryId;
 
-const API_KEY: &str = "portal-api-key-value";
-const BEARER: &str = "session-access-token";
+pub(super) const API_KEY: &str = "portal-api-key-value";
+pub(super) const BEARER: &str = "session-access-token";
 
 fn repository(byte: u8, name: &str) -> Repository {
     Repository { id: Bytes::from(vec![byte; 16]), name: name.to_string(), ..Default::default() }
 }
 
 /// A client of a fake gateway over a fake loreserver holding `repositories`, and that gateway.
-async fn client(repositories: Vec<Repository>) -> (Gateway, FakeGateway) {
+pub(super) async fn client(repositories: Vec<Repository>) -> (Gateway, FakeGateway) {
     let lore = FakeLore::default();
     lore.state.lock().unwrap().repositories = repositories;
     let fake = FakeGateway::over(&lore);
@@ -109,7 +109,7 @@ async fn the_public_list_sends_the_api_key_alone_on_every_page_and_marks_every_r
 }
 
 /// A status and whether an error is the one it maps to.
-type Case = (StatusCode, fn(&OpError) -> bool);
+pub(super) type Case = (StatusCode, fn(&OpError) -> bool);
 
 #[tokio::test]
 async fn each_refusing_status_is_its_error_and_no_error_names_a_secret() {

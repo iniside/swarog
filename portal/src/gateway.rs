@@ -1,6 +1,7 @@
 //! The portal's client of Swarog's lore and review user ops (`api/lore/api/src/lib.rs` `lore.User`,
-//! `api/review/api/src/lib.rs` `review.User` in [`review`]): JSON over HTTP to the gateway's front door, every op
-//! a `POST /lore/...` or `POST /review/...` with its arguments in the body, sent once and never retried.
+//! `api/review/api/src/lib.rs` `review.User` in [`review`]), the inbox ops ([`inbox`]) and the agent account ops
+//! ([`accounts`]): JSON over HTTP to the gateway's front door, every op a `POST` with its arguments in the body but
+//! `accounts.listAgents`, a `GET` with none, each sent once and never retried.
 //! Each call carries the portal's API key as `X-Api-Key` and, but for `lore.publicList` and `lore.publicLocks`, the signed-in
 //! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
 
@@ -17,6 +18,7 @@ use crate::config::Config;
 use crate::lore::{ListedRepository, Listing, RepositoryId, LISTING_CAP};
 use crate::reasons::REASON_TEXT;
 
+pub(crate) mod accounts;
 pub(crate) mod inbox;
 pub(crate) mod review;
 
@@ -25,6 +27,13 @@ pub(crate) const API_KEY_HEADER: &str = "x-api-key";
 
 /// The `limit` of one `lore.list` or `lore.publicList` page: the ops' own clamp.
 pub(crate) const LIST_PAGE: u32 = 100;
+
+/// The HTTP method an op is bound to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Method {
+    Get,
+    Post,
+}
 
 /// Why an op gave no answer.
 #[derive(Debug, thiserror::Error)]
@@ -230,20 +239,39 @@ impl Gateway {
     /// whose access token is `bearer` (none: the API key alone), and decodes its answer.
     async fn call<T: DeserializeOwned>(&self, path: &str, bearer: Option<&str>, body: &serde_json::Value) -> Result<T, OpError> {
         let response = self.send(path, bearer, body).await?;
-        response.json::<T>().await.map_err(|e| OpError::Failed(format!("{path}: {e}")))
+        decode(path, response).await
     }
 
     /// Calls the op at `path` as [`Gateway::call`] does; a success answer's body is not read.
     async fn send(&self, path: &str, bearer: Option<&str>, body: &serde_json::Value) -> Result<reqwest::Response, OpError> {
+        self.request(Method::Post, path, bearer, Some(body)).await
+    }
+
+    /// Calls the op at `path` with `method` as the user whose access token is `bearer` (none: the API key alone),
+    /// with `body` as JSON when given and no body at all when not; a success answer's body is not read.
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<&serde_json::Value>,
+    ) -> Result<reqwest::Response, OpError> {
         let url = self.base.join(path).map_err(|e| OpError::Failed(format!("the op path {path}: {e}")))?;
-        let mut request = self.http.post(url).header(API_KEY_HEADER, self.api_key.clone());
+        let request = match method {
+            Method::Get => self.http.get(url),
+            Method::Post => self.http.post(url),
+        };
+        let mut request = request.header(API_KEY_HEADER, self.api_key.clone());
         if let Some(bearer) = bearer {
             let mut authorization = HeaderValue::from_str(&format!("Bearer {bearer}"))
                 .map_err(|_| OpError::Failed("the session's access token is not a header value".to_string()))?;
             authorization.set_sensitive(true);
             request = request.header(AUTHORIZATION, authorization);
         }
-        let response = request.json(body).send().await?;
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().await?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -266,6 +294,18 @@ impl Gateway {
             StatusCode::SERVICE_UNAVAILABLE => OpError::Unavailable(format!("{path} answered {status}")),
             other => OpError::Failed(format!("{path} answered {other}")),
         })
+    }
+
+    /// Calls the op at `path` as [`Gateway::request`] does and decodes its answer.
+    async fn fetch<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        bearer: Option<&str>,
+        body: Option<&serde_json::Value>,
+    ) -> Result<T, OpError> {
+        let response = self.request(method, path, bearer, body).await?;
+        decode(path, response).await
     }
 
     /// The repositories the user whose access token is `bearer` can read (`lore.list`), paged to
@@ -450,6 +490,11 @@ impl Gateway {
         let body = serde_json::json!({ "public": public, "shown_public": shown_public });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
+}
+
+/// The answer of the op at `path` decoded as `T`.
+async fn decode<T: DeserializeOwned>(path: &str, response: reqwest::Response) -> Result<T, OpError> {
+    response.json::<T>().await.map_err(|e| OpError::Failed(format!("{path}: {e}")))
 }
 
 #[cfg(test)]

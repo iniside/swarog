@@ -123,10 +123,11 @@ swarog_role_name_ok() {
   [[ "$1" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
 }
 
-# The apikeys policy of the portal's role: every lore and review user op and the
-# notifications list, markRead and markAllRead (not delete) the portal calls through
-# the gateway. tools/apikeysctl's tests check it against the contract crates.
-SWAROG_PORTAL_API_POLICY="lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,lore.users,review.list,review.openCounts,review.get,review.create,review.edit,review.ready,review.setReviewers,review.comment,review.resolve,review.review,review.viewed,review.viewedFiles,review.close,review.reopen,notifications.list,notifications.markRead,notifications.markAllRead"
+# The apikeys policy of the portal's role: every lore and review user op, the
+# notifications list, markRead and markAllRead (not delete) and the agent account
+# list, create, disable, enable and delete (not issueAgentSession) the portal calls
+# through the gateway. tools/apikeysctl's tests check it against the contract crates.
+SWAROG_PORTAL_API_POLICY="lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,lore.users,review.list,review.openCounts,review.get,review.create,review.edit,review.ready,review.setReviewers,review.comment,review.resolve,review.review,review.viewed,review.viewedFiles,review.close,review.reopen,notifications.list,notifications.markRead,notifications.markAllRead,accounts.listAgents,accounts.createAgent,accounts.disableAgent,accounts.enableAgent,accounts.deleteAgent"
 
 # swarog_policy_same a b: whether two comma-separated apikeys policies name the
 # same entries, in any order.
