@@ -3,7 +3,9 @@
 //! transaction with no remote call; a delivery with `first_push` set that names its pusher also queues
 //! a draft (`auto_open`). A worker started in `start` claims due rows, asks
 //! `loreapi::merged_heads` which open merge requests' source heads the target's history holds, and
-//! marks those merged with `review.merged` in one transaction under the repository's lock. A claim
+//! marks those merged with `review.merged` in one transaction under the repository's lock; the event
+//! says whether the target is the repository's default branch (`Revisions::default_branch`, false
+//! when that read fails). A claim
 //! leases its row under a claim token; the lease is renewed after every lore call, and a worker whose
 //! claim another one took deletes and delays nothing. A row `create` queued re-checks the request's
 //! source head instead.
@@ -213,6 +215,7 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
         .map_err(internal)?;
     let (mut merged, mut truncated) = (0, false);
     let mut merged_by_handle: Option<String> = None;
+    let mut into_default: Option<bool> = None;
     for chunk in candidates.chunks(MAX_CANDIDATES) {
         let asked = lore.merged_heads(check.repository.clone(), head.clone(), check.previous_head.clone(), chunk.to_vec());
         let answer = match tokio::time::timeout(CALL_TIMEOUT, asked).await {
@@ -251,7 +254,18 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
             }
             (None, None) => String::new(),
         };
-        merged += mark_merged(svc, check, &head, &answer.merged, &handle).await?;
+        let into_default_branch = match into_default {
+            Some(into) => into,
+            None => {
+                let into = is_default_branch(svc, check).await;
+                if !renew(svc, check).await? {
+                    return Ok(Outcome::Lost);
+                }
+                into_default = Some(into);
+                into
+            }
+        };
+        merged += mark_merged(svc, check, &head, &answer.merged, &handle, into_default_branch).await?;
     }
     finish(svc, check, Outcome::Done { merged, truncated }).await
 }
@@ -283,6 +297,7 @@ async fn mark_merged(
     head: &str,
     heads: &[String],
     merged_by_handle: &str,
+    into_default_branch: bool,
 ) -> Result<usize, Error> {
     if heads.is_empty() {
         return Ok(0);
@@ -324,6 +339,7 @@ async fn mark_merged(
             target_head: head.to_string(),
             merged_by_id: merged_by_id.clone(),
             merged_by_handle: merged_by_handle.clone(),
+            into_default_branch,
         };
         svc.bus
             .emit_tx(AnyTx::new(&mut *tx), &reviewevents::MERGED, &event)
@@ -332,6 +348,24 @@ async fn mark_merged(
     }
     tx.commit().await.map_err(internal)?;
     Ok(marked.len())
+}
+
+/// Whether the check's target is its repository's default branch, read from lore's
+/// `default_branch`. A failed, timed-out or empty read is false: the merge is marked all the same and
+/// closes no tracker item, rather than waiting on lore.
+async fn is_default_branch(svc: &Service, check: &MergeCheck) -> bool {
+    let asked = svc.revisions().default_branch(check.repository.clone());
+    match tokio::time::timeout(CALL_TIMEOUT, asked).await {
+        Ok(Ok(default)) => default.is_some_and(|default| default.branch == check.target_branch),
+        Ok(Err(e)) => {
+            tracing::warn!(repository = %check.repository, error = %e.msg, "review: the default branch read failed; the merge is not into the default branch");
+            false
+        }
+        Err(_) => {
+            tracing::warn!(repository = %check.repository, "review: the default branch read timed out; the merge is not into the default branch");
+            false
+        }
+    }
 }
 
 /// The handle of `pusher`, empty when the directory does not know them or cannot answer: a merge

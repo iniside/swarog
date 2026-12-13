@@ -263,6 +263,12 @@ when it reaches the default branch. A truncated rewind may then close items whos
 
 ### Step 7: tracker links and closes through merge requests [core-implementer, opus]
 
+Erratum (2026-12-13, owner): closes apply only on a `review.merged` with `into_default_branch` (review reads
+the repository's default branch; a failed read is false). Any other merge only links, and carries the intents of
+(repository, `source_branch`) and the request's own closing keys to `target_branch` unapplied, so the later
+merge of that branch into the default closes them. `migrate` also refuses a `close_intents_pkey` without
+`branch`.
+
 (a) `modules/tracker/Cargo.toml` gains `reviewevents`. New `modules/tracker/src/review_links.rs`: `on_tx`
 subscriptions, `AfterRegistration`, ids `tracker.review-links-opened.v1`, `-updated.v1`, `-merged.v1`. Keys in
 title and description of a merge request whose `repository` is a project's make links `implemented-by`

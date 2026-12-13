@@ -203,8 +203,13 @@ pub(crate) const ADDED_COLUMNS: [(&str, &str); 16] = [
 pub(crate) const ADDED_CHECK_VALUES: [(&str, &str, &str); 2] =
     [("links", "links_source_check", "commit"), ("links", "links_source_check", "review")];
 
-/// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`], or whose CHECK does not
-/// admit one of [`ADDED_CHECK_VALUES`]. An absent table passes; the DDL creates it.
+/// Columns a key holds since after its table's first release, as (table, constraint, column);
+/// `migrate` refuses a table whose constraint lacks one, a missing constraint included.
+pub(crate) const ADDED_KEY_COLUMNS: [(&str, &str, &str); 1] = [("close_intents", "close_intents_pkey", "branch")];
+
+/// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`], whose CHECK does not
+/// admit one of [`ADDED_CHECK_VALUES`], or whose key lacks one of [`ADDED_KEY_COLUMNS`]. An absent
+/// table passes; the DDL creates it.
 async fn refuse_stale_tables(pool: &PgPool) -> anyhow::Result<()> {
     for (table, column) in ADDED_COLUMNS {
         let stale: bool = sqlx::query_scalar(
@@ -241,6 +246,27 @@ async fn refuse_stale_tables(pool: &PgPool) -> anyhow::Result<()> {
         if stale {
             anyhow::bail!(
                 "tracker: tracker.{table} has a {constraint} that does not admit '{value}'. \
+                 Remedy: DROP SCHEMA tracker CASCADE; and reboot."
+            );
+        }
+    }
+    for (table, constraint, column) in ADDED_KEY_COLUMNS {
+        let stale: bool = sqlx::query_scalar(
+            "SELECT to_regclass('tracker.' || $1) IS NOT NULL \
+                AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c \
+                                 JOIN pg_catalog.pg_attribute a \
+                                   ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey) \
+                                 WHERE c.conrelid = to_regclass('tracker.' || $1) AND c.conname = $2 \
+                                   AND a.attname = $3)",
+        )
+        .bind(table)
+        .bind(constraint)
+        .bind(column)
+        .fetch_one(pool)
+        .await?;
+        if stale {
+            anyhow::bail!(
+                "tracker: tracker.{table} has a {constraint} without {column}. \
                  Remedy: DROP SCHEMA tracker CASCADE; and reboot."
             );
         }

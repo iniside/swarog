@@ -217,6 +217,7 @@ async fn a_target_push_marks_the_matching_request_merged_and_emits_once() {
         assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
         assert_eq!(events[0]["merged_by_handle"].as_str(), Some("Pia#0007"));
         assert_eq!(events[0]["number"].as_i64(), Some(mr.number));
+        assert_eq!(events[0]["into_default_branch"].as_bool(), Some(false), "a repository naming no default branch");
         assert!(checks(&p, &repository, &target).await.is_empty(), "a finished check is gone");
 
         push(&f, &p, &repository, &target, &rev('b'), &rev('c')).await;
@@ -424,6 +425,41 @@ async fn an_unnamed_push_merges_with_no_merger_and_a_failed_lookup_keeps_only_th
         let events = events_of(&p, "review.merged", &unresolved.id).await;
         assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
         assert_eq!(events[0]["merged_by_handle"].as_str(), Some(""));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_merge_is_into_the_default_branch_only_when_lore_names_the_target() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, first, second, third, target, other) = (lore_id(), lore_id(), lore_id(), lore_id(), lore_id(), lore_id());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        let _serial = PASSES.lock().await;
+        let into = |events: Vec<serde_json::Value>| events[0]["into_default_branch"].as_bool();
+
+        let to_default = open_request(&f, &repository, &first, &target).await;
+        f.lore.defaults.lock().unwrap().insert(repository.clone(), target.clone());
+        f.lore.merged.lock().unwrap().push(head_of(&first));
+        push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(into(events_of(&p, "review.merged", &to_default.id).await), Some(true));
+
+        let to_other = open_request(&f, &repository, &second, &other).await;
+        f.lore.merged.lock().unwrap().push(head_of(&second));
+        push(&f, &p, &repository, &other, &rev('a'), &rev('b')).await;
+        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(into(events_of(&p, "review.merged", &to_other.id).await), Some(false), "another branch than the default");
+
+        let unread = open_request(&f, &repository, &third, &target).await;
+        f.lore.merged.lock().unwrap().push(head_of(&third));
+        push(&f, &p, &repository, &target, &rev('b'), &rev('c')).await;
+        *f.lore.default_down.lock().unwrap() = true;
+        let outcome = pass(&f, &repository).await;
+        *f.lore.default_down.lock().unwrap() = false;
+        assert!(outcome.contains(&Outcome::Done { merged: 1, truncated: false }), "a failed read never holds a merge back: {outcome:?}");
+        assert_eq!(into(events_of(&p, "review.merged", &unread.id).await), Some(false), "a failed read closes nothing");
     })
     .await;
 }

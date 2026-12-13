@@ -4,13 +4,18 @@
 //! author, or the actor of an edit), in the delivery transaction (`tracker.add_ref_links`). An edit adds
 //! links and never removes one.
 //!
-//! `review.merged` links as well, then records the closing keys ([`closing`]) of its title and
-//! description as intents on (repository, `source_branch`) with `source_ref` the merge request id. When
-//! `merged_by_id` holds [`trackerapi::WRITE`] on the project, asked of `AuthzQuery` as itself before
-//! any write (an authz error fails the delivery, so it is redelivered), every unapplied intent of that
-//! branch, the ones its commits recorded (`commit_links.rs`) included, is applied through
-//! `tracker.close_item` with reason `review-close`. An applied intent is never applied again, so a
-//! redelivery closes nothing a human reopened.
+//! `review.merged` links as well. A merge `into_default_branch` then records the closing keys
+//! ([`closing`]) of its title and description as intents on (repository, `source_branch`) with
+//! `source_ref` the merge request id. When `merged_by_id` holds [`trackerapi::WRITE`] on the project,
+//! asked of `AuthzQuery` as itself before any write (an authz error fails the delivery, so it is
+//! redelivered), every unapplied intent of that branch, the ones its commits recorded
+//! (`commit_links.rs`) included, is applied through `tracker.close_item` with reason `review-close`.
+//! An applied intent is never applied again, so a redelivery closes nothing a human reopened.
+//!
+//! A merge into another branch closes nothing and asks authz nothing: it carries the closing state
+//! forward, re-recording every unapplied intent of (repository, `source_branch`) on `target_branch`
+//! and recording the merge request's own closing keys there, so the later merge of `target_branch`
+//! into the default branch closes them.
 
 use std::sync::Arc;
 
@@ -66,6 +71,10 @@ pub(crate) fn on_merged<'a>(
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
         let text = text(&e.title, &e.description);
+        if !e.into_default_branch {
+            link_tx(conn, &e.repository, &e.merge_request_id, &text, e.merged_by_id.as_deref()).await.map_err(BusError::transport)?;
+            return carry_tx(conn, &e, &text).await.map_err(BusError::transport);
+        }
         // Asked before the first write, so no row lock waits on authz.
         let closer = match closes_something(conn, &e, &text).await.map_err(BusError::transport)? {
             true => writer(conn, authz.as_ref(), &e.repository, e.merged_by_id.as_deref()).await?,
@@ -111,7 +120,35 @@ async fn link_tx(conn: &mut PgConnection, repository: &str, merge_request: &str,
     ref_links_tx(conn, repository, OBJECT_LORE_REVIEW, "review", &refs, &keys, &ns, by).await
 }
 
-/// Records the closing keys of `text` as intents of the merge request on its source branch; with
+/// For a merge into a branch other than the default: re-records every unapplied intent of
+/// (repository, source branch) on the target branch, unapplied, and records the closing keys of
+/// `text` as intents of the merge request there; one already there is left. Applies nothing. A source
+/// or target branch that is no Lore id records nothing.
+async fn carry_tx(conn: &mut PgConnection, e: &reviewevents::Merged, text: &str) -> Result<(), sqlx::Error> {
+    if !is_lore_id(&e.source_branch) || !is_lore_id(&e.target_branch) {
+        if !closing(text).0.is_empty() {
+            tracing::warn!(repository = %e.repository, source_len = e.source_branch.len(), target_len = e.target_branch.len(), "tracker: a merge names no branch id; its closing intents are not carried");
+        }
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO tracker.close_intents (item_id, project_id, repository, branch, source_ref, applied_at) \
+         SELECT item_id, project_id, repository, $3, source_ref, NULL FROM tracker.close_intents \
+         WHERE repository = $1 AND branch = $2 AND applied_at IS NULL \
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(&e.repository)
+    .bind(&e.source_branch)
+    .bind(&e.target_branch)
+    .execute(&mut *conn)
+    .await?;
+    let merge_request = [PushedRevision { signature: e.merge_request_id.clone(), message: text.to_string() }];
+    let (refs, keys, ns) = closing_refs(&merge_request);
+    record_tx(conn, &e.repository, &e.target_branch, &refs, &keys, &ns).await.map(drop)
+}
+
+/// For a merge into the default branch: records the closing keys of `text` as intents of the merge
+/// request on its source branch; with
 /// `closer`, applies every unapplied intent of (repository, source branch) in the closer's project,
 /// locking every branch's unapplied row of each such (item, source_ref) in (item, source_ref, branch)
 /// order, as [`apply_tx`] marks them all. A source branch that is no Lore id records nothing.

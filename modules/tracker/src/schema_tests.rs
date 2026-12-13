@@ -367,6 +367,31 @@ async fn migrate_refuses_a_check_that_does_not_admit_an_added_value() {
     assert_booted(&pool).await;
 }
 
+#[tokio::test]
+async fn migrate_refuses_a_close_intents_key_without_the_branch() {
+    let _lock = DB_LOCK.lock().await;
+    let pool = pool().await;
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    sqlx::query(
+        "ALTER TABLE tracker.close_intents DROP CONSTRAINT close_intents_pkey, \
+         ADD CONSTRAINT close_intents_pkey PRIMARY KEY (item_id, source_ref)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let err = migrate(&pool).await.unwrap_err().to_string();
+    assert_eq!(
+        err,
+        "tracker: tracker.close_intents has a close_intents_pkey without branch. Remedy: DROP SCHEMA tracker CASCADE; and reboot."
+    );
+    sqlx::query("ALTER TABLE tracker.close_intents DROP CONSTRAINT close_intents_pkey").execute(&pool).await.unwrap();
+    assert!(migrate(&pool).await.unwrap_err().to_string().contains("close_intents_pkey without branch"), "a missing key too");
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    assert_booted(&pool).await;
+}
+
 /// A `pg_trgm` in another schema of a throwaway database refuses the boot by name, before the
 /// trigram index would fail on a missing operator class.
 #[tokio::test]

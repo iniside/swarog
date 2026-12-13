@@ -90,6 +90,7 @@ fn merged(title: &str, description: &str, by: Option<&str>) -> reviewevents::Mer
         target_head: "d".repeat(64),
         merged_by_id: by.map(Into::into),
         merged_by_handle: String::new(),
+        into_default_branch: true,
     }
 }
 
@@ -280,6 +281,42 @@ async fn a_merge_closes_only_its_own_branch_and_authz_down_commits_nothing() {
     assert_eq!(closed(&items[0]).await, ("done".into(), 2, 2));
     assert_eq!(review_closes(&items[0]).await.len(), 1, "the second intent finds the item done");
     assert_eq!(reviews(links(&items[0]).await), 1);
+}
+
+#[tokio::test]
+async fn a_merge_into_another_branch_carries_its_intents_until_a_merge_into_the_default_closes_them() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", 2).await;
+    let staging = "77777777777777777777777777777777";
+    deliver_work_push(f.authz.clone(), work_push("fixes SWG-1")).await;
+
+    // A writer merges BRANCH into staging: nothing closes and authz is never asked.
+    let mut into_staging = merged("Otters", "fixes SWG-2", Some(ALICE));
+    into_staging.target_branch = staging.into();
+    into_staging.into_default_branch = false;
+    *f.authz.down.lock().unwrap() = Some(opsapi::Error::unavailable("authz down"));
+    deliver_merged(f.authz.clone(), into_staging.clone()).await.unwrap();
+    *f.authz.down.lock().unwrap() = None;
+    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0), "the commit's intent is carried to staging");
+    assert_eq!(closed(&items[1]).await, ("open".into(), 1, 0), "the request's own key is recorded on staging");
+    assert_eq!(links(&items[1]).await, vec![review_link(ALICE)], "a merge into another branch still links");
+    let on_staging: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.close_intents WHERE branch = $1 AND applied_at IS NULL")
+        .bind(staging)
+        .fetch_one(&pool().await)
+        .await
+        .unwrap();
+    assert_eq!(on_staging, 2);
+    deliver_merged(f.authz.clone(), into_staging).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0), "a redelivery carries nothing twice");
+
+    // The merge of staging into the default branch closes both, once.
+    let mut release = merged_from(staging, "7d7d7d7d-7d7d-7d7d-7d7d-7d7d7d7d7d7d");
+    release.target_branch = MAIN.into();
+    deliver_merged(f.authz.clone(), release).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("done".into(), 2, 2));
+    assert_eq!(closed(&items[1]).await, ("done".into(), 1, 1));
+    assert_eq!(review_closes(&items[0]).await, vec![(Some(ALICE.into()), Some(SIG1.into()))]);
+    assert_eq!(review_closes(&items[1]).await, vec![(Some(ALICE.into()), Some(MR.into()))]);
 }
 
 /// A merge of `branch` by ALICE, as another merge request than MR, naming no key.

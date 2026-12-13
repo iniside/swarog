@@ -278,6 +278,8 @@ struct FakeLore {
     names: Mutex<HashMap<String, String>>,
     /// Each repository's default branch id; a repository not named has none.
     defaults: Mutex<HashMap<String, String>>,
+    /// `default_branch` alone answers Unavailable.
+    default_down: Mutex<bool>,
     /// `(head, stop_at, candidates)` of each answered `merged_heads`.
     calls: Mutex<Vec<(String, String, usize)>>,
     /// `(entered, release)` pairs: each `merged_heads` call takes the first, signals `entered` and
@@ -314,6 +316,9 @@ impl Revisions for FakeLore {
         let repositories = self.repositories.lock().unwrap().clone();
         if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
             return Err(Error::unavailable("fake lore down"));
+        }
+        if *self.default_down.lock().unwrap() {
+            return Err(Error::unavailable("fake lore: default_branch down"));
         }
         let branch = self.defaults.lock().unwrap().get(&repository).cloned();
         Ok(branch.map(|branch| loreapi::DefaultBranch { name: format!("branch-{branch}"), branch }))
