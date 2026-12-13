@@ -7,9 +7,10 @@ const VALUE_FLAGS: &[&str] =
     &["profile", "gateway", "api-key-file", "client-id", "lore-client", "project", "from", "claim", "ttl", "for", "model", "limit", "cursor",
     "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "on-behalf-of", "query",
     "fields", "expected-version", "what", "quote", "by", "subject", "title", "clear", "item",
-    "repo", "state", "review", "round-limit", "approvals", "override",
+    "repo", "state", "review", "round-limit", "approvals", "override", "source", "target", "description-file", "reviewer", "file", "line",
+    "side", "head",
 ];
-const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace"];
+const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace", "draft"];
 /// Flags every command accepts.
 const GLOBAL_FLAGS: &[&str] = &["profile", "json"];
 

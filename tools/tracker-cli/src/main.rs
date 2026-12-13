@@ -76,6 +76,15 @@ commands:
   mr show <id>
   mr rules [--repo <id> | --project <key>]
   mr set-rules [--repo <id> | --project <key>] [--review on|off] [--round-limit <n>] [--approvals <n>] [--override on|off]
+  mr create [--repo <id> | --project <key>] --source <b> --target <b> --title <t> [--description-file <path|->]
+         [--draft] [--reviewer <handle>]...
+  mr ready|close|reopen <id>
+  mr edit <id> [--title <t>] [--description-file <path|->]
+  mr reviewers <id> <handle>...
+  mr comment <id> [--file <f> [--line <l> [--side old|new]]] <body>
+  mr resolve <id> <comment-id>
+  mr approve <id> --head <h> [body]
+  mr request-changes <id> --head <h> <body>
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
   unclaim [--claim <item>]
@@ -105,6 +114,9 @@ installer prints. A profile agent session creates takes --client-id, else the ca
 a target already holding a session is refused unless --replace. --lore-client also stores a session for that
 client in the profile's Lore token slot, which `lore` hands the Lore CLI in LORE_IDENTITY_TOKEN.
 mr commands act on --repo, else the repository the project links; set-rules writes at the revision it read.
+mr create adopts your open draft of the same source and target (the first push of a branch opens one) instead
+of opening a second. approve and request-changes take the source head `mr show` printed; a moved head is refused.
+mr writes other than set-rules refuse a profile whose key was inherited.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
 CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else
@@ -161,6 +173,16 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "show", rest @ ..] => mr::show(ctx, args, rest, out),
         ["mr", "rules", rest @ ..] => mr::rules(ctx, args, rest, out),
         ["mr", "set-rules", rest @ ..] => mr::set_rules(ctx, args, rest, out),
+        ["mr", "create", rest @ ..] => mr::create(ctx, args, rest, out),
+        ["mr", "ready", rest @ ..] => mr::ready(ctx, args, rest, out),
+        ["mr", "edit", rest @ ..] => mr::edit(ctx, args, rest, out),
+        ["mr", "reviewers", rest @ ..] => mr::reviewers(ctx, args, rest, out),
+        ["mr", "comment", rest @ ..] => mr::comment(ctx, args, rest, out),
+        ["mr", "resolve", rest @ ..] => mr::resolve(ctx, args, rest, out),
+        ["mr", "approve", rest @ ..] => mr::approve(ctx, args, rest, out),
+        ["mr", "request-changes", rest @ ..] => mr::request_changes(ctx, args, rest, out),
+        ["mr", "close", rest @ ..] => mr::close(ctx, args, rest, out),
+        ["mr", "reopen", rest @ ..] => mr::reopen(ctx, args, rest, out),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),
         ["list", rest @ ..] => items::list(ctx, args, rest, out),

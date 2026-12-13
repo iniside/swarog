@@ -162,3 +162,253 @@ fn set_rules_needs_a_change_and_on_or_off() {
     assert_eq!(run(&dir.env(), &["mr", "set-rules", "--repo", REPO]).0, 2);
     assert_eq!(run(&dir.env(), &["mr", "set-rules", "--repo", REPO, "--review", "yes"]).0, 2);
 }
+
+const NO_DRAFTS: &str = r#"{"items":[],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":0}}"#;
+const DRAFTS: &str = r#"{"items":[{"id":"mr-9","number":9,"source_branch":"other","target_branch":"main","state":"open","draft":1,"author_handle":"Ann#0001"},{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1,"author_handle":"Me#0001"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":2}}"#;
+const CREATED: &str = r#"{"id":"mr-5","number":5,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
+const EDITED: &str = r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1}"#;
+const READY: &str = r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
+const REVIEWERS: &str = r#"[{"user_id":"u1","handle":"Ann#0001","state":"pending"}]"#;
+const COMMENTED: &str = r#"{"id":"c9","body":"nit"}"#;
+const APPROVED: &str = r#"{"user_id":"u1","handle":"Ann#0001","state":"approved","reviewed_head":"aaaa","rounds":1,"current":true}"#;
+const STORED: &str = r#"{"merge_request":{"id":"mr-4","title":"Old","description":"kept text"},"reviewers":[],"approvals":0,"comments":[],"next_cursor":""}"#;
+const HEAD: &str = "aaaa";
+
+fn drafts_list(seen: &Seen) {
+    assert_eq!(seen.line, post("/review/merge-requests/list"));
+    assert_eq!(
+        body(seen),
+        json!({ "repository": REPO, "state": "draft", "author_id": "", "reviewer_id": "", "cursor": "", "limit": 100 })
+    );
+}
+
+/// The three adopt calls on mr-4: edit, setReviewers, ready.
+fn adopted(seen: &std::sync::mpsc::Receiver<Seen>, description: &str) {
+    let edit = seen.recv().unwrap();
+    assert_eq!(edit.line, post("/review/merge-requests/mr-4/edit"));
+    assert_eq!(body(&edit), json!({ "title": "Add x", "description": description }));
+    let reviewers = seen.recv().unwrap();
+    assert_eq!(reviewers.line, post("/review/merge-requests/mr-4/reviewers"));
+    assert_eq!(body(&reviewers), json!({ "reviewers": ["Ann#0001"] }));
+    let ready = seen.recv().unwrap();
+    assert_eq!(ready.line, post("/review/merge-requests/mr-4/ready"));
+    assert_eq!(body(&ready), json!({}));
+}
+
+const CREATE: &[&str] = &["mr", "create", "--repo", REPO, "--source", "feature", "--target", "main", "--title", "Add x", "--reviewer", "Ann#0001"];
+
+#[test]
+fn create_opens_a_merge_request_when_no_draft_is_open() {
+    let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
+    let dir = caller(&base);
+    let description = dir.path.join("description.md");
+    std::fs::write(&description, "why").unwrap();
+    let mut argv = CREATE.to_vec();
+    argv.extend(["--description-file", description.to_str().unwrap()]);
+    let (code, out, err) = run(&dir.env(), &argv);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("mr-5  !5  feature -> main  open"), "{out}");
+    assert!(!out.contains("adopted"), "{out}");
+    drafts_list(&seen.recv().unwrap());
+    let create = seen.recv().unwrap();
+    assert_eq!(create.line, post("/review/merge-requests"));
+    assert_eq!(
+        body(&create),
+        json!({ "repository": REPO, "source_branch": "feature", "target_branch": "main", "title": "Add x",
+                "description": "why", "draft": 0, "labels": [], "reviewers": ["Ann#0001"] })
+    );
+}
+
+#[test]
+fn create_adopts_the_open_draft_of_the_same_source_and_target() {
+    let (base, seen) = stub(vec![(200, DRAFTS), (200, EDITED), (200, REVIEWERS), (200, READY)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), CREATE);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("mr-4  !4  feature -> main  open  (adopted the open draft)"), "{out}");
+    drafts_list(&seen.recv().unwrap());
+    adopted(&seen, "");
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no create is sent");
+}
+
+#[test]
+fn create_with_draft_adopts_without_ready() {
+    let (base, seen) = stub(vec![(200, DRAFTS), (200, EDITED), (200, REVIEWERS), (200, READY)]);
+    let dir = caller(&base);
+    let mut argv = CREATE.to_vec();
+    argv.push("--draft");
+    let (code, out, err) = run(&dir.env(), &argv);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("mr-4  !4  feature -> main  draft"), "{out}");
+    seen.recv().unwrap();
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/edit"));
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/reviewers"));
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "a --draft adopt stays a draft");
+}
+
+#[test]
+fn create_racing_the_auto_open_adopts_the_draft_it_lost_to() {
+    let (base, seen) = stub(vec![
+        (200, NO_DRAFTS),
+        (409, "an open merge request already exists for this source and target"),
+        (200, DRAFTS),
+        (200, EDITED),
+        (200, REVIEWERS),
+        (200, READY),
+    ]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), CREATE);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("(adopted the open draft)"), "{out}");
+    drafts_list(&seen.recv().unwrap());
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests"));
+    drafts_list(&seen.recv().unwrap());
+    adopted(&seen, "");
+}
+
+#[test]
+fn create_conflicting_with_a_ready_merge_request_reports_the_conflict() {
+    let (base, seen) = stub(vec![(200, NO_DRAFTS), (409, "an open merge request already exists for this source and target"), (200, NO_DRAFTS)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), CREATE);
+    assert_eq!(code, 1);
+    assert!(err.contains("already exists"), "{err}");
+    for _ in 0..3 {
+        seen.recv().unwrap();
+    }
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "the adopt path is retried once");
+}
+
+#[test]
+fn another_users_draft_is_not_adopted() {
+    let (base, seen) = stub(vec![(200, DRAFTS), (403, "only the author may edit"), (200, REVIEWERS)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), CREATE);
+    assert_eq!(code, 1);
+    assert!(err.contains("mr-4") && err.contains("Me#0001") && err.contains("only the author may edit"), "{err}");
+    seen.recv().unwrap();
+    seen.recv().unwrap();
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "nothing after the refused edit");
+}
+
+#[test]
+fn ready_close_and_reopen_post_to_their_routes() {
+    for (verb, path) in [("ready", "ready"), ("close", "close"), ("reopen", "reopen")] {
+        let (base, seen) = stub(vec![(200, READY)]);
+        let dir = caller(&base);
+        let (code, out, err) = run(&dir.env(), &["mr", verb, "mr-4"]);
+        assert_eq!(code, 0, "{verb}: {err}");
+        assert!(out.contains("mr-4  !4"), "{out}");
+        let seen = seen.recv().unwrap();
+        assert_eq!(seen.line, post(&format!("/review/merge-requests/mr-4/{path}")));
+        assert_eq!(body(&seen), json!({}));
+    }
+}
+
+#[test]
+fn edit_keeps_the_stored_description_when_only_the_title_is_given() {
+    let (base, seen) = stub(vec![(200, STORED), (200, EDITED)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["mr", "edit", "mr-4", "--title", "New"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/get"));
+    let edit = seen.recv().unwrap();
+    assert_eq!(edit.line, post("/review/merge-requests/mr-4/edit"));
+    assert_eq!(body(&edit), json!({ "title": "New", "description": "kept text" }));
+    assert_eq!(run(&dir.env(), &["mr", "edit", "mr-4"]).0, 2, "an edit needs a field");
+}
+
+#[test]
+fn reviewers_replaces_the_list() {
+    let (base, seen) = stub(vec![(200, REVIEWERS)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["mr", "reviewers", "mr-4", "Ann#0001", "Bob#0002"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("reviewers  Ann#0001"), "{out}");
+    let set = seen.recv().unwrap();
+    assert_eq!(set.line, post("/review/merge-requests/mr-4/reviewers"));
+    assert_eq!(body(&set), json!({ "reviewers": ["Ann#0001", "Bob#0002"] }));
+    assert_eq!(run(&dir.env(), &["mr", "reviewers", "mr-4"]).0, 2);
+}
+
+#[test]
+fn comment_on_a_line_is_on_the_new_side() {
+    let (base, seen) = stub(vec![(201, COMMENTED), (201, COMMENTED)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["mr", "comment", "mr-4", "--file", "src/a.rs", "--line", "12", "nit"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("comment c9"), "{out}");
+    let comment = seen.recv().unwrap();
+    assert_eq!(comment.line, post("/review/merge-requests/mr-4/comments"));
+    assert_eq!(
+        body(&comment),
+        json!({ "body": "nit", "file": "src/a.rs", "line": 12, "side": "new", "revision": "", "thread_root": "" })
+    );
+    assert_eq!(run(&dir.env(), &["mr", "comment", "mr-4", "general"]).0, 0);
+    assert_eq!(body(&seen.recv().unwrap()), json!({ "body": "general", "file": "", "line": 0, "side": "", "revision": "", "thread_root": "" }));
+    assert_eq!(run(&dir.env(), &["mr", "comment", "mr-4", "--line", "3", "x"]).0, 2, "a line needs a file");
+}
+
+#[test]
+fn resolve_names_the_thread() {
+    let (base, seen) = stub(vec![(204, "")]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["mr", "resolve", "mr-4", "c1"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("resolved c1"), "{out}");
+    let resolve = seen.recv().unwrap();
+    assert_eq!(resolve.line, post("/review/merge-requests/mr-4/resolve"));
+    assert_eq!(body(&resolve), json!({ "comment_id": "c1" }));
+}
+
+#[test]
+fn approve_and_request_changes_send_the_head() {
+    let (base, seen) = stub(vec![(200, APPROVED), (200, APPROVED)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["mr", "approve", "mr-4", "--head", HEAD]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("Ann#0001  approved  at aaaa  round 1"), "{out}");
+    let approve = seen.recv().unwrap();
+    assert_eq!(approve.line, post("/review/merge-requests/mr-4/review"));
+    assert_eq!(body(&approve), json!({ "verdict": "approve", "body": "", "head": HEAD }));
+    assert_eq!(run(&dir.env(), &["mr", "request-changes", "mr-4", "--head", HEAD, "fix it"]).0, 0);
+    assert_eq!(body(&seen.recv().unwrap()), json!({ "verdict": "request_changes", "body": "fix it", "head": HEAD }));
+    assert_eq!(run(&dir.env(), &["mr", "approve", "mr-4"]).0, 2, "--head is required");
+    assert_eq!(run(&dir.env(), &["mr", "request-changes", "mr-4", "--head", HEAD]).0, 2, "a body is required");
+}
+
+#[test]
+fn a_verdict_on_a_moved_head_is_reported() {
+    let (base, _seen) = stub(vec![(409, "the merge request moved on; review the new head")]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["mr", "approve", "mr-4", "--head", HEAD, "lgtm"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("moved on") && err.contains("tracker mr show mr-4"), "{err}");
+}
+
+#[test]
+fn every_write_refuses_an_inherited_key() {
+    let (base, seen) = stub(vec![]);
+    let dir = caller(&base);
+    let store = dir.store();
+    let mut inherited = store.profile("me").unwrap().unwrap();
+    inherited.api_key_inherited = true;
+    store.save_profile("me", &inherited).unwrap();
+    for argv in [
+        CREATE.to_vec(),
+        vec!["mr", "ready", "mr-4"],
+        vec!["mr", "edit", "mr-4", "--title", "t"],
+        vec!["mr", "reviewers", "mr-4", "Ann#0001"],
+        vec!["mr", "comment", "mr-4", "x"],
+        vec!["mr", "resolve", "mr-4", "c1"],
+        vec!["mr", "approve", "mr-4", "--head", HEAD],
+        vec!["mr", "request-changes", "mr-4", "--head", HEAD, "x"],
+        vec!["mr", "close", "mr-4"],
+        vec!["mr", "reopen", "mr-4"],
+    ] {
+        let (code, _, err) = run(&dir.env(), &argv);
+        assert_eq!(code, 1, "{argv:?}");
+        assert!(err.contains("tracker profile set-key"), "{argv:?}: {err}");
+    }
+    assert!(seen.try_recv().is_err(), "no request is sent");
+}
