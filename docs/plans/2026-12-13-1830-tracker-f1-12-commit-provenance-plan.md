@@ -122,8 +122,9 @@ trackerapi`. (d) core-implementer, opus, effort medium.
 ### Step 3: trailer parser [core-implementer, sonnet]
 
 (a) New `modules/tracker/src/trailers.rs`: `parse(message) -> Provenance { subject, model, agent_type, task,
-kind, session, plan, step, trailers }`. Subject: the first line. Trailers: the last paragraph when every
-non-empty line is `Token: value` (token `[A-Za-z][A-Za-z0-9-]*`), kept in order as `(key, value)`; else none.
+kind, session, plan, step, trailers }`. Subject: the first line. Trailers: the last paragraph when it is a
+trailer block, kept in order as `(key, value)`, else none; the trailer grammar is the hook's TRAILER_LINE/trailer_block in
+`.claude/hooks/commit_format.py` (continuations included), copied with a citation.
 Model: `Model:` if present, else the name in the first `Co-Authored-By:` (text before ` <`); agent type
 `Agent:`, task `Task:` (a key as `items::parse_key` reads it, else none), `Kind:`, session `Claude-Session:`.
 Plan and step (text) from a subject ending `(<slug> step <id>)`, with the hook's grammar (`STEP_ID`,

@@ -11,7 +11,7 @@ pub(crate) const MAX_VALUE_BYTES: usize = 256;
 /// What a commit message says about who made it and under which plan step.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Provenance {
-    /// The first line of the message.
+    /// The first line of the message, cut to 256 bytes.
     pub(crate) subject: String,
     /// `Model:`, else the name of the first `Co-Authored-By:`.
     pub(crate) model: Option<String>,
@@ -61,7 +61,7 @@ pub(crate) fn parse(message: &str) -> Provenance {
         plan: plan.map(|v| cut(&v, MAX_VALUE_BYTES)),
         step: step.map(|v| cut(&v, MAX_VALUE_BYTES)),
         trailers,
-        subject,
+        subject: cut(&subject, MAX_VALUE_BYTES),
     }
 }
 
@@ -77,30 +77,54 @@ fn cut(value: &str, max: usize) -> String {
     value[..end].to_string()
 }
 
-/// The last paragraph (never the first) when each of its non-empty lines is `Token: value`.
+/// The last paragraph (never the one holding the subject) when it is a trailer block.
+///
+/// The grammar is the commit hook's, copied: `TRAILER_LINE` and `trailer_block` in
+/// `.claude/hooks/commit_format.py`. A line that trims to empty is a break; the block's first line
+/// and every line that does not start with a space or tab must be `Token: value`; an indented line
+/// continues the previous value, joined with one space.
 fn trailers_of(message: &str) -> Vec<(String, String)> {
-    let Some((head, last)) = message.rsplit_once("\n\n") else {
-        return Vec::new();
-    };
-    if head.trim().is_empty() {
+    let lines: Vec<&str> = message.lines().map(str::trim_end).collect();
+    let mut end = lines.len();
+    while end > 0 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && !lines[start - 1].trim().is_empty() {
+        start -= 1;
+    }
+    if start == 0 || start == end {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    for line in last.lines().filter(|l| !l.trim().is_empty()) {
-        let Some((key, value)) = line.split_once(':') else {
-            return Vec::new();
-        };
-        if !is_token(key) {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in &lines[start..end] {
+        if let Some((key, value)) = trailer_line(line) {
+            out.push((key.to_string(), value.to_string()));
+        } else if line.starts_with([' ', '\t']) {
+            // An indented first line has no trailer to continue: the paragraph is not one.
+            let Some((_, value)) = out.last_mut() else {
+                return Vec::new();
+            };
+            value.push(' ');
+            value.push_str(line.trim());
+        } else {
             return Vec::new();
         }
-        out.push((key.to_string(), value.trim().to_string()));
     }
     out
 }
 
-fn is_token(key: &str) -> bool {
-    let mut bytes = key.bytes();
-    bytes.next().is_some_and(|b| b.is_ascii_alphabetic()) && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'-')
+/// `line` (already right-trimmed) as `Token: value` per the hook's
+/// `^[A-Za-z0-9][A-Za-z0-9-]*\s*:\s`: whitespace may precede the colon, some must follow it.
+fn trailer_line(line: &str) -> Option<(&str, &str)> {
+    let bytes = line.as_bytes();
+    if !bytes.first().is_some_and(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    let token_len = bytes.iter().take_while(|b| b.is_ascii_alphanumeric() || **b == b'-').count();
+    let (key, rest) = line.split_at(token_len);
+    let after = rest.trim_start().strip_prefix(':')?;
+    after.starts_with(char::is_whitespace).then(|| (key, after.trim()))
 }
 
 /// `(<slug> step <id>)` or `(<slug> steps <id>-<id>)` ending the subject: the slug and the step text.

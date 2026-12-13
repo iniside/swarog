@@ -78,3 +78,53 @@ fn values_cut_on_char_boundary() {
     let a = p.agent_type.unwrap();
     assert_eq!(a.len(), 256);
 }
+
+#[test]
+fn long_subject_is_cut_on_char_boundary() {
+    let p = parse(&format!("{}\n\nModel: m\n", "é".repeat(400)));
+    assert!(p.subject.len() <= 256 && p.subject.len() >= 255);
+    assert!(p.subject.chars().all(|c| c == 'é'));
+    assert_eq!(p.model.as_deref(), Some("m"));
+}
+
+#[test]
+fn whitespace_only_line_is_a_break() {
+    let p = parse("fix(x): one\n\nbody\n \nModel: m");
+    assert_eq!(p.model.as_deref(), Some("m"));
+    assert_eq!(p.trailers.len(), 1);
+}
+
+#[test]
+fn indented_line_continues_the_previous_value() {
+    let p = parse("fix(x): one\n\nModel: a\n\t b  \nAgent: c\n");
+    assert_eq!(p.model.as_deref(), Some("a b"));
+    assert_eq!(p.agent_type.as_deref(), Some("c"));
+    assert_eq!(p.trailers.len(), 2);
+    assert!(parse("fix(x): one\n\n  Model: a\nAgent: c\n").trailers.is_empty());
+}
+
+#[test]
+fn token_rule_is_the_hooks() {
+    let p = parse("fix(x): one\n\nModel : x\n2FA: y\n");
+    assert_eq!(p.model.as_deref(), Some("x"));
+    assert_eq!(p.trailers, vec![("Model".to_string(), "x".to_string()), ("2FA".to_string(), "y".to_string())]);
+    for bad in ["Model:x", "Model:", "-Model: x", "Mo del: x"] {
+        let p = parse(&format!("fix(x): one\n\n{bad}\n"));
+        assert!(p.trailers.is_empty() && p.model.is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn crlf_and_case_insensitive_keys() {
+    let p = parse("fix(x): one\r\n\r\nbody\r\n\r\nmodel: m\r\nAGENT: a\r\n");
+    assert_eq!(p.model.as_deref(), Some("m"));
+    assert_eq!(p.agent_type.as_deref(), Some("a"));
+    assert_eq!(p.subject, "fix(x): one");
+}
+
+#[test]
+fn first_wins_when_a_key_repeats() {
+    let p = parse("fix(x): one\n\nModel: first\nModel: second\n");
+    assert_eq!(p.model.as_deref(), Some("first"));
+    assert_eq!(p.trailers.len(), 2);
+}
