@@ -311,13 +311,35 @@ async fn an_approval_of_an_older_revision_is_not_counted_and_says_so_with_the_ro
     let reviewers = vec![
         json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved", "current": false, "rounds": 2 }),
     ];
-    f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), reviewers);
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.reviews.reviewers.insert(f.mine.clone(), reviewers);
+        // Round 2 is the default limit, which lifts the gate; this test is about the stale approval.
+        state.reviews.round_limit = 3;
+    }
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Approved an older revision") && body.contains("round 2"), "{body}");
     assert!(body.contains("Bob#5678 approved an older revision"), "the box lists it apart: {body}");
     assert!(body.contains("0 approvals"), "it is not counted: {body}");
     assert!(!body.contains(r#"<span class="rs approved">"#), "{body}");
+    let shown = merge_box(&body);
+    assert!(shown.contains("Not ready to merge") && !shown.contains("Ready to merge"), "{shown}");
+    assert!(!shown.contains("Run with the Lore client"), "no merge commands: {shown}");
+    assert!(shown.contains("Ask Bob#5678 to review the new revision."), "{shown}");
+}
+
+#[tokio::test]
+async fn a_review_of_a_head_the_source_has_left_is_refused_and_records_nothing() {
+    let mut f = fixture().await;
+    let theirs = f.theirs.clone();
+    f.set(&theirs, "source_head", json!("b".repeat(64)));
+    let head = "a".repeat(64);
+    let form = format!("csrf={}&verdict=approve&body=&head={head}", f.session.csrf);
+    let (status, body) = f.post_raw(&format!("/r/{REPO}/mr/{theirs}/review"), &form).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.contains("The merge request moved on; review the new head."), "{body}");
+    assert!(f.gateway.state.lock().unwrap().reviews.reviewers.get(&theirs).is_none_or(|r| r.is_empty()), "no review recorded");
 }
 
 #[tokio::test]
@@ -831,6 +853,8 @@ async fn a_branch_name_no_shell_reads_safely_prints_a_note_in_place_of_the_comma
 #[tokio::test]
 async fn the_head_the_merge_box_and_the_revisions_name_the_branches_read_by_id_never_the_id() {
     let f = fixture().await;
+    let approval = json!({ "user_id": USER_ID, "handle": HANDLE, "state": "approved", "current": true, "rounds": 1 });
+    f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.theirs.clone(), vec![approval]);
     let ids = [branch_hex(MINE), branch_hex("main")];
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");

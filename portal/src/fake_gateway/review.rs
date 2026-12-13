@@ -37,6 +37,8 @@ pub(crate) struct Reviews {
     pub(crate) unreadable: Vec<String>,
     /// The answer every op on one merge request but `get` gives, when set.
     pub(crate) write_refusal: Option<(StatusCode, &'static str)>,
+    /// The rounds at which a reviewer's review lifts the gate, as review's default repository rules (round limit 2).
+    pub(crate) round_limit: i64,
     next_id: u64,
     /// The last number `add` gave: one counter for every repository, as review's sequence.
     last_number: i64,
@@ -56,6 +58,7 @@ impl Default for Reviews {
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
             write_refusal: None,
+            round_limit: 2,
             next_id: 0,
             last_number: 0,
         }
@@ -266,18 +269,42 @@ impl Reviews {
         let merge_request = self.find(id)?.clone();
         let reviewers = self.reviewers.get(id).cloned().unwrap_or_default();
         let approvals = reviewers.iter().filter(|r| r["state"] == "approved" && r["current"] == true).count();
-        let blocked = reviewers.iter().any(|r| r["state"] == "changes_requested" && r["current"] == true);
+        let blockers = self.blockers(&merge_request, &reviewers, approvals);
         let (comments, next_cursor) = page(self.comments.get(id).cloned().unwrap_or_default(), body)?;
         let view = json!({
             "merge_request": merge_request,
             "reviewers": reviewers,
             "approvals": approvals,
-            "merge_allowed": !blocked,
-            "merge_blockers": if blocked { vec!["Changes were requested at this revision."] } else { vec![] },
+            "merge_allowed": blockers.is_empty(),
+            "merge_blockers": blockers,
             "comments": comments,
             "next_cursor": next_cursor,
         });
         Ok(Json(view).into_response())
+    }
+
+    /// Why the author may not merge yet, in the words of review's `merge_blockers` under its default rules (review
+    /// required, one approval, the round limit of [`Reviews::round_limit`], no override): the open state and the draft
+    /// first, then, unless a reviewer's rounds reached the limit, the current change requests and the approvals.
+    fn blockers(&self, merge_request: &Value, reviewers: &[Value], approvals: usize) -> Vec<String> {
+        if merge_request["state"] != "open" {
+            return vec![format!("the merge request is {}", merge_request["state"].as_str().unwrap_or_default())];
+        }
+        let mut blockers = Vec::new();
+        if merge_request["draft"] == 1 {
+            blockers.push("the merge request is a draft".to_string());
+        }
+        if reviewers.iter().any(|r| r["rounds"].as_i64().unwrap_or(0) >= self.round_limit) {
+            return blockers;
+        }
+        for r in reviewers.iter().filter(|r| r["state"] == "changes_requested" && r["current"] == true) {
+            let who = r["handle"].as_str().filter(|h| !h.is_empty()).or(r["user_id"].as_str()).unwrap_or_default();
+            blockers.push(format!("{who} requested changes at the current head"));
+        }
+        if approvals < 1 {
+            blockers.push(format!("{approvals} of 1 required approvals at the current head"));
+        }
+        blockers
     }
 
     fn create(&mut self, body: &Value) -> Answer {
@@ -391,7 +418,7 @@ impl Reviews {
         let source_head = self.find(id)?["source_head"].clone();
         let asked = text(body, "head");
         if !asked.is_empty() && source_head != asked.as_str() {
-            return Err((StatusCode::CONFLICT, "HEAD_MOVED"));
+            return Err((StatusCode::CONFLICT, "the merge request moved on; review the new head"));
         }
         let reviewer = json!({
             "user_id": caller, "handle": self.handle_of(&caller), "state": state,

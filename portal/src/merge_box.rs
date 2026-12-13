@@ -425,7 +425,7 @@ pub(crate) fn merge_box(
     let handles = |state: &str, current: bool| -> Vec<String> {
         reviewers
             .iter()
-            .filter(|r| r.state == state && (r.current == current || state != "approved"))
+            .filter(|r| r.state == state && r.current == current)
             .map(|r| r.handle.clone())
             .filter(|h| !h.is_empty())
             .collect()
@@ -542,10 +542,14 @@ pub(crate) fn merge_box(
     } else {
         ("ready", "ok")
     };
-    if shown.mergeable.mergeable != "" && !shown.blockers.is_empty() {
-        shown.approvals = Check { class: "warn", text: if shown.stale.is_empty() { approvals.to_string() } else { format!("{approvals} at this revision") } };
+    // The approvals check warns only when approvals are short: an approval of an older revision stands apart, or none
+    // is current while the gate blocks and no current change request explains it.
+    let short = !shown.stale.is_empty() || (shown.approved.is_empty() && !gate.allowed && !changes_requested);
+    if shown.mergeable.mergeable != "" && short {
+        let text = if shown.stale.is_empty() || !shown.approved.is_empty() { approvals.to_string() } else { "Not approved at this revision".to_string() };
+        shown.approvals = Check { class: "warn", text };
     }
-    if !matches!(shown.kind, "draft" | "changes") {
+    if !matches!(shown.kind, "draft" | "changes" | "blocked") {
         shown.commands = commands(mr, ends, conflicts);
     }
     shown

@@ -101,16 +101,16 @@
               {%- elif merge.kind == "changes" %}
               <div class="mbox-title">Changes requested</div><div class="mbox-detail">{% if merge.changes %}{{ merge.changes | join(", ") }} requested changes.{% else %}A reviewer requested changes.{% endif %}</div>
               {%- elif merge.kind == "blocked" %}
-              <div class="mbox-title">Not ready to merge</div><div class="mbox-detail">{{ merge.blockers | join(" ") }}</div>
+              <div class="mbox-title">Not ready to merge</div><div class="mbox-detail">{% if merge.stale and not merge.approved %}Not approved at this revision: {{ merge.stale | join(", ") }} approved an older revision.{% else %}{{ merge.blockers | join(" ") }}{% endif %}</div>
               {%- elif merge.kind == "unknown" %}
               <div class="mbox-title">Mergeability unknown</div><div class="mbox-detail">The portal cannot tell whether <span class="ref">{{ merge.source }}</span> merges into <span class="ref">{{ merge.target }}</span> without conflicts.</div>
               {%- elif merge.kind == "locked" %}
               <div class="mbox-title">Files are locked by others</div><div class="mbox-detail">{% if merge.locked_detail %}{{ merge.locked_detail }}{% else %}Others hold locks on <span class="ref">{{ merge.source }}</span>; the merge push may wait on them.{% endif %}</div>
               {%- else %}
-              <div class="mbox-title">Ready to merge</div><div class="mbox-detail">Merge it with the Lore client.</div>
+              <div class="mbox-title">Ready to merge</div><div class="mbox-detail">{% if merge.overridden %}{{ merge.overridden }}{% else %}Merge it with the Lore client.{% endif %}</div>
               {%- endif %}
             </div></div>
-            {%- if merge.mergeable %}
+            {%- if merge.mergeable and not (merge.overridden and merge.kind == "ready") %}
             <div class="mbox-checks">
               {%- include "mergeability.html" %}
               <div class="mbox-check {{ merge.approvals.class }}">{% if merge.approvals.class == "ok" %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg>{% elif merge.approvals.class == "err" %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>{% elif merge.approvals.class == "warn" %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 17h.01"></path><path d="M10.3 3.9L2 18a2 2 0 0 0 1.7 3h16.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path></svg>{% else %}<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle></svg>{% endif %}<span class="grow">{{ merge.approvals.text }}</span>{% for handle in merge.approved %} <span class="rs approved"><span class="dot"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></span>{{ handle }}</span>{% endfor %}{% for handle in merge.stale %} <span class="rs pending"><span class="dot"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle></svg></span>{{ handle }} approved an older revision</span>{% endfor %}{% for handle in merge.pending %} <span class="rs pending"><span class="dot"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle></svg></span>{{ handle }}</span>{% endfor %}</div>
@@ -140,6 +140,8 @@
             </form>
             {%- elif merge.kind == "changes" and merge.changes %}
             <div class="mbox-foot"><span class="dim small">Push a fix and ask {{ merge.changes | join(", ") }} to review again.</span></div>
+            {%- elif merge.kind == "blocked" %}
+            <div class="mbox-foot"><span class="dim small">{% if merge.stale %}Ask {{ merge.stale | join(", ") }} to review the new revision.{% else %}Ask a reviewer to review this revision.{% endif %}</span></div>
             {%- elif merge.revision %}
             <div class="mbox-foot"><span class="grow"></span><a class="btn sm" href="{{ merge.revision }}">View merged revision</a></div>
             {%- endif %}

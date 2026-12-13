@@ -253,6 +253,41 @@ fn a_stale_approval_is_listed_apart_and_not_counted_as_current() {
 }
 
 #[test]
+fn a_change_request_of_an_older_revision_is_no_live_blocker() {
+    let mut old = reviewer("cy", "changes_requested");
+    old.current = false;
+    let reviewers = [old, reviewer("bob", "approved")];
+    let gate = Gate { allowed: true, blockers: Vec::new(), overridden: Some("urgent".to_string()) };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, &gate, "1 approval", Some(reads), "/r", |at| at.to_string());
+    assert!(shown.changes.is_empty(), "{:?}", shown.changes);
+    assert_eq!(shown.overridden, "merged despite changes requested by a reviewer: urgent");
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, &Gate::default(), "1 approval", Some(reads), "/r", |at| at.to_string());
+    assert_eq!((shown.kind, shown.changes.len()), ("ready", 0));
+}
+
+#[test]
+fn two_approvals_and_a_change_request_leave_the_approvals_check_unwarned() {
+    let reviewers = [reviewer("ann", "approved"), reviewer("bob", "approved"), reviewer("cy", "changes_requested")];
+    let gate = Gate { allowed: false, blockers: vec!["cy requested changes at the current head".to_string()], overridden: None };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, &gate, "2 approvals", Some(reads), "/r", |at| at.to_string());
+    assert_eq!(shown.kind, "changes");
+    assert_eq!((shown.approvals.class, shown.approvals.text.as_str()), ("ok", "2 approvals"));
+}
+
+#[test]
+fn a_blocked_box_shows_no_merge_commands() {
+    let reviewers = [reviewer("ann", "requested")];
+    let gate = Gate { allowed: false, blockers: vec!["0 of 1 required approvals at the current head".to_string()], overridden: None };
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, &gate, "0 approvals", Some(reads), "/r", |at| at.to_string());
+    assert_eq!((shown.kind, shown.approvals.class), ("blocked", "warn"));
+    assert!(shown.commands.is_empty());
+}
+
+#[test]
 fn an_active_override_is_named_with_who_requested_changes_and_why() {
     let reviewers = [reviewer("cy", "changes_requested")];
     let gate = Gate { allowed: true, blockers: Vec::new(), overridden: Some("urgent".to_string()) };
