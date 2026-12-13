@@ -108,6 +108,78 @@ unlink <item> <kind> <to-kind> <to>
   token (`--claim` or `TRACKER_CLAIM` naming one no claim file of the profile holds) is released by the server only
   for the user the claim is held for or a project admin; `renew` refuses it.
 
+## Merge requests
+
+`tracker mr` calls the review ops with the selected profile. A repository is `--repo <id>`, else the one the
+profile's project links (`--project <key>` picks the project); `--repo` with `--project` is a usage error and a project
+linking no repository is refused. Every command except `list`, `show` and `rules` acts as the profile's own identity and
+refuses a profile whose key `agent session` copied from its caller (see Agent roles).
+
+```
+mr list [--repo <id> | --project <key>] [--state open|draft|merged|closed|all]
+mr show <id>
+mr rules [--repo <id> | --project <key>]
+mr set-rules [--repo <id> | --project <key>] [--review on|off] [--round-limit <n>] [--approvals <n>] [--override on|off]
+mr create [--repo <id> | --project <key>] --source <b> --target <b> --title <t> [--description-file <path|->]
+       [--draft] [--reviewer <handle>]...
+mr ready|close|reopen <id>
+mr edit <id> [--title <t>] [--description-file <path|->]
+mr reviewers <id> <handle>...
+mr comment <id> [--file <f> [--line <l> [--side old|new]]] <body>
+mr resolve <id> <comment-id>
+mr approve <id> --head <h> [body]
+mr request-changes <id> --head <h> <body>
+mr merge <id> [--override <reason>]
+```
+
+- `list` reads every page (default `--state open`) and prints each open request with its approvals at the current head.
+- `show` prints the id, number, branches, state, source head, approvals at the current head, each reviewer with their
+  verdict, round and whether it is `current`, `older revision` or `no verdict`, the open thread count, `merge allowed`
+  with its blockers, and an override when one is recorded. A verdict is given at the source head `show` prints.
+- `set-rules` reads the rules and writes them back at the revision it read, so a change made in between is a Conflict. It
+  needs lore `admin` or `owner` on the repository; no agent role's key allows it.
+- `create` adopts the open draft of the same source and target (the first push of a branch opens one) instead of opening
+  a second: it sets the draft's title and description, replaces its reviewers when any `--reviewer` is given, and makes it
+  ready unless `--draft`. Only the draft's author may edit it; another caller gets the 403 naming the draft and its author.
+  `edit` keeps the text of the field not given. `reviewers` replaces the whole list.
+- `approve` and `request-changes` refuse a `--head` that is no longer the source head (Conflict, nothing recorded).
+- `merge` reads `show`'s gate; with `--override <reason>` it first records the author's override at the shown source head.
+  When `merge allowed` is no it stops with the blockers. Otherwise, in the current directory's Lore working copy and as
+  the profile's agent, it runs `lore branch info <source>` and refuses unless its Latest revision is the reviewed head
+  (unreviewed local revisions), then `branch switch <target>`, `branch merge start <source>`, and `push`. A Lore
+  command that exits non-zero stops the sequence. When the target's Latest is the same before and after the merge start,
+  it reports "merge has conflicts"; that message can also mean there was nothing to merge. The working copy is left on
+  the target. Review marks the request merged when the push arrives; the command does not wait for that.
+  A `lore branch info` output without a `Latest:` line (the format of Lore v0.15.0) is refused, not guessed.
+  Squash merges and cherry-picks are not detected as merges ([lore](lore.md#merge-detection)); `merge` always
+  makes a parent-link merge. The gate is advisory: a developer can still push a merge to the target with plain `lore`.
+
+## Agent roles
+
+Runbook for an implementer and a reviewer agent on one repository:
+
+1. The human account creates two agent accounts (`tracker agent create`).
+2. On the repository, the reviewer agent holds the Lore role `viewer` and the implementer `developer` or `lead` (`lead`
+   also pushes to protected branches).
+3. One API key per agent role, under the roles `scripts/lore-install.sh` creates (policies in `scripts/lib/tracker.sh`):
+   `apikeysctl create-key --name <k> --role agent-implementer --out <file>`, and the same with `agent-reviewer`.
+   `agent-implementer` holds the tracker item ops and the review ops list, openCounts, get, create, edit, ready,
+   setReviewers, comment, resolve, viewed, viewedFiles, close, reopen, rules and overrideReview; `agent-reviewer` holds
+   tracker reads and the review ops list, openCounts, get, comment, resolve, review, viewed, viewedFiles and rules.
+   Neither holds `review.setRules`.
+4. `tracker agent session <agent> --profile <p> --lore-client <id>` as the human writes both token slots of profile `<p>`
+   (`--lore-client` is the Lore login client id). A profile it creates carries the human's API key, marked inherited;
+   `tracker --profile <p> profile set-key < <file>` replaces it with the role's key and clears the mark. Until then `mr`
+   writes and `tracker lore` refuse the profile.
+5. `mr set-rules` is run by a human holding lore `admin` or `owner` on the repository, with a key whose role allows
+   `review.setRules`.
+
+The two agents work through `.claude/agents/lore-implementer.md` and `.claude/agents/lore-reviewer.md`.
+
+An API key is not bound to an account: the key in a profile only limits which ops its tokens may call, and nothing ties
+it to that profile's agent. A reviewer agent that is given the implementer's profile gets the implementer's ops; only the
+Lore roles limit pushes.
+
 ## Session key and claim files
 
 A lease's token is shown once, in the `claim` answer, and `renew` and `unclaim` need it, so the CLI keeps it in

@@ -280,6 +280,18 @@ Limits:
 - `StateData` has no version Swarog controls (`STATE_FORMATS` accepts formats 1 and 2); a layout change fails
   closed as above.
 
+## Review state
+
+`review.get` (`tracker mr show`) gives each reviewer their `state`, `reviewed_head` (the source head of their latest
+verdict, empty with none; a later push leaves it), `reviewed_at`, `rounds` (their verdicts; kept when the reviewer list is
+set again, lost when the reviewer is removed) and `current` (`reviewed_head` is the current source head). `approvals`
+counts approved reviewers who are `current`. The repository rules (`review.rules`, `review.setRules`) are
+`review_required`, `round_limit` (default 2, at most 20), `approvals_required` (default 1), `override_allowed` and the
+`revision` writes compare against. `merge_allowed` is true when `merge_blockers` is empty: the request is not open or is
+a draft; a reviewer requested changes at the current head; with `review_required`, fewer current approvals than
+required. The last two stop blocking once any reviewer's `rounds` reaches `round_limit`; an author's override at the
+current head lifts them too. The gate is advisory: the merge is a Lore push that review only observes.
+
 ## Rate limit
 
 gateway-svc's per-IP limiter is always on (20 rps, burst 40 unless `RATE_LIMIT_RPS` and `RATE_LIMIT_BURST`

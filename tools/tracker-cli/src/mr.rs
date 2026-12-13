@@ -1,6 +1,6 @@
 //! Merge requests over the `review.*` ops: the reads `mr list`, `mr show` and `mr rules`, and the writes
 //! `mr set-rules`, `create`, `ready`, `edit`, `reviewers`, `comment`, `resolve`, `approve`,
-//! `request-changes`, `close`, `reopen` and `merge`; every write but `set-rules` refuses a profile whose key
+//! `request-changes`, `close`, `reopen` and `merge`; every write refuses a profile whose key
 //! was inherited. `merge` checks review's gate, then merges and pushes through the Lore CLI. A repository is `--repo <id>`, else the repository the selected project links (`tracker.get`).
 
 use serde_json::{json, Value};

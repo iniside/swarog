@@ -198,7 +198,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`Revisions::default_branch`), titled with the branch name and authored by the pusher if they read the repository,
   and drops it for no default branch, the default branch itself or a deleted branch. Purge:
   `user.deleted` and `lore.repository_changed` plant tombstones, the `user-purge` fire drains them (64 merge
-  requests per fire). Limits: `docs/todo/review.md`, detection: `docs/reference/lore.md`.
+  requests per fire). The `tracker mr` commands call these ops (`docs/reference/tracker-cli.md`). Limits: `docs/todo/review.md`, detection: `docs/reference/lore.md`.
 - **characters / inventory** — the modularity reference case: plain-id relations,
   sync `Ownership` authz over the wire, starter-grant/wipe via durable
   `character.created/deleted`. `INVENTORY_DEV_GRANT` (explicit-only, default

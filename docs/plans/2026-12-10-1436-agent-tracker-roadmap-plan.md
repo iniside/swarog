@@ -369,7 +369,7 @@ Done phases (kept for their decisions):
 - No new code expected. Goldens and verifyctl stay once at the end of F1, after F1.11
   (decision F), not in F1.7.
 
-### F1.8 Agent workflow through review (Lore repositories)
+### F1.8 Agent workflow through review (Lore repositories) (done 2026-12-13)
 - Decision H: the main demonstration that the system works. Decision I: it runs before F1.6, so it works on Lore repositories in general; swarog uses it once F1.6 has copied it into Lore.
 - Owner 2026-12-10: an agent pushes to a branch and opens a merge request; a reviewer
   agent reviews and leaves the review on the merge request (visible in the portal); the
