@@ -34,6 +34,9 @@ pub struct Opened {
     pub source_branch: String,
     pub target_branch: String,
     pub title: String,
+    /// The merge request's description at emit time, empty on an event written before it existed.
+    #[serde(default)]
+    pub description: String,
     pub author_id: String,
     pub author_handle: String,
     pub draft: i64,
@@ -67,6 +70,9 @@ pub struct Updated {
     #[serde(default)]
     pub number: i64,
     pub title: String,
+    /// The description after the change, empty on an event written before it existed.
+    #[serde(default)]
+    pub description: String,
     pub author_id: String,
     pub actor_id: String,
     pub actor_handle: String,
@@ -168,7 +174,13 @@ pub struct Merged {
     #[serde(default)]
     pub number: i64,
     pub title: String,
+    /// The merge request's description, empty on an event written before it existed.
+    #[serde(default)]
+    pub description: String,
     pub author_id: String,
+    /// The branch merged from, empty on an event written before it existed.
+    #[serde(default)]
+    pub source_branch: String,
     pub target_branch: String,
     pub source_head: String,
     pub target_head: String,
@@ -211,6 +223,7 @@ pub static MERGED: LazyLock<EventType<Merged>> =
 const MR: &str = "mr-1";
 const REPO: &str = "0123456789abcdef0123456789abcdef";
 const TITLE: &str = "Add the forest level";
+const DESCRIPTION: &str = "Closes TRK-12";
 const AUTHOR: &str = "user-1";
 
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so serde's
@@ -231,6 +244,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 source_branch: "11111111111111111111111111111111".to_string(),
                 target_branch: "22222222222222222222222222222222".to_string(),
                 title: TITLE.to_string(),
+                description: DESCRIPTION.to_string(),
                 author_id: AUTHOR.to_string(),
                 author_handle: "Alice#1234".to_string(),
                 draft: 1,
@@ -247,6 +261,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 repository: REPO.to_string(),
                 number: 7,
                 title: TITLE.to_string(),
+                description: DESCRIPTION.to_string(),
                 author_id: AUTHOR.to_string(),
                 actor_id: AUTHOR.to_string(),
                 actor_handle: "Alice#1234".to_string(),
@@ -334,7 +349,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 repository: REPO.to_string(),
                 number: 7,
                 title: TITLE.to_string(),
+                description: DESCRIPTION.to_string(),
                 author_id: AUTHOR.to_string(),
+                source_branch: "11111111111111111111111111111111".to_string(),
                 target_branch: "22222222222222222222222222222222".to_string(),
                 source_head: "a".repeat(64),
                 target_head: "b".repeat(64),
@@ -351,7 +368,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 repository: REPO.to_string(),
                 number: 7,
                 title: TITLE.to_string(),
+                description: DESCRIPTION.to_string(),
                 author_id: AUTHOR.to_string(),
+                source_branch: "11111111111111111111111111111111".to_string(),
                 target_branch: "22222222222222222222222222222222".to_string(),
                 source_head: "c".repeat(64),
                 target_head: "d".repeat(64),

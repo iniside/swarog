@@ -209,6 +209,8 @@ async fn a_target_push_marks_the_matching_request_merged_and_emits_once() {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["source_head"].as_str(), Some(head_of(&source).as_str()));
         assert_eq!(events[0]["target_head"].as_str(), Some(rev('b').as_str()));
+        assert_eq!(events[0]["source_branch"].as_str(), Some(mr.source_branch.as_str()), "the Merged names the source branch");
+        assert_eq!(events[0]["description"].as_str(), Some(mr.description.as_str()));
         assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
         assert_eq!(events[0]["merged_by_handle"].as_str(), Some("Pia#0007"));
         assert_eq!(events[0]["number"].as_i64(), Some(mr.number));

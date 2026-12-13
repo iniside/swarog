@@ -98,11 +98,22 @@ fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
                 assert_eq!(parsed.side, "");
             }
             "review.merged" => {
-                for key in ["merged_by_id", "merged_by_handle"] {
+                for key in ["merged_by_id", "merged_by_handle", "description", "source_branch"] {
                     object.remove(key).expect("sampled");
                 }
                 let parsed: crate::Merged = serde_json::from_value(value).expect("old merged parses");
                 assert_eq!((parsed.merged_by_id, parsed.merged_by_handle.as_str()), (None, ""));
+                assert_eq!((parsed.description.as_str(), parsed.source_branch.as_str()), ("", ""));
+            }
+            "review.opened" | "review.updated" => {
+                object.remove("description").expect("sampled");
+                if topic == "review.opened" {
+                    let parsed: crate::Opened = serde_json::from_value(value).expect("old opened parses");
+                    assert_eq!(parsed.description, "");
+                } else {
+                    let parsed: crate::Updated = serde_json::from_value(value).expect("old updated parses");
+                    assert_eq!(parsed.description, "");
+                }
             }
             "review.reviewed" => {
                 object.remove("mentioned_ids").expect("sampled");

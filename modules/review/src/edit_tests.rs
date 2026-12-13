@@ -28,6 +28,7 @@ async fn the_author_edits_title_and_description_and_one_updated_names_the_change
         assert_eq!(events.len(), 1, "an edit emits one review.updated");
         assert_eq!(events[0]["change"], "edited");
         assert_eq!(events[0]["title"], "A better title");
+        assert_eq!(events[0]["description"], "Why it matters", "an edit's Updated carries the new description");
         assert_eq!(events[0]["actor_id"], author.as_str());
         assert_eq!(events[0]["actor_handle"], "Ann#0001");
         assert_eq!(strings(&events[0]["reviewer_ids"]), vec![named.clone()]);
@@ -35,7 +36,9 @@ async fn the_author_edits_title_and_description_and_one_updated_names_the_change
 
         let description_only = edit_as(&f, &author, &mr.id, "A better title", "").await.unwrap();
         assert_eq!(description_only.description, "", "the description alone changes");
-        assert_eq!(events_of(&p, "review.updated", &mr.id).await.len(), 2);
+        let events = events_of(&p, "review.updated", &mr.id).await;
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1]["description"], "", "the emptied description rides the second Updated");
     })
     .await;
 }

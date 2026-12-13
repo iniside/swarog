@@ -50,6 +50,7 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["merge_request_id"], mr.id.as_str());
         assert_eq!(events[0]["author_handle"], "Ann#0001");
+        assert_eq!(events[0]["description"], "Why", "the Opened carries the row's description");
         assert_eq!(events[0]["reviewer_ids"], serde_json::json!([bob]));
     })
     .await;
