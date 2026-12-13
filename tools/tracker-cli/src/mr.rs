@@ -221,7 +221,7 @@ pub fn set_rules(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
     if review.is_none() && round_limit.is_none() && approvals.is_none() && override_allowed.is_none() {
         return Err(Fail::usage("nothing to set: pass --review, --round-limit, --approvals or --override"));
     }
-    let session = Session::open(ctx)?;
+    let session = own_session(ctx)?;
     let repository = repository(args, &session)?;
     let shown = read_rules(&session, &repository)?;
     let revision = shown["revision"].as_i64().unwrap_or(0);
@@ -269,10 +269,14 @@ fn description(args: &Args) -> Result<Option<String>, Fail> {
     }
 }
 
+/// The review module's answer to a verdict at a head that is no longer the source head
+/// (`HEAD_MOVED`, modules/review/src/checks.rs); another 409 (NOT_OPEN, ...) is not a moved head.
+const HEAD_MOVED: &str = "the merge request moved on; review the new head";
+
 /// A Conflict from a write that took the head `mr show` printed: the merge request moved on.
 fn head_conflict(fail: Fail, id: &str) -> Fail {
     match fail {
-        Fail::Failed { status: Some(409), message } => {
+        Fail::Failed { status: Some(409), message } if message.contains(HEAD_MOVED) => {
             Fail::Failed { status: Some(409), message: format!("{message} (`tracker mr show {id}` prints the current source head)") }
         }
         other => other,
@@ -287,8 +291,8 @@ fn open_draft(session: &Session, repository: &str, source: &str, target: &str) -
 }
 
 /// Takes over an open draft (the worker's auto-open, or one made earlier): its title and description, the
-/// reviewers, and ready unless `draft`. `edit` is author only, so another user's draft is refused there,
-/// before anything changes.
+/// reviewers when any are given (none leaves the draft's own), and ready unless `draft`. `edit` is author
+/// only; a refusal is passed through with the draft and its author as facts, before anything changes.
 fn adopt(session: &Session, found: &Value, title: &str, description: &str, reviewers: &[&str], draft: bool) -> Result<Value, Fail> {
     let id = text(found, "id");
     let edited = session.call(route("review.edit"), &[("id", &id)], Some(&json!({ "title": title, "description": description })));
@@ -297,17 +301,14 @@ fn adopt(session: &Session, found: &Value, title: &str, description: &str, revie
         Err(Fail::Failed { status: Some(403), message }) => {
             return Err(Fail::Failed {
                 status: Some(403),
-                message: format!(
-                    "an open draft {id} of {} -> {} exists and is {}'s, not yours: {message}",
-                    text(found, "source_branch"),
-                    text(found, "target_branch"),
-                    text(found, "author_handle")
-                ),
+                message: format!("draft {id} by {}: review.edit refused: {message}", text(found, "author_handle")),
             })
         }
         Err(fail) => return Err(fail),
     };
-    session.call(route("review.setReviewers"), &[("id", &id)], Some(&json!({ "reviewers": reviewers })))?;
+    if !reviewers.is_empty() {
+        session.call(route("review.setReviewers"), &[("id", &id)], Some(&json!({ "reviewers": reviewers })))?;
+    }
     if draft {
         return Ok(edited);
     }

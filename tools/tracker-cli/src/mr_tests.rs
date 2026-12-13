@@ -166,6 +166,7 @@ fn set_rules_needs_a_change_and_on_or_off() {
 const NO_DRAFTS: &str = r#"{"items":[],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":0}}"#;
 const DRAFTS: &str = r#"{"items":[{"id":"mr-9","number":9,"source_branch":"other","target_branch":"main","state":"open","draft":1,"author_handle":"Ann#0001"},{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1,"author_handle":"Me#0001"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":2}}"#;
 const CREATED: &str = r#"{"id":"mr-5","number":5,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
+const OTHERS_DRAFT: &str = r#"{"items":[{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1,"author_handle":"Bob#0002"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":1}}"#;
 const EDITED: &str = r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1}"#;
 const READY: &str = r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
 const REVIEWERS: &str = r#"[{"user_id":"u1","handle":"Ann#0001","state":"pending"}]"#;
@@ -281,14 +282,28 @@ fn create_conflicting_with_a_ready_merge_request_reports_the_conflict() {
 
 #[test]
 fn another_users_draft_is_not_adopted() {
-    let (base, seen) = stub(vec![(200, DRAFTS), (403, "only the author may edit"), (200, REVIEWERS)]);
+    let (base, seen) = stub(vec![(200, OTHERS_DRAFT), (403, "only the author may edit"), (200, REVIEWERS)]);
     let dir = caller(&base);
     let (code, _, err) = run(&dir.env(), CREATE);
     assert_eq!(code, 1);
-    assert!(err.contains("mr-4") && err.contains("Me#0001") && err.contains("only the author may edit"), "{err}");
+    assert!(err.contains("draft mr-4 by Bob#0002: review.edit refused: ") && err.contains("only the author may edit"), "{err}");
+    assert!(!err.contains("not yours"), "{err}");
     seen.recv().unwrap();
     seen.recv().unwrap();
     assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "nothing after the refused edit");
+}
+
+#[test]
+fn adopting_without_a_reviewer_leaves_the_drafts_reviewers() {
+    let (base, seen) = stub(vec![(200, DRAFTS), (200, EDITED), (200, READY)]);
+    let dir = caller(&base);
+    let argv = ["mr", "create", "--repo", REPO, "--source", "feature", "--target", "main", "--title", "Add x"];
+    let (code, _, err) = run(&dir.env(), &argv);
+    assert_eq!(code, 0, "{err}");
+    seen.recv().unwrap();
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/edit"));
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/ready"));
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no setReviewers is sent");
 }
 
 #[test]
@@ -387,6 +402,15 @@ fn a_verdict_on_a_moved_head_is_reported() {
 }
 
 #[test]
+fn a_not_open_conflict_carries_no_head_hint() {
+    let (base, _seen) = stub(vec![(409, "merge request is not open")]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["mr", "approve", "mr-4", "--head", HEAD, "lgtm"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("not open") && !err.contains("mr show"), "{err}");
+}
+
+#[test]
 fn every_write_refuses_an_inherited_key() {
     let (base, seen) = stub(vec![]);
     let dir = caller(&base);
@@ -405,6 +429,7 @@ fn every_write_refuses_an_inherited_key() {
         vec!["mr", "request-changes", "mr-4", "--head", HEAD, "x"],
         vec!["mr", "close", "mr-4"],
         vec!["mr", "reopen", "mr-4"],
+        vec!["mr", "set-rules", "--repo", REPO, "--review", "off"],
     ] {
         let (code, _, err) = run(&dir.env(), &argv);
         assert_eq!(code, 1, "{argv:?}");

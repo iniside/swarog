@@ -116,7 +116,7 @@ client in the profile's Lore token slot, which `lore` hands the Lore CLI in LORE
 mr commands act on --repo, else the repository the project links; set-rules writes at the revision it read.
 mr create adopts your open draft of the same source and target (the first push of a branch opens one) instead
 of opening a second. approve and request-changes take the source head `mr show` printed; a moved head is refused.
-mr writes other than set-rules refuse a profile whose key was inherited.
+mr writes refuse a profile whose key was inherited. adopting leaves the draft's reviewers unless --reviewer is given.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
 CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else
