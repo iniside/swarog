@@ -20,6 +20,7 @@ async fn stale_table_guard_names_every_added_column() {
         ("merge_requests", "merge_requests (id uuid PRIMARY KEY, state text NOT NULL)"),
         ("merge_checks", "merge_checks (id uuid PRIMARY KEY, head text NOT NULL)"),
         ("comments", "comments (id uuid PRIMARY KEY, line bigint NOT NULL)"),
+        ("reviewers", "reviewers (merge_request_id uuid NOT NULL, user_id text NOT NULL)"),
     ];
     let mut checked = 0;
     for (table, ddl) in tables {
@@ -39,7 +40,7 @@ async fn stale_table_guard_names_every_added_column() {
         }
         crate::refuse_stale_tables(&pool, &schema).await.expect("current tables pass");
     }
-    assert_eq!(checked, crate::ADDED_COLUMNS.len(), "every added column belongs to one of the three tables");
+    assert_eq!(checked, crate::ADDED_COLUMNS.len(), "every added column belongs to one of the four tables");
     run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
 

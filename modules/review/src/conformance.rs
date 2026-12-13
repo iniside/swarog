@@ -328,13 +328,13 @@ pub fn conformance_resolve_comment_id_rejected(len: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_review_merge_request_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.review(user(), hex(len), "approve".into(), String::new()).await }, invalid)
+    outcome(|svc| async move { svc.review(user(), hex(len), "approve".into(), String::new(), String::new()).await }, invalid)
 }
 
 #[doc(hidden)]
 pub fn conformance_review_body_rejected(len: usize) -> bool {
     outcome(
-        |svc| async move { svc.review(user(), MERGE_REQUEST_ID.into(), "approve".into(), "b".repeat(len)).await },
+        |svc| async move { svc.review(user(), MERGE_REQUEST_ID.into(), "approve".into(), "b".repeat(len), String::new()).await },
         invalid,
     )
 }

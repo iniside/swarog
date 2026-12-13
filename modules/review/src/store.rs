@@ -132,6 +132,27 @@ fn merge_request(row: &PgRow) -> Result<MergeRequest, sqlx::Error> {
     })
 }
 
+/// A reviewer row aliased `r`; `current` compares its head with `source_head`, an SQL expression.
+fn reviewer_columns(source_head: &str) -> String {
+    format!(
+        "r.user_id, r.handle, r.state, r.reviewed_head, coalesce({}, '') AS reviewed_at, r.rounds, \
+         (r.reviewed_head <> '' AND r.reviewed_head = {source_head}) AS current",
+        rfc3339("r.reviewed_at"),
+    )
+}
+
+fn reviewer(row: &PgRow) -> Result<Reviewer, sqlx::Error> {
+    Ok(Reviewer {
+        user_id: row.try_get("user_id")?,
+        handle: row.try_get("handle")?,
+        state: row.try_get("state")?,
+        reviewed_head: row.try_get("reviewed_head")?,
+        reviewed_at: row.try_get("reviewed_at")?,
+        rounds: row.try_get("rounds")?,
+        current: row.try_get("current")?,
+    })
+}
+
 fn comment(row: &PgRow) -> Result<ReviewComment, sqlx::Error> {
     Ok(ReviewComment {
         id: row.try_get("id")?,
@@ -334,8 +355,10 @@ impl Store {
         Ok(())
     }
 
-    /// Sets a reviewer's state, adding the user after the other reviewers when not one yet; a
-    /// reviewer already named keeps their handle snapshot and place.
+    /// Records a verdict at the merge request's `source_head`, one more round, adding the user
+    /// after the other reviewers when not one yet; a reviewer already named keeps their handle
+    /// snapshot and place. `None` when `head` is non-empty and not the `source_head`; the caller
+    /// holds the merge request's row lock, so the head cannot move before the commit.
     pub(crate) async fn set_reviewer_state_tx(
         &self,
         conn: &mut PgConnection,
@@ -343,21 +366,28 @@ impl Store {
         user_id: &str,
         handle: &str,
         state: &str,
-    ) -> Result<Reviewer, sqlx::Error> {
-        let (user_id, handle, state): (String, String, String) = sqlx::query_as(
-            "INSERT INTO review.reviewers (merge_request_id, user_id, handle, state, ord) \
-             SELECT $1::uuid, $2, $3, $4, coalesce(max(ord), 0) + 1 FROM review.reviewers \
-             WHERE merge_request_id = $1::uuid \
-             ON CONFLICT (merge_request_id, user_id) DO UPDATE SET state = EXCLUDED.state \
-             RETURNING user_id, handle, state",
-        )
-        .bind(merge_request_id)
-        .bind(user_id)
-        .bind(handle)
-        .bind(state)
-        .fetch_one(conn)
-        .await?;
-        Ok(Reviewer { user_id, handle, state })
+        head: &str,
+    ) -> Result<Option<Reviewer>, sqlx::Error> {
+        let sql = format!(
+            "INSERT INTO review.reviewers AS r (merge_request_id, user_id, handle, state, ord, reviewed_head, reviewed_at, rounds) \
+             SELECT m.id, $2, $3, $4, \
+                    (SELECT coalesce(max(ord), 0) + 1 FROM review.reviewers WHERE merge_request_id = m.id), \
+                    m.source_head, now(), 1 \
+             FROM review.merge_requests m WHERE m.id = $1::uuid AND ($5 = '' OR m.source_head = $5) \
+             ON CONFLICT (merge_request_id, user_id) DO UPDATE SET state = EXCLUDED.state, \
+                 reviewed_head = EXCLUDED.reviewed_head, reviewed_at = EXCLUDED.reviewed_at, rounds = r.rounds + 1 \
+             RETURNING {}",
+            reviewer_columns("(SELECT source_head FROM review.merge_requests WHERE id = $1::uuid)"),
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(merge_request_id)
+            .bind(user_id)
+            .bind(handle)
+            .bind(state)
+            .bind(head)
+            .fetch_optional(conn)
+            .await?;
+        row.as_ref().map(reviewer).transpose()
     }
 
     /// How many files `user_id` marked viewed on the merge request, and whether `file` is one.
@@ -704,17 +734,13 @@ impl Store {
 
     /// [`Store::reviewers`] inside a write's transaction.
     pub(crate) async fn reviewers_tx(&self, conn: &mut PgConnection, merge_request_id: &str) -> Result<Vec<Reviewer>, sqlx::Error> {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT user_id, handle, state FROM review.reviewers \
-             WHERE merge_request_id = $1::uuid ORDER BY ord, user_id",
-        )
-        .bind(merge_request_id)
-        .fetch_all(conn)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(user_id, handle, state)| Reviewer { user_id, handle, state })
-            .collect())
+        let sql = format!(
+            "SELECT {} FROM review.reviewers r JOIN review.merge_requests m ON m.id = r.merge_request_id \
+             WHERE r.merge_request_id = $1::uuid ORDER BY r.ord, r.user_id",
+            reviewer_columns("m.source_head"),
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(merge_request_id).fetch_all(conn).await?;
+        rows.iter().map(reviewer).collect()
     }
 
     /// Oldest first, after `after`.

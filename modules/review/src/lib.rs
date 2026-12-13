@@ -96,6 +96,9 @@ CREATE TABLE IF NOT EXISTS review.reviewers (
     handle           text NOT NULL,
     state            text NOT NULL,
     ord              int  NOT NULL,
+    reviewed_head    text NOT NULL DEFAULT '',
+    reviewed_at      timestamptz,
+    rounds           bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (merge_request_id, user_id),
     CONSTRAINT reviewers_state_check CHECK (state IN ('requested','approved','changes_requested'))
 );
@@ -168,7 +171,7 @@ pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
 
 /// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
 /// never adds to an older table.
-const ADDED_COLUMNS: [(&str, &str); 8] = [
+const ADDED_COLUMNS: [(&str, &str); 11] = [
     ("merge_requests", "number"),
     ("merge_requests", "closed_by_id"),
     ("merge_requests", "closed_by_handle"),
@@ -177,6 +180,9 @@ const ADDED_COLUMNS: [(&str, &str); 8] = [
     ("merge_requests", "merged_by_handle"),
     ("merge_checks", "pushed_by"),
     ("comments", "side"),
+    ("reviewers", "reviewed_head"),
+    ("reviewers", "reviewed_at"),
+    ("reviewers", "rounds"),
 ];
 
 /// Refuses an existing `{schema}` table without one of [`ADDED_COLUMNS`]. An absent table

@@ -90,7 +90,7 @@ async fn numbers_increase_across_repositories_and_ride_every_event() {
             .unwrap();
         comment_on(&f, &bob, &a2.id, "Looks right", "").await.unwrap();
         f.svc
-            .review(Identity::user(&bob), a2.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new())
+            .review(Identity::user(&bob), a2.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new(), String::new())
             .await
             .unwrap();
         f.svc.close(Identity::user(&author), a2.id.clone()).await.unwrap();

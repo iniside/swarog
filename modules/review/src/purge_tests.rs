@@ -206,7 +206,7 @@ async fn a_user_purge_deletes_their_requests_and_marks_and_clears_their_handles(
         let theirs = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
         let other = create_with(&f, &author, &repository, &target, 0, &["Gus#0003"]).await;
         let said = comment_on(&f, &gone, &other.id, "from a deleted user", "").await.unwrap();
-        f.svc.review(Identity::user(&gone), other.id.clone(), "approve".into(), String::new()).await.unwrap();
+        f.svc.review(Identity::user(&gone), other.id.clone(), "approve".into(), String::new(), String::new()).await.unwrap();
         mark(&f, &gone, &other.id, "src/a.rs", &rev('a'), 1).await.unwrap();
         mark(&f, &author, &other.id, "src/a.rs", &rev('a'), 1).await.unwrap();
 
@@ -652,7 +652,7 @@ async fn a_write_by_a_purged_user_is_refused() {
 
         let commented = comment_on(&f, &gone, &open.id, "after", "").await;
         assert_err(commented, Status::NotFound, NO_MERGE_REQUEST, "comment");
-        let reviewed = f.svc.review(Identity::user(&gone), open.id.clone(), "approve".into(), String::new()).await;
+        let reviewed = f.svc.review(Identity::user(&gone), open.id.clone(), "approve".into(), String::new(), String::new()).await;
         assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
         assert_err(mark(&f, &gone, &open.id, "src/a.rs", &rev('a'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
         let created = create_plain(&f, &gone, &repository, &lore_id(), &target).await;

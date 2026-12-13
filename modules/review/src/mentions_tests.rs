@@ -244,10 +244,10 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
         let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
 
         f.svc
-            .review(Identity::user(&max), mr.id.clone(), "request_changes".into(), "@Ann#0001 @Rex#0002 @Nox#0004 @Max#0003 fix".into())
+            .review(Identity::user(&max), mr.id.clone(), "request_changes".into(), "@Ann#0001 @Rex#0002 @Nox#0004 @Max#0003 fix".into(), String::new())
             .await
             .unwrap();
-        f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
+        f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), String::new(), String::new()).await.unwrap();
         let events = events_of(&p, "review.reviewed", &mr.id).await;
         let with_body = events.iter().find(|e| e["actor_id"] == max.as_str()).expect("the body's event");
         assert_eq!(strings(&with_body["mentioned_ids"]), vec![author.clone(), rex.clone()]);
@@ -255,7 +255,7 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
         assert!(strings(&plain["mentioned_ids"]).is_empty());
 
         *f.directory.handle_lookups_down.lock().unwrap() = true;
-        let down = f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), "@Ann#0001".into()).await;
+        let down = f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), "@Ann#0001".into(), String::new()).await;
         assert_eq!(down.unwrap_err().status, Status::Unavailable);
         assert_eq!(events_of(&p, "review.reviewed", &mr.id).await.len(), 2);
     })

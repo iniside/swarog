@@ -188,6 +188,19 @@ pub struct Reviewer {
     pub handle: String,
     /// [`REVIEWER_REQUESTED`], [`REVIEWER_APPROVED`] or [`REVIEWER_CHANGES_REQUESTED`].
     pub state: String,
+    /// The source head of the reviewer's latest verdict, empty when they never gave one; a
+    /// later push leaves it.
+    #[serde(default)]
+    pub reviewed_head: String,
+    /// RFC3339 time of the latest verdict, empty when they never gave one.
+    #[serde(default)]
+    pub reviewed_at: String,
+    /// How many verdicts the reviewer gave; changing the reviewer list keeps it.
+    #[serde(default)]
+    pub rounds: i64,
+    /// Whether `reviewed_head` is the merge request's current source head.
+    #[serde(default)]
+    pub current: bool,
 }
 
 /// A comment. A top-level comment has an empty `thread_root`; a reply names its thread's
@@ -212,13 +225,14 @@ pub struct ReviewComment {
 }
 
 /// The answer of [`User::get`]: the merge request, its reviewers, the number of
-/// [`REVIEWER_APPROVED`] reviewers and one page of comments (oldest first; `next_cursor`
+/// [`REVIEWER_APPROVED`] reviewers at the current head and one page of comments (oldest first; `next_cursor`
 /// is EMPTY on the last page). Viewed files are not in it: [`User::viewed_files`] reads
 /// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeRequestView {
     pub merge_request: MergeRequest,
     pub reviewers: Vec<Reviewer>,
+    /// [`REVIEWER_APPROVED`] reviewers whose [`Reviewer::current`] is true: approvals at the current head.
     pub approvals: i64,
     pub comments: Vec<ReviewComment>,
     pub next_cursor: String,
@@ -381,10 +395,14 @@ pub trait User: Send + Sync {
     /// a top-level comment in the same transaction; the review then emits only
     /// `review.reviewed`, which carries the body, never `review.commented`. Only an open
     /// merge request is reviewed; a closed or merged one is [`opsapi::Status::Conflict`].
-    /// Mentions in `body` resolve as in [`User::comment`].
+    /// Mentions in `body` resolve as in [`User::comment`]. The verdict records the source head
+    /// and the time, and adds one to the reviewer's `rounds`. A non-empty `head` is the source
+    /// head the reviewer saw; when the merge request moved on since, the review is
+    /// [`opsapi::Status::Conflict`] and records nothing. An empty `head` (absent from an HTTP
+    /// body) reviews whatever the head is.
     #[http(verb = "POST", path = "/review/merge-requests/{id}/review", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
-    async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String)
+    async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String, head: String)
         -> Result<Reviewer, Error>;
 
     /// `viewed` `1` marks `file` viewed by the caller at `revision` (replacing an earlier

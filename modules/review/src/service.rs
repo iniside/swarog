@@ -18,7 +18,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use crate::checks::{
     authz_error, check_create_bounds, check_lore_id, check_reviewer_handles, check_revision, check_text,
     check_title_description, comment_id, decode_cursor, decode_file_cursor, directory_unavailable, encode_file_cursor,
-    mentioned_handles, merge_request_id, page, resolve_limit, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED,
+    mentioned_handles, merge_request_id, page, resolve_limit, HEAD_MOVED, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED,
     NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS, REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING,
     UNKNOWN_REVIEWER, VIEWED_FULL,
 };
@@ -414,7 +414,7 @@ impl User for Service {
         let limit = resolve_limit(limit)?;
         let merge_request = self.readable(&caller, &id).await?;
         let reviewers = self.store.reviewers(&id).await.map_err(internal)?;
-        let approvals = reviewers.iter().filter(|r| r.state == REVIEWER_APPROVED).count() as i64;
+        let approvals = reviewers.iter().filter(|r| r.current && r.state == REVIEWER_APPROVED).count() as i64;
         let rows = self.store.comments(&id, after.as_ref(), limit + 1).await.map_err(internal)?;
         let (comments, next_cursor) = page(rows, limit);
         Ok(MergeRequestView { merge_request, reviewers, approvals, comments, next_cursor })
@@ -682,7 +682,7 @@ impl User for Service {
         Ok(())
     }
 
-    async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String)
+    async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String, head: String)
         -> Result<Reviewer, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
@@ -700,6 +700,12 @@ impl User for Service {
         let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
+        let reviewer = self
+            .store
+            .set_reviewer_state_tx(&mut tx, &id, &caller, &actor_handle, state, &head)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Error::conflict(HEAD_MOVED))?;
         let comment_id = if body.is_empty() {
             String::new()
         } else {
@@ -716,11 +722,6 @@ impl User for Service {
             };
             self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?.id
         };
-        let reviewer = self
-            .store
-            .set_reviewer_state_tx(&mut tx, &id, &caller, &actor_handle, state)
-            .await
-            .map_err(internal)?;
         let event = reviewevents::Reviewed {
             merge_request_id: id,
             repository: merge_request.repository,

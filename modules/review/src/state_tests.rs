@@ -75,8 +75,8 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
 
         let stranger = set_list(&f, &rex, &mr.id, &["Max#0003"]).await;
         assert_err(stranger, Status::Forbidden, NOT_AUTHOR, "a reader who is not the author");
-        f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
-        f.svc.review(Identity::user(&max), mr.id.clone(), "request_changes".into(), String::new()).await.unwrap();
+        f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), String::new(), String::new()).await.unwrap();
+        f.svc.review(Identity::user(&max), mr.id.clone(), "request_changes".into(), String::new(), String::new()).await.unwrap();
 
         let own = set_list(&f, &author, &mr.id, &["Ann#0001"]).await;
         assert_err(own, Status::Invalid, "author", "the author's own handle");

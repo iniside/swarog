@@ -25,7 +25,7 @@ use testdb::test_pool;
 
 use crate::checks::{
     cursor_over_cap, decode_cursor, decode_file_cursor, encode_cursor, encode_file_cursor, id_over_cap, resolve_limit,
-    MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
+    HEAD_MOVED, MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
     REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
@@ -535,7 +535,8 @@ fn rev(c: char) -> String {
 }
 
 async fn events_of(pool: &PgPool, topic: &str, merge_request_id: &str) -> Vec<serde_json::Value> {
-    sqlx::query_scalar("SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'merge_request_id' = $2")
+    sqlx::query_scalar("SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'merge_request_id' = $2 \
+         ORDER BY created_at, tie_breaker")
         .bind(topic)
         .bind(merge_request_id)
         .fetch_all(pool)

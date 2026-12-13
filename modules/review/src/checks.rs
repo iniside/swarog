@@ -56,6 +56,9 @@ pub(crate) const NOT_AUTHOR: &str = "only the author may change this merge reque
 /// What `ready` answers for a merge request that is not a draft (Invalid).
 pub(crate) const NOT_A_DRAFT: &str = "merge request is not a draft";
 
+/// What `review` answers when the head the reviewer saw is no longer the source head (Conflict).
+pub(crate) const HEAD_MOVED: &str = "the merge request moved on; review the new head";
+
 /// What `reopen` answers for an open merge request (Conflict).
 pub(crate) const NOT_CLOSED: &str = "merge request is not closed";
 

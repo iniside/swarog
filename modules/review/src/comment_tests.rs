@@ -187,7 +187,7 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
         assert_err(commented, Status::NotFound, NO_MERGE_REQUEST, "comment");
         let resolved = f.svc.resolve(Identity::user(&author), mr.id.clone(), root.id.clone()).await;
         assert_err(resolved, Status::NotFound, NO_MERGE_REQUEST, "resolve");
-        let reviewed = f.svc.review(Identity::user(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
+        let reviewed = f.svc.review(Identity::user(&reviewer), mr.id.clone(), "approve".into(), "Fine".into(), String::new()).await;
         assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
         assert_err(mark(&f, &reviewer, &mr.id, "src/a.rs", &rev('d'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
         let readied = f.svc.ready(Identity::user(&author), mr.id.clone()).await;
@@ -270,7 +270,7 @@ async fn a_failing_append_leaves_no_comment_or_review() {
         let mr = create_plain(&good, &author, &repository, &lore_id(), &target).await.unwrap();
         let commented = comment_on(&bad, &reviewer, &mr.id, "x", "").await;
         assert_eq!(commented.expect_err("the comment's append fails").status, Status::Internal);
-        let reviewed = bad.svc.review(Identity::user(&reviewer), mr.id.clone(), "approve".into(), "Fine".into()).await;
+        let reviewed = bad.svc.review(Identity::user(&reviewer), mr.id.clone(), "approve".into(), "Fine".into(), String::new()).await;
         assert_eq!(reviewed.expect_err("the review's append fails").status, Status::Internal);
         assert_eq!(comment_count(&p, &mr.id).await, 0, "the comment rolls back with its event");
         let view = good.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
@@ -350,11 +350,11 @@ async fn review_records_the_verdict_and_emits_reviewed() {
             .await
             .unwrap();
 
-        let approved = f.svc.review(Identity::user(&named), mr.id.clone(), "approve".into(), String::new()).await.unwrap();
+        let approved = f.svc.review(Identity::user(&named), mr.id.clone(), "approve".into(), String::new(), String::new()).await.unwrap();
         assert_eq!((approved.user_id.as_str(), approved.handle.as_str(), approved.state.as_str()), (named.as_str(), "Rex#0002", REVIEWER_APPROVED));
         let changes = f
             .svc
-            .review(Identity::user(&walk_in), mr.id.clone(), "request_changes".into(), "Needs tests".into())
+            .review(Identity::user(&walk_in), mr.id.clone(), "request_changes".into(), "Needs tests".into(), String::new())
             .await
             .unwrap();
         assert_eq!((changes.handle.as_str(), changes.state.as_str()), ("Max#0003", REVIEWER_CHANGES_REQUESTED));
@@ -380,29 +380,90 @@ async fn review_records_the_verdict_and_emits_reviewed() {
         assert_eq!(with_body["body"], "Needs tests");
         assert_eq!(with_body["comment_id"], stored.id.as_str());
 
-        let flipped = f.svc.review(Identity::user(&named), mr.id.clone(), "request_changes".into(), String::new()).await.unwrap();
+        let flipped = f.svc.review(Identity::user(&named), mr.id.clone(), "request_changes".into(), String::new(), String::new()).await.unwrap();
         assert_eq!(flipped.state, REVIEWER_CHANGES_REQUESTED);
         let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(view.reviewers.iter().map(|r| r.user_id.clone()).collect::<Vec<_>>(), vec![named.clone(), walk_in.clone()]);
         assert_eq!(view.approvals, 0);
 
         let who = Identity::user(&named);
-        let own = f.svc.review(Identity::user(&author), mr.id.clone(), "approve".into(), String::new()).await;
+        let own = f.svc.review(Identity::user(&author), mr.id.clone(), "approve".into(), String::new(), String::new()).await;
         assert_eq!(own.unwrap_err().status, Status::Invalid, "the author's own review");
-        let bad_verdict = f.svc.review(who.clone(), mr.id.clone(), "lgtm".into(), String::new()).await;
+        let bad_verdict = f.svc.review(who.clone(), mr.id.clone(), "lgtm".into(), String::new(), String::new()).await;
         assert_eq!(bad_verdict.unwrap_err().status, Status::Invalid);
-        let long = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), "b".repeat(MAX_BODY_BYTES + 1)).await;
+        let long = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), "b".repeat(MAX_BODY_BYTES + 1), String::new()).await;
         assert_eq!(long.unwrap_err().status, Status::Invalid);
-        let nul = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), "a\0b".into()).await;
+        let nul = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), "a\0b".into(), String::new()).await;
         assert_eq!(nul.unwrap_err().status, Status::Invalid);
-        let by_stranger = f.svc.review(Identity::user(&stranger), mr.id.clone(), "approve".into(), String::new()).await;
+        let by_stranger = f.svc.review(Identity::user(&stranger), mr.id.clone(), "approve".into(), String::new(), String::new()).await;
         assert_err(by_stranger, Status::NotFound, NO_MERGE_REQUEST, "a stranger");
         for state in ["closed", "merged"] {
             set_state(&p, &mr.id, state).await;
-            let late = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), String::new()).await;
+            let late = f.svc.review(who.clone(), mr.id.clone(), "approve".into(), String::new(), String::new()).await;
             assert_err(late, Status::Conflict, NOT_OPEN, state);
         }
         assert_eq!(events_of(&p, "review.reviewed", &mr.id).await.len(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn review_records_the_head_time_and_round_of_each_verdict() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, rex, max) = (user(), user(), user());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for who in [&author, &rex, &max] {
+            f.authz.grant_read(who, &repository);
+        }
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&rex, "Rex#0002");
+        f.directory.insert(&max, "Max#0003");
+        let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
+        let first_head = mr.source_head.clone();
+
+        let approved = f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), String::new(), first_head.clone()).await.unwrap();
+        assert_eq!((approved.reviewed_head.as_str(), approved.rounds, approved.current), (first_head.as_str(), 1, true));
+        assert!(!approved.reviewed_at.is_empty());
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.reviewers, vec![approved.clone()]);
+        assert_eq!(view.approvals, 1);
+
+        let stale = f.svc.review(Identity::user(&max), mr.id.clone(), "approve".into(), "Looks fine".into(), rev('f')).await;
+        assert_err(stale, Status::Conflict, HEAD_MOVED, "a head the merge request never had");
+        assert_eq!(ids(&f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap().reviewers), vec![rex.clone()]);
+        assert_eq!(comment_count(&p, &mr.id).await, 0, "a refused review stores no body");
+        assert_eq!(events_of(&p, "review.reviewed", &mr.id).await.len(), 1, "nor emits");
+
+        let listed = set_list(&f, &author, &mr.id, &["Max#0003", "Rex#0002"]).await.unwrap();
+        assert_eq!(listed[1], approved, "a kept reviewer keeps their head, time and rounds");
+        let added = &listed[0];
+        assert_eq!(
+            (added.state.as_str(), added.reviewed_head.as_str(), added.reviewed_at.as_str(), added.rounds, added.current),
+            (REVIEWER_REQUESTED, "", "", 0, false),
+        );
+
+        super::merge_checks::push_by(&f, &p, &repository, &mr.source_branch, &first_head, &rev('d'), None).await;
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        let after_push = &view.reviewers[1];
+        assert_eq!(
+            (after_push.state.as_str(), after_push.reviewed_head.as_str(), after_push.rounds, after_push.current),
+            (REVIEWER_APPROVED, first_head.as_str(), 1, false),
+            "a push leaves the verdict at its head",
+        );
+        assert_eq!(view.approvals, 0, "an approval of an older head does not count");
+
+        let old = f.svc.review(Identity::user(&rex), mr.id.clone(), "approve".into(), String::new(), first_head.clone()).await;
+        assert_err(old, Status::Conflict, HEAD_MOVED, "the head before the push");
+        let second = f.svc.review(Identity::user(&rex), mr.id.clone(), "request_changes".into(), String::new(), rev('d')).await.unwrap();
+        assert_eq!((second.state.as_str(), second.reviewed_head.as_str(), second.rounds, second.current), (REVIEWER_CHANGES_REQUESTED, rev('d').as_str(), 2, true));
+        let unpinned = f.svc.review(Identity::user(&max), mr.id.clone(), "approve".into(), String::new(), String::new()).await.unwrap();
+        assert_eq!((unpinned.reviewed_head.as_str(), unpinned.rounds, unpinned.current), (rev('d').as_str(), 1, true), "an empty head reviews the current one");
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.reviewers, vec![unpinned, second]);
+        assert_eq!(view.approvals, 1);
     })
     .await;
 }
