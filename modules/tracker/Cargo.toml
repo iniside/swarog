@@ -29,6 +29,8 @@ loreapi = { workspace = true }
 bus = { workspace = true }
 accountsevents = { workspace = true }
 schedulerevents = { workspace = true }
+# lore.repository_changed `unregistered` unlinks the repository.
+loreevents = { workspace = true }
 futures = { workspace = true }
 # The list cursor is base64url-no-pad over `"{project_id}|{n}"`.
 base64 = { workspace = true }

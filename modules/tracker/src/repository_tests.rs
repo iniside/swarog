@@ -1,6 +1,7 @@
 //! `User::set_repository`: the link of a project to a Lore repository, against the local
 //! Postgres and the in-memory authz double's lore kind.
 
+use bus::{AnyTx, Delivery};
 use opsapi::{Error, Status};
 use trackerapi::{User, VIEWER_ROLE};
 
@@ -8,6 +9,7 @@ use crate::service::{
     LORE_KIND_NOT_DECLARED, MALFORMED_REPOSITORY, MALFORMED_SHOWN_REPOSITORY, MAY_NOT_ADMINISTER, MAY_NOT_LINK,
     REPOSITORY_CHANGED, REPOSITORY_TAKEN, REPOSITORY_UNCHANGED,
 };
+use crate::repository::on_repository_changed;
 use crate::test_support::{assert_refused, fixture, who, Fixture, ALICE, BOB};
 
 const REPO: &str = "0123456789abcdef0123456789abcdef";
@@ -122,4 +124,51 @@ async fn a_link_without_the_lore_kind_is_unavailable_and_an_unlink_still_works()
     assert_eq!(linked(&f, &id).await, REPO);
     set(&f, ALICE, &id, "", REPO).await.unwrap();
     assert_eq!(linked(&f, &id).await, "");
+}
+
+async fn changed(repository: &str, change: &str) {
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let mut tx = pool.begin().await.unwrap();
+    let event = loreevents::RepositoryChanged {
+        repository: repository.into(),
+        name: "game".into(),
+        change: change.into(),
+        by: ALICE.into(),
+    };
+    on_repository_changed(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unregister_unlinks_only_its_repository_and_a_repeat_is_a_no_op() {
+    let f = fixture().await;
+    let first = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let second = f.create(ALICE, "OTHER", false).await.unwrap().id;
+    f.authz.holds_lore_on(ALICE, REPO, &[loreapi::ADMIN_ACTION]);
+    f.authz.holds_lore_on(ALICE, OTHER_REPO, &[loreapi::ADMIN_ACTION]);
+    set(&f, ALICE, &first, REPO, "").await.unwrap();
+    set(&f, ALICE, &second, OTHER_REPO, "").await.unwrap();
+
+    changed(REPO, loreevents::CHANGE_UNREGISTERED).await;
+    assert_eq!(linked(&f, &first).await, "");
+    assert_eq!(linked(&f, &second).await, OTHER_REPO, "another repository's link stays");
+    changed(REPO, loreevents::CHANGE_UNREGISTERED).await;
+    assert_eq!(linked(&f, &first).await, "");
+
+    changed(REPO, loreevents::CHANGE_REGISTERED).await;
+    assert_eq!(linked(&f, &first).await, "", "a re-registered repository stays unlinked");
+    set(&f, ALICE, &second, REPO, OTHER_REPO).await.unwrap();
+    assert_eq!(linked(&f, &second).await, REPO, "the unlinked repository is free again");
+}
+
+#[tokio::test]
+async fn a_register_a_rename_or_an_unknown_change_keeps_the_link() {
+    let f = fixture().await;
+    let id = f.create(ALICE, "SWG", false).await.unwrap().id;
+    f.authz.holds_lore_on(ALICE, REPO, &[loreapi::ADMIN_ACTION]);
+    set(&f, ALICE, &id, REPO, "").await.unwrap();
+    for change in [loreevents::CHANGE_REGISTERED, loreevents::CHANGE_RENAMED, "archived"] {
+        changed(REPO, change).await;
+        assert_eq!(linked(&f, &id).await, REPO, "{change}");
+    }
 }

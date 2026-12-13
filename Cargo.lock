@@ -5952,6 +5952,7 @@ dependencies = [
  "httpmw",
  "lifecycle",
  "loreapi",
+ "loreevents",
  "opsapi",
  "pgpipe",
  "schedulerevents",
