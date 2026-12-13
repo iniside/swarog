@@ -65,6 +65,10 @@ pub(crate) fn suspended_sql(id_expr: &str) -> String {
     )
 }
 
+/// One `account_states` row: id, parent id, parent display name and discriminator, the
+/// account's own and its parent's `suspended_by`, and the suspended predicate.
+type AccountStateRow = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool);
+
 impl Store {
     /// The [`AccountState`] of each of `ids` in one read; a malformed or unknown id is left out.
     pub async fn account_states(&self, ids: &[String]) -> Result<HashMap<String, AccountState>, sqlx::Error> {
@@ -72,7 +76,7 @@ impl Store {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows: Vec<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool)> =
+        let rows: Vec<AccountStateRow> =
             sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT u.id::text, a.parent_id::text, p.display_name, p.discriminator, own.suspended_by, par.suspended_by, \
                         {} \

@@ -245,14 +245,80 @@ fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
     }
 }
 
-/// One `Route { wire: "..", method: Method::.., path: ".." }` line of `tools/tracker-cli/src/routes.rs`.
+/// One `Route { wire: "..", method: Method::.., path: ".." },` line of `tools/tracker-cli/src/routes.rs`,
+/// in exactly that shape, as (wire, upper-case method, path).
 fn tracker_cli_route(line: &str) -> Option<(String, String, String)> {
-    let field = |name: &str| -> Option<&str> {
-        let rest = &line[line.find(&format!("{name}: "))? + name.len() + 2..];
-        Some(rest[..rest.find([',', ' '])?].trim_matches('"'))
-    };
-    let method = field("method")?.strip_prefix("Method::")?.to_ascii_uppercase();
-    Some((field("wire")?.to_string(), method, field("path")?.to_string()))
+    let rest = line.trim().strip_prefix("Route { wire: \"")?;
+    let (wire, rest) = rest.split_once("\", method: Method::")?;
+    let (method, rest) = rest.split_once(", path: \"")?;
+    let path = rest.strip_suffix("\" },")?;
+    let plain = |s: &str| !s.is_empty() && !s.contains(['"', ' ']);
+    if !plain(wire) || !plain(path) || !method.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    Some((wire.to_string(), method.to_ascii_uppercase(), path.to_string()))
+}
+
+/// Every entry of the `ROUTES: &[ .. ];` table in a `routes.rs` text: each non-blank, non-comment line
+/// between the opening and the closing line must parse as one entry, so an entry in another shape (a
+/// helper call, a reformatted literal) fails instead of being skipped.
+fn tracker_cli_routes(text: &str) -> Result<Vec<(String, String, String)>, String> {
+    let start = text.find("ROUTES: &[Route] = &[").ok_or("no ROUTES table")?;
+    let body = &text[start..];
+    let body = &body[body.find('\n').ok_or("ROUTES opens on its own line")? + 1..];
+    let body = &body[..body.find("\n];").ok_or("no closing ]; line")?];
+    body.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .map(|line| tracker_cli_route(line).ok_or_else(|| format!("unparsed route line: {line}")))
+        .collect()
+}
+
+#[test]
+fn the_route_table_parser_refuses_a_line_in_another_shape() {
+    let good = "pub const ROUTES: &[Route] = &[\n    // a comment\n\n    Route { wire: \"a.b\", method: Method::Post, path: \"/a/{id}\" },\n];\n";
+    assert_eq!(tracker_cli_routes(good).unwrap(), vec![("a.b".into(), "POST".into(), "/a/{id}".into())]);
+    for bad in [
+        "    Route { wire:\"a.c\", method: Method::Post, path: \"/a\" },",
+        "    route_for(\"a.c\"),",
+        "    Route { wire: \"a.c\", path: \"/a\", method: Method::Post },",
+    ] {
+        let text = good.replace("    // a comment", bad);
+        assert!(tracker_cli_routes(&text).is_err(), "accepted: {bad}");
+    }
+    assert!(tracker_cli_routes("pub const ROUTES: &[Route] = &[\n").is_err(), "an unclosed table");
+}
+
+/// The string literal of `const {name}: &str = "..";` in a source text.
+fn const_literal(text: &str, name: &str) -> String {
+    let marker = format!("const {name}: &str = \"");
+    let rest = &text[text.find(&marker).unwrap_or_else(|| panic!("no const {name}")) + marker.len()..];
+    rest[..rest.find('"').expect("a closed literal")].to_string()
+}
+
+fn repo_text(path: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path))
+        .unwrap_or_else(|e| panic!("{path} is readable: {e}"))
+}
+
+/// The CLI's profile-add default client id (`tools/tracker-cli/src/config.rs`) is the client the
+/// accounts dev seed inserts (`modules/accounts/src/clients.rs`, `pub(crate)`, so read as text), and the
+/// CLI's two OIDC paths (`tools/tracker-cli/src/login.rs`, outside `ROUTES`: they are not contract ops)
+/// are the ones the accounts router serves (`modules/accounts/src/web/{device,token}.rs`).
+#[test]
+fn the_tracker_cli_client_id_and_oidc_paths_match_accounts() {
+    let seeded = const_literal(&repo_text("modules/accounts/src/clients.rs"), "DEV_TRACKER_CLIENT_ID");
+    assert_eq!(const_literal(&repo_text("tools/tracker-cli/src/config.rs"), "DEFAULT_CLIENT_ID"), seeded);
+
+    let login = repo_text("tools/tracker-cli/src/login.rs");
+    let router: String = repo_text("modules/accounts/src/web/mod.rs").split_whitespace().collect();
+    for (name, file, routed) in [
+        ("DEVICE_AUTHORIZATION", "modules/accounts/src/web/device.rs", ".route(device::DEVICE_AUTHORIZATION,"),
+        ("TOKEN", "modules/accounts/src/web/token.rs", ".route(token::TOKEN,"),
+    ] {
+        assert_eq!(const_literal(&login, name), const_literal(&repo_text(file), name), "{name}");
+        assert!(router.contains(routed), "the accounts router serves {name}");
+    }
 }
 
 /// The tracker CLI's route table (`tools/tracker-cli/src/routes.rs`, read as text: the CLI shares no
@@ -263,10 +329,8 @@ fn tracker_cli_route(line: &str) -> Option<(String, String, String)> {
 fn the_tracker_cli_routes_match_the_contract_bindings() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tracker-cli/src/routes.rs"))
         .expect("tools/tracker-cli/src/routes.rs is readable");
-    let entries: Vec<&str> = text.lines().filter(|line| line.contains("Route { wire:")).collect();
-    let routes: Vec<(String, String, String)> =
-        entries.iter().map(|line| tracker_cli_route(line).unwrap_or_else(|| panic!("unparsed route line: {line}"))).collect();
-    assert_eq!(routes.len(), text.matches("wire: \"").count(), "every route entry is one parsed line");
+    let routes = tracker_cli_routes(&text).unwrap_or_else(|e| panic!("tools/tracker-cli/src/routes.rs: {e}"));
+    assert_eq!(routes.len(), text.matches("wire: \"").count(), "every route entry is in the table");
     assert!(routes.len() >= 6, "the table lists the six agent ops and the tracker ops: {routes:?}");
 
     let bindings: Vec<opsapi::RouteBinding> = trackerapi::user_rpc::route_bindings()

@@ -154,6 +154,13 @@ async fn the_dev_seed_inserts_the_dev_client_once_and_keeps_an_edited_row() {
     tx.rollback().await.unwrap();
 }
 
+/// The seeded id is the tracker CLI's profile-add default (`tools/tracker-cli/src/config.rs`
+/// `DEFAULT_CLIENT_ID`, checked against this constant by apikeysctl's drift test).
+#[test]
+fn the_dev_tracker_client_id_is_the_tracker_cli_default() {
+    assert_eq!(DEV_TRACKER_CLIENT_ID, "tracker-cli");
+}
+
 /// The dev seed's tracker CLI client: public, audience `swarog`, listing exactly the device and
 /// refresh grants, so a device-code mint under it is allowed (with a refresh token) and a password
 /// mint is not. In one rolled-back transaction like the test above.

@@ -1186,7 +1186,7 @@ impl Service {
             .lock_user_tx(&mut tx, user_id)
             .await
             .map_err(internal)?;
-        match self.store.parent_of_tx(&mut *tx, user_id).await {
+        match self.store.parent_of_tx(&mut tx, user_id).await {
             Ok(None) => {}
             Ok(Some(_)) => {
                 tx.rollback().await.ok();
