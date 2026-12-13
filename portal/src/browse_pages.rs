@@ -597,7 +597,7 @@ async fn file(
         let shown = match opened.repo.content(address).await? {
             Content::Bytes(bytes) => text(bytes).map_err(|_| ("binary, not diffable as text", true)),
             Content::TooLarge { .. } => Err(("larger than 1 MiB, not shown as text", false)),
-            Content::CannotPreview { .. } => Err(("stored with a codec the portal cannot preview", false)),
+            Content::CannotPreview { .. } => Err(("not stored in a form the portal can preview (Oodle, or obliterated)", false)),
         };
         // An asset page on a branch reads the locks loreserver holds; a pinned page shows no lockbox: a lock is held
         // on a branch, not on a revision. `None` inside: Query failed or ran late.

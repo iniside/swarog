@@ -85,6 +85,54 @@ fn a_workspace_without_a_portal_member_is_a_violation() {
     assert!(v[0].contains("no workspace member is at portal/Cargo.toml"), "{v:?}");
 }
 
+/// `portal_workspace` with `crate_name` (lorefragment or lore-wire) depending on `deps`.
+fn allowed_workspace(crate_name: &str, deps: &[(&str, Option<&str>)]) -> Vec<serde_json::Value> {
+    let mut pkgs = portal_workspace(&[("lore-wire", None), ("lorefragment", None)], &[]);
+    let deps: Vec<serde_json::Value> =
+        deps.iter().map(|(name, kind)| serde_json::json!({ "name": name, "kind": kind })).collect();
+    let pkg = pkgs.iter_mut().find(|p| p["name"] == crate_name).expect("a fixture crate");
+    pkg["dependencies"] = serde_json::Value::Array(deps);
+    pkgs
+}
+
+#[test]
+fn lorefragment_depending_on_a_workspace_crate_is_a_violation_at_normal_and_build_kind() {
+    for kind in [None, Some("build")] {
+        let pkgs = allowed_workspace("lorefragment", &[("lz4_flex", None), ("app", kind)]);
+        let v = isolation_violations("/repo", &pkgs);
+        assert_eq!(v.len(), 1, "{kind:?}: {v:?}");
+        assert!(v[0].contains("portal reaches `app` through `lorefragment`"), "{v:?}");
+    }
+}
+
+#[test]
+fn lorefragment_depending_on_a_workspace_crate_at_dev_kind_passes() {
+    let pkgs = allowed_workspace("lorefragment", &[("app", Some("dev")), ("tokio", Some("dev"))]);
+    let v = isolation_violations("/repo", &pkgs);
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn lorefragment_depending_on_a_runtime_crate_is_a_violation() {
+    for dep in ["tokio", "tonic", "sqlx"] {
+        for kind in [None, Some("build")] {
+            let pkgs = allowed_workspace("lorefragment", &[(dep, kind)]);
+            let v = isolation_violations("/repo", &pkgs);
+            assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
+            let want = format!("`lorefragment` (allowed to the portal) depends on `{dep}`");
+            assert!(v[0].contains(&want), "{v:?}");
+        }
+    }
+}
+
+#[test]
+fn lore_wire_depending_on_a_workspace_crate_is_a_violation_but_tonic_is_not() {
+    let pkgs = allowed_workspace("lore-wire", &[("tonic", None), ("loreapi", None)]);
+    let v = isolation_violations("/repo", &pkgs);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("portal reaches `loreapi` through `lore-wire`"), "{v:?}");
+}
+
 // --- Rule 24: the tracker CLI shares no crate with Swarog -------------------------
 
 #[test]

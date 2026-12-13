@@ -4,8 +4,8 @@
 //! offset where that fragment starts, both absolute in the whole content) that may name further
 //! lists; the walk follows them to the leaves, leaves a zero-hash reference (a hole) as zeros, and
 //! decodes each leaf once, however many windows name it: stored as is, an LZ4 raw block or a Zstd
-//! frame whose window is at most the leaf's content. Oodle, or any other codec, ends the walk as
-//! "cannot preview". The root's size is checked against [`CONTENT_CAP`] before a single leaf is
+//! frame whose window is at most the leaf's content. Oodle, any other codec, or an obliterated
+//! leaf ends the walk as "cannot preview". The root's size is checked against [`CONTENT_CAP`] before a single leaf is
 //! asked for, and no walk reads more than the cap and [`REFERENCE_ALLOWANCE`].
 
 use std::collections::HashMap;
@@ -41,7 +41,7 @@ pub(crate) enum Content {
     Bytes(Vec<u8>),
     /// Larger than the cap: nothing past the root was read.
     TooLarge { size: u64 },
-    /// Stored with a codec the portal does not decode (Oodle): "cannot preview".
+    /// Not stored in a form the portal can preview (Oodle, or obliterated): "cannot preview".
     CannotPreview { size: u64 },
 }
 

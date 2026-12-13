@@ -1,6 +1,6 @@
 # Lore
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 ## In progress
 
@@ -222,8 +222,8 @@ _None._
 ### Known limits (lore-portal-login-browse step 5)
 
 - [ ] **No preview of Oodle-compressed content in the portal**
-  The portal decodes LZ4 and Zstd only (`portal/src/lore/content.rs`); a file stored with Oodle shows "Stored with
-  a codec the portal cannot preview." on its asset page.
+  The portal decodes LZ4 and Zstd only (`portal/src/lore/content.rs`); a file stored with Oodle shows "Not stored in a
+  form the portal can preview (Oodle, or obliterated)." on its asset page.
 - [ ] **No per-line attribution in the portal's file view**
   The text view has no attribution column: Lore has no blame RPC.
 - [ ] **Ask to release a lock from the portal** [C: lore, notifications]

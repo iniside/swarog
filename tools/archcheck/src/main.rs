@@ -293,7 +293,8 @@ enum Kind {
     /// or one outside them at no [`OTHER_PLACES`] place. Refused by rule 23, so no other
     /// rule misjudges or skips it.
     Unknown(String),
-    /// A member at an [`OTHER_PLACES`] place (tools, weles, opscatalog, vendor).
+    /// A member at an [`OTHER_PLACES`] place (tools, weles, opscatalog, vendor,
+    /// api/lore/fragment).
     Other,
     /// `portal/` — the Lore portal, a standalone web binary outside Swarog's fleets.
     /// Rule 24 isolates it per [`PORTAL`].
@@ -357,8 +358,9 @@ fn classify(ws: &str, manifest_path: &str) -> Kind {
 
 /// Rule 23: every workspace member has a known shape (`api/<name>/{api,events,rpc}/`, or
 /// `<folder>/<name>/` for the other [`MEMBER_FOLDERS`]) or sits at an [`OTHER_PLACES`]
-/// place (one place, `api/lore/fragment`, is under a member folder), and every place holds a member. A member of another shape would fall outside
-/// every rule keyed on its kind; a place with no member is a stale allowance.
+/// place (one place, `api/lore/fragment`, is under a member folder), and every place holds
+/// a member. A member of another shape would fall outside every rule keyed on its kind; a
+/// place with no member is a stale allowance.
 fn unknown_shape_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
     let mut used: HashSet<&str> = HashSet::new();
     let mut violations = Vec::new();
@@ -864,8 +866,9 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value]) -> Report {
     violations.extend(grep_locking_ddl(root));
 
     // --- 24: isolated members stay outside Swarog -----------------------------
-    // portal/ depends on no workspace crate but lore-wire and lorefragment, tools/tracker-cli/ on none,
-    // and nothing depends on either. See `isolation_violations`.
+    // portal/ depends on no workspace crate but lore-wire and lorefragment, tools/tracker-cli/ on
+    // none, and nothing depends on either; lore-wire and lorefragment depend on no workspace crate
+    // and lorefragment on no tokio, tonic or sqlx. See `isolation_violations`.
     violations.extend(isolation_violations(&ws, packages));
 
     Report { violations, http_domains }

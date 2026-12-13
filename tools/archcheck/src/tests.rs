@@ -2337,6 +2337,18 @@ fn a_workspace_root_holding_a_folder_name_classifies_normally() {
     ));
 }
 
+/// A wildcard place under a member folder (`api/lore/*`) would admit, ahead of the
+/// member-folder fallback in `classify`, every crate of no known shape there.
+#[test]
+fn no_place_under_a_member_folder_is_a_wildcard() {
+    for place in OTHER_PLACES {
+        let folder = place.split('/').next().unwrap_or_default();
+        if super::MEMBER_FOLDERS.contains(&folder) {
+            assert!(!place.contains('*'), "OTHER_PLACES entry `{place}` is a wildcard under {folder}/");
+        }
+    }
+}
+
 #[test]
 fn a_listed_place_without_a_member_fails() {
     for (missing, place) in OTHER_PLACES.iter().enumerate() {

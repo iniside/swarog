@@ -133,7 +133,7 @@ async fn a_file_past_the_content_cap_is_not_served_and_its_page_draws_download_d
 }
 
 /// The flag of a blob stored with Oodle, a codec the portal cannot decode (`crate::lore::content`).
-const OODLE: u32 = 0b100;
+const OODLE: u32 = lorefragment::OODLE2;
 
 #[tokio::test]
 async fn a_file_with_a_codec_the_portal_cannot_decode_is_not_served_and_its_page_draws_download_disabled() {
@@ -154,6 +154,6 @@ async fn a_file_with_a_codec_the_portal_cannot_decode_is_not_served_and_its_page
     let (status, body) = page(&app, &format!("{r}/blob/Frost.umap"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let body = unescaped(&body);
-    assert!(body.contains("Unreal level · stored with a codec the portal cannot preview"), "{body}");
+    assert!(body.contains("Unreal level · not stored in a form the portal can preview (Oodle, or obliterated)"), "{body}");
     assert!(body.contains(r#"<button class="btn sm" type="button" disabled"#) && !body.contains("/download/"), "{body}");
 }

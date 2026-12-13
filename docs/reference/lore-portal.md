@@ -158,8 +158,8 @@ expires.
 ## Limits
 
 - A file is shown as text when it is at most 1 MiB, valid UTF-8 and has no NUL; otherwise as an asset page with its
-  metadata. Fragmented content is walked to its leaves (at most 8 levels); LZ4 and Zstd are decoded; Oodle shows
-  "cannot preview".
+  metadata. Fragmented content is walked to its leaves (at most 8 levels); LZ4 and Zstd are decoded; content not stored in
+  a form the portal can preview (Oodle, or obliterated) shows "cannot preview".
 - Every listing (repositories, branches, one folder level) keeps at most 1,000 entries and says when it was cut. A
   cut folder shows no README past its cut, and a file past the cut answers "This folder is too large to search".
 - A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from

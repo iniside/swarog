@@ -138,6 +138,22 @@ async fn oodle_content_cannot_be_previewed() {
     assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 14 });
 }
 
+/// An obliterated fragment (Lore's `OBLITERATED` bit).
+const OBLITERATED: u32 = 0b1_0000_0000;
+
+#[tokio::test]
+async fn obliterated_content_cannot_be_previewed() {
+    let fake = FakeLore::default();
+    put(&fake, hash(1), OBLITERATED, Vec::new(), 10);
+    assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 10 });
+
+    let fake = FakeLore::default();
+    put(&fake, hash(1), FRAGMENTED, list(&[(hash(2), 0), (hash(3), 4)]), 14);
+    raw(&fake, hash(2), b"aaaa");
+    put(&fake, hash(3), OBLITERATED, Vec::new(), 10);
+    assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 14 });
+}
+
 #[tokio::test]
 async fn the_cap_stops_a_walk_at_its_root() {
     let fake = FakeLore::default();

@@ -55,10 +55,10 @@ use crate::service::to_hex;
 use crate::store::RepositoryId;
 use crate::token::{SetupError, TokenCache};
 
-/// The Unavailable answer of a loreserver-backed call when no bridge is configured.
 /// The largest blob lore reads, Lore's `METADATA_MAX_SIZE` (1 MiB).
 pub(crate) const MAX_BLOB_SIZE: u64 = 1 << 20;
 
+/// The Unavailable answer of a loreserver-backed call when no bridge is configured.
 pub(crate) const NO_LORESERVER: &str = "LORE_GRPC_URL is not set: lore has no loreserver to call";
 
 /// The request metadata loreserver reads a call's repository from.
