@@ -931,7 +931,9 @@ fn on_private_tables(sql: &str, tables: &[(&str, usize)]) -> String {
 }
 
 /// Replaces `pg_temp.subscriptions` with a copy of the subscriptions table holding 100
-/// active, due subscriptions over the seeded topics, analyzed. The probe's join estimate,
+/// active, due subscriptions over topics seed.0-2, the topics of [`seed_private_events`]
+/// with three topics (the skewed seed's events are on seed.a-e, which no subscription
+/// shares), analyzed. The probe's join estimate,
 /// and so its generic plan, follows the subscriptions statistics: on one shared row the
 /// EXISTS form probes events per row instead of scanning it.
 async fn seed_private_subscriptions(conn: &mut sqlx::PgConnection) {
@@ -983,6 +985,7 @@ async fn private_events_copy(conn: &mut sqlx::PgConnection) {
 // which the planner estimates from the live snapshot, true for every row; a fresh xid falls
 // above the xmin while another session holds an older one, flipping the generic plans.
 async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i64) {
+    assert_seed_xids_are_old(conn).await;
     private_events_copy(conn).await;
     sqlx::query(
         "INSERT INTO pg_temp.events (generation, producer_xid, topic, contract_version, payload) \
@@ -1005,6 +1008,7 @@ async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i
 // 30 000 rows is ANALYZE's whole sample at the default statistics target, so the
 // statistics, and the generic plans the tests assert, repeat run to run.
 async fn seed_skewed_private_events(conn: &mut sqlx::PgConnection, scan_columns: Option<&str>) {
+    assert_seed_xids_are_old(conn).await;
     private_events_copy(conn).await;
     if let Some(columns) = scan_columns {
         rebuild_events_scan(conn, columns).await;
@@ -1021,6 +1025,28 @@ async fn seed_skewed_private_events(conn: &mut sqlx::PgConnection, scan_columns:
     .execute(&mut *conn)
     .await
     .unwrap();
+}
+
+/// The highest `producer_xid` the private seeds write: 1000 in [`seed_private_events`],
+/// 1001..=31 000 in [`seed_skewed_private_events`].
+const SEEDED_MAX_XID: i64 = 31_000;
+
+/// The cluster's xmin is above every seeded `producer_xid`, so the planner counts each
+/// seeded row as old (`producer_xid < pg_snapshot_xmin(pg_current_snapshot())`, estimated
+/// from the live snapshot). A fixed xid below every reachable xmin cannot hold the skewed
+/// seed's 30 000 distinct xids, so the seeds need a cluster that has used more xids than
+/// that; a freshly initdb'd one has not.
+async fn assert_seed_xids_are_old(conn: &mut sqlx::PgConnection) {
+    let xmin: i64 = sqlx::query_scalar("SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        xmin > SEEDED_MAX_XID,
+        "the private event seeds need a cluster xmin above {SEEDED_MAX_XID} (got {xmin}); advance it \
+         by burning xids, e.g. DO $$ BEGIN FOR i IN 1..{SEEDED_MAX_XID} LOOP PERFORM \
+         pg_current_xact_id(); COMMIT; END LOOP; END $$"
+    );
 }
 
 /// Recreates the private copy's `events_scan` on `scan_columns` and re-analyzes.
@@ -1125,6 +1151,7 @@ async fn next_event_generic_plan_bounds_events_scan_by_topic() {
          filter (got index {index:?}, filter {filter:?})"
     );
 
+    assert_private_events_scan_is_current(&mut conn).await;
     let fixed = on_private_copy(crate::worker::NEXT_EVENT_SQL, 1);
     let node = events_node_of(&mut conn, &fixed, "events").await;
     assert_plans_events_scan_by_bounds("NEXT_EVENT_SQL", "$1", "$2", &node);
@@ -1146,6 +1173,7 @@ async fn gc_batch_generic_plan_bounds_events_scan_by_topic() {
          filter (got index {index:?}, filter {filter:?})"
     );
 
+    assert_private_events_scan_is_current(&mut conn).await;
     let fixed = on_private_copy(crate::retention::GC_BATCH_SQL, 2);
     let plan = events_scan_of(&mut conn, &fixed, "e").await;
     assert_plans_events_scan_by_topic("GC_BATCH_SQL", plan);
