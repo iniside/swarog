@@ -86,6 +86,16 @@ fn an_unlinked_project_or_a_bad_state_is_a_usage_error() {
 }
 
 #[test]
+fn repo_together_with_project_is_a_usage_error() {
+    let (base, seen) = stub(vec![(200, LINKED)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["mr", "list", "--repo", OTHER, "--project", "TRK"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--project"), "{err}");
+    assert!(seen.try_recv().is_err(), "no request is sent");
+}
+
+#[test]
 fn show_reads_every_comment_page_and_the_gate() {
     let (base, seen) = stub(vec![(200, VIEW_FIRST), (200, VIEW_SECOND)]);
     let dir = caller(&base);

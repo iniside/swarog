@@ -419,6 +419,14 @@ fn the_tracker_cli_routes_match_the_contract_bindings() {
         .chain(reviewapi::user_rpc::route_bindings())
         .collect();
     assert_routes_bound("the CLI", &routes, &bindings);
+
+    let mut listed: Vec<&str> =
+        routes.iter().map(|(wire, _, _)| wire.as_str()).filter(|w| w.starts_with("review.")).collect();
+    let mut bound: Vec<String> =
+        reviewapi::user_rpc::route_bindings().iter().map(|b| b.operation.method.clone()).collect();
+    listed.sort_unstable();
+    bound.sort_unstable();
+    assert_eq!(listed, bound, "the CLI lists every reviewapi user op");
 }
 
 /// Each of `routes` (`client`'s table) is listed once, with the wire name, upper-case method and path one of

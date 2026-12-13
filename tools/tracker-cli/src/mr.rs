@@ -17,6 +17,9 @@ const PAGE_LIMIT: i64 = 100;
 /// `--repo`, else the selected project's linked repository; a project with no link is a usage error.
 pub fn repository(args: &Args, session: &Session) -> Result<String, Fail> {
     if let Some(repo) = args.value("repo")? {
+        if args.value("project")?.is_some() {
+            return Err(Fail::usage("--repo and --project name the repository twice: pass one of them"));
+        }
         return Ok(repo.to_string());
     }
     let key = projects::key(args, session)?;
