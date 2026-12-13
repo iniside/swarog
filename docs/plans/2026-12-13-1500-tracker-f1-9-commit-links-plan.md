@@ -126,6 +126,27 @@ bidirectional, `lore.storage.v1.rs:556-558`), answering in request order. (b) Fi
 fragments: plain, LZ4 and Zstd round-trip; oversize refused; Oodle2 and list are `None`; a short decompression is
 an error. `cargo test -p lore`. (d) core-implementer, opus, effort medium.
 
+### Step 1a2: one shared fragment decoder [core-implementer, opus]
+
+Owner 2026-12-13 ("zrob wspolny crate"): the LZ4/Zstd fragment leaf decoder exists twice,
+`portal/src/lore/content.rs` (:37-41 flags, :227-260 decode) and `modules/lore/src/fragment.rs` (step 1a,
+fixed in 8dc189f2), and archcheck rule 24 (`tools/archcheck/src/main.rs:315-335, :960`) lets the portal depend
+only on `lore-wire`, which stays byte-for-byte vendored (`vendor/lore-wire/src/lib.rs:1-15`).
+
+(a) New workspace crate `api/lore/fragment` (package `lorefragment`, no tokio, tonic or sqlx; deps `lz4_flex`,
+`ruzstd`, `anyhow` or a small error enum): the fragment flag constants and one leaf `decode(flags,
+size_content, payload, max)` with the stricter rules of both copies (size refused first, window capped at
+`size_content`, bytes past a Zstd frame refused, plain checked against `size_content`, list/Oodle2/obliterated
+reported as "not decodable here" for each caller to map). Both `portal/src/lore/content.rs` and
+`modules/lore/src/fragment.rs` call it and keep only their own mapping; their duplicated tests move to the new
+crate (the `single_segment` frame helper lives once, in the crate's tests). Archcheck: `PORTAL` allows
+`lore-wire` and `lorefragment`; the crate shape or place list admits `api/lore/fragment` (if a rule for
+`api/<name>/` crates refuses a non-contract crate, choose the place the rules admit and say so); the rule-24
+message at :563 and the tests at `tools/archcheck/src/tests.rs:2494-2640` updated, with a test that the portal
+depending on `lorefragment` passes and on any other workspace crate still fails. (b) Needs 1a. (c) `cargo test
+-p lorefragment -p lore -p portal -p archcheck`, then `cargo run -p archcheck`. archcheck is a verify gate: a
+proof-auditor pass follows. (d) core-implementer, opus, effort medium.
+
 ### Step 1b: commit message decode, proven on the reference [core-implementer, opus]
 
 (a) In the scratchpad (not the repo, not G:/References/lore), a throwaway cargo project with path dependencies on
@@ -135,7 +156,7 @@ an error. `cargo test -p lore`. (d) core-implementer, opus, effort medium.
 `modules/lore` test fixtures with a comment naming the reference commit. New `modules/lore/src/metadata.rs`
 decodes the v1 blob (layout above) to the `message` string: bad magic, version or an item past the end is an
 error, no `message` is `None`. `client.rs` gains `revision_messages(repository, &[hash]) ->
-Vec<Option<String>>` over step 1a. (b) Needs 1a. (c) Tests: both fixtures decode to the message through the
+Vec<Option<String>>` over step 1a. (b) Needs 1a2. (c) Tests: both fixtures decode to the message through the
 fragment path; the error cases. `cargo test -p lore`. (d) core-implementer, opus, effort medium.
 
 ### Step 2a: first-parent line walk [core-implementer, opus]
