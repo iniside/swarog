@@ -130,16 +130,25 @@ pub fn bearer(store: &Store, name: &str, slot: Slot, profile: &Profile, http: &r
 /// refresh already holding the lock with the old family finishes first, and one waiting for it
 /// re-reads the new tokens instead of refreshing the old family over them.
 pub fn replace(store: &Store, name: &str, slot: Slot, tokens: Option<&Tokens>) -> Result<(), Fail> {
+    replace_all(store, name, &[(slot, tokens)])
+}
+
+/// [`replace`] for several slots of one profile under one take of its lock, so no refresh sees some
+/// slots new and others old.
+pub fn replace_all(store: &Store, name: &str, slots: &[(Slot, Option<&Tokens>)]) -> Result<(), Fail> {
     let _lock = Lock::acquire(&store.lock_path(name), LOCK_DEADLINE)?;
-    let path = slot.path(store, name);
-    match tokens {
-        Some(tokens) => save(store, name, slot, tokens),
-        None => match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(Fail::failed(format!("{}: {err}", path.display()))),
-        },
+    for (slot, tokens) in slots {
+        let path = slot.path(store, name);
+        match tokens {
+            Some(tokens) => save(store, name, *slot, tokens)?,
+            None => match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(Fail::failed(format!("{}: {err}", path.display()))),
+            },
+        }
     }
+    Ok(())
 }
 
 #[derive(Deserialize)]

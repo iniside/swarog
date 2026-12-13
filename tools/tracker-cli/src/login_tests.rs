@@ -128,6 +128,26 @@ fn login_prints_the_code_and_stores_the_tokens_in_the_chosen_profile() {
 }
 
 #[test]
+fn logout_removes_the_lore_slot_too() {
+    let dir = TempDir::new();
+    let store = dir.store();
+    let tokens = Tokens { access_token: "a".into(), refresh_token: Some("r".into()), expires_at: auth::now_secs() + 900 };
+    store.save_profile("me", &profile("http://127.0.0.1:1")).unwrap();
+    auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
+    auth::save(&store, "me", auth::Slot::Lore, &tokens).unwrap();
+    let (code, out, _) = run(&dir.env(), &["--profile", "me", "--json", "logout"]);
+    assert_eq!(code, 0);
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({ "profile": "me", "logged_out": true }));
+    assert!(!store.tokens_path("me").exists());
+    assert!(!store.lore_tokens_path("me").exists());
+    // Only a Lore slot held still counts as logged in.
+    auth::save(&store, "me", auth::Slot::Lore, &tokens).unwrap();
+    let (_, out, _) = run(&dir.env(), &["--profile", "me", "logout"]);
+    assert_eq!(out.trim(), "profile `me` logged out");
+    assert!(!store.lore_tokens_path("me").exists());
+}
+
+#[test]
 fn logout_deletes_only_that_profiles_tokens() {
     let dir = TempDir::new();
     let store = dir.store();

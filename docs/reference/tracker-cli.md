@@ -30,7 +30,7 @@ client id `scripts/lore-install.sh` prints, together with `/etc/swarog/tracker-c
 ## Login and agents
 
 `tracker login` runs the device authorization grant (RFC 8628) for the profile's client and stores the tokens;
-`tracker logout` deletes them. While it polls for the answer, a transport error, an unreadable answer or a 5xx
+`tracker logout` deletes every token file of the profile, the Lore slot included. While it polls for the answer, a transport error, an unreadable answer or a 5xx
 doubles the poll interval (while the code lives); an `invalid_grant` after such a retry means the answer was lost, and
 the CLI says to run `tracker login` again. Every request sends `X-Api-Key` and `Authorization: Bearer`. An access token with less than 60 s left is refreshed first,
 one process at a time per profile (a lock file; a lock older than 30 s is taken over), because every parallel session
@@ -54,7 +54,9 @@ refresh token family lives at most 30 days; after that the parent runs `agent se
 `--lore-client <id>` also mints a session for that client into the profile's second token slot,
 `tokens/<target>.lore.json`, and records the id as the profile's `lore_client_id`; that slot refreshes with
 `lore_client_id`, the main slot with `client_id`, both under the profile's one refresh lock. Both sessions are
-minted before anything is written. A profile name may not end in `.lore`.
+minted before anything is written, then written under the profile's lock in one take. A re-mint without
+`--lore-client` drops the profile's Lore slot and `lore_client_id`, and without `--replace` a profile holding either
+slot is refused. A profile name may not end in `.lore`.
 
 The Lore portal's My agents page creates, disables, enables and deletes agents and shows the `agent session <id> --profile agent-<8 hex>` command per
 agent; the portal never issues the session ([lore-portal](lore-portal.md)).

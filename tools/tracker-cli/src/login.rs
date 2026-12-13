@@ -63,8 +63,8 @@ pub fn logout(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     args::no_words(rest)?;
     let store = Store::open(ctx.env)?;
     let (name, _) = config::select(ctx, &store)?;
-    let had = auth::load(&store, &name, auth::Slot::Main)?.is_some();
-    auth::replace(&store, &name, auth::Slot::Main, None)?;
+    let had = auth::load(&store, &name, auth::Slot::Main)?.is_some() || auth::load(&store, &name, auth::Slot::Lore)?.is_some();
+    auth::replace_all(&store, &name, &[(auth::Slot::Main, None), (auth::Slot::Lore, None)])?;
     let text = if had { format!("profile `{name}` logged out") } else { format!("profile `{name}` was not logged in") };
     emit(ctx, out, &text, &json!({ "profile": name, "logged_out": had }))
 }

@@ -255,6 +255,41 @@ fn a_refused_lore_mint_writes_nothing() {
     assert!(auth::load(&store, "bot", Slot::Lore).unwrap().is_none());
 }
 
+fn live_lore_bot(base: &str) -> TempDir {
+    let dir = caller(base);
+    let store = dir.store();
+    let mut bot = profile(base);
+    bot.lore_client_id = "c_lore".into();
+    store.save_profile("bot", &bot).unwrap();
+    let old = Tokens { access_token: "old-lore".into(), refresh_token: Some("old-refresh".into()), expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "bot", Slot::Lore, &old).unwrap();
+    dir
+}
+
+#[test]
+fn replace_without_lore_client_clears_a_held_lore_slot() {
+    let (base, _seen) = stub(vec![(201, SESSION)]);
+    let dir = live_lore_bot(&base);
+    let store = dir.store();
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot", "--replace"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(auth::load(&store, "bot", Slot::Lore).unwrap().is_none());
+    assert!(!store.lore_tokens_path("bot").exists());
+    assert!(store.profile("bot").unwrap().unwrap().lore_client_id.is_empty());
+    assert!(auth::load(&store, "bot", Slot::Main).unwrap().is_some());
+}
+
+#[test]
+fn a_plain_session_is_refused_while_only_a_lore_slot_is_held() {
+    let (base, seen) = stub(vec![(201, SESSION)]);
+    let dir = live_lore_bot(&base);
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("--replace"), "{err}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err(), "the stub saw a request");
+    assert_eq!(auth::load(&dir.store(), "bot", Slot::Lore).unwrap().unwrap().access_token, "old-lore");
+}
+
 #[test]
 fn a_target_holding_a_lore_session_is_refused_without_replace() {
     let (base, seen) = stub(vec![(201, SESSION), (201, LORE_SESSION)]);

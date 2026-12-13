@@ -172,7 +172,7 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
     };
     // Re-minting over a live session needs `--replace`; the old refresh family is left to expire.
     let held = |slot| auth::load(&store, &target, slot).map(|tokens| tokens.is_some());
-    if existing.is_some() && !args.has("replace") && (held(Slot::Main)? || (lore_client.is_some() && held(Slot::Lore)?)) {
+    if existing.is_some() && !args.has("replace") && (held(Slot::Main)? || held(Slot::Lore)?) {
         return Err(Fail::failed(format!(
             "profile `{target}` already holds a session: pass `--replace` to replace it, or pick another `--profile`"
         )));
@@ -188,16 +188,17 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
             profile.lore_client_id = client.clone();
             Some(minted.tokens())
         }
-        None => None,
+        None => {
+            // A re-mint without a Lore client drops the previous agent's Lore session.
+            profile.lore_client_id = String::new();
+            None
+        }
     };
     if existing.as_ref() != Some(&profile) {
         store.save_profile(&target, &profile)?;
     }
     let user_id = minted.user_id.clone();
-    auth::replace(&store, &target, Slot::Main, Some(&minted.tokens()))?;
-    if let Some(tokens) = &lore {
-        auth::replace(&store, &target, Slot::Lore, Some(tokens))?;
-    }
+    auth::replace_all(&store, &target, &[(Slot::Main, Some(&minted.tokens())), (Slot::Lore, lore.as_ref())])?;
     let text = format!(
         "profile `{target}` now holds a session{} of agent {agent}{}",
         if lore.is_some() { " and a Lore session" } else { "" },
