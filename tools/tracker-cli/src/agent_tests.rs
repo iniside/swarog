@@ -8,8 +8,8 @@ use crate::config::Settings;
 use crate::test_support::{profile, run, stub, Seen, TempDir};
 
 const WAIT: Duration = Duration::from_secs(5);
-const BOT: &str = r#"{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","created_at":"2026-12-12T00:00:00Z","suspended":false}"#;
-const BOT_SUSPENDED: &str = r#"{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","created_at":"2026-12-12T00:00:00Z","suspended":true}"#;
+const BOT: &str = r#"{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","created_at":"2026-12-12T00:00:00Z","suspended":false,"suspended_by":"none"}"#;
+const BOT_SUSPENDED: &str = r#"{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","created_at":"2026-12-12T00:00:00Z","suspended":true,"suspended_by":"parent"}"#;
 const LIST: &str = r#"[{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","created_at":"2026-12-12T00:00:00Z","suspended":false}]"#;
 const SESSION: &str = r#"{"user_id":"agent-1","token":"agent-access","refresh_token":"agent-refresh","access_expires_in_secs":900}"#;
 
@@ -71,9 +71,26 @@ fn a_handle_is_resolved_through_the_list() {
     let dir = caller(&base);
     let (code, out, err) = run(&dir.env(), &["agent", "disable", "Bot#0001"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("suspended"), "{out}");
+    assert!(out.contains("(disabled)"), "{out}");
     assert_eq!(next(&seen).0, "GET /accounts/agents HTTP/1.1");
     assert_eq!(next(&seen), ("POST /accounts/agents/disable HTTP/1.1".into(), json!({ "agentId": "agent-1" })));
+}
+
+#[test]
+fn a_line_says_who_holds_the_suspension() {
+    let agent = |suspended: bool, by: &str| -> Agent {
+        let json = format!(r#"{{"id":"agent-1","handle":"Bot#0001","display_name":"Bot","suspended":{suspended},"suspended_by":"{by}"}}"#);
+        serde_json::from_str(&json).unwrap()
+    };
+    let cases = [
+        (agent(false, "none"), ""),
+        (agent(true, "parent"), "  (disabled)"),
+        (agent(true, "operator"), "  (suspended by an operator)"),
+        (agent(true, "none"), "  (suspended)"),
+    ];
+    for (agent, suffix) in cases {
+        assert_eq!(line(&agent), format!("agent-1  Bot#0001  Bot{suffix}"), "{agent:?}");
+    }
 }
 
 #[test]

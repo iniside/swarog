@@ -7,6 +7,26 @@ use std::collections::HashMap;
 /// The `suspended_by` of a suspension a parent placed on its agent.
 pub(crate) const SUSPENDED_BY_PARENT: &str = "parent";
 
+/// The `suspended_by` prefix of an operator's suspension: `operator:<login>`.
+pub(crate) const SUSPENDED_BY_OPERATOR: &str = "operator:";
+
+/// Who wrote a `suspensions` row: the one decoder of the stored `suspended_by`
+/// (`operator:<login>` or [`SUSPENDED_BY_PARENT`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Suspender {
+    Operator(String),
+    Parent,
+}
+
+impl Suspender {
+    pub fn of(suspended_by: &str) -> Self {
+        match suspended_by.strip_prefix(SUSPENDED_BY_OPERATOR) {
+            Some(login) => Suspender::Operator(login.to_string()),
+            None => Suspender::Parent,
+        }
+    }
+}
+
 /// The outcome of [`Store::insert_agent_user_tx`].
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AgentInsert {
@@ -253,6 +273,25 @@ impl Store {
         .execute(&mut *conn)
         .await?;
         Ok(res.rows_affected() == 1)
+    }
+
+    /// Whether `user_id` is suspended (its own suspension or its parent's) and the
+    /// `suspended_by` of its own suspension, read in one statement.
+    pub async fn suspension_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+    ) -> Result<(bool, Option<String>), sqlx::Error> {
+        if !is_canonical_uuid(user_id) {
+            return Ok((false, None));
+        }
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {}, (SELECT suspended_by FROM accounts.suspensions WHERE user_id = $1::uuid)",
+            suspended_sql("$1::uuid")
+        )))
+        .bind(user_id)
+        .fetch_one(&mut *conn)
+        .await
     }
 
     /// Whether `user_id` is suspended: its own suspension or its parent's.

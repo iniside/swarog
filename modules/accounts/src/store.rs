@@ -8,7 +8,7 @@ use rand::RngCore as _;
 use sqlx::{PgConnection, PgPool};
 
 mod agents;
-pub(crate) use agents::{AccountState, AgentInsert, AgentRow, SUSPENDED_BY_PARENT};
+pub(crate) use agents::{AccountState, AgentInsert, AgentRow, Suspender, SUSPENDED_BY_OPERATOR, SUSPENDED_BY_PARENT};
 
 /// The access token lifetime as the `int4` the SQL intervals bind. Short on purpose: a
 /// leaked bearer dies within minutes and the client renews through its rotating refresh

@@ -64,7 +64,8 @@ fn summary() -> AgentSummary {
         handle: "Bot#0001".into(),
         display_name: "Bot".into(),
         created_at: "2026-12-12T00:00:00Z".into(),
-        suspended: false,
+        suspended: true,
+        suspended_by: accountsapi::SuspendedBy::Operator,
     }
 }
 

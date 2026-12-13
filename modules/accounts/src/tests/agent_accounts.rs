@@ -11,7 +11,7 @@ use accountsapi::agent_accounts_rpc::{
 };
 use accountsapi::grant_types::{PASSWORD, REFRESH_TOKEN};
 use accountsapi::{
-    AgentAccounts as _, AgentSummary, ACCOUNT_SUSPENDED, MAX_AGENTS_PER_PARENT, MAX_CLIENT_ID_BYTES, MAX_DISPLAY_NAME_BYTES,
+    AgentAccounts as _, AgentSummary, SuspendedBy, ACCOUNT_SUSPENDED, MAX_AGENTS_PER_PARENT, MAX_CLIENT_ID_BYTES, MAX_DISPLAY_NAME_BYTES,
 };
 use opsapi::Status;
 
@@ -109,13 +109,24 @@ async fn a_parent_creates_and_lists_its_agent() {
     assert_eq!(created.display_name, "AgOpsBot");
     assert!(created.handle.starts_with("AgOpsBot#") && created.handle.len() == "AgOpsBot#0000".len(), "{}", created.handle);
     assert!(!created.created_at.is_empty() && !created.suspended);
+    assert_eq!(created.suspended_by, SuspendedBy::None);
     assert_eq!(listed.unwrap(), vec![created]);
     assert_eq!(other_listed.unwrap(), Vec::<AgentSummary>::new(), "another user lists none of them");
     assert_eq!((events, ids), (0, 0), "an agent emits no user.registered and holds no identity");
 }
 
+/// `SuspendedBy` is on the wire as the lowercase names the CLI and the portal copy.
+#[test]
+fn suspended_by_wire_names_are_lowercase() {
+    let names = [SuspendedBy::None, SuspendedBy::Parent, SuspendedBy::Operator].map(|by| serde_json::to_value(by).unwrap());
+    assert_eq!(names, ["none", "parent", "operator"].map(serde_json::Value::from));
+    let parsed: SuspendedBy = serde_json::from_str("\"operator\"").unwrap();
+    assert_eq!(parsed, SuspendedBy::Operator);
+}
+
 /// An agent calling either op is Forbidden; a suspended parent cannot create and lists its
-/// agents as suspended; an agent's own suspension shows on that agent only.
+/// agents as suspended (held by no suspension of their own); an agent's own suspension shows
+/// on that agent only, as an operator's.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_caller_is_forbidden_and_a_suspended_parent_cannot_create() {
     let Some(pool) = test_pool().await else { return };
@@ -138,10 +149,11 @@ async fn an_agent_caller_is_forbidden_and_a_suspended_parent_cannot_create() {
     let forbidden = (Status::Forbidden, AGENT_OWNS_NO_AGENTS.to_string());
     assert_eq!(status(agent_create), forbidden, "an agent creating an agent");
     assert_eq!(status(agent_list), forbidden, "an agent listing agents");
-    let flags = |agents: &[AgentSummary]| agents.iter().map(|a| (a.id.clone(), a.suspended)).collect::<BTreeMap<_, _>>();
-    assert_eq!(flags(&one_suspended), BTreeMap::from([(first.id.clone(), true), (second.id.clone(), false)]));
+    let flags = |agents: &[AgentSummary]| agents.iter().map(|a| (a.id.clone(), (a.suspended, a.suspended_by))).collect::<BTreeMap<_, _>>();
+    let (operator, by_parent_account, live) = ((true, SuspendedBy::Operator), (true, SuspendedBy::None), (false, SuspendedBy::None));
+    assert_eq!(flags(&one_suspended), BTreeMap::from([(first.id.clone(), operator), (second.id.clone(), live)]));
     assert_eq!(status(suspended_create), (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string()));
-    assert_eq!(flags(&all_suspended), BTreeMap::from([(first.id, true), (second.id, true)]));
+    assert_eq!(flags(&all_suspended), BTreeMap::from([(first.id, operator), (second.id, by_parent_account)]));
     assert!(after_enable.is_ok(), "enable lets the parent create again: {after_enable:?}");
 }
 
@@ -285,12 +297,13 @@ async fn disable_cuts_an_agent_once_and_enable_lets_it_mint_again() {
     assert!(!first.token.is_empty() && !first.refresh_token.is_empty(), "the client lists refresh_token");
     assert_ne!(first.refresh_token, second.refresh_token);
     assert_eq!(family_count, 2, "each issue is its own family; the refused one wrote none");
-    assert!(disabled.unwrap().suspended && again.unwrap().suspended);
+    let by = |s: AgentSummary| (s.suspended, s.suspended_by);
+    assert_eq!((by(disabled.unwrap()), by(again.unwrap())), ((true, SuspendedBy::Parent), (true, SuspendedBy::Parent)));
     assert!(after_disable >= 1, "disable writes the agent's revocation");
     assert_eq!(after_repeat, after_disable, "a repeat disable writes no second revocation");
     assert_eq!(status(refused), (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string()));
-    assert_eq!(listed.iter().map(|a| a.suspended).collect::<Vec<_>>(), vec![true]);
-    assert!(!enabled.unwrap().suspended && !enabled_again.unwrap().suspended);
+    assert_eq!(listed.into_iter().map(by).collect::<Vec<_>>(), vec![(true, SuspendedBy::Parent)]);
+    assert_eq!((by(enabled.unwrap()), by(enabled_again.unwrap())), ((false, SuspendedBy::None), (false, SuspendedBy::None)));
 }
 
 /// An operator's suspension of an agent is Forbidden to its parent's enable and kept by its
@@ -310,6 +323,7 @@ async fn enable_refuses_an_operator_suspension_and_a_suspended_parent() {
     let parent_disable = svc.disable_agent(Identity::user(&pid), by_operator.id.clone()).await;
     let operator_enable_again = svc.enable_agent(Identity::user(&pid), by_operator.id.clone()).await;
     svc.disable_agent(Identity::user(&pid), by_parent.id.clone()).await.unwrap();
+    let listed = svc.list_agents(Identity::user(&pid)).await.unwrap();
     svc.suspend_user(&pid, OPERATOR).await.unwrap();
     let suspended_enable = svc.enable_agent(Identity::user(&pid), by_parent.id.clone()).await;
     let suspended_issue = svc.issue_agent_session(Identity::user(&pid), live.id.clone(), client.clone()).await;
@@ -322,13 +336,18 @@ async fn enable_refuses_an_operator_suspension_and_a_suspended_parent() {
 
     let operator = (Status::Forbidden, "an operator suspended this agent".to_string());
     assert_eq!(status(operator_enable), operator);
-    assert!(parent_disable.unwrap().suspended, "a parent's disable leaves the operator's suspension");
+    let parent_disable = parent_disable.unwrap();
+    assert_eq!((parent_disable.suspended, parent_disable.suspended_by), (true, SuspendedBy::Operator), "a parent's disable leaves the operator's suspension");
+    let listed: BTreeMap<_, _> = listed.into_iter().map(|a| (a.id, (a.suspended, a.suspended_by))).collect();
+    let expected = [(by_operator.id.clone(), (true, SuspendedBy::Operator)), (by_parent.id.clone(), (true, SuspendedBy::Parent)), (live.id.clone(), (false, SuspendedBy::None))];
+    assert_eq!(listed, BTreeMap::from(expected), "the list names who holds each suspension");
     assert_eq!(status(operator_enable_again), operator, "the operator's suspension survives the parent's disable");
     let suspended = (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string());
     assert_eq!(status(suspended_enable), suspended);
     assert_eq!(status(suspended_issue), suspended, "a suspended parent's agent mints nothing");
     assert_eq!(live_families, 0);
-    assert!(!enabled.unwrap().suspended);
+    let enabled = enabled.unwrap();
+    assert_eq!((enabled.suspended, enabled.suspended_by), (false, SuspendedBy::None));
     assert!(live_issue.is_ok(), "{live_issue:?}");
 }
 

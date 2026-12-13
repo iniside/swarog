@@ -1263,7 +1263,7 @@ impl Service {
     /// [`store::SUSPENDED_BY_PARENT`], else `Invalid`) under the user row lock
     /// ([`Service::suspend_locked_tx`]); an unknown user is `NotFound`.
     pub async fn suspend_user(&self, user_id: &str, by: &str) -> Result<(), Error> {
-        let operator = by.strip_prefix("operator:").is_some_and(|login| !login.is_empty());
+        let operator = by.strip_prefix(store::SUSPENDED_BY_OPERATOR).is_some_and(|login| !login.is_empty());
         if !operator && by != store::SUSPENDED_BY_PARENT {
             return Err(Error::invalid("unknown suspender"));
         }
@@ -2025,7 +2025,7 @@ impl accountsapi::AgentAccounts for Service {
             .find(|a| a.id == id)
             .ok_or_else(|| Error::internal("created agent not listed"))?;
         tx.commit().await.map_err(internal)?;
-        Ok(agent_summary(row, false))
+        Ok(agent_summary(row, false, None))
     }
 
     async fn list_agents(&self, identity: Identity) -> Result<Vec<accountsapi::AgentSummary>, Error> {
@@ -2039,8 +2039,8 @@ impl accountsapi::AgentAccounts for Service {
         let rows = self.store.agents_of_tx(&mut conn, parent).await.map_err(internal)?;
         let mut agents = Vec::with_capacity(rows.len());
         for row in rows {
-            let suspended = self.store.suspended_tx(&mut conn, &row.id).await.map_err(internal)?;
-            agents.push(agent_summary(row, suspended));
+            let (suspended, own) = self.store.suspension_tx(&mut conn, &row.id).await.map_err(internal)?;
+            agents.push(agent_summary(row, suspended, own.as_deref()));
         }
         Ok(agents)
     }
@@ -2161,8 +2161,8 @@ impl Service {
             .into_iter()
             .find(|a| a.id == agent_id)
             .ok_or_else(|| Error::not_found(AGENT_NOT_FOUND))?;
-        let suspended = self.store.suspended_tx(conn, agent_id).await.map_err(internal)?;
-        Ok(agent_summary(row, suspended))
+        let (suspended, own) = self.store.suspension_tx(conn, agent_id).await.map_err(internal)?;
+        Ok(agent_summary(row, suspended, own.as_deref()))
     }
 }
 
@@ -2179,13 +2179,21 @@ const AGENT_SESSION_CLIENT: &str = "invalid client";
 /// The `Forbidden` message of an agent op called by an agent.
 const AGENT_OWNS_NO_AGENTS: &str = "an agent cannot own agents";
 
-fn agent_summary(row: store::AgentRow, suspended: bool) -> accountsapi::AgentSummary {
+/// The summary of an agent row, given whether it is suspended and the `suspended_by` of its
+/// own suspension.
+fn agent_summary(row: store::AgentRow, suspended: bool, own: Option<&str>) -> accountsapi::AgentSummary {
+    let suspended_by = match own.map(store::Suspender::of) {
+        None => accountsapi::SuspendedBy::None,
+        Some(store::Suspender::Parent) => accountsapi::SuspendedBy::Parent,
+        Some(store::Suspender::Operator(_)) => accountsapi::SuspendedBy::Operator,
+    };
     accountsapi::AgentSummary {
         id: row.id,
         handle: row.handle,
         display_name: row.display_name,
         created_at: row.created_at,
         suspended,
+        suspended_by,
     }
 }
 

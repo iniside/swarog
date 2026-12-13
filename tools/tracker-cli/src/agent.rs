@@ -26,6 +26,18 @@ struct Agent {
     display_name: String,
     #[serde(default)]
     suspended: bool,
+    #[serde(default)]
+    suspended_by: SuspendedBy,
+}
+
+/// `accountsapi::SuspendedBy` as sent: who holds the agent's own suspension.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SuspendedBy {
+    #[default]
+    None,
+    Parent,
+    Operator,
 }
 
 /// `accountsapi::Session` as sent.
@@ -39,7 +51,12 @@ struct AgentSession {
 }
 
 fn line(agent: &Agent) -> String {
-    let state = if agent.suspended { "  (suspended)" } else { "" };
+    let state = match (agent.suspended, agent.suspended_by) {
+        (_, SuspendedBy::Operator) => "  (suspended by an operator)",
+        (_, SuspendedBy::Parent) => "  (disabled)",
+        (true, SuspendedBy::None) => "  (suspended)",
+        (false, SuspendedBy::None) => "",
+    };
     format!("{}  {}  {}{state}", agent.id, agent.handle, agent.display_name)
 }
 

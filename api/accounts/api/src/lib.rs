@@ -581,8 +581,10 @@ pub trait Auth: Send + Sync {
 }
 
 /// One agent account as its parent sees it: the agent's user `id`, its `"Name#1234"`
-/// `handle`, its `display_name`, when it was created (RFC3339) and whether it is
-/// `suspended` (its own suspension or its parent's).
+/// `handle`, its `display_name`, when it was created (RFC3339), whether it is
+/// `suspended` (its own suspension or its parent's) and who holds its own suspension
+/// (`suspended_by`). An agent held only by its parent's suspension is `suspended` with
+/// `suspended_by` [`SuspendedBy::None`]: the parent's account is the one to enable.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSummary {
     pub id: String,
@@ -590,6 +592,20 @@ pub struct AgentSummary {
     pub display_name: String,
     pub created_at: String,
     pub suspended: bool,
+    pub suspended_by: SuspendedBy,
+}
+
+/// Who holds an agent's own suspension, on the wire as `"none"`, `"parent"` or `"operator"`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SuspendedBy {
+    /// The agent has no suspension of its own.
+    #[default]
+    None,
+    /// Its parent disabled it; [`AgentAccounts::enable_agent`] lifts it.
+    Parent,
+    /// An operator suspended it; its parent's enable is `Forbidden`.
+    Operator,
 }
 
 /// The agent accounts a user owns: non-human user accounts (no identity, no

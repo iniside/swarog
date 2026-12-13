@@ -29,7 +29,7 @@ use crate::clients::{
 use crate::signing_keys::{KeyRow, RotateRefusal, KEYS_SHOWN, PUBLISH_WINDOW, RETIRE_AFTER};
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
-use crate::store::{render_handle, AccountState, FamilyRow, IdentityRow, UserListRow, UserListing};
+use crate::store::{render_handle, AccountState, FamilyRow, IdentityRow, Suspender, UserListRow, UserListing, SUSPENDED_BY_OPERATOR};
 use crate::web::session::BrowserSessionRow;
 use crate::{
     display_name_within_cap, email_within_cap, normalize_email, PasswordRefusal, PasswordReset,
@@ -131,8 +131,7 @@ fn status_of(state: &AccountState) -> &'static str {
     if state.suspended() { STATUS_SUSPENDED } else { STATUS_ACTIVE }
 }
 
-/// Who holds an account's suspension: the one decoder of the stored `suspended_by`
-/// (`operator:<login>` or `parent`).
+/// Who holds an account's suspension, its own row decoded by [`Suspender::of`].
 enum Holder {
     Operator(String),
     /// The parent disabled the agent (`own`), or the parent's own suspension covers it.
@@ -141,9 +140,9 @@ enum Holder {
 
 fn holder(state: &AccountState) -> Option<Holder> {
     match (&state.own_suspension, &state.parent_suspension) {
-        (Some(own), _) => Some(match own.strip_prefix("operator:") {
-            Some(login) => Holder::Operator(login.to_string()),
-            None => Holder::Parent { own: true },
+        (Some(own), _) => Some(match Suspender::of(own) {
+            Suspender::Operator(login) => Holder::Operator(login),
+            Suspender::Parent => Holder::Parent { own: true },
         }),
         (None, Some(_)) => Some(Holder::Parent { own: false }),
         (None, None) => None,
@@ -1306,10 +1305,10 @@ impl AccountsAdmin {
     async fn suspend(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let user = bound_user(req.entity.as_ref())?;
         let own = self.state(user).await?.own_suspension;
-        if own.is_some_and(|by| by.starts_with("operator:")) {
+        if own.is_some_and(|by| matches!(Suspender::of(&by), Suspender::Operator(_))) {
             return Ok(InvokeOutcome::NoOp { message: "The account is already suspended".to_string() });
         }
-        self.svc.suspend_user(user, &format!("operator:{}", req.operator)).await?;
+        self.svc.suspend_user(user, &format!("{SUSPENDED_BY_OPERATOR}{}", req.operator)).await?;
         Ok(done("Account suspended"))
     }
 
