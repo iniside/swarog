@@ -207,7 +207,8 @@ members = [
     # bindings, which lore-svc serves.
     "vendor/lore-wire",
     # Small leaf crates shared across seams (archcheck `Kind::Shared`, `shared/<name>/`): they
-    # depend on no workspace crate but another shared/ crate, and on no tokio, tonic or sqlx.
+    # depend on no workspace crate but another shared/ crate, and reach no tokio, tonic or sqlx
+    # crate through Cargo.lock.
     # Lore's fragment leaf decoder, used by the lore module and the portal.
     "shared/lore-fragment",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
@@ -372,8 +373,9 @@ tracing-subscriber = "0.3"
 # rendered over serde view models, auto-escaping on the `.html` template name.
 minijinja = "2"
 
-# The Lore portal's content decoders, pure Rust (archcheck rule 24 keeps the portal off C): LZ4
-# raw blocks and standard Zstd frames, the two codecs loreserver stores content with.
+# Lore's fragment leaf decoder (shared/lore-fragment, used by the portal and modules/lore), pure
+# Rust — archcheck rule 24 keeps shared crates and the portal off C and off any runtime: LZ4 raw
+# blocks and standard Zstd frames, the two codecs loreserver stores content with.
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 ruzstd = "0.9"
 

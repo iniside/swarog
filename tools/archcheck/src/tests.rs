@@ -2347,6 +2347,8 @@ fn a_workspace_root_holding_a_folder_name_classifies_normally() {
 /// member-folder fallback in `classify`, every crate of no known shape there.
 #[test]
 fn no_place_under_a_member_folder_is_a_wildcard() {
+    // shared/ is a member folder: a crate there of no `shared/<name>/` shape is refused.
+    assert!(super::MEMBER_FOLDERS.contains(&"shared"), "{:?}", super::MEMBER_FOLDERS);
     for place in OTHER_PLACES {
         let folder = place.split('/').next().unwrap_or_default();
         if super::MEMBER_FOLDERS.contains(&folder) {
@@ -2452,7 +2454,7 @@ fn workspace_violations_runs_every_rule() {
         member(&ws, "weles", "weles", &[]),
         member(&ws, "master", "weles/w", &[]),
         member(&ws, "vendored", "vendor/v", &[]),
-        member(&ws, "lorefragment", "shared/lore-fragment", &[]),
+        member(&ws, "lorefragment", "shared/lore-fragment", &["bus"]),
         member(&ws, "conformancecheck", "tools/conformancecheck", &[]),
         member(&ws, "gateway", "tools/gateway", &[]),
         member(&ws, "server", "cmd/server", &["conformancecheck", "metrics"]),
@@ -2469,7 +2471,7 @@ fn workspace_violations_runs_every_rule() {
         member(&ws, "portal", "portal", &["bus"]),
         member(&ws, "tracker-cli", "tools/tracker-cli", &[]),
     ];
-    let report = workspace_violations(&root, &packages);
+    let report = workspace_violations(&root, &packages, Some(&super::Lock::new()));
     let _ = std::fs::remove_dir_all(&root);
 
     // One needle per violation the fixture plants, by rule; each names one violation.
@@ -2505,6 +2507,7 @@ fn workspace_violations_runs_every_rule() {
         ("22", "`ADD COLUMN` takes ACCESS EXCLUSIVE"),
         ("22", "`ALTER TABLE` locks the table"),
         ("24", "portal (portal/) depends on workspace crate `bus`"),
+        ("24", "lorefragment (shared/lore-fragment/) depends on workspace crate `bus`"),
     ];
     let all = report.violations.join("\n");
     for (rule, needle) in expected {

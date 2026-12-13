@@ -734,7 +734,7 @@ pub(crate) struct FileAssetPage {
     hash: String,
     /// None on a page pinned to a revision: a lock is held on a branch, not on a revision.
     lock: Option<LockView>,
-    /// None when the portal cannot read the content whole (past the content cap, or a codec it cannot decode).
+    /// None when the portal cannot read the content whole (past the content cap, or stored in a form the portal cannot read).
     download: Option<String>,
 }
 
@@ -878,7 +878,7 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
         StateKind::CannotServe => (
             "denied",
             "The portal cannot serve this file",
-            "This file is larger than 1 MiB or stored with a codec the portal cannot read. Fetch it with the Lore CLI.",
+            "This file is larger than 1 MiB or stored in a form the portal cannot read. Fetch it with the Lore CLI.",
             false,
         ),
         StateKind::PastCut => (

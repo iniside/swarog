@@ -1,5 +1,6 @@
 //! Rule 24: the members kept outside Swarog, the workspace crates each may depend on, the
-//! shared/ crates they may share with it, and the check.
+//! shared/ crates they may share with it, the Cargo.lock graph the shared rule walks, and the
+//! check.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,12 +29,91 @@ impl Isolation {
     }
 }
 
-/// The runtime crates a [`Kind::Shared`] crate never depends on at normal or build kind.
+/// The runtime families a [`Kind::Shared`] crate never reaches at normal or build kind: each
+/// name itself and every crate named `<name>-…` (`tokio-postgres`, `sqlx-core`).
 const RUNTIME: [&str; 3] = ["tokio", "tonic", "sqlx"];
 
 /// The shared rule's own text, ending its messages.
 const SHARED_WHY: &str = "a shared/ crate depends at normal or build kind on no workspace crate \
-                          but another shared/ crate, and on no tokio, tonic or sqlx";
+                          but another shared/ crate, and reaches no tokio, tonic or sqlx crate \
+                          (or one named tokio-…, tonic-…, sqlx-…) through Cargo.lock";
+
+/// Cargo.lock's dependency graph by package name: each name's dependencies, every locked
+/// version's unioned.
+pub(crate) type Lock = HashMap<String, Vec<String>>;
+
+/// The dependency graph of a Cargo.lock's text: each `[[package]]`'s `name` and the package
+/// name (the first word) of each `dependencies` entry (`"name"`, `"name version"` or
+/// `"name version (source)"`).
+pub(crate) fn parse_lock(text: &str) -> Lock {
+    let mut lock = Lock::new();
+    let mut name: Option<String> = None;
+    let mut in_deps = false;
+    // The first word of every quoted string on `line`, added to `name`'s dependencies.
+    let add = |lock: &mut Lock, name: &Option<String>, line: &str| {
+        let Some(name) = name else { return };
+        let deps = lock.entry(name.clone()).or_default();
+        for quoted in line.split('"').skip(1).step_by(2) {
+            if let Some(dep) = quoted.split_whitespace().next() {
+                deps.push(dep.to_string());
+            }
+        }
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if in_deps {
+            in_deps = !line.starts_with(']');
+            add(&mut lock, &name, line.split(']').next().unwrap_or_default());
+        } else if line == "[[package]]" {
+            name = None;
+        } else if let Some(value) = line.strip_prefix("name = ") {
+            let value = value.trim_matches('"').to_string();
+            lock.entry(value.clone()).or_default();
+            name = Some(value);
+        } else if let Some(rest) = line.strip_prefix("dependencies = [") {
+            in_deps = !rest.contains(']');
+            add(&mut lock, &name, rest.split(']').next().unwrap_or_default());
+        }
+    }
+    lock
+}
+
+/// Whether `name` is a [`RUNTIME`] crate or one of its `<name>-…` family.
+fn is_runtime(name: &str) -> bool {
+    RUNTIME.iter().any(|rt| {
+        name == *rt || name.strip_prefix(rt).is_some_and(|rest| rest.starts_with('-'))
+    })
+}
+
+/// The path from `start` (first) to the nearest [`is_runtime`] crate the locked graph reaches
+/// from it, if any. `Err` when the lock does not list `start`.
+fn runtime_path(lock: &Lock, start: &str) -> Result<Option<Vec<String>>, ()> {
+    if !lock.contains_key(start) {
+        return Err(());
+    }
+    let mut parent: HashMap<&str, &str> = HashMap::new();
+    let mut queue = std::collections::VecDeque::from([start]);
+    let mut seen: HashSet<&str> = HashSet::from([start]);
+    while let Some(at) = queue.pop_front() {
+        if is_runtime(at) {
+            let mut path = vec![at.to_string()];
+            let mut node = at;
+            while let Some(up) = parent.get(node) {
+                path.push(up.to_string());
+                node = up;
+            }
+            path.reverse();
+            return Ok(Some(path));
+        }
+        for next in lock.get(at).into_iter().flatten() {
+            if seen.insert(next.as_str()) {
+                parent.insert(next.as_str(), at);
+                queue.push_back(next.as_str());
+            }
+        }
+    }
+    Ok(None)
+}
 
 /// The Lore portal: the vendored Lore wire and the shared/ crates are its workspace
 /// dependencies.
@@ -74,11 +154,20 @@ fn isolation(kind: &Kind) -> Option<&'static Isolation> {
 /// [`Isolation::allows`], and no workspace crate depends on it, at any kind either. Each
 /// crate on an `allowed` list depends at normal or build kind on no workspace crate, so the
 /// member cannot reach Swarog through it. The shared rule: every [`Kind::Shared`] crate
-/// depends at normal or build kind on no workspace crate but another shared crate, and on
-/// none of [`RUNTIME`], so a member allowed the shared crates cannot reach Swarog or a
-/// runtime through them. A workspace missing an isolated member fails too, so a moved or
-/// renamed member cannot leave this rule checking nothing.
-pub(crate) fn isolation_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
+/// depends at normal or build kind on no workspace crate but another shared crate, and none
+/// of its normal or build dependencies outside the workspace is or reaches, in `lock` (the
+/// workspace's Cargo.lock), an [`is_runtime`] crate: one violation per such dependency, naming
+/// the path. So a member allowed the shared crates cannot reach Swarog or a runtime through
+/// them. The lock is the whole workspace's resolution, so a crate's features enabled by another
+/// member widen its closure here: the walk over-approximates, never misses. No lock, or a
+/// dependency it does not list, is a violation rather than a silent pass. A workspace missing
+/// an isolated member fails too, so a moved or renamed member cannot leave this rule checking
+/// nothing.
+pub(crate) fn isolation_violations(
+    ws: &str,
+    packages: &[serde_json::Value],
+    lock: Option<&Lock>,
+) -> Vec<String> {
     let kinds: HashMap<&str, Kind> = packages
         .iter()
         .map(|pkg| {
@@ -87,6 +176,13 @@ pub(crate) fn isolation_violations(ws: &str, packages: &[serde_json::Value]) -> 
         })
         .collect();
     let mut violations = Vec::new();
+    if lock.is_none() {
+        violations.push(
+            "no Cargo.lock at the workspace root — rule 24 cannot see what a shared/ crate's \
+             dependencies reach; restore the committed lock"
+                .to_string(),
+        );
+    }
     let mut seen: HashSet<&str> = HashSet::new();
     for pkg in packages {
         let name = pkg["name"].as_str().unwrap_or_default();
@@ -106,13 +202,33 @@ pub(crate) fn isolation_violations(ws: &str, packages: &[serde_json::Value]) -> 
             let dep_name = dep["name"].as_str().unwrap_or_default();
             let edge = dep["kind"].as_str().unwrap_or("normal");
             let shipped = edge != "dev";
-            if let (Some(dir), true) = (shared, shipped && RUNTIME.contains(&dep_name)) {
-                violations.push(format!(
-                    "{name} (shared/{dir}/) depends on `{dep_name}` ({edge}) — {SHARED_WHY}"
-                ));
-            }
             let Some(dep_kind) = kinds.get(dep_name) else {
-                continue; // not a workspace crate
+                // Not a workspace crate: a shared crate's shipped edge is walked in the lock.
+                if let (Some(dir), true) = (shared, shipped) {
+                    let reached = if is_runtime(dep_name) {
+                        Ok(None)
+                    } else {
+                        lock.map_or(Ok(None), |lock| runtime_path(lock, dep_name))
+                    };
+                    match reached {
+                        Ok(None) if is_runtime(dep_name) => violations.push(format!(
+                            "{name} (shared/{dir}/) depends on `{dep_name}` ({edge}) — {SHARED_WHY}"
+                        )),
+                        Ok(Some(path)) => violations.push(format!(
+                            "{name} (shared/{dir}/) depends on `{dep_name}` ({edge}), which reaches \
+                             `{}` in Cargo.lock ({}) — {SHARED_WHY}",
+                            path.last().map(String::as_str).unwrap_or_default(),
+                            path.join(" -> ")
+                        )),
+                        Ok(None) => {}
+                        Err(()) => violations.push(format!(
+                            "{name} (shared/{dir}/) depends on `{dep_name}` ({edge}), which \
+                             Cargo.lock does not list — rule 24 cannot see what it reaches; \
+                             refresh the lock"
+                        )),
+                    }
+                }
+                continue;
             };
             if let (Some(dir), true) = (shared, shipped && !matches!(dep_kind, Kind::Shared(_))) {
                 violations.push(format!(

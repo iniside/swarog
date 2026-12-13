@@ -2,7 +2,7 @@
 //! nothing depends on either, and a shared/ crate depends on no workspace crate but another
 //! shared/ crate and on no tokio, tonic or sqlx.
 
-use super::{isolation_violations, ISOLATED};
+use super::{isolation_violations, parse_lock, Lock, ISOLATED};
 use crate::tests::assert_refused;
 use crate::{classify, Kind};
 
@@ -17,7 +17,8 @@ fn classifies_the_portal_manifest() {
 
 /// A workspace at `/repo` with the portal (dependencies `portal_deps` as `(name, kind)`),
 /// `lore-wire`, core `app`, a tool depending on `tool_deps`, the tracker CLI (no dependencies),
-/// the shared/ crates `lorefragment` and `othershared`, and lore's contract crate `loreapi`.
+/// the shared/ crates `lorefragment` and `othershared`, lore's contract crate `loreapi` and the
+/// module crate `alpha`.
 fn portal_workspace(portal_deps: &[(&str, Option<&str>)], tool_deps: &[(&str, Option<&str>)])
     -> Vec<serde_json::Value> {
     let deps = |list: &[(&str, Option<&str>)]| -> Vec<serde_json::Value> {
@@ -42,6 +43,8 @@ fn portal_workspace(portal_deps: &[(&str, Option<&str>)], tool_deps: &[(&str, Op
                             "dependencies": [] }),
         serde_json::json!({ "name": "othershared", "manifest_path": "/repo/shared/other/Cargo.toml",
                             "dependencies": [] }),
+        serde_json::json!({ "name": "alpha", "manifest_path": "/repo/modules/alpha/Cargo.toml",
+                            "dependencies": [] }),
     ]
 }
 
@@ -56,7 +59,7 @@ fn a_portal_depending_on_lore_wire_shared_crates_and_external_crates_passes() {
     ];
     // A shared crate is not isolated itself: another crate may share it with the portal.
     let pkgs = portal_workspace(&portal, &[("lorefragment", None)]);
-    let v = isolation_violations("/repo", &pkgs);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert!(v.is_empty(), "{v:?}");
 }
 
@@ -67,7 +70,7 @@ fn a_portal_depending_on_another_workspace_crate_is_a_violation_at_every_kind() 
     for dep in ["app", "tool", "loreapi"] {
         for kind in [None, Some("build"), Some("dev")] {
             let pkgs = portal_workspace(&[("lore-wire", None), ("lorefragment", None), (dep, kind)], &[]);
-            let v = isolation_violations("/repo", &pkgs);
+            let v = isolation_violations("/repo", &pkgs, Some(&lock()));
             assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
             let want = format!("portal (portal/) depends on workspace crate `{dep}`");
             assert!(v[0].contains(&want), "{v:?}");
@@ -79,7 +82,7 @@ fn a_portal_depending_on_another_workspace_crate_is_a_violation_at_every_kind() 
 fn a_crate_depending_on_the_portal_is_a_violation_at_every_kind() {
     for kind in [None, Some("build"), Some("dev")] {
         let pkgs = portal_workspace(&[], &[("portal", kind)]);
-        let v = isolation_violations("/repo", &pkgs);
+        let v = isolation_violations("/repo", &pkgs, Some(&lock()));
         assert_eq!(v.len(), 1, "{kind:?}: {v:?}");
         assert!(v[0].contains("tool depends on the portal crate `portal`"), "{v:?}");
     }
@@ -89,9 +92,55 @@ fn a_crate_depending_on_the_portal_is_a_violation_at_every_kind() {
 fn a_workspace_without_a_portal_member_is_a_violation() {
     let mut pkgs = portal_workspace(&[], &[]);
     pkgs.remove(0);
-    let v = isolation_violations("/repo", &pkgs);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("no workspace member is at portal/Cargo.toml"), "{v:?}");
+}
+
+/// A Cargo.lock: `reqwest` reaches `tokio` through `hyper` (each entry form: a bare name, a name
+/// and version, a name, version and source; a one-line list); `lz4_flex` and `serde` reach no runtime.
+const LOCK: &str = r#"version = 4
+
+[[package]]
+name = "hyper"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+dependencies = [
+ "tokio 1.40.0 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
+name = "lz4_flex"
+version = "0.14.0"
+
+[[package]]
+name = "reqwest"
+version = "0.12.0"
+dependencies = [
+ "hyper",
+ "serde 1.0.0",
+]
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+
+[[package]]
+name = "sqlx-core"
+version = "0.8.0"
+
+[[package]]
+name = "tokio"
+version = "1.40.0"
+
+[[package]]
+name = "tokio-postgres"
+version = "0.7.0"
+dependencies = ["tokio"]
+"#;
+
+fn lock() -> Lock {
+    parse_lock(LOCK)
 }
 
 /// `portal_workspace` with `crate_name` (a shared/ crate or lore-wire) depending on `deps`.
@@ -118,7 +167,7 @@ fn a_shared_crate_depending_on_a_workspace_crate_is_a_violation_at_normal_and_bu
     for (crate_name, dir) in [("lorefragment", "lore-fragment"), ("othershared", "other")] {
         for kind in [None, Some("build")] {
             let pkgs = allowed_workspace(crate_name, &[("lz4_flex", None), ("app", kind)]);
-            let v = isolation_violations("/repo", &pkgs);
+            let v = isolation_violations("/repo", &pkgs, Some(&lock()));
             assert_eq!(v.len(), 1, "{crate_name} {kind:?}: {v:?}");
             let want = format!("{crate_name} (shared/{dir}/) depends on workspace crate `app`");
             assert!(v[0].contains(&want), "{v:?}");
@@ -128,16 +177,30 @@ fn a_shared_crate_depending_on_a_workspace_crate_is_a_violation_at_normal_and_bu
 }
 
 #[test]
+fn a_shared_crate_depending_on_any_non_shared_workspace_crate_is_a_violation() {
+    // Core, a tool, a contract crate, a module and the vendored wire: only shared/ crates are allowed.
+    for dep in ["app", "tool", "loreapi", "alpha", "lore-wire"] {
+        for kind in [None, Some("build")] {
+            let pkgs = allowed_workspace("othershared", &[(dep, kind)]);
+            let v = isolation_violations("/repo", &pkgs, Some(&lock()));
+            assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
+            let want = format!("othershared (shared/other/) depends on workspace crate `{dep}`");
+            assert!(v[0].contains(&want), "{v:?}");
+        }
+    }
+}
+
+#[test]
 fn a_shared_crate_depending_on_a_workspace_crate_at_dev_kind_passes() {
     let pkgs = allowed_workspace("lorefragment", &[("app", Some("dev")), ("tokio", Some("dev"))]);
-    let v = isolation_violations("/repo", &pkgs);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert!(v.is_empty(), "{v:?}");
 }
 
 #[test]
 fn a_shared_crate_depending_on_another_shared_crate_passes() {
     let pkgs = allowed_workspace("lorefragment", &[("othershared", None), ("othershared", Some("build"))]);
-    let v = isolation_violations("/repo", &pkgs);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert!(v.is_empty(), "{v:?}");
 }
 
@@ -146,7 +209,7 @@ fn a_shared_crate_depending_on_a_runtime_crate_is_a_violation() {
     for dep in ["tokio", "tonic", "sqlx"] {
         for kind in [None, Some("build")] {
             let pkgs = allowed_workspace("lorefragment", &[(dep, kind)]);
-            let v = isolation_violations("/repo", &pkgs);
+            let v = isolation_violations("/repo", &pkgs, Some(&lock()));
             assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
             let want = format!("lorefragment (shared/lore-fragment/) depends on `{dep}`");
             assert!(v[0].contains(&want), "{v:?}");
@@ -155,9 +218,58 @@ fn a_shared_crate_depending_on_a_runtime_crate_is_a_violation() {
 }
 
 #[test]
+fn a_shared_crate_reaching_a_runtime_through_the_lock_is_one_violation_per_dependency() {
+    for (dep, reached, path) in [
+        ("reqwest", "tokio", "reqwest -> hyper -> tokio"),
+        ("tokio-postgres", "tokio-postgres", ""),
+        ("sqlx-core", "sqlx-core", ""),
+    ] {
+        for kind in [None, Some("build")] {
+            let pkgs = allowed_workspace("lorefragment", &[("lz4_flex", None), (dep, kind)]);
+            let v = isolation_violations("/repo", &pkgs, Some(&lock()));
+            assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
+            let want = format!("lorefragment (shared/lore-fragment/) depends on `{dep}`");
+            assert!(v[0].contains(&want), "{v:?}");
+            if !path.is_empty() {
+                assert!(v[0].contains(&format!("reaches `{reached}` in Cargo.lock ({path})")), "{v:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_shared_crate_reaching_a_runtime_only_at_dev_kind_or_not_at_all_passes() {
+    let pkgs = allowed_workspace("lorefragment", &[("lz4_flex", None), ("serde", None), ("reqwest", Some("dev"))]);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn a_missing_lock_or_a_dependency_it_does_not_list_is_a_violation() {
+    let pkgs = allowed_workspace("lorefragment", &[("lz4_flex", None)]);
+    let v = isolation_violations("/repo", &pkgs, None);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("no Cargo.lock at the workspace root"), "{v:?}");
+
+    let pkgs = allowed_workspace("lorefragment", &[("unlocked", None)]);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert!(v[0].contains("depends on `unlocked` (normal), which Cargo.lock does not list"), "{v:?}");
+}
+
+#[test]
+fn the_lock_parser_reads_every_entry_form() {
+    let lock = lock();
+    assert_eq!(lock["reqwest"], vec!["hyper".to_string(), "serde".to_string()]);
+    assert_eq!(lock["hyper"], vec!["tokio".to_string()]);
+    assert_eq!(lock["tokio-postgres"], vec!["tokio".to_string()]);
+    assert!(lock["lz4_flex"].is_empty() && lock["serde"].is_empty(), "{lock:?}");
+}
+
+#[test]
 fn lore_wire_depending_on_a_workspace_crate_is_a_violation_but_tonic_is_not() {
     let pkgs = allowed_workspace("lore-wire", &[("tonic", None), ("loreapi", None)]);
-    let v = isolation_violations("/repo", &pkgs);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("portal reaches `loreapi` through `lore-wire`"), "{v:?}");
 }
@@ -200,7 +312,7 @@ fn cli_workspace(cli_deps: &[(&str, Option<&str>)]) -> Vec<serde_json::Value> {
 #[test]
 fn a_tracker_cli_depending_on_external_crates_passes() {
     let pkgs = cli_workspace(&[("reqwest", None), ("serde", None), ("serde_json", Some("dev"))]);
-    let v = isolation_violations("/repo", &pkgs);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert!(v.is_empty(), "{v:?}");
 }
 
@@ -211,7 +323,7 @@ fn a_tracker_cli_depending_on_a_workspace_crate_is_a_violation_at_every_kind() {
     for dep in ["lore-wire", "lorefragment", "app", "tool"] {
         for kind in [None, Some("build"), Some("dev")] {
             let pkgs = cli_workspace(&[("reqwest", None), (dep, kind)]);
-            let v = isolation_violations("/repo", &pkgs);
+            let v = isolation_violations("/repo", &pkgs, Some(&lock()));
             assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
             let want = format!("tracker-cli (tools/tracker-cli/) depends on workspace crate `{dep}`");
             assert!(v[0].contains(&want), "{v:?}");
@@ -223,7 +335,7 @@ fn a_tracker_cli_depending_on_a_workspace_crate_is_a_violation_at_every_kind() {
 fn a_crate_depending_on_the_tracker_cli_is_a_violation_at_every_kind() {
     for kind in [None, Some("build"), Some("dev")] {
         let pkgs = portal_workspace(&[], &[("tracker-cli", kind)]);
-        let v = isolation_violations("/repo", &pkgs);
+        let v = isolation_violations("/repo", &pkgs, Some(&lock()));
         assert_eq!(v.len(), 1, "{kind:?}: {v:?}");
         assert!(v[0].contains("tool depends on the tracker CLI crate `tracker-cli`"), "{v:?}");
     }
@@ -233,7 +345,7 @@ fn a_crate_depending_on_the_tracker_cli_is_a_violation_at_every_kind() {
 fn a_portal_and_tracker_cli_depending_on_each_other_are_both_refused() {
     let mut pkgs = cli_workspace(&[("portal", None)]);
     pkgs[0]["dependencies"] = serde_json::json!([{ "name": "tracker-cli", "kind": null }]);
-    let v = isolation_violations("/repo", &pkgs);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert_eq!(v.len(), 2, "{v:?}");
     assert!(v.iter().any(|m| m.contains("tracker-cli (tools/tracker-cli/) depends on workspace crate `portal`")), "{v:?}");
     assert!(v.iter().any(|m| m.contains("portal (portal/) depends on workspace crate `tracker-cli`")), "{v:?}");
@@ -243,7 +355,7 @@ fn a_portal_and_tracker_cli_depending_on_each_other_are_both_refused() {
 fn a_workspace_without_a_tracker_cli_member_is_a_violation() {
     let mut pkgs = portal_workspace(&[], &[]);
     pkgs.remove(4);
-    let v = isolation_violations("/repo", &pkgs);
+    let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert_eq!(v.len(), 1, "{v:?}");
     assert!(v[0].contains("no workspace member is at tools/tracker-cli/Cargo.toml"), "{v:?}");
 }

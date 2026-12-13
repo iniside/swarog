@@ -50,7 +50,7 @@ use std::process::Command;
 
 mod isolation;
 
-use isolation::{isolation_violations, PORTAL, TRACKER_CLI};
+use isolation::{isolation_violations, parse_lock, Lock, PORTAL, TRACKER_CLI};
 
 #[cfg(test)]
 mod tests;
@@ -458,7 +458,10 @@ fn main() {
     let meta: serde_json::Value =
         serde_json::from_slice(&out.stdout).expect("parse cargo metadata json");
     let packages = meta["packages"].as_array().expect("packages array");
-    let report = workspace_violations(&workspace_root(&meta), packages);
+    let root = workspace_root(&meta);
+    // The committed lock rule 24 walks; missing, the rule reports it.
+    let lock = std::fs::read_to_string(root.join("Cargo.lock")).ok().map(|text| parse_lock(&text));
+    let report = workspace_violations(&root, packages, lock.as_ref());
 
     // The verdict SET, not a constant banner: rule 17 proves "every SERVED `#[http(` domain
     // is stubbed", so which domains it checked is the load-bearing half. Printed so a diff
@@ -470,7 +473,7 @@ fn main() {
     );
 
     if report.violations.is_empty() {
-        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests, portal/ depends on no workspace crate but lore-wire and shared/ crates, tools/tracker-cli/ on none, no crate depends on either, and a shared/ crate depends on no workspace crate but another shared/ crate and on no tokio, tonic or sqlx");
+        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests, portal/ depends on no workspace crate but lore-wire and shared/ crates, tools/tracker-cli/ on none, no crate depends on either, and a shared/ crate depends on no workspace crate but another shared/ crate and reaches no tokio, tonic or sqlx crate through Cargo.lock");
         return;
     }
     eprintln!("archcheck: FAIL — {} violation(s):", report.violations.len());
@@ -489,9 +492,10 @@ struct Report {
 }
 
 /// Every archcheck rule over one workspace, in order: `root` is the `workspace_root` and
-/// `packages` the package list of its `cargo metadata --no-deps`. `main` runs exactly
+/// `packages` the package list of its `cargo metadata --no-deps`, `lock` its parsed Cargo.lock
+/// (rule 24's shared-crate walk). `main` runs exactly
 /// this, so the sequence test over a fixture workspace covers every rule `main` runs.
-fn workspace_violations(root: &Path, packages: &[serde_json::Value]) -> Report {
+fn workspace_violations(root: &Path, packages: &[serde_json::Value], lock: Option<&Lock>) -> Report {
     let ws = root.to_string_lossy();
     let mut violations: Vec<String> = Vec::new();
     // name -> Kind, so a dependency (named by crate name) resolves to its manifest.
@@ -869,8 +873,9 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value]) -> Report {
     // --- 24: isolated members stay outside Swarog -----------------------------
     // portal/ depends on no workspace crate but lore-wire and shared/ crates, tools/tracker-cli/ on
     // none, and nothing depends on either; lore-wire depends on no workspace crate, a shared/ crate
-    // on none but another shared/ crate and on no tokio, tonic or sqlx. See `isolation_violations`.
-    violations.extend(isolation_violations(&ws, packages));
+    // on none but another shared/ crate and reaches no tokio, tonic or sqlx crate through
+    // Cargo.lock. See `isolation_violations`.
+    violations.extend(isolation_violations(&ws, packages, lock));
 
     Report { violations, http_domains }
 }

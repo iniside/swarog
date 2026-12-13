@@ -155,6 +155,25 @@ async fn obliterated_content_cannot_be_previewed() {
 }
 
 #[tokio::test]
+async fn an_obliterated_fragment_list_cannot_be_previewed() {
+    // At the root: neither its (empty) payload nor what a list payload would name is read.
+    for payload in [Vec::new(), list(&[(hash(2), 0)])] {
+        let fake = FakeLore::default();
+        put(&fake, hash(1), FRAGMENTED | OBLITERATED, payload, 10);
+        raw(&fake, hash(2), b"aaaaaaaaaa");
+        assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 10 });
+        assert_eq!(gets(&fake), vec![hash(1).to_vec()], "nothing past an obliterated root is asked for");
+    }
+
+    // One level down.
+    let fake = FakeLore::default();
+    put(&fake, hash(1), FRAGMENTED, list(&[(hash(2), 0), (hash(3), 4)]), 14);
+    raw(&fake, hash(2), b"aaaa");
+    put(&fake, hash(3), FRAGMENTED | OBLITERATED, Vec::new(), 10);
+    assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 14 });
+}
+
+#[tokio::test]
 async fn the_cap_stops_a_walk_at_its_root() {
     let fake = FakeLore::default();
     let half = CONTENT_CAP / 2 + 1;

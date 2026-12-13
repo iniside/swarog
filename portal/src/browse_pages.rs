@@ -726,7 +726,7 @@ async fn serve(
 
 /// The content of file `path` of repository `id` on the branch or revision `params` names, as the file page reads
 /// it, served `how`. A folder, or a repository nothing was pushed to, is Not found; a file the portal cannot read
-/// whole (past [`crate::lore::content::CONTENT_CAP`], or a codec it cannot decode) is the state page saying so.
+/// whole (past [`crate::lore::content::CONTENT_CAP`], or stored in a form the portal cannot read) is the state page saying so.
 async fn content_of(
     portal: &Portal,
     session: Option<&Session>,

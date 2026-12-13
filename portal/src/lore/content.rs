@@ -5,7 +5,7 @@
 //! lists; the walk follows them to the leaves, leaves a zero-hash reference (a hole) as zeros, and
 //! decodes each leaf once, however many windows name it: stored as is, an LZ4 raw block or a Zstd
 //! frame whose window is at most the leaf's content. Oodle, any other codec, or an obliterated
-//! leaf ends the walk as "cannot preview". The root's size is checked against [`CONTENT_CAP`] before a single leaf is
+//! fragment (a leaf or a list) ends the walk as "cannot preview". The root's size is checked against [`CONTENT_CAP`] before a single leaf is
 //! asked for, and no walk reads more than the cap and [`REFERENCE_ALLOWANCE`].
 
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use std::ops::Range;
 use lore_wire::lore::model::v1::{Address, Fragment};
 use lore_wire::lore::storage::v1::storage_service_client::StorageServiceClient;
 use lore_wire::lore::storage::v1::GetResponse;
-use lorefragment::{COMPRESSED, FRAGMENTED};
+use lorefragment::{COMPRESSED, FRAGMENTED, OBLITERATION};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tonic::codegen::tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::codegen::Bytes;
@@ -87,6 +87,9 @@ impl Lore {
             let size = fragment.size_content;
             if size > CONTENT_CAP {
                 return Ok(Content::TooLarge { size });
+            }
+            if fragment.flags & OBLITERATION != 0 {
+                return Ok(Content::CannotPreview { size });
             }
             if fragment.flags & FRAGMENTED == 0 {
                 return Ok(match decode(&fragment, &payload)? {
@@ -163,11 +166,14 @@ impl Walk {
     }
 
     /// Places one answer in every window that waited for it: a list is walked one level down, a
-    /// leaf decoded once and copied into each window. False when the leaf's codec is not one the
-    /// portal decodes.
+    /// leaf decoded once and copied into each window. False when the fragment is stored in a form
+    /// the portal cannot read: obliterated (a list or a leaf), or a leaf codec it does not decode.
     fn take(&mut self, fragment: &Fragment, payload: &Bytes, wanted: Vec<Wanted>) -> Result<bool, Status> {
         if wanted.iter().any(|w| w.window.end - w.window.start != fragment.size_content) {
             return Err(corrupt("a fragment's size differs from the window its list gives it"));
+        }
+        if fragment.flags & OBLITERATION != 0 {
+            return Ok(false);
         }
         if fragment.flags & FRAGMENTED != 0 {
             let references = references(fragment, payload)?;
