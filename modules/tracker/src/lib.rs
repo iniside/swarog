@@ -4,7 +4,7 @@
 //! tables `item_schema.rs` and `item_write_schema.rs`, the comments and links `link_schema.rs`, the decision records `decision_schema.rs`, the closing intents and the automatic close `close_schema.rs`, the purge sweep `purge_schema.rs`, the vocabulary caps and kinds `vocabulary_store.rs`, the vocabulary writes `vocabulary_schema.rs`. `start` declares the kind and
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
 //! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
-//! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`, the vocabulary read `vocabulary.rs`. `on_behalf_of`, `claimed_for` and `decided_by` of an agent caller name its parent, resolved through `accountsapi::Agents` (`Projects::effective_member`, `items.rs`). A deleted user's rows are swept on the `user-purge` fire (`purge.rs`). Subscriptions: `user.deleted` and `scheduler.fired` (`purge.rs`), `lore.repository_changed`, whose `unregistered` unlinks the repository from its project (`repository.rs`), `lore.branch_pushed` and `lore.branch_created`, whose revisions link the items their messages name (`commit_links.rs`).
+//! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`, the vocabulary read `vocabulary.rs`. `on_behalf_of`, `claimed_for` and `decided_by` of an agent caller name its parent, resolved through `accountsapi::Agents` (`Projects::effective_member`, `items.rs`). A deleted user's rows are swept on the `user-purge` fire (`purge.rs`). Subscriptions: `user.deleted` and `scheduler.fired` (`purge.rs`), `lore.repository_changed`, whose `unregistered` unlinks the repository from its project (`repository.rs`), `lore.branch_pushed` and `lore.branch_created`, whose revisions link the items their messages name and record, or on a push to the default branch apply, the closes their closing keywords name (`commit_links.rs`).
 //!
 //! The vocabulary page: `init` contributes `admin::TrackerAdmin` to `controlplane::PROVIDER_SLOT` in
 //! whichever process hosts tracker. Its page `tracker-vocabulary` is read by a Viewer; its 21 actions
@@ -191,6 +191,8 @@ impl Module for Tracker {
             .map_err(|_| anyhow::anyhow!("tracker.init ran twice"))?;
         ctx.contribute(httpmw::READINESS_SLOT, catalog::readiness_check(self.catalog_state.clone()));
 
+        // A push to the default branch checks its pusher's right to close (`commit_links.rs`).
+        let closer = query.clone();
         let projects = Arc::new(service::Projects {
             pipe: self.store().pipe.clone(),
             query,
@@ -224,7 +226,9 @@ impl Module for Tracker {
         ctx.bus().on_tx(purge::USER_DELETED_SUB, &accountsevents::USER_DELETED, purge::on_user_deleted);
         ctx.bus().on_tx(purge::PURGE_SWEEP_SUB, &schedulerevents::FIRED, purge::on_fired);
         ctx.bus().on_tx(repository::REPOSITORY_CHANGED_SUB, &loreevents::REPOSITORY_CHANGED, repository::on_repository_changed);
-        ctx.bus().on_tx(commit_links::PUSHED_SUB, &loreevents::BRANCH_PUSHED, commit_links::on_branch_pushed);
+        ctx.bus().on_tx(commit_links::PUSHED_SUB, &loreevents::BRANCH_PUSHED, move |delivery, e| {
+            commit_links::on_branch_pushed(closer.clone(), delivery, e)
+        });
         ctx.bus().on_tx(commit_links::CREATED_SUB, &loreevents::BRANCH_CREATED, commit_links::on_branch_created);
         Ok(())
     }

@@ -3,14 +3,30 @@
 //! the project linked to the repository gets an `implemented-by` link to that `lore-revision` in the
 //! delivery transaction (`tracker.add_commit_links`, `link_schema.rs`). A redelivery, or a rewind
 //! carrying revisions already seen, adds nothing; a link a user removed comes back on a redelivery.
+//!
+//! A closing keyword ([`closing`]) records a closing intent (`close_schema.rs`) per item it names, in
+//! the same transaction. A push to the default branch applies the intents it newly recorded at once
+//! when `pushed_by` holds [`WRITE`] on the project, asked of `AuthzQuery` as itself before any write;
+//! an authz error fails the delivery, so it is redelivered. Every other intent waits unapplied (a
+//! merge request applies it, step 7). An intent already recorded is never applied again, so an item a
+//! human reopened stays open under a redelivery or a rewind.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use authzapi::{AuthzQuery, Principal, PrincipalKind};
 use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
 use loreevents::PushedRevision;
 use sqlx::PgConnection;
-use trackerapi::MAX_REF_BYTES;
+use trackerapi::{AUTHZ_KIND, MAX_MENTIONS, MAX_REF_BYTES, WRITE};
 
+use crate::items::parse_key;
 use crate::links::mentioned;
+use crate::service::holds;
+
+/// The closing keywords, lowercase (plan decision 5).
+const KEYWORDS: [&str; 9] = ["fix", "fixes", "fixed", "close", "closes", "closed", "resolve", "resolves", "resolved"];
 
 /// `AfterRegistration`: a push retained from before the subscription links nothing.
 pub(crate) const PUSHED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -25,23 +41,212 @@ pub(crate) const CREATED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
 };
 
 pub(crate) fn on_branch_pushed<'a>(
+    authz: Arc<dyn AuthzQuery>,
     mut delivery: Delivery<'a>,
     e: loreevents::BranchPushed,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
-        link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map(drop).map_err(BusError::transport)
+        // Asked before the first write, so no row lock waits on authz.
+        let closer = match e.on_default_branch {
+            true => closer(conn, authz.as_ref(), &e.repository, &e.revisions, e.pushed_by.as_deref()).await?,
+            false => None,
+        };
+        link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
+        intents_tx(conn, &e.repository, &e.branch, &e.revisions, closer.as_ref()).await.map(drop).map_err(BusError::transport)
     })
 }
 
+/// A created branch only records its intents: the default branch closes on a push.
 pub(crate) fn on_branch_created<'a>(
     mut delivery: Delivery<'a>,
     e: loreevents::BranchCreated,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
-        link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map(drop).map_err(BusError::transport)
+        link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
+        intents_tx(conn, &e.repository, &e.branch, &e.revisions, None).await.map(drop).map_err(BusError::transport)
     })
+}
+
+/// Who may apply the intents a push records: the pusher and the project linked to `repository`, when
+/// a revision names a closing key, the pusher is a user id and holds [`WRITE`] there.
+pub(crate) struct Closer {
+    actor: String,
+    project: String,
+}
+
+async fn closer(
+    conn: &mut PgConnection,
+    authz: &dyn AuthzQuery,
+    repository: &str,
+    revisions: &[PushedRevision],
+    pushed_by: Option<&str>,
+) -> Result<Option<Closer>, BusError> {
+    let Some(actor) = pushed_by.filter(|by| is_user_id(by)) else {
+        return Ok(None);
+    };
+    if !revisions.iter().any(|r| usable(&r.signature) && !closing(&r.message).0.is_empty()) {
+        return Ok(None);
+    }
+    let project: Option<String> = sqlx::query_scalar("SELECT id::text FROM tracker.projects WHERE repository = $1")
+        .bind(repository)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(BusError::transport)?;
+    let Some(project) = project else {
+        return Ok(None);
+    };
+    let principal = Principal { kind: PrincipalKind::User, id: actor.to_string() };
+    // Any authz error, an undeclared kind included, is redelivered: never read as no right.
+    let held = authz.actions(principal, AUTHZ_KIND.into(), Some(project.clone())).await.map_err(BusError::transport)?;
+    Ok(holds(&held, WRITE).then(|| Closer { actor: actor.to_string(), project }))
+}
+
+/// A user id as accounts writes it: a uuid in text.
+fn is_user_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// A signature a link and an intent can hold.
+fn usable(signature: &str) -> bool {
+    !signature.is_empty() && signature.len() <= MAX_REF_BYTES
+}
+
+/// The item keys `text` closes, as project keys and numbers: a keyword of [`KEYWORDS`] in any case,
+/// with no ASCII letter or digit before it, then whitespace and/or `:`, then one key or a comma list
+/// of keys, each bounded as [`mentioned`] bounds it; the first [`MAX_MENTIONS`] distinct ones.
+/// Negations are not read ("doesn't fix AB-1" closes AB-1).
+pub(crate) fn closing(text: &str) -> (Vec<String>, Vec<i64>) {
+    let bytes = text.as_bytes();
+    let (mut keys, mut ns) = (Vec::new(), Vec::new());
+    let mut seen = HashSet::new();
+    let mut i = 0;
+    while i < bytes.len() && keys.len() < MAX_MENTIONS {
+        if !bytes[i].is_ascii_alphabetic() || (i > 0 && bytes[i - 1].is_ascii_alphanumeric()) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+            i += 1;
+        }
+        if !KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(&text[start..i])) {
+            continue;
+        }
+        let mut at = skip(bytes, i, |c| c.is_ascii_whitespace() || c == b':');
+        if at == i {
+            continue;
+        }
+        while let Some(end) = key_at(bytes, at) {
+            let Some((project, n)) = parse_key(&text[at..end]) else {
+                break;
+            };
+            if seen.insert((project, n)) && keys.len() < MAX_MENTIONS {
+                keys.push(project.to_string());
+                ns.push(n);
+            }
+            i = end;
+            let comma = skip(bytes, end, |c| c.is_ascii_whitespace());
+            if comma >= bytes.len() || bytes[comma] != b',' {
+                break;
+            }
+            at = skip(bytes, comma + 1, |c| c.is_ascii_whitespace());
+        }
+    }
+    (keys, ns)
+}
+
+fn skip(bytes: &[u8], mut at: usize, what: impl Fn(u8) -> bool) -> usize {
+    while at < bytes.len() && what(bytes[at]) {
+        at += 1;
+    }
+    at
+}
+
+/// The end of the key shape (`[A-Z]+-[0-9]*`) starting at `at`, bounded by no ASCII letter or digit.
+fn key_at(bytes: &[u8], at: usize) -> Option<usize> {
+    let letters = skip(bytes, at, |c| c.is_ascii_uppercase());
+    if letters == at || letters >= bytes.len() || bytes[letters] != b'-' {
+        return None;
+    }
+    let end = skip(bytes, letters + 1, |c| c.is_ascii_digit());
+    (end == bytes.len() || !bytes[end].is_ascii_alphanumeric()).then_some(end)
+}
+
+/// Records an intent per closing key of `revisions` naming an item of the project linked to
+/// `repository`; with `closer`, applies the ones this call recorded through `tracker.close_item`,
+/// in item order, and sets their `applied_at` whatever it answered. Answers the intents recorded.
+pub(crate) async fn intents_tx(
+    conn: &mut PgConnection,
+    repository: &str,
+    branch: &str,
+    revisions: &[PushedRevision],
+    closer: Option<&Closer>,
+) -> Result<usize, sqlx::Error> {
+    let (mut refs, mut keys, mut ns) = (Vec::new(), Vec::new(), Vec::new());
+    for revision in revisions.iter().filter(|r| usable(&r.signature)) {
+        let (named_keys, named_ns) = closing(&revision.message);
+        refs.extend(std::iter::repeat_n(revision.signature.clone(), named_keys.len()));
+        keys.extend(named_keys);
+        ns.extend(named_ns);
+    }
+    if refs.is_empty() {
+        return Ok(0);
+    }
+    if !is_lore_id(branch) {
+        tracing::warn!(repository, branch_len = branch.len(), "tracker: a push names no branch id; its closing intents are not recorded");
+        return Ok(0);
+    }
+    let recorded: Vec<(String, String, String)> = sqlx::query_as(
+        "WITH p AS (SELECT id, key FROM tracker.projects WHERE repository = $1 FOR KEY SHARE) \
+         INSERT INTO tracker.close_intents (item_id, project_id, repository, branch, source_ref) \
+         SELECT DISTINCT i.id, p.id, $1, $2, m.ref \
+         FROM p JOIN unnest($3::text[], $4::text[], $5::bigint[]) AS m(ref, key, n) ON m.key = p.key \
+         JOIN tracker.items i ON i.project_id = p.id AND i.n = m.n \
+         ON CONFLICT DO NOTHING \
+         RETURNING item_id::text, project_id::text, source_ref",
+    )
+    .bind(repository)
+    .bind(branch)
+    .bind(&refs)
+    .bind(&keys)
+    .bind(&ns)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some(closer) = closer else {
+        return Ok(recorded.len());
+    };
+    let mut apply: Vec<_> = recorded.iter().filter(|(_, project, _)| *project == closer.project).collect();
+    apply.sort();
+    for (item, project, source_ref) in apply {
+        let status: String = sqlx::query_scalar(
+            "SELECT out_status FROM tracker.close_item($1::uuid, $2::uuid, $3::uuid, $4, 'commit-close')",
+        )
+        .bind(item)
+        .bind(project)
+        .bind(&closer.actor)
+        .bind(source_ref)
+        .fetch_one(&mut *conn)
+        .await?;
+        tracing::debug!(item = %item, status = %status, "tracker: a pushed closing intent applied");
+        sqlx::query("UPDATE tracker.close_intents SET applied_at = now() WHERE item_id = $1::uuid AND source_ref = $2")
+            .bind(item)
+            .bind(source_ref)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(recorded.len())
+}
+
+/// A Lore id as `close_intents` holds it: 32 lowercase hex.
+fn is_lore_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Links what `revisions` name in the project linked to `repository`; answers the links it added. A
@@ -54,7 +259,10 @@ pub(crate) async fn link_tx(
 ) -> Result<i32, sqlx::Error> {
     let (mut refs, mut keys, mut ns) = (Vec::new(), Vec::new(), Vec::new());
     for revision in revisions {
-        if revision.signature.is_empty() || revision.signature.len() > MAX_REF_BYTES {
+        if !usable(&revision.signature) {
+            if !revision.signature.is_empty() {
+                tracing::warn!(repository, signature_len = revision.signature.len(), "tracker: a pushed signature over the link cap is not linked");
+            }
             continue;
         }
         let (named_keys, named_ns) = mentioned(&revision.message);

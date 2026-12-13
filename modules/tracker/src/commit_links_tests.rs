@@ -1,13 +1,16 @@
-//! The links of pushed revisions (`commit_links.rs`), delivered as the bus does, against the local Postgres.
+//! The links and closing intents of pushed revisions (`commit_links.rs`), delivered as the bus does, against the
+//! local Postgres; the closing keyword parser alone.
+
+use std::sync::Arc;
 
 use bus::{AnyTx, Delivery};
 use loreevents::PushedRevision;
 use sqlx::PgPool;
 use trackerapi::Item;
 
-use crate::commit_links::{on_branch_created, on_branch_pushed};
+use crate::commit_links::{closing, on_branch_created, on_branch_pushed};
 use crate::purge::{on_user_deleted, sweep_tx};
-use crate::test_support::{fixture, new_item, Fixture, ALICE};
+use crate::test_support::{fixture, new_item, FakeAuthz, Fixture, ALICE, BOB};
 
 const REPO: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_REPO: &str = "fedcba9876543210fedcba9876543210";
@@ -39,11 +42,18 @@ fn pushed(repository: &str, revisions: Vec<PushedRevision>, truncated: bool, by:
     }
 }
 
+/// `e` delivered with an authz where nobody holds a right, so no intent is applied.
 async fn deliver_pushed(e: loreevents::BranchPushed) {
+    deliver_with(Arc::new(FakeAuthz::default()), e).await.unwrap();
+}
+
+/// `e` delivered with `authz`, committed when the handler answers Ok.
+async fn deliver_with(authz: Arc<FakeAuthz>, e: loreevents::BranchPushed) -> Result<(), bus::Error> {
     let pool = pool().await;
     let mut tx = pool.begin().await.unwrap();
-    on_branch_pushed(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, e).await.unwrap();
+    on_branch_pushed(authz, Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, e).await?;
     tx.commit().await.unwrap();
+    Ok(())
 }
 
 /// A project `key` of ALICE linked to `repository` (none when empty), with `count` items.
@@ -192,4 +202,167 @@ async fn the_user_purge_clears_a_commit_links_creator_and_a_purged_pusher_links_
     sweep_tx(&mut tx, 1000).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, None), link(SIG2, None)]);
+}
+
+fn closes(text: &str) -> Vec<(String, i64)> {
+    let (keys, ns) = closing(text);
+    keys.into_iter().zip(ns).collect()
+}
+
+fn keys(list: &[(&str, i64)]) -> Vec<(String, i64)> {
+    list.iter().map(|(k, n)| (k.to_string(), *n)).collect()
+}
+
+#[test]
+fn the_closing_parser_reads_a_keyword_then_a_key_or_a_comma_list() {
+    assert_eq!(closes("fixes AB-1"), keys(&[("AB", 1)]));
+    assert_eq!(closes("Closes: AB-1, AB-2 ,CD-3 and AB-4"), keys(&[("AB", 1), ("AB", 2), ("CD", 3)]));
+    assert_eq!(closes("RESOLVED:AB-7; fix\tAB-8. fixed AB-8"), keys(&[("AB", 7), ("AB", 8)]));
+    for word in ["fix", "fixed", "close", "closed", "resolve", "resolves"] {
+        assert_eq!(closes(&format!("{word} AB-1")), keys(&[("AB", 1)]), "{word}");
+    }
+    // Negations are not read.
+    assert_eq!(closes("doesn't fix AB-1"), keys(&[("AB", 1)]));
+}
+
+#[test]
+fn the_closing_parser_refuses_what_is_no_keyword_or_no_bounded_key() {
+    for text in [
+        "AB-1 fixes",
+        "prefixes AB-1",
+        "fixes-AB-1",
+        "fixesAB-1",
+        "fixer AB-1",
+        "fixes xAB-1",
+        "fixes AB-1x",
+        "fixes AB-01",
+        "fixes A-1",
+        "fixes ab-1",
+        "fixes the AB-1",
+        "mentions AB-1",
+    ] {
+        assert_eq!(closes(text), Vec::new(), "{text}");
+    }
+    assert_eq!(closes("fixes AB-1, nothing, AB-2"), keys(&[("AB", 1)]), "a list ends at its first non-key");
+}
+
+/// `(state, intents, applied intents)` of the item.
+async fn closed(item: &Item) -> (String, i64, i64) {
+    sqlx::query_as(
+        "SELECT i.state, (SELECT count(*) FROM tracker.close_intents c WHERE c.item_id = i.id), \
+         (SELECT count(*) FROM tracker.close_intents c WHERE c.item_id = i.id AND c.applied_at IS NOT NULL) \
+         FROM tracker.items i WHERE i.id = $1::uuid",
+    )
+    .bind(&item.id)
+    .fetch_one(&pool().await)
+    .await
+    .unwrap()
+}
+
+/// Sets the item's state as a human write leaves it; `needs-decision` gets a decision subject.
+async fn set_state(item: &Item, state: &str) {
+    sqlx::query(
+        "UPDATE tracker.items SET state = $1, \
+         decision_subject = CASE WHEN $1 = 'needs-decision' THEN 'which way' END WHERE id = $2::uuid",
+    )
+    .bind(state)
+    .bind(&item.id)
+    .execute(&pool().await)
+    .await
+    .unwrap();
+}
+
+fn on_work_branch(mut e: loreevents::BranchPushed) -> loreevents::BranchPushed {
+    e.on_default_branch = false;
+    e
+}
+
+#[tokio::test]
+async fn a_writers_fix_on_the_default_branch_closes_once() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 2).await;
+    let event = pushed(REPO, vec![rev(SIG1, "Fixes: SWG-1 (and mentions SWG-2)")], false, Some(ALICE));
+    deliver_with(f.authz.clone(), event.clone()).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1));
+    assert_eq!(closed(&items[1]).await, ("open".into(), 0, 0), "a mention links, never closes");
+    let entry: (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT actor::text, changes #>> '{source_ref,1}' FROM tracker.item_history WHERE item_id = $1::uuid AND reason = 'commit-close'",
+    )
+    .bind(&items[0].id)
+    .fetch_one(&pool().await)
+    .await
+    .unwrap();
+    assert_eq!(entry, (Some(ALICE.into()), Some(SIG1.into())));
+
+    // A human reopens; a redelivery and a rewind carrying the revision again leave it open.
+    set_state(&items[0], "open").await;
+    deliver_with(f.authz.clone(), event).await.unwrap();
+    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "Fixes: SWG-1")], true, Some(ALICE))).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("open".into(), 1, 1));
+}
+
+#[tokio::test]
+async fn a_work_branch_push_or_a_created_branch_only_records() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 1).await;
+    deliver_with(f.authz.clone(), on_work_branch(pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE)))).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("open".into(), 1, 0));
+    let pool = pool().await;
+    let mut tx = pool.begin().await.unwrap();
+    let event = loreevents::BranchCreated {
+        repository: REPO.into(),
+        branch: BRANCH.into(),
+        branch_name: "main".into(),
+        head: SIG2.into(),
+        pushed_by: Some(ALICE.into()),
+        seeded: false,
+        revisions: vec![rev(SIG2, "closes SWG-1")],
+        revisions_truncated: false,
+        on_default_branch: true,
+    };
+    on_branch_created(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0));
+    // The recorded intent is not applied by a later default-branch push of the same revision.
+    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE))).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0));
+}
+
+#[tokio::test]
+async fn a_reader_a_missing_pusher_or_a_client_only_records() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 1).await;
+    let project_id = f.row("SWG").await.unwrap().id;
+    f.authz.grants(BOB, &project_id, trackerapi::VIEWER_ROLE);
+    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(BOB))).await.unwrap();
+    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG2, "fixes SWG-1")], false, None)).await.unwrap();
+    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(&"f".repeat(64), "fixes SWG-1")], false, Some("service-client"))).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("open".into(), 3, 0));
+}
+
+#[tokio::test]
+async fn a_needs_decision_item_stays() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 1).await;
+    set_state(&items[0], "needs-decision").await;
+    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE))).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("needs-decision".into(), 1, 1), "skipped, and applied once");
+}
+
+#[tokio::test]
+async fn authz_down_commits_nothing_and_the_redelivery_closes() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 1).await;
+    let before = version_and_history(&items[0]).await;
+    let event = pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE));
+    *f.authz.down.lock().unwrap() = Some(opsapi::Error::unavailable("authz down"));
+    assert!(deliver_with(f.authz.clone(), event.clone()).await.is_err());
+    assert_eq!(closed(&items[0]).await, ("open".into(), 0, 0));
+    assert_eq!(commit_links(&items[0]).await, vec![]);
+    assert_eq!(version_and_history(&items[0]).await, before);
+
+    *f.authz.down.lock().unwrap() = None;
+    deliver_with(f.authz.clone(), event).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1));
+    assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, Some(ALICE))]);
 }

@@ -29,7 +29,8 @@ loreapi = { workspace = true }
 bus = { workspace = true }
 accountsevents = { workspace = true }
 schedulerevents = { workspace = true }
-# lore.repository_changed `unregistered` unlinks the repository.
+# lore.repository_changed `unregistered` unlinks the repository; lore.branch_pushed and
+# lore.branch_created link and close the items their revisions name (commit_links.rs).
 loreevents = { workspace = true }
 futures = { workspace = true }
 # The list cursor is base64url-no-pad over `"{project_id}|{n}"`.
