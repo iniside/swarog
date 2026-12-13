@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use authzapi::{Actions, Principal};
 use opsapi::Error;
 use trackerapi::{
-    Comment, Link, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS, READ,
+    Comment, Link, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS, READ,
     SOURCE_MANUAL, WRITE,
 };
 
@@ -22,6 +22,7 @@ use crate::service::{holds, internal, Projects};
 pub(crate) const LINK_EXISTS: &str = "tracker: the item already has this link";
 pub(crate) const NO_LINK: &str = "tracker: the item has no such link";
 pub(crate) const SELF_LINK: &str = "to: an item may not link to itself";
+pub(crate) const AUTOMATIC_LINK: &str = "kind: implemented-by is linked from pushes and merge requests only";
 
 /// The arguments of a link or unlink after the identity.
 pub(crate) struct LinkWrite {
@@ -258,6 +259,9 @@ impl Projects {
 
     pub(crate) async fn item_link(&self, caller: Principal, write: LinkWrite) -> Result<Link, Error> {
         let to_kind = check_link(&write)?;
+        if write.kind == LINK_IMPLEMENTED_BY {
+            return Err(Error::invalid(AUTOMATIC_LINK));
+        }
         let Target { item, project, to_id, to_project, to, on_behalf_of } = self.link_target(&caller, &write, to_kind).await?;
         let handles = self.handles(vec![caller.id.clone()]).await?;
         let obo = id_of(&on_behalf_of);

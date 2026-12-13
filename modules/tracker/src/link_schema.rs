@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS tracker.links (
     kind         text        NOT NULL,
     to_kind      text        NOT NULL,
     to_id        text        NOT NULL CONSTRAINT links_to_id_check CHECK (octet_length(to_id) BETWEEN 1 AND 128),
-    source       text        NOT NULL CONSTRAINT links_source_check CHECK (source IN ('manual', 'mention', 'discovered')),
+    source       text        NOT NULL CONSTRAINT links_source_check CHECK (source IN ('manual', 'mention', 'discovered', 'commit', 'review')),
     source_ref   text,
     created_by   uuid,
     on_behalf_of uuid,

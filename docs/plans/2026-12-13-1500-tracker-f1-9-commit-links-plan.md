@@ -216,6 +216,8 @@ items; `branch` is the Lore branch id (the push event's `branch`, the value revi
 (`lock_item_write`), skips `done`, `obsolete`, `duplicate` and `needs-decision`, sets `done`, ends a live
 claim as `set_item_state` does (`item_write_schema.rs:157-161`), bumps `version`, writes history with reason
 `commit-close` or `review-close`; it takes no expected version (claim precedent, `claim_schema.rs:46`).
+Erratum (step 4, 2026-12-13): the columns are `item_id` and `project_id`, the names
+`purge_columns_tests.rs` reads as "not a user"; `branch` and `repository` are CHECKed as 32 lowercase hex.
 `schema.rs`: the boot check beside `ADDED_COLUMNS` (:181-210) also refuses a `tracker.links` whose
 `links_source_check` does not admit `commit` (from `pg_constraint`), with the DROP SCHEMA message. (b) First on
 the tracker side; 5-7 need it. (c) DROP SCHEMA tracker CASCADE + fresh boot on the local DB in this step; Hetzner

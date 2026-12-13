@@ -336,6 +336,37 @@ async fn migrate_refuses_a_table_without_an_added_column() {
     assert_booted(&pool).await;
 }
 
+#[tokio::test]
+async fn migrate_refuses_a_check_that_does_not_admit_an_added_value() {
+    let _lock = DB_LOCK.lock().await;
+    let pool = pool().await;
+    let old = [
+        ("commit", "CHECK (source IN ('manual', 'mention', 'discovered'))"),
+        ("review", "CHECK (source IN ('manual', 'mention', 'discovered', 'commit'))"),
+    ];
+    for (missing, check) in old {
+        drop_schema(&pool).await;
+        migrate(&pool).await.unwrap();
+        let sql = format!(
+            "ALTER TABLE tracker.links DROP CONSTRAINT links_source_check, ADD CONSTRAINT links_source_check {check}"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
+        let err = migrate(&pool).await.unwrap_err().to_string();
+        assert_eq!(
+            err,
+            format!(
+                "tracker: tracker.links has a links_source_check that does not admit '{missing}'. \
+                 Remedy: DROP SCHEMA tracker CASCADE; and reboot."
+            )
+        );
+    }
+    sqlx::query("ALTER TABLE tracker.links DROP CONSTRAINT links_source_check").execute(&pool).await.unwrap();
+    assert!(migrate(&pool).await.unwrap_err().to_string().contains("does not admit 'commit'"));
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    assert_booted(&pool).await;
+}
+
 /// A `pg_trgm` in another schema of a throwaway database refuses the boot by name, before the
 /// trigram index would fail on a missing operator class.
 #[tokio::test]

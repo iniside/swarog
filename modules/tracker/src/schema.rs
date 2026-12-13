@@ -2,6 +2,7 @@ use lifecycle::Ddl;
 use sqlx::PgPool;
 
 use crate::claim_schema::CLAIM_DDL;
+use crate::close_schema::CLOSE_DDL;
 use crate::decision_schema::DECISION_DDL;
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
@@ -30,7 +31,7 @@ use crate::vocabulary_schema::VOCABULARY_DDL;
 /// `vocabulary_store.rs`.
 ///
 /// A project's delete is `tracker.delete_project`, so whatever refers to its items goes in that one
-/// transaction: their comments by cascade, and every link from or to one of them, which has no foreign
+/// transaction: their comments and closing intents by cascade, and every link from or to one of them, which has no foreign
 /// key. Its `FOR UPDATE` waits for every write holding the row `FOR KEY SHARE` or `FOR NO KEY UPDATE`;
 /// it then locks the project's items in id order, the order of a vocabulary remap.
 const SCHEMA_DDL: &str = r#"
@@ -197,8 +198,13 @@ pub(crate) const ADDED_COLUMNS: [(&str, &str); 16] = [
     ("projects", "repository"),
 ];
 
-/// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`]. An absent table passes;
-/// the DDL creates it.
+/// Values a CHECK admits since after its table's first release, as (table, constraint, value);
+/// `migrate` refuses a table whose constraint does not name one.
+pub(crate) const ADDED_CHECK_VALUES: [(&str, &str, &str); 2] =
+    [("links", "links_source_check", "commit"), ("links", "links_source_check", "review")];
+
+/// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`], or whose CHECK does not
+/// admit one of [`ADDED_CHECK_VALUES`]. An absent table passes; the DDL creates it.
 async fn refuse_stale_tables(pool: &PgPool) -> anyhow::Result<()> {
     for (table, column) in ADDED_COLUMNS {
         let stale: bool = sqlx::query_scalar(
@@ -219,6 +225,26 @@ async fn refuse_stale_tables(pool: &PgPool) -> anyhow::Result<()> {
             );
         }
     }
+    for (table, constraint, value) in ADDED_CHECK_VALUES {
+        // A missing constraint is stale too: CREATE TABLE IF NOT EXISTS would not add it.
+        let stale: bool = sqlx::query_scalar(
+            "SELECT to_regclass('tracker.' || $1) IS NOT NULL \
+                AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c \
+                                 WHERE c.conrelid = to_regclass('tracker.' || $1) AND c.conname = $2 \
+                                   AND pg_catalog.pg_get_constraintdef(c.oid) LIKE '%''' || $3 || '''%')",
+        )
+        .bind(table)
+        .bind(constraint)
+        .bind(value)
+        .fetch_one(pool)
+        .await?;
+        if stale {
+            anyhow::bail!(
+                "tracker: tracker.{table} has a {constraint} that does not admit '{value}'. \
+                 Remedy: DROP SCHEMA tracker CASCADE; and reboot."
+            );
+        }
+    }
     Ok(())
 }
 
@@ -232,6 +258,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(ITEM_WRITE_DDL)
         .sql(LIST_DDL)
         .sql(CLAIM_DDL)
+        .sql(CLOSE_DDL)
         .sql(PURGE_DDL)
         .sql(VOCABULARY_DDL)
         .index(

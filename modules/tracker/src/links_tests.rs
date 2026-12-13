@@ -591,3 +591,50 @@ async fn an_agent_links_and_unlinks_on_behalf_of_its_owner_only() {
     assert_eq!(link_for(&f, BOB, &a, &b, "Alice#0001").await.unwrap().on_behalf_of, "Alice#0001");
     unlink_for(&f, BOB, &a, &b, "Alice#0001").await.unwrap();
 }
+
+/// A link from `item` inserted as an automatic write does it; the refusing constraint's name on error.
+async fn automatic_link(pool: &PgPool, item: &Item, kind: &str, to_kind: &str, to: &str, source: &str) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, source_ref) \
+         VALUES (gen_random_uuid(), 'item', $1, $2, $3, $4, $5, 'abc123')",
+    )
+    .bind(&item.id)
+    .bind(kind)
+    .bind(to_kind)
+    .bind(to)
+    .bind(source)
+    .execute(pool)
+    .await
+    .map(|_| ())
+    .map_err(|e| e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default().to_owned())
+}
+
+#[tokio::test]
+async fn implemented_by_is_linked_by_commits_and_reviews_only_and_unlinked_by_hand() {
+    use trackerapi::{LINK_IMPLEMENTED_BY, OBJECT_LORE_REVIEW, OBJECT_LORE_REVISION, SOURCE_COMMIT, SOURCE_REVIEW};
+    let (f, pool) = (fixture().await, pool().await);
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let a = item(&f, &swg, "implemented marmot", "").await;
+    for to_kind in [OBJECT_LORE_REVISION, OBJECT_LORE_REVIEW] {
+        assert_refused(
+            link(&f, ALICE, &a.key, LINK_IMPLEMENTED_BY, to_kind, "abc123").await,
+            Status::Invalid,
+            crate::links::AUTOMATIC_LINK,
+        );
+    }
+
+    automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, "rev1", SOURCE_COMMIT).await.unwrap();
+    automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVIEW, "mr1", SOURCE_REVIEW).await.unwrap();
+    assert_eq!(
+        automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, "rev2", "push").await.unwrap_err(),
+        "links_source_check"
+    );
+    let mut shown = edges(&get(&f, ALICE, &a.key).await);
+    shown.sort();
+    assert_eq!(
+        shown,
+        [edge(&a.key, LINK_IMPLEMENTED_BY, "mr1", SOURCE_REVIEW), edge(&a.key, LINK_IMPLEMENTED_BY, "rev1", SOURCE_COMMIT)]
+    );
+    unlink(&f, ALICE, &a.key, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, "rev1").await.unwrap();
+    assert_eq!(edges(&get(&f, ALICE, &a.key).await), [edge(&a.key, LINK_IMPLEMENTED_BY, "mr1", SOURCE_REVIEW)]);
+}

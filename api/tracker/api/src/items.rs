@@ -67,8 +67,13 @@ pub const LINK_BLOCKS: &str = "blocks";
 pub const LINK_MENTIONS: &str = "mentions";
 pub const LINK_DISCOVERED_FROM: &str = "discovered-from";
 pub const LINK_ORIGINATES_FROM: &str = "originates-from";
+/// A link from an item to the revision or merge request that names it, written only from a push
+/// ([`SOURCE_COMMIT`]) or a merge request ([`SOURCE_REVIEW`]); [`Items::link`] refuses it, [`Items::unlink`]
+/// removes one.
+pub const LINK_IMPLEMENTED_BY: &str = "implemented-by";
 /// Every link kind.
-pub const LINK_KINDS: [&str; 5] = [LINK_DUPLICATES, LINK_BLOCKS, LINK_MENTIONS, LINK_DISCOVERED_FROM, LINK_ORIGINATES_FROM];
+pub const LINK_KINDS: [&str; 6] =
+    [LINK_DUPLICATES, LINK_BLOCKS, LINK_MENTIONS, LINK_DISCOVERED_FROM, LINK_ORIGINATES_FROM, LINK_IMPLEMENTED_BY];
 
 /// An item of the tracker, named by its key.
 pub const OBJECT_ITEM: &str = "item";
@@ -78,7 +83,7 @@ pub const OBJECT_GIT_COMMIT: &str = "git-commit";
 /// Every kind a link may point to: an item, or an external value stored as given and never resolved.
 pub const OBJECT_KINDS: [&str; 4] = [OBJECT_ITEM, OBJECT_LORE_REVISION, OBJECT_LORE_REVIEW, OBJECT_GIT_COMMIT];
 /// Every (link kind, `to` kind) a link from an item may take.
-pub const LINK_PAIRS: [(&str, &str); 10] = [
+pub const LINK_PAIRS: [(&str, &str); 12] = [
     (LINK_DUPLICATES, OBJECT_ITEM),
     (LINK_BLOCKS, OBJECT_ITEM),
     (LINK_MENTIONS, OBJECT_ITEM),
@@ -89,6 +94,8 @@ pub const LINK_PAIRS: [(&str, &str); 10] = [
     (LINK_MENTIONS, OBJECT_LORE_REVISION),
     (LINK_MENTIONS, OBJECT_LORE_REVIEW),
     (LINK_MENTIONS, OBJECT_GIT_COMMIT),
+    (LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION),
+    (LINK_IMPLEMENTED_BY, OBJECT_LORE_REVIEW),
 ];
 
 /// Bytes of a list query.
@@ -157,6 +164,10 @@ pub const SOURCE_MANUAL: &str = "manual";
 pub const SOURCE_MENTION: &str = "mention";
 /// A link written by the tracker for what it discovered.
 pub const SOURCE_DISCOVERED: &str = "discovered";
+/// A link written for an item key in the message of a pushed revision.
+pub const SOURCE_COMMIT: &str = "commit";
+/// A link written for an item key in a merge request's title or description.
+pub const SOURCE_REVIEW: &str = "review";
 
 /// An item the caller can read. Every user is shown by handle, an empty one being no user. A
 /// deleted `owner` or `delegate` is cleared to none; a deleted `created_by` or `on_behalf_of`,
@@ -324,7 +335,7 @@ pub struct Link {
     pub to_kind: String,
     /// An item key for [`OBJECT_ITEM`], else the external value.
     pub to: String,
-    /// [`SOURCE_MANUAL`], [`SOURCE_MENTION`] or [`SOURCE_DISCOVERED`].
+    /// [`SOURCE_MANUAL`], [`SOURCE_MENTION`], [`SOURCE_DISCOVERED`], [`SOURCE_COMMIT`] or [`SOURCE_REVIEW`].
     pub source: String,
     /// For a mention in a comment, the comment's id; else empty.
     pub source_ref: String,
@@ -533,7 +544,7 @@ pub trait Items: Send + Sync {
 
     /// Links the item `key` to `to`: an item key when `to_kind` is [`OBJECT_ITEM`] or empty, else a
     /// value of 1 to [`MAX_REF_BYTES`]. `kind` and `to_kind` must be one of [`LINK_PAIRS`], else Invalid
-    /// naming them. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
+    /// naming them; [`LINK_IMPLEMENTED_BY`] is Invalid here. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
     /// read both items (else NotFound); a link to the item itself, or one already there, is Invalid.
     /// It bumps the item's version and writes one history entry.
     #[http(verb = "POST", path = "/tracker/items/{key}/link", auth = "user", success = 200,
