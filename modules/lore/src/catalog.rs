@@ -36,7 +36,7 @@ pub(crate) const PRESET_ROLES: [(&str, &[&str]); 4] = [
     ("lead", &[READ, "presign", "write", "push-protected"]),
     (
         "admin",
-        &[READ, "presign", "write", "push-protected", "owner", "admin", "migrate", "obliterate", SET_PROTECTED],
+        &[READ, "presign", "write", "push-protected", OWNER_ACTION, ADMIN_ACTION, "migrate", "obliterate", SET_PROTECTED],
     ),
 ];
 /// The global role that only lets its holder register repositories (`create-repo`).

@@ -961,7 +961,7 @@ async fn protect_without_set_protected_is_forbidden_and_a_global_one_allows_it()
     insert_named(&t.rows, &id, "games/alpha").await;
     branches(&t.pool, &id, &[(1, "main")]).await;
     t.authz.holds_on("lead", &id, &[READ, "presign", "write", "push-protected"]);
-    t.authz.holds_on("owner", &id, &[READ, OWNER_ACTION, "admin"]);
+    t.authz.holds_on("owner", &id, &[READ, OWNER_ACTION, loreapi::ADMIN_ACTION]);
     t.authz.holds_on("global", &id, &[READ]);
     t.authz.holds_globally("global", &[SET_PROTECTED]);
 

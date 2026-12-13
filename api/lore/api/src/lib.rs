@@ -417,6 +417,8 @@ mod tests {
         assert_eq!(MAX_CANDIDATES, 100);
         assert_eq!(AUTHZ_KIND, "lore");
         assert_eq!(READ_ACTION, "read");
+        assert_eq!(OWNER_ACTION, "owner");
+        assert_eq!(ADMIN_ACTION, "admin");
         assert_eq!(MAX_NAME_BYTES, 255);
         assert_eq!(MAX_DESCRIPTION_BYTES, 4096);
         assert_eq!(MAX_CURSOR_BYTES, 514);
