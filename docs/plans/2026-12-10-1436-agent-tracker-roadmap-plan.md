@@ -198,6 +198,7 @@ Done phases (kept for their decisions):
      the `RevisionItem.metadata` hash and `lore.storage.v1` `GetMetadata`; swarog's lore
      drops that hash today and has never decoded a metadata blob. No loreserver change is
      needed if the decode works; the F1.9 plan proves the decode first.
+     Erratum (2026-12-13): the decode landed and is proven against the reference Lore (`modules/lore/src/metadata.rs`).
   5. `review` events carry the merge request title only, no description.
   6. Nothing checks that a subscribed topic has a running producer; `profile-game`
      already hosts consumers without lore. Tracker subscribing to `lore.*` boots without
@@ -425,7 +426,8 @@ Done phases (kept for their decisions):
   limit; findings turned into items are idempotent per merge request.
 - Applies to Lore repositories; this repo joins once F1.6 has copied its history into Lore and new commits go to Lore, not through git support.
 
-### F1.9 Automatic commit links
+### F1.9 Automatic commit links (done 2026-12-13)
+- Erratum (2026-12-13, landed): plan `2026-12-13-1500-tracker-f1-9-commit-links-plan.md`. A closing commit applies at once only on a default-branch push by a `pushed_by` with `write`; other pushes record an intent that a merge into the default branch applies (`write` for `merged_by_id`). `needs-decision` items are skipped, not closed with `decide`. Reference: `docs/reference/tracker-cli.md` Automatic links. The new subscription ids join the topic and subscription goldens at F1.11. Not done: F1.12 commit provenance; the owner's fleet check.
 - Step 4 (project → repository link) moved to F1.5 so its column lands before dogfood data exists. Once F1.6 has copied swarog into Lore, commit links work for this repo too; the F1.6 import must keep commit messages verbatim (item keys in them become links).
 - Expected steps:
   1. lore: keep the `RevisionItem.metadata` hash and decode the `message` key through

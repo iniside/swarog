@@ -170,7 +170,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   heard that branch's push before the reconcile that first saw it, and `seeded` when that reconcile is the
   repository's first committed one (`lore.reconciled_repositories`, written in its transaction; a first reconcile
   listing no branch counts, a branch after every branch was deleted is unseeded); a branch created unseeded with no pusher waits in
-  `lore.first_pushes`, and its first head change is emitted as `lore.branch_pushed` with `first_push`.
+  `lore.first_pushes`, and its first head change is emitted as `lore.branch_pushed` with `first_push`. Both events also carry `revisions` (first-parent
+  line from the new head to the old head or fork point, at most 50, messages cut to 1 KiB; none for a seeded branch),
+  `revisions_truncated` and `on_default_branch` (`docs/reference/lore.md`).
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
   schema `review`; contracts `reviewapi`, `reviewevents`). Seventeen `#[http]` user ops (`api/review/api/src/lib.rs`): under
   `/review/merge-requests` list, open_counts, get, create, ready, edit, set_reviewers,
@@ -187,7 +189,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `read` (Invalid, as for an unknown handle). `comment` and `review` resolve `@Name#1234` mentions in the body (at most
   10 handles, readers only, never the actor) before the transaction, and the events carry the recipients
   (`reviewer_ids`, `mentioned_ids`) for `notifications`. Each write and its durable `review.*` event
-  (`opened/updated/commented/reviewed/closed/reopened/merged`, `MinRetention{30}`) commit in one transaction under the
+  (`opened/updated/commented/reviewed/closed/reopened/merged`, `MinRetention{30}`; `opened`, `updated` and `merged` carry the description, `merged` also `source_branch` and `into_default_branch`) commit in one transaction under the
   repository's advisory lock. A merge request's `number` (`!1`, `!2`…) comes from one identity sequence for every repository,
   never reused (a purged merge request's number included), and rides every `review.*` event; ops still address it by id. `lore.branch_pushed` keeps the source head of open and closed merge requests and queues
   `review.merge_checks` rows; a worker started in `start` (5 s poll, `/readyz` check `review-merge-checks`, red only
@@ -363,7 +365,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   one project per repository, a second is Conflict): linking needs tracker project admin and lore `admin` or `owner`
   held by the caller itself, global or on the repository, read through `AuthzQuery` on kind `lore` (no `requires(lore)`);
   unlinking needs only project admin. Subscription `tracker.repository-changed.v1` (Genesis) on `lore.repository_changed`
-  clears the link on `unregistered`. Open work: `docs/todo/tracker.md`.
+  clears the link on `unregistered`. Subscriptions `tracker.commit-links-pushed/-created.v1` and
+  `tracker.review-links-opened/-updated/-merged.v1` (`AfterRegistration`) link keys in pushed commit messages and merge
+  request titles and descriptions as `implemented-by` and record closing keywords as `tracker.close_intents`; rules and
+  who may close: `docs/reference/tracker-cli.md` Automatic links. Open work: `docs/todo/tracker.md`.
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and
   the module never reads env. Passthrough origins (`/admin`, `/accounts/epic`, `/accounts/oidc`) are

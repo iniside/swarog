@@ -1,6 +1,6 @@
 # Tracker F1.9: automatic commit links
 
-Status: approved 2026-12-13 (owner: "zaczynaj")
+Status: done (approved 2026-12-13, owner: "zaczynaj")
 
 ## Context
 

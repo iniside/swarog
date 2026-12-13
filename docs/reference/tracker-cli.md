@@ -205,6 +205,33 @@ Human text by default, one JSON document with `--json`.
 
 `tracker lore` is the exception: its exit code is the Lore CLI's own, so a 2 or 3 there is Lore's, not tracker's; a child killed by a signal exits 1. Tracker's own refusals before the child starts (usage, no Lore session, inherited key) keep the codes above.
 
+## Automatic links
+
+The tracker links items to Lore work with no CLI call (`modules/tracker/src/commit_links.rs`, `review_links.rs`). A key
+(`AB-1`) in a pushed commit message makes an `implemented-by` link to a `lore-revision` (`source` `commit`, `source_ref`
+the signature); a key in a merge request's title or description makes one to a `lore-review` (`source` `review`). Only
+keys of the project linked to that repository count; an unknown key or another project's key makes nothing. A manual
+link of kind `implemented-by` is refused (Invalid); `unlink` works, and a redelivered event may add the edge back.
+An edit of a merge request adds links, never removes.
+
+A closing keyword (`fix`, `fixes`, `fixed`, `close`, `closes`, `closed`, `resolve`, `resolves`, `resolved`; any case; then
+spaces and/or `:`, then one key or a comma list; no letter, digit, `-` or `_` right before the keyword) records a
+closing intent in `tracker.close_intents` (key `item_id, source_ref, branch`). Applying an intent sets the item `done`
+(history reason `commit-close` or `review-close`) and marks every branch's row of that revision or request. It skips an item
+already `done`, `obsolete`, `duplicate` or `needs-decision`. The actor needs `write` on the project, checked as itself:
+
+- a push to the default branch (or the unseeded creation of it) by a `pushed_by` with `write` closes at once, applying every
+  unapplied intent of its revisions; any other push, and a push with no `pushed_by` or a reader, only records;
+- a merge into the default branch (`into_default_branch`) by a `merged_by_id` with `write` applies the unapplied intents
+  of the source branch and the keywords in the request's title and description; a merge into another branch only links
+  and carries those intents to the target branch;
+- an authz error fails the handler, so the event is redelivered (worker backoff, pause after 20 failures).
+
+An item a human reopens is not closed again by a redelivery. The new subscriptions (`tracker.commit-links-pushed.v1`,
+`tracker.commit-links-created.v1`, `tracker.review-links-opened.v1`, `-updated.v1`, `-merged.v1`, all `AfterRegistration`)
+join the topic and subscription goldens at F1.11. Boot refuses a `tracker` schema without the `commit` and `review` link
+sources or a `close_intents` key with `branch`: `DROP SCHEMA tracker CASCADE`; Hetzner needs it at deploy, with the owner's go.
+
 ## Limits
 
 - Antigravity sets no session variable, so there the CLI has no session key; claims need `TRACKER_SESSION_ID`.

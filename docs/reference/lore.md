@@ -167,6 +167,16 @@ A reconcile reads loreserver with no pool connection held and commits only while
 the one it read before (else it reads again, at most 3 times, then fails for the backoff); at most 4 reconciles run
 at once per process (`modules/lore/src/reconcile.rs`).
 
+`lore.branch_pushed` and `lore.branch_created` also carry `revisions` (`PushedRevision { signature, message }`, newest
+first): the first-parent line from the new head down to the old head (a created branch: to its fork point, or the whole
+line when Lore names none), at most 50, each message cut to 1 KiB on a char boundary and read from the revision's
+metadata blob (`modules/lore/src/metadata.rs`; `api/lore/events/src/lib.rs`). A branch created `seeded` carries none.
+`revisions_truncated` is true when the list may be short: more than 50, the reconcile's shared budget spent (200
+revisions, 16 calls and one `READ_DEADLINE` for the whole reconcile, not per branch), a failed read, a line that never
+met its end (a rewind or force-push) or a message not read (left empty). A walk failure never fails the event.
+`on_default_branch` is true when loreserver named that branch the default at the read (false when it names none or the
+read failed). All three fields are additive (`#[serde(default)]`).
+
 Setup, on the process hosting lore (monolith or lore-svc):
 
 1. Create in the portal a confidential client holding `client_credentials` and give it a global lore role holding
