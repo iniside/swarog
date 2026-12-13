@@ -149,8 +149,8 @@ non-member; `tracker.link` with `part-of` refused; mention refresh drops a key t
 (a) `tracker.sync_document(...)` in a new `modules/tracker/src/document_store.rs` schema part. Input: project, slug,
 doc_type, status, title, body, steps as `{id, key, title, start, end}` byte ranges into the body (the server slices
 the step text; the request carries the body once, so it stays under the 1 MiB gateway cap), expected_version,
-author, on_behalf_of, model. One transaction, lock order written in the function comment and checked against
-`delete_project` and the purge sweep: `lock_users` (purged-user check), project `FOR NO KEY UPDATE`, document
+author, on_behalf_of, model. One transaction; the system lock order is documents (id order) before items (id order), the same in
+`delete_project` and the purge sweep (step 1 fix), written in the function comment: `lock_users` (purged-user check), project `FOR NO KEY UPDATE`, document
 `FOR UPDATE`, step items in id order, then target projects of `addresses` in id order. Steps: create the
 document (expected_version 0) or check OCC; store a revision only if status, title or body changed; per step: no
 key and no row → a dedicated insert of a `task` item (no `similar` check, no mention links from the step text,

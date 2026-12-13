@@ -392,7 +392,7 @@ impl Fixture {
 }
 
 /// Waits until a backend running a statement containing `text` waits for a lock.
-async fn lock_waiter(text: &str) {
+pub(crate) async fn lock_waiter(text: &str) {
     let pool = testdb::test_pool().await.expect("live Postgres required");
     let pattern = format!("%{text}%");
     for _ in 0..200 {

@@ -14,9 +14,11 @@
 //! a purged user's id written as JSON null (the deleted mark `null-history-key` leaves) and never the id.
 //!
 //! The sweep takes each user's lock (`schema.rs`) before any row, so a write that stored the user
-//! without seeing the tombstone commits before the sweep reads that user's rows, then, in one id
-//! order before the first entry, the items the fire's item entries may change: under each item
-//! entry's predicate its `p_per_fire` lowest ids. An item entry changes only items so locked.
+//! without seeing the tombstone commits before the sweep reads that user's rows, then, before the
+//! first entry and in the system order (documents in id order, then items in id order), every
+//! document holding one of the fire's users in a purged column, and the items the fire's item
+//! entries may change: under each item entry's predicate its `p_per_fire` lowest ids. An item
+//! entry changes only items so locked; a document entry's `ctid` pick lies in the documents so locked.
 
 pub(crate) const PURGE_DDL: &str = r#"
 CREATE OR REPLACE FUNCTION tracker.purge_entries()
@@ -165,12 +167,25 @@ DECLARE
     v_total bigint := 0;
     v_items_where text;
     v_items uuid[] := '{}';
+    v_documents_where text;
 BEGIN
     SELECT coalesce(array_agg(user_id ORDER BY user_id), '{}') INTO v_users
     FROM (SELECT user_id FROM tracker.purged_users WHERE swept_at IS NULL ORDER BY user_id LIMIT p_per_fire) pending;
     FOR v_key IN SELECT DISTINCT hashtext(u::text) FROM unnest(v_users) AS u ORDER BY 1 LOOP
         PERFORM pg_advisory_xact_lock(1953655669, v_key);
     END LOOP;
+    -- The system order is documents (id order) before items (id order), as tracker.sync_document (its
+    -- document, then its step items) and tracker.delete_project lock them. The document entries' clear-row
+    -- picks by ctid, so every document holding one of these users in a purged column is locked here,
+    -- ORDER BY id FOR UPDATE, before any item: the users' locks keep a row from entering a predicate, so
+    -- each entry's pick lies in these rows and its update waits for no document.
+    SELECT string_agg(format('(%s)', tracker.purge_predicate(e.col, e.action)), ' OR ' ORDER BY e.pos)
+        INTO v_documents_where
+    FROM tracker.purge_entries() e WHERE e.tbl = 'documents';
+    IF cardinality(v_users) > 0 THEN
+        EXECUTE format('SELECT 1 FROM tracker.documents WHERE %s ORDER BY id FOR UPDATE', v_documents_where)
+            USING v_users, v_users::text[];
+    END IF;
     -- The items the item entries may change, locked once ORDER BY id FOR UPDATE before any entry
     -- runs, as a vocabulary remap and tracker.delete_project lock items. Locking per entry would
     -- restart the id order at each entry, and a remap holding a lower id than one entry locked would

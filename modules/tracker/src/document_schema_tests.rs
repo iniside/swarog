@@ -1,10 +1,13 @@
 //! The documents schema against the local Postgres: its CHECKs repeat the contract caps, a decision names an item
-//! or a document, and a project delete takes its documents with their revisions, steps and links.
+//! or a document, a project delete takes its documents with their revisions, steps and links, and the purge sweep
+//! and a project delete lock documents before items.
 
 use sqlx::PgPool;
 use trackerapi::{DOC_TYPES, MAX_DOC_BODY_BYTES};
 
+use crate::purge::sweep_tx;
 use crate::test_support::{fixture, ALICE};
+use crate::vocabulary_tests::lock_waiter;
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -57,20 +60,27 @@ async fn count(pool: &PgPool, sql: &str) -> i64 {
     sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned())).fetch_one(pool).await.unwrap()
 }
 
-/// A body of distinct words, the most lexemes a body of `bytes` can carry.
-fn distinct_words(bytes: usize) -> String {
+/// The 4-letter part with index `i` (base 26), distinct for every `i` below 26^4.
+fn part(i: usize) -> String {
+    (0..4).map(|d| (b'a' + (i / 26usize.pow(d) % 26) as u8) as char).collect()
+}
+
+/// A body of exactly `bytes` bytes of distinct 4-letter parts joined by hyphens in chains of 300, the chains
+/// apart by spaces: the most lexemes and positions per byte, as `simple` indexes each part and each chain.
+fn hyphen_chains(bytes: usize) -> (String, usize) {
     let mut body = String::with_capacity(bytes);
-    let mut i = 0u64;
+    let mut i = 0;
     loop {
-        let word = format!("w{i:x} ");
-        if body.len() + word.len() > bytes {
+        let sep = if i == 0 { "" } else if i % 300 == 0 { " " } else { "-" };
+        if body.len() + sep.len() + 4 > bytes {
             break;
         }
-        body.push_str(&word);
+        body.push_str(sep);
+        body.push_str(&part(i));
         i += 1;
     }
-    body.push_str(&"x".repeat(bytes - body.len()));
-    body
+    body.push_str(&" ".repeat(bytes - body.len()));
+    (body, i)
 }
 
 #[tokio::test]
@@ -96,11 +106,17 @@ async fn document_checks_match_the_contract_caps_and_the_seed_matches_doc_types(
     }
     assert_eq!(document(&pool, &p, "bad", "in-progress", "").await.unwrap_err(), "documents_status_check");
 
-    let body = distinct_words(MAX_DOC_BODY_BYTES);
+    let (body, parts) = hyphen_chains(MAX_DOC_BODY_BYTES);
     assert_eq!(body.len(), MAX_DOC_BODY_BYTES);
-    let id = document(&pool, &p, "big", "draft", &body).await.unwrap();
-    let found = count(&pool, &format!("SELECT count(*) FROM tracker.documents WHERE search @@ 'w1f'::tsquery AND id = '{id}'")).await;
-    assert_eq!(found, 1, "a body at the cap is searchable");
+    let id = document(&pool, &p, "big", "draft", &body).await.expect("a body at the cap inserts");
+    let search = |word: String| {
+        let sql = format!("SELECT count(*) FROM tracker.documents WHERE search @@ '{word}'::tsquery AND id = '{id}'");
+        let pool = pool.clone();
+        async move { count(&pool, &sql).await }
+    };
+    // Part 1000 starts at byte 5000, inside the indexed first 256 KiB; the last part lies past it.
+    assert_eq!(search(part(1000)).await, 1, "a word in the first 256 KiB of a body at the cap is found");
+    assert_eq!(search(part(parts - 1)).await, 0, "a word past the first 256 KiB is not indexed");
     let over = "b".repeat(MAX_DOC_BODY_BYTES + 1);
     assert_eq!(document(&pool, &p, "over", "draft", &over).await.unwrap_err(), "documents_body_check");
     let revision = sqlx::query(
@@ -223,4 +239,74 @@ async fn a_project_delete_takes_its_documents_revisions_steps_and_their_links() 
     );
     assert_eq!(count(&pool, "SELECT count(*) FROM tracker.links").await, 1, "the other project's own link stays");
     assert_eq!(count(&pool, &format!("SELECT count(*) FROM tracker.documents WHERE id = '{kept_doc}'")).await, 1);
+}
+
+/// Waits until `waiter` blocks on a lock of document `doc`, then reports whether item `item` is free: a statement
+/// that locks documents before items holds no item while it waits for a document.
+async fn item_free_while_waiting_for_a_document(pool: &PgPool, doc: &str, item: &str, waiter: &str) -> bool {
+    lock_waiter(waiter).await;
+    let locked = sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE NOWAIT").bind(item).execute(pool).await;
+    match locked {
+        Ok(_) => true,
+        Err(e) if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("55P03") => false,
+        Err(e) => panic!("item lock probe: {e} ({doc})"),
+    }
+}
+
+#[tokio::test]
+async fn the_purge_sweep_and_a_project_delete_lock_documents_before_items() {
+    // Sorts before any other tombstone, so a fire of two takes it.
+    const PURGED: &str = "00000000-0000-0000-0000-000000000001";
+    let _f = fixture().await;
+    let pool = pool().await;
+    let p = project(&pool, "LOCKS").await;
+    let task = item(&pool, &p, 1).await;
+    let doc = document(&pool, &p, "lock-order", "draft", "").await.unwrap();
+    sqlx::query("UPDATE tracker.items SET owner = $1::uuid WHERE id = $2::uuid").bind(PURGED).bind(&task).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.documents SET created_by = $1::uuid WHERE id = $2::uuid")
+        .bind(PURGED)
+        .bind(&doc)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(PURGED).execute(&pool).await.unwrap();
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.documents WHERE id = $1::uuid FOR UPDATE").bind(&doc).execute(&mut *holder).await.unwrap();
+    let sweeper = tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            let swept = sweep_tx(&mut tx, 2).await.map(|_| ()).map_err(|e| e.to_string());
+            tx.rollback().await.unwrap();
+            swept
+        }
+    });
+    let sweep_free = item_free_while_waiting_for_a_document(&pool, &doc, &task, "sweep_purged_users").await;
+    holder.rollback().await.unwrap();
+    let swept = sweeper.await.unwrap();
+    sqlx::query("DELETE FROM tracker.purged_users WHERE user_id = $1::uuid").bind(PURGED).execute(&pool).await.unwrap();
+    assert_eq!(swept, Ok(()));
+    assert!(sweep_free, "the sweep waiting for a document holds no item");
+
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.documents WHERE id = $1::uuid FOR UPDATE").bind(&doc).execute(&mut *holder).await.unwrap();
+    let deleter = tokio::spawn({
+        let pool = pool.clone();
+        let p = p.clone();
+        async move {
+            let mut tx = pool.begin().await.unwrap();
+            let deleted = sqlx::query_scalar::<_, bool>("SELECT tracker.delete_project($1::uuid)")
+                .bind(&p)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string());
+            tx.rollback().await.unwrap();
+            deleted
+        }
+    });
+    let delete_free = item_free_while_waiting_for_a_document(&pool, &doc, &task, "tracker.delete_project").await;
+    holder.rollback().await.unwrap();
+    assert_eq!(deleter.await.unwrap(), Ok(true));
+    assert!(delete_free, "a project delete waiting for a document holds no item");
 }

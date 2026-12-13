@@ -2,6 +2,11 @@
 //! document's type is a row of `tracker.doc_types`, its slug the plan slug of a commit subject. A step row
 //! ties a plan step id to its `task` item for good: an id whose task went obsolete is not reused. A NULL
 //! `created_by`, `updated_by` or revision `author` is a purged user. The CHECKs repeat `trackerapi`'s caps.
+//!
+//! `search` indexes the title and the first 262144 characters of the body (the search bound, half the 512 KiB
+//! cap): a tsvector holds less than 1 MiB, and a body at the cap of hyphenated 4-letter words needs 1.35 MB of
+//! lexemes and positions, so indexing the whole body would fail the insert of a body `documents_body_check`
+//! allows. Under the bound that body needs about 0.9 MB. A word past the bound is not found by `search`.
 
 pub(crate) const DOCUMENT_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker.doc_types (
@@ -33,7 +38,7 @@ CREATE TABLE IF NOT EXISTS tracker.documents (
     model        text        NOT NULL DEFAULT '' CONSTRAINT documents_model_check CHECK (octet_length(model) <= 64),
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now(),
-    search       tsvector    GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, title || ' ' || body)) STORED,
+    search       tsvector    GENERATED ALWAYS AS (to_tsvector('simple'::regconfig, title || ' ' || left(body, 262144))) STORED,
     CONSTRAINT documents_project_slug_key UNIQUE (project_id, slug)
 );
 
