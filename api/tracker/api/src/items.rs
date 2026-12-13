@@ -104,6 +104,9 @@ pub const MAX_QUERY_BYTES: usize = 512;
 pub const MAX_QUERY_TOKENS: usize = 16;
 /// Bytes of a list cursor.
 pub const MAX_CURSOR_BYTES: usize = 256;
+/// Bytes of a value a commit's trailers declare (`agent_type`, `kind`, `session`, the task key, the
+/// plan and step) and of its subject; the model is at most [`MAX_MODEL_BYTES`].
+pub const MAX_TRAILER_VALUE_BYTES: usize = 256;
 /// The seconds a claim lease lasts at least, at most, and when a claim or renew names none.
 pub const MIN_CLAIM_TTL_SECS: i64 = 60;
 pub const MAX_CLAIM_TTL_SECS: i64 = 3600;
@@ -274,6 +277,54 @@ pub struct ItemSummary {
     pub claim_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim_expires_at: Option<String>,
+}
+
+/// A commit of a pushed revision as `tracker.commits` keeps it ([`Items::commits`]). `pushed_by` (a
+/// user id; none once the pusher is deleted) is the only verified field: every other one is declared by
+/// whoever made the commit. A field the commit did not carry, or whose revision's metadata was not
+/// read (`metadata_read` false), is none. Times are UTC RFC 3339 with microseconds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitSummary {
+    /// The Lore repository id, 32 lowercase hex digits.
+    pub repository: String,
+    /// The revision signature, 64 lowercase hex digits.
+    pub signature: String,
+    /// The first branch the revision was seen on.
+    pub branch: Option<String>,
+    pub pushed_by: Option<String>,
+    pub committed_by: Option<String>,
+    pub created_by: Option<String>,
+    pub committed_at: Option<String>,
+    /// The first line of the message.
+    pub subject: Option<String>,
+    /// `Model:`, else the name of the first `Co-Authored-By:`.
+    pub model: Option<String>,
+    /// `Agent:`.
+    pub agent_type: Option<String>,
+    /// `Claude-Session:`.
+    pub session: Option<String>,
+    /// `Kind:`.
+    pub kind: Option<String>,
+    /// `Task:`, an item key.
+    pub task_key: Option<String>,
+    /// The id of the item `task_key` names in the project, if any.
+    pub task_item: Option<String>,
+    /// The plan slug and step id of the subject's `(<plan> step <id>)` suffix.
+    pub plan: Option<String>,
+    pub step: Option<String>,
+    /// The trailer block as (key, value) pairs in order.
+    pub trailers: Vec<(String, String)>,
+    pub metadata_read: bool,
+    /// When the tracker first stored the commit.
+    pub seen_at: String,
+}
+
+/// One page of [`Items::commits`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitPage {
+    pub commits: Vec<CommitSummary>,
+    /// The cursor of the next page; empty on the last.
+    pub next: String,
 }
 
 /// One page of [`Items::list_items`], [`Items::ready`] or [`Items::my_claims`].
@@ -678,4 +729,28 @@ pub trait Items: Send + Sync {
     #[http(verb = "POST", path = "/tracker/my-claims", auth = "user", success = 200)]
     #[retry_safe]
     async fn my_claims(&self, identity: Identity, cursor: String, limit: i64) -> Result<ItemPage, Error>;
+
+    /// The commits of `project` (its id or its key; one the caller cannot read is NotFound), newest
+    /// `seen_at` first. Each non-empty filter must hold: `pushed_by` (a canonical lowercase uuid),
+    /// `model` (at most [`MAX_MODEL_BYTES`]), `agent_type` and `kind` (at most
+    /// [`MAX_TRAILER_VALUE_BYTES`]) and `repository` (32 lowercase hex digits) equal the column;
+    /// `task` (an item key) is the item the commit's `Task:` names, and `item` (an item key) an item
+    /// whose [`LINK_IMPLEMENTED_BY`] links name the commit. A key of another project, or of no item,
+    /// matches nothing; a value over its cap or malformed is Invalid. Paged as at [`Self::list_items`].
+    #[http(verb = "POST", path = "/tracker/commits", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn commits(
+        &self,
+        identity: Identity,
+        project: String,
+        pushed_by: String,
+        model: String,
+        agent_type: String,
+        kind: String,
+        task: String,
+        item: String,
+        repository: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CommitPage, Error>;
 }

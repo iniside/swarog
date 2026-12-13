@@ -1,12 +1,12 @@
 //! A commit message read for provenance: its subject, the kept trailers and the fields tracker
 //! stores from them. Pure text in, text out; `tracker.commits` only stores the result.
 
-use trackerapi::MAX_MODEL_BYTES;
+use trackerapi::{MAX_MODEL_BYTES, MAX_TRAILER_VALUE_BYTES};
 
 use crate::items::parse_key;
 
 /// The cap of every stored value other than the model.
-pub(crate) const MAX_VALUE_BYTES: usize = 256;
+pub(crate) const MAX_VALUE_BYTES: usize = MAX_TRAILER_VALUE_BYTES;
 
 /// What a commit message says about who made it and under which plan step.
 #[derive(Debug, Default, PartialEq, Eq)]

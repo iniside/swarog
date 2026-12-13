@@ -35,6 +35,7 @@ mod claims;
 mod close_schema;
 mod commit_links;
 mod commit_schema;
+mod commits;
 mod decision_schema;
 mod decision_store;
 mod decisions;
@@ -71,6 +72,8 @@ mod claims_tests;
 mod close_tests;
 #[cfg(test)]
 mod commit_links_tests;
+#[cfg(test)]
+mod commits_tests;
 #[cfg(test)]
 mod review_links_tests;
 #[cfg(test)]

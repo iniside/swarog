@@ -639,6 +639,40 @@ pub fn conformance_my_claims_cursor_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.my_claims(id, filler(len), 0).await })
 }
 
+/// `Items::commits` of `NO_PROJECT` with the `model`, `agent_type`, `kind` and `cursor` given; every
+/// other filter is empty. Past its guards the op answers NotFound for the project.
+fn commits_rejected(model: String, agent_type: String, kind: String, cursor: String) -> bool {
+    invalid(|svc, id| async move {
+        svc.commits(id, NO_PROJECT.into(), String::new(), model, agent_type, kind, String::new(), String::new(), String::new(), cursor, 0)
+            .await
+    })
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::commits`.
+#[doc(hidden)]
+pub fn conformance_commits_model_rejected(len: usize) -> bool {
+    commits_rejected(filler(len), String::new(), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_TRAILER_VALUE_BYTES` on `agent_type`, through `Items::commits`.
+#[doc(hidden)]
+pub fn conformance_commits_agent_type_rejected(len: usize) -> bool {
+    commits_rejected(String::new(), filler(len), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_TRAILER_VALUE_BYTES` on `kind`, through `Items::commits`.
+#[doc(hidden)]
+pub fn conformance_commits_kind_rejected(len: usize) -> bool {
+    commits_rejected(String::new(), String::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::commits`: only the cap is checked before the
+/// project is read, so an at-cap filler reaches the project read and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_commits_cursor_rejected(len: usize) -> bool {
+    commits_rejected(String::new(), String::new(), String::new(), filler(len))
+}
+
 /// `Items::record_decision` on `NO_ITEM` with one field set by `set`; every other field passes its cap.
 fn record_decision_rejected(set: impl FnOnce(&mut RecordDecision)) -> bool {
     let mut write = RecordDecision {

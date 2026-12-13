@@ -13,11 +13,12 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Claim, Comment, CreateResult, Decision, DecisionPage, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    check_key, Claim, Comment, CommitPage, CreateResult, Decision, DecisionPage, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
     MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::claims::check_token;
+use crate::commits::CommitFilter;
 use crate::decision_store;
 use crate::decisions::{decision_of, decision_users, ListDecisions, RecordDecision};
 use crate::item_list::ListItems;
@@ -621,5 +622,23 @@ impl Items for Projects {
 
     async fn my_claims(&self, identity: Identity, cursor: String, limit: i64) -> Result<ItemPage, Error> {
         self.item_my_claims(user(&identity)?, cursor, limit).await
+    }
+
+    async fn commits(
+        &self,
+        identity: Identity,
+        project: String,
+        pushed_by: String,
+        model: String,
+        agent_type: String,
+        kind: String,
+        task: String,
+        item: String,
+        repository: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CommitPage, Error> {
+        let filter = CommitFilter { pushed_by, model, agent_type, kind, task, item, repository };
+        self.commit_page(user(&identity)?, project, filter, cursor, limit).await
     }
 }

@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS tracker.commits (
     CONSTRAINT commits_pkey PRIMARY KEY (repository, signature)
 );
 
+-- The read of `tracker.commits` (`commits.rs`): a project's commits, newest first.
+CREATE INDEX IF NOT EXISTS commits_project_seen_idx
+    ON tracker.commits (project_id, seen_at DESC, repository DESC, signature DESC);
+
 COMMENT ON COLUMN tracker.commits.pushed_by IS 'The pusher loreserver named: the only verified actor.';
 COMMENT ON COLUMN tracker.commits.committed_by IS 'Lore committed-by, stamped by the Lore client: declared, never verified.';
 COMMENT ON COLUMN tracker.commits.created_by IS 'Lore created-by, set by the caller or the Lore client: declared, never verified.';

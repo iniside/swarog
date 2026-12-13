@@ -75,7 +75,7 @@ pub(crate) fn authz(e: Error) -> Error {
 }
 
 /// A Lore repository id as its authz resource names it, or empty (no repository).
-fn is_repository_or_empty(id: &str) -> bool {
+pub(crate) fn is_repository_or_empty(id: &str) -> bool {
     id.is_empty() || (id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
