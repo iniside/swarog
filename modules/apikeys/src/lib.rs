@@ -125,7 +125,17 @@ review.create,review.list,review.get,review.close,review.reopen,review.ready,\
 review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
 review.viewedFiles,review.edit,review.openCounts,\
 lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,\
-lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,lore.users";
+lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,lore.users,\
+accounts.createAgent,accounts.listAgents,accounts.disableAgent,accounts.enableAgent,\
+accounts.deleteAgent,accounts.issueAgentSession,\
+tracker.create,tracker.list,tracker.get,tracker.delete,tracker.setVisibility,\
+tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,\
+tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,\
+tracker.createItem,tracker.listItems,tracker.getItem,tracker.ready,tracker.myClaims,\
+tracker.claim,tracker.renew,tracker.unclaim,tracker.setState,tracker.setFields,\
+tracker.comment,tracker.link,tracker.unlink,tracker.recordDecision,tracker.decisions,\
+tracker.vocabulary,tracker.publicProjects,tracker.publicProject,tracker.publicItems,\
+tracker.publicItem";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[

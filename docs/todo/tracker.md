@@ -90,10 +90,6 @@ _None._
   unknown handle answers Invalid "no user has the handle", a handle-existence check open to any API-key
   holder. Not new (a guest token already allows it); decide whether an anonymous unknown handle should
   match nothing instead.
-- [ ] **The dev client key cannot call the public tracker reads**
-  `DEV_CLIENT_POLICY` in `modules/apikeys/src/lib.rs` lists no `tracker.*` op, so `dev-key-client`
-  gets 403 on the public reads and on `tracker.vocabulary` (lore lists its public ops there). Needed
-  for the F1.11 split proof and F1.10 (roadmap revision 5 numbers).
 
 ### Known limits (tracker-f1-2-items step 7)
 
