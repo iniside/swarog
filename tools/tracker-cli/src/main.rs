@@ -85,6 +85,7 @@ commands:
   mr resolve <id> <comment-id>
   mr approve <id> --head <h> [body]
   mr request-changes <id> --head <h> <body>
+  mr merge <id> [--override <reason>]
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
   unclaim [--claim <item>]
@@ -116,6 +117,8 @@ client in the profile's Lore token slot, which `lore` hands the Lore CLI in LORE
 mr commands act on --repo, else the repository the project links; set-rules writes at the revision it read.
 mr create adopts your open draft of the same source and target (the first push of a branch opens one) instead
 of opening a second. approve and request-changes take the source head `mr show` printed; a moved head is refused.
+mr merge merges and pushes through the Lore CLI in the current directory when review allows it
+(--override first records your override at the source head); the working copy is left on the target.
 mr writes refuse a profile whose key was inherited. adopting leaves the draft's reviewers unless --reviewer is given.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
@@ -183,6 +186,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "request-changes", rest @ ..] => mr::request_changes(ctx, args, rest, out),
         ["mr", "close", rest @ ..] => mr::close(ctx, args, rest, out),
         ["mr", "reopen", rest @ ..] => mr::reopen(ctx, args, rest, out),
+        ["mr", "merge", rest @ ..] => mr::merge(ctx, args, rest, out, &lore::Process),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),
         ["list", rest @ ..] => items::list(ctx, args, rest, out),

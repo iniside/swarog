@@ -1,8 +1,14 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::merge;
+use crate::args;
 use crate::auth::{self, Tokens};
+use crate::lore::Runner;
+use crate::{Ctx, Fail};
 use crate::config::Settings;
 use crate::test_support::{profile, run, stub, Seen, TempDir};
 
@@ -429,6 +435,7 @@ fn every_write_refuses_an_inherited_key() {
         vec!["mr", "request-changes", "mr-4", "--head", HEAD, "x"],
         vec!["mr", "close", "mr-4"],
         vec!["mr", "reopen", "mr-4"],
+        vec!["mr", "merge", "mr-4"],
         vec!["mr", "set-rules", "--repo", REPO, "--review", "off"],
     ] {
         let (code, _, err) = run(&dir.env(), &argv);
@@ -436,4 +443,180 @@ fn every_write_refuses_an_inherited_key() {
         assert!(err.contains("tracker profile set-key"), "{argv:?}: {err}");
     }
     assert!(seen.try_recv().is_err(), "no request is sent");
+}
+
+const MERGE_HEAD: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+const ALLOWED: &str = r#"{"merge_request":{"id":"mr-1","number":7,"source_branch":"feature","target_branch":"main","source_head":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","state":"open","draft":0},"reviewers":[],"approvals":1,"comments":[],"next_cursor":"","merge_allowed":true,"merge_blockers":[]}"#;
+const BLOCKED: &str = r#"{"merge_request":{"id":"mr-1","number":7,"source_branch":"feature","target_branch":"main","source_head":"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","state":"open","draft":0},"reviewers":[],"approvals":0,"comments":[],"next_cursor":"","merge_allowed":false,"merge_blockers":["a reviewer requested changes","1 approval required, 0 given"]}"#;
+const OVERRIDDEN: &str = r#"{"id":"c9","body":"merged despite changes requested"}"#;
+
+/// One Lore command the runner was asked to start, as its argument words.
+struct LoreCall {
+    args: String,
+    env: Vec<(String, String)>,
+    remove: Vec<String>,
+}
+
+/// Answers each Lore command in turn with a scripted exit code and stdout.
+struct Scripted {
+    answers: RefCell<VecDeque<(i32, String)>>,
+    calls: RefCell<Vec<LoreCall>>,
+}
+
+impl Scripted {
+    fn new(answers: Vec<(i32, String)>) -> Self {
+        Scripted { answers: RefCell::new(answers.into()), calls: RefCell::new(Vec::new()) }
+    }
+
+    fn answer(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> (i32, String) {
+        assert_eq!(program, "lore");
+        let env = env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        let remove = remove.iter().map(|name| name.to_string()).collect();
+        self.calls.borrow_mut().push(LoreCall { args: args.join(" "), env, remove });
+        self.answers.borrow_mut().pop_front().expect("an unscripted lore command")
+    }
+
+    fn commands(&self) -> Vec<String> {
+        self.calls.borrow().iter().map(|call| call.args.clone()).collect()
+    }
+}
+
+impl Runner for Scripted {
+    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail> {
+        Ok(self.answer(program, args, env, remove).0)
+    }
+
+    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<(i32, String), Fail> {
+        Ok(self.answer(program, args, env, remove))
+    }
+}
+
+/// `lore branch info` output as v0.15.0 prints it, with its colour codes.
+fn info(latest: &str) -> (i32, String) {
+    (0, format!("Branch: x\n  \u{1b}[1mID: \u{1b}[0mb-1\n  \u{1b}[1mLatest: \u{1b}[0m{latest}\n  \u{1b}[1mRemote Latest: \u{1b}[0mremote\n"))
+}
+
+fn ok() -> (i32, String) {
+    (0, String::new())
+}
+
+/// `caller` with a fresh Lore session in the profile's Lore slot.
+fn lore_caller(base: &str) -> TempDir {
+    let dir = caller(base);
+    let store = dir.store();
+    let mut me = store.profile("me").unwrap().unwrap();
+    me.lore_client_id = "lore-cli".into();
+    store.save_profile("me", &me).unwrap();
+    let tokens = Tokens { access_token: "lore-access".into(), refresh_token: None, expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "me", auth::Slot::Lore, &tokens).unwrap();
+    dir
+}
+
+/// Runs `tracker <argv>` through `mr merge` with the scripted runner.
+fn merge_with(dir: &TempDir, argv: &[&str], runner: &Scripted) -> (Result<(), Fail>, String) {
+    let env = dir.env();
+    let argv: Vec<String> = argv.iter().map(|arg| arg.to_string()).collect();
+    let args = args::parse(&argv).unwrap();
+    let ctx = Ctx { env: &env, json: args.json, profile: args.profile.clone() };
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    let mut out = Vec::new();
+    let result = merge(&ctx, &args, &words[2..], &mut out, runner);
+    (result, String::from_utf8(out).unwrap())
+}
+
+fn refusal(result: Result<(), Fail>) -> String {
+    match result {
+        Err(Fail::Failed { message, .. }) => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+const SIX: [&str; 6] = ["branch info feature", "branch switch main", "branch info main", "branch merge start feature", "branch info main", "push"];
+
+#[test]
+fn an_allowed_merge_runs_the_six_lore_commands_in_order() {
+    let (base, seen) = stub(vec![(200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let (result, out) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
+    assert_eq!(result, Ok(()));
+    assert!(out.contains("merged feature into main at t-2 and pushed"), "{out}");
+    assert_eq!(runner.commands(), SIX);
+    for call in runner.calls.borrow().iter() {
+        assert_eq!(call.env, vec![("LORE_IDENTITY_TOKEN".to_string(), "lore-access".to_string())]);
+        assert_eq!(call.remove, vec!["LORE_ACCESS_TOKEN".to_string()]);
+    }
+    let get = seen.recv().unwrap();
+    assert_eq!(get.line, post("/review/merge-requests/mr-1/get"));
+    assert!(seen.try_recv().is_err(), "one read, no other request");
+}
+
+#[test]
+fn a_blocked_merge_prints_the_blockers_and_runs_no_lore() {
+    let (base, _seen) = stub(vec![(200, BLOCKED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
+    let message = refusal(result);
+    assert!(message.contains("a reviewer requested changes; 1 approval required, 0 given"), "{message}");
+    assert!(runner.commands().is_empty());
+}
+
+#[test]
+fn override_posts_at_the_shown_head_then_rereads_and_merges() {
+    let (base, seen) = stub(vec![(200, BLOCKED), (200, OVERRIDDEN), (200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--override", "only nits left"], &runner);
+    assert_eq!(result, Ok(()));
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
+    let overridden = seen.recv().unwrap();
+    assert_eq!(overridden.line, post("/review/merge-requests/mr-1/override"));
+    assert_eq!(body(&overridden), json!({ "head": MERGE_HEAD, "reason": "only nits left" }));
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
+    assert_eq!(runner.commands(), SIX);
+}
+
+#[test]
+fn a_local_source_ahead_of_the_reviewed_head_is_refused_before_the_switch() {
+    let (base, _seen) = stub(vec![(200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![info("b2b2")]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
+    let message = refusal(result);
+    assert!(message.contains("local source has unreviewed revisions"), "{message}");
+    assert_eq!(runner.commands(), ["branch info feature"]);
+}
+
+#[test]
+fn branch_info_without_a_latest_line_is_refused() {
+    let (base, _seen) = stub(vec![(200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![(0, "  Remote Latest: a1a1\n".to_string())]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
+    let message = refusal(result);
+    assert!(message.contains("printed no Latest line"), "{message}");
+    assert_eq!(runner.commands(), ["branch info feature"]);
+}
+
+#[test]
+fn a_merge_that_leaves_the_target_unchanged_is_not_pushed() {
+    let (base, _seen) = stub(vec![(200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-1")]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
+    let message = refusal(result);
+    assert!(message.contains("merge has conflicts: resolve, commit, then tracker lore -- push"), "{message}");
+    assert_eq!(runner.commands(), SIX[..5]);
+}
+
+#[test]
+fn a_failing_branch_merge_stops_before_the_push() {
+    let (base, _seen) = stub(vec![(200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), (1, String::new())]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
+    let message = refusal(result);
+    assert!(message.contains("`lore branch merge start feature` exited 1"), "{message}");
+    assert_eq!(runner.commands(), SIX[..4]);
 }

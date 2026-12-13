@@ -1,7 +1,7 @@
 //! Merge requests over the `review.*` ops: the reads `mr list`, `mr show` and `mr rules`, and the writes
 //! `mr set-rules`, `create`, `ready`, `edit`, `reviewers`, `comment`, `resolve`, `approve`,
-//! `request-changes`, `close` and `reopen`; every write but `set-rules` refuses a profile whose key was
-//! inherited. A repository is `--repo <id>`, else the repository the selected project links (`tracker.get`).
+//! `request-changes`, `close`, `reopen` and `merge`; every write but `set-rules` refuses a profile whose key
+//! was inherited. `merge` checks review's gate, then merges and pushes through the Lore CLI. A repository is `--repo <id>`, else the repository the selected project links (`tracker.get`).
 
 use serde_json::{json, Value};
 
@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use crate::args::{self, Args};
 use crate::config::require_own_key;
 use crate::http::Session;
+use crate::lore::{self, Runner, REMOVED_VARS, TOKEN_VAR};
 use crate::projects;
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
@@ -480,6 +481,116 @@ fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mu
         reviewer["rounds"].as_i64().unwrap_or(0)
     );
     emit(ctx, out, &rendered, &json!({ "id": id, "reviewer": reviewer }))
+}
+
+/// `tracker mr merge <id> [--override <reason>]`: merges when review's gate allows it (`merge_allowed`, with
+/// `merge_blockers` printed when not). `--override` first records the author's override at the shown source
+/// head. The merge runs in the current directory's Lore working copy, which is left on the target; review
+/// marks the merge request merged when the push arrives, and this command does not wait for that.
+pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
+    args.only(&["override"])?;
+    let id = args::one_word(rest, "a merge request id")?;
+    let reason = args.value("override")?;
+    let session = own_session(ctx)?;
+    let mut view = get(&session, id, "", 1)?;
+    if let Some(reason) = reason {
+        let head = text(&view["merge_request"], "source_head");
+        let request = json!({ "head": head, "reason": reason });
+        session.call(route("review.overrideReview"), &[("id", id)], Some(&request)).map_err(|fail| head_conflict(fail, id))?;
+        view = get(&session, id, "", 1)?;
+    }
+    if !view["merge_allowed"].as_bool().unwrap_or(false) {
+        let blockers: Vec<&str> = view["merge_blockers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        return Err(Fail::failed(format!("merge not allowed: {}", blockers.join("; "))));
+    }
+    let merge_request = &view["merge_request"];
+    let (source, target, head) = (text(merge_request, "source_branch"), text(merge_request, "target_branch"), text(merge_request, "source_head"));
+    let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+    let local = steps.latest(&source)?;
+    if local != head {
+        return Err(Fail::failed(format!(
+            "local source has unreviewed revisions: {source} is at {local}, the reviewed head is {head}"
+        )));
+    }
+    steps.run(&["branch", "switch", &target])?;
+    let before = steps.latest(&target)?;
+    steps.run(&["branch", "merge", "start", &source])?;
+    let after = steps.latest(&target)?;
+    if after == before {
+        return Err(Fail::failed(format!(
+            "merge has conflicts: resolve, commit, then tracker lore -- push ({target} is still at {before})"
+        )));
+    }
+    steps.run(&["push"])?;
+    let rendered = format!(
+        "merged {source} into {target} at {after} and pushed; review marks !{} merged when the push arrives",
+        merge_request["number"].as_i64().unwrap_or(0)
+    );
+    emit(ctx, out, &rendered, &json!({ "id": id, "source": source, "target": target, "source_head": head, "merged": after }))
+}
+
+/// The Lore CLI as the profile's agent, one command at a time; a non-zero exit stops the sequence.
+struct LoreSteps<'a> {
+    runner: &'a dyn Runner,
+    program: String,
+    token: String,
+}
+
+impl LoreSteps<'_> {
+    fn env(&self) -> [(&str, &str); 1] {
+        [(TOKEN_VAR, self.token.as_str())]
+    }
+
+    fn run(&self, words: &[&str]) -> Result<(), Fail> {
+        let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        match self.runner.run(&self.program, &args, &self.env(), REMOVED_VARS)? {
+            0 => Ok(()),
+            code => Err(stopped(words, code)),
+        }
+    }
+
+    /// The Latest revision `lore branch info <branch>` prints; a missing line is a refusal.
+    fn latest(&self, branch: &str) -> Result<String, Fail> {
+        let words = ["branch", "info", branch];
+        let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        let (code, stdout) = self.runner.capture(&self.program, &args, &self.env(), REMOVED_VARS)?;
+        if code != 0 {
+            return Err(stopped(&words, code));
+        }
+        latest_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {branch}` printed no Latest line")))
+    }
+}
+
+fn stopped(words: &[&str], code: i32) -> Fail {
+    Fail::failed(format!("`lore {}` exited {code}; the merge stopped there", words.join(" ")))
+}
+
+/// The value of the `  Latest: <revision>` line of `lore branch info` (lore-client
+/// src/cli/commands/branch.rs:736-745, v0.15.0), its colour codes removed; `Remote Latest:` is not it.
+fn latest_line(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(without_escapes)
+        .find_map(|line| line.trim().strip_prefix("Latest:").map(|value| value.trim().to_string()))
+        .filter(|value| !value.is_empty())
+}
+
+/// The line without its ANSI CSI sequences (`ESC [ ... letter`).
+fn without_escapes(line: &str) -> String {
+    let mut kept = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            kept.push(c);
+        } else if chars.next() == Some('[') {
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        }
+    }
+    kept
 }
 
 #[cfg(test)]

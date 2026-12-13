@@ -24,8 +24,6 @@ pub trait Runner {
     /// Runs with inherited stdio; the child's exit code.
     fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail>;
     /// Runs with stdout captured and stderr inherited; the exit code and stdout.
-    // Called by plan step 12.
-    #[allow(dead_code)]
     fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<(i32, String), Fail>;
 }
 
