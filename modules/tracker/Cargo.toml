@@ -46,7 +46,8 @@ anyhow = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = { workspace = true }
+# A commit row's trailer block is stored as jsonb (commit_links.rs).
+serde_json = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }
-serde_json = { workspace = true }

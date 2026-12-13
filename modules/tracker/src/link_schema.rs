@@ -7,7 +7,9 @@
 //!
 //! Lock order of a write: the users, its item's project row `FOR KEY SHARE`, the item row, then the
 //! project rows of the items it links to `FOR KEY SHARE` in id order. `tracker.delete_project` takes its
-//! row `FOR UPDATE`, which waits for every such write, so no link outlives the items it joins.
+//! row `FOR UPDATE`, which waits for every such write, so no link outlives the items it joins. A
+//! delivery then writes its commit rows (`commit_schema.rs`) in the same order: the pusher, the project
+//! `FOR KEY SHARE`, the task items `FOR KEY SHARE` in id order, then the rows.
 
 pub(crate) const LINK_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker.comments (

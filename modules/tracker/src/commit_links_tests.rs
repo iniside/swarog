@@ -392,3 +392,145 @@ async fn authz_down_commits_nothing_and_the_redelivery_closes() {
     assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1));
     assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, Some(ALICE))]);
 }
+
+
+/// Every `tracker.commits` row as JSON, by `ref`; `seen_at` left out, `committed_at` in microseconds.
+async fn commit_rows() -> Vec<serde_json::Value> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT (to_jsonb(c) - 'seen_at' - 'committed_at' \
+           || jsonb_build_object('committed_at', (extract(epoch FROM c.committed_at) * 1000000)::bigint))::text \
+         FROM tracker.commits c ORDER BY c.ref",
+    )
+    .fetch_all(&pool().await)
+    .await
+    .unwrap();
+    rows.iter().map(|r| serde_json::from_str(r).unwrap()).collect()
+}
+
+fn field<'a>(row: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    &row[name]
+}
+
+const SIGNED: &str = "feat(tracker): a marmot (some-plan step 4a)\n\nBody that names SWG-2.\n\nTask: SWG-1\nAgent: core-implementer\nKind: review-fix\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_x";
+
+fn read_rev(signature: &str, message: &str) -> PushedRevision {
+    PushedRevision {
+        signature: signature.into(),
+        message: message.into(),
+        committed_at: Some(1_700_000_000_123_456),
+        committed_by: Some("lore-committer".into()),
+        created_by: Some("lore-creator".into()),
+        metadata_read: true,
+    }
+}
+
+#[tokio::test]
+async fn a_push_writes_a_commit_row_per_revision_and_a_redelivery_or_a_second_branch_adds_none() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 2).await;
+    let project_id = f.row("SWG").await.unwrap().id;
+    let event = pushed(REPO, vec![read_rev(SIG1, SIGNED), rev(SIG2, "")], false, Some(ALICE));
+    deliver_pushed(event.clone()).await;
+    let rows = commit_rows().await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0],
+        serde_json::json!({
+            "project_id": project_id,
+            "repository": REPO,
+            "signature": SIG1,
+            "branch": BRANCH,
+            "pushed_by": ALICE,
+            "committed_by": "lore-committer",
+            "created_by": "lore-creator",
+            "committed_at": 1_700_000_000_123_456_i64,
+            "subject": "feat(tracker): a marmot (some-plan step 4a)",
+            "model": "Claude Opus 5.5",
+            "agent_type": "core-implementer",
+            "session": "https://claude.ai/code/session_x",
+            "kind": "review-fix",
+            "task_key": "SWG-1",
+            "task_item": items[0].id,
+            "plan": "some-plan",
+            "step": "4a",
+            "trailers": [
+                ["Task", "SWG-1"],
+                ["Agent", "core-implementer"],
+                ["Kind", "review-fix"],
+                ["Co-Authored-By", "Claude Opus 5.5 <noreply@anthropic.com>"],
+                ["Claude-Session", "https://claude.ai/code/session_x"]
+            ],
+            "metadata_read": true,
+            "ref": revision(SIG1),
+        })
+    );
+    for name in ["committed_by", "created_by", "committed_at", "subject", "model", "task_key", "task_item", "plan", "step"] {
+        assert!(field(&rows[1], name).is_null(), "{name} of an unread revision");
+    }
+    assert_eq!(field(&rows[1], "trailers"), &serde_json::json!([]));
+    assert_eq!(field(&rows[1], "metadata_read"), &serde_json::json!(false));
+
+    deliver_pushed(event.clone()).await;
+    let mut elsewhere = on_work_branch(event);
+    elsewhere.branch = "22222222222222222222222222222222".into();
+    elsewhere.revisions[0].message = "another message".into();
+    deliver_pushed(elsewhere).await;
+    let again = commit_rows().await;
+    assert_eq!(again[0], rows[0], "a redelivery or a second branch leaves the row, its first branch included");
+    assert_eq!(again.len(), 2);
+    let seen: i64 = sqlx::query_scalar("SELECT count(DISTINCT seen_at) FROM tracker.commits").fetch_one(&pool().await).await.unwrap();
+    assert_eq!(seen, 1, "seen_at is the first delivery's");
+}
+
+#[tokio::test]
+async fn an_unlinked_repository_writes_no_commit_row_and_another_projects_task_is_no_item() {
+    let f = fixture().await;
+    let _items = project(&f, "SWG", REPO, 1).await;
+    let _other = project(&f, "OTH", OTHER_REPO, 1).await;
+    deliver_pushed(pushed("abababababababababababababababab", vec![read_rev(SIG1, SIGNED)], false, Some(ALICE))).await;
+    assert_eq!(commit_rows().await, Vec::<serde_json::Value>::new());
+    deliver_pushed(pushed(REPO, vec![read_rev(SIG1, "a change\n\nTask: OTH-1")], false, Some(ALICE))).await;
+    let rows = commit_rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "task_key"), &serde_json::json!("OTH-1"));
+    assert!(field(&rows[0], "task_item").is_null(), "a key of another project names no item");
+}
+
+#[tokio::test]
+async fn a_tombstoned_pusher_is_stored_null_and_the_purge_clears_a_pusher() {
+    let f = fixture().await;
+    let _items = project(&f, "SWG", REPO, 1).await;
+    let pool = pool().await;
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(BOB).execute(&pool).await.unwrap();
+    deliver_pushed(pushed(REPO, vec![read_rev(SIG1, SIGNED)], false, Some(BOB))).await;
+    assert!(field(&commit_rows().await[0], "pushed_by").is_null(), "a purged pusher is not written");
+
+    deliver_pushed(pushed(REPO, vec![read_rev(SIG2, SIGNED)], false, Some(ALICE))).await;
+    assert_eq!(field(&commit_rows().await[1], "pushed_by"), &serde_json::json!(ALICE));
+    let mut tx = pool.begin().await.unwrap();
+    let event = accountsevents::UserDeleted { user_id: ALICE.into(), handle: "Gone#0000".into() };
+    on_user_deleted(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    sweep_tx(&mut tx, 1000).await.unwrap();
+    tx.commit().await.unwrap();
+    let rows = commit_rows().await;
+    assert!(rows.iter().all(|r| field(r, "pushed_by").is_null()), "the sweep clears the pusher: {rows:?}");
+    assert_eq!(field(&rows[1], "model"), &serde_json::json!("Claude Opus 5.5"), "and nothing else");
+}
+
+#[tokio::test]
+async fn a_row_whose_metadata_was_not_read_is_filled_by_a_later_delivery_that_read_it() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 1).await;
+    deliver_pushed(pushed(REPO, vec![rev(SIG1, "")], true, Some(ALICE))).await;
+    let first = commit_rows().await;
+    assert_eq!(field(&first[0], "metadata_read"), &serde_json::json!(false));
+    deliver_pushed(on_work_branch(pushed(REPO, vec![read_rev(SIG1, SIGNED)], false, Some(BOB)))).await;
+    let filled = commit_rows().await;
+    assert_eq!(field(&filled[0], "metadata_read"), &serde_json::json!(true));
+    assert_eq!(field(&filled[0], "task_item"), &serde_json::json!(items[0].id));
+    assert_eq!(field(&filled[0], "committed_by"), &serde_json::json!("lore-committer"));
+    assert_eq!(field(&filled[0], "pushed_by"), &serde_json::json!(ALICE), "the first pusher stays");
+    // A row already read is not filled again.
+    deliver_pushed(pushed(REPO, vec![read_rev(SIG1, "other subject")], false, Some(ALICE))).await;
+    assert_eq!(commit_rows().await, filled);
+}

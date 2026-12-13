@@ -4,9 +4,10 @@
 //! of that user left, so a user with more rows is finished by later fires. An item change bumps the
 //! item's `version` and writes a `purge` history row with a NULL actor that names the field
 //! cleared, never the id; `clear-item-deleted` and `clear-history-deleted` also set the column's
-//! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's, link's or decision's column (and
-//! the mark) with no item version or history: a NULL author, link creator, decision recorder or decider
-//! already reads as deleted.
+//! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's, link's, decision's or commit's column (and
+//! the mark) with no item version or history, picking rows by `ctid` since `tracker.commits` has no `id`:
+//! a NULL author, link creator, decision recorder, decider or pusher already reads as deleted. A row a
+//! concurrent write moved between the pick and the update is left to a later fire.
 //! `release-claim` releases a claim held by or for the user whole (no `claimed_for_deleted` mark):
 //! it clears every claim column and reopens the item, its history row naming the state, the claim
 //! users and the claim model it cleared with their previous values as `unclaim`'s `item_changes` does,
@@ -40,7 +41,8 @@ LANGUAGE sql IMMUTABLE AS $$
            (17, 'item_history', 'claimed_for', 'null-history-key'),
            (18, 'decisions', 'recorded_by', 'clear-row'),
            (19, 'decisions', 'on_behalf_of', 'clear-row-deleted'),
-           (20, 'decisions', 'decided_by', 'clear-row')
+           (20, 'decisions', 'decided_by', 'clear-row'),
+           (21, 'commits', 'pushed_by', 'clear-row')
 $$;
 
 -- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].
@@ -111,7 +113,7 @@ BEGIN
             USING p_users, p_users::text[], p_limit;
     ELSIF p_action IN ('clear-row', 'clear-row-deleted') THEN
         EXECUTE format(
-            'UPDATE tracker.%I SET %I = NULL%s WHERE id IN (SELECT id FROM tracker.%I WHERE %s ORDER BY id LIMIT $3)',
+            'UPDATE tracker.%I SET %I = NULL%s WHERE ctid = ANY (ARRAY(SELECT ctid FROM tracker.%I WHERE %s ORDER BY ctid LIMIT $3))',
             p_tbl, p_col,
             CASE WHEN p_action = 'clear-row-deleted' THEN format(', %I = true', p_col || '_deleted') ELSE '' END,
             p_tbl, v_where)

@@ -3,6 +3,7 @@ use sqlx::PgPool;
 
 use crate::claim_schema::CLAIM_DDL;
 use crate::close_schema::CLOSE_DDL;
+use crate::commit_schema::COMMIT_DDL;
 use crate::decision_schema::DECISION_DDL;
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
@@ -307,6 +308,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(LIST_DDL)
         .sql(CLAIM_DDL)
         .sql(CLOSE_DDL)
+        .sql(COMMIT_DDL)
         .sql(PURGE_DDL)
         .sql(VOCABULARY_DDL)
         .index(
@@ -397,6 +399,16 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
             "tracker.close_intents_branch_idx",
             "CREATE INDEX close_intents_branch_idx ON tracker.close_intents (repository, branch) WHERE applied_at IS NULL",
         )
+        // The filters and the newest-first paging of the commits read.
+        .index(
+            "tracker.commits_project_seen_idx",
+            "CREATE INDEX commits_project_seen_idx ON tracker.commits (project_id, seen_at DESC, repository, signature)",
+        )
+        .index("tracker.commits_model_idx", "CREATE INDEX commits_model_idx ON tracker.commits (model)")
+        .index("tracker.commits_agent_type_idx", "CREATE INDEX commits_agent_type_idx ON tracker.commits (agent_type)")
+        .index("tracker.commits_task_item_idx", "CREATE INDEX commits_task_item_idx ON tracker.commits (task_item)")
+        .index("tracker.commits_pushed_by_idx", "CREATE INDEX commits_pushed_by_idx ON tracker.commits (pushed_by)")
+        .index("tracker.commits_ref_idx", "CREATE INDEX commits_ref_idx ON tracker.commits (ref)")
         .sql(VOCABULARY_SEED_DDL)
         .run()
         .await?;

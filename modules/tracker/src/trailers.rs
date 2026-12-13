@@ -66,7 +66,7 @@ pub(crate) fn parse(message: &str) -> Provenance {
 }
 
 /// `value` cut to at most `max` bytes on a char boundary.
-fn cut(value: &str, max: usize) -> String {
+pub(crate) fn cut(value: &str, max: usize) -> String {
     if value.len() <= max {
         return value.to_string();
     }

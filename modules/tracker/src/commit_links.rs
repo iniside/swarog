@@ -13,6 +13,9 @@
 //! the revision reaches the default branch or a merge request of its branch merges
 //! (`review_links.rs`). An applied intent is never applied again, so an item a human reopened stays
 //! open under a redelivery or a rewind.
+//!
+//! The same transaction writes a `tracker.commits` row per revision ([`commits_tx`], `commit_schema.rs`):
+//! its pusher, Lore metadata and the declared provenance its message's trailers carry.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -27,6 +30,15 @@ use trackerapi::{AUTHZ_KIND, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_LORE_REVISION, 
 use crate::items::parse_key;
 use crate::links::mentioned;
 use crate::service::holds;
+use crate::trailers::{self, cut, MAX_VALUE_BYTES};
+
+/// The cap of a commit row's `trailers` as compact JSON; a longer block is stored as `[]`, under
+/// `commits_trailers_check`'s 8192 bytes of jsonb text.
+const MAX_TRAILERS_JSON_BYTES: usize = 4096;
+
+/// The latest `committed_at` a commit row stores, in microseconds (9999-12-31T23:59:59.999999Z); a
+/// value outside 0 to this is stored NULL.
+const MAX_COMMITTED_AT_MICROS: i64 = 253_402_300_799_999_999;
 
 /// The closing keywords, lowercase (plan decision 5).
 const KEYWORDS: [&str; 9] = ["fix", "fixes", "fixed", "close", "closes", "closed", "resolve", "resolves", "resolved"];
@@ -56,6 +68,7 @@ pub(crate) fn on_branch_pushed<'a>(
             false => None,
         };
         link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
+        commits_tx(conn, &e.repository, &e.branch, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
         intents_tx(conn, &e.repository, &e.branch, &e.revisions, closer.as_ref()).await.map(drop).map_err(BusError::transport)
     })
 }
@@ -75,6 +88,7 @@ pub(crate) fn on_branch_created<'a>(
             false => None,
         };
         link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
+        commits_tx(conn, &e.repository, &e.branch, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
         intents_tx(conn, &e.repository, &e.branch, &e.revisions, closer.as_ref()).await.map(drop).map_err(BusError::transport)
     })
 }
@@ -376,6 +390,152 @@ pub(crate) async fn link_tx(
         ns.extend(named_ns);
     }
     ref_links_tx(conn, repository, OBJECT_LORE_REVISION, "commit", &refs, &keys, &ns, pushed_by).await
+}
+
+/// Writes a `tracker.commits` row (`commit_schema.rs`) per revision of `revisions` whose value is
+/// [`is_revision_ref`], in the project linked to `repository` (none without one), its fields parsed by
+/// [`trailers::parse`]; `task_item` is the item its `Task:` names in that project. Lock order: the
+/// pusher (`tracker.lock_users`; a purged one is stored NULL), the project `FOR KEY SHARE`, the task
+/// items `FOR KEY SHARE` in id order, then the rows. A row already there is left, unless it was written
+/// with `metadata_read` false and this delivery read the metadata: then its declared fields are filled.
+/// Answers the rows written or filled.
+pub(crate) async fn commits_tx(
+    conn: &mut PgConnection,
+    repository: &str,
+    branch: &str,
+    revisions: &[PushedRevision],
+    pushed_by: Option<&str>,
+) -> Result<u64, sqlx::Error> {
+    let mut seen = HashSet::new();
+    let revisions: Vec<&PushedRevision> = revisions
+        .iter()
+        .filter(|r| usable(&r.signature) && is_revision_ref(&format!("{repository}:{}", r.signature)))
+        .filter(|r| seen.insert(r.signature.as_str()))
+        .collect();
+    if revisions.is_empty() {
+        return Ok(0);
+    }
+    let mut pusher = pushed_by.filter(|by| is_user_id(by));
+    if let Some(by) = pusher {
+        let purged: Option<String> =
+            sqlx::query_scalar("SELECT tracker.lock_users(ARRAY[$1::uuid])::text").bind(by).fetch_one(&mut *conn).await?;
+        if purged.is_some() {
+            pusher = None;
+        }
+    }
+    let project: Option<(String, String)> =
+        sqlx::query_as("SELECT id::text, key FROM tracker.projects WHERE repository = $1 FOR KEY SHARE")
+            .bind(repository)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some((project, key)) = project else {
+        return Ok(0);
+    };
+    let parsed: Vec<trailers::Provenance> = revisions.iter().map(|r| trailers::parse(&r.message)).collect();
+    let in_project = |task: &str| parse_key(task).filter(|(k, _)| *k == key).map(|(_, n)| n);
+    let ns: Vec<i64> = parsed.iter().filter_map(|p| p.task.as_deref().and_then(in_project)).collect();
+    let tasks: Vec<(String, i64)> = match ns.is_empty() {
+        true => Vec::new(),
+        false => {
+            sqlx::query_as(
+                "SELECT id::text, n FROM tracker.items WHERE project_id = $1::uuid AND n = ANY($2) ORDER BY id FOR KEY SHARE",
+            )
+            .bind(&project)
+            .bind(&ns)
+            .fetch_all(&mut *conn)
+            .await?
+        }
+    };
+    let declared = |value: &Option<String>| value.as_deref().filter(|v| !v.is_empty()).map(|v| cut(v, MAX_VALUE_BYTES));
+    let mut c = CommitColumns::default();
+    for (revision, p) in revisions.iter().zip(&parsed) {
+        let task_n = p.task.as_deref().and_then(in_project);
+        let trailers = serde_json::to_string(&p.trailers).unwrap_or_else(|_| "[]".into());
+        let trailers = match trailers.len() <= MAX_TRAILERS_JSON_BYTES {
+            true => trailers,
+            false => {
+                tracing::warn!(repository, trailers_len = trailers.len(), "tracker: a commit's trailer block over the cap is stored empty");
+                "[]".into()
+            }
+        };
+        c.signature.push(revision.signature.clone());
+        c.committed_by.push(declared(&revision.committed_by));
+        c.created_by.push(declared(&revision.created_by));
+        c.committed_at.push(revision.committed_at.filter(|at| (0..=MAX_COMMITTED_AT_MICROS).contains(at)));
+        c.subject.push(Some(p.subject.clone()).filter(|s| !s.is_empty()));
+        c.model.push(p.model.clone());
+        c.agent_type.push(p.agent_type.clone().filter(|v| !v.is_empty()));
+        c.session.push(p.session.clone().filter(|v| !v.is_empty()));
+        c.kind.push(p.kind.clone().filter(|v| !v.is_empty()));
+        c.task_key.push(p.task.clone());
+        c.task_item.push(task_n.and_then(|n| tasks.iter().find(|(_, m)| *m == n)).map(|(id, _)| id.clone()));
+        c.plan.push(p.plan.clone().filter(|v| !v.is_empty()));
+        c.step.push(p.step.clone().filter(|v| !v.is_empty()));
+        c.trailers.push(trailers);
+        c.metadata_read.push(revision.metadata_read);
+    }
+    let branch = is_lore_id(branch).then_some(branch);
+    let written = sqlx::query(
+        "INSERT INTO tracker.commits (project_id, repository, signature, branch, pushed_by, committed_by, created_by, \
+           committed_at, subject, model, agent_type, session, kind, task_key, task_item, plan, step, trailers, metadata_read) \
+         SELECT $1::uuid, $2, m.signature, $3, $4::uuid, m.committed_by, m.created_by, \
+           'epoch'::timestamptz + (m.at / 1000000) * interval '1 second' + (m.at % 1000000) * interval '1 microsecond', \
+           m.subject, m.model, m.agent_type, m.session, m.kind, m.task_key, m.task_item::uuid, m.plan, m.step, \
+           m.trailers::jsonb, m.metadata_read \
+         FROM unnest($5::text[], $6::text[], $7::text[], $8::bigint[], $9::text[], $10::text[], $11::text[], $12::text[], \
+                     $13::text[], $14::text[], $15::text[], $16::text[], $17::text[], $18::text[], $19::boolean[]) \
+           AS m(signature, committed_by, created_by, at, subject, model, agent_type, session, kind, task_key, task_item, \
+                plan, step, trailers, metadata_read) \
+         ON CONFLICT (repository, signature) DO UPDATE SET committed_by = EXCLUDED.committed_by, \
+           created_by = EXCLUDED.created_by, committed_at = EXCLUDED.committed_at, subject = EXCLUDED.subject, \
+           model = EXCLUDED.model, agent_type = EXCLUDED.agent_type, session = EXCLUDED.session, kind = EXCLUDED.kind, \
+           task_key = EXCLUDED.task_key, task_item = EXCLUDED.task_item, plan = EXCLUDED.plan, step = EXCLUDED.step, \
+           trailers = EXCLUDED.trailers, metadata_read = true \
+         WHERE NOT tracker.commits.metadata_read AND EXCLUDED.metadata_read AND tracker.commits.project_id = EXCLUDED.project_id",
+    )
+    .bind(&project)
+    .bind(repository)
+    .bind(branch)
+    .bind(pusher)
+    .bind(&c.signature)
+    .bind(&c.committed_by)
+    .bind(&c.created_by)
+    .bind(&c.committed_at)
+    .bind(&c.subject)
+    .bind(&c.model)
+    .bind(&c.agent_type)
+    .bind(&c.session)
+    .bind(&c.kind)
+    .bind(&c.task_key)
+    .bind(&c.task_item)
+    .bind(&c.plan)
+    .bind(&c.step)
+    .bind(&c.trailers)
+    .bind(&c.metadata_read)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    Ok(written)
+}
+
+/// The per-revision columns of a [`commits_tx`] insert, one array each.
+#[derive(Default)]
+struct CommitColumns {
+    signature: Vec<String>,
+    committed_by: Vec<Option<String>>,
+    created_by: Vec<Option<String>>,
+    committed_at: Vec<Option<i64>>,
+    subject: Vec<Option<String>>,
+    model: Vec<Option<String>>,
+    agent_type: Vec<Option<String>>,
+    session: Vec<Option<String>>,
+    kind: Vec<Option<String>>,
+    task_key: Vec<Option<String>>,
+    task_item: Vec<Option<String>>,
+    plan: Vec<Option<String>>,
+    step: Vec<Option<String>>,
+    trailers: Vec<String>,
+    metadata_read: Vec<bool>,
 }
 
 /// `implemented-by` links from each item `(keys[i], ns[i])` of the project linked to `repository` to the

@@ -8,8 +8,8 @@ use sqlx::PgPool;
 use crate::purge::{sweep_tx, PER_FIRE};
 use crate::test_support::{fixture, ALICE, BOB, CAROL};
 
-/// A uuid column that holds no user: row ids, the rows a row belongs to, and a claim's token.
-const NOT_A_USER: [&str; 5] = ["id", "project_id", "item_id", "area_id", "claim_token"];
+/// A uuid column that holds no user: row ids, the rows a row belongs to, a claim's token and a commit's task.
+const NOT_A_USER: [&str; 6] = ["id", "project_id", "item_id", "area_id", "claim_token", "task_item"];
 
 /// The one uuid column holding a user the sweep leaves: the tombstone itself.
 const TOMBSTONE: (&str, &str) = ("purged_users", "user_id");
@@ -195,6 +195,12 @@ async fn plant(pool: &PgPool, rows: i64) {
             "INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of)              SELECT gen_random_uuid(), 'item', id::text, 'relates', 'external', 'x' || n, 'manual', '{who}', '{who}'              FROM tracker.items WHERE title LIKE '{title}'"
         ))
         .await;
+        if who == BOB {
+            run(pool, format!(
+                "INSERT INTO tracker.commits (project_id, repository, signature, pushed_by, trailers, metadata_read)                  SELECT '{big}', '0123456789abcdef0123456789abcdef', lpad(to_hex(n), 64, '0'), '{who}', '[]', true                  FROM tracker.items WHERE title LIKE '{title}'"
+            ))
+            .await;
+        }
         run(pool, format!(
             "INSERT INTO tracker.decisions (id, project_id, item_id, recorded_by, on_behalf_of, decided_by, decided_at, what)              SELECT gen_random_uuid(), project_id, id, '{who}', '{who}', '{who}', now(), 'w'              FROM tracker.items WHERE title LIKE '{title}'"
         ))
