@@ -213,13 +213,79 @@ fn the_one_claim_is_the_task_and_an_existing_paragraph_is_extended() {
 }
 
 #[test]
-fn amend_is_signed_and_link_message_values_are_skipped() {
+fn amend_is_signed() {
     let (base, _seen) = stub(vec![(200, ITEM)]);
-    let argv = ["lore", "--task", "TRK-5", "--", "revision", "amend", "--link", "L", "--link-message", "a", "b", "the message"];
+    let argv = ["lore", "--task", "TRK-5", "--", "revision", "amend", "the message"];
     let (result, runner) = signed(&base, &argv);
     assert_eq!(result, Ok(0));
-    let calls = runner.calls.borrow();
-    assert_eq!(calls[0].args, ["revision", "amend", "--link", "L", "--link-message", "a", "b", "the message\n\nTask: TRK-5"]);
+    assert_eq!(runner.calls.borrow()[0].args, ["revision", "amend", "the message\n\nTask: TRK-5"]);
+}
+
+#[test]
+fn commit_value_flags_are_skipped_to_the_message() {
+    let (base, _seen) = stub(vec![(200, ITEM)]);
+    let argv = ["lore", "--task", "TRK-5", "--", "commit", "--link", "L", "--layer-message", "A", "B", "msg"];
+    let (result, runner) = signed(&base, &argv);
+    assert_eq!(result, Ok(0));
+    assert_eq!(runner.calls.borrow()[0].args, ["commit", "--link", "L", "--layer-message", "A", "B", "msg\n\nTask: TRK-5"]);
+}
+
+#[test]
+fn a_global_value_flag_before_or_after_commit_still_signs() {
+    for argv in [
+        &["lore", "--task", "TRK-5", "--", "commit", "--repository", "R", "msg"][..],
+        &["lore", "--task", "TRK-5", "--", "--repository", "R", "commit", "msg"],
+        &["lore", "--task", "TRK-5", "--", "--repository=R", "commit", "msg"],
+        &["lore", "--task", "TRK-5", "--", "--repository", "R", "revision", "--identity", "I", "commit", "msg"],
+    ] {
+        let (base, _seen) = stub(vec![(200, ITEM)]);
+        let (result, runner) = signed(&base, argv);
+        assert_eq!(result, Ok(0), "{argv:?}");
+        assert_eq!(message_of(&runner), "msg\n\nTask: TRK-5", "{argv:?}");
+    }
+}
+
+#[test]
+fn a_bare_double_dash_ends_the_flags() {
+    let (base, _seen) = stub(vec![(200, ITEM)]);
+    let (result, runner) = signed(&base, &["lore", "--task", "TRK-5", "--", "commit", "--", "-x"]);
+    assert_eq!(result, Ok(0));
+    assert_eq!(runner.calls.borrow()[0].args, ["commit", "--", "-x\n\nTask: TRK-5"]);
+}
+
+#[test]
+fn a_subject_or_body_task_line_is_not_a_held_trailer() {
+    let (base, _seen) = stub(vec![(200, ITEM)]);
+    let (result, runner) = signed(&base, &["lore", "--task", "TRK-5", "--", "commit", "Task: refactor\n\nTask: nothing\n\nbody"]);
+    assert_eq!(result, Ok(0));
+    assert_eq!(message_of(&runner), "Task: refactor\n\nTask: nothing\n\nbody\n\nTask: TRK-5");
+}
+
+#[test]
+fn a_crlf_message_extends_its_trailer_paragraph() {
+    let (base, _seen) = stub(vec![(200, ITEM)]);
+    let (result, runner) = signed(&base, &["lore", "--task", "TRK-5", "--", "commit", "x\r\n\r\nClaude-Session: s"]);
+    assert_eq!(result, Ok(0));
+    assert_eq!(message_of(&runner), "x\n\nClaude-Session: s\nTask: TRK-5");
+}
+
+#[test]
+fn a_task_flag_disagreeing_with_the_held_task_is_refused() {
+    let (base, _seen) = stub(vec![(200, ITEM)]);
+    let (result, runner) = signed(&base, &["lore", "--task", "TRK-6", "--", "commit", "x\n\nTask: TRK-5"]);
+    assert!(matches!(result, Err(Fail::Usage(_))), "{result:?}");
+    assert!(runner.calls.borrow().is_empty());
+}
+
+#[test]
+fn a_get_item_server_error_refuses_without_running_lore() {
+    let (base, _seen) = stub(vec![(503, "unavailable")]);
+    let (result, runner) = signed(&base, &["lore", "--task", "TRK-5", "--", "commit", "x"]);
+    assert!(matches!(result, Err(Fail::Failed { .. })), "{result:?}");
+    assert!(runner.calls.borrow().is_empty());
+    let (result, runner) = signed("http://127.0.0.1:9", &["lore", "--task", "TRK-5", "--", "commit", "x"]);
+    assert!(matches!(result, Err(Fail::Failed { .. })), "{result:?}");
+    assert!(runner.calls.borrow().is_empty());
 }
 
 #[test]

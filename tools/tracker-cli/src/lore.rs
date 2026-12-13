@@ -103,25 +103,80 @@ pub fn lore(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runner) -> Resul
     runner.run(&program(ctx), &lore_args, &[(TOKEN_VAR, &token)], REMOVED_VARS)
 }
 
-/// The Lore flags that take a value, and how many words each takes.
-const LORE_VALUE_FLAGS: &[(&str, usize)] = &[("--link", 1), ("--layer", 1), ("--link-message", 2), ("--layer-message", 2)];
+/// Lore's global flags that take a value, and how many words each takes: they are legal before and
+/// after the subcommand (lore-client/src/cli/cli.rs: `--repository` :34, `--log-level` :38,
+/// `--identity` :87, `--identity-token` :94, `--access-token` :101, `--auth-mode` :107,
+/// `--max-connections` :116, `--file-count-limit` :120, `--file-size-limit` :124,
+/// `--compress-limit` :128, `--max-threads` :132, `--search-limit` :139, `--event-interval` :195).
+/// `--stats` takes its value only as `--stats=N`, so it is a plain flag here.
+const GLOBAL_VALUE_FLAGS: &[(&str, usize)] = &[
+    ("--repository", 1),
+    ("--log-level", 1),
+    ("--identity", 1),
+    ("--identity-token", 1),
+    ("--access-token", 1),
+    ("--auth-mode", 1),
+    ("--max-connections", 1),
+    ("--file-count-limit", 1),
+    ("--file-size-limit", 1),
+    ("--compress-limit", 1),
+    ("--max-threads", 1),
+    ("--search-limit", 1),
+    ("--event-interval", 1),
+];
+
+/// `commit` and `revision commit` flags that take values (RevisionCommitArgs, lore-client/src/cli/
+/// commands/revision.rs:166-180; `commit` is cli.rs:353).
+const COMMIT_VALUE_FLAGS: &[(&str, usize)] = &[("--link", 1), ("--layer", 1), ("--link-message", 2), ("--layer-message", 2)];
+
+/// `revision amend` takes only its message (RevisionAmendArgs, revision.rs:184-188).
+const AMEND_VALUE_FLAGS: &[(&str, usize)] = &[];
+
+/// How many words the flag at `word` takes with it, beyond itself, given the command's own flags.
+fn flag_width(word: &str, own: &[(&str, usize)]) -> usize {
+    if word.contains('=') {
+        return 0;
+    }
+    own.iter().chain(GLOBAL_VALUE_FLAGS).find(|(flag, _)| *flag == word).map_or(0, |(_, count)| *count)
+}
+
+/// The first index at or after `at` that is not a global flag with its value.
+fn skip_globals(words: &[String], mut at: usize) -> usize {
+    while at < words.len() && words[at].starts_with('-') && words[at] != "--" && words[at] != "-" {
+        at += 1 + flag_width(&words[at], &[]);
+    }
+    at
+}
 
 /// The index of the commit message in the Lore words, for `commit <message>`, `revision commit
-/// <message>` and `revision amend <message>`: the first positional after the command, skipping
-/// the value flags with their counts. `None` for any other command or a commit without a message.
+/// <message>` and `revision amend <message>`: global value flags may precede or follow the
+/// command words; the message is the first positional after them, skipping the command's value
+/// flags with their counts, or the word after a bare `--`. `None` for any other command or a
+/// commit without a message.
 fn message_index(words: &[String]) -> Option<usize> {
-    let start = match words {
-        [first, ..] if first == "commit" => 1,
-        [first, second, ..] if first == "revision" && (second == "commit" || second == "amend") => 2,
+    let at = skip_globals(words, 0);
+    let (start, own) = match words.get(at).map(String::as_str)? {
+        "commit" => (at + 1, COMMIT_VALUE_FLAGS),
+        "revision" => {
+            let next = skip_globals(words, at + 1);
+            match words.get(next).map(String::as_str)? {
+                "commit" => (next + 1, COMMIT_VALUE_FLAGS),
+                "amend" => (next + 1, AMEND_VALUE_FLAGS),
+                _ => return None,
+            }
+        }
         _ => return None,
     };
     let mut at = start;
     while at < words.len() {
         let word = words[at].as_str();
+        if word == "--" {
+            return (at + 1 < words.len()).then_some(at + 1);
+        }
         if !word.starts_with('-') || word == "-" {
             return Some(at);
         }
-        at += 1 + LORE_VALUE_FLAGS.iter().find(|(flag, _)| *flag == word).map_or(0, |(_, count)| *count);
+        at += 1 + flag_width(word, own);
     }
     None
 }
@@ -133,9 +188,16 @@ fn trailer_name(line: &str) -> Option<&str> {
     (token && !value.trim().is_empty()).then_some(name)
 }
 
-/// The message's own value for a trailer, case-insensitively by name.
+/// The message's last paragraph when it holds only trailers (the test the server's `trailers_of`
+/// applies, modules/tracker/src/trailers.rs:87); a subject or body line is never a trailer.
+fn trailer_paragraph(body: &str) -> Option<&str> {
+    let (_, tail) = body.trim_end().rsplit_once("\n\n")?;
+    tail.lines().all(|line| trailer_name(line).is_some()).then_some(tail)
+}
+
+/// The message's own value for a trailer, case-insensitively by name, from its trailer paragraph.
 fn trailer_value<'a>(message: &'a str, name: &str) -> Option<&'a str> {
-    message.lines().filter_map(|line| line.split_once(": ")).find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.trim())
+    trailer_paragraph(message)?.lines().filter_map(|line| line.split_once(": ")).find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.trim())
 }
 
 fn one_line(name: &str, value: &str) -> Result<(), Fail> {
@@ -150,6 +212,8 @@ fn one_line(name: &str, value: &str) -> Result<(), Fail> {
 /// lacks it (`Model:` also when it holds `Co-Authored-By`). The lines join the message's last
 /// paragraph when that holds only trailers, else a new paragraph.
 fn sign(ctx: &Ctx, args: &Args, message: &str) -> Result<String, Fail> {
+    let normalized = message.replace("\r\n", "\n");
+    let message = normalized.as_str();
     let (flag_task, agent, model) = (args.value("task")?, args.value("agent")?, args.value("model")?);
     for (name, value) in [("task", flag_task), ("agent", agent), ("model", model)] {
         if let Some(value) = value {
@@ -196,10 +260,9 @@ fn sign(ctx: &Ctx, args: &Args, message: &str) -> Result<String, Fail> {
         return Ok(message.to_string());
     }
     let body = message.trim_end();
-    let last = body.rsplit_once("\n\n");
-    Ok(match last {
-        Some((_, tail)) if tail.lines().all(|line| trailer_name(line).is_some()) => format!("{body}\n{}", lines.join("\n")),
-        _ => format!("{body}\n\n{}", lines.join("\n")),
+    Ok(match trailer_paragraph(body) {
+        Some(_) => format!("{body}\n{}", lines.join("\n")),
+        None => format!("{body}\n\n{}", lines.join("\n")),
     })
 }
 
