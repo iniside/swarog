@@ -61,10 +61,17 @@ pub(crate) async fn renew(pipe: &Pipe, target: &Target<'_>, actor: &str, token: 
     Ok(written_after(&row, target))
 }
 
-/// Releases the claim in `tracker.release_claim`'s one transaction; an empty `token` is a release
-/// without it.
-pub(crate) async fn release(pipe: &Pipe, target: &Target<'_>, actor: &str, token: &str, may_admin: bool) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.release_claim($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, $5)";
+/// Releases the claim in `tracker.release_claim`'s one transaction; an empty `on_behalf_of` is none,
+/// an empty `token` a release without it.
+pub(crate) async fn release(
+    pipe: &Pipe,
+    target: &Target<'_>,
+    actor: &str,
+    on_behalf_of: &str,
+    token: &str,
+    may_admin: bool,
+) -> Result<Written, Error> {
+    let sql = "SELECT * FROM tracker.release_claim($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, NULLIF($5, '')::uuid, $6)";
     let row = pipe
         .query_one(
             sql,
@@ -72,6 +79,7 @@ pub(crate) async fn release(pipe: &Pipe, target: &Target<'_>, actor: &str, token
                 (&target.item, Type::TEXT),
                 (&target.project, Type::TEXT),
                 (&actor, Type::TEXT),
+                (&on_behalf_of, Type::TEXT),
                 (&token, Type::TEXT),
                 (&may_admin, Type::BOOL),
             ],

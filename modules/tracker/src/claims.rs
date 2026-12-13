@@ -126,12 +126,13 @@ impl Projects {
         if !token.is_empty() && !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
+        let on_behalf_of = self.parent_of(&caller).await?.unwrap_or_default();
         let handles = self.item_handles(&item).await?;
         let target = Target { item: &item.id, key: &item.key, project: &project.id };
-        let written = claim_store::release(&self.pipe, &target, &caller.id, &token, holds(&held, ADMIN))
+        let written = claim_store::release(&self.pipe, &target, &caller.id, &on_behalf_of, &token, holds(&held, ADMIN))
             .await
             .map_err(internal)?;
-        let row = landed(written, &caller, &[])?;
+        let row = landed(written, &caller, &[("on_behalf_of", &*on_behalf_of)])?;
         tracing::info!(item = %row.key, by = %caller.id, "tracker: item claim released");
         Ok(item_of(row, &handles))
     }

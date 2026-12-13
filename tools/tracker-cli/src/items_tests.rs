@@ -82,18 +82,18 @@ fn create_without_one_live_claim_or_with_no_claim_sends_no_token() {
     let (base, seen) = stub(vec![(200, CREATED), (200, CREATED), (200, CREATED), (200, CREATED)]);
     let dir = caller(&base, None);
     // No session key.
-    assert_eq!(run(&dir.env(), &["create", "T"]).0, 0);
+    assert_eq!(run(&dir.env(), &["create", "T", "--type", "bug"]).0, 0);
     assert_eq!(next(&seen).1["claim_token"], "");
     next_none(&seen);
     // Several claims.
     hold(&dir, "s-1", &[("TRK-5", TOKEN_A), ("TRK-6", TOKEN_B)]);
     let several = env(&dir, &[("TRACKER_SESSION_ID", "s-1")]);
-    assert_eq!(run(&several, &["create", "T"]).0, 0);
+    assert_eq!(run(&several, &["create", "T", "--type", "bug"]).0, 0);
     assert_eq!(next(&seen).1["claim_token"], "");
     // --no-claim beats the one claim; --claim names one of several.
-    assert_eq!(run(&several, &["create", "T", "--no-claim"]).0, 0);
+    assert_eq!(run(&several, &["create", "T", "--type", "bug", "--no-claim"]).0, 0);
     assert_eq!(next(&seen).1["claim_token"], "");
-    assert_eq!(run(&several, &["create", "T", "--claim", "TRK-6"]).0, 0);
+    assert_eq!(run(&several, &["create", "T", "--type", "bug", "--claim", "TRK-6"]).0, 0);
     assert_eq!(next(&seen).1["claim_token"], TOKEN_B);
 }
 
@@ -108,7 +108,7 @@ fn create_reads_the_body_from_a_file_and_flags_beat_env_and_profile() {
     let path = dir.path.join("body.md");
     std::fs::write(&path, "from file").unwrap();
     let env = env(&dir, &[("TRACKER_ON_BEHALF_OF", "Env#2"), ("TRACKER_MODEL", "env-model")]);
-    let (code, _, err) = run(&env, &["create", "T", "--body-file", path.to_str().unwrap(), "--on-behalf-of", "Flag#3", "--model", "m"]);
+    let (code, _, err) = run(&env, &["create", "T", "--type", "bug", "--body-file", path.to_str().unwrap(), "--on-behalf-of", "Flag#3", "--model", "m"]);
     assert_eq!(code, 0, "{err}");
     let (_, body) = next(&seen);
     assert_eq!((body["body"].as_str(), body["on_behalf_of"].as_str(), body["model"].as_str()), (Some("from file"), Some("Flag#3"), Some("m")));
@@ -118,7 +118,7 @@ fn create_reads_the_body_from_a_file_and_flags_beat_env_and_profile() {
 fn env_on_behalf_of_beats_the_profile() {
     let (base, seen) = stub(vec![(200, CREATED)]);
     let dir = caller(&base, Some("Profile#1"));
-    assert_eq!(run(&env(&dir, &[("TRACKER_ON_BEHALF_OF", "Env#2")]), &["create", "T"]).0, 0);
+    assert_eq!(run(&env(&dir, &[("TRACKER_ON_BEHALF_OF", "Env#2")]), &["create", "T", "--type", "bug"]).0, 0);
     assert_eq!(next(&seen).1["on_behalf_of"], "Env#2");
 }
 
@@ -126,11 +126,11 @@ fn env_on_behalf_of_beats_the_profile() {
 fn create_duplicates_exit_three_with_the_candidates_in_text_and_json() {
     let (base, _seen) = stub(vec![(200, DUPLICATES), (200, DUPLICATES)]);
     let dir = caller(&base, None);
-    let (code, out, err) = run(&dir.env(), &["create", "Fix"]);
+    let (code, out, err) = run(&dir.env(), &["create", "Fix", "--type", "bug"]);
     assert_eq!(code, crate::EXIT_DUPLICATES);
     assert_eq!(out, "");
     assert!(err.contains("TRK-3") && err.contains("Fix the thing") && err.contains("0.81") && err.contains("--distinct-because"), "{err}");
-    let (code, out, _) = run(&dir.env(), &["--json", "create", "Fix"]);
+    let (code, out, _) = run(&dir.env(), &["--json", "create", "Fix", "--type", "bug"]);
     assert_eq!(code, crate::EXIT_DUPLICATES);
     assert_eq!(parsed(&out), serde_json::from_str::<Value>(DUPLICATES).unwrap());
 }
@@ -140,11 +140,11 @@ fn create_needs_a_title_and_a_project() {
     let (base, _seen) = stub(vec![]);
     let dir = caller(&base, None);
     assert_eq!(run(&dir.env(), &["create"]).0, crate::EXIT_USAGE);
-    assert_eq!(run(&dir.env(), &["create", "T", "--body", "x", "--body-file", "y"]).0, crate::EXIT_USAGE);
+    assert_eq!(run(&dir.env(), &["create", "T", "--type", "bug", "--body", "x", "--body-file", "y"]).0, crate::EXIT_USAGE);
     let mut stored = dir.store().profile("me").unwrap().unwrap();
     stored.project = None;
     dir.store().save_profile("me", &stored).unwrap();
-    let (code, _, err) = run(&dir.env(), &["create", "T"]);
+    let (code, _, err) = run(&dir.env(), &["create", "T", "--type", "bug"]);
     assert_eq!(code, crate::EXIT_USAGE);
     assert!(err.contains("--project"), "{err}");
 }
@@ -191,7 +191,7 @@ fn create_and_comment_json_is_the_answer() {
     let comment = r#"{"body":"hi","author":"Me#0001"}"#;
     let (base, _seen) = stub(vec![(200, CREATED), (200, comment)]);
     let dir = caller(&base, None);
-    let (code, out, err) = run(&dir.env(), &["--json", "create", "Fix it"]);
+    let (code, out, err) = run(&dir.env(), &["--json", "create", "Fix it", "--type", "bug"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(parsed(&out), serde_json::from_str::<Value>(CREATED).unwrap());
     let (code, out, err) = run(&dir.env(), &["--json", "comment", "TRK-7", "--body", "hi"]);
@@ -205,12 +205,12 @@ fn create_with_a_claim_flag_no_file_holds_refuses_and_the_env_sends_no_token() {
     let dir = caller(&base, None);
     hold(&dir, "s-1", &[("TRK-5", TOKEN_A)]);
     let session = env(&dir, &[("TRACKER_SESSION_ID", "s-1")]);
-    let (code, _, err) = run(&session, &["create", "T", "--claim", "TRK-9"]);
+    let (code, _, err) = run(&session, &["create", "T", "--type", "bug", "--claim", "TRK-9"]);
     assert_eq!(code, crate::EXIT_USAGE);
     assert!(err.contains("--claim TRK-9"), "{err}");
     next_none(&seen);
     let named = env(&dir, &[("TRACKER_SESSION_ID", "s-1"), ("TRACKER_CLAIM", "TRK-9")]);
-    assert_eq!(run(&named, &["create", "T"]).0, 0);
+    assert_eq!(run(&named, &["create", "T", "--type", "bug"]).0, 0);
     assert_eq!(next(&seen).1["claim_token"], "");
 }
 
@@ -258,6 +258,34 @@ fn state_current_reads_the_version_first_and_expected_version_does_not() {
 }
 
 #[test]
+fn create_without_a_type_is_a_usage_error_before_any_call() {
+    let (base, seen) = stub(vec![]);
+    let dir = caller(&base, None);
+    let (code, _, err) = run(&dir.env(), &["create", "T"]);
+    assert_eq!(code, crate::EXIT_USAGE, "{err}");
+    assert!(err.contains("`--type` is required"), "{err}");
+    next_none(&seen);
+}
+
+#[test]
+fn state_out_of_in_progress_drops_the_item_from_every_claim_file() {
+    let left = r#"{"key":"TRK-7","title":"Fix it","state":"needs-check","version":6}"#;
+    let kept = r#"{"key":"TRK-7","title":"Fix it","state":"in-progress","version":6}"#;
+    let (base, _seen) = stub(vec![(200, kept), (200, left)]);
+    let dir = caller(&base, None);
+    hold(&dir, "s-1", &[("TRK-7", TOKEN_A), ("TRK-8", TOKEN_B)]);
+    hold(&dir, "s-2", &[("trk-7", TOKEN_A)]);
+    let session = env(&dir, &[("TRACKER_SESSION_ID", "s-1")]);
+    let keys = |stem: &str| -> Vec<String> {
+        crate::claims::load(&dir.store().claim_path("me", stem)).unwrap().claims.into_iter().map(|held| held.key).collect()
+    };
+    assert_eq!(run(&session, &["state", "TRK-7", "in-progress", "--expected-version", "5"]).0, 0);
+    assert_eq!((keys("s-1"), keys("s-2")), (vec!["TRK-7".to_string(), "TRK-8".to_string()], vec!["trk-7".to_string()]));
+    assert_eq!(run(&session, &["state", "TRK-7", "needs-check", "--expected-version", "6"]).0, 0);
+    assert_eq!((keys("s-1"), keys("s-2")), (vec!["TRK-8".to_string()], Vec::<String>::new()));
+}
+
+#[test]
 fn state_needs_exactly_one_version_source() {
     let (base, _seen) = stub(vec![]);
     let dir = caller(&base, None);
@@ -290,7 +318,7 @@ fn link_posts_kind_target_and_json_parses() {
 fn a_refusal_is_json_with_the_status_on_every_command() {
     let (base, _seen) = stub(vec![(403, "no"), (403, "no"), (403, "no")]);
     let dir = caller(&base, None);
-    for argv in [vec!["show", "TRK-7"], vec!["list"], vec!["create", "T"]] {
+    for argv in [vec!["show", "TRK-7"], vec!["list"], vec!["create", "T", "--type", "bug"]] {
         let mut argv = argv;
         argv.insert(0, "--json");
         let (code, out, _) = run(&dir.env(), &argv);

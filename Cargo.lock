@@ -4950,6 +4950,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tracker",
+ "trackerapi",
  "wallet",
  "webui",
 ]

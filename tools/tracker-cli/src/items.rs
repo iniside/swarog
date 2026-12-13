@@ -18,6 +18,8 @@ use crate::http::Session;
 use crate::routes::route;
 use crate::{emit, projects, session, Ctx, Fail};
 
+const IN_PROGRESS: &str = "in-progress";
+
 fn on_behalf_of(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail> {
     let named = match args.value("on-behalf-of")? {
         Some(user) => Some(user.to_string()),
@@ -86,13 +88,14 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         "no-claim", "on-behalf-of", "model",
     ])?;
     let title = args::one_word(rest, "the item's title")?;
+    let item_type = args.require("type")?;
     let text = body(args)?.unwrap_or_default();
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
     let request = json!({
         "title": title,
         "body": text,
-        "item_type": args.value("type")?.unwrap_or_default(),
+        "item_type": item_type,
         "priority": args.value("priority")?.unwrap_or_default(),
         "flags": args.values("flag"),
         "area": args.value("area")?.unwrap_or_default(),
@@ -238,6 +241,10 @@ pub fn state(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
         "model": model(ctx, args)?,
     });
     let answer = session.call(route("tracker.setState"), &[("key", key)], Some(&request))?;
+    // tracker releases the claim of an item that leaves in-progress, where alone a lease lives.
+    if text_of(&answer, "state") != IN_PROGRESS {
+        claims::forget(session.store(), session.name(), key)?;
+    }
     emit(ctx, out, &format!("{key} is now {}  (version {})", text_of(&answer, "state"), answer["version"]), &answer)
 }
 

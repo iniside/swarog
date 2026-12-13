@@ -201,6 +201,15 @@ impl Projects {
         Ok(Some(Named { id: found.user_id, handle: found.handle }))
     }
 
+    /// The id of an agent caller's parent; `None` for a human caller. A failed lookup is Unavailable.
+    pub(crate) async fn parent_of(&self, caller: &Principal) -> Result<Option<String>, Error> {
+        let parents = self.agents.parents_of(vec![caller.id.clone()]).await.map_err(|e| {
+            tracing::warn!(error = %e, caller = %caller.id, "tracker: the agent lookup failed");
+            Error::unavailable(AGENTS_UNAVAILABLE)
+        })?;
+        Ok(parents.into_iter().find(|p| p.agent_id == caller.id).map(|p| p.parent_id))
+    }
+
     /// [`Self::named_member`] for a field an agent caller fills for its parent (`on_behalf_of`,
     /// `claimed_for`, `decided_by`): for an
     /// agent an empty handle names the parent, the parent's handle is accepted and any other handle is
@@ -213,11 +222,7 @@ impl Projects {
         caller: &Principal,
         handle: String,
     ) -> Result<Option<Named>, Error> {
-        let parents = self.agents.parents_of(vec![caller.id.clone()]).await.map_err(|e| {
-            tracing::warn!(error = %e, caller = %caller.id, "tracker: the agent lookup failed");
-            Error::unavailable(AGENTS_UNAVAILABLE)
-        })?;
-        let Some(parent) = parents.into_iter().find(|p| p.agent_id == caller.id).map(|p| p.parent_id) else {
+        let Some(parent) = self.parent_of(caller).await? else {
             return self.named_member(field, project, handle).await;
         };
         let for_owner = || Error::invalid(format!("{field}: {AGENT_FOR_OWNER}"));

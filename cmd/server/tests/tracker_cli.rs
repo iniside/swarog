@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use trackerapi::{AUTHZ_KIND, CONTRIBUTOR_ROLE, LINK_DISCOVERED_FROM, PROJECT_CREATOR_ROLE, SOURCE_DISCOVERED};
 
 const BOOT_HANG_GUARD: Duration = Duration::from_secs(90);
 const DECLARE_HANG_GUARD: Duration = Duration::from_secs(60);
@@ -25,6 +26,7 @@ const PARENT_CLIENT: &str = "dev-game";
 const AGENT_CLIENT: &str = "tracker-cli";
 const SESSION_ID: &str = "tracker-cli-e2e-session";
 const TITLE: &str = "Wire the tracker CLI end to end";
+const DISTINCT_BECAUSE: &str = "the CLI half, not the server half";
 
 struct ServerProcess {
     child: Child,
@@ -211,9 +213,11 @@ async fn grant_project_creator(pool: &PgPool, user: &str, server: &ServerProcess
     loop {
         let done = sqlx::query(
             "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) \
-             VALUES ('tracker', 'user', $1, 'project-creator')",
+             VALUES ($1, 'user', $2, $3)",
         )
+        .bind(AUTHZ_KIND)
         .bind(user)
+        .bind(PROJECT_CREATOR_ROLE)
         .execute(pool)
         .await;
         match done {
@@ -305,7 +309,7 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
         "agent list: {listed}"
     );
     let parent_bearer = str_of(&cli.read("tokens/parent.json"), "/access_token").to_string();
-    let member = json!({ "handle": agent_handle, "role": "contributor" });
+    let member = json!({ "handle": agent_handle, "role": CONTRIBUTOR_ROLE });
     let (status, answer) = post(&http, format!("{origin}/tracker/projects/{project_id}/members"), Some(&parent_bearer), member).await;
     assert_eq!(status, 201, "add the agent as contributor: {answer}");
     let issued = cli.expect(
@@ -319,7 +323,8 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     let agent_tokens = cli.read("tokens/agent.json");
     assert_ne!(str_of(&agent_tokens, "/access_token"), parent_bearer, "the agent profile holds the parent's token");
 
-    // The agent: ready, claim, create (a duplicate, then distinct), comment, state, unclaim.
+    // The agent: ready, claim, create (a duplicate, then distinct, linked to the claim), comment,
+    // renew, mine, unclaim; then claim its own item and move it out of in-progress.
     let ready = cli.expect(0, &["--profile", "agent", "--json", "ready", "--project", &key]);
     assert!(
         ready["items"].as_array().expect("items").iter().any(|item| item["key"] == json!(seeded_key)),
@@ -339,20 +344,35 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     );
     let distinct = cli.expect(
         0,
-        &["--profile", "agent", "--json", "create", TITLE, "--type", "chore", "--project", &key, "--distinct-because", "the CLI half, not the server half"],
+        &["--profile", "agent", "--json", "create", TITLE, "--type", "chore", "--project", &key, "--distinct-because", DISTINCT_BECAUSE],
     );
     let distinct_key = str_of(&distinct, "/created/key").to_string();
     assert_ne!(distinct_key, seeded_key);
 
     cli.expect(0, &["--profile", "agent", "--json", "comment", &seeded_key, "--body", "picked up by the e2e agent"]);
-    // A lease lives only in in-progress, so the state change goes to the agent's own open item and
-    // the claim on the seeded one is released by `unclaim`.
-    let moved = cli.expect(0, &["--profile", "agent", "--json", "state", &distinct_key, "needs-check", "--current"]);
-    assert_eq!(moved["state"], json!("needs-check"), "state: {moved}");
+    let renewed = cli.expect(0, &["--profile", "agent", "--json", "renew", "--ttl", "1200"]);
+    assert_eq!(str_of(&renewed, "/key"), seeded_key, "renew: {renewed}");
+    let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
+    assert!(
+        claim_file["claims"][0]["expires_at"].as_u64().expect("expires_at") > now_secs() + 900,
+        "claim file after renew: {claim_file}"
+    );
+    let mine = cli.expect(0, &["--profile", "agent", "--json", "mine"]);
+    let held: Vec<&str> = mine["items"].as_array().expect("items").iter().map(|item| str_of(item, "/key")).collect();
+    assert_eq!(held, [seeded_key.as_str()], "mine: {mine}");
     let released = cli.expect(0, &["--profile", "agent", "--json", "unclaim"]);
     assert_eq!(str_of(&released, "/key"), seeded_key, "unclaim: {released}");
     let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
     assert_eq!(claim_file["claims"], json!([]), "claim file after unclaim: {claim_file}");
+
+    // Leaving in-progress releases the claim on the server and in the claim file.
+    cli.expect(0, &["--profile", "agent", "--json", "claim", &distinct_key]);
+    let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
+    assert_eq!(claim_file["claims"][0]["key"], json!(distinct_key), "claim file: {claim_file}");
+    let moved = cli.expect(0, &["--profile", "agent", "--json", "state", &distinct_key, "needs-check", "--current"]);
+    assert_eq!(moved["state"], json!("needs-check"), "state: {moved}");
+    let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
+    assert_eq!(claim_file["claims"], json!([]), "claim file after leaving in-progress: {claim_file}");
 
     // The database: every agent write is the agent's, on behalf of the parent.
     let item_of = |key: &str| {
@@ -391,8 +411,32 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     .expect("the agent's comment");
     assert_eq!(comment, (Some(agent_id.clone()), Some(parent_id.clone())), "comment");
 
+    // The distinct create links to the item the agent held; its history row 1 keeps the reason.
+    let linked: Vec<(String, String)> = sqlx::query_as(
+        "SELECT l.kind, l.source FROM tracker.links l \
+         JOIN tracker.items f ON f.id::text = l.from_id JOIN tracker.items t ON t.id::text = l.to_id \
+         WHERE l.from_kind = 'item' AND l.to_kind = 'item' AND f.project_id = $1::uuid AND f.n = $2 AND t.n = $3",
+    )
+    .bind(&project_id)
+    .bind(item_of(&distinct_key))
+    .bind(item_of(&seeded_key))
+    .fetch_all(&pool)
+    .await
+    .expect("the distinct item's links");
+    assert_eq!(linked, [(LINK_DISCOVERED_FROM.to_string(), SOURCE_DISCOVERED.to_string())], "links: {linked:?}");
+    let because: Option<String> = sqlx::query_scalar(
+        "SELECT h.changes -> 'distinct_because' ->> 1 FROM tracker.item_history h \
+         JOIN tracker.items i ON i.id = h.item_id WHERE i.project_id = $1::uuid AND i.n = $2 AND h.version = 1",
+    )
+    .bind(&project_id)
+    .bind(item_of(&distinct_key))
+    .fetch_one(&pool)
+    .await
+    .expect("the distinct item's history row 1");
+    assert_eq!(because.as_deref(), Some(DISTINCT_BECAUSE), "distinct_because in history row 1");
+
     // Every history row past the parent's create: the claim and unclaim of the seeded item, the
-    // agent's create and its state change.
+    // agent's create, claim and state change of its own.
     let history: Vec<(Option<String>, Option<String>, String)> = sqlx::query_as(
         "SELECT h.actor::text, h.on_behalf_of::text, h.reason FROM tracker.item_history h \
          JOIN tracker.items i ON i.id = h.item_id \
@@ -404,14 +448,11 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     .fetch_all(&pool)
     .await
     .expect("the items' history");
-        let reasons: Vec<&str> = history.iter().map(|(_, _, reason)| reason.as_str()).collect();
-    assert_eq!(reasons, ["claim", "unclaim", "create", "set-state"], "history: {history:?}");
+    let reasons: Vec<&str> = history.iter().map(|(_, _, reason)| reason.as_str()).collect();
+    assert_eq!(reasons, ["claim", "unclaim", "create", "claim", "set-state"], "history: {history:?}");
     for (actor, on_behalf_of, reason) in &history {
         assert_eq!(actor.as_deref(), Some(agent_id.as_str()), "history row {reason}: {history:?}");
-        // `tracker.unclaim` takes no on_behalf_of and its history row names none.
-        if reason != "unclaim" {
-            assert_eq!(on_behalf_of.as_deref(), Some(parent_id.as_str()), "history row {reason}: {history:?}");
-        }
+        assert_eq!(on_behalf_of.as_deref(), Some(parent_id.as_str()), "history row {reason}: {history:?}");
     }
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);

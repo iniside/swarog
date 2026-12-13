@@ -3,7 +3,7 @@
 //! `open`, or `in-progress` with no unlapsed lease, with a new token; `renew` moves a lease's end
 //! while its token is still the item's, lapsed or not, and writes neither the version nor history, so
 //! a heartbeat never makes a concurrent write stale; `release` clears the lease and reopens the item.
-//! A claim's history row names `claimed_for` as its `on_behalf_of`. Every write answers a status, a
+//! A claim's history row names `claimed_for` as its `on_behalf_of`, a release's the agent caller's parent. Every write answers a status, a
 //! detail, the token for a claim, and the item as `tracker.item_columns` reads it after the change.
 
 pub(crate) const CLAIM_DDL: &str = r#"
@@ -78,8 +78,8 @@ $$;
 
 -- p_token NULL: a release without the token, which only the claimed_for user (p_actor) or a holder of
 -- admin on the project (p_may_admin) may make.
-CREATE OR REPLACE FUNCTION tracker.release_claim(p_item uuid, p_project uuid, p_actor uuid, p_token uuid,
-                                                 p_may_admin boolean)
+CREATE OR REPLACE FUNCTION tracker.release_claim(p_item uuid, p_project uuid, p_actor uuid, p_on_behalf_of uuid,
+                                                 p_token uuid, p_may_admin boolean)
 RETURNS TABLE(out_status text, out_detail text, out_token text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
               out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
@@ -94,7 +94,7 @@ DECLARE
     v_at timestamptz;
 BEGIN
     SELECT l.out_status, l.out_detail INTO v_status, v_detail
-    FROM tracker.lock_item_write(p_item, p_project, ARRAY[p_actor]) l;
+    FROM tracker.lock_item_write(p_item, p_project, ARRAY[p_actor, p_on_behalf_of]) l;
     IF v_status IS NOT NULL THEN
         out_status := v_status; out_detail := v_detail; RETURN NEXT; RETURN;
     END IF;
@@ -115,8 +115,8 @@ BEGIN
     UPDATE tracker.items SET state = 'open', claimed_by = NULL, claimed_for = NULL, claim_model = '', claim_token = NULL,
         claim_expires_at = NULL, version = version + 1, updated_at = now()
     WHERE id = p_item RETURNING version, updated_at INTO v_new.version, v_at;
-    INSERT INTO tracker.item_history (item_id, version, actor, at, reason, changes)
-    VALUES (p_item, v_new.version, p_actor, v_at, 'unclaim', tracker.item_changes(v_old, v_new));
+    INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, at, reason, changes)
+    VALUES (p_item, v_new.version, p_actor, p_on_behalf_of, v_at, 'unclaim', tracker.item_changes(v_old, v_new));
     RETURN QUERY SELECT 'ok'::text, NULL::text, NULL::text, c.* FROM tracker.item_columns(p_item) c;
 END;
 $$;

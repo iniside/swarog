@@ -72,7 +72,7 @@ commands:
   unclaim [--claim <item>]
   renew [--claim <item>] [--ttl <secs>]
   mine [--cursor <cursor>] [--limit <n>]
-  create <title> [--project <key>] [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
+  create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
          [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
   show <item>
   list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]

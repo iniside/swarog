@@ -136,6 +136,14 @@ fn files_holding(store: &Store, profile: &str, key: &str) -> Result<Vec<PathBuf>
     Ok(found)
 }
 
+/// Drops `key` from every claim file of the profile.
+pub fn forget(store: &Store, profile: &str, key: &str) -> Result<(), Fail> {
+    for path in files_holding(store, profile, key)? {
+        change(&path, |claims| claims.retain(|held| !held.key.eq_ignore_ascii_case(key)))?;
+    }
+    Ok(())
+}
+
 /// RFC 3339 (`2026-12-12T23:00:00Z`, an optional fraction, `Z` or `±hh:mm`) as Unix seconds.
 pub fn rfc3339_secs(text: &str) -> Option<u64> {
     let num = |part: &str| -> Option<i64> { (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok()).flatten() };
@@ -258,9 +266,7 @@ pub fn unclaim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
     let current = current(ctx, args, session.store(), session.name())?;
     let body = json!({ "token": current.token.as_deref().unwrap_or_default() });
     let answer = session.call(route("tracker.unclaim"), &[("key", &current.key)], Some(&body))?;
-    for path in files_holding(session.store(), session.name(), &current.key)? {
-        change(&path, |claims| claims.retain(|held| !held.key.eq_ignore_ascii_case(&current.key)))?;
-    }
+    forget(session.store(), session.name(), &current.key)?;
     emit(ctx, out, &format!("unclaimed {}", current.key), &answer)
 }
 

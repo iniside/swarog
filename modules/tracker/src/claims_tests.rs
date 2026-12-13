@@ -838,3 +838,40 @@ async fn an_agent_claims_for_its_owner_only() {
     assert_eq!(claim(&f, BOB, &three.key, "Alice#0001").await.unwrap().item.claimed_for, "Alice#0001");
     assert_eq!(claim(&f, BOB, &four.key, "").await.unwrap().item.claimed_for, "");
 }
+
+/// The actor and `on_behalf_of` of the item's `unclaim` history rows.
+async fn unclaim_rows(pool: &PgPool, item: &Item) -> Vec<(Option<String>, Option<String>)> {
+    sqlx::query_as(
+        "SELECT actor::text, on_behalf_of::text FROM tracker.item_history \
+         WHERE item_id = $1::uuid AND reason = 'unclaim' ORDER BY version",
+    )
+    .bind(&item.id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_agents_release_is_on_behalf_of_its_owner() {
+    let (f, pool) = (fixture().await, pool().await);
+    let swg = project(&f, "SWG").await;
+    f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
+    f.agents.owns(BOB, AGENT);
+    let (by_agent, by_human) = (item(&f, &swg, "agent mole", |_| {}).await, item(&f, &swg, "human mole", |_| {}).await);
+
+    let held = claim(&f, AGENT, &by_agent.key, "").await.unwrap();
+    items(&f).unclaim(who(AGENT), by_agent.key.clone(), held.token).await.unwrap();
+    assert_eq!(unclaim_rows(&pool, &by_agent).await, [(Some(AGENT.to_string()), Some(BOB.to_string()))]);
+
+    let held = claim(&f, BOB, &by_human.key, "").await.unwrap();
+    items(&f).unclaim(who(BOB), by_human.key.clone(), held.token).await.unwrap();
+    assert_eq!(unclaim_rows(&pool, &by_human).await, [(Some(BOB.to_string()), None)]);
+
+    let again = claim(&f, AGENT, &by_agent.key, "").await.unwrap();
+    f.agents.go_down();
+    assert_refused(
+        items(&f).unclaim(who(AGENT), by_agent.key.clone(), again.token).await,
+        Status::Unavailable,
+        crate::items::AGENTS_UNAVAILABLE,
+    );
+}
