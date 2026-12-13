@@ -244,3 +244,45 @@ fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
         assert!(!wanted.contains(&name), "{name} is auth = none and stays out of the policy");
     }
 }
+
+/// One `Route { wire: "..", method: Method::.., path: ".." }` line of `tools/tracker-cli/src/routes.rs`.
+fn tracker_cli_route(line: &str) -> Option<(String, String, String)> {
+    let field = |name: &str| -> Option<&str> {
+        let rest = &line[line.find(&format!("{name}: "))? + name.len() + 2..];
+        Some(rest[..rest.find([',', ' '])?].trim_matches('"'))
+    };
+    let method = field("method")?.strip_prefix("Method::")?.to_ascii_uppercase();
+    Some((field("wire")?.to_string(), method, field("path")?.to_string()))
+}
+
+/// The tracker CLI's route table (`tools/tracker-cli/src/routes.rs`, read as text: the CLI shares no
+/// workspace crate) names every op with the wire name, HTTP method and path the contracts bind:
+/// `trackerapi::{user_rpc,items_rpc}::route_bindings()` and the accounts agent bindings. A renamed op, a
+/// changed path or a changed method in either contract fails here instead of on a deployed CLI.
+#[test]
+fn the_tracker_cli_routes_match_the_contract_bindings() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tracker-cli/src/routes.rs"))
+        .expect("tools/tracker-cli/src/routes.rs is readable");
+    let entries: Vec<&str> = text.lines().filter(|line| line.contains("Route { wire:")).collect();
+    let routes: Vec<(String, String, String)> =
+        entries.iter().map(|line| tracker_cli_route(line).unwrap_or_else(|| panic!("unparsed route line: {line}"))).collect();
+    assert_eq!(routes.len(), text.matches("wire: \"").count(), "every route entry is one parsed line");
+    assert!(routes.len() >= 6, "the table lists the six agent ops and the tracker ops: {routes:?}");
+
+    let bindings: Vec<opsapi::RouteBinding> = trackerapi::user_rpc::route_bindings()
+        .into_iter()
+        .chain(trackerapi::items_rpc::route_bindings())
+        .chain(accountsapi::agent_accounts_rpc::route_bindings())
+        .collect();
+    let mut seen: Vec<&str> = Vec::new();
+    for (wire, method, path) in &routes {
+        assert!(!seen.contains(&wire.as_str()), "{wire} is listed twice");
+        seen.push(wire);
+        let bound = bindings
+            .iter()
+            .find(|b| b.operation.method == *wire)
+            .unwrap_or_else(|| panic!("{wire} is not an http op of trackerapi or accountsapi::AgentAccounts"));
+        let contract = (bound.operation.verb.to_ascii_uppercase(), bound.operation.path.as_str());
+        assert_eq!((method.clone(), path.as_str()), contract, "{wire}: the CLI's method and path differ from the contract");
+    }
+}

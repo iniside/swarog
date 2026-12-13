@@ -9,8 +9,9 @@ use testdb::test_pool;
 
 use super::{
     canonical_grants, canonical_scopes, dev_seed_from, listed_lines, migrate_dev_seed, new_client_id,
-    redirect_uri_refusal, seed_dev_client, DEV_SEED_ENV, MAX_REDIRECT_URI_BYTES,
+    redirect_uri_refusal, seed_dev_client, DEV_SEED_ENV, DEV_TRACKER_CLIENT_ID, MAX_REDIRECT_URI_BYTES,
 };
+use crate::store::Store;
 use crate::tests::{cleanup_user, dev_kek, suffix, test_client, wired, GHOST_USER};
 use opsapi::Identity;
 use crate::Accounts;
@@ -150,6 +151,40 @@ async fn the_dev_seed_inserts_the_dev_client_once_and_keeps_an_edited_row() {
     seed_dev_client(&mut *tx).await.unwrap();
     let kept = ("edited".to_string(), all, SWAROG_AUDIENCE.to_string());
     assert_eq!(dev_client(&mut tx).await, [kept], "a repeat seed inserts nothing and keeps the edit");
+    tx.rollback().await.unwrap();
+}
+
+/// The dev seed's tracker CLI client: public, audience `swarog`, listing exactly the device and
+/// refresh grants, so a device-code mint under it is allowed (with a refresh token) and a password
+/// mint is not. In one rolled-back transaction like the test above.
+#[tokio::test]
+async fn the_dev_seed_inserts_the_public_tracker_cli_client_with_the_device_grant() {
+    let Some(pool) = test_pool().await else { return };
+    wired(&pool).await;
+    let _row = DEV_CLIENT_ROW.lock().await;
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")
+        .bind(DEV_TRACKER_CLIENT_ID)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    migrate_dev_seed(true, &mut *tx).await.unwrap();
+    let row: Option<(Vec<String>, String, bool)> = sqlx::query_as(
+        "SELECT grant_types, audience, secret_digest IS NULL FROM accounts.oidc_clients WHERE client_id = $1",
+    )
+    .bind(DEV_TRACKER_CLIENT_ID)
+    .fetch_optional(&mut *tx)
+    .await
+    .unwrap();
+    let grants = vec![grant_types::REFRESH_TOKEN.to_string(), grant_types::DEVICE_CODE.to_string()];
+    assert_eq!(row, Some((grants, SWAROG_AUDIENCE.to_string(), true)));
+
+    let store = Store { pool: pool.clone() };
+    let device = store.client_allows_tx(&mut tx, DEV_TRACKER_CLIENT_ID, Some(grant_types::DEVICE_CODE)).await.unwrap();
+    assert!(device.is_some_and(|grants| grants.refresh_token), "a device mint is allowed and refreshes");
+    let password = store.client_allows_tx(&mut tx, DEV_TRACKER_CLIENT_ID, Some(grant_types::PASSWORD)).await.unwrap();
+    assert!(password.is_none(), "the tracker CLI client lists no password grant");
     tx.rollback().await.unwrap();
 }
 

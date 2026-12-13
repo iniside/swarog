@@ -27,7 +27,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   FAILS STARTUP unless `GATEWAY_DEV_VERIFIER=1` (dev verifier, loud warn);
   `GATEWAY_DEV_VERIFIER` is explicit-only (default OFF); the split proof never sets
   it. `ACCOUNTS_DEV_SEED` (explicit-only, default OFF) inserts the `dev-game` client
-  when absent. The hosted browser login lives under `/accounts/oidc`
+  and the public `tracker-cli` client (device code + refresh) when absent. The hosted browser login lives under `/accounts/oidc`
   (served by accounts); its cookies are `Secure` unless `ACCOUNTS_COOKIE_SECURE` is
   `0`/`false`/`off` (dev/proof opt-out, loud warn), and password self-registration
   stays behind `ACCOUNTS_OPEN_REGISTRATION` (default OFF). accounts is the OIDC issuer

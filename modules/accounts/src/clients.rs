@@ -1,12 +1,14 @@
 //! The OIDC clients in `accounts.oidc_clients`: the programs tokens are issued to. The admin
 //! portal and `accountsctl create-client` create them through [`create`], the portal deletes them;
 //! `ACCOUNTS_DEV_SEED` (explicit-only, default OFF) inserts the well-known
-//! [`accountsapi::DEV_GAME_CLIENT_ID`] on a dev or proof boot.
+//! [`accountsapi::DEV_GAME_CLIENT_ID`] and [`DEV_TRACKER_CLIENT_ID`] on a dev or proof boot.
 
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, GUEST, PASSWORD, REFRESH_TOKEN, TOKEN_EXCHANGE};
+use accountsapi::grant_types::{
+    AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, GUEST, PASSWORD, REFRESH_TOKEN, TOKEN_EXCHANGE,
+};
 use accountsapi::{grant_types, scopes, DEV_GAME_CLIENT_ID, MAX_ACCESS_TOKEN_BYTES, SWAROG_AUDIENCE};
 use authzapi::{is_web_audience, root_domain_refusal, MAX_RESOURCE_AUDIENCE_BYTES};
 use base64::Engine as _;
@@ -32,6 +34,12 @@ pub(crate) const MAX_REDIRECT_URI_BYTES: usize = 512;
 
 /// The grants the dev seed binds and the portal's create form pre-picks.
 pub(crate) const DEFAULT_GRANTS: [&str; 3] = [PASSWORD, GUEST, REFRESH_TOKEN];
+
+/// The public client the dev seed inserts for the tracker CLI (`tools/tracker-cli`), whose
+/// `tracker profile add` defaults to this id; it logs in by device code and refreshes.
+pub(crate) const DEV_TRACKER_CLIENT_ID: &str = "tracker-cli";
+/// The grants of [`DEV_TRACKER_CLIENT_ID`], in `grant_types::ALL` order.
+pub(crate) const DEV_TRACKER_GRANTS: [&str; 2] = [REFRESH_TOKEN, DEVICE_CODE];
 
 /// The only grants a confidential client may hold.
 pub(crate) const CONFIDENTIAL_GRANTS: [&str; 4] =
@@ -405,22 +413,26 @@ pub async fn client_audience(pool: &PgPool, client_id: &str) -> sqlx::Result<Opt
     Ok(Store { pool: pool.clone() }.client(client_id).await?.map(|row| row.audience))
 }
 
-/// Inserts the dev client when absent; an existing row, operator edits included, is kept.
+/// Inserts the dev clients when absent; an existing row, operator edits included, is kept.
+/// Both rows are public (no secret digest) with audience `swarog`.
 pub(crate) async fn seed_dev_client<'e, E: sqlx::PgExecutor<'e>>(db: E) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO accounts.oidc_clients (client_id, display_name, grant_types, audience) \
-         VALUES ($1, $2, $3, $4) ON CONFLICT (client_id) DO NOTHING",
+         VALUES ($1, $2, $3, $7), ($4, $5, $6, $7) ON CONFLICT (client_id) DO NOTHING",
     )
     .bind(DEV_GAME_CLIENT_ID)
     .bind("Dev game")
     .bind(DEFAULT_GRANTS.as_slice())
+    .bind(DEV_TRACKER_CLIENT_ID)
+    .bind("Tracker CLI")
+    .bind(DEV_TRACKER_GRANTS.as_slice())
     .bind(SWAROG_AUDIENCE)
     .execute(db)
     .await?;
     Ok(())
 }
 
-/// The seed `migrate` runs: the dev client when `on` (`ACCOUNTS_DEV_SEED` read at init),
+/// The seed `migrate` runs: the dev clients when `on` (`ACCOUNTS_DEV_SEED` read at init),
 /// nothing otherwise.
 pub(crate) async fn migrate_dev_seed<'e, E: sqlx::PgExecutor<'e>>(on: bool, db: E) -> sqlx::Result<()> {
     if on {
