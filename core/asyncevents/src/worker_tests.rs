@@ -862,16 +862,45 @@ const PRE_FIX_GC_BATCH_SQL: &str = "DELETE FROM asyncevents.events WHERE ctid IN
        ORDER BY e.generation, e.producer_xid, e.tie_breaker \
        LIMIT $4)";
 
-/// The probe as `WHERE EXISTS` over the same predicate as [`crate::worker::DUE_SUBS_SQL`].
-const PRE_FIX_DUE_SUBS_SQL: &str = concat!(
-    "SELECT s.subscription_id \
+/// The probe as `WHERE EXISTS` over the predicate of [`EQ_TOPIC_DUE_SUBS_SQL`].
+const PRE_FIX_DUE_SUBS_SQL: &str = "SELECT s.subscription_id \
      FROM unnest($1::text[], $2::text[], $3::int[]) AS l(id, topic, version) \
      JOIN asyncevents.subscriptions s ON s.subscription_id = l.id AND s.state = 'active' \
        AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now()) \
-     WHERE EXISTS (SELECT 1 FROM asyncevents.events e ",
-    crate::worker::first_after_cursor!("e.", "l.topic", "l.version", "s.cursor_generation", "s.cursor_xid", "s.cursor_tie"),
-    ")"
-);
+     WHERE EXISTS (SELECT 1 FROM asyncevents.events e \
+       WHERE e.topic = l.topic AND e.contract_version = l.version \
+         AND (e.topic, e.generation, e.producer_xid, e.tie_breaker) \
+             > (l.topic, s.cursor_generation, s.cursor_xid, s.cursor_tie) \
+         AND (e.generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton) \
+              OR e.producer_xid < pg_snapshot_xmin(pg_current_snapshot())) \
+       ORDER BY e.topic, e.generation, e.producer_xid, e.tie_breaker LIMIT 1)";
+
+/// The next-event text with topic and version as equalities, as run in
+/// `run/loadgen/20261206-110847`.
+const EQ_TOPIC_NEXT_EVENT_SQL: &str =
+    "SELECT event_id, generation, producer_xid::text AS producer_xid_text, tie_breaker, \
+            payload::text AS payload_text \
+     FROM asyncevents.events \
+     WHERE topic = $1 AND contract_version = $2 \
+       AND (topic, generation, producer_xid, tie_breaker) > ($1, $3, $4::xid8, $5) \
+       AND (generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton) \
+            OR producer_xid < pg_snapshot_xmin(pg_current_snapshot())) \
+     ORDER BY topic, generation, producer_xid, tie_breaker \
+     LIMIT 1";
+
+/// The pass probe with topic and version as equalities, as run in
+/// `run/loadgen/20261206-110847`.
+const EQ_TOPIC_DUE_SUBS_SQL: &str = "SELECT s.subscription_id \
+     FROM unnest($1::text[], $2::text[], $3::int[]) AS l(id, topic, version) \
+     JOIN asyncevents.subscriptions s ON s.subscription_id = l.id AND s.state = 'active' \
+       AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now()) \
+     CROSS JOIN LATERAL (SELECT 1 FROM asyncevents.events e \
+       WHERE e.topic = l.topic AND e.contract_version = l.version \
+         AND (e.topic, e.generation, e.producer_xid, e.tie_breaker) \
+             > (l.topic, s.cursor_generation, s.cursor_xid, s.cursor_tie) \
+         AND (e.generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton) \
+              OR e.producer_xid < pg_snapshot_xmin(pg_current_snapshot())) \
+       ORDER BY e.topic, e.generation, e.producer_xid, e.tie_breaker LIMIT 1) AS hit";
 
 /// `sql` with every `asyncevents.events` read from the session's private copy instead.
 fn on_private_copy(sql: &str, occurrences: usize) -> String {
@@ -888,11 +917,10 @@ fn on_private_copy(sql: &str, occurrences: usize) -> String {
     private
 }
 
-/// Replaces `pg_temp.events` with a fresh copy of the events table under the production
-/// index names, holding `rows` events spread round-robin over `topics` topics, analyzed.
-/// A private copy fixes the statistics; the shared table's plan depends on whatever
-/// rows other runs left there.
-async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i64) {
+/// Replaces `pg_temp.events` with an empty copy of the events table under the production
+/// index names. A private copy fixes the statistics; the shared table's plan depends on
+/// whatever rows other runs left there.
+async fn private_events_copy(conn: &mut sqlx::PgConnection) {
     sqlx::raw_sql(
         "DROP TABLE IF EXISTS pg_temp.events; \
          CREATE TEMP TABLE events (LIKE asyncevents.events INCLUDING ALL); \
@@ -914,6 +942,12 @@ async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i
     .await
     .unwrap();
     assert_eq!(names, ["events_pkey", "events_scan"], "private copy lacks the production index names");
+}
+
+/// A private copy (see [`private_events_copy`]) holding `rows` events spread round-robin
+/// over `topics` topics, analyzed.
+async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i64) {
+    private_events_copy(conn).await;
     sqlx::query(
         "INSERT INTO pg_temp.events (generation, producer_xid, topic, contract_version, payload) \
          SELECT 1, pg_current_xact_id(), 'seed.' || (g % $2), 1, '{}'::jsonb \
@@ -926,6 +960,44 @@ async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i
     .unwrap();
     sqlx::query("ANALYZE pg_temp.events").execute(&mut *conn).await.unwrap();
 }
+
+/// A private copy (see [`private_events_copy`]) with `events_scan` on `scan_columns`,
+/// holding the topic spread of `run/loadgen/20261206-110847`: 30 000 events, one xid
+/// each, a 200-byte payload, over five topics at 33.4/33.2/16.7/16.67/0.03 %,
+/// interleaved by a fixed permutation, analyzed.
+// 30 000 rows is ANALYZE's whole sample at the default statistics target, so the
+// statistics, and the generic plans the tests assert, repeat run to run.
+async fn seed_skewed_private_events(conn: &mut sqlx::PgConnection, scan_columns: &str) {
+    private_events_copy(conn).await;
+    rebuild_events_scan(conn, scan_columns).await;
+    sqlx::raw_sql(
+        "INSERT INTO pg_temp.events (generation, producer_xid, topic, contract_version, payload) \
+         SELECT 1, (g + 1000)::text::xid8, \
+                CASE WHEN r < 3340 THEN 'seed.a' WHEN r < 6660 THEN 'seed.b' \
+                     WHEN r < 8330 THEN 'seed.c' WHEN r < 9997 THEN 'seed.d' ELSE 'seed.e' END, \
+                1, jsonb_build_object('pad', repeat('x', 200)) \
+         FROM (SELECT g, (g * 7919) % 10000 AS r FROM generate_series(1, 30000) g) s; \
+         ANALYZE pg_temp.events",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+}
+
+/// Recreates the private copy's `events_scan` on `scan_columns` and re-analyzes.
+async fn rebuild_events_scan(conn: &mut sqlx::PgConnection, scan_columns: &str) {
+    let reindex = format!(
+        "DROP INDEX pg_temp.events_scan; CREATE INDEX events_scan ON pg_temp.events ({scan_columns}); \
+         ANALYZE pg_temp.events"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(reindex)).execute(&mut *conn).await.unwrap();
+}
+
+/// `events_scan`'s columns before the step that put `contract_version` second.
+const NARROW_EVENTS_SCAN: &str = "topic, generation, producer_xid, tie_breaker";
+
+/// `events_scan`'s columns as `store.rs` creates them.
+const EVENTS_SCAN: &str = "topic, contract_version, generation, producer_xid, tie_breaker";
 
 /// The generic plan's node scanning `events` under `alias`.
 async fn events_node_of(conn: &mut sqlx::PgConnection, sql: &str, alias: &str) -> serde_json::Value {
@@ -969,6 +1041,24 @@ fn assert_plans_events_scan_by_topic(text: &str, (index, cond, filter): (String,
     assert!(!filter.contains("topic"), "{text}: topic filtered row by row: {filter}");
 }
 
+/// The plan bounds `events_scan` from both ends on (topic, version), filtering neither
+/// row by row.
+fn assert_plans_events_scan_by_bounds(text: &str, topic: &str, version: &str, node: &serde_json::Value) {
+    let field = |k: &str| node[k].as_str().unwrap_or_default().to_string();
+    let (index, cond, filter) = (field("Index Name"), field("Index Cond"), field("Filter"));
+    assert_eq!(index, "events_scan", "{text}: generic plan left events_scan (cond {cond:?}, filter {filter:?})");
+    let upper = format!("ROW(topic, contract_version) <= ROW({topic}, {version})");
+    assert!(cond.contains(&upper), "{text}: (topic, version) upper bound not in the index condition: {cond}");
+    assert!(
+        cond.contains(&format!("ROW(topic, contract_version, generation, producer_xid, tie_breaker) > ROW({topic}, {version}, ")),
+        "{text}: cursor lower bound not in the index condition: {cond}"
+    );
+    assert!(
+        !filter.contains("topic") && !filter.contains("contract_version"),
+        "{text}: topic or version filtered row by row: {filter}"
+    );
+}
+
 /// A generic plan of the next-event select must bound `events_scan` by topic, not walk
 /// `events_pkey` filtering topic row by row (a full scan per poll of an empty topic).
 #[tokio::test]
@@ -986,8 +1076,8 @@ async fn next_event_generic_plan_bounds_events_scan_by_topic() {
     );
 
     let fixed = on_private_copy(crate::worker::NEXT_EVENT_SQL, 1);
-    let plan = events_scan_of(&mut conn, &fixed, "events").await;
-    assert_plans_events_scan_by_topic("NEXT_EVENT_SQL", plan);
+    let node = events_node_of(&mut conn, &fixed, "events").await;
+    assert_plans_events_scan_by_bounds("NEXT_EVENT_SQL", "$1", "$2", &node);
     sqlx::Connection::close(conn).await.unwrap();
 }
 
@@ -1019,6 +1109,7 @@ async fn due_subs_generic_plan_bounds_events_scan_by_topic() {
     let Some(_pool) = test_pool().await else { return };
     let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
     seed_private_events(&mut conn, 20_000, 3).await;
+    rebuild_events_scan(&mut conn, NARROW_EVENTS_SCAN).await;
 
     let exists = on_private_copy(PRE_FIX_DUE_SUBS_SQL, 1);
     let node = events_node_of(&mut conn, &exists, "e").await;
@@ -1028,11 +1119,40 @@ async fn due_subs_generic_plan_bounds_events_scan_by_topic() {
          (got {node:#})"
     );
 
+    rebuild_events_scan(&mut conn, EVENTS_SCAN).await;
     let probe = on_private_copy(crate::worker::DUE_SUBS_SQL, 1);
-    let (index, cond, filter) = events_scan_of(&mut conn, &probe, "e").await;
-    assert_eq!(index, "events_scan", "probe left events_scan (cond {cond:?}, filter {filter:?})");
-    assert!(cond.contains("topic = l.topic"), "probe: topic not in the index condition: {cond}");
-    assert!(!filter.contains("topic"), "probe: topic filtered row by row: {filter}");
+    let node = events_node_of(&mut conn, &probe, "e").await;
+    assert_plans_events_scan_by_bounds("DUE_SUBS_SQL", "l.topic", "l.version", &node);
+    sqlx::Connection::close(conn).await.unwrap();
+}
+
+/// On the skewed topic spread of `run/loadgen/20261206-110847` the generic plans of the
+/// pass probe and the next-event select must stay on `events_scan`; the probe reads the
+/// index alone. With topic and version as equalities both walked `events_pkey` there.
+#[tokio::test]
+async fn skewed_generic_plans_stay_on_events_scan() {
+    let Some(_pool) = test_pool().await else { return };
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
+
+    seed_skewed_private_events(&mut conn, NARROW_EVENTS_SCAN).await;
+    for (text, sql, alias) in [
+        ("EQ_TOPIC_NEXT_EVENT_SQL", EQ_TOPIC_NEXT_EVENT_SQL, "events"),
+        ("EQ_TOPIC_DUE_SUBS_SQL", EQ_TOPIC_DUE_SUBS_SQL, "e"),
+    ] {
+        let (index, _, filter) = events_scan_of(&mut conn, &on_private_copy(sql, 1), alias).await;
+        assert!(
+            index == "events_pkey" && filter.contains("topic = "),
+            "precondition: the skewed spread must steer {text} onto events_pkey with a topic filter \
+             (got index {index:?}, filter {filter:?})"
+        );
+    }
+
+    seed_skewed_private_events(&mut conn, EVENTS_SCAN).await;
+    let next = events_node_of(&mut conn, &on_private_copy(crate::worker::NEXT_EVENT_SQL, 1), "events").await;
+    assert_plans_events_scan_by_bounds("NEXT_EVENT_SQL", "$1", "$2", &next);
+    let probe = events_node_of(&mut conn, &on_private_copy(crate::worker::DUE_SUBS_SQL, 1), "e").await;
+    assert_plans_events_scan_by_bounds("DUE_SUBS_SQL", "l.topic", "l.version", &probe);
+    assert_eq!(probe["Node Type"], "Index Only Scan", "DUE_SUBS_SQL: the probe reads the heap: {probe:#}");
     sqlx::Connection::close(conn).await.unwrap();
 }
 

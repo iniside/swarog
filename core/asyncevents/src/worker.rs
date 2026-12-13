@@ -193,17 +193,19 @@ pub(crate) async fn deliver_one(ctx: &WorkerCtx, entry: &SubEntry) -> anyhow::Re
 /// The WHERE/ORDER BY/LIMIT of the first events row eligible after a subscription
 /// cursor: topic and contract version match, the row is past the cursor, and a
 /// current-generation row is behind the snapshot xmin. Takes the events column prefix,
-/// then the topic, version and cursor operands. `topic` leads the row comparison and
-/// the ORDER BY so a generic plan bounds `events_scan` by topic.
+/// then the topic, version and cursor operands.
+// Row-comparison bounds, not equalities: with `topic = $1` a generic plan on a skewed
+// topic spread walks `events_pkey` (skewed_generic_plans_stay_on_events_scan).
 macro_rules! first_after_cursor {
     ($e:literal, $topic:literal, $version:literal, $gen:literal, $xid:literal, $tie:literal) => {
         concat!(
-            "WHERE ", $e, "topic = ", $topic, " AND ", $e, "contract_version = ", $version,
-            " AND (", $e, "topic, ", $e, "generation, ", $e, "producer_xid, ", $e, "tie_breaker) > (",
-            $topic, ", ", $gen, ", ", $xid, ", ", $tie, ")",
+            "WHERE (", $e, "topic, ", $e, "contract_version, ", $e, "generation, ", $e, "producer_xid, ",
+            $e, "tie_breaker) > (", $topic, ", ", $version, ", ", $gen, ", ", $xid, ", ", $tie, ")",
+            " AND (", $e, "topic, ", $e, "contract_version) <= (", $topic, ", ", $version, ")",
             " AND (", $e, "generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton)",
             " OR ", $e, "producer_xid < pg_snapshot_xmin(pg_current_snapshot()))",
-            " ORDER BY ", $e, "topic, ", $e, "generation, ", $e, "producer_xid, ", $e, "tie_breaker LIMIT 1"
+            " ORDER BY ", $e, "topic, ", $e, "contract_version, ", $e, "generation, ", $e, "producer_xid, ",
+            $e, "tie_breaker LIMIT 1"
         )
     };
 }

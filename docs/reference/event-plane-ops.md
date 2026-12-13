@@ -159,28 +159,44 @@ startup, and the producer fail its emit. The rollout is the usual one for a cont
 drop and boot fresh. Events the old policy already let the retention sweep delete do not come
 back, so a new `Genesis` consumer on such a database sees a partial history.
 
-## Topic-filtered cursor queries must lead with `topic`
+## Topic-filtered cursor queries bound `events_scan` from both ends
 
-A query that reads `asyncevents.events` for one topic after a cursor must put
-`topic` first in both the row comparison and the `ORDER BY`, as
-`(topic, generation, producer_xid, tie_breaker) > ($1, $3, $4::xid8, $5)` and
-`ORDER BY topic, generation, producer_xid, tie_breaker`. Prepared statements
-switch to a generic plan after five executions; with the comparison on
-`(generation, producer_xid, tie_breaker)` alone, the generic plan walks
-`events_pkey` and filters `topic` row by row, a scan of the whole table per
-poll of a topic with no new event. With `topic` leading, it is an index scan of
-`events_scan` `(topic, generation, producer_xid, tie_breaker)` bounded by
-`topic = $1`.
+`events_scan` is `(topic, contract_version, generation, producer_xid,
+tie_breaker)`; `events_pkey` `(generation, producer_xid, tie_breaker)` stays
+for the frontier gauge. A query that reads `asyncevents.events` for one topic
+and version after a cursor writes the match as two row-comparison bounds on the
+scan index's leading columns, not as equalities:
+`(topic, contract_version, generation, producer_xid, tie_breaker) > ($1, $2, $3, $4::xid8, $5)`
+and `(topic, contract_version) <= ($1, $2)`, with
+`ORDER BY topic, contract_version, generation, producer_xid, tie_breaker`.
+Prepared statements switch to a generic plan after five executions. With
+`topic = $1 AND contract_version = $2` the planner treats both as constants of
+the sort, so `events_pkey` serves the `ORDER BY`; on a skewed topic spread
+the generic plan then walks `events_pkey` for the `LIMIT 1`, filtering topic
+row by row, a scan of the whole table per poll of a topic with no new event
+(`run/loadgen/20261206-110847`: 441 s of Postgres CPU in the pass probe, 50.7 s
+in the next-event select). With the bounds, only `events_scan` gives that
+order, and the scan is bounded on both ends by `(topic, contract_version)`.
+The pass probe reads only indexed columns, so it is an Index Only Scan.
 
 The worker's select (`NEXT_EVENT_SQL`, built from `next_eligible_event!`,
-`core/asyncevents/src/worker.rs`), the pass probe (`DUE_SUBS_SQL`, same file; both
-share `first_after_cursor!`) and the retention batch (`GC_BATCH_SQL`,
-`core/asyncevents/src/retention.rs`, which adds a type-minimum floor for the
-same purpose) follow this. `next_event_generic_plan_bounds_events_scan_by_topic`,
+`core/asyncevents/src/worker.rs`, also used by `eventctl skip` and the poison
+event read in `admin.rs`) and the pass probe (`DUE_SUBS_SQL`, same file) share
+`first_after_cursor!`, which writes the bounds. The retention batch
+(`GC_BATCH_SQL`, `core/asyncevents/src/retention.rs`) still matches topic and
+version as equalities, with a type-minimum floor row comparison that puts
+`topic` in the index condition.
+
+Tests in `core/asyncevents/src/worker_tests.rs` force the generic plan on a
+private, analyzed copy of the table:
+`skewed_generic_plans_stay_on_events_scan` seeds the loadgen topic spread,
+shows the equality texts on the old four-column index walking `events_pkey`,
+and asserts both landed texts bound `events_scan` (the probe as an Index Only
+Scan). `next_event_generic_plan_bounds_events_scan_by_topic`,
 `due_subs_generic_plan_bounds_events_scan_by_topic` and
-`gc_batch_generic_plan_bounds_events_scan_by_topic`
-(`core/asyncevents/src/worker_tests.rs`) force the generic plan on seeded data
-and assert it uses `events_scan` with the topic in the index condition.
+`gc_batch_generic_plan_bounds_events_scan_by_topic` do the same on a uniform
+seed. The index is created only when missing, so a database created before the
+widening keeps the old shape: drop `asyncevents` and boot fresh.
 
 ## Related
 

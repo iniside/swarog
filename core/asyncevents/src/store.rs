@@ -114,7 +114,7 @@ DO $$
 BEGIN
 	IF to_regclass('asyncevents.events_scan') IS NULL THEN
 		CREATE INDEX events_scan
-			ON asyncevents.events (topic, generation, producer_xid, tie_breaker);
+			ON asyncevents.events (topic, contract_version, generation, producer_xid, tie_breaker);
 	END IF;
 END
 $$;
