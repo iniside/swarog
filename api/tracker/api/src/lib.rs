@@ -97,6 +97,9 @@ pub struct Project {
     pub public: bool,
     /// The caller's tracker actions on the project, global and on it, in catalog order.
     pub actions: Vec<String>,
+    /// The Lore repository the project is linked to (its 32 lowercase hex id), EMPTY when
+    /// unlinked; at most one project links a repository ([`User::set_repository`]).
+    pub repository: String,
 }
 
 /// One page of [`User::list`]. `next` is the last project key of the page, EMPTY when the page is the last one.
@@ -236,6 +239,25 @@ pub trait User: Send + Sync {
         project: String,
         public: bool,
         shown_public: bool,
+    ) -> Result<(), Error>;
+
+    /// Links `project` to the Lore repository `repository` (32 lowercase hex, its authz
+    /// resource), or unlinks it when `repository` is empty; any other value, or such a
+    /// `shown_repository`, is Invalid. The caller needs [`ADMIN`] there (else Forbidden), and a
+    /// project the caller cannot read is NotFound. A link also needs lore's `admin` or `owner`
+    /// on the repository, global or on it, for the caller itself (else Forbidden; Unavailable
+    /// while authz has no lore kind). `shown_repository` is the link the caller saw (empty for
+    /// none): `repository` equal to it is Invalid, a link changed since is Conflict, and a
+    /// repository another project links is Conflict. Whether the repository is registered is
+    /// not checked.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/repository", auth = "user", success = 204,
+           path_args(project = "id"))]
+    async fn set_repository(
+        &self,
+        identity: Identity,
+        project: String,
+        repository: String,
+        shown_repository: String,
     ) -> Result<(), Error>;
 
     /// The users holding a role on `project`, and the roles the caller may give. The caller

@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS tracker.projects (
     registered_by uuid        NOT NULL,
     granted       boolean     NOT NULL DEFAULT false,
     next_n        bigint      NOT NULL DEFAULT 0,
-    created_at    timestamptz NOT NULL DEFAULT now()
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    repository    text        CONSTRAINT projects_repository_check CHECK (repository ~ '^[0-9a-f]{32}$')
 );
 
 CREATE TABLE IF NOT EXISTS tracker.areas (
@@ -177,7 +178,7 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
 ON CONFLICT (name) DO NOTHING;"#;
 
 /// Columns added to a table after its first release; `migrate` refuses a table without one.
-pub(crate) const ADDED_COLUMNS: [(&str, &str); 15] = [
+pub(crate) const ADDED_COLUMNS: [(&str, &str); 16] = [
     ("projects", "next_n"),
     ("items", "on_behalf_of_deleted"),
     ("items", "decision_subject"),
@@ -193,6 +194,7 @@ pub(crate) const ADDED_COLUMNS: [(&str, &str); 15] = [
     ("flags", "version"),
     ("priorities", "version"),
     ("item_history", "operator"),
+    ("projects", "repository"),
 ];
 
 /// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`]. An absent table passes;
@@ -235,6 +237,10 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index(
             "tracker.projects_key_idx",
             "CREATE UNIQUE INDEX projects_key_idx ON tracker.projects (key)",
+        )
+        .index(
+            "tracker.projects_repository",
+            "CREATE UNIQUE INDEX projects_repository ON tracker.projects (repository)",
         )
         .index(
             "tracker.areas_project_name_idx",

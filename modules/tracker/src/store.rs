@@ -1,13 +1,14 @@
 //! The project rows, one autocommit statement per function on the pgpipe handle.
 
+use pgpipe::tokio_postgres::error::SqlState;
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
 
-const COLUMNS: &str = "id::text, key, name, description, public, registered_by::text, granted";
+const COLUMNS: &str = "id::text, key, name, description, public, registered_by::text, granted, coalesce(repository, '')";
 
 /// A `tracker.projects` row; `granted` false is a registration of `registered_by` whose
-/// creator grant has not been marked.
+/// creator grant has not been marked, and `repository` empty is no linked repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProjectRow {
     pub(crate) id: String,
@@ -17,6 +18,7 @@ pub(crate) struct ProjectRow {
     pub(crate) public: bool,
     pub(crate) registered_by: String,
     pub(crate) granted: bool,
+    pub(crate) repository: String,
 }
 
 impl ProjectRow {
@@ -29,6 +31,7 @@ impl ProjectRow {
             public: row.get(4),
             registered_by: row.get(5),
             granted: row.get(6),
+            repository: row.get(7),
         }
     }
 }
@@ -54,7 +57,7 @@ pub(crate) enum Inserted {
 
 /// Inserts a pending row of `by` unless `by` is a deleted user.
 pub(crate) async fn insert(pipe: &Pipe, new: &NewProject, by: &str) -> Result<Inserted, Error> {
-    let sql = "SELECT out_id, out_key, out_name, out_description, out_public, out_registered_by, out_granted, out_purged \
+    let sql = "SELECT out_id, out_key, out_name, out_description, out_public, out_registered_by, out_granted, ''::text, out_purged \
                FROM tracker.insert_project($1, $2, $3, $4, $5::uuid)";
     let row = pipe
         .query_opt(
@@ -70,7 +73,7 @@ pub(crate) async fn insert(pipe: &Pipe, new: &NewProject, by: &str) -> Result<In
         .await?;
     Ok(match row {
         None => Inserted::Taken,
-        Some(row) if row.get::<_, bool>(7) => Inserted::Purged,
+        Some(row) if row.get::<_, bool>(8) => Inserted::Purged,
         Some(row) => Inserted::Row(ProjectRow::from_row(&row)),
     })
 }
@@ -146,6 +149,34 @@ pub(crate) async fn set_public(pipe: &Pipe, id: &str, public: bool, shown: bool)
         )
         .await?;
     Ok(updated == 1)
+}
+
+/// What [`set_repository`] answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Relinked {
+    Set,
+    /// The row's link is no longer `shown` (or the row is gone or pending).
+    Stale,
+    /// Another project links the repository.
+    Taken,
+}
+
+/// Sets the linked repository of a granted row (empty unlinks) while its link is still `shown`
+/// (empty for none).
+pub(crate) async fn set_repository(pipe: &Pipe, id: &str, shown: &str, repository: &str) -> Result<Relinked, Error> {
+    let updated = pipe
+        .execute(
+            "UPDATE tracker.projects SET repository = NULLIF($2, '') \
+             WHERE id = $1::uuid AND granted AND coalesce(repository, '') = $3",
+            &[(&id, Type::TEXT), (&repository, Type::TEXT), (&shown, Type::TEXT)],
+        )
+        .await;
+    match updated {
+        Ok(1) => Ok(Relinked::Set),
+        Ok(_) => Ok(Relinked::Stale),
+        Err(e) if e.code() == Some(&SqlState::UNIQUE_VIOLATION) => Ok(Relinked::Taken),
+        Err(e) => Err(e),
+    }
 }
 
 /// Up to `limit` granted rows with a key after `after`, by key: every one when `all`, else the

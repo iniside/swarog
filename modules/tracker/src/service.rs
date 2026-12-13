@@ -15,7 +15,7 @@ use trackerapi::{
 };
 
 use crate::query::page_limit;
-use crate::store::{self, Inserted, NewProject, ProjectRow};
+use crate::store::{self, Inserted, NewProject, ProjectRow, Relinked};
 
 pub(crate) const MISSING_USER: &str = "tracker: a user identity is required";
 pub(crate) const UNKNOWN_PROJECT: &str = "tracker: unknown project";
@@ -28,6 +28,13 @@ pub(crate) const KIND_NOT_DECLARED: &str = "tracker: the tracker kind is not dec
 pub(crate) const CONFIRM_MISMATCH: &str = "confirm_key: not the project's key";
 pub(crate) const VISIBILITY_UNCHANGED: &str = "public: equal to shown_public";
 pub(crate) const VISIBILITY_CHANGED: &str = "tracker: the project's visibility changed since it was shown";
+pub(crate) const MALFORMED_REPOSITORY: &str = "repository: 32 lowercase hex digits, or empty";
+pub(crate) const MALFORMED_SHOWN_REPOSITORY: &str = "shown_repository: 32 lowercase hex digits, or empty";
+pub(crate) const REPOSITORY_UNCHANGED: &str = "repository: equal to shown_repository";
+pub(crate) const REPOSITORY_CHANGED: &str = "tracker: the project's repository changed since it was shown";
+pub(crate) const REPOSITORY_TAKEN: &str = "tracker: another project is linked to the repository";
+pub(crate) const MAY_NOT_LINK: &str = "tracker: linking needs admin or owner on the lore repository";
+pub(crate) const LORE_KIND_NOT_DECLARED: &str = "tracker: the lore kind is not declared with authz";
 pub(crate) const MALFORMED_CURSOR: &str = "cursor: malformed";
 pub(crate) const NEGATIVE_LIMIT: &str = "limit: negative";
 
@@ -65,6 +72,11 @@ pub(crate) fn authz(e: Error) -> Error {
         return Error::unavailable(KIND_NOT_DECLARED);
     }
     e
+}
+
+/// A Lore repository id as its authz resource names it, or empty (no repository).
+fn is_repository_or_empty(id: &str) -> bool {
+    id.is_empty() || (id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 /// A canonical (lowercase, hyphenated) uuid, the only form a project or area id takes.
@@ -108,6 +120,7 @@ fn project(row: ProjectRow, actions: Vec<String>) -> Project {
         description: row.description,
         public: row.public,
         actions,
+        repository: row.repository,
     }
 }
 
@@ -211,6 +224,26 @@ impl Projects {
             return Err(Error::forbidden(MAY_NOT_ADMINISTER));
         }
         Ok((row, held))
+    }
+
+    /// `caller` itself (an agent by its own grants) holds lore's admin or owner on `repository`,
+    /// global or on it, else Forbidden. authz without the lore kind (lore never booted against it)
+    /// is Unavailable; every other authz error passes through.
+    async fn may_link(&self, caller: Principal, repository: &str) -> Result<(), Error> {
+        let held = self
+            .query
+            .actions(caller, loreapi::AUTHZ_KIND.to_string(), Some(repository.to_string()))
+            .await
+            .map_err(|e| {
+                if e.status == Status::NotFound && e.msg == authzapi::UNKNOWN_KIND {
+                    return Error::unavailable(LORE_KIND_NOT_DECLARED);
+                }
+                e
+            })?;
+        if holds(&held, loreapi::ADMIN_ACTION) || holds(&held, loreapi::OWNER_ACTION) {
+            return Ok(());
+        }
+        Err(Error::forbidden(MAY_NOT_LINK))
     }
 
     /// Every resource on which `caller` holds [`READ`]; `None` when its global role holds it.
@@ -365,6 +398,28 @@ impl trackerapi::User for Projects {
             return Err(Error::conflict(VISIBILITY_CHANGED));
         }
         Ok(())
+    }
+
+    async fn set_repository(&self, identity: Identity, project: String, repository: String, shown_repository: String) -> Result<(), Error> {
+        if !is_repository_or_empty(&repository) {
+            return Err(Error::invalid(MALFORMED_REPOSITORY));
+        }
+        if !is_repository_or_empty(&shown_repository) {
+            return Err(Error::invalid(MALFORMED_SHOWN_REPOSITORY));
+        }
+        let caller = user(&identity)?;
+        let (row, _) = self.administered(&caller, &project).await?;
+        if repository == shown_repository {
+            return Err(Error::invalid(REPOSITORY_UNCHANGED));
+        }
+        if !repository.is_empty() {
+            self.may_link(caller, &repository).await?;
+        }
+        match store::set_repository(&self.pipe, &row.id, &shown_repository, &repository).await.map_err(internal)? {
+            Relinked::Set => Ok(()),
+            Relinked::Stale => Err(Error::conflict(REPOSITORY_CHANGED)),
+            Relinked::Taken => Err(Error::conflict(REPOSITORY_TAKEN)),
+        }
     }
 
     async fn members(&self, identity: Identity, project: String) -> Result<Members, Error> {

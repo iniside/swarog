@@ -8,6 +8,16 @@ _None._
 
 ## Open
 
+### Known limits (tracker-f1-5-dogfood-prep step 6)
+
+- [ ] **A global lore admin can link an unregistered repository**
+  `tracker.setRepository` checks lore's `admin` or `owner` through authz (`modules/tracker/src/service.rs`
+  `may_link`) and has no `requires(lore)`, so the tracker cannot see whether the repository is registered: a
+  caller holding either action globally can link any well-formed id. Unlinking by hand fixes it.
+- [ ] **An unregister racing a link can leave a stale link**
+  An unregister that commits between the link's authz check and its write leaves a link that no
+  `lore.repository_changed` event will clear. Unlinking by hand fixes it.
+
 ### Known limits (tracker-f1-4-cli step 8)
 
 - [ ] **Antigravity has no session variable**

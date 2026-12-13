@@ -88,6 +88,8 @@ mod purge_columns_tests;
 #[cfg(test)]
 mod purge_tests;
 #[cfg(test)]
+mod repository_tests;
+#[cfg(test)]
 mod service_tests;
 #[cfg(test)]
 mod test_support;

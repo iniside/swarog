@@ -296,6 +296,7 @@ async fn the_sql_readability_rule_agrees_with_the_rust_one() {
             public,
             registered_by: ALICE.into(),
             granted,
+            repository: String::new(),
         };
         let held = Actions {
             global: if global { read() } else { Vec::new() },

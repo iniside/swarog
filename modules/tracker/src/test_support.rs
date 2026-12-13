@@ -28,7 +28,9 @@ pub(crate) const CAROL: &str = "00000000-0000-4000-8000-00000000000c";
 pub(crate) const AGENT: &str = "00000000-0000-4000-8000-00000000000d";
 pub(crate) const PROJECT_ACTIONS: [&str; 4] = ["read", "write", "decide", "admin"];
 
-/// Global actions and per-project roles by user id, and the kind's roles. `grant_answers` answers
+/// Global actions and per-project roles by user id, and the kind's roles; `lore_global` and
+/// `lore_on` answer the lore kind's actions by user id (and repository), and `lore_undeclared`
+/// answers it as authz does before lore declares it. `grant_answers` answers
 /// `grant_creator` first and `drop_answers` `drop_resource`; `down` answers every query with
 /// `down`'s error. The checked writes keep `keep` as authz does: a write leaving no user holding
 /// that action on the project where one did is Conflict `LAST_HOLDER`.
@@ -40,6 +42,9 @@ pub(crate) struct FakeAuthz {
     pub(crate) drop_answers: Mutex<Vec<Error>>,
     pub(crate) down: Mutex<Option<Error>>,
     pub(crate) dropped: Mutex<Vec<String>>,
+    pub(crate) lore_global: Mutex<HashMap<String, Vec<String>>>,
+    pub(crate) lore_on: Mutex<HashMap<(String, String), Vec<String>>>,
+    pub(crate) lore_undeclared: AtomicBool,
 }
 
 impl Default for FakeAuthz {
@@ -58,6 +63,9 @@ impl Default for FakeAuthz {
             drop_answers: Mutex::default(),
             down: Mutex::default(),
             dropped: Mutex::default(),
+            lore_global: Mutex::default(),
+            lore_on: Mutex::default(),
+            lore_undeclared: AtomicBool::new(false),
         }
     }
 }
@@ -65,6 +73,11 @@ impl Default for FakeAuthz {
 impl FakeAuthz {
     pub(crate) fn holds_globally(&self, user: &str, actions: &[&str]) {
         self.global.lock().unwrap().insert(user.into(), actions.iter().map(|a| a.to_string()).collect());
+    }
+
+    pub(crate) fn holds_lore_on(&self, user: &str, repository: &str, actions: &[&str]) {
+        let actions = actions.iter().map(|a| a.to_string()).collect();
+        self.lore_on.lock().unwrap().insert((user.into(), repository.into()), actions);
     }
 
     pub(crate) fn grants(&self, user: &str, project: &str, role: &str) {
@@ -208,6 +221,15 @@ impl AuthzWrite for FakeAuthz {
 #[async_trait]
 impl AuthzQuery for FakeAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
+        if kind == loreapi::AUTHZ_KIND {
+            self.down()?;
+            if self.lore_undeclared.load(Ordering::SeqCst) {
+                return Err(Error::not_found(authzapi::UNKNOWN_KIND));
+            }
+            let global = self.lore_global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
+            let on = resource.and_then(|on| self.lore_on.lock().unwrap().get(&(principal.id.clone(), on)).cloned());
+            return Ok(Actions { global, resource: on.unwrap_or_default() });
+        }
         assert_eq!(kind, trackerapi::AUTHZ_KIND);
         self.down()?;
         let global = self.global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();

@@ -149,6 +149,21 @@ async fn project_checks_match_the_contract_limits() {
     assert_eq!(insert_project(&pool, "EMPTY", "", "").await.unwrap_err(), "projects_name_check");
     let description = "d".repeat(trackerapi::MAX_DESCRIPTION_BYTES + 1);
     assert_eq!(insert_project(&pool, "LONGDESC", "n", &description).await.unwrap_err(), "projects_description_check");
+    let link = |key: &'static str, repository: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE tracker.projects SET repository = $2 WHERE key = $1").bind(key).bind(repository).execute(&pool).await
+                .map(|_| ())
+                .map_err(|e| e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default().to_owned())
+        }
+    };
+    let repository = "0123456789abcdef".repeat(2);
+    link("KK", repository.clone()).await.unwrap();
+    for malformed in ["0123456789ABCDEF".repeat(2), "0".repeat(31), "0".repeat(33), String::new()] {
+        assert_eq!(link("NAME", malformed.clone()).await.unwrap_err(), "projects_repository_check", "{malformed}");
+    }
+    assert_eq!(link("NAME", repository).await.unwrap_err(), "projects_repository");
+    sqlx::query("UPDATE tracker.projects SET repository = NULL").execute(&pool).await.unwrap();
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
 }
