@@ -285,31 +285,42 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         .filter(|b| matches!(b.operation.auth, opsapi::AuthReq::User))
         .map(|b| b.operation.method.as_str())
         .collect();
-    for (role, ops) in [("implementer", &implementer), ("reviewer", &reviewer)] {
+    // The plan's Step 6 lists, exactly.
+    let want_implementer = "tracker.list tracker.get tracker.areas tracker.vocabulary tracker.createItem tracker.getItem \
+        tracker.listItems tracker.comment tracker.recordDecision tracker.decisions tracker.link tracker.unlink \
+        tracker.setFields tracker.setState tracker.ready tracker.claim tracker.renew tracker.unclaim tracker.myClaims \
+        review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers \
+        review.comment review.resolve review.viewed review.viewedFiles review.close review.reopen review.rules \
+        review.overrideReview";
+    let want_reviewer = "tracker.list tracker.get tracker.areas tracker.vocabulary tracker.getItem tracker.listItems \
+        tracker.decisions tracker.comment review.list review.openCounts review.get review.comment review.resolve \
+        review.review review.viewed review.viewedFiles review.rules";
+    // The ops each role is refused: one explicit deny list per role.
+    let deny_implementer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "review.setRules", "review.review"];
+    let deny_reviewer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "review.setRules", "review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen", "review.overrideReview", "tracker.createItem", "tracker.recordDecision", "tracker.link", "tracker.unlink", "tracker.setFields", "tracker.setState", "tracker.ready", "tracker.claim", "tracker.renew", "tracker.unclaim", "tracker.myClaims"];
+    let sorted = |ops: &[&str]| -> Vec<String> {
+        let mut v: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
+        v.sort();
+        v
+    };
+    for (role, ops, want, deny) in [
+        ("agent-implementer", &implementer, want_implementer, &deny_implementer[..]),
+        ("agent-reviewer", &reviewer, want_reviewer, &deny_reviewer[..]),
+    ] {
+        let mut listed: Vec<&str> = want.split_whitespace().collect();
+        listed.sort_unstable();
+        assert_eq!(sorted(ops), sorted(&listed), "{role} policy differs from the plan's Step 6 list");
         for op in ops.iter() {
             assert!(user.contains(op), "{role} policy names {op}, not an auth = user tracker or review op");
+            assert!(!deny.contains(op), "{role} policy holds {op}, which its deny list refuses");
+            assert!(!op.starts_with("accounts."), "{role} policy holds an accounts op");
         }
-        for op in ["review.setRules", "tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository",
-            "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember",
-            "tracker.addArea", "tracker.renameArea", "tracker.archiveArea"] {
-            assert!(user.contains(&op), "{op} is a real user op");
-            assert!(!ops.contains(&op), "{role} policy must not hold {op}");
-        }
-        assert!(ops.iter().all(|op| !op.starts_with("accounts.")), "{role} policy holds an accounts op");
+        let mut split: Vec<&str> = ops.iter().chain(deny.iter()).copied().collect();
+        split.sort_unstable();
+        let mut all = user.clone();
+        all.sort_unstable();
+        assert_eq!(split, all, "a new tracker/review user op needs a decision for {role}: policy or deny list");
     }
-    for op in ["review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen",
-        "review.overrideReview"] {
-        assert!(user.contains(&op), "{op} is a real user op");
-        assert!(!reviewer.contains(&op), "reviewer policy must not hold {op}");
-        assert!(implementer.contains(&op), "implementer policy holds {op}");
-    }
-    assert!(reviewer.contains(&"review.review") && user.contains(&"review.review"));
-    assert!(!implementer.contains(&"review.review"), "the implementer never records a review");
-    let tracker_writes = |ops: &[&str]| -> Vec<String> {
-        ops.iter().filter(|o| o.starts_with("tracker.") && !["list", "get", "areas", "vocabulary", "getItem",
-            "listItems", "decisions"].contains(&&o["tracker.".len()..])).map(|o| o.to_string()).collect()
-    };
-    assert_eq!(tracker_writes(&reviewer), vec!["tracker.comment".to_string()]);
 }
 
 /// One `Route { wire: "..", method: Method::.., path: ".." },` line of a route table (the tracker CLI's

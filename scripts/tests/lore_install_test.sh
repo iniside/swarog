@@ -308,6 +308,11 @@ expect "the agent-implementer role line" "$(grep '^ensure_api_role agent-impleme
 expect "the agent-reviewer role line" "$(grep '^ensure_api_role agent-reviewer ' "$script")" \
   'ensure_api_role agent-reviewer "$SWAROG_AGENT_REVIEWER_API_POLICY"'
 
+expect "lore-install.sh never reassigns an agent policy" "$(grep -cE 'SWAROG_AGENT_(IMPLEMENTER|REVIEWER)_API_POLICY=' "$script")" 0
+for agent_policy in "$SWAROG_AGENT_IMPLEMENTER_API_POLICY" "$SWAROG_AGENT_REVIEWER_API_POLICY"; do
+  expect "an agent policy names no op twice" "$(tr ',' '\n' <<<"$agent_policy" | sort | uniq -d)" ""
+done
+
 # The default global role's name check mirrors authzapi::check_name.
 for r in repo-creator a 0.b_c-d "$(printf 'a%.0s' {1..64})"; do
   swarog_role_name_ok "$r" && pass "role name '$r' accepted" || fail "role name '$r' refused"
