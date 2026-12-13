@@ -162,6 +162,7 @@ members = [
     "api/lore/api",
     "api/lore/rpc",
     "api/lore/events",
+    "api/lore/fragment",
     "api/review/api",
     "api/review/rpc",
     "api/review/events",
@@ -463,6 +464,7 @@ authzrpc = { path = "api/authz/rpc" }
 loreapi = { path = "api/lore/api" }
 lorerpc = { path = "api/lore/rpc" }
 loreevents = { path = "api/lore/events" }
+lorefragment = { path = "api/lore/fragment" }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
 reviewevents = { path = "api/review/events" }

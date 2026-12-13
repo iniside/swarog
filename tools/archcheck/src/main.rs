@@ -48,6 +48,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::process::Command;
 
+mod isolation;
+
+use isolation::{isolation_violations, PORTAL, TRACKER_CLI};
+
 #[cfg(test)]
 mod tests;
 
@@ -299,57 +303,14 @@ enum Kind {
     TrackerCli,
 }
 
-/// A member rule 24 keeps outside Swarog: it depends on no workspace crate but
-/// `allowed`, at every dependency kind, and no workspace crate depends on it.
-struct Isolation {
-    /// What the messages call it.
-    label: &'static str,
-    /// Its manifest, relative to the workspace root; [`classify`] matches it exactly.
-    manifest: &'static str,
-    /// The workspace crates it may depend on.
-    allowed: &'static [&'static str],
-    /// Why: the rule's own text, ending the dependency message.
-    why: &'static str,
-}
-
-/// The Lore portal: the vendored Lore wire is its one workspace dependency.
-const PORTAL: Isolation = Isolation {
-    label: "portal",
-    manifest: "portal/Cargo.toml",
-    allowed: &["lore-wire"],
-    why: "the portal's only workspace dependency is `lore-wire`; it reaches Swarog over the \
-          public OIDC endpoints and loreserver over gRPC",
-};
-
-/// The tracker CLI: it shares no crate with Swarog, so a contract drift shows up only
-/// through its route-table check, never as a silent shared type.
-const TRACKER_CLI: Isolation = Isolation {
-    label: "tracker CLI",
-    manifest: "tools/tracker-cli/Cargo.toml",
-    allowed: &[],
-    why: "the tracker CLI depends on no workspace crate; it reaches Swarog only over the \
-          gateway's HTTP API",
-};
-
-/// Every member rule 24 isolates, each checked to exist.
-const ISOLATED: [&Isolation; 2] = [&PORTAL, &TRACKER_CLI];
-
-/// The [`Isolation`] a member of this kind is held to, if any.
-fn isolation(kind: &Kind) -> Option<&'static Isolation> {
-    match kind {
-        Kind::Portal => Some(&PORTAL),
-        Kind::TrackerCli => Some(&TRACKER_CLI),
-        _ => None,
-    }
-}
-
 /// The workspace folders whose members must have a known shape (see [`Kind`]).
 const MEMBER_FOLDERS: [&str; 5] = ["api", "modules", "cmd", "demos", "core"];
 
-/// The places a member outside [`MEMBER_FOLDERS`] may live: its manifest directory
-/// relative to the workspace root, where a trailing `/*` stands for one or more
-/// segments. Rule 23 refuses a member at no place and a place with no member.
-const OTHER_PLACES: [&str; 5] = ["tools/*", "weles", "weles/*", "opscatalog", "vendor/*"];
+/// The places a member of no known shape may live: its manifest directory relative to the
+/// workspace root, where a trailing `/*` stands for one or more segments. Rule 23 refuses a
+/// member at no place and a place with no member. `api/lore/fragment` is `lorefragment`, Lore's
+/// fragment leaf decoder shared by the lore module and the portal: not a contract crate.
+const OTHER_PLACES: [&str; 6] = ["tools/*", "weles", "weles/*", "opscatalog", "vendor/*", "api/lore/fragment"];
 
 /// The [`OTHER_PLACES`] entry the root-relative manifest directory `dir` matches.
 fn other_place(dir: &str) -> Option<&'static str> {
@@ -388,15 +349,15 @@ fn classify(ws: &str, manifest_path: &str) -> Kind {
         ["api", name, "rpc", "Cargo.toml"] if !name.is_empty() => Kind::Rpc(name.to_string()),
         _ if rel == PORTAL.manifest => Kind::Portal,
         _ if rel == TRACKER_CLI.manifest => Kind::TrackerCli,
-        [folder, ..] if MEMBER_FOLDERS.contains(folder) => Kind::Unknown(rel.clone()),
         [dir @ .., "Cargo.toml"] if other_place(&dir.join("/")).is_some() => Kind::Other,
+        [folder, ..] if MEMBER_FOLDERS.contains(folder) => Kind::Unknown(rel.clone()),
         _ => Kind::Unknown(rel.clone()),
     }
 }
 
 /// Rule 23: every workspace member has a known shape (`api/<name>/{api,events,rpc}/`, or
 /// `<folder>/<name>/` for the other [`MEMBER_FOLDERS`]) or sits at an [`OTHER_PLACES`]
-/// place, and every place holds a member. A member of another shape would fall outside
+/// place (one place, `api/lore/fragment`, is under a member folder), and every place holds a member. A member of another shape would fall outside
 /// every rule keyed on its kind; a place with no member is a stale allowance.
 fn unknown_shape_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
     let mut used: HashSet<&str> = HashSet::new();
@@ -408,8 +369,8 @@ fn unknown_shape_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<Str
             Kind::Unknown(rel) => violations.push(format!(
                 "{name} at {rel} is not a known crate shape — a member under api/ is \
                  api/<name>/{{api,events,rpc}}/Cargo.toml, under modules/, cmd/, demos/ or \
-                 core/ it is <folder>/<name>/Cargo.toml, and elsewhere its directory is an \
-                 OTHER_PLACES entry ({}); archcheck cannot check any other",
+                 core/ it is <folder>/<name>/Cargo.toml, or its directory is an OTHER_PLACES \
+                 entry ({}); archcheck cannot check any other",
                 OTHER_PLACES.join(", ")
             )),
             Kind::Other => {
@@ -426,60 +387,6 @@ fn unknown_shape_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<Str
             violations.push(format!(
                 "OTHER_PLACES lists `{place}` but no workspace member is there — drop the \
                  stale entry"
-            ));
-        }
-    }
-    violations
-}
-
-/// Rule 24: the [`ISOLATED`] members stay outside Swarog. Each depends, over every
-/// dependency kind (normal, build and dev), on no workspace crate but its `allowed` list,
-/// and no workspace crate depends on it, at any kind either. A workspace missing one of
-/// them fails too, so a moved or renamed member cannot leave this rule checking nothing.
-fn isolation_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
-    let kinds: HashMap<&str, Kind> = packages
-        .iter()
-        .map(|pkg| {
-            let name = pkg["name"].as_str().unwrap_or_default();
-            (name, classify(ws, pkg["manifest_path"].as_str().unwrap_or_default()))
-        })
-        .collect();
-    let mut violations = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    for pkg in packages {
-        let name = pkg["name"].as_str().unwrap_or_default();
-        let own = kinds.get(name).and_then(isolation);
-        seen.extend(own.map(|iso| iso.manifest));
-        for dep in pkg["dependencies"].as_array().into_iter().flatten() {
-            let dep_name = dep["name"].as_str().unwrap_or_default();
-            let Some(dep_kind) = kinds.get(dep_name) else {
-                continue; // not a workspace crate
-            };
-            let edge = dep["kind"].as_str().unwrap_or("normal");
-            if let Some(iso) = own {
-                if !iso.allowed.contains(&dep_name) {
-                    let dir = iso.manifest.trim_end_matches("Cargo.toml");
-                    violations.push(format!(
-                        "{name} ({dir}) depends on workspace crate `{dep_name}` ({edge}) — {}",
-                        iso.why
-                    ));
-                }
-            } else if let Some(iso) = isolation(dep_kind) {
-                let dir = iso.manifest.trim_end_matches("Cargo.toml");
-                violations.push(format!(
-                    "{name} depends on the {} crate `{dep_name}` ({edge}) — nothing in the \
-                     workspace depends on {dir}",
-                    iso.label
-                ));
-            }
-        }
-    }
-    for iso in ISOLATED {
-        if !seen.contains(iso.manifest) {
-            violations.push(format!(
-                "no workspace member is at {} — rule 24 ({} isolation) would check nothing; \
-                 restore the member or move the rule with it",
-                iso.manifest, iso.label
             ));
         }
     }
@@ -560,7 +467,7 @@ fn main() {
     );
 
     if report.violations.is_empty() {
-        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests, portal/ depends on no workspace crate but lore-wire, tools/tracker-cli/ on none, and no crate depends on either");
+        println!("archcheck: OK — every workspace member has a known crate shape or a listed place, no module→module / module→foreign-rpc edges, shipping process graphs exclude `conformancecheck`, canonical typed slots are constructed only by owner files, single front door (only gateway-svc + server host `gateway`), no Option<edge::Server> in modules/, <name>api/<name>events crates stay transport-free, no api/<name>/ crate deps another domain's api/ crate, every cmd/*-svc + server lists `metrics`, no cross-schema FKs in modules/ DDL, no inline test modules in modules/, core/bus stays sqlx-free, no module runtime-deps `asyncevents`, no EVENTS_ env knobs read inside modules/, no retired push-plane tokens (EVENTS_*/\"/events\") in workspace source, no schema-qualified asyncevents.<table> access outside the plane, no module queries a foreign module's schema in SQL, every modules/<name> boots as cmd/<name>-svc (and its svc lib.rs constructs it), demos/* imported only by cmd/server, no core/* foundation deps a module or api/ crate, every SERVED #[http( domain is stubbed in cmd/gateway-svc, every unserved #[http( domain is a reviewed rpc_contract_model::CONTRACT_ONLY entry, `edge::InvalidRequestBody` is named only by core/edge + tools/rpc-macro, push sinks are installed only by core/app, in non-test core/ + modules/ + cmd/ + tools/ + demos/ source no table-locking DDL (INDEX [CONCURRENTLY] IF NOT EXISTS / OR REPLACE TRIGGER|RULE|VIEW / ADD COLUMN / ADD IF NOT EXISTS / ALTER TABLE|INDEX / DROP TRIGGER|INDEX|POLICY|RULE / TRUNCATE|LOCK <schema>.<table>), in non-test modules/ + core/admin/ + tools/adminctl/ source no raw_sql, no *_DDL outside a .sql(/.index(/.trigger( argument, and no CREATE TABLE|TEMP TABLE|TEMPORARY TABLE|UNLOGGED TABLE|INDEX|UNIQUE INDEX|TRIGGER|SCHEMA|FUNCTION|OR REPLACE FUNCTION|VIEW|MATERIALIZED VIEW|TYPE|SEQUENCE|EXTENSION text outside comments, a *_DDL item or an .index(/.trigger( argument, no raw_sql(*_DDL) in their tests, portal/ depends on no workspace crate but lore-wire and lorefragment, tools/tracker-cli/ on none, and no crate depends on either");
         return;
     }
     eprintln!("archcheck: FAIL — {} violation(s):", report.violations.len());
@@ -957,7 +864,7 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value]) -> Report {
     violations.extend(grep_locking_ddl(root));
 
     // --- 24: isolated members stay outside Swarog -----------------------------
-    // portal/ depends on no workspace crate but lore-wire, tools/tracker-cli/ on none,
+    // portal/ depends on no workspace crate but lore-wire and lorefragment, tools/tracker-cli/ on none,
     // and nothing depends on either. See `isolation_violations`.
     violations.extend(isolation_violations(&ws, packages));
 

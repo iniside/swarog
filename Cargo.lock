@@ -2989,6 +2989,7 @@ dependencies = [
  "lore-wire",
  "loreapi",
  "loreevents",
+ "lorefragment",
  "lorerpc",
  "lz4_flex",
  "opsapi",
@@ -2997,7 +2998,6 @@ dependencies = [
  "registry",
  "rustls",
  "rustls-platform-verifier",
- "ruzstd",
  "schedulerevents",
  "serde",
  "serde_json",
@@ -3054,6 +3054,14 @@ dependencies = [
  "bus",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "lorefragment"
+version = "0.1.0"
+dependencies = [
+ "lz4_flex",
+ "ruzstd",
 ]
 
 [[package]]
@@ -3808,6 +3816,7 @@ dependencies = [
  "ipnet",
  "jsonwebtoken",
  "lore-wire",
+ "lorefragment",
  "lz4_flex",
  "minijinja",
  "pulldown-cmark",
@@ -3817,7 +3826,6 @@ dependencies = [
  "ring",
  "rustls",
  "rustls-platform-verifier",
- "ruzstd",
  "serde",
  "serde_json",
  "sha2 0.10.9",

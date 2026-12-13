@@ -1,0 +1,13 @@
+[package]
+name = "lorefragment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Lore's fragment flags and the decoding of one stored leaf (plain, LZ4 raw block, Zstd frame),
+# shared by the lore module and the portal. Pure: no tokio, tonic or sqlx, so the portal may
+# depend on it (archcheck rule 24).
+[dependencies]
+lz4_flex = { workspace = true }
+ruzstd = { workspace = true }

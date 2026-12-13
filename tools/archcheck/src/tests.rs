@@ -12,7 +12,7 @@ use super::{
     Kind, DEMO_HOST, FORBIDDEN_API_DEPS, FRONT_DOOR_HOSTS, GATEWAY_CRATE, LOCKING_DDL_EXCLUDE,
     comment_spans, grep_locking_ddl, missing_scope_violations, skip_literal_or_comment,
     DDL_CREATE_PHRASES, LOCKING_DDL_SCOPE, SVC_EXEMPT_MODULES, WORKSPACE_SRC_DIRS,
-    unknown_shape_violations, workspace_violations, OTHER_PLACES, isolation_violations, ISOLATED,
+    unknown_shape_violations, workspace_violations, OTHER_PLACES,
 };
 
 #[test]
@@ -2220,7 +2220,7 @@ fn api_transport_rule_refuses_edge_and_passes_a_clean_contract() {
 /// One member at each `OTHER_PLACES` place under `ws`, so a fixture is not refused for a
 /// stale place.
 fn place_members(ws: &str) -> Vec<serde_json::Value> {
-    ["tools/t", "weles", "weles/w", "opscatalog", "vendor/v"]
+    ["tools/t", "weles", "weles/w", "opscatalog", "vendor/v", "api/lore/fragment"]
         .iter()
         .map(|dir| {
             let manifest = format!("{ws}/{dir}/Cargo.toml");
@@ -2245,7 +2245,7 @@ fn fixture_ws(manifest: &str) -> &'static str {
 }
 
 /// Asserts rule 23 refuses `manifest` once, naming `rel`.
-fn assert_refused(manifest: &str, rel: &str) {
+pub(crate) fn assert_refused(manifest: &str, rel: &str) {
     assert!(
         matches!(classify(fixture_ws(manifest), manifest), Kind::Unknown(ref r) if r == rel),
         "{manifest}"
@@ -2261,6 +2261,9 @@ fn unknown_shape_under_api_is_refused() {
     assert_refused("/repo/api/authz/Cargo.toml", "api/authz/Cargo.toml");
     assert_refused("/repo/api/authz/api/sub/Cargo.toml", "api/authz/api/sub/Cargo.toml");
     assert_refused(r"C:\repo\api\authz\model\Cargo.toml", "api/authz/model/Cargo.toml");
+    // `api/lore/fragment` is a place of its own, not a shape: no other domain, nothing nested.
+    assert_refused("/repo/api/authz/fragment/Cargo.toml", "api/authz/fragment/Cargo.toml");
+    assert_refused("/repo/api/lore/fragment/sub/Cargo.toml", "api/lore/fragment/sub/Cargo.toml");
 }
 
 #[test]
@@ -2361,6 +2364,8 @@ fn known_shapes_and_listed_places_are_not_refused() {
         "/repo/weles/master/Cargo.toml",
         "/repo/opscatalog/Cargo.toml",
         "/repo/vendor/lore-wire/Cargo.toml",
+        "/repo/api/lore/fragment/Cargo.toml",
+        r"C:\repo\api\lore\fragment\Cargo.toml",
     ] {
         assert!(shape_violations(manifest).is_empty(), "{manifest}");
     }
@@ -2429,6 +2434,7 @@ fn workspace_violations_runs_every_rule() {
         member(&ws, "weles", "weles", &[]),
         member(&ws, "master", "weles/w", &[]),
         member(&ws, "vendored", "vendor/v", &[]),
+        member(&ws, "lorefragment", "api/lore/fragment", &[]),
         member(&ws, "conformancecheck", "tools/conformancecheck", &[]),
         member(&ws, "gateway", "tools/gateway", &[]),
         member(&ws, "server", "cmd/server", &["conformancecheck", "metrics"]),
@@ -2489,161 +2495,4 @@ fn workspace_violations_runs_every_rule() {
     }
     assert_eq!(report.violations.len(), expected.len(), "unexpected violations:\n{all}");
     assert_eq!(report.http_domains, vec!["alpha".to_string()], "rule 17's checked set");
-}
-
-// --- Rule 24: the Lore portal stays outside Swarog --------------------------------
-
-#[test]
-fn classifies_the_portal_manifest() {
-    assert!(matches!(classify("/repo", "/repo/portal/Cargo.toml"), Kind::Portal));
-    assert!(matches!(classify(r"C:\repo", r"C:\repo\portal\Cargo.toml"), Kind::Portal));
-    assert_refused("/repo/portal/sub/Cargo.toml", "portal/sub/Cargo.toml");
-}
-
-/// A workspace at `/repo` with the portal (dependencies `portal_deps` as `(name, kind)`),
-/// `lore-wire`, core `app`, the tracker CLI (no dependencies) and a tool depending on
-/// `tool_deps`.
-fn portal_workspace(portal_deps: &[(&str, Option<&str>)], tool_deps: &[(&str, Option<&str>)])
-    -> Vec<serde_json::Value> {
-    let deps = |list: &[(&str, Option<&str>)]| -> Vec<serde_json::Value> {
-        list.iter().map(|(name, kind)| serde_json::json!({ "name": name, "kind": kind })).collect()
-    };
-    vec![
-        serde_json::json!({ "name": "portal", "manifest_path": "/repo/portal/Cargo.toml",
-                            "dependencies": deps(portal_deps) }),
-        serde_json::json!({ "name": "lore-wire", "manifest_path": "/repo/vendor/lore-wire/Cargo.toml",
-                            "dependencies": [] }),
-        serde_json::json!({ "name": "app", "manifest_path": "/repo/core/app/Cargo.toml",
-                            "dependencies": [] }),
-        serde_json::json!({ "name": "tool", "manifest_path": "/repo/tools/tool/Cargo.toml",
-                            "dependencies": deps(tool_deps) }),
-        serde_json::json!({ "name": "tracker-cli",
-                            "manifest_path": "/repo/tools/tracker-cli/Cargo.toml",
-                            "dependencies": [] }),
-    ]
-}
-
-#[test]
-fn a_portal_depending_on_lore_wire_and_external_crates_passes() {
-    let pkgs = portal_workspace(&[("lore-wire", None), ("axum", None), ("tower", Some("dev"))], &[]);
-    let v = isolation_violations("/repo", &pkgs);
-    assert!(v.is_empty(), "{v:?}");
-}
-
-#[test]
-fn a_portal_depending_on_another_workspace_crate_is_a_violation_at_every_kind() {
-    // `app` is a core member, `tool` a non-core one: the allowlist admits lore-wire only.
-    for dep in ["app", "tool"] {
-        for kind in [None, Some("build"), Some("dev")] {
-            let pkgs = portal_workspace(&[("lore-wire", None), (dep, kind)], &[]);
-            let v = isolation_violations("/repo", &pkgs);
-            assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
-            let want = format!("portal (portal/) depends on workspace crate `{dep}`");
-            assert!(v[0].contains(&want), "{v:?}");
-        }
-    }
-}
-
-#[test]
-fn a_crate_depending_on_the_portal_is_a_violation_at_every_kind() {
-    for kind in [None, Some("build"), Some("dev")] {
-        let pkgs = portal_workspace(&[], &[("portal", kind)]);
-        let v = isolation_violations("/repo", &pkgs);
-        assert_eq!(v.len(), 1, "{kind:?}: {v:?}");
-        assert!(v[0].contains("tool depends on the portal crate `portal`"), "{v:?}");
-    }
-}
-
-#[test]
-fn a_workspace_without_a_portal_member_is_a_violation() {
-    let mut pkgs = portal_workspace(&[], &[]);
-    pkgs.remove(0);
-    let v = isolation_violations("/repo", &pkgs);
-    assert_eq!(v.len(), 1, "{v:?}");
-    assert!(v[0].contains("no workspace member is at portal/Cargo.toml"), "{v:?}");
-}
-
-// --- Rule 24: the tracker CLI shares no crate with Swarog -------------------------
-
-#[test]
-fn classifies_the_tracker_cli_manifest() {
-    let kind = classify("/repo", "/repo/tools/tracker-cli/Cargo.toml");
-    assert!(matches!(kind, Kind::TrackerCli), "{kind:?}");
-    let kind = classify(r"C:\repo", r"C:\repo\tools\tracker-cli\Cargo.toml");
-    assert!(matches!(kind, Kind::TrackerCli), "{kind:?}");
-    // Only the exact path: a nested or renamed crate is an ordinary tool.
-    assert!(matches!(classify("/repo", "/repo/tools/tracker-cli/sub/Cargo.toml"), Kind::Other));
-    assert!(matches!(classify("/repo", "/repo/tools/tracker/Cargo.toml"), Kind::Other));
-}
-
-/// Every [`ISOLATED`] entry's manifest classifies to a kind held to that same entry, so
-/// the list, `classify` and `isolation` cannot drift apart.
-#[test]
-fn every_isolated_manifest_classifies_to_its_own_isolation() {
-    for iso in ISOLATED {
-        let kind = classify("/repo", &format!("/repo/{}", iso.manifest));
-        let held = super::isolation(&kind).map(|h| h.manifest);
-        assert_eq!(held, Some(iso.manifest), "{kind:?}");
-    }
-}
-
-/// `portal_workspace` with the tracker CLI depending on `cli_deps`.
-fn cli_workspace(cli_deps: &[(&str, Option<&str>)]) -> Vec<serde_json::Value> {
-    let mut pkgs = portal_workspace(&[], &[]);
-    let deps: Vec<serde_json::Value> = cli_deps
-        .iter()
-        .map(|(name, kind)| serde_json::json!({ "name": name, "kind": kind }))
-        .collect();
-    pkgs[4]["dependencies"] = serde_json::Value::Array(deps);
-    pkgs
-}
-
-#[test]
-fn a_tracker_cli_depending_on_external_crates_passes() {
-    let pkgs = cli_workspace(&[("reqwest", None), ("serde", None), ("serde_json", Some("dev"))]);
-    let v = isolation_violations("/repo", &pkgs);
-    assert!(v.is_empty(), "{v:?}");
-}
-
-#[test]
-fn a_tracker_cli_depending_on_a_workspace_crate_is_a_violation_at_every_kind() {
-    // `lore-wire` is the portal's allowance, not the CLI's; `app` core, `tool` a tool.
-    for dep in ["lore-wire", "app", "tool"] {
-        for kind in [None, Some("build"), Some("dev")] {
-            let pkgs = cli_workspace(&[("reqwest", None), (dep, kind)]);
-            let v = isolation_violations("/repo", &pkgs);
-            assert_eq!(v.len(), 1, "{dep} {kind:?}: {v:?}");
-            let want = format!("tracker-cli (tools/tracker-cli/) depends on workspace crate `{dep}`");
-            assert!(v[0].contains(&want), "{v:?}");
-        }
-    }
-}
-
-#[test]
-fn a_crate_depending_on_the_tracker_cli_is_a_violation_at_every_kind() {
-    for kind in [None, Some("build"), Some("dev")] {
-        let pkgs = portal_workspace(&[], &[("tracker-cli", kind)]);
-        let v = isolation_violations("/repo", &pkgs);
-        assert_eq!(v.len(), 1, "{kind:?}: {v:?}");
-        assert!(v[0].contains("tool depends on the tracker CLI crate `tracker-cli`"), "{v:?}");
-    }
-}
-
-#[test]
-fn a_portal_and_tracker_cli_depending_on_each_other_are_both_refused() {
-    let mut pkgs = cli_workspace(&[("portal", None)]);
-    pkgs[0]["dependencies"] = serde_json::json!([{ "name": "tracker-cli", "kind": null }]);
-    let v = isolation_violations("/repo", &pkgs);
-    assert_eq!(v.len(), 2, "{v:?}");
-    assert!(v.iter().any(|m| m.contains("tracker-cli (tools/tracker-cli/) depends on workspace crate `portal`")), "{v:?}");
-    assert!(v.iter().any(|m| m.contains("portal (portal/) depends on workspace crate `tracker-cli`")), "{v:?}");
-}
-
-#[test]
-fn a_workspace_without_a_tracker_cli_member_is_a_violation() {
-    let mut pkgs = portal_workspace(&[], &[]);
-    pkgs.remove(4);
-    let v = isolation_violations("/repo", &pkgs);
-    assert_eq!(v.len(), 1, "{v:?}");
-    assert!(v[0].contains("no workspace member is at tools/tracker-cli/Cargo.toml"), "{v:?}");
 }

@@ -7,7 +7,7 @@ publish = false
 
 # The Lore portal: a server-rendered web front where a signed-in user browses the Lore
 # repositories they may read. A standalone binary outside Swarog's fleets and tools; it
-# depends on no workspace crate but `lore-wire` (archcheck rule 24).
+# depends on no workspace crate but `lore-wire` and `lorefragment` (archcheck rule 24).
 [[bin]]
 name = "portal"
 path = "src/main.rs"
@@ -20,17 +20,16 @@ base64 = { workspace = true }
 # The trusted-proxy networks of the sign-in limiter's client IP rule.
 ipnet = { workspace = true }
 jsonwebtoken = { workspace = true }
-# Lore content leaves: LZ4 raw blocks and Zstd frames, decoded in pure Rust (D7).
-lz4_flex = { workspace = true }
-ruzstd = { workspace = true }
 # The folder view's README.md (D9).
 pulldown-cmark = { workspace = true }
 # A revision's line diffs (D8).
 similar = { workspace = true }
 # A page's reads, a few at once (`buffered`).
 futures = { workspace = true }
-# Lore's wire types and gRPC stubs, the portal's one workspace dependency.
+# Lore's wire types and gRPC stubs, and the fragment leaf decoder (D7): the portal's two workspace
+# dependencies.
 lore-wire = { workspace = true }
+lorefragment = { workspace = true }
 # A file lock's resource hash, as Lore's CLI builds it (`lore::locks`).
 blake3 = { workspace = true }
 minijinja = { workspace = true }
@@ -54,6 +53,8 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+# The content tests' LZ4 leaves.
+lz4_flex = { workspace = true }
 # The fake loreserver: lore-wire's server side over loopback HTTP/2, over TLS with an rcgen test CA.
 hyper = { version = "1", default-features = false, features = ["server", "http2"] }
 rcgen = { workspace = true }

@@ -50,13 +50,15 @@ use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Streaming};
 
 use crate::bridge::{Bridge, BridgeConfig, HealthTarget, Secret};
-use crate::fragment;
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
 use crate::token::{SetupError, TokenCache};
 
 /// The Unavailable answer of a loreserver-backed call when no bridge is configured.
+/// The largest blob lore reads, Lore's `METADATA_MAX_SIZE` (1 MiB).
+pub(crate) const MAX_BLOB_SIZE: u64 = 1 << 20;
+
 pub(crate) const NO_LORESERVER: &str = "LORE_GRPC_URL is not set: lore has no loreserver to call";
 
 /// The request metadata loreserver reads a call's repository from.
@@ -332,7 +334,7 @@ impl LoreClient {
     /// The content of each blob of `hashes`, in their order, read over one `Get` stream with an
     /// empty addressing context. loreserver answers in any order, each answer naming its address.
     /// A blob is `None` when loreserver does not hold it (`NOT_FOUND`), holds it in a form lore does
-    /// not read ([`fragment::decode`]), or fails it alone (logged): another per-item status, a
+    /// not read ([`lorefragment::decode`]), or fails it alone (logged): another per-item status, a
     /// payload that does not decode or is over the limit, or no answer before the stream ended or
     /// broke after an earlier answer. Opening the stream, a stream broken before any answer and the
     /// deadline fail the call.
@@ -502,7 +504,8 @@ fn blob_of(hash: &[u8], answer: &GetResponse) -> anyhow::Result<Option<Vec<u8>>>
     let fragment = answer
         .fragment
         .ok_or_else(|| anyhow::anyhow!("lore: Get {}: an answer without its fragment", to_hex(hash)))?;
-    let blob = fragment::decode(&fragment, &answer.payload).with_context(|| format!("lore: Get {}", to_hex(hash)))?;
+    let blob = lorefragment::decode(fragment.flags, fragment.size_content, &answer.payload, MAX_BLOB_SIZE)
+        .with_context(|| format!("lore: Get {}", to_hex(hash)))?;
     if blob.is_none() {
         tracing::warn!(hash = %to_hex(hash), flags = fragment.flags, "lore: a blob stored in a form lore does not read");
     }

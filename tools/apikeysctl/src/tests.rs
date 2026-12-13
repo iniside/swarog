@@ -446,7 +446,7 @@ fn assert_routes_bound(client: &str, routes: &[(String, String, String)], bindin
 }
 
 /// The portal's agent route table (`portal/src/gateway/accounts.rs`, read as text: the portal shares no
-/// workspace crate but `lore-wire`) names every `accountsapi::AgentAccounts` op but `issueAgentSession`, each
+/// workspace crate but `lore-wire` and `lorefragment`) names every `accountsapi::AgentAccounts` op but `issueAgentSession`, each
 /// with the method and path the contract binds, and its hand-copied `MAX_AGENTS_PER_PARENT` is the contract's.
 #[test]
 fn the_portal_agent_routes_and_limit_match_the_contract() {

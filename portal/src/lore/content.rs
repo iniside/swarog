@@ -9,12 +9,12 @@
 //! asked for, and no walk reads more than the cap and [`REFERENCE_ALLOWANCE`].
 
 use std::collections::HashMap;
-use std::io::Read;
 use std::ops::Range;
 
 use lore_wire::lore::model::v1::{Address, Fragment};
 use lore_wire::lore::storage::v1::storage_service_client::StorageServiceClient;
 use lore_wire::lore::storage::v1::GetResponse;
+use lorefragment::{COMPRESSED, FRAGMENTED};
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tonic::codegen::tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::codegen::Bytes;
@@ -33,12 +33,6 @@ const REFERENCE_SIZE: usize = 40;
 /// Room for an answer's address and fragment beside its payload.
 const ANSWER_OVERHEAD: usize = 4096;
 
-/// Fragment flags, Lore's `FragmentFlags` (`lore-base/src/types/fragment_flags.rs`).
-const FRAGMENTED: u32 = 0b1;
-const LZ4: u32 = 0b10;
-const ZSTD: u32 = 0b1000;
-/// Every codec bit; Oodle (0b100) and the unassigned ones are codecs the portal does not decode.
-const COMPRESSED: u32 = 0b1111_1110;
 
 /// A file's content as the portal can show it.
 #[derive(Debug, PartialEq, Eq)]
@@ -224,41 +218,10 @@ fn references(fragment: &Fragment, payload: &[u8]) -> Result<Vec<(Bytes, u64)>, 
         .collect())
 }
 
-/// A leaf's `size_content` bytes of content, or `None` for a codec the portal does not decode.
-/// Callers check `size_content` against the cap or a window first. A Zstd frame may declare a
-/// window of at most that size: Lore writes one-shot frames, and libzstd never makes a one-shot
-/// frame's window larger than its content. A block is never larger than the window, so a frame
-/// does at most about twice the leaf's size of work before the size check refuses it.
+/// A leaf's content, or `None` for a form the portal does not decode ("cannot preview"). Callers
+/// check `size_content` against the cap or a window first.
 fn decode(fragment: &Fragment, payload: &[u8]) -> Result<Option<Vec<u8>>, Status> {
-    let size = fragment.size_content;
-    let content = match fragment.flags & COMPRESSED {
-        0 => payload.to_vec(),
-        LZ4 => {
-            let mut content = vec![0; size as usize];
-            let written = lz4_flex::block::decompress_into(payload, &mut content)
-                .map_err(|e| corrupt(&format!("an LZ4 leaf does not decode: {e}")))?;
-            content.truncate(written);
-            content
-        }
-        ZSTD => {
-            let mut decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(payload, size)
-                .map_err(|e| corrupt(&format!("a Zstd leaf does not decode: {e}")))?;
-            let mut content = Vec::with_capacity(size as usize);
-            (&mut decoder)
-                .take(size + 1)
-                .read_to_end(&mut content)
-                .map_err(|e| corrupt(&format!("a Zstd leaf does not decode: {e}")))?;
-            if !decoder.get_ref().is_empty() {
-                return Err(corrupt("a Zstd leaf has bytes past its frame"));
-            }
-            content
-        }
-        _ => return Ok(None),
-    };
-    if content.len() as u64 != size {
-        return Err(corrupt("a leaf decodes to a size other than its fragment's"));
-    }
-    Ok(Some(content))
+    lorefragment::decode(fragment.flags, fragment.size_content, payload, CONTENT_CAP).map_err(|e| corrupt(&e.to_string()))
 }
 
 fn corrupt(message: &str) -> Status {

@@ -1,9 +1,10 @@
 //! The content read against the fake loreserver: answers matched by address whatever their order,
 //! a two-level fragmented blob with a hole, LZ4 and Zstd leaves, Oodle refused, the cap stopping a
 //! walk at its root, a lying leaf or a self-naming list refused, and the call's metadata; then each
-//! refusal of a malformed or hostile answer: a Zstd window past its leaf, bytes past a frame, a
-//! payload unlike its `size_payload`, an in-band refusal, the read budget, a foreign context, a
-//! first answer that is not the root, and offsets out of order or past their window.
+//! refusal of a malformed or hostile answer: a leaf that does not decode to its size, a payload
+//! unlike its `size_payload`, an in-band refusal, the read budget, a foreign context, a first answer
+//! that is not the root, and offsets out of order or past their window. The decoder's own rules are
+//! tested in `lorefragment`.
 
 use std::net::SocketAddr;
 
@@ -12,14 +13,15 @@ use lore_wire::lore::storage::v1::GetResponse;
 use tonic::codegen::Bytes;
 use tonic::Code;
 
-use super::{decode, Content, CONTENT_CAP, FRAGMENTED, LZ4, REFERENCE_ALLOWANCE, ZSTD};
+use lorefragment::{FRAGMENTED, LZ4, OODLE2 as OODLE, ZSTD};
+
+use super::{Content, CONTENT_CAP, REFERENCE_ALLOWANCE};
 use crate::auth::Timeouts;
 use crate::lore::fake_lore::{FakeLore, Seen};
 use crate::lore::{Lore, LoreError, RepositoryId};
 
 const REPO: RepositoryId = RepositoryId([9; 16]);
 const TOKEN: &str = "repo-token";
-const OODLE: u32 = 0b100;
 const HOLE: [u8; 32] = [0; 32];
 
 fn hash(n: u8) -> [u8; 32] {
@@ -44,26 +46,6 @@ fn put(fake: &FakeLore, hash: [u8; 32], flags: u32, payload: Vec<u8>, size: u64)
 
 fn raw(fake: &FakeLore, hash: [u8; 32], content: &[u8]) {
     put(fake, hash, 0, content.to_vec(), content.len() as u64);
-}
-
-/// Rewrites a frame from ruzstd's encoder to the single-segment header Lore's one-shot libzstd
-/// writes: no window descriptor, the window being the content size given as Frame_Content_Size.
-fn single_segment(frame: &[u8], size: u64) -> Vec<u8> {
-    let descriptor = frame[4];
-    assert_eq!(descriptor & 0b1110_0011, 0, "ruzstd writes a window descriptor, no content size or dictionary");
-    let size = u16::try_from(size - 256).expect("a fixture of 256..=65791 bytes");
-    // Frame_Content_Size_flag 1 (two bytes, less 256) and Single_Segment_flag; the checksum flag kept.
-    let mut out = frame[..4].to_vec();
-    out.push(0b0110_0000 | (descriptor & 0b100));
-    out.extend_from_slice(&size.to_le_bytes());
-    out.extend_from_slice(&frame[6..]);
-    out
-}
-
-/// Lore's frame for `content`: ruzstd's encoding under a single-segment header.
-fn zstd(content: &[u8]) -> Vec<u8> {
-    let frame = ruzstd::encoding::compress_to_vec(content, ruzstd::encoding::CompressionLevel::Fastest);
-    single_segment(&frame, content.len() as u64)
 }
 
 /// The answer as loreserver sends it for `hash` in the test context.
@@ -127,10 +109,11 @@ async fn a_two_level_blob_reads_its_hole_as_zeros() {
 #[tokio::test]
 async fn lz4_and_zstd_leaves_decode() {
     let first = "lore portal lz4 ".repeat(64).into_bytes();
-    let second = "lore portal zstd ".repeat(64).into_bytes();
+    let second = vec![b'z'; 64];
     let lz4 = lz4_flex::block::compress(&first);
-    // A standard frame, as Lore's ZSTD_decompressDCtx reads.
-    let zstd = zstd(&second);
+    // A single-segment frame (a one-byte Frame_Content_Size of 64) holding one last RLE block of 64
+    // `z`: block header 64 << 3 | 1 << 1 | 1, little-endian.
+    let zstd = vec![0x28, 0xb5, 0x2f, 0xfd, 0b0010_0000, 64, 0x03, 0x02, 0x00, b'z'];
     assert!(lz4.len() < first.len() && zstd.len() < second.len(), "both leaves are really compressed");
     let fake = FakeLore::default();
     let split = first.len() as u64;
@@ -202,31 +185,11 @@ async fn a_leaf_loreserver_will_not_serve_is_not_found() {
     assert!(matches!(read(&fake, hash(1)).await, Err(LoreError::NotFound)));
 }
 
-#[test]
-fn a_zstd_frame_declaring_a_window_past_its_leaf_is_refused_before_decoding() {
-    // A 128 MiB window (Window_Descriptor exponent 17) and 64 RLE blocks of 128 KiB each: 260 bytes
-    // that would decode 8 MiB for a 16-byte leaf.
-    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0, 17 << 3];
-    for block in 0..64 {
-        let last = u32::from(block == 63);
-        let header = (128 * 1024) << 3 | 1 << 1 | last;
-        frame.extend_from_slice(&header.to_le_bytes()[..3]);
-        frame.push(b'x');
-    }
-    let fragment = Fragment { flags: ZSTD, size_payload: frame.len() as u32, size_content: 16 };
-
-    let refused = decode(&fragment, &frame).expect_err("a window past the leaf must be refused");
-    assert_eq!(refused.code(), Code::DataLoss);
-    assert!(refused.message().contains("window"), "refused at the header, got {:?}", refused.message());
-}
-
 #[tokio::test]
-async fn bytes_past_a_zstd_frame_are_refused() {
-    let content = "lore portal zstd ".repeat(64).into_bytes();
-    let mut payload = zstd(&content);
-    payload.extend_from_slice(b"junk");
+async fn a_leaf_decoding_to_another_size_is_refused() {
+    let content = "lore portal lz4 ".repeat(64).into_bytes();
     let fake = FakeLore::default();
-    put(&fake, hash(1), ZSTD, payload, content.len() as u64);
+    put(&fake, hash(1), LZ4, lz4_flex::block::compress(&content), content.len() as u64 + 1);
 
     data_loss(read(&fake, hash(1)).await);
 }
