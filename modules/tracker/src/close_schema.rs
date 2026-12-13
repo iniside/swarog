@@ -2,8 +2,10 @@
 //! request, records a `tracker.close_intents` row: the item, its project, the Lore repository and
 //! branch it was pushed to, and the revision signature or merge request id (`source_ref`). `branch`
 //! is the Lore branch id, as a push event's `branch` and review's `source_branch` hold it, never a
-//! branch name. `applied_at` is set when the intent was applied, so an intent closes its item at most
-//! once. A row goes with its item (`ON DELETE CASCADE`, so `tracker.delete_project` takes it).
+//! branch name. Each branch that carries the revision or merge request records its own row
+//! (key `(item_id, source_ref, branch)`), so a merge request from any of them finds it. `applied_at` is
+//! set on every branch's row of an `(item_id, source_ref)` when any of them is applied, and a row
+//! recorded later takes it from its siblings, so an intent closes its item at most once. A row goes with its item (`ON DELETE CASCADE`, so `tracker.delete_project` takes it).
 //!
 //! `tracker.close_item` is the automatic close: no expected version, as a claim takes none; it takes
 //! the item row lock (`tracker.lock_item_write`), bumps `version` and writes one history row, so a
@@ -18,7 +20,7 @@ CREATE TABLE IF NOT EXISTS tracker.close_intents (
     source_ref text        NOT NULL CONSTRAINT close_intents_source_ref_check CHECK (octet_length(source_ref) BETWEEN 1 AND 128),
     created_at timestamptz NOT NULL DEFAULT now(),
     applied_at timestamptz,
-    CONSTRAINT close_intents_pkey PRIMARY KEY (item_id, source_ref)
+    CONSTRAINT close_intents_pkey PRIMARY KEY (item_id, source_ref, branch)
 );
 
 -- Closes p_item as p_actor for the revision or merge request p_ref; p_reason is 'commit-close' or

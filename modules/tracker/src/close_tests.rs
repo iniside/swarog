@@ -193,11 +193,12 @@ async fn intent(pool: &PgPool, project: &str, item: &Item, branch: &str, source_
 }
 
 #[tokio::test]
-async fn an_intent_names_a_branch_id_once_per_source_and_goes_with_its_item() {
+async fn an_intent_names_a_branch_id_once_per_source_and_branch_and_goes_with_its_item() {
     let (f, pool) = (fixture().await, pool().await);
     let (project, item) = project_item(&f).await;
     intent(&pool, &project, &item, BRANCH, "abc123").await.unwrap();
     assert_eq!(intent(&pool, &project, &item, BRANCH, "abc123").await.unwrap_err(), "close_intents_pkey");
+    intent(&pool, &project, &item, &"4".repeat(32), "abc123").await.unwrap();
     intent(&pool, &project, &item, BRANCH, "def456").await.unwrap();
     assert_eq!(intent(&pool, &project, &item, "main", "ghi789").await.unwrap_err(), "close_intents_branch_check");
     assert_eq!(intent(&pool, &project, &item, BRANCH, "").await.unwrap_err(), "close_intents_source_ref_check");

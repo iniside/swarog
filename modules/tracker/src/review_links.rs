@@ -113,7 +113,8 @@ async fn link_tx(conn: &mut PgConnection, repository: &str, merge_request: &str,
 
 /// Records the closing keys of `text` as intents of the merge request on its source branch; with
 /// `closer`, applies every unapplied intent of (repository, source branch) in the closer's project,
-/// locked in (item, source_ref) order. A source branch that is no Lore id records nothing.
+/// locking every branch's unapplied row of each such (item, source_ref) in (item, source_ref, branch)
+/// order, as [`apply_tx`] marks them all. A source branch that is no Lore id records nothing.
 async fn merged_tx(conn: &mut PgConnection, e: &reviewevents::Merged, text: &str, closer: Option<&Closer>) -> Result<(), sqlx::Error> {
     if !is_lore_id(&e.source_branch) {
         if !closing(text).0.is_empty() {
@@ -129,8 +130,10 @@ async fn merged_tx(conn: &mut PgConnection, e: &reviewevents::Merged, text: &str
     };
     let apply: Vec<(String, String)> = sqlx::query_as(
         "SELECT c.item_id::text, c.source_ref FROM tracker.close_intents c \
-         WHERE c.repository = $1 AND c.branch = $2 AND c.applied_at IS NULL AND c.project_id = $3::uuid \
-         ORDER BY c.item_id, c.source_ref FOR UPDATE OF c",
+         WHERE c.applied_at IS NULL AND c.project_id = $3::uuid AND (c.item_id, c.source_ref) IN ( \
+           SELECT b.item_id, b.source_ref FROM tracker.close_intents b \
+           WHERE b.repository = $1 AND b.branch = $2 AND b.applied_at IS NULL AND b.project_id = $3::uuid) \
+         ORDER BY c.item_id, c.source_ref, c.branch FOR UPDATE OF c",
     )
     .bind(&e.repository)
     .bind(&e.source_branch)

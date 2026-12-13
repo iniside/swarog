@@ -220,6 +220,10 @@ Erratum (step 4, 2026-12-13): the columns are `item_id` and `project_id`, the na
 `purge_columns_tests.rs` reads as "not a user"; `branch` and `repository` are CHECKed as 32 lowercase hex.
 A manual link of kind `implemented-by` is Invalid (`AUTOMATIC_LINK`, `links.rs`); unlink stays allowed, and
 a redelivery may add the edge back.
+Erratum (step 7 review, 2026-12-13): the `close_intents` key is `(item_id, source_ref, branch)`, so each branch
+carrying the revision or merge request records its own row; applying marks every branch's row of that
+`(item_id, source_ref)` (rows locked in `(item_id, source_ref, branch)` order), and a row recorded later takes
+its siblings' `applied_at`.
 `schema.rs`: the boot check beside `ADDED_COLUMNS` (:181-210) also refuses a `tracker.links` whose
 `links_source_check` does not admit `commit` (from `pg_constraint`), with the DROP SCHEMA message. (b) First on
 the tracker side; 5-7 need it. (c) DROP SCHEMA tracker CASCADE + fresh boot on the local DB in this step; Hetzner

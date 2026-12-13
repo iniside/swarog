@@ -281,3 +281,38 @@ async fn a_merge_closes_only_its_own_branch_and_authz_down_commits_nothing() {
     assert_eq!(review_closes(&items[0]).await.len(), 1, "the second intent finds the item done");
     assert_eq!(reviews(links(&items[0]).await), 1);
 }
+
+/// A merge of `branch` by ALICE, as another merge request than MR, naming no key.
+fn merged_from(branch: &str, merge_request: &str) -> reviewevents::Merged {
+    let mut e = merged("Otters", "", Some(ALICE));
+    e.source_branch = branch.into();
+    e.merge_request_id = merge_request.into();
+    e
+}
+
+#[tokio::test]
+async fn a_revision_on_two_branches_closes_through_either_merge_and_only_once() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", 1).await;
+    let (other, third) = ("55555555555555555555555555555555", "66666666666666666666666666666666");
+    let on = |branch: &str| {
+        let mut e = work_push("fixes SWG-1");
+        e.branch = branch.into();
+        e
+    };
+    deliver_work_push(f.authz.clone(), on(BRANCH)).await;
+    deliver_work_push(f.authz.clone(), on(other)).await;
+    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0), "each branch records its own intent");
+
+    deliver_merged(f.authz.clone(), merged_from(other, "5b5b5b5b-5b5b-5b5b-5b5b-5b5b5b5b5b5b")).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("done".into(), 2, 2), "the second branch's merge closes, both rows applied");
+    assert_eq!(review_closes(&items[0]).await, vec![(Some(ALICE.into()), Some(SIG1.into()))]);
+
+    // A human reopens; neither the first branch's merge nor a branch carrying the revision later re-closes.
+    reopen(&items[0]).await;
+    deliver_merged(f.authz.clone(), merged_from(BRANCH, MR)).await.unwrap();
+    deliver_work_push(f.authz.clone(), on(third)).await;
+    deliver_merged(f.authz.clone(), merged_from(third, "6c6c6c6c-6c6c-6c6c-6c6c-6c6c6c6c6c6c")).await.unwrap();
+    assert_eq!(closed(&items[0]).await, ("open".into(), 3, 3));
+    assert_eq!(review_closes(&items[0]).await.len(), 1);
+}

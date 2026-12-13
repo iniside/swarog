@@ -1,7 +1,7 @@
 //! The links of pushed revisions. `lore.branch_pushed` and `lore.branch_created` carry the revisions a
 //! push put on a branch; each item key a revision's message names (`links::mentioned`) of an item in
 //! the project linked to the repository gets an `implemented-by` link to that `lore-revision` in the
-//! delivery transaction (`tracker.add_commit_links`, `link_schema.rs`). A redelivery, or a rewind
+//! delivery transaction (`tracker.add_ref_links`, `link_schema.rs`). A redelivery, or a rewind
 //! carrying revisions already seen, adds nothing; a link a user removed comes back on a redelivery.
 //!
 //! A closing keyword ([`closing`]) records a closing intent (`close_schema.rs`) per item it names, in
@@ -237,7 +237,7 @@ pub(crate) async fn intents_tx(
            JOIN unnest($2::text[], $3::text[], $4::bigint[]) AS m(ref, key, n) ON m.key = p.key \
            JOIN tracker.items i ON i.project_id = p.id AND i.n = m.n \
            WHERE p.repository = $1 AND p.id = $5::uuid) \
-         ORDER BY c.item_id, c.source_ref FOR UPDATE OF c",
+         ORDER BY c.item_id, c.source_ref, c.branch FOR UPDATE OF c",
     )
     .bind(repository)
     .bind(&refs)
@@ -263,7 +263,9 @@ pub(crate) fn closing_refs(revisions: &[PushedRevision]) -> (Vec<String>, Vec<St
 }
 
 /// Inserts an intent on (`repository`, `branch`) per `(refs[i], keys[i], ns[i])` naming an item of the
-/// project linked to `repository`; one already there is left. `branch` is a Lore id ([`is_lore_id`]).
+/// project linked to `repository`; one already there is left. A new row takes the `applied_at` of
+/// another branch's row of its `(item_id, source_ref)`, so an applied intent stays applied on every
+/// branch. `branch` is a Lore id ([`is_lore_id`]).
 /// Answers the intents newly recorded.
 pub(crate) async fn record_tx(
     conn: &mut PgConnection,
@@ -278,8 +280,9 @@ pub(crate) async fn record_tx(
     }
     let recorded = sqlx::query(
         "WITH p AS (SELECT id, key FROM tracker.projects WHERE repository = $1 FOR KEY SHARE) \
-         INSERT INTO tracker.close_intents (item_id, project_id, repository, branch, source_ref) \
-         SELECT DISTINCT i.id, p.id, $1, $2, m.ref \
+         INSERT INTO tracker.close_intents (item_id, project_id, repository, branch, source_ref, applied_at) \
+         SELECT DISTINCT i.id, p.id, $1, $2, m.ref, \
+           (SELECT max(x.applied_at) FROM tracker.close_intents x WHERE x.item_id = i.id AND x.source_ref = m.ref) \
          FROM p JOIN unnest($3::text[], $4::text[], $5::bigint[]) AS m(ref, key, n) ON m.key = p.key \
          JOIN tracker.items i ON i.project_id = p.id AND i.n = m.n \
          ON CONFLICT DO NOTHING",
@@ -295,15 +298,23 @@ pub(crate) async fn record_tx(
     Ok(recorded)
 }
 
-/// Applies `intents` (`(item_id, source_ref)`, locked by the caller in that order) as `closer` through
-/// `tracker.close_item` with `reason`, and sets their `applied_at` whatever it answered.
+/// Applies `intents` (`(item_id, source_ref)` of rows the caller locked in `(item_id, source_ref, branch)`
+/// order, every unapplied branch's row of each pair) once per pair as `closer` through
+/// `tracker.close_item` with `reason`, and sets `applied_at` on every branch's row of the pair whatever
+/// it answered.
 pub(crate) async fn apply_tx(
     conn: &mut PgConnection,
     closer: &Closer,
     intents: &[(String, String)],
     reason: &str,
 ) -> Result<(), sqlx::Error> {
-    for (item, source_ref) in intents {
+    let mut previous: Option<&(String, String)> = None;
+    for intent in intents {
+        if previous == Some(intent) {
+            continue;
+        }
+        previous = Some(intent);
+        let (item, source_ref) = intent;
         let status: String = sqlx::query_scalar(
             "SELECT out_status FROM tracker.close_item($1::uuid, $2::uuid, $3::uuid, $4, $5)",
         )
@@ -315,7 +326,7 @@ pub(crate) async fn apply_tx(
         .fetch_one(&mut *conn)
         .await?;
         tracing::debug!(item = %item, status = %status, reason, "tracker: a closing intent applied");
-        sqlx::query("UPDATE tracker.close_intents SET applied_at = now() WHERE item_id = $1::uuid AND source_ref = $2")
+        sqlx::query("UPDATE tracker.close_intents SET applied_at = now() WHERE item_id = $1::uuid AND source_ref = $2 AND applied_at IS NULL")
             .bind(item)
             .bind(source_ref)
             .execute(&mut *conn)
