@@ -57,7 +57,6 @@ mod review_links;
 mod schema;
 mod service;
 mod store;
-// Read by the commit store of the next step.
 mod trailers;
 mod vocabulary;
 mod vocabulary_schema;

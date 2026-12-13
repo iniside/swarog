@@ -31,9 +31,10 @@ pub(crate) struct Provenance {
     pub(crate) trailers: Vec<(String, String)>,
 }
 
-/// Reads `message`; see [`Provenance`].
+/// Reads `message` with its NUL bytes dropped; see [`Provenance`].
 pub(crate) fn parse(message: &str) -> Provenance {
-    let message = message.replace("\r\n", "\n");
+    // PostgreSQL text and jsonb cannot hold a NUL, and every stored field comes from here.
+    let message = message.replace('\0', "").replace("\r\n", "\n");
     let message = message.trim_end();
     let subject = message.lines().next().unwrap_or("").trim_end().to_string();
     let trailers = trailers_of(message);

@@ -534,3 +534,65 @@ async fn a_row_whose_metadata_was_not_read_is_filled_by_a_later_delivery_that_re
     deliver_pushed(pushed(REPO, vec![read_rev(SIG1, "other subject")], false, Some(ALICE))).await;
     assert_eq!(commit_rows().await, filled);
 }
+
+#[tokio::test]
+async fn nul_bytes_in_the_message_and_the_committer_are_dropped_and_the_row_and_links_land() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 1).await;
+    let mut r = read_rev(SIG1, "fix\0 it\n\nNames SWG-1.\n\nKind: re\0view");
+    r.committed_by = Some("lore\0committer".into());
+    r.created_by = Some("\0".into());
+    deliver_pushed(pushed(REPO, vec![r], false, Some(ALICE))).await;
+    let rows = commit_rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "subject"), &serde_json::json!("fix it"));
+    assert_eq!(field(&rows[0], "committed_by"), &serde_json::json!("lorecommitter"));
+    assert!(field(&rows[0], "created_by").is_null(), "a value of NULs alone is none");
+    assert_eq!(field(&rows[0], "kind"), &serde_json::json!("review"));
+    assert_eq!(field(&rows[0], "trailers"), &serde_json::json!([["Kind", "review"]]));
+    assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, Some(ALICE))]);
+}
+
+#[tokio::test]
+async fn a_revision_pushed_twice_in_one_event_writes_one_row_from_its_first_copy() {
+    let f = fixture().await;
+    let _items = project(&f, "SWG", REPO, 1).await;
+    deliver_pushed(pushed(REPO, vec![read_rev(SIG1, "first"), read_rev(SIG1, "second")], false, Some(ALICE))).await;
+    let rows = commit_rows().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(field(&rows[0], "subject"), &serde_json::json!("first"));
+}
+
+#[tokio::test]
+async fn a_trailer_block_over_the_cap_is_stored_empty_and_its_fields_still_land() {
+    let f = fixture().await;
+    let _items = project(&f, "SWG", REPO, 1).await;
+    let mut message = String::from("a change\n\nKind: review-fix");
+    for i in 0..50 {
+        message.push_str(&format!("\nX-Note-{i}: {}", "n".repeat(100)));
+    }
+    deliver_pushed(pushed(REPO, vec![read_rev(SIG1, &message)], false, Some(ALICE))).await;
+    let rows = commit_rows().await;
+    assert_eq!(field(&rows[0], "trailers"), &serde_json::json!([]));
+    assert_eq!(field(&rows[0], "kind"), &serde_json::json!("review-fix"));
+}
+
+#[tokio::test]
+async fn a_committed_at_out_of_range_and_a_branch_not_a_lore_id_are_stored_null() {
+    let f = fixture().await;
+    let _items = project(&f, "SWG", REPO, 1).await;
+    let mut before = read_rev(SIG1, "before the epoch");
+    before.committed_at = Some(-1);
+    let mut after = read_rev(SIG2, "after year 9999");
+    after.committed_at = Some(253_402_300_800_000_000);
+    let mut e = pushed(REPO, vec![before, after], false, Some(ALICE));
+    e.branch = "main".into();
+    deliver_pushed(e).await;
+    let rows = commit_rows().await;
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert!(field(row, "committed_at").is_null(), "{row}");
+        assert!(field(row, "branch").is_null(), "{row}");
+        assert!(!field(row, "subject").is_null(), "the rest of the row lands: {row}");
+    }
+}

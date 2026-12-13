@@ -446,7 +446,10 @@ pub(crate) async fn commits_tx(
             .await?
         }
     };
-    let declared = |value: &Option<String>| value.as_deref().filter(|v| !v.is_empty()).map(|v| cut(v, MAX_VALUE_BYTES));
+    // Lore's committer and creator are client text; PostgreSQL text cannot hold a NUL.
+    let declared = |value: &Option<String>| {
+        value.as_deref().map(|v| v.replace('\0', "")).filter(|v| !v.is_empty()).map(|v| cut(&v, MAX_VALUE_BYTES))
+    };
     let mut c = CommitColumns::default();
     for (revision, p) in revisions.iter().zip(&parsed) {
         let task_n = p.task.as_deref().and_then(in_project);
