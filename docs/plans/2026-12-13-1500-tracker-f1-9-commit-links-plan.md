@@ -190,7 +190,8 @@ read and truncated. (b) Needs 2a. (c) Additive (constraint 6): no v2, no DROP; `
 `loreevents.txt` wait for decision F. Tests (fake): three revisions newest first; a new branch stops at its fork
 point; 60 revisions give 50 and truncated; two branches share the budget; a seeded reconcile carries none; a
 failing message read gives truncated and still emits; a push to the default branch sets `on_default_branch`;
-the defensive head mismatch. `cargo test -p lore -p loreevents`. (d) core-implementer, opus, effort medium.
+the defensive head mismatch. `cargo test -p lore -p loreevents -p audit -p review` (every crate that builds
+the changed event structs; re-check with `git grep -l BranchPushed`). (d) core-implementer, opus, effort medium.
 
 ### Step 3: review events carry the description and source branch [core-implementer, sonnet]
 
@@ -209,7 +210,8 @@ effort medium.
 `(implemented-by, lore-revision)` and `(implemented-by, lore-review)` (:65-92).
 `modules/tracker/src/link_schema.rs:31`: the CHECK admits `commit` and `review`; manual link ops keep refusing
 those sources. New table `tracker.close_intents (item uuid, project uuid, repository text, branch text,
-source_ref text, created_at, applied_at timestamptz NULL, PRIMARY KEY (item, source_ref))`, in the purge of
+source_ref text, … — `branch` is the Lore branch id (the push event's `branch`, the value review's `source_branch`
+holds), never `branch_name`; created_at, applied_at timestamptz NULL, PRIMARY KEY (item, source_ref))`, in the purge of
 items. A schema function `tracker.close_item(p_item, p_project, p_actor, p_ref, p_reason)`: takes the row lock
 (`lock_item_write`), skips `done`, `obsolete`, `duplicate` and `needs-decision`, sets `done`, ends a live
 claim as `set_item_state` does (`item_write_schema.rs:157-161`), bumps `version`, writes history with reason
@@ -255,7 +257,7 @@ title and description of a merge request whose `repository` is a project's make 
 never removes. On `review.merged`, with `merged_by_id` holding `write`: unapplied intents of (repository,
 `source_branch`) and the closing keys in title and description (as intents with `source_ref` the merge request
 id) are applied through `close_item`. (b) Needs 3, 4 and 6. (c) Tests: opened links; edited adds; a work-branch
-commit "fixes AB-1" then a merge by a writer closes AB-1; a merge with no `merged_by_id` only links; redelivery
+commit "fixes AB-1" then a merge by a writer closes AB-1 (the intent and `source_branch` match by branch id); a merge with no `merged_by_id` only links; redelivery
 closes once. `cargo test -p tracker`. (d) core-implementer, opus, effort medium.
 
 ### Step 8: docs [docs-writer, sonnet]
