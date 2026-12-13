@@ -303,6 +303,10 @@ expect "the tracker CLI client line" "$tracker_client" \
 # (the policy's content, no public read included, has its authority in tools/apikeysctl's tests).
 expect "the tracker role line" "$(grep '^ensure_api_role tracker ' "$script")" \
   'ensure_api_role tracker "$SWAROG_TRACKER_API_POLICY"'
+expect "the agent-implementer role line" "$(grep '^ensure_api_role agent-implementer ' "$script")" \
+  'ensure_api_role agent-implementer "$SWAROG_AGENT_IMPLEMENTER_API_POLICY"'
+expect "the agent-reviewer role line" "$(grep '^ensure_api_role agent-reviewer ' "$script")" \
+  'ensure_api_role agent-reviewer "$SWAROG_AGENT_REVIEWER_API_POLICY"'
 
 # The default global role's name check mirrors authzapi::check_name.
 for r in repo-creator a 0.b_c-d "$(printf 'a%.0s' {1..64})"; do

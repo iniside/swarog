@@ -11,6 +11,12 @@
 # itself). tools/apikeysctl's tests check it against the contract crates.
 SWAROG_TRACKER_API_POLICY="tracker.create,tracker.delete,tracker.list,tracker.get,tracker.setVisibility,tracker.setRepository,tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,tracker.vocabulary,tracker.createItem,tracker.getItem,tracker.listItems,tracker.comment,tracker.recordDecision,tracker.decisions,tracker.link,tracker.unlink,tracker.setFields,tracker.setState,tracker.ready,tracker.claim,tracker.renew,tracker.unclaim,tracker.myClaims,accounts.createAgent,accounts.listAgents,accounts.disableAgent,accounts.enableAgent,accounts.deleteAgent,accounts.issueAgentSession"
 
+# The apikeys policies of the two agent roles (agent-implementer, agent-reviewer): tracker and review
+# user ops only, no tracker admin op, no accounts op, no review.setRules; the reviewer neither edits a
+# review nor overrides one. tools/apikeysctl's tests check both against the contract.
+SWAROG_AGENT_IMPLEMENTER_API_POLICY="tracker.list,tracker.get,tracker.areas,tracker.vocabulary,tracker.createItem,tracker.getItem,tracker.listItems,tracker.comment,tracker.recordDecision,tracker.decisions,tracker.link,tracker.unlink,tracker.setFields,tracker.setState,tracker.ready,tracker.claim,tracker.renew,tracker.unclaim,tracker.myClaims,review.list,review.openCounts,review.get,review.create,review.edit,review.ready,review.setReviewers,review.comment,review.resolve,review.viewed,review.viewedFiles,review.close,review.reopen,review.rules,review.overrideReview"
+SWAROG_AGENT_REVIEWER_API_POLICY="tracker.list,tracker.get,tracker.areas,tracker.vocabulary,tracker.getItem,tracker.listItems,tracker.decisions,tracker.comment,review.list,review.openCounts,review.get,review.comment,review.resolve,review.review,review.viewed,review.viewedFiles,review.rules"
+
 # swarog_tracker_profile_hint swarog_domain client_id key_file: the command an
 # operator runs, as the user who keeps the profile and with a copy of key_file
 # that user can read, to point the tracker CLI at this deployment.

@@ -421,6 +421,9 @@ fi
 # one key under it in tracker-cli.key, created only when that file holds none.
 # The file holds the secret alone, for `tracker profile add --api-key-file`.
 ensure_api_role tracker "$SWAROG_TRACKER_API_POLICY"
+# The two agent roles; the operator creates one key per profile (apikeysctl create-key --role).
+ensure_api_role agent-implementer "$SWAROG_AGENT_IMPLEMENTER_API_POLICY"
+ensure_api_role agent-reviewer "$SWAROG_AGENT_REVIEWER_API_POLICY"
 tracker_key=""
 if [ -e "$tracker_key_file" ]; then
   IFS= read -r tracker_key <"$tracker_key_file" || true

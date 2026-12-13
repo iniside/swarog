@@ -263,6 +263,55 @@ fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
     }
 }
 
+/// The two agent roles' policies (`SWAROG_AGENT_IMPLEMENTER_API_POLICY`, `SWAROG_AGENT_REVIEWER_API_POLICY` in
+/// `scripts/lib/tracker.sh`) name only existing `auth = "user"` tracker and review ops; the reviewer can
+/// neither write a review nor a tracker item beyond a comment, the implementer cannot review, and neither
+/// holds a tracker admin op, `review.setRules` or an accounts op.
+#[test]
+fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
+    let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/tracker.sh"))
+        .expect("scripts/lib/tracker.sh is readable");
+    let policy = |name: &str| -> Vec<&str> { shell_assignment(&lib, name).trim_matches('"').split(',').collect() };
+    let implementer = policy("SWAROG_AGENT_IMPLEMENTER_API_POLICY");
+    let reviewer = policy("SWAROG_AGENT_REVIEWER_API_POLICY");
+
+    let bindings: Vec<opsapi::RouteBinding> = trackerapi::user_rpc::route_bindings()
+        .into_iter()
+        .chain(trackerapi::items_rpc::route_bindings())
+        .chain(reviewapi::user_rpc::route_bindings())
+        .collect();
+    let user: Vec<&str> = bindings
+        .iter()
+        .filter(|b| matches!(b.operation.auth, opsapi::AuthReq::User))
+        .map(|b| b.operation.method.as_str())
+        .collect();
+    for (role, ops) in [("implementer", &implementer), ("reviewer", &reviewer)] {
+        for op in ops.iter() {
+            assert!(user.contains(op), "{role} policy names {op}, not an auth = user tracker or review op");
+        }
+        for op in ["review.setRules", "tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository",
+            "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember",
+            "tracker.addArea", "tracker.renameArea", "tracker.archiveArea"] {
+            assert!(user.contains(&op), "{op} is a real user op");
+            assert!(!ops.contains(&op), "{role} policy must not hold {op}");
+        }
+        assert!(ops.iter().all(|op| !op.starts_with("accounts.")), "{role} policy holds an accounts op");
+    }
+    for op in ["review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen",
+        "review.overrideReview"] {
+        assert!(user.contains(&op), "{op} is a real user op");
+        assert!(!reviewer.contains(&op), "reviewer policy must not hold {op}");
+        assert!(implementer.contains(&op), "implementer policy holds {op}");
+    }
+    assert!(reviewer.contains(&"review.review") && user.contains(&"review.review"));
+    assert!(!implementer.contains(&"review.review"), "the implementer never records a review");
+    let tracker_writes = |ops: &[&str]| -> Vec<String> {
+        ops.iter().filter(|o| o.starts_with("tracker.") && !["list", "get", "areas", "vocabulary", "getItem",
+            "listItems", "decisions"].contains(&&o["tracker.".len()..])).map(|o| o.to_string()).collect()
+    };
+    assert_eq!(tracker_writes(&reviewer), vec!["tracker.comment".to_string()]);
+}
+
 /// One `Route { wire: "..", method: Method::.., path: ".." },` line of a route table (the tracker CLI's
 /// `tools/tracker-cli/src/routes.rs`, the portal's `portal/src/gateway/accounts.rs`), in exactly that shape, as
 /// (wire, upper-case method, path).
