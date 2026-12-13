@@ -169,11 +169,13 @@ impl Walk {
     /// leaf decoded once and copied into each window. False when the fragment is stored in a form
     /// the portal cannot read: obliterated (a list or a leaf), or a leaf codec it does not decode.
     fn take(&mut self, fragment: &Fragment, payload: &Bytes, wanted: Vec<Wanted>) -> Result<bool, Status> {
-        if wanted.iter().any(|w| w.window.end - w.window.start != fragment.size_content) {
-            return Err(corrupt("a fragment's size differs from the window its list gives it"));
-        }
+        // Lore stores an obliterated fragment with no size and no payload, so the window check
+        // would call it corrupt: it comes first.
         if fragment.flags & OBLITERATION != 0 {
             return Ok(false);
+        }
+        if wanted.iter().any(|w| w.window.end - w.window.start != fragment.size_content) {
+            return Err(corrupt("a fragment's size differs from the window its list gives it"));
         }
         if fragment.flags & FRAGMENTED != 0 {
             let references = references(fragment, payload)?;

@@ -2,7 +2,7 @@
 //! nothing depends on either, and a shared/ crate depends on no workspace crate but another
 //! shared/ crate and on no tokio, tonic or sqlx.
 
-use super::{isolation_violations, parse_lock, Lock, ISOLATED};
+use super::{isolation_violations, parse_lock, runtime_path, Lock, ISOLATED};
 use crate::tests::assert_refused;
 use crate::{classify, Kind};
 
@@ -264,6 +264,48 @@ fn the_lock_parser_reads_every_entry_form() {
     assert_eq!(lock["hyper"], vec!["tokio".to_string()]);
     assert_eq!(lock["tokio-postgres"], vec!["tokio".to_string()]);
     assert!(lock["lz4_flex"].is_empty() && lock["serde"].is_empty(), "{lock:?}");
+}
+
+#[test]
+fn the_lock_parser_reads_only_package_sections_and_a_list_closing_on_an_entry() {
+    let text = r#"version = 4
+
+[[package]]
+name = "reqwest"
+version = "0.12.0"
+dependencies = [
+ "hyper",
+ "serde 1.0.0"]
+
+[[package]]
+name = "hyper"
+version = "1.5.0"
+dependencies = [ "tokio",
+ "http" ]
+
+[[patch.unused]]
+name = "unused-patch"
+version = "0.1.0"
+
+[metadata]
+name = "not-a-package"
+"#;
+    let lock = parse_lock(text);
+    assert_eq!(lock["reqwest"], vec!["hyper".to_string(), "serde".to_string()]);
+    assert_eq!(lock["hyper"], vec!["tokio".to_string(), "http".to_string()]);
+    assert_eq!(lock.len(), 2, "only [[package]] names are locked packages: {lock:?}");
+}
+
+/// The committed Cargo.lock parses into the graph the rule walks: a shared crate's locked
+/// dependencies are its manifest's direct ones, and reqwest reaches a runtime.
+#[test]
+fn the_committed_lock_parses_into_the_graph_the_rule_walks() {
+    let lock = parse_lock(include_str!("../../../Cargo.lock"));
+    let mut deps = lock["lorefragment"].clone();
+    deps.sort();
+    assert_eq!(deps, vec!["lz4_flex".to_string(), "ruzstd".to_string()]);
+    let path = runtime_path(&lock, "reqwest").expect("the lock lists reqwest");
+    assert!(path.is_some(), "reqwest reaches tokio in the committed lock");
 }
 
 #[test]

@@ -44,10 +44,13 @@ pub(crate) type Lock = HashMap<String, Vec<String>>;
 
 /// The dependency graph of a Cargo.lock's text: each `[[package]]`'s `name` and the package
 /// name (the first word) of each `dependencies` entry (`"name"`, `"name version"` or
-/// `"name version (source)"`).
+/// `"name version (source)"`). Only `[[package]]` sections count: a `name` under any other
+/// header (`[[patch.unused]]`, `[metadata]`) is not a locked package. A dependency list ends on
+/// the line ending in `]`, which may hold an entry too.
 pub(crate) fn parse_lock(text: &str) -> Lock {
     let mut lock = Lock::new();
     let mut name: Option<String> = None;
+    let mut in_package = false;
     let mut in_deps = false;
     // The first word of every quoted string on `line`, added to `name`'s dependencies.
     let add = |lock: &mut Lock, name: &Option<String>, line: &str| {
@@ -62,17 +65,20 @@ pub(crate) fn parse_lock(text: &str) -> Lock {
     for line in text.lines() {
         let line = line.trim();
         if in_deps {
-            in_deps = !line.starts_with(']');
-            add(&mut lock, &name, line.split(']').next().unwrap_or_default());
-        } else if line == "[[package]]" {
+            in_deps = !line.ends_with(']');
+            add(&mut lock, &name, line);
+        } else if line.starts_with('[') {
+            in_package = line == "[[package]]";
             name = None;
+        } else if !in_package {
+            continue;
         } else if let Some(value) = line.strip_prefix("name = ") {
             let value = value.trim_matches('"').to_string();
             lock.entry(value.clone()).or_default();
             name = Some(value);
         } else if let Some(rest) = line.strip_prefix("dependencies = [") {
-            in_deps = !rest.contains(']');
-            add(&mut lock, &name, rest.split(']').next().unwrap_or_default());
+            in_deps = !rest.trim_end().ends_with(']');
+            add(&mut lock, &name, rest);
         }
     }
     lock

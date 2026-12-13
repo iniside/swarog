@@ -13,7 +13,7 @@ use lore_wire::lore::storage::v1::GetResponse;
 use tonic::codegen::Bytes;
 use tonic::Code;
 
-use lorefragment::{FRAGMENTED, LZ4, OODLE2 as OODLE, ZSTD};
+use lorefragment::{FRAGMENTED, LZ4, OBLITERATION, OODLE2 as OODLE, ZSTD};
 
 use super::{Content, CONTENT_CAP, REFERENCE_ALLOWANCE};
 use crate::auth::Timeouts;
@@ -138,39 +138,51 @@ async fn oodle_content_cannot_be_previewed() {
     assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 14 });
 }
 
-/// An obliterated fragment (Lore's `OBLITERATED` bit).
-const OBLITERATED: u32 = 0b1_0000_0000;
+/// Each of [`OBLITERATION`]'s two bits alone: either marks a fragment obliterated.
+fn obliteration_bits() -> [u32; 2] {
+    let low = OBLITERATION & OBLITERATION.wrapping_neg();
+    [low, OBLITERATION ^ low]
+}
 
 #[tokio::test]
 async fn obliterated_content_cannot_be_previewed() {
-    let fake = FakeLore::default();
-    put(&fake, hash(1), OBLITERATED, Vec::new(), 10);
-    assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 10 });
+    for bit in obliteration_bits() {
+        let fake = FakeLore::default();
+        put(&fake, hash(1), bit, Vec::new(), 10);
+        assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 10 }, "{bit:#b}");
 
-    let fake = FakeLore::default();
-    put(&fake, hash(1), FRAGMENTED, list(&[(hash(2), 0), (hash(3), 4)]), 14);
-    raw(&fake, hash(2), b"aaaa");
-    put(&fake, hash(3), OBLITERATED, Vec::new(), 10);
-    assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 14 });
+        // Nested, in the shape Lore stores it: the obliteration bit alone, no size, no payload,
+        // whether its list placed a leaf (4..14) or a list (14..24) there.
+        let fake = FakeLore::default();
+        put(&fake, hash(1), FRAGMENTED, list(&[(hash(2), 0), (hash(3), 4), (hash(4), 14)]), 24);
+        put(&fake, hash(4), FRAGMENTED, list(&[(hash(5), 14)]), 10);
+        raw(&fake, hash(2), b"aaaa");
+        put(&fake, hash(3), bit, Vec::new(), 0);
+        put(&fake, hash(5), bit, Vec::new(), 0);
+        assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 24 }, "{bit:#b}");
+    }
 }
 
 #[tokio::test]
 async fn an_obliterated_fragment_list_cannot_be_previewed() {
-    // At the root: neither its (empty) payload nor what a list payload would name is read.
-    for payload in [Vec::new(), list(&[(hash(2), 0)])] {
-        let fake = FakeLore::default();
-        put(&fake, hash(1), FRAGMENTED | OBLITERATED, payload, 10);
-        raw(&fake, hash(2), b"aaaaaaaaaa");
-        assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 10 });
-        assert_eq!(gets(&fake), vec![hash(1).to_vec()], "nothing past an obliterated root is asked for");
-    }
+    for bit in obliteration_bits() {
+        // At the root: neither its (empty) payload nor what a list payload would name is read.
+        for payload in [Vec::new(), list(&[(hash(2), 0)])] {
+            let fake = FakeLore::default();
+            put(&fake, hash(1), FRAGMENTED | bit, payload, 10);
+            raw(&fake, hash(2), b"aaaaaaaaaa");
+            assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 10 }, "{bit:#b}");
+            assert_eq!(gets(&fake), vec![hash(1).to_vec()], "nothing past an obliterated root is asked for");
+        }
 
-    // One level down.
-    let fake = FakeLore::default();
-    put(&fake, hash(1), FRAGMENTED, list(&[(hash(2), 0), (hash(3), 4)]), 14);
-    raw(&fake, hash(2), b"aaaa");
-    put(&fake, hash(3), FRAGMENTED | OBLITERATED, Vec::new(), 10);
-    assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 14 });
+        // One level down, where the list said a list was: Lore cleared FRAGMENTED and the size.
+        let fake = FakeLore::default();
+        put(&fake, hash(1), FRAGMENTED, list(&[(hash(2), 0), (hash(3), 4)]), 14);
+        put(&fake, hash(3), FRAGMENTED, list(&[(hash(4), 4)]), 10);
+        raw(&fake, hash(2), b"aaaa");
+        put(&fake, hash(4), bit, Vec::new(), 0);
+        assert_eq!(read(&fake, hash(1)).await.unwrap(), Content::CannotPreview { size: 14 }, "{bit:#b}");
+    }
 }
 
 #[tokio::test]

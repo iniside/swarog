@@ -2454,7 +2454,7 @@ fn workspace_violations_runs_every_rule() {
         member(&ws, "weles", "weles", &[]),
         member(&ws, "master", "weles/w", &[]),
         member(&ws, "vendored", "vendor/v", &[]),
-        member(&ws, "lorefragment", "shared/lore-fragment", &["bus"]),
+        member(&ws, "lorefragment", "shared/lore-fragment", &["bus", "reqwest"]),
         member(&ws, "conformancecheck", "tools/conformancecheck", &[]),
         member(&ws, "gateway", "tools/gateway", &[]),
         member(&ws, "server", "cmd/server", &["conformancecheck", "metrics"]),
@@ -2471,7 +2471,12 @@ fn workspace_violations_runs_every_rule() {
         member(&ws, "portal", "portal", &["bus"]),
         member(&ws, "tracker-cli", "tools/tracker-cli", &[]),
     ];
-    let report = workspace_violations(&root, &packages, Some(&super::Lock::new()));
+    let lock = super::isolation::parse_lock(
+        "[[package]]\nname = \"reqwest\"\ndependencies = [\"hyper\"]\n\n\
+         [[package]]\nname = \"hyper\"\ndependencies = [\"tokio\"]\n\n\
+         [[package]]\nname = \"tokio\"\n",
+    );
+    let report = workspace_violations(&root, &packages, Some(&lock));
     let _ = std::fs::remove_dir_all(&root);
 
     // One needle per violation the fixture plants, by rule; each names one violation.
@@ -2508,6 +2513,7 @@ fn workspace_violations_runs_every_rule() {
         ("22", "`ALTER TABLE` locks the table"),
         ("24", "portal (portal/) depends on workspace crate `bus`"),
         ("24", "lorefragment (shared/lore-fragment/) depends on workspace crate `bus`"),
+        ("24", "which reaches `tokio` in Cargo.lock (reqwest -> hyper -> tokio)"),
     ];
     let all = report.violations.join("\n");
     for (rule, needle) in expected {

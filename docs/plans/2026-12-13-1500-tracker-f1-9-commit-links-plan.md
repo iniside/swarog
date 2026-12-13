@@ -140,7 +140,7 @@ size_content, payload, max)` with the stricter rules of both copies (size refuse
 reported as "not decodable here" for each caller to map). Both `portal/src/lore/content.rs` and
 `modules/lore/src/fragment.rs` call it and keep only their own mapping; their duplicated tests move to the new
 crate (the `single_segment` frame helper lives once, in the crate's tests). Archcheck: a `shared/<name>` crate shape whose crates depend on no workspace crate other than another
-`shared/` crate and on no tokio, tonic or sqlx (normal or build kind); `PORTAL` allows `lore-wire` and `shared/`
+`shared/` crate and reach no tokio, tonic or sqlx crate (or a `tokio-`/`tonic-`/`sqlx-` one) through `Cargo.lock` from its normal or build dependencies; `PORTAL` allows `lore-wire` and `shared/`
 crates; the rule-24
 message at :563 and the tests at `tools/archcheck/src/tests.rs:2494-2640` updated, with a test that the portal
 depending on `lorefragment` passes and on any other workspace crate still fails. (b) Needs 1a. (c) `cargo test
