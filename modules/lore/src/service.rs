@@ -30,14 +30,11 @@ use sqlx::PgPool;
 
 use crate::catalog::{ACTIONS, KIND};
 use crate::event_log::{record, Row};
+use loreapi::OWNER_ACTION;
 use crate::store::{Marked, Registration, Renamed, RepositoryId, Store, CREATE_INTENT, DELETE_INTENT};
 
 /// The global action that allows registering a repository. Swarog's own: never listed to Lore.
 pub(crate) const CREATE_REPO: &str = "create-repo";
-/// The action that allows unregistering or renaming a repository.
-pub(crate) const OWNER_ACTION: &str = "owner";
-/// The action that, like [`OWNER_ACTION`], allows managing a repository's members.
-pub(crate) const ADMIN_ACTION: &str = "admin";
 /// The action that allows protecting or unprotecting a repository's branch.
 pub(crate) const SET_PROTECTED: &str = "set-protected";
 /// The action a repository is listed for.

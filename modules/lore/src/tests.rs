@@ -15,9 +15,10 @@ use opsapi::{Error, Status};
 use accountsapi::{UserSummary, VerifiedSubject};
 use service::{
     check_name, from_hex, to_hex, Listed, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME,
-    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_RENAME, MAY_NOT_UNREGISTER, OWNER_ACTION, REGISTERED_ELSEWHERE,
+    MAX_PAGE_LIMIT, MAY_NOT_REGISTER, MAY_NOT_RENAME, MAY_NOT_UNREGISTER, REGISTERED_ELSEWHERE,
     REGISTER_RACED, REGISTRATION_PENDING, UNKNOWN_REPOSITORY, ZERO_LIMIT,
 };
+use loreapi::OWNER_ACTION;
 use sqlx::PgPool;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;

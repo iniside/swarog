@@ -17,7 +17,8 @@ use opsapi::Error;
 use crate::admin::{holders_on, is_conflict, offered, UNKNOWN_USER_NAME};
 use crate::catalog::KIND;
 use crate::user::LoreUser;
-use crate::service::{from_hex, holds, internal, ADMIN_ACTION, MALFORMED_ID, OWNER_ACTION, READ, UNKNOWN_REPOSITORY};
+use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPOSITORY};
+use loreapi::{ADMIN_ACTION, OWNER_ACTION};
 
 /// Reasons a user op answers, part of the lore contract.
 pub(crate) use loreapi::reasons::{

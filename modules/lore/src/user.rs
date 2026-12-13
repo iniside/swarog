@@ -28,9 +28,10 @@ use crate::catalog::{KIND, PUBLIC_ROLE};
 use crate::client::{Answered, LazyClient, NewRepository};
 use crate::service::{
     check_name, from_hex, holds, internal, to_hex, Listed, Page, Service, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID,
-    MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, OWNER_ACTION, READ, SET_PROTECTED, UNKNOWN_REPOSITORY,
+    MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, READ, SET_PROTECTED, UNKNOWN_REPOSITORY,
     ZERO_LIMIT,
 };
+use loreapi::OWNER_ACTION;
 use crate::store::{Creating, Store, CREATE_INTENT, DELETE_INTENT};
 use crate::token::is_setup_error;
 

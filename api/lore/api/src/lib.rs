@@ -22,6 +22,12 @@ pub const AUTHZ_KIND: &str = "lore";
 /// The action on an [`AUTHZ_KIND`] resource that allows reading the repository.
 pub const READ_ACTION: &str = "read";
 
+/// The action that allows unregistering or renaming a repository, and managing its members.
+pub const OWNER_ACTION: &str = "owner";
+
+/// The action that, like [`OWNER_ACTION`], allows managing a repository's members.
+pub const ADMIN_ACTION: &str = "admin";
+
 /// The most candidates one [`Revisions::merged_heads`] call takes; more is Invalid.
 pub const MAX_CANDIDATES: usize = 100;
 
