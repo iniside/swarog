@@ -164,7 +164,8 @@ INSERT INTO tracker.types (name, description, position) VALUES
     ('test-gap', 'Production behaviour is presumed right, but no test would fail if it broke.', 5),
     ('debt', 'No user-visible effect. Duplication, wording, stale docs and hand-kept lists.', 6),
     ('chore', 'Release, site, store page, repository housekeeping.', 7),
-    ('content', 'Game data and authoring.', 8)
+    ('content', 'Game data and authoring.', 8),
+    ('task', 'A unit of planned work; a plan step.', 9)
 ON CONFLICT (name) DO NOTHING;
 
 INSERT INTO tracker.flags (name, description, position) VALUES
@@ -207,9 +208,13 @@ pub(crate) const ADDED_CHECK_VALUES: [(&str, &str, &str); 2] =
 /// `migrate` refuses a table whose constraint lacks one, a missing constraint included.
 pub(crate) const ADDED_KEY_COLUMNS: [(&str, &str, &str); 1] = [("close_intents", "close_intents_pkey", "branch")];
 
+/// Constraints a table holds since after its first release, as (table, constraint); `migrate` refuses
+/// a table without one.
+pub(crate) const ADDED_CONSTRAINTS: [(&str, &str); 1] = [("links", "links_lore_revision_check")];
+
 /// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`], whose CHECK does not
-/// admit one of [`ADDED_CHECK_VALUES`], or whose key lacks one of [`ADDED_KEY_COLUMNS`]. An absent
-/// table passes; the DDL creates it.
+/// admit one of [`ADDED_CHECK_VALUES`], whose key lacks one of [`ADDED_KEY_COLUMNS`], or without one of
+/// [`ADDED_CONSTRAINTS`]. An absent table passes; the DDL creates it.
 async fn refuse_stale_tables(pool: &PgPool) -> anyhow::Result<()> {
     for (table, column) in ADDED_COLUMNS {
         let stale: bool = sqlx::query_scalar(
@@ -267,6 +272,23 @@ async fn refuse_stale_tables(pool: &PgPool) -> anyhow::Result<()> {
         if stale {
             anyhow::bail!(
                 "tracker: tracker.{table} has a {constraint} without {column}. \
+                 Remedy: DROP SCHEMA tracker CASCADE; and reboot."
+            );
+        }
+    }
+    for (table, constraint) in ADDED_CONSTRAINTS {
+        let stale: bool = sqlx::query_scalar(
+            "SELECT to_regclass('tracker.' || $1) IS NOT NULL \
+                AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c \
+                                 WHERE c.conrelid = to_regclass('tracker.' || $1) AND c.conname = $2)",
+        )
+        .bind(table)
+        .bind(constraint)
+        .fetch_one(pool)
+        .await?;
+        if stale {
+            anyhow::bail!(
+                "tracker: tracker.{table} has no {constraint}. \
                  Remedy: DROP SCHEMA tracker CASCADE; and reboot."
             );
         }

@@ -104,8 +104,13 @@ async fn all_links() -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM tracker.links").fetch_one(&pool().await).await.unwrap()
 }
 
+/// The `lore-revision` value of `sig` pushed to [`REPO`].
+fn revision(sig: &str) -> String {
+    format!("{REPO}:{sig}")
+}
+
 fn link(sig: &str, by: Option<&str>) -> (String, String, String, Option<String>, Option<String>) {
-    ("lore-revision".into(), sig.into(), "commit".into(), Some(sig.into()), by.map(Into::into))
+    ("lore-revision".into(), revision(sig), "commit".into(), Some(revision(sig)), by.map(Into::into))
 }
 
 #[tokio::test]
@@ -127,7 +132,7 @@ async fn a_push_links_the_keys_its_revisions_name_and_a_redelivery_adds_nothing(
     .fetch_one(&pool().await)
     .await
     .unwrap();
-    assert_eq!(entry, (Some(ALICE.into()), Some(SIG2.into())));
+    assert_eq!(entry, (Some(ALICE.into()), Some(revision(SIG2))));
 
     deliver_pushed(event).await;
     // A rewind carries revisions already seen, marked truncated.
@@ -156,7 +161,7 @@ async fn a_repository_with_no_project_and_an_empty_truncated_push_link_nothing()
     let items = project(&f, "SWG", REPO, 1).await;
     deliver_pushed(pushed(OTHER_REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE))).await;
     deliver_pushed(pushed(REPO, Vec::new(), true, Some(ALICE))).await;
-    deliver_pushed(pushed(REPO, vec![rev("", "fixes SWG-1"), rev(&"e".repeat(129), "fixes SWG-1")], true, None)).await;
+    deliver_pushed(pushed(REPO, vec![rev("", "fixes SWG-1"), rev(&"e".repeat(129), "fixes SWG-1"), rev(&"E".repeat(64), "SWG-1"), rev(&"e".repeat(63), "SWG-1")], true, None)).await;
     assert_eq!(all_links().await, 0);
     assert_eq!(commit_links(&items[0]).await, vec![]);
 }
@@ -296,7 +301,7 @@ async fn a_writers_fix_on_the_default_branch_closes_once() {
     .fetch_one(&pool().await)
     .await
     .unwrap();
-    assert_eq!(entry, (Some(ALICE.into()), Some(SIG1.into())));
+    assert_eq!(entry, (Some(ALICE.into()), Some(SIG1.into())), "a close names the bare signature");
 
     // A human reopens; a redelivery and a rewind carrying the revision again leave it open.
     set_state(&items[0], "open").await;

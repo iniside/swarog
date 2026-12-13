@@ -7,7 +7,7 @@ use crate::vocabulary_store::{
 
 pub(crate) static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-const DEFAULT_TYPES: [&str; 8] = ["feature", "bug", "limit", "perf", "test-gap", "debt", "chore", "content"];
+const DEFAULT_TYPES: [&str; 9] = ["feature", "bug", "limit", "perf", "test-gap", "debt", "chore", "content", "task"];
 const DEFAULT_FLAGS: [&str; 2] = ["security", "unconfirmed"];
 const DEFAULT_PRIORITIES: [&str; 3] = ["now", "next", "later"];
 
@@ -387,6 +387,23 @@ async fn migrate_refuses_a_close_intents_key_without_the_branch() {
     );
     sqlx::query("ALTER TABLE tracker.close_intents DROP CONSTRAINT close_intents_pkey").execute(&pool).await.unwrap();
     assert!(migrate(&pool).await.unwrap_err().to_string().contains("close_intents_pkey without branch"), "a missing key too");
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    assert_booted(&pool).await;
+}
+
+#[tokio::test]
+async fn migrate_refuses_links_without_the_lore_revision_check() {
+    let _lock = DB_LOCK.lock().await;
+    let pool = pool().await;
+    drop_schema(&pool).await;
+    migrate(&pool).await.unwrap();
+    sqlx::query("ALTER TABLE tracker.links DROP CONSTRAINT links_lore_revision_check").execute(&pool).await.unwrap();
+    let err = migrate(&pool).await.unwrap_err().to_string();
+    assert_eq!(
+        err,
+        "tracker: tracker.links has no links_lore_revision_check. Remedy: DROP SCHEMA tracker CASCADE; and reboot."
+    );
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
     assert_booted(&pool).await;

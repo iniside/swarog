@@ -2,7 +2,9 @@
 //! request, records a `tracker.close_intents` row: the item, its project, the Lore repository and
 //! branch it was pushed to, and the revision signature or merge request id (`source_ref`). `branch`
 //! is the Lore branch id, as a push event's `branch` and review's `source_branch` hold it, never a
-//! branch name. Each branch that carries the revision or merge request records its own row
+//! branch name. `source_ref` is the bare signature, since the row's `repository` names the repository;
+//! a `tracker.links` row names the same revision `<repository>:<signature>`, so one revision has two
+//! spellings, on purpose. Each branch that carries the revision or merge request records its own row
 //! (key `(item_id, source_ref, branch)`), so a merge request from any of them finds it. `applied_at` is
 //! set on every branch's row of an `(item_id, source_ref)` when any of them is applied, and a row
 //! recorded later takes it from its siblings, so an intent closes its item at most once. A row goes with its item (`ON DELETE CASCADE`, so `tracker.delete_project` takes it).

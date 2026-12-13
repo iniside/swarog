@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS tracker.links (
     on_behalf_of uuid,
     on_behalf_of_deleted boolean NOT NULL DEFAULT false,
     model        text        NOT NULL DEFAULT '' CONSTRAINT links_model_check CHECK (octet_length(model) <= 64),
-    created_at   timestamptz NOT NULL DEFAULT now()
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT links_lore_revision_check CHECK (to_kind <> 'lore-revision' OR to_id ~ '^[0-9a-f]{32}:[0-9a-f]{64}$')
 );
 
 -- A link as a history entry names it, users never.

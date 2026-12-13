@@ -70,6 +70,7 @@ async fn the_vocabulary_lists_every_value_by_position_then_name_and_marks_the_ar
             ("debt", false),
             ("chore", false),
             ("content", false),
+            ("task", false),
         ]
     );
     assert_eq!(names(&vocabulary.flags), [("security", false), ("unconfirmed", false)]);

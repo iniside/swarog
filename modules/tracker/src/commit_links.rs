@@ -1,6 +1,7 @@
 //! The links of pushed revisions. `lore.branch_pushed` and `lore.branch_created` carry the revisions a
 //! push put on a branch; each item key a revision's message names (`links::mentioned`) of an item in
-//! the project linked to the repository gets an `implemented-by` link to that `lore-revision` in the
+//! the project linked to the repository gets an `implemented-by` link to that `lore-revision`, named
+//! `<repository>:<signature>` ([`is_revision_ref`]), in the
 //! delivery transaction (`tracker.add_ref_links`, `link_schema.rs`). A redelivery, or a rewind
 //! carrying revisions already seen, adds nothing; a link a user removed comes back on a redelivery.
 //!
@@ -340,8 +341,16 @@ pub(crate) fn is_lore_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Links what `revisions` name in the project linked to `repository`; answers the links it added. A
-/// signature no link can hold (empty, over [`MAX_REF_BYTES`]) is skipped.
+/// A `lore-revision` link value: a Lore repository id, `:`, a revision signature in 64 lowercase hex
+/// (97 bytes), as `links_lore_revision_check` admits it.
+pub(crate) fn is_revision_ref(value: &str) -> bool {
+    value.split_once(':').is_some_and(|(repository, signature)| {
+        is_lore_id(repository) && signature.len() == 64 && signature.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+/// Links what `revisions` name in the project linked to `repository` as `<repository>:<signature>`;
+/// answers the links it added. A revision whose value is not [`is_revision_ref`] is skipped.
 pub(crate) async fn link_tx(
     conn: &mut PgConnection,
     repository: &str,
@@ -356,8 +365,13 @@ pub(crate) async fn link_tx(
             }
             continue;
         }
+        let value = format!("{repository}:{}", revision.signature);
+        if !is_revision_ref(&value) {
+            tracing::warn!(repository, signature_len = revision.signature.len(), "tracker: a pushed revision with no 32-hex repository or 64-hex signature is not linked");
+            continue;
+        }
         let (named_keys, named_ns) = mentioned(&revision.message);
-        refs.extend(std::iter::repeat_n(revision.signature.clone(), named_keys.len()));
+        refs.extend(std::iter::repeat_n(value, named_keys.len()));
         keys.extend(named_keys);
         ns.extend(named_ns);
     }

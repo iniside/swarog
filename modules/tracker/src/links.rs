@@ -9,10 +9,12 @@ use std::collections::{HashMap, HashSet};
 use authzapi::{Actions, Principal};
 use opsapi::Error;
 use trackerapi::{
-    Comment, Link, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS, READ,
+    Comment, Link, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS,
+    OBJECT_LORE_REVISION, READ,
     SOURCE_MANUAL, WRITE,
 };
 
+use crate::commit_links::is_revision_ref;
 use crate::item_store::ItemRow;
 use crate::items::{check_handles, check_model, id_of, parse_key, purged, shown, Named, MAY_NOT_WRITE, UNKNOWN_ITEM};
 use crate::link_store::{self, CommentRow, LinkRow, LinkWritten, Mentions, Scope, Writer};
@@ -23,6 +25,8 @@ pub(crate) const LINK_EXISTS: &str = "tracker: the item already has this link";
 pub(crate) const NO_LINK: &str = "tracker: the item has no such link";
 pub(crate) const SELF_LINK: &str = "to: an item may not link to itself";
 pub(crate) const AUTOMATIC_LINK: &str = "kind: implemented-by is linked from pushes and merge requests only";
+pub(crate) const REVISION_REF: &str =
+    "to: a lore-revision is <repository>:<signature>, 32 and 64 lowercase hex digits";
 
 /// The arguments of a link or unlink after the identity.
 pub(crate) struct LinkWrite {
@@ -105,6 +109,9 @@ fn check_link(write: &LinkWrite) -> Result<&'static str, Error> {
     }
     if write.to.is_empty() || write.to.len() > MAX_REF_BYTES {
         return Err(Error::invalid(format!("to: 1 to {MAX_REF_BYTES} bytes")));
+    }
+    if to_kind == OBJECT_LORE_REVISION && !is_revision_ref(&write.to) {
+        return Err(Error::invalid(REVISION_REF));
     }
     check_model(&write.model)?;
     check_handles(&[("on_behalf_of", &write.on_behalf_of)])?;

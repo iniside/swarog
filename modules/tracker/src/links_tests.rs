@@ -615,26 +615,59 @@ async fn implemented_by_is_linked_by_commits_and_reviews_only_and_unlinked_by_ha
     let (f, pool) = (fixture().await, pool().await);
     let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
     let a = item(&f, &swg, "implemented marmot", "").await;
-    for to_kind in [OBJECT_LORE_REVISION, OBJECT_LORE_REVIEW] {
+    const REV1: &str = "0123456789abcdef0123456789abcdef:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const REV2: &str = "0123456789abcdef0123456789abcdef:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    for (to_kind, to) in [(OBJECT_LORE_REVISION, REV1), (OBJECT_LORE_REVIEW, "abc123")] {
         assert_refused(
-            link(&f, ALICE, &a.key, LINK_IMPLEMENTED_BY, to_kind, "abc123").await,
+            link(&f, ALICE, &a.key, LINK_IMPLEMENTED_BY, to_kind, to).await,
             Status::Invalid,
             crate::links::AUTOMATIC_LINK,
         );
     }
 
-    automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, "rev1", SOURCE_COMMIT).await.unwrap();
+    automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, REV1, SOURCE_COMMIT).await.unwrap();
     automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVIEW, "mr1", SOURCE_REVIEW).await.unwrap();
     assert_eq!(
-        automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, "rev2", "push").await.unwrap_err(),
+        automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, REV2, "push").await.unwrap_err(),
         "links_source_check"
     );
     let mut shown = edges(&get(&f, ALICE, &a.key).await);
     shown.sort();
     assert_eq!(
         shown,
-        [edge(&a.key, LINK_IMPLEMENTED_BY, "mr1", SOURCE_REVIEW), edge(&a.key, LINK_IMPLEMENTED_BY, "rev1", SOURCE_COMMIT)]
+        [edge(&a.key, LINK_IMPLEMENTED_BY, REV1, SOURCE_COMMIT), edge(&a.key, LINK_IMPLEMENTED_BY, "mr1", SOURCE_REVIEW)]
     );
-    unlink(&f, ALICE, &a.key, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, "rev1").await.unwrap();
+    unlink(&f, ALICE, &a.key, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, REV1).await.unwrap();
     assert_eq!(edges(&get(&f, ALICE, &a.key).await), [edge(&a.key, LINK_IMPLEMENTED_BY, "mr1", SOURCE_REVIEW)]);
+}
+
+#[tokio::test]
+async fn a_lore_revision_is_linked_and_unlinked_only_as_repository_and_signature() {
+    use trackerapi::{LINK_IMPLEMENTED_BY, LINK_MENTIONS, OBJECT_LORE_REVISION, SOURCE_COMMIT};
+    let (f, pool) = (fixture().await, pool().await);
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let a = item(&f, &swg, "revision marmot", "").await;
+    let repository = "0123456789abcdef0123456789abcdef";
+    let signature = "a".repeat(64);
+    let qualified = format!("{repository}:{signature}");
+    for bare in [signature.clone(), format!("{repository}:{}", "A".repeat(64)), format!("{}:{signature}", "0".repeat(31)), format!("{qualified}:")] {
+        assert_refused(
+            link(&f, ALICE, &a.key, LINK_MENTIONS, OBJECT_LORE_REVISION, &bare).await,
+            Status::Invalid,
+            crate::links::REVISION_REF,
+        );
+    }
+    link(&f, ALICE, &a.key, LINK_MENTIONS, OBJECT_LORE_REVISION, &qualified).await.unwrap();
+    automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, &qualified, SOURCE_COMMIT).await.unwrap();
+    assert_eq!(
+        automatic_link(&pool, &a, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, &signature, SOURCE_COMMIT).await.unwrap_err(),
+        "links_lore_revision_check"
+    );
+    assert_refused(
+        unlink(&f, ALICE, &a.key, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, &signature).await,
+        Status::Invalid,
+        crate::links::REVISION_REF,
+    );
+    unlink(&f, ALICE, &a.key, LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION, &qualified).await.unwrap();
+    unlink(&f, ALICE, &a.key, LINK_MENTIONS, OBJECT_LORE_REVISION, &qualified).await.unwrap();
 }
