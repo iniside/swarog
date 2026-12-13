@@ -76,8 +76,14 @@ pub(crate) fn approvals_at_head(reviewers: &[Reviewer]) -> i64 {
 }
 
 /// Why the author may not merge yet under `rules`; empty when the merge is allowed. Review blocks
-/// only while `review_required` is on and no reviewer's rounds have reached the round limit.
-pub(crate) fn merge_blockers(merge_request: &MergeRequest, reviewers: &[Reviewer], rules: &RepositoryRules) -> Vec<String> {
+/// only while `review_required` is on, no reviewer's rounds have reached the round limit and the
+/// author's `override_head` is not the current source head.
+pub(crate) fn merge_blockers(
+    merge_request: &MergeRequest,
+    reviewers: &[Reviewer],
+    rules: &RepositoryRules,
+    override_head: &str,
+) -> Vec<String> {
     if merge_request.state != STATE_OPEN {
         return vec![format!("the merge request is {}", merge_request.state)];
     }
@@ -85,7 +91,8 @@ pub(crate) fn merge_blockers(merge_request: &MergeRequest, reviewers: &[Reviewer
     if merge_request.draft != 0 {
         blockers.push("the merge request is a draft".to_string());
     }
-    if !rules.review_required || reviewers.iter().any(|r| r.rounds >= rules.round_limit) {
+    let overridden = !override_head.is_empty() && override_head == merge_request.source_head;
+    if overridden || !rules.review_required || reviewers.iter().any(|r| r.rounds >= rules.round_limit) {
         return blockers;
     }
     for reviewer in reviewers.iter().filter(|r| r.current && r.state == REVIEWER_CHANGES_REQUESTED) {

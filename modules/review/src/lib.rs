@@ -18,7 +18,8 @@
 //! drains them on the `user-purge` fire.
 //!
 //! `review.repository_rules` keeps one row of merge rules per repository (`rules`); `get`
-//! computes the merge gate from it and the reviewers' verdicts at the current head.
+//! computes the merge gate from it, the reviewers' verdicts at the current head and the author's
+//! override (`override_review`) when it was recorded at that head.
 
 mod auto_open;
 mod checks;
@@ -64,7 +65,10 @@ use tokio::task::JoinHandle;
 /// target push row), NULL and empty otherwise. `comments.side` is `old` or `new` on a line comment.
 /// An `auto_opens` row is a draft to open from a new branch at its first push, claimed like a merge check.
 /// `merge_requests.number` comes from one identity sequence for every repository: never written by an insert,
-/// never reused, a purged row's number included.
+/// never reused, a purged row's number included. `override_*` is the author's last override of the
+/// review, written by `override_review` and kept through later pushes (the gate compares
+/// `override_head` with `source_head`); `override_by` is always the author, so the author's purge
+/// deletes it with the row.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS review;
 CREATE TABLE IF NOT EXISTS review.merge_requests (
@@ -91,6 +95,10 @@ CREATE TABLE IF NOT EXISTS review.merge_requests (
     closed_at     timestamptz,
     merged_by_id  text,
     merged_by_handle text NOT NULL DEFAULT '',
+    override_head text NOT NULL DEFAULT '',
+    override_by   text NOT NULL DEFAULT '',
+    override_reason text NOT NULL DEFAULT '',
+    override_at   timestamptz,
     CONSTRAINT merge_requests_state_check CHECK (state IN ('open','closed','merged')),
     CONSTRAINT merge_requests_branches_differ CHECK (source_branch <> target_branch),
     CONSTRAINT merge_requests_number_key UNIQUE (number)
@@ -186,7 +194,7 @@ pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
 
 /// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
 /// never adds to an older table.
-const ADDED_COLUMNS: [(&str, &str); 11] = [
+const ADDED_COLUMNS: [(&str, &str); 15] = [
     ("merge_requests", "number"),
     ("merge_requests", "closed_by_id"),
     ("merge_requests", "closed_by_handle"),
@@ -198,6 +206,10 @@ const ADDED_COLUMNS: [(&str, &str); 11] = [
     ("reviewers", "reviewed_head"),
     ("reviewers", "reviewed_at"),
     ("reviewers", "rounds"),
+    ("merge_requests", "override_head"),
+    ("merge_requests", "override_by"),
+    ("merge_requests", "override_reason"),
+    ("merge_requests", "override_at"),
 ];
 
 /// Refuses an existing `{schema}` table without one of [`ADDED_COLUMNS`]. An absent table

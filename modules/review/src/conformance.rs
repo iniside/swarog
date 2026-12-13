@@ -452,6 +452,21 @@ fn revision() -> String {
     hex(reviewapi::REVISION_LEN)
 }
 
+#[doc(hidden)]
+pub fn conformance_override_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.override_review(user(), hex(len), revision(), "conformance".into()).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_override_head_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.override_review(user(), MERGE_REQUEST_ID.into(), hex(len), "conformance".into()).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_override_reason_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.override_review(user(), MERGE_REQUEST_ID.into(), revision(), "r".repeat(len)).await }, invalid)
+}
+
 /// `list` of a valid repository with authz unreachable; the conformance tool expects
 /// Unavailable.
 #[doc(hidden)]

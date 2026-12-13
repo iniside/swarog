@@ -246,6 +246,9 @@ review.list	repository	external
 review.list	reviewer_id	external
 review.list	state	external
 review.openCounts	repositories	external
+review.overrideReview	head	external
+review.overrideReview	merge_request_id	external
+review.overrideReview	reason	external
 review.ready	merge_request_id	external
 review.reopen	merge_request_id	external
 review.resolve	comment_id	external

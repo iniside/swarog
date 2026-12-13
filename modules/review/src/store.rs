@@ -562,6 +562,40 @@ impl Store {
         row.as_ref().map(merge_request).transpose()
     }
 
+    /// The author's last override as `(head, by, reason)`, all empty when never; empty too for a
+    /// merge request that is gone.
+    pub(crate) async fn override_of(&self, id: &str) -> Result<(String, String, String), sqlx::Error> {
+        let row: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT override_head, override_by, override_reason FROM review.merge_requests WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.unwrap_or_default())
+    }
+
+    /// Records the override at `head` when it is still the source head, replacing an earlier one,
+    /// and stamps `updated_at`; false when the head moved. The caller holds the row lock.
+    pub(crate) async fn set_override_tx(
+        &self,
+        conn: &mut PgConnection,
+        id: &str,
+        head: &str,
+        by: &str,
+        reason: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let written = sqlx::query(
+            "UPDATE review.merge_requests SET override_head = $2, override_by = $3, override_reason = $4,                override_at = clock_timestamp(), updated_at = clock_timestamp()              WHERE id = $1::uuid AND source_head = $2",
+        )
+        .bind(id)
+        .bind(head)
+        .bind(by)
+        .bind(reason)
+        .execute(conn)
+        .await?;
+        Ok(written.rows_affected() == 1)
+    }
+
     /// Stamps `updated_at` and answers the row as it now stands.
     pub(crate) async fn touch_tx(&self, conn: &mut PgConnection, id: &str) -> Result<MergeRequest, sqlx::Error> {
         let sql = format!(

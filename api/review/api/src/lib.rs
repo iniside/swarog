@@ -41,6 +41,9 @@ pub const MAX_DESCRIPTION_BYTES: usize = 16_384;
 /// Byte cap on a comment body and a review body; an empty comment body is Invalid.
 pub const MAX_BODY_BYTES: usize = 8_192;
 
+/// Byte cap on the reason of [`User::override_review`]; an empty reason is Invalid.
+pub const MAX_OVERRIDE_REASON_BYTES: usize = 2_000;
+
 /// Most labels on one merge request; a repeated label is Invalid.
 pub const MAX_LABELS: usize = 16;
 
@@ -244,8 +247,20 @@ pub struct MergeRequestView {
     /// reviewer requested changes at the current head while no reviewer's `rounds` reached
     /// [`RepositoryRules::round_limit`], or (with `review_required`) fewer current approvals than
     /// [`RepositoryRules::approvals_required`] while no reviewer's `rounds` reached the limit.
+    /// Only the first two remain while `override_head` is the current source head.
     #[serde(default)]
     pub merge_blockers: Vec<String>,
+    /// The source head the author last overrode the review at ([`User::override_review`]),
+    /// empty when never; it counts only while it is [`MergeRequest::source_head`], so a later
+    /// push voids it.
+    #[serde(default)]
+    pub override_head: String,
+    /// The reason of that override, empty when never.
+    #[serde(default)]
+    pub override_reason: String,
+    /// The user id of the author who recorded that override, empty when never.
+    #[serde(default)]
+    pub override_by: String,
 }
 
 /// [`RepositoryRules::round_limit`] of a repository without stored rules.
@@ -525,6 +540,21 @@ pub trait User: Send + Sync {
            path_args(repository = "id"))]
     async fn set_rules(&self, identity: Identity, repository: String, rules: RepositoryRules, revision: i64)
         -> Result<RepositoryRules, Error>;
+
+    /// The author records "merge despite changes requested" at `head` with `reason`; while
+    /// `head` stays the source head the merge gate of [`User::get`] passes the review, a later
+    /// push voids it. The reason is posted as a top-level comment ("merged despite changes
+    /// requested: <reason>") with its `review.commented` event, in the same transaction, which
+    /// answers that comment. A repeat at the same head replaces the reason and posts another
+    /// comment. Anyone but the author, or a repository whose [`RepositoryRules::override_allowed`]
+    /// is off, is [`opsapi::Status::Forbidden`]; a draft is Invalid; a closed or merged merge
+    /// request, or a `head` that is no longer the source head, is [`opsapi::Status::Conflict`].
+    /// `head` is exactly [`REVISION_LEN`] lowercase hex and `reason` 1 to
+    /// [`MAX_OVERRIDE_REASON_BYTES`] bytes, else Invalid. The wire method is `review.overrideReview`.
+    #[http(verb = "POST", path = "/review/merge-requests/{id}/override", auth = "user", success = 200,
+           path_args(merge_request_id = "id"))]
+    async fn override_review(&self, identity: Identity, merge_request_id: String, head: String, reason: String)
+        -> Result<ReviewComment, Error>;
 }
 
 #[cfg(test)]

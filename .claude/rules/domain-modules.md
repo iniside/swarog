@@ -172,9 +172,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   listing no branch counts, a branch after every branch was deleted is unseeded); a branch created unseeded with no pusher waits in
   `lore.first_pushes`, and its first head change is emitted as `lore.branch_pushed` with `first_push`.
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
-  schema `review`; contracts `reviewapi`, `reviewevents`). Sixteen `#[http]` user ops (`api/review/api/src/lib.rs`): under
+  schema `review`; contracts `reviewapi`, `reviewevents`). Seventeen `#[http]` user ops (`api/review/api/src/lib.rs`): under
   `/review/merge-requests` list, open_counts, get, create, ready, edit, set_reviewers,
-  comment, resolve, review, viewed, viewed_files, close, reopen; under `/review/repositories/{id}/rules` rules (`read`)
+  comment, resolve, review, viewed, viewed_files, close, reopen, override_review (author only, at the current source head,
+  with the rules' `override_allowed`; posts the reason as a comment and passes the gate until the next push); under `/review/repositories/{id}/rules` rules (`read`)
   and set_rules (lore `admin` or `owner`, compare-and-set on `revision`), one `review.repository_rules` row per
   repository (defaults without one: review required, round limit 2, one approval, override allowed), which `get`
   turns into `merge_allowed` and `merge_blockers`; the repository purge deletes the row. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or

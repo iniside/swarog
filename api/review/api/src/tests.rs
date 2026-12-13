@@ -8,11 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const READS: [&str; 5] = ["review.get", "review.list", "review.openCounts", "review.rules", "review.viewedFiles"];
 
-const MUTATIONS: [&str; 11] = [
+const MUTATIONS: [&str; 12] = [
     "review.close",
     "review.comment",
     "review.create",
     "review.edit",
+    "review.overrideReview",
     "review.ready",
     "review.reopen",
     "review.resolve",
@@ -86,6 +87,7 @@ fn every_op_answers_its_success_code() {
         ("review.get", 200),
         ("review.list", 200),
         ("review.openCounts", 200),
+        ("review.overrideReview", 200),
         ("review.ready", 200),
         ("review.reopen", 200),
         ("review.resolve", 204),

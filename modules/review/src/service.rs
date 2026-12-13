@@ -9,7 +9,7 @@ use loreapi::{Revisions, AUTHZ_KIND, READ_ACTION};
 use opsapi::{Error, Identity};
 use reviewapi::{
     MergeRequest, MergeRequestPage, MergeRequestView, User, RepositoryCount, RepositoryRules, ReviewComment, Reviewer,
-    ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
+    ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_OVERRIDE_REASON_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
     REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE,
     VERDICT_REQUEST_CHANGES,
 };
@@ -18,7 +18,8 @@ use sqlx::{PgPool, Postgres, Transaction};
 use crate::checks::{
     authz_error, check_create_bounds, check_lore_id, check_reviewer_handles, check_revision, check_text,
     check_title_description, comment_id, decode_cursor, decode_file_cursor, directory_unavailable, encode_file_cursor,
-    mentioned_handles, merge_request_id, page, resolve_limit, HEAD_MOVED, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED,
+    mentioned_handles, merge_request_id, page, resolve_limit, HEAD_MOVED, OVERRIDE_COMMENT_PREFIX, OVERRIDE_HEAD_MOVED,
+    OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED,
     NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS, REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING,
     UNKNOWN_REVIEWER, VIEWED_FULL,
 };
@@ -419,14 +420,15 @@ impl User for Service {
         let after = decode_cursor(&cursor)?;
         let limit = resolve_limit(limit)?;
         let merge_request = self.readable(&caller, &id).await?;
-        let (reviewers, rules, rows) = futures::try_join!(
+        let (reviewers, rules, rows, (override_head, override_by, override_reason)) = futures::try_join!(
             self.store.reviewers(&id),
             self.store.rules(&merge_request.repository),
             self.store.comments(&id, after.as_ref(), limit + 1),
+            self.store.override_of(&id),
         )
         .map_err(internal)?;
         let approvals = approvals_at_head(&reviewers);
-        let merge_blockers = merge_blockers(&merge_request, &reviewers, &rules);
+        let merge_blockers = merge_blockers(&merge_request, &reviewers, &rules, &override_head);
         let (comments, next_cursor) = page(rows, limit);
         Ok(MergeRequestView {
             merge_request,
@@ -436,6 +438,9 @@ impl User for Service {
             next_cursor,
             merge_allowed: merge_blockers.is_empty(),
             merge_blockers,
+            override_head,
+            override_reason,
+            override_by,
         })
     }
 
@@ -884,5 +889,70 @@ impl User for Service {
         -> Result<RepositoryRules, Error> {
         let caller = Self::caller(&identity)?;
         self.set_repository_rules(&caller, &repository, &rules, revision).await
+    }
+
+    /// The rules are read under the repository's lock, which `set_rules` takes too, and the head
+    /// is compared in the write, after the row lock a push's update waits on.
+    async fn override_review(&self, identity: Identity, merge_request_id: String, head: String, reason: String)
+        -> Result<ReviewComment, Error> {
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        check_revision(&head)?;
+        check_text("reason", &reason, MAX_OVERRIDE_REASON_BYTES, true)?;
+        let merge_request = self.readable(&caller, &id).await?;
+        if !merge_request.author_id.eq_ignore_ascii_case(&caller) {
+            return Err(Error::forbidden(NOT_AUTHOR));
+        }
+        let actor_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
+        if !self.store.rules_tx(&mut tx, &merge_request.repository).await.map_err(internal)?.override_allowed {
+            return Err(Error::forbidden(OVERRIDE_NOT_ALLOWED));
+        }
+        let (draft, reviewer_ids) = self.store.draft_and_reviewer_ids_tx(&mut tx, &id).await.map_err(internal)?;
+        if draft != 0 {
+            return Err(Error::invalid(OVERRIDE_OF_DRAFT));
+        }
+        if !self.store.set_override_tx(&mut tx, &id, &head, &caller, &reason).await.map_err(internal)? {
+            return Err(Error::conflict(OVERRIDE_HEAD_MOVED));
+        }
+        let body = format!("{OVERRIDE_COMMENT_PREFIX}{reason}");
+        let new = NewComment {
+            merge_request_id: &id,
+            author_id: &caller,
+            author_handle: &actor_handle,
+            body: &body,
+            file: "",
+            line: 0,
+            side: "",
+            revision: "",
+            thread_root: None,
+        };
+        let comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
+        let event = reviewevents::Commented {
+            merge_request_id: id,
+            repository: merge_request.repository,
+            number: merge_request.number,
+            title: merge_request.title,
+            author_id: merge_request.author_id,
+            comment_id: comment.id.clone(),
+            thread_root: comment.thread_root.clone(),
+            actor_id: caller,
+            actor_handle,
+            body: comment.body.clone(),
+            file: comment.file.clone(),
+            line: comment.line,
+            revision: comment.revision.clone(),
+            draft,
+            reviewer_ids,
+            mentioned_ids: Vec::new(),
+            side: comment.side.clone(),
+        };
+        self.bus
+            .emit_tx(AnyTx::new(&mut *tx), &reviewevents::COMMENTED, &event)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(comment)
     }
 }

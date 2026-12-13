@@ -238,7 +238,7 @@ fn a_reviewer_without_a_handle_is_named_by_user_id_in_the_blockers() {
         rounds: 1,
         ..Default::default()
     };
-    let blockers = crate::rules::merge_blockers(&mr, &[reviewer], &rules_of(true, 2, 0));
+    let blockers = crate::rules::merge_blockers(&mr, &[reviewer], &rules_of(true, 2, 0), "");
     assert_eq!(blockers, vec!["u-1 requested changes at the current head".to_string()]);
 }
 

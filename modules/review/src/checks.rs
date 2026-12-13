@@ -65,6 +65,18 @@ pub(crate) const MAY_NOT_SET_RULES: &str = "only a repository admin or owner may
 /// What `set_rules` answers when the stored rules moved past the revision it was given (Conflict).
 pub(crate) const RULES_MOVED: &str = "the merge rules changed; reload them";
 
+/// What `override_review` answers when the repository's rules turn overrides off (Forbidden).
+pub(crate) const OVERRIDE_NOT_ALLOWED: &str = "this repository does not allow merging despite changes requested";
+
+/// What `override_review` answers when the head it was given is no longer the source head (Conflict).
+pub(crate) const OVERRIDE_HEAD_MOVED: &str = "the merge request moved on; override at the new head";
+
+/// What `override_review` answers for a draft (Invalid).
+pub(crate) const OVERRIDE_OF_DRAFT: &str = "a draft cannot be merged despite changes requested";
+
+/// The text before the reason in the comment `override_review` posts.
+pub(crate) const OVERRIDE_COMMENT_PREFIX: &str = "merged despite changes requested: ";
+
 /// What `reopen` answers for an open merge request (Conflict).
 pub(crate) const NOT_CLOSED: &str = "merge request is not closed";
 

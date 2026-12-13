@@ -21,6 +21,13 @@ impl Store {
         Ok(row.map(rules).unwrap_or_default())
     }
 
+    /// [`Store::rules`] inside a write's transaction, after the repository's lock.
+    pub(crate) async fn rules_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<RepositoryRules, sqlx::Error> {
+        let sql = format!("SELECT {RULES_COLUMNS} FROM review.repository_rules WHERE repository = $1");
+        let row: Option<RulesRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repository).fetch_optional(conn).await?;
+        Ok(row.map(rules).unwrap_or_default())
+    }
+
     /// Writes `new` as revision `revision + 1` when the stored revision is `revision` (`0`: no
     /// row); `None` when it is not.
     pub(crate) async fn set_rules_tx(
