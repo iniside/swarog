@@ -65,7 +65,7 @@ commands:
   logout
   agent create <role>
   agent list
-  agent session <agent> --profile <target> [--from <caller>] [--client-id <id>] [--replace]
+  agent session <agent> --profile <target> [--from <caller>] [--client-id <id>] [--lore-client <id>] [--replace]
   agent disable|enable|delete <agent>
   project show [--project <key>]
   project repository [--project <key>] <repo-id | ->
@@ -93,7 +93,8 @@ model with --model, else TRACKER_MODEL. set-fields leaves a field not given unch
 
 profile add's client id defaults to tracker-cli (the dev seed's); on a deployed host pass the --client-id the
 installer prints. A profile agent session creates takes --client-id, else the calling profile's;
-a target already holding a session is refused unless --replace.
+a target already holding a session is refused unless --replace. --lore-client also stores a session for that
+client in the profile's Lore token slot.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
 CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else

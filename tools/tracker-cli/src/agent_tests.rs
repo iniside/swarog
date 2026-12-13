@@ -20,7 +20,7 @@ fn caller(base: &str) -> TempDir {
     store.save_profile("me", &profile(base)).unwrap();
     store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
     let tokens = Tokens { access_token: "parent-access".into(), refresh_token: Some("parent-refresh".into()), expires_at: auth::now_secs() + 900 };
-    auth::save(&store, "me", &tokens).unwrap();
+    auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
     dir
 }
 
@@ -113,10 +113,10 @@ fn a_session_lands_in_a_new_target_profile_never_the_callers() {
 
     let target = store.profile("bot").unwrap().unwrap();
     assert_eq!((target.gateway.as_str(), target.api_key.as_str(), target.client_id.as_str()), (base.as_str(), "key-1", "tracker-cli"));
-    let tokens = auth::load(&store, "bot").unwrap().unwrap();
+    let tokens = auth::load(&store, "bot", auth::Slot::Main).unwrap().unwrap();
     assert_eq!((tokens.access_token.as_str(), tokens.refresh_token.as_deref()), ("agent-access", Some("agent-refresh")));
     assert!(tokens.expires_at >= auth::now_secs() + 890);
-    assert_eq!(auth::load(&store, "me").unwrap().unwrap().access_token, "parent-access", "the caller's tokens changed");
+    assert_eq!(auth::load(&store, "me", auth::Slot::Main).unwrap().unwrap().access_token, "parent-access", "the caller's tokens changed");
     assert_eq!(store.settings().unwrap().default_profile.as_deref(), Some("me"));
 }
 
@@ -146,8 +146,8 @@ fn a_session_for_an_existing_target_uses_its_client_id() {
     assert_eq!(code, 0, "{err}");
     assert!(!out.contains("created"), "{out}");
     assert_eq!(next(&seen).1, json!({ "agentId": "agent-1", "clientId": "other-cli" }));
-    assert_eq!(auth::load(&store, "bot").unwrap().unwrap().access_token, "agent-access");
-    assert_eq!(auth::load(&store, "me").unwrap().unwrap().access_token, "parent-access");
+    assert_eq!(auth::load(&store, "bot", auth::Slot::Main).unwrap().unwrap().access_token, "agent-access");
+    assert_eq!(auth::load(&store, "me", auth::Slot::Main).unwrap().unwrap().access_token, "parent-access");
 }
 
 /// A config root whose `me` is logged in and whose `bot` already holds an older agent session.
@@ -156,7 +156,7 @@ fn caller_and_live_bot(base: &str) -> TempDir {
     let store = dir.store();
     store.save_profile("bot", &profile(base)).unwrap();
     let old = Tokens { access_token: "old-access".into(), refresh_token: Some("old-refresh".into()), expires_at: auth::now_secs() + 900 };
-    auth::save(&store, "bot", &old).unwrap();
+    auth::save(&store, "bot", auth::Slot::Main, &old).unwrap();
     dir
 }
 
@@ -168,7 +168,7 @@ fn a_target_holding_a_session_is_refused_before_any_request() {
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("--replace"), "{err}");
     assert!(seen.recv_timeout(Duration::from_millis(200)).is_err(), "the stub saw a request");
-    assert_eq!(auth::load(&dir.store(), "bot").unwrap().unwrap().access_token, "old-access");
+    assert_eq!(auth::load(&dir.store(), "bot", auth::Slot::Main).unwrap().unwrap().access_token, "old-access");
 }
 
 #[test]
@@ -179,9 +179,9 @@ fn replace_mints_over_a_target_holding_a_session() {
     assert_eq!(code, 0, "{err}");
     assert!(!out.contains("created"), "{out}");
     assert_eq!(next(&seen).0, "POST /accounts/agents/session HTTP/1.1");
-    let tokens = auth::load(&dir.store(), "bot").unwrap().unwrap();
+    let tokens = auth::load(&dir.store(), "bot", auth::Slot::Main).unwrap().unwrap();
     assert_eq!((tokens.access_token.as_str(), tokens.refresh_token.as_deref()), ("agent-access", Some("agent-refresh")));
-    assert_eq!(auth::load(&dir.store(), "me").unwrap().unwrap().access_token, "parent-access");
+    assert_eq!(auth::load(&dir.store(), "me", auth::Slot::Main).unwrap().unwrap().access_token, "parent-access");
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn a_session_into_the_calling_profile_is_refused_before_any_request() {
     let (code, _, _) = run(&dir.env(), &["agent", "session", "agent-1"]);
     assert_eq!(code, 2, "no target profile");
     assert!(seen.try_recv().is_err());
-    assert_eq!(auth::load(&dir.store(), "me").unwrap().unwrap().access_token, "parent-access");
+    assert_eq!(auth::load(&dir.store(), "me", auth::Slot::Main).unwrap().unwrap().access_token, "parent-access");
 }
 
 #[test]
@@ -204,5 +204,72 @@ fn a_target_on_another_gateway_is_refused_before_any_request() {
     let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot"]);
     assert_eq!(code, 1, "{err}");
     assert!(seen.try_recv().is_err());
-    assert!(auth::load(&dir.store(), "bot").unwrap().is_none());
+    assert!(auth::load(&dir.store(), "bot", auth::Slot::Main).unwrap().is_none());
+}
+
+const LORE_SESSION: &str = r#"{"user_id":"agent-1","token":"lore-access","refresh_token":"lore-refresh","access_expires_in_secs":900}"#;
+
+#[test]
+fn lore_client_stores_a_second_slot_and_leaves_the_main_one() {
+    let (base, seen) = stub(vec![(201, SESSION), (201, LORE_SESSION)]);
+    let dir = caller(&base);
+    let store = dir.store();
+    let (code, out, err) = run(&dir.env(), &["--json", "agent", "session", "agent-1", "--profile", "bot", "--lore-client", "c_lore"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["lore_client_id"], "c_lore");
+    assert_eq!(next(&seen), ("POST /accounts/agents/session HTTP/1.1".into(), json!({ "agentId": "agent-1", "clientId": "tracker-cli" })));
+    assert_eq!(next(&seen), ("POST /accounts/agents/session HTTP/1.1".into(), json!({ "agentId": "agent-1", "clientId": "c_lore" })));
+
+    let target = store.profile("bot").unwrap().unwrap();
+    assert_eq!((target.client_id.as_str(), target.lore_client_id.as_str()), ("tracker-cli", "c_lore"));
+    let main = auth::load(&store, "bot", Slot::Main).unwrap().unwrap();
+    assert_eq!((main.access_token.as_str(), main.refresh_token.as_deref()), ("agent-access", Some("agent-refresh")));
+    let lore = auth::load(&store, "bot", Slot::Lore).unwrap().unwrap();
+    assert_eq!((lore.access_token.as_str(), lore.refresh_token.as_deref()), ("lore-access", Some("lore-refresh")));
+    assert!(store.lore_tokens_path("bot").ends_with("tokens/bot.lore.json"));
+    assert!(auth::load(&store, "me", Slot::Lore).unwrap().is_none());
+    assert_eq!(auth::load(&store, "me", Slot::Main).unwrap().unwrap().access_token, "parent-access");
+}
+
+#[test]
+fn without_lore_client_no_lore_slot_or_client_is_written() {
+    let (base, _seen) = stub(vec![(201, SESSION)]);
+    let dir = caller(&base);
+    let store = dir.store();
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(store.profile("bot").unwrap().unwrap().lore_client_id.is_empty());
+    assert!(auth::load(&store, "bot", Slot::Lore).unwrap().is_none());
+    assert!(!std::fs::read_to_string(store.profile_path("bot")).unwrap().contains("lore_client_id"));
+}
+
+#[test]
+fn a_refused_lore_mint_writes_nothing() {
+    let (base, _seen) = stub(vec![(201, SESSION), (403, "no such client")]);
+    let dir = caller(&base);
+    let store = dir.store();
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot", "--lore-client", "c_lore"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(store.profile("bot").unwrap().is_none());
+    assert!(auth::load(&store, "bot", Slot::Main).unwrap().is_none());
+    assert!(auth::load(&store, "bot", Slot::Lore).unwrap().is_none());
+}
+
+#[test]
+fn a_target_holding_a_lore_session_is_refused_without_replace() {
+    let (base, seen) = stub(vec![(201, SESSION), (201, LORE_SESSION)]);
+    let dir = caller(&base);
+    let store = dir.store();
+    let mut bot = profile(&base);
+    bot.lore_client_id = "c_lore".into();
+    store.save_profile("bot", &bot).unwrap();
+    let old = Tokens { access_token: "old-lore".into(), refresh_token: Some("old-refresh".into()), expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "bot", Slot::Lore, &old).unwrap();
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot", "--lore-client", "c_lore"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("--replace"), "{err}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err(), "the stub saw a request");
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot", "--lore-client", "c_other"]);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(auth::load(&store, "bot", Slot::Lore).unwrap().unwrap().access_token, "old-lore");
 }

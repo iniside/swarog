@@ -53,7 +53,7 @@ impl Session {
     }
 
     pub fn call(&self, route: &Route, path_args: &[(&str, &str)], body: Option<&Value>) -> Result<Value, Fail> {
-        let bearer = auth::bearer(&self.store, &self.name, &self.profile, &self.http)?;
+        let bearer = auth::bearer(&self.store, &self.name, auth::Slot::Main, &self.profile, &self.http)?;
         send(&self.http, &self.profile, route.method, &fill_path(route.path, path_args), &bearer, body)
     }
 }

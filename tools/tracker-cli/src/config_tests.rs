@@ -150,3 +150,9 @@ fn written_files_and_created_dirs_are_private() {
     assert_eq!(mode(path.parent().unwrap()), 0o700);
     assert_eq!(mode(&dir.path.join("fresh")), 0o700);
 }
+
+#[test]
+fn a_profile_name_ending_in_lore_is_refused() {
+    assert!(valid_name("bot.lore").is_err(), "its tokens would be profile `bot`'s Lore slot");
+    assert!(valid_name("bot.lorex").is_ok());
+}

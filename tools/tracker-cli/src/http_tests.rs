@@ -9,7 +9,7 @@ fn session(dir: &TempDir, base: &str) -> Session {
     let store = dir.store();
     store.save_profile("me", &profile(base)).unwrap();
     let tokens = auth::Tokens { access_token: "access-1".into(), refresh_token: Some("refresh-1".into()), expires_at: auth::now_secs() + 900 };
-    auth::save(&store, "me", &tokens).unwrap();
+    auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
     let env = dir.env();
     Session::open(&Ctx { env: &env, json: false, profile: Some("me".into()) }).unwrap()
 }

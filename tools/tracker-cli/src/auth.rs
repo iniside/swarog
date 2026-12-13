@@ -9,6 +9,10 @@
 //! The holder must finish inside the stale age, or a waiter takes over with the token the server
 //! already rotated: the HTTP timeout ([`crate::http::TIMEOUT`]) times the two attempts of
 //! [`refresh_grant`] stays below [`STALE_LOCK_SECS`].
+//!
+//! A profile holds up to two token files, its [`Slot`]s: its own session, and an agent's Lore
+//! session minted for the profile's `lore_client_id`. Each refreshes with its own client id, both
+//! under the profile's one lock.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -50,48 +54,90 @@ pub fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-pub fn load(store: &Store, name: &str) -> Result<Option<Tokens>, Fail> {
-    read_json(&store.tokens_path(name))
+/// One of a profile's token files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// `tokens/<profile>.json`: the profile's own session, for its `client_id`.
+    Main,
+    /// `tokens/<profile>.lore.json`: the agent's Lore session, for the profile's `lore_client_id`.
+    Lore,
 }
 
-pub fn save(store: &Store, name: &str, tokens: &Tokens) -> Result<(), Fail> {
-    write_json(&store.tokens_path(name), tokens)
+impl Slot {
+    fn path(self, store: &Store, name: &str) -> PathBuf {
+        match self {
+            Slot::Main => store.tokens_path(name),
+            Slot::Lore => store.lore_tokens_path(name),
+        }
+    }
+
+    /// The command that mints this slot's tokens again.
+    fn relogin(self, name: &str) -> String {
+        match self {
+            Slot::Main => format!("tracker login --profile {name}"),
+            Slot::Lore => format!("tracker agent session <agent> --profile {name} --lore-client <client-id> --replace"),
+        }
+    }
+
+    fn client_id<'p>(self, profile: &'p Profile, name: &str) -> Result<&'p str, Fail> {
+        match self {
+            Slot::Main => Ok(profile.client_id.as_str()),
+            Slot::Lore if profile.lore_client_id.is_empty() => {
+                Err(Fail::failed(format!("profile `{name}` has no Lore client id: run `{}`", self.relogin(name))))
+            }
+            Slot::Lore => Ok(profile.lore_client_id.as_str()),
+        }
+    }
 }
 
-fn not_logged_in(name: &str) -> Fail {
-    Fail::failed(format!("profile `{name}` is not logged in: run `tracker login --profile {name}`"))
+pub fn load(store: &Store, name: &str, slot: Slot) -> Result<Option<Tokens>, Fail> {
+    read_json(&slot.path(store, name))
 }
 
-/// A usable access token for the profile, refreshed first when it is expiring.
-pub fn bearer(store: &Store, name: &str, profile: &Profile, http: &reqwest::blocking::Client) -> Result<String, Fail> {
-    let seen = load(store, name)?.ok_or_else(|| not_logged_in(name))?;
+pub fn save(store: &Store, name: &str, slot: Slot, tokens: &Tokens) -> Result<(), Fail> {
+    write_json(&slot.path(store, name), tokens)
+}
+
+fn not_logged_in(name: &str, slot: Slot) -> Fail {
+    let what = match slot {
+        Slot::Main => "is not logged in",
+        Slot::Lore => "holds no Lore session",
+    };
+    Fail::failed(format!("profile `{name}` {what}: run `{}`", slot.relogin(name)))
+}
+
+/// A usable access token from the profile's slot, refreshed first when it is expiring.
+pub fn bearer(store: &Store, name: &str, slot: Slot, profile: &Profile, http: &reqwest::blocking::Client) -> Result<String, Fail> {
+    let seen = load(store, name, slot)?.ok_or_else(|| not_logged_in(name, slot))?;
     if seen.fresh(now_secs()) {
         return Ok(seen.access_token);
     }
     let _lock = Lock::acquire(&store.lock_path(name), LOCK_DEADLINE)?;
-    let current = load(store, name)?.ok_or_else(|| not_logged_in(name))?;
+    let current = load(store, name, slot)?.ok_or_else(|| not_logged_in(name, slot))?;
     if current.fresh(now_secs()) {
         return Ok(current.access_token);
     }
-    let refresh = current.refresh_token.as_deref().ok_or_else(|| {
-        Fail::failed(format!("the session of profile `{name}` expired: run `tracker login --profile {name}`"))
-    })?;
-    let rotated = refresh_grant(http, profile, name, refresh)?;
-    save(store, name, &rotated)?;
+    let refresh = current
+        .refresh_token
+        .as_deref()
+        .ok_or_else(|| Fail::failed(format!("the session of profile `{name}` expired: run `{}`", slot.relogin(name))))?;
+    let rotated = refresh_grant(http, profile, name, slot, refresh)?;
+    save(store, name, slot, &rotated)?;
     Ok(rotated.access_token)
 }
 
-/// Writes (`Some`) or deletes (`None`) the profile's tokens under its refresh lock, so a
+/// Writes (`Some`) or deletes (`None`) the profile slot's tokens under the profile's refresh lock, so a
 /// refresh already holding the lock with the old family finishes first, and one waiting for it
 /// re-reads the new tokens instead of refreshing the old family over them.
-pub fn replace(store: &Store, name: &str, tokens: Option<&Tokens>) -> Result<(), Fail> {
+pub fn replace(store: &Store, name: &str, slot: Slot, tokens: Option<&Tokens>) -> Result<(), Fail> {
     let _lock = Lock::acquire(&store.lock_path(name), LOCK_DEADLINE)?;
+    let path = slot.path(store, name);
     match tokens {
-        Some(tokens) => save(store, name, tokens),
-        None => match fs::remove_file(store.tokens_path(name)) {
+        Some(tokens) => save(store, name, slot, tokens),
+        None => match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(Fail::failed(format!("{}: {err}", store.tokens_path(name).display()))),
+            Err(err) => Err(Fail::failed(format!("{}: {err}", path.display()))),
         },
     }
 }
@@ -107,9 +153,10 @@ struct TokenAnswer {
 /// The refresh grant. A transport failure (no answer, or an answer cut off) is retried once at
 /// once: the server may have rotated the token and lost only the answer, and the retry with the
 /// same token lands inside its reuse grace window, while a waiter taking the lock over later would not.
-fn refresh_grant(http: &reqwest::blocking::Client, profile: &Profile, name: &str, refresh: &str) -> Result<Tokens, Fail> {
+fn refresh_grant(http: &reqwest::blocking::Client, profile: &Profile, name: &str, slot: Slot, refresh: &str) -> Result<Tokens, Fail> {
+    let client_id = slot.client_id(profile, name)?;
     let url = format!("{}{}", profile.gateway, crate::login::TOKEN);
-    let form = [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", profile.client_id.as_str())];
+    let form = [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client_id)];
     let attempt = || -> Result<(u16, String), String> {
         let response = http.post(&url).form(&form).send().map_err(|err| format!("no answer from {url}: {err}"))?;
         let status = response.status().as_u16();
@@ -120,7 +167,7 @@ fn refresh_grant(http: &reqwest::blocking::Client, profile: &Profile, name: &str
     if !(200..300).contains(&status) {
         return Err(Fail::Failed {
             status: Some(status),
-            message: format!("token refresh refused for profile `{name}` (HTTP {status}): {}; run `tracker login --profile {name}`", text.trim_end()),
+            message: format!("token refresh refused for profile `{name}` (HTTP {status}): {}; run `{}`", text.trim_end(), slot.relogin(name)),
         });
     }
     token_answer(status, &text)

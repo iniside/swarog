@@ -71,6 +71,10 @@ pub struct Profile {
     pub projects: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_behalf_of: Option<String>,
+    /// The client the agent's Lore session is minted for (`agent session --lore-client`); empty
+    /// when the profile holds none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lore_client_id: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -95,6 +99,10 @@ impl Store {
 
     pub fn tokens_path(&self, name: &str) -> PathBuf {
         self.root.join("tokens").join(format!("{name}.json"))
+    }
+
+    pub fn lore_tokens_path(&self, name: &str) -> PathBuf {
+        self.root.join("tokens").join(format!("{name}.lore.json"))
     }
 
     pub fn lock_path(&self, name: &str) -> PathBuf {
@@ -193,6 +201,10 @@ pub fn valid_name(name: &str) -> Result<(), Fail> {
     if name.is_empty() || name.starts_with('.') || !name.chars().all(allowed) {
         return Err(Fail::usage(format!("bad profile name `{name}`: use letters, digits, '.', '_' and '-'")));
     }
+    // `tokens/<x>.lore.json` is profile `x`'s Lore slot.
+    if name.ends_with(".lore") {
+        return Err(Fail::usage(format!("bad profile name `{name}`: a name may not end in `.lore`")));
+    }
     Ok(())
 }
 
@@ -237,7 +249,7 @@ pub fn profile_add(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     if store.profile(name)?.is_some() {
         return Err(Fail::failed(format!("profile `{name}` exists")));
     }
-    let profile = Profile { gateway, api_key, client_id, project, projects: BTreeMap::new(), on_behalf_of: None };
+    let profile = Profile { gateway, api_key, client_id, project, projects: BTreeMap::new(), on_behalf_of: None, lore_client_id: String::new() };
     store.save_profile(name, &profile)?;
     let mut settings = store.settings()?;
     let default = settings.default_profile.is_none();

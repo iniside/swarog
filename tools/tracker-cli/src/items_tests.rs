@@ -29,7 +29,7 @@ fn caller(base: &str, on_behalf_of: Option<&str>) -> TempDir {
     store.save_profile("me", &stored).unwrap();
     store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
     let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
-    auth::save(&store, "me", &tokens).unwrap();
+    auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
     dir
 }
 

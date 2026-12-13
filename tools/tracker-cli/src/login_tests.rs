@@ -122,8 +122,8 @@ fn login_prints_the_code_and_stores_the_tokens_in_the_chosen_profile() {
     assert_eq!(code, 0, "{err}");
     assert!(err.contains("http://i/device") && err.contains("WXYZ-1234") && err.contains("?user_code=WXYZ-1234"), "{err}");
     assert_eq!(out.trim(), "profile `me` logged in");
-    assert_eq!(auth::load(&store, "me").unwrap().unwrap().access_token, "access-9");
-    assert!(auth::load(&store, "other").unwrap().is_none());
+    assert_eq!(auth::load(&store, "me", auth::Slot::Main).unwrap().unwrap().access_token, "access-9");
+    assert!(auth::load(&store, "other", auth::Slot::Main).unwrap().is_none());
     assert!(!store.lock_path("me").exists());
 }
 
@@ -134,13 +134,13 @@ fn logout_deletes_only_that_profiles_tokens() {
     let tokens = Tokens { access_token: "a".into(), refresh_token: Some("r".into()), expires_at: auth::now_secs() + 900 };
     for name in ["me", "other"] {
         store.save_profile(name, &profile("http://127.0.0.1:1")).unwrap();
-        auth::save(&store, name, &tokens).unwrap();
+        auth::save(&store, name, auth::Slot::Main, &tokens).unwrap();
     }
     let (code, out, _) = run(&dir.env(), &["--profile", "me", "--json", "logout"]);
     assert_eq!(code, 0);
     assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({ "profile": "me", "logged_out": true }));
-    assert!(auth::load(&store, "me").unwrap().is_none());
-    assert!(auth::load(&store, "other").unwrap().is_some());
+    assert!(auth::load(&store, "me", auth::Slot::Main).unwrap().is_none());
+    assert!(auth::load(&store, "other", auth::Slot::Main).unwrap().is_some());
     let (code, out, _) = run(&dir.env(), &["--profile", "me", "logout"]);
     assert_eq!((code, out.trim()), (0, "profile `me` was not logged in"));
 }

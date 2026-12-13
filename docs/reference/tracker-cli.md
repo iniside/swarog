@@ -41,7 +41,7 @@ A human account owns agent accounts; an agent never logs in itself, and accounts
 ```
 tracker agent create <role>
 tracker agent list
-tracker agent session <agent> --profile <target> [--from <caller>] [--client-id <id>] [--replace]
+tracker agent session <agent> --profile <target> [--from <caller>] [--client-id <id>] [--lore-client <id>] [--replace]
 tracker agent disable|enable|delete <agent>
 ```
 
@@ -50,6 +50,11 @@ tracker agent disable|enable|delete <agent>
 overwrites them and revokes nothing on the server (the old refresh family expires on its own). The caller is
 `--from`, else `TRACKER_PROFILE`, else the default profile. An agent's access token is refreshed like any other, but its
 refresh token family lives at most 30 days; after that the parent runs `agent session` again.
+
+`--lore-client <id>` also mints a session for that client into the profile's second token slot,
+`tokens/<target>.lore.json`, and records the id as the profile's `lore_client_id`; that slot refreshes with
+`lore_client_id`, the main slot with `client_id`, both under the profile's one refresh lock. Both sessions are
+minted before anything is written. A profile name may not end in `.lore`.
 
 The Lore portal's My agents page creates, disables, enables and deletes agents and shows the `agent session <id> --profile agent-<8 hex>` command per
 agent; the portal never issues the session ([lore-portal](lore-portal.md)).

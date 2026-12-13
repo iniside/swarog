@@ -4,7 +4,7 @@
 use crate::Fail;
 
 const VALUE_FLAGS: &[&str] =
-    &["profile", "gateway", "api-key-file", "client-id", "project", "from", "claim", "ttl", "for", "model", "limit", "cursor",
+    &["profile", "gateway", "api-key-file", "client-id", "lore-client", "project", "from", "claim", "ttl", "for", "model", "limit", "cursor",
     "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "on-behalf-of", "query",
     "fields", "expected-version", "what", "quote", "by", "subject", "title", "clear", "item",
 ];
