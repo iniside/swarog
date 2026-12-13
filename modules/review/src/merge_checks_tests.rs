@@ -59,6 +59,9 @@ async fn deliver_push(
         pushed_by: pushed_by.map(str::to_string),
         revision_number: None,
         first_push,
+        revisions: Vec::new(),
+        revisions_truncated: false,
+        on_default_branch: false,
     };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
     on_branch_pushed(f.svc.clone(), delivery, event).await.unwrap();

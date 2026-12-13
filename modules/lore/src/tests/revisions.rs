@@ -71,7 +71,7 @@ async fn branch_get_and_revision_list_carry_partition_bearer_and_deadline() {
     let lore = LoreClient::new(&config, Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config))).unwrap();
 
     let main = lore.branch_get(&REPO, &MAIN).await.unwrap();
-    assert_eq!(main, Some(Branch { id: MAIN.to_vec(), name: "main".into(), head: HEAD_A.to_vec() }));
+    assert_eq!(main, Some(Branch { id: MAIN.to_vec(), name: "main".into(), head: HEAD_A.to_vec(), fork_point: None }));
     let page = lore.revision_list(&REPO, b"sig-4").await.unwrap();
     assert_eq!(page, Some(vec![Revision { signature: b"sig-4".to_vec(), metadata: b"meta-4".to_vec(), state: b"state-4".to_vec() }]));
     assert_eq!(lore.revision_list(&REPO, b"sig-5").await.unwrap(), None, "an unknown revision");

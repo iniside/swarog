@@ -3,7 +3,7 @@
 //! waits on a clock.
 
 use super::*;
-use crate::ancestry::{Budget, Signature};
+use crate::ancestry::{Budget, Signature, NONE};
 use crate::client::Revision;
 use crate::reconcile::{
     reconcile, reconcile_within, Branch, Hint, Lock, LoreReads, Reconciled, CONCURRENT_RECONCILES, TRIES,
@@ -37,6 +37,18 @@ struct FakeReads {
     entered: Notify,
     /// `branches` calls made.
     reads: AtomicUsize,
+    /// Each revision's first parent; one missing here is a root.
+    parents: Mutex<HashMap<Signature, Signature>>,
+    /// The message of each revision, by its metadata hash, which the fake takes as its signature.
+    messages: Mutex<HashMap<Vec<u8>, String>>,
+    /// Every message read answers `None`, as a failed fetch does.
+    fail_messages: AtomicBool,
+    /// The id `default_branch_id` answers.
+    default_branch: Mutex<Option<Vec<u8>>>,
+    /// Each walk's head, stop and the revisions left in its budget, in call order.
+    walks: Mutex<Vec<(Signature, Signature, usize)>>,
+    /// A head the first walk writes into `lore.branch_heads` for a branch, as no reconcile can.
+    tamper: Mutex<Option<(PgPool, RepositoryId, Vec<u8>, Vec<u8>)>>,
 }
 
 impl FakeReads {
@@ -82,19 +94,61 @@ impl LoreReads for FakeReads {
         Ok(self.locks.lock().unwrap().clone())
     }
 
+    /// The line as [`crate::ancestry::first_parent_line`] reads it from `parents`, spending one
+    /// revision of `budget` per revision read; with no `parents` set, the fake knows no revisions and
+    /// every line is empty and whole.
     async fn first_parent_line(
         &self,
         _: &RepositoryId,
-        _: Signature,
-        _: Signature,
-        _: usize,
-        _: &mut Budget,
+        head: Signature,
+        stop_at: Signature,
+        max: usize,
+        budget: &mut Budget,
     ) -> (Vec<Revision>, bool) {
-        (Vec::new(), false)
+        self.walks.lock().unwrap().push((head, stop_at, budget.revisions));
+        let tamper = self.tamper.lock().unwrap().take();
+        if let Some((pool, repository, branch, head)) = tamper {
+            sqlx::query("UPDATE lore.branch_heads SET head = $3 WHERE repository = $1 AND branch = $2")
+                .bind(&repository[..])
+                .bind(branch)
+                .bind(head)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let parents = self.parents.lock().unwrap().clone();
+        if parents.is_empty() {
+            return (Vec::new(), false);
+        }
+        let mut line = Vec::new();
+        let mut next = head;
+        let truncated = loop {
+            if next == stop_at {
+                break false;
+            }
+            if next == NONE {
+                break stop_at != NONE;
+            }
+            if line.len() == max || line.len() == budget.revisions {
+                break true;
+            }
+            line.push(Revision { signature: next.to_vec(), metadata: next.to_vec(), state: Vec::new() });
+            next = parents.get(&next).copied().unwrap_or(NONE);
+        };
+        budget.revisions -= line.len();
+        (line, truncated)
     }
 
     async fn revision_messages(&self, _: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>> {
-        vec![None; hashes.len()]
+        if self.fail_messages.load(Ordering::SeqCst) {
+            return vec![None; hashes.len()];
+        }
+        let messages = self.messages.lock().unwrap();
+        hashes.iter().map(|hash| messages.get(hash).cloned()).collect()
+    }
+
+    async fn default_branch_id(&self, _: &RepositoryId) -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(self.default_branch.lock().unwrap().clone())
     }
 }
 
@@ -117,6 +171,7 @@ fn branch(id: [u8; 16], name: &str, head: u8) -> Branch {
         id: id.to_vec(),
         name: name.into(),
         head: vec![head; 32],
+        fork_point: None,
     }
 }
 
@@ -149,6 +204,9 @@ fn created_event(id: &RepositoryId, b: &Branch, pushed_by: Option<&str>, seeded:
         head: to_hex(&b.head),
         pushed_by: pushed_by.map(str::to_string),
         seeded,
+        revisions: Vec::new(),
+        revisions_truncated: false,
+        on_default_branch: false,
     };
     (loreevents::BRANCH_CREATED.topic().to_string(), serde_json::to_value(created).unwrap())
 }
@@ -177,6 +235,9 @@ fn pushed_event(
         pushed_by: hint.map(|hint| hint.pushed_by.clone()),
         revision_number: hint.map(|hint| hint.revision_number),
         first_push,
+        revisions: Vec::new(),
+        revisions_truncated: false,
+        on_default_branch: false,
     };
     (loreevents::BRANCH_PUSHED.topic().to_string(), serde_json::to_value(pushed).unwrap())
 }
@@ -300,6 +361,8 @@ async fn held(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, Vec<u8>, String
         .await
         .unwrap()
 }
+
+mod pushed_revisions;
 
 /// A created branch is no `lore.branch_pushed` event, and no reconcile writes the row's last push:
 /// a first sighting leaves it `NULL`.

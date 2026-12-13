@@ -28,6 +28,9 @@ async fn created_as(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, 
         head: head_of(branch),
         pushed_by: pushed_by.map(str::to_string),
         seeded,
+        revisions: Vec::new(),
+        revisions_truncated: false,
+        on_default_branch: false,
     };
     let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
     on_branch_created(f.svc.clone(), delivery, event).await.unwrap();

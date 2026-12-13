@@ -9,7 +9,9 @@
 //!
 //! A branch's first sighting emits [`BRANCH_CREATED`] only, its `head` being the state; a later
 //! head change emits [`BRANCH_PUSHED`]. A branch created after lore first saw its repository, with
-//! no pusher, has its first head change emitted with [`BranchPushed::first_push`] set.
+//! no pusher, has its first head change emitted with [`BranchPushed::first_push`] set. Both carry
+//! the revisions the change put on the branch ([`PushedRevision`]) and whether the branch is the
+//! repository's default.
 
 use std::sync::LazyLock;
 
@@ -43,6 +45,39 @@ pub struct BranchPushed {
     /// pusher; false for every later one and in an event emitted before this field existed.
     #[serde(default)]
     pub first_push: bool,
+    /// The revisions the head change put on the branch, newest first: `head`'s first-parent line
+    /// down to, not including, `previous_head`, at most [`MAX_PUSHED_REVISIONS`]; empty in an event
+    /// emitted before this field existed.
+    #[serde(default)]
+    pub revisions: Vec<PushedRevision>,
+    /// True when `revisions` may not be the whole line: more than [`MAX_PUSHED_REVISIONS`], the
+    /// reconcile's read budget spent, a read or a message read that failed, or a line that never met
+    /// its end (a rewind or a force-push); false in an event emitted before this field existed.
+    #[serde(default)]
+    pub revisions_truncated: bool,
+    /// True when the branch is the one loreserver named the repository's default when the reconcile
+    /// read it; false when it names none, could not be read, and in an event emitted before this
+    /// field existed.
+    #[serde(default)]
+    pub on_default_branch: bool,
+}
+
+/// The most revisions one [`BranchPushed`] or [`BranchCreated`] carries.
+pub const MAX_PUSHED_REVISIONS: usize = 50;
+
+/// The most bytes of a [`PushedRevision::message`]; a longer message is cut on a char boundary.
+pub const MAX_MESSAGE_BYTES: usize = 1024;
+
+/// One revision a push put on a branch.
+///
+/// Evolve additively — see [`BranchPushed`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushedRevision {
+    /// The revision's signature, lowercase hex.
+    pub signature: String,
+    /// Its commit message, at most [`MAX_MESSAGE_BYTES`]; empty when it has none or it was not read
+    /// (`revisions_truncated` is set then).
+    pub message: String,
 }
 
 /// A branch was seen for the first time, at `head`.
@@ -65,6 +100,22 @@ pub struct BranchCreated {
     /// in an event emitted before this field existed.
     #[serde(default)]
     pub seeded: bool,
+    /// The revisions of the branch above the revision it forked from, newest first: `head`'s
+    /// first-parent line down to, not including, the fork point (the whole line when Lore names none),
+    /// at most [`MAX_PUSHED_REVISIONS`]; empty for a `seeded` branch, whose history lore never
+    /// reads, and in an event emitted before this field existed.
+    #[serde(default)]
+    pub revisions: Vec<PushedRevision>,
+    /// True when `revisions` may not be the whole line: more than [`MAX_PUSHED_REVISIONS`], the
+    /// reconcile's read budget spent, a read or a message read that failed, or a line that never met
+    /// its end (a rewind or a force-push); false in an event emitted before this field existed.
+    #[serde(default)]
+    pub revisions_truncated: bool,
+    /// True when the branch is the one loreserver named the repository's default when the reconcile
+    /// read it; false when it names none, could not be read, and in an event emitted before this
+    /// field existed.
+    #[serde(default)]
+    pub on_default_branch: bool,
 }
 
 /// A known branch is gone; `last_head` is the head it was last seen at.
@@ -132,7 +183,7 @@ pub static REPOSITORY_CHANGED: LazyLock<EventType<RepositoryChanged>> =
 /// serde's actual JSON keys land in the golden and a silent `#[serde(rename)]` or a
 /// reshaped field fails the blocking stage instead of poisoning retained durable JSON.
 /// [`BranchPushed`] and [`BranchCreated`] have a second sample with their `Option` fields
-/// `None`, pinning their `null` shape (the Option-None convention).
+/// `None` and their revisions empty, pinning their `null` shape (the Option-None convention).
 #[doc(hidden)]
 pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     const REPOSITORY: &str = "0123456789abcdef0123456789abcdef";
@@ -150,6 +201,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 pushed_by: Some("user-1".to_string()),
                 revision_number: Some(7),
                 first_push: true,
+                revisions: vec![PushedRevision { signature: "bb".repeat(32), message: "Fix the door".to_string() }],
+                revisions_truncated: true,
+                on_default_branch: true,
             })
             .expect("BranchPushed serializes to json"),
         ),
@@ -165,6 +219,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 pushed_by: None,
                 revision_number: None,
                 first_push: false,
+                revisions: Vec::new(),
+                revisions_truncated: false,
+                on_default_branch: false,
             })
             .expect("BranchPushed serializes to json"),
         ),
@@ -178,6 +235,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 head: "aa".repeat(32),
                 pushed_by: Some("user-1".to_string()),
                 seeded: true,
+                revisions: vec![PushedRevision { signature: "aa".repeat(32), message: "Start the level".to_string() }],
+                revisions_truncated: true,
+                on_default_branch: true,
             })
             .expect("BranchCreated serializes to json"),
         ),
@@ -191,6 +251,9 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 head: "bb".repeat(32),
                 pushed_by: None,
                 seeded: false,
+                revisions: Vec::new(),
+                revisions_truncated: false,
+                on_default_branch: false,
             })
             .expect("BranchCreated serializes to json"),
         ),
@@ -237,7 +300,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn branch_created_round_trips_its_pusher_and_reads_an_older_payload_as_none() {
+    fn branch_created_round_trips_its_fields_and_reads_an_older_payload_as_defaults() {
         let created = BranchCreated {
             repository: "0123456789abcdef0123456789abcdef".into(),
             branch: "fedcba9876543210fedcba9876543210".into(),
@@ -245,6 +308,9 @@ mod tests {
             head: "aa".repeat(32),
             pushed_by: Some("user-1".into()),
             seeded: true,
+            revisions: vec![PushedRevision { signature: "aa".repeat(32), message: "Start".into() }],
+            revisions_truncated: true,
+            on_default_branch: true,
         };
         let json = serde_json::to_value(&created).unwrap();
         assert_eq!(json["pushed_by"], "user-1");
@@ -253,13 +319,23 @@ mod tests {
         let mut older = serde_json::to_value(&created).unwrap();
         older.as_object_mut().unwrap().remove("pushed_by");
         older.as_object_mut().unwrap().remove("seeded");
+        for key in ["revisions", "revisions_truncated", "on_default_branch"] {
+            older.as_object_mut().unwrap().remove(key);
+        }
         let read: BranchCreated = serde_json::from_value(older).unwrap();
-        let want = BranchCreated { pushed_by: None, seeded: false, ..created };
-        assert_eq!(read, want, "a payload from before the fields has no pusher and is not seeded");
+        let want = BranchCreated {
+            pushed_by: None,
+            seeded: false,
+            revisions: Vec::new(),
+            revisions_truncated: false,
+            on_default_branch: false,
+            ..created
+        };
+        assert_eq!(read, want, "a payload from before the fields has no pusher, no revisions and is not seeded");
     }
 
     #[test]
-    fn branch_pushed_round_trips_first_push_and_reads_an_older_payload_as_false() {
+    fn branch_pushed_round_trips_its_fields_and_reads_an_older_payload_as_defaults() {
         let pushed = BranchPushed {
             repository: "0123456789abcdef0123456789abcdef".into(),
             branch: "fedcba9876543210fedcba9876543210".into(),
@@ -269,14 +345,27 @@ mod tests {
             pushed_by: Some("user-1".into()),
             revision_number: Some(3),
             first_push: true,
+            revisions: vec![PushedRevision { signature: "bb".repeat(32), message: "Fix".into() }],
+            revisions_truncated: true,
+            on_default_branch: true,
         };
         let json = serde_json::to_value(&pushed).unwrap();
         assert_eq!(json["first_push"], true);
+        assert_eq!(json["revisions"][0]["message"], "Fix");
         assert_eq!(serde_json::from_value::<BranchPushed>(json).unwrap(), pushed);
 
         let mut older = serde_json::to_value(&pushed).unwrap();
-        older.as_object_mut().unwrap().remove("first_push");
+        for key in ["first_push", "revisions", "revisions_truncated", "on_default_branch"] {
+            older.as_object_mut().unwrap().remove(key);
+        }
         let read: BranchPushed = serde_json::from_value(older).unwrap();
-        assert_eq!(read, BranchPushed { first_push: false, ..pushed }, "a payload from before the field is no first push");
+        let want = BranchPushed {
+            first_push: false,
+            revisions: Vec::new(),
+            revisions_truncated: false,
+            on_default_branch: false,
+            ..pushed
+        };
+        assert_eq!(read, want, "a payload from before the fields is no first push and carries no revisions");
     }
 }

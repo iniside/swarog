@@ -8,7 +8,9 @@
 //! reconcile, until the reconcile that emits their first head change with `first_push` set; a
 //! branch's row goes with its `lore.branch_heads` row. The
 //! repository row's `last_push_at` and `last_push_by` are not the reconcile's: the stream writes
-//! them as it hears a push (`streams.rs`).
+//! them as it hears a push (`streams.rs`). A created or pushed event carries the revisions the
+//! change put on the branch, read before the transaction ([`walk`]), and whether the branch is the
+//! repository's default.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -16,12 +18,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bus::Bus;
 use loreevents::{
-    BranchCreated, BranchDeleted, BranchPushed, LockChanged, BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED,
+    BranchCreated, BranchDeleted, BranchPushed, LockChanged, PushedRevision, BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED,
+    LOCK_CHANGED, MAX_MESSAGE_BYTES, MAX_PUSHED_REVISIONS,
 };
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Semaphore;
 
-use crate::ancestry::{Budget, Signature};
+use crate::ancestry::{Budget, Signature, NONE};
 use crate::client::Revision;
 use crate::event_log::{record, Row};
 use crate::service::to_hex;
@@ -38,12 +41,21 @@ pub(crate) const CONCURRENT_RECONCILES: usize = 4;
 /// another reconcile keeps moving under it.
 pub(crate) const TRIES: usize = 3;
 
+/// The revisions one reconcile reads for the events it emits, over all its branches and tries.
+pub(crate) const RECONCILE_REVISIONS: usize = 200;
+
+/// The `RevisionList` calls one reconcile makes for the events it emits, over all its tries.
+pub(crate) const RECONCILE_CALLS: usize = 16;
+
 /// A live branch as Lore's `BranchList` shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Branch {
     pub(crate) id: Vec<u8>,
     pub(crate) name: String,
     pub(crate) head: Vec<u8>,
+    /// The signature of the revision the branch forked from (Lore's `stack[0]`), `None` for a
+    /// branch Lore names none for.
+    pub(crate) fork_point: Option<Vec<u8>>,
 }
 
 /// A held lock as Lore's lock `Query` shows it; `path` is the resource's description and
@@ -88,6 +100,9 @@ pub(crate) trait LoreReads: Send + Sync {
     /// The commit message of each revision metadata blob of `hashes`, in their order, `None` for
     /// one that cannot be read; never fails.
     async fn revision_messages(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>>;
+    /// The id of `repository`'s default branch, `None` when Lore names none or knows no such
+    /// repository.
+    async fn default_branch_id(&self, repository: &RepositoryId) -> anyhow::Result<Option<Vec<u8>>>;
 }
 
 /// What a reconcile did.
@@ -147,7 +162,10 @@ pub(crate) async fn reconcile_within(
 pub(crate) type Heads = BTreeMap<BranchKey, Vec<u8>>;
 
 /// [`reconcile_within`], also answering the heads of the read it committed; `None` with
-/// [`Reconciled::Absent`].
+/// [`Reconciled::Absent`]. Each try reads, after Lore's listing and with no transaction open, the
+/// heads lore holds (only a reconcile writes them, so the generation bump that commits the try
+/// proves them current) and walks each changed head's first-parent line for its event
+/// ([`walk`]), all tries sharing one [`Budget`] and the walks already made.
 pub(crate) async fn reconcile_listing(
     bound: &Semaphore,
     pool: &PgPool,
@@ -162,6 +180,13 @@ pub(crate) async fn reconcile_listing(
     let Some(mut generation) = read else {
         return Ok((Reconciled::Absent, None));
     };
+    let mut budget = Budget {
+        revisions: RECONCILE_REVISIONS,
+        calls: RECONCILE_CALLS,
+        deadline: tokio::time::Instant::now() + READ_DEADLINE,
+    };
+    let mut walked: BTreeMap<WalkKey, Walked> = BTreeMap::new();
+    let mut default_branch: Option<Option<Vec<u8>>> = None;
     for _ in 0..TRIES {
         let branches = tokio::time::timeout(deadline, reads.branches(repository))
             .await
@@ -169,6 +194,14 @@ pub(crate) async fn reconcile_listing(
         let locks = tokio::time::timeout(deadline, reads.locks(repository))
             .await
             .map_err(|_| anyhow::anyhow!("lore: lock Query past its deadline"))??;
+        let known = known_heads(pool, repository).await?;
+        let changed = branches.iter().any(|branch| known.heads.get(&branch.id) != Some(&branch.head));
+        if changed && default_branch.is_none() {
+            default_branch = Some(read_default_branch(reads, repository, deadline).await);
+        }
+        if !known.seeded {
+            walk(reads, repository, &branches, &known.heads, &mut walked, &mut budget).await;
+        }
         let mut tx = pool.begin().await?;
         let bumped: Option<i64> = sqlx::query_scalar(
             "UPDATE lore.repositories SET generation = nextval('lore.repository_generation') \
@@ -190,12 +223,161 @@ pub(crate) async fn reconcile_listing(
             continue;
         }
         let heads: Heads = branches.iter().map(|branch| (branch.id.clone(), branch.head.clone())).collect();
-        let mut emitted = apply_branches(&mut tx, bus, repository, branches, hints).await?;
+        let walks = Walks { known: &known.heads, walked: &walked, default_branch: default_branch.as_ref().and_then(Option::as_deref) };
+        let mut emitted = apply_branches(&mut tx, bus, repository, branches, hints, &walks).await?;
         emitted += apply_locks(&mut tx, bus, repository, locks).await?;
         tx.commit().await?;
         return Ok((Reconciled::Applied(emitted), Some(heads)));
     }
     anyhow::bail!("lore: another reconcile moved the repository's generation under {TRIES} reads of Lore")
+}
+
+/// What lore held of a repository before a try's transaction: each branch's head, and whether no
+/// reconcile committed for it yet (the try is then `seeded` and walks nothing).
+struct Known {
+    heads: BTreeMap<BranchKey, Vec<u8>>,
+    seeded: bool,
+}
+
+async fn known_heads(pool: &PgPool, repository: &RepositoryId) -> anyhow::Result<Known> {
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as("SELECT branch, head FROM lore.branch_heads WHERE repository = $1")
+        .bind(&repository[..])
+        .fetch_all(pool)
+        .await?;
+    let reconciled: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lore.reconciled_repositories WHERE repository = $1)")
+            .bind(&repository[..])
+            .fetch_one(pool)
+            .await?;
+    Ok(Known { heads: rows.into_iter().collect(), seeded: !reconciled })
+}
+
+/// The default branch id, `None` (logged) when Lore names none, past `deadline` or on a failed read.
+async fn read_default_branch(reads: &dyn LoreReads, repository: &RepositoryId, deadline: Duration) -> Option<Vec<u8>> {
+    match tokio::time::timeout(deadline, reads.default_branch_id(repository)).await {
+        Ok(Ok(found)) => found.filter(|id| !id.is_empty()),
+        Ok(Err(e)) => {
+            tracing::warn!(repository = %to_hex(repository), "lore: the default branch not read: {e:#}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!(repository = %to_hex(repository), "lore: the default branch read past its deadline");
+            None
+        }
+    }
+}
+
+/// A branch, the head lore held for it before the try (`None` for a branch new to lore) and the
+/// head Lore lists.
+type WalkKey = (BranchKey, Option<Vec<u8>>, Vec<u8>);
+
+/// The revisions a head change put on a branch, as one event carries them.
+#[derive(Clone, Debug, Default)]
+struct Walked {
+    revisions: Vec<PushedRevision>,
+    truncated: bool,
+}
+
+/// Walks each branch whose head differs from `known` and that `walked` lacks: `head`'s first-parent
+/// line down to the known head, for a new branch to its fork point (the whole line without one), at
+/// most [`MAX_PUSHED_REVISIONS`] each, spending `budget`; then reads the messages of every revision it
+/// walked in one batch. A head or stop that is no signature, a walk cut short and a message not read
+/// leave what was read, truncated.
+async fn walk(
+    reads: &dyn LoreReads,
+    repository: &RepositoryId,
+    branches: &[Branch],
+    known: &BTreeMap<BranchKey, Vec<u8>>,
+    walked: &mut BTreeMap<WalkKey, Walked>,
+    budget: &mut Budget,
+) {
+    let mut fresh: Vec<(WalkKey, Vec<Revision>, bool)> = Vec::new();
+    for branch in branches {
+        let old = known.get(&branch.id);
+        if old == Some(&branch.head) {
+            continue;
+        }
+        let key = (branch.id.clone(), old.cloned(), branch.head.clone());
+        if walked.contains_key(&key) {
+            continue;
+        }
+        let stop_at = match old {
+            Some(old) => old.as_slice(),
+            None => branch.fork_point.as_deref().unwrap_or(&NONE),
+        };
+        let (Ok(head), Ok(stop_at)) = (Signature::try_from(&branch.head[..]), Signature::try_from(stop_at)) else {
+            fresh.push((key, Vec::new(), true));
+            continue;
+        };
+        let (line, truncated) = reads.first_parent_line(repository, head, stop_at, MAX_PUSHED_REVISIONS, budget).await;
+        fresh.push((key, line, truncated));
+    }
+    let hashes: Vec<Vec<u8>> = fresh.iter().flat_map(|(_, line, _)| line.iter().map(|revision| revision.metadata.clone())).collect();
+    let mut messages = if hashes.is_empty() {
+        Vec::new()
+    } else {
+        match tokio::time::timeout_at(budget.deadline, reads.revision_messages(repository, &hashes)).await {
+            Ok(messages) => messages,
+            Err(_) => {
+                tracing::warn!(repository = %to_hex(repository), "lore: revision messages read past the reconcile's deadline");
+                vec![None; hashes.len()]
+            }
+        }
+    }
+    .into_iter();
+    for (key, line, mut truncated) in fresh {
+        let revisions = line
+            .into_iter()
+            .map(|revision| {
+                let message = messages.next().flatten();
+                // A stored metadata blob whose message did not come back is a read that failed.
+                if message.is_none() && revision.metadata.iter().any(|b| *b != 0) {
+                    truncated = true;
+                }
+                PushedRevision { signature: to_hex(&revision.signature), message: cut(message.unwrap_or_default()) }
+            })
+            .collect();
+        walked.insert(key, Walked { revisions, truncated });
+    }
+}
+
+/// `message` cut to [`MAX_MESSAGE_BYTES`] on a char boundary.
+pub(crate) fn cut(mut message: String) -> String {
+    if message.len() > MAX_MESSAGE_BYTES {
+        let mut end = MAX_MESSAGE_BYTES;
+        while !message.is_char_boundary(end) {
+            end -= 1;
+        }
+        message.truncate(end);
+    }
+    message
+}
+
+/// What a try read before its transaction, for the events it emits.
+struct Walks<'a> {
+    known: &'a BTreeMap<BranchKey, Vec<u8>>,
+    walked: &'a BTreeMap<WalkKey, Walked>,
+    default_branch: Option<&'a [u8]>,
+}
+
+impl Walks<'_> {
+    /// The revisions of `branch`'s change from `old`, as the transaction sees it, to `head`: a known
+    /// head other than the one the walk started from gets none, truncated. A `seeded` creation
+    /// walked nothing and carries nothing.
+    fn of(&self, branch: &[u8], old: Option<&Vec<u8>>, head: &[u8], seeded: bool) -> Walked {
+        if seeded {
+            return Walked::default();
+        }
+        if self.known.get(branch) != old {
+            return Walked { revisions: Vec::new(), truncated: true };
+        }
+        let key = (branch.to_vec(), old.cloned(), head.to_vec());
+        self.walked.get(&key).cloned().unwrap_or(Walked { revisions: Vec::new(), truncated: true })
+    }
+
+    fn on_default_branch(&self, branch: &[u8]) -> bool {
+        self.default_branch == Some(branch)
+    }
 }
 
 /// The push hint for `branch` at `head`: one naming another revision is not this state's.
@@ -209,6 +391,7 @@ async fn apply_branches(
     repository: &RepositoryId,
     branches: Vec<Branch>,
     hints: &[Hint],
+    walks: &Walks<'_>,
 ) -> anyhow::Result<usize> {
     let rows: Vec<(Vec<u8>, String, Vec<u8>)> =
         sqlx::query_as("SELECT branch, name, head FROM lore.branch_heads WHERE repository = $1")
@@ -241,6 +424,7 @@ async fn apply_branches(
                     .execute(&mut *conn)
                     .await?;
                 let hint = hint_for(hints, id, &branch.head);
+                let walked = walks.of(id, None, &branch.head, seeded);
                 let created = BranchCreated {
                     repository: repo.clone(),
                     branch: to_hex(id),
@@ -248,6 +432,9 @@ async fn apply_branches(
                     head: to_hex(&branch.head),
                     pushed_by: hint.map(|hint| hint.pushed_by.clone()),
                     seeded,
+                    revisions: walked.revisions,
+                    revisions_truncated: walked.truncated,
+                    on_default_branch: walks.on_default_branch(id),
                 };
                 if !seeded && created.pushed_by.is_none() {
                     sqlx::query("INSERT INTO lore.first_pushes (repository, branch) VALUES ($1, $2)")
@@ -275,6 +462,7 @@ async fn apply_branches(
                     continue;
                 }
                 let hint = hint_for(hints, id, &branch.head);
+                let walked = walks.of(id, Some(&head), &branch.head, false);
                 let first_push =
                     sqlx::query("DELETE FROM lore.first_pushes WHERE repository = $1 AND branch = $2")
                         .bind(&repository[..])
@@ -292,6 +480,9 @@ async fn apply_branches(
                     pushed_by: hint.map(|hint| hint.pushed_by.clone()),
                     revision_number: hint.map(|hint| hint.revision_number),
                     first_push,
+                    revisions: walked.revisions,
+                    revisions_truncated: walked.truncated,
+                    on_default_branch: walks.on_default_branch(id),
                 };
                 let row = Row { repository, branch: Some(&id[..]), actor: pushed.pushed_by.as_deref() };
                 record(conn, bus, &BRANCH_PUSHED, &pushed, row).await?;

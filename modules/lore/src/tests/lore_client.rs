@@ -56,6 +56,14 @@ async fn the_reads_carry_partition_bearer_and_deadline() {
         let at = state.locks[0].locked_at.get_or_insert_with(Default::default);
         (at.seconds, at.nanos) = (1_700_000_000, 123_456_789);
         state.accept = Some("t1".into());
+        // dev forked from main's "fork": stack[0] is its immediate parent, the root last.
+        let dev = state.branches.iter_mut().find_map(|item| item.branch.as_mut().filter(|b| b.id[..] == DEV)).unwrap();
+        dev.stack = ["fork", "root"]
+            .map(|signature| lore_wire::lore::model::v1::BranchPoint {
+                branch_id: tonic::codegen::Bytes::copy_from_slice(&MAIN),
+                revision_signature: tonic::codegen::Bytes::copy_from_slice(signature.as_bytes()),
+            })
+            .to_vec();
     }
     let addr = fake.serve(None).await;
     let lore = client(&http_config(addr), Mint::answering(vec![token("t1")]));
@@ -64,8 +72,8 @@ async fn the_reads_carry_partition_bearer_and_deadline() {
     assert_eq!(
         branches,
         vec![
-            Branch { id: MAIN.to_vec(), name: "main".into(), head: b"head-a".to_vec() },
-            Branch { id: DEV.to_vec(), name: "dev".into(), head: b"head-b".to_vec() },
+            Branch { id: MAIN.to_vec(), name: "main".into(), head: b"head-a".to_vec(), fork_point: None },
+            Branch { id: DEV.to_vec(), name: "dev".into(), head: b"head-b".to_vec(), fork_point: Some(b"fork".to_vec()) },
         ]
     );
     let locks = lore.locks(&REPO).await.unwrap();
@@ -112,7 +120,7 @@ async fn ids_that_are_not_16_bytes_are_skipped() {
     let lore = client(&http_config(addr), Mint::answering(vec![token("t1")]));
     assert_eq!(
         lore.branches(&REPO).await.unwrap(),
-        vec![Branch { id: MAIN.to_vec(), name: "main".into(), head: b"head-a".to_vec() }]
+        vec![Branch { id: MAIN.to_vec(), name: "main".into(), head: b"head-a".to_vec(), fork_point: None }]
     );
     assert_eq!(
         lore.locks(&REPO).await.unwrap(),

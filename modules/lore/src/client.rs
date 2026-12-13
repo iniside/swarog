@@ -289,6 +289,7 @@ impl LoreClient {
             })
             .await?;
         Ok(found.filter(|branch| !branch.deleted).map(|branch| Branch {
+            fork_point: fork_point(&branch),
             id: branch.id.to_vec(),
             name: branch.name,
             head: branch.latest.to_vec(),
@@ -536,6 +537,10 @@ impl LoreReads for LoreClient {
     async fn revision_messages(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>> {
         LoreClient::revision_messages(self, repository, hashes).await
     }
+
+    async fn default_branch_id(&self, repository: &RepositoryId) -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(self.default_branch(repository).await?.map(|(id, _)| id).filter(|id| !id.is_empty()))
+    }
 }
 
 /// One `Get` answer's blob: a per-item status other than `OK` decides it before its fragment is read.
@@ -592,7 +597,13 @@ fn branch_of(repository: &RepositoryId, item: BranchListResponse) -> Option<Bran
         );
         return None;
     }
-    Some(Branch { id: branch.id.to_vec(), name: branch.name, head: branch.latest.to_vec() })
+    Some(Branch { fork_point: fork_point(&branch), id: branch.id.to_vec(), name: branch.name, head: branch.latest.to_vec() })
+}
+
+/// The revision `branch` forked from: `stack[0]`, parent-first, its immediate parent; `None` for an
+/// empty stack or an empty signature.
+fn fork_point(branch: &lore_wire::lore::model::v1::Branch) -> Option<Vec<u8>> {
+    branch.stack.first().map(|point| point.revision_signature.to_vec()).filter(|signature| !signature.is_empty())
 }
 
 /// A held lock, or `None` (logged) when it has no resource or its branch id is not 16 bytes.

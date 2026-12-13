@@ -13,7 +13,7 @@
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::{wire_branch, FakeLore};
-use super::reconcile::{bridge, created, created_new, events, first_pushed, last_push, pushed};
+use super::reconcile::{bridge, created, created_new, events as all_events, first_pushed, last_push, pushed};
 use super::token_cache::{token, Mint};
 use super::*;
 use crate::bridge::BridgeConfig;
@@ -82,12 +82,29 @@ impl Rig {
     }
 }
 
+/// [`all_events`] after asserting that every head change carries no revisions and is truncated: the
+/// fake loreserver's `RevisionList` knows none of these heads, so each walk fails. The flag is then
+/// cleared, so the events compare with the reconcile tests' helpers.
+async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, serde_json::Value)> {
+    let mut all = all_events(pool, id).await;
+    for (topic, payload) in &mut all {
+        let walked = topic == loreevents::BRANCH_PUSHED.topic()
+            || (topic == loreevents::BRANCH_CREATED.topic() && payload["seeded"] == false);
+        if walked {
+            assert_eq!(payload["revisions"], serde_json::json!([]), "{topic}: the fake knows no revision");
+            assert_eq!(payload["revisions_truncated"], true, "{topic}: a failed walk is truncated");
+            payload["revisions_truncated"] = false.into();
+        }
+    }
+    all
+}
+
 fn main_at(head: u8) -> Branch {
-    Branch { id: MAIN.to_vec(), name: "main".into(), head: vec![head; 32] }
+    Branch { id: MAIN.to_vec(), name: "main".into(), head: vec![head; 32], fork_point: None }
 }
 
 fn side_at(head: u8) -> Branch {
-    Branch { id: SIDE.to_vec(), name: "side".into(), head: vec![head; 32] }
+    Branch { id: SIDE.to_vec(), name: "side".into(), head: vec![head; 32], fork_point: None }
 }
 
 /// The stream's report that `by` pushed revision `number` of `head` to `branch`.
