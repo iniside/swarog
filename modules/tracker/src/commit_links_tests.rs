@@ -178,7 +178,9 @@ async fn a_created_branch_links_and_a_pusher_not_a_user_uuid_is_null() {
         revisions_truncated: false,
         on_default_branch: false,
     };
-    on_branch_created(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    on_branch_created(Arc::new(FakeAuthz::default()), Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, None)]);
 }
@@ -234,6 +236,8 @@ fn the_closing_parser_refuses_what_is_no_keyword_or_no_bounded_key() {
         "fixesAB-1",
         "fixer AB-1",
         "fixes xAB-1",
+        "pre-fix AB-1",
+        "_fixes AB-1",
         "fixes AB-1x",
         "fixes AB-01",
         "fixes A-1",
@@ -301,31 +305,48 @@ async fn a_writers_fix_on_the_default_branch_closes_once() {
     assert_eq!(closed(&items[0]).await, ("open".into(), 1, 1));
 }
 
+fn created(revisions: Vec<PushedRevision>, on_default_branch: bool, seeded: bool) -> loreevents::BranchCreated {
+    loreevents::BranchCreated {
+        repository: REPO.into(),
+        branch: BRANCH.into(),
+        branch_name: if on_default_branch { "main" } else { "feature" }.into(),
+        head: revisions[0].signature.clone(),
+        pushed_by: Some(ALICE.into()),
+        seeded,
+        revisions,
+        revisions_truncated: false,
+        on_default_branch,
+    }
+}
+
+async fn deliver_created(authz: Arc<FakeAuthz>, e: loreevents::BranchCreated) {
+    let pool = pool().await;
+    let mut tx = pool.begin().await.unwrap();
+    on_branch_created(authz, Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, e).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
-async fn a_work_branch_push_or_a_created_branch_only_records() {
+async fn a_work_branch_records_and_the_revision_closes_once_it_reaches_the_default_branch() {
     let f = fixture().await;
     let items = project(&f, "SWG", REPO, 1).await;
     deliver_with(f.authz.clone(), on_work_branch(pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE)))).await.unwrap();
     assert_eq!(closed(&items[0]).await, ("open".into(), 1, 0));
-    let pool = pool().await;
-    let mut tx = pool.begin().await.unwrap();
-    let event = loreevents::BranchCreated {
-        repository: REPO.into(),
-        branch: BRANCH.into(),
-        branch_name: "main".into(),
-        head: SIG2.into(),
-        pushed_by: Some(ALICE.into()),
-        seeded: false,
-        revisions: vec![rev(SIG2, "closes SWG-1")],
-        revisions_truncated: false,
-        on_default_branch: true,
-    };
-    on_branch_created(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
-    tx.commit().await.unwrap();
-    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0));
-    // The recorded intent is not applied by a later default-branch push of the same revision.
+    deliver_created(f.authz.clone(), created(vec![rev(SIG2, "closes SWG-1")], false, false)).await;
+    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0), "a created work branch only records");
+    // A fast-forward of the default branch to the work branch's revision applies its recorded intent.
     deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE))).await.unwrap();
-    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0));
+    assert_eq!(closed(&items[0]).await, ("done".into(), 2, 1));
+}
+
+#[tokio::test]
+async fn a_writers_created_default_branch_closes_and_a_seeded_one_only_records() {
+    let f = fixture().await;
+    let items = project(&f, "SWG", REPO, 2).await;
+    deliver_created(f.authz.clone(), created(vec![rev(SIG1, "closes SWG-1")], true, false)).await;
+    assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1));
+    deliver_created(f.authz.clone(), created(vec![rev(SIG2, "closes SWG-2")], true, true)).await;
+    assert_eq!(closed(&items[1]).await, ("open".into(), 1, 0), "the first reconcile closes nothing");
 }
 
 #[tokio::test]

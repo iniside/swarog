@@ -5,11 +5,12 @@
 //! carrying revisions already seen, adds nothing; a link a user removed comes back on a redelivery.
 //!
 //! A closing keyword ([`closing`]) records a closing intent (`close_schema.rs`) per item it names, in
-//! the same transaction. A push to the default branch applies the intents it newly recorded at once
-//! when `pushed_by` holds [`WRITE`] on the project, asked of `AuthzQuery` as itself before any write;
+//! the same transaction. A push to the default branch, or the unseeded creation of it, applies every
+//! unapplied intent of its revisions at once (one a work branch recorded first included) when
+//! `pushed_by` holds [`WRITE`] on the project, asked of `AuthzQuery` as itself before any write;
 //! an authz error fails the delivery, so it is redelivered. Every other intent waits unapplied (a
-//! merge request applies it, step 7). An intent already recorded is never applied again, so an item a
-//! human reopened stays open under a redelivery or a rewind.
+//! merge request applies it, step 7). An applied intent is never applied again, so an item a human
+//! reopened stays open under a redelivery or a rewind.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -57,15 +58,22 @@ pub(crate) fn on_branch_pushed<'a>(
     })
 }
 
-/// A created branch only records its intents: the default branch closes on a push.
+/// A created branch records its intents; the default branch created by a push (not the repository's
+/// first reconcile, `seeded`) also applies them, as [`on_branch_pushed`] does.
 pub(crate) fn on_branch_created<'a>(
+    authz: Arc<dyn AuthzQuery>,
     mut delivery: Delivery<'a>,
     e: loreevents::BranchCreated,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
+        // Asked before the first write, so no row lock waits on authz.
+        let closer = match e.on_default_branch && !e.seeded {
+            true => closer(conn, authz.as_ref(), &e.repository, &e.revisions, e.pushed_by.as_deref()).await?,
+            false => None,
+        };
         link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
-        intents_tx(conn, &e.repository, &e.branch, &e.revisions, None).await.map(drop).map_err(BusError::transport)
+        intents_tx(conn, &e.repository, &e.branch, &e.revisions, closer.as_ref()).await.map(drop).map_err(BusError::transport)
     })
 }
 
@@ -119,7 +127,7 @@ fn usable(signature: &str) -> bool {
 }
 
 /// The item keys `text` closes, as project keys and numbers: a keyword of [`KEYWORDS`] in any case,
-/// with no ASCII letter or digit before it, then whitespace and/or `:`, then one key or a comma list
+/// with no ASCII letter, digit, `-` or `_` before it, then whitespace and/or `:`, then one key or a comma list
 /// of keys, each bounded as [`mentioned`] bounds it; the first [`MAX_MENTIONS`] distinct ones.
 /// Negations are not read ("doesn't fix AB-1" closes AB-1).
 pub(crate) fn closing(text: &str) -> (Vec<String>, Vec<i64>) {
@@ -128,7 +136,7 @@ pub(crate) fn closing(text: &str) -> (Vec<String>, Vec<i64>) {
     let mut seen = HashSet::new();
     let mut i = 0;
     while i < bytes.len() && keys.len() < MAX_MENTIONS {
-        if !bytes[i].is_ascii_alphabetic() || (i > 0 && bytes[i - 1].is_ascii_alphanumeric()) {
+        if !bytes[i].is_ascii_alphabetic() || (i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'-' | b'_'))) {
             i += 1;
             continue;
         }
@@ -180,8 +188,9 @@ fn key_at(bytes: &[u8], at: usize) -> Option<usize> {
 }
 
 /// Records an intent per closing key of `revisions` naming an item of the project linked to
-/// `repository`; with `closer`, applies the ones this call recorded through `tracker.close_item`,
-/// in item order, and sets their `applied_at` whatever it answered. Answers the intents recorded.
+/// `repository`; with `closer`, applies every unapplied intent of those revisions' items in the closer's
+/// project (one recorded earlier by another branch included) through `tracker.close_item`, locked and in
+/// item order, and sets their `applied_at` whatever it answered. Answers the intents newly recorded.
 pub(crate) async fn intents_tx(
     conn: &mut PgConnection,
     repository: &str,
@@ -203,28 +212,45 @@ pub(crate) async fn intents_tx(
         tracing::warn!(repository, branch_len = branch.len(), "tracker: a push names no branch id; its closing intents are not recorded");
         return Ok(0);
     }
-    let recorded: Vec<(String, String, String)> = sqlx::query_as(
+    let recorded = sqlx::query(
         "WITH p AS (SELECT id, key FROM tracker.projects WHERE repository = $1 FOR KEY SHARE) \
          INSERT INTO tracker.close_intents (item_id, project_id, repository, branch, source_ref) \
          SELECT DISTINCT i.id, p.id, $1, $2, m.ref \
          FROM p JOIN unnest($3::text[], $4::text[], $5::bigint[]) AS m(ref, key, n) ON m.key = p.key \
          JOIN tracker.items i ON i.project_id = p.id AND i.n = m.n \
-         ON CONFLICT DO NOTHING \
-         RETURNING item_id::text, project_id::text, source_ref",
+         ON CONFLICT DO NOTHING",
     )
     .bind(repository)
     .bind(branch)
     .bind(&refs)
     .bind(&keys)
     .bind(&ns)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected() as usize;
+    let Some(closer) = closer else {
+        return Ok(recorded);
+    };
+    // Every unapplied intent of these revisions, not only the new ones: a revision a work branch
+    // recorded first closes when it reaches the default branch by a push or a fast-forward.
+    let apply: Vec<(String, String)> = sqlx::query_as(
+        "SELECT c.item_id::text, c.source_ref FROM tracker.close_intents c \
+         WHERE c.project_id = $5::uuid AND c.applied_at IS NULL AND (c.item_id, c.source_ref) IN ( \
+           SELECT i.id, m.ref FROM tracker.projects p \
+           JOIN unnest($2::text[], $3::text[], $4::bigint[]) AS m(ref, key, n) ON m.key = p.key \
+           JOIN tracker.items i ON i.project_id = p.id AND i.n = m.n \
+           WHERE p.repository = $1 AND p.id = $5::uuid) \
+         ORDER BY c.item_id, c.source_ref FOR UPDATE OF c",
+    )
+    .bind(repository)
+    .bind(&refs)
+    .bind(&keys)
+    .bind(&ns)
+    .bind(&closer.project)
     .fetch_all(&mut *conn)
     .await?;
-    let Some(closer) = closer else {
-        return Ok(recorded.len());
-    };
-    let mut apply: Vec<_> = recorded.iter().filter(|(_, project, _)| *project == closer.project).collect();
-    apply.sort();
-    for (item, project, source_ref) in apply {
+    let project = &closer.project;
+    for (item, source_ref) in &apply {
         let status: String = sqlx::query_scalar(
             "SELECT out_status FROM tracker.close_item($1::uuid, $2::uuid, $3::uuid, $4, 'commit-close')",
         )
@@ -241,7 +267,7 @@ pub(crate) async fn intents_tx(
             .execute(&mut *conn)
             .await?;
     }
-    Ok(recorded.len())
+    Ok(recorded)
 }
 
 /// A Lore id as `close_intents` holds it: 32 lowercase hex.

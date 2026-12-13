@@ -252,6 +252,11 @@ applied at once: `pushed_by` must hold `write` on the project through the `Authz
 `pushed_by` records only; `needs-decision` stays; a redelivery after a human reopened leaves it open; authz down
 means nothing committed. `cargo test -p tracker`. (d) core-implementer, opus, effort medium.
 
+Erratum (review): a default-branch push, or the unseeded creation of the default branch, applies every unapplied
+intent of its revisions, not only the ones it newly inserted, so a revision a work branch recorded first closes
+when it reaches the default branch. A truncated rewind may then close items whose revisions had no intent yet
+(accepted: the closing keyword is in the commit).
+
 ### Step 7: tracker links and closes through merge requests [core-implementer, opus]
 
 (a) `modules/tracker/Cargo.toml` gains `reviewevents`. New `modules/tracker/src/review_links.rs`: `on_tx`
