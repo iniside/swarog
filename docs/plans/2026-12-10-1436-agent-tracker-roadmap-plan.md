@@ -1,6 +1,6 @@
 # Agent tracker: roadmap
 
-Status: approved (revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", 2026-12-13: order and priorities rewritten, decision H); revision 1 approved 2026-12-10 (owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"), revision 4 additions agreed 2026-12-11; F1.0-F1.4, agent accounts and portal My agents done
+Status: approved (revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", 2026-12-13: order and priorities rewritten, decision H; 2026-12-13: F1.8 → F1.9 → F1.10 first, F1.6/F1.7 later, decision I); revision 1 approved 2026-12-10 (owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"), revision 4 additions agreed 2026-12-11; F1.0-F1.4, agent accounts and portal My agents done
 
 Erratum (2026-12-11, before implementation): the player → user rename landed first; the body was updated to the new vocabulary (cited line ranges re-checked at dc90354b, unchanged). Every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
@@ -176,8 +176,8 @@ plans, commits and research use the old numbers:
 | F1.6 | F1.11 | Split proof |
 
 F1.0-F1.4 keep their numbers (done 2026-12-10 … 2026-12-13); agent accounts and the
-portal My agents page ran between F1.3 and F1.5 as their own plans. Order: F1.5 → F1.6 →
-F1.7 → F1.8 → F1.9 → F1.10 → F1.11 → F2 → F3 → F4; F5 (import of `docs/todo`) blocks
+portal My agents page ran between F1.3 and F1.5 as their own plans. Order (decision I): F1.5 → F1.8 →
+F1.9 → F1.10 → F1.11 → F1.6 → F1.7 → F2 → F3 → F4; F5 (import of `docs/todo`) blocks
 nothing and runs whenever useful (owner 2026-12-13).
 
 Done phases (kept for their decisions):
@@ -370,7 +370,7 @@ Done phases (kept for their decisions):
   (decision F), not in F1.7.
 
 ### F1.8 Agent workflow through review (Lore repositories)
-- Decision H: the main demonstration that the system works; first on swarog itself once F1.6 has put it in Lore.
+- Decision H: the main demonstration that the system works. Decision I: it runs before F1.6, so it works on Lore repositories in general; swarog uses it once F1.6 has copied it into Lore.
 - Owner 2026-12-10: an agent pushes to a branch and opens a merge request; a reviewer
   agent reviews and leaves the review on the merge request (visible in the portal); the
   authoring agent merges after approval or when the round limit runs out ("to jest raczej
@@ -422,10 +422,10 @@ Done phases (kept for their decisions):
   the round limit runs out become tracker items linked to the merge request.
 - Invariants and tests: the CLI never merges without approval or an exhausted round
   limit; findings turned into items are idempotent per merge request.
-- Applies to Lore repositories; this repo joins through its F1.6 mirror, not through git support.
+- Applies to Lore repositories; this repo joins once F1.6 has copied its history into Lore and new commits go to Lore, not through git support.
 
 ### F1.9 Automatic commit links
-- Step 4 (project → repository link) moved to F1.5 so its column lands before dogfood data exists. Once F1.6 mirrors swarog into Lore, commit links work for this repo too; the F1.6 tool must keep commit messages verbatim (item keys in them become links).
+- Step 4 (project → repository link) moved to F1.5 so its column lands before dogfood data exists. Once F1.6 has copied swarog into Lore, commit links work for this repo too; the F1.6 import must keep commit messages verbatim (item keys in them become links).
 - Expected steps:
   1. lore: keep the `RevisionItem.metadata` hash and decode the `message` key through
      `GetMetadata` (F1.0 answer 4); the phase plan proves the decode against the
@@ -567,6 +567,11 @@ Done phases (kept for their decisions):
   istotny bo to glowny pokaz tego ze dziala". The schema rule stays DROP + fresh boot
   until the owner switches it; the one known tracker column (repository) moves to F1.5 so
   it lands before dogfood data.
+- **I. F1.8 first (owner 2026-12-13, replaces H's order):** "dobra zaczniemy od f1.8 i potem
+  f1.9 i moze f1.10 deploy i mirror nie sa az takie wazne." Order: F1.5 → F1.8 → F1.9 →
+  F1.10 → F1.11 → F1.6 → F1.7 → F2-F4; F5 unchanged. F1.6 (a one-shot copy of the git
+  history into Lore, new commits made from this directory) and F1.7 (deploy) wait; their
+  plans stay parked. F1.8 and F1.9 work on any Lore repository.
 - **E. Red self-checks between steps (owner 2026-12-11):** a list or test that is red
   between steps of a plan (an svc without its checkmodules entry, say) is fine until the
   plan ends. It is neither a finding nor a reason to reorder steps.
