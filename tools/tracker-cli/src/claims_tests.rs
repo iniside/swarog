@@ -79,6 +79,32 @@ fn claim_posts_and_keeps_the_token_in_the_session_file() {
 }
 
 #[test]
+fn claim_whose_token_is_not_kept_still_prints_it() {
+    let (base, _seen) = stub(vec![(200, CLAIM_ANSWER), (200, CLAIM_ANSWER)]);
+    let dir = caller(&base);
+    std::fs::create_dir_all(dir.store().claim_path("me", "s-1")).unwrap();
+    let env = env(&dir, &[("TRACKER_SESSION_ID", "s-1")]);
+    let (code, _, err) = run(&env, &["claim", "TRK-5"]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert!(err.contains("server holds the claim on TRK-5") && err.contains(TOKEN_A), "{err}");
+    let (code, out, _) = run(&env, &["--json", "claim", "TRK-5"]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    let error: Value = serde_json::from_str(&out).unwrap();
+    assert!(error["error"]["message"].as_str().unwrap().contains(TOKEN_A), "{out}");
+}
+
+#[test]
+fn claim_with_an_unreadable_expiry_still_prints_the_token() {
+    let answer = r#"{"token":"11111111-1111-4111-8111-111111111111","item":{"key":"TRK-5","claim_expires_at":"soon"}}"#;
+    let (base, _seen) = stub(vec![(200, answer)]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&env(&dir, &[("TRACKER_SESSION_ID", "s-1")]), &["claim", "TRK-5"]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert!(err.contains("soon") && err.contains(TOKEN_A), "{err}");
+    assert!(file_of(&dir, "s-1").is_empty());
+}
+
+#[test]
 fn claim_without_a_session_key_refuses_before_calling() {
     let (base, _seen) = stub(vec![]);
     let dir = caller(&base);

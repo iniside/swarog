@@ -142,10 +142,7 @@ pub fn rfc3339_secs(text: &str) -> Option<u64> {
     let (date, time) = text.split_once(['T', 't'])?;
     let mut ymd = date.splitn(3, '-');
     let (year, month, day) = (num(ymd.next()?)?, num(ymd.next()?)?, num(ymd.next()?)?);
-    let (clock, offset) = match time.find(['Z', 'z', '+', '-']) {
-        Some(at) => time.split_at(at),
-        None => return None,
-    };
+    let (clock, offset) = time.split_at(time.find(['Z', 'z', '+', '-'])?);
     let clock = clock.split('.').next()?;
     let mut hms = clock.splitn(3, ':');
     let (hour, minute, second) = (num(hms.next()?)?, num(hms.next()?)?, num(hms.next()?)?);
@@ -230,12 +227,25 @@ pub fn claim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     let session = Session::open(ctx)?;
     let answer = session.call(route("tracker.claim"), &[("key", key)], Some(&body))?;
     let claimed: ClaimAnswer = parse(answer.clone(), "claim")?;
-    let held = Held { key: claimed.item.key.clone(), token: claimed.token, expires_at: expiry(&claimed.item)? };
     let path = session.store().claim_path(session.name(), &session_key.stem());
-    change(&path, |claims| {
-        claims.retain(|known| !known.key.eq_ignore_ascii_case(&held.key));
-        claims.push(held);
-    })?;
+    let kept = expiry(&claimed.item).and_then(|expires_at| {
+        let held = Held { key: claimed.item.key.clone(), token: claimed.token.clone(), expires_at };
+        change(&path, |claims| {
+            claims.retain(|known| !known.key.eq_ignore_ascii_case(&held.key));
+            claims.push(held);
+        })
+    });
+    if let Err(fail) = kept {
+        let why = match &fail {
+            Fail::Usage(message) | Fail::Failed { message, .. } | Fail::Duplicates { text: message, .. } => message,
+        };
+        return Err(Fail::failed(format!(
+            "the server holds the claim on {key}, but its token was not kept in {}: {why}; the token, shown only once: {} (`tracker unclaim --claim {key}` releases the claim without it)",
+            path.display(),
+            claimed.token,
+            key = claimed.item.key,
+        )));
+    }
     let held_for = if claimed.item.claimed_for.is_empty() { String::new() } else { format!(" for {}", claimed.item.claimed_for) };
     let text = format!("claimed {}{held_for} until {}", claimed.item.key, claimed.item.claim_expires_at);
     emit(ctx, out, &text, &answer)

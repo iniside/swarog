@@ -169,12 +169,49 @@ fn list_sends_query_fields_and_cursor() {
     let dir = caller(&base, None);
     let (code, out, err) = run(&dir.env(), &["list", "--query", "state:open", "--fields", "key,title", "--cursor", "c1", "--limit", "7"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("TRK-7  high  open  Fix it") && out.contains("more: tracker list --cursor c2"), "{out}");
+    assert!(out.contains("TRK-7  high  open  Fix it") && out.contains("more: tracker list --query state:open --fields key,title --limit 7 --cursor c2"), "{out}");
     let expected = json!({ "query": "state:open", "fields": ["key", "title"], "cursor": "c1", "limit": 7 });
     assert_eq!(next(&seen), (format!("POST /tracker/projects/{PROJECT_ID}/items/list HTTP/1.1"), expected));
     let (code, out, _) = run(&dir.env(), &["--json", "list"]);
     assert_eq!((code, parsed(&out)["next"].as_str()), (0, Some("c2")));
     assert_eq!(next(&seen).1, json!({ "query": "", "fields": [], "cursor": "", "limit": 0 }));
+}
+
+#[test]
+fn list_next_hint_repeats_the_given_project_and_query() {
+    let (base, _seen) = stub(vec![(200, PAGE)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["list", "--project", "TRK", "--query", "state:open owner:Boss#0001"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("more: tracker list --project TRK --query 'state:open owner:Boss#0001' --cursor c2"), "{out}");
+}
+
+#[test]
+fn create_and_comment_json_is_the_answer() {
+    let comment = r#"{"body":"hi","author":"Me#0001"}"#;
+    let (base, _seen) = stub(vec![(200, CREATED), (200, comment)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["--json", "create", "Fix it"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(parsed(&out), serde_json::from_str::<Value>(CREATED).unwrap());
+    let (code, out, err) = run(&dir.env(), &["--json", "comment", "TRK-7", "--body", "hi"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(parsed(&out), serde_json::from_str::<Value>(comment).unwrap());
+}
+
+#[test]
+fn create_with_a_claim_flag_no_file_holds_refuses_and_the_env_sends_no_token() {
+    let (base, seen) = stub(vec![(200, CREATED)]);
+    let dir = caller(&base, None);
+    hold(&dir, "s-1", &[("TRK-5", TOKEN_A)]);
+    let session = env(&dir, &[("TRACKER_SESSION_ID", "s-1")]);
+    let (code, _, err) = run(&session, &["create", "T", "--claim", "TRK-9"]);
+    assert_eq!(code, crate::EXIT_USAGE);
+    assert!(err.contains("--claim TRK-9"), "{err}");
+    next_none(&seen);
+    let named = env(&dir, &[("TRACKER_SESSION_ID", "s-1"), ("TRACKER_CLAIM", "TRK-9")]);
+    assert_eq!(run(&named, &["create", "T"]).0, 0);
+    assert_eq!(next(&seen).1["claim_token"], "");
 }
 
 #[test]

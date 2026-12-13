@@ -4,7 +4,8 @@
 //! `TRACKER_ON_BEHALF_OF`, else the profile's, else not sent) and the model (`--model`, else
 //! `TRACKER_MODEL`). `create` links the new item to the session's claim: `--claim <key>` (or
 //! `TRACKER_CLAIM`) names one, `--no-claim` sends none, else the session claim file's one live
-//! claim; no key, no claim or several mean no link and no error.
+//! claim; no key, no claim or several mean no link and no error. A `--claim` key whose token no
+//! claim file of the profile holds is a usage error; a `TRACKER_CLAIM` one sends no token.
 
 use std::io::{Read, Write};
 
@@ -60,9 +61,14 @@ fn claim_token(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail
         }
         return Ok(String::new());
     }
-    if args.value("claim")?.is_some() || ctx.env.get("TRACKER_CLAIM").is_some() {
+    let flag = args.value("claim")?.is_some();
+    if flag || ctx.env.get("TRACKER_CLAIM").is_some() {
         let current = claims::current(ctx, args, session.store(), session.name())?;
-        return Ok(current.token.unwrap_or_default());
+        return match current.token {
+            Some(token) => Ok(token),
+            None if flag => Err(Fail::usage(format!("--claim {}: no claim file of profile `{}` holds its token", current.key, session.name()))),
+            None => Ok(String::new()),
+        };
     }
     let Some(key) = session::key(ctx.env) else { return Ok(String::new()) };
     let path = session.store().claim_path(session.name(), &key.stem());
@@ -146,6 +152,12 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
     let fields: Vec<&str> = args.value("fields")?.map(|fields| fields.split(',').filter(|f| !f.is_empty()).collect()).unwrap_or_default();
+    let mut again = String::from("tracker list");
+    for name in ["project", "query", "fields", "limit"] {
+        if let Some(value) = args.value(name)? {
+            again.push_str(&format!(" --{name} {}", shell_word(value)));
+        }
+    }
     let request = json!({
         "query": args.value("query")?.unwrap_or_default(),
         "fields": fields,
@@ -158,9 +170,15 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         lines.push(format!("no items in {project}"));
     }
     if let Some(next) = answer["next"].as_str().filter(|next| !next.is_empty()) {
-        lines.push(format!("more: tracker list --cursor {next}"));
+        lines.push(format!("more: {again} --cursor {}", shell_word(next)));
     }
     emit(ctx, out, &lines.join("\n"), &answer)
+}
+
+/// `value` as one POSIX shell word: as it is when it needs no quoting, else single-quoted.
+fn shell_word(value: &str) -> String {
+    let plain = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.,:/#@=+%".contains(&b));
+    if plain { value.to_string() } else { format!("'{}'", value.replace('\'', "'\\''")) }
 }
 
 pub fn comment(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {

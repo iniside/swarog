@@ -1,6 +1,8 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use serde_json::Value;
+
 use super::*;
 use crate::config::Settings;
 use crate::test_support::{profile, run, stub, Seen, TempDir};
