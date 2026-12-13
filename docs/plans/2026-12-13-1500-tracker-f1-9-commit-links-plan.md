@@ -210,9 +210,9 @@ effort medium.
 `(implemented-by, lore-revision)` and `(implemented-by, lore-review)` (:65-92).
 `modules/tracker/src/link_schema.rs:31`: the CHECK admits `commit` and `review`; manual link ops keep refusing
 those sources. New table `tracker.close_intents (item uuid, project uuid, repository text, branch text,
-source_ref text, … — `branch` is the Lore branch id (the push event's `branch`, the value review's `source_branch`
-holds), never `branch_name`; created_at, applied_at timestamptz NULL, PRIMARY KEY (item, source_ref))`, in the purge of
-items. A schema function `tracker.close_item(p_item, p_project, p_actor, p_ref, p_reason)`: takes the row lock
+source_ref text, created_at, applied_at timestamptz NULL, PRIMARY KEY (item, source_ref))`, in the purge of
+items; `branch` is the Lore branch id (the push event's `branch`, the value review's `source_branch` holds), never
+`branch_name`. A schema function `tracker.close_item(p_item, p_project, p_actor, p_ref, p_reason)`: takes the row lock
 (`lock_item_write`), skips `done`, `obsolete`, `duplicate` and `needs-decision`, sets `done`, ends a live
 claim as `set_item_state` does (`item_write_schema.rs:157-161`), bumps `version`, writes history with reason
 `commit-close` or `review-close`; it takes no expected version (claim precedent, `claim_schema.rs:46`).
