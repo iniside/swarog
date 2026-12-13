@@ -100,7 +100,7 @@ async fn set_rules_needs_admin_or_owner_and_compares_the_revision() {
         let second = set(&f, &owner, &repository, rules_of(true, 5, 2), 3).await.unwrap();
         assert_eq!(second, RepositoryRules { revision: 4, ..rules_of(true, 5, 2) }, "a global owner may set them");
         assert_eq!(stored_by(&p, &repository).await.as_deref(), Some(owner.as_str()));
-        for (revision, what) in [(1, "a stale revision"), (0, "a first write over a stored row"), (3, "a revision never stored")] {
+        for (revision, what) in [(1, "a stale revision"), (0, "a first write over a stored row"), (second.revision + 1, "a revision never stored")] {
             assert_err(set(&f, &admin, &repository, rules_of(false, 1, 0), revision).await, Status::Conflict, RULES_MOVED, what);
         }
         assert_err(set(&f, &admin, &other, rules_of(false, 1, 0), 1).await, Status::Conflict, RULES_MOVED, "a revision where none is stored");
