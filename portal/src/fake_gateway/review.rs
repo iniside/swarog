@@ -39,6 +39,10 @@ pub(crate) struct Reviews {
     pub(crate) write_refusal: Option<(StatusCode, &'static str)>,
     /// The rounds at which a reviewer's review lifts the gate, as review's default repository rules (round limit 2).
     pub(crate) round_limit: i64,
+    /// The stored merge rules (`reviewapi::RepositoryRules`), `None` for the defaults at revision 0.
+    pub(crate) rules: Option<Value>,
+    /// The answer `review.setRules` gives instead of writing, when set.
+    pub(crate) rules_refusal: Option<(StatusCode, &'static str)>,
     next_id: u64,
     /// The last number `add` gave: one counter for every repository, as review's sequence.
     last_number: i64,
@@ -59,6 +63,8 @@ impl Default for Reviews {
             unreadable: Vec::new(),
             write_refusal: None,
             round_limit: 2,
+            rules: None,
+            rules_refusal: None,
             next_id: 0,
             last_number: 0,
         }
@@ -569,6 +575,8 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/merge-requests", post(create))
         .route("/review/merge-requests/list", post(list))
         .route("/review/merge-requests/open-counts", post(open_counts))
+        .route("/review/repositories/{id}/rules/get", post(rules))
+        .route("/review/repositories/{id}/rules", post(set_rules))
         .route("/review/merge-requests/{id}/{op}", post(on))
         .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
 }
@@ -625,6 +633,40 @@ async fn on(
         return status.into_response();
     }
     answer(fake.state.lock().unwrap().reviews.on(&id, &op, &body))
+}
+
+/// review's defaults: review required, round limit 2, one approval, override allowed, revision 0.
+fn default_rules() -> Value {
+    json!({ "review_required": true, "round_limit": 2, "approvals_required": 1, "override_allowed": true, "revision": 0 })
+}
+
+async fn rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
+        return fault;
+    }
+    let stored = fake.state.lock().unwrap().reviews.rules.clone();
+    Json(stored.unwrap_or_else(default_rules)).into_response()
+}
+
+/// `review.setRules`: the caller needs lore admin or owner (the fake's `actions` hold neither: Forbidden), the
+/// `revision` must be the stored one (Conflict), and the stored revision rises by one.
+async fn set_rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
+        return status.into_response();
+    }
+    let mut state = fake.state.lock().unwrap();
+    if let Some(refusal) = state.reviews.rules_refusal {
+        return refusal.into_response();
+    }
+    let stored = state.reviews.rules.clone().unwrap_or_else(default_rules);
+    let revision = stored["revision"].as_i64().unwrap_or(0);
+    if body["revision"].as_i64() != Some(revision) {
+        return (StatusCode::CONFLICT, "the rules changed since they were read").into_response();
+    }
+    let mut next = body["rules"].clone();
+    next["revision"] = json!(revision + 1);
+    state.reviews.rules = Some(next.clone());
+    Json(next).into_response()
 }
 
 async fn viewed_files(

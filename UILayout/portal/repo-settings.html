@@ -133,6 +133,8 @@
               <div class="banner err"><div class="grow">The member's role changed since you loaded this page. Reload and try again.</div></div>
               <div class="banner err"><div class="grow">Type the repository name exactly to delete it.</div></div>
               <div class="banner err"><div class="grow">Protection is unavailable right now. Try again later.</div></div>
+              <div class="banner err"><div class="grow">The merge rules changed since you loaded this page. Reload and try again.</div></div>
+              <div class="banner err"><div class="grow">Only a lore admin or owner may change the merge rules.</div></div>
             </div>
           </div>
         </div>
@@ -160,6 +162,24 @@
                 <div class="form-actions"><button class="btn primary" type="submit">Save visibility</button></div>
               </div>
             </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Merge rules</div><div class="panel-meta"><span class="badge plain">defaults</span></div></div>
+            <div class="panel-body">
+              <div class="form">
+                <div class="stack" style="gap: 8px">
+                  <label class="row" style="gap: 8px"><input type="checkbox" checked><span>Review required</span><span class="dim small">A merge needs the approvals below at the current head.</span></label>
+                  <label class="row" style="gap: 8px"><input type="checkbox" checked><span>Allow override</span><span class="dim small">The author may merge despite changes requested.</span></label>
+                </div>
+                <label class="fl" for="rl">Round limit</label>
+                <div><input id="rl" class="input mono" type="number" min="1" max="20" style="width: 80px" value="2"><div class="help">Verdicts one reviewer gives before the gate stops waiting for review.</div></div>
+                <label class="fl" for="ar">Approvals required</label>
+                <div><input id="ar" class="input mono" type="number" min="0" max="10" style="width: 80px" value="1"></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save merge rules</button></div>
+                <!-- Without lore admin or owner the Save button is disabled: <button class="btn primary" type="submit" disabled>. -->
+              </div>
+            </div>
+            <div class="panel-foot"><span class="dim small">Defaults apply until the rules are saved for the first time. Only lore admin or owner may save.</span></div>
           </div>
           <div class="panel">
             <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>

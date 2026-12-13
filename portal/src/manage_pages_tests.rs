@@ -136,7 +136,10 @@ impl Fixture {
     /// The calls the gateway took, `lore.list`, `lore.publicList`, `lore.members` and `review.list` left out.
     fn writes(&self) -> Vec<crate::fake_gateway::Call> {
         let read = |c: &crate::fake_gateway::Call| {
-            c.path.ends_with("/repositories/list") || c.path.ends_with("/members/list") || c.path.ends_with("/merge-requests/list")
+            c.path.ends_with("/repositories/list")
+                || c.path.ends_with("/members/list")
+                || c.path.ends_with("/merge-requests/list")
+                || c.path.ends_with("/rules/get")
         };
         self.gateway.calls().into_iter().filter(|c| !read(c)).collect()
     }
@@ -444,7 +447,7 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
     assert!(page.contains(add), "{page}");
     let foot = "Only roles you may grant are listed in Change role. You can grant a role only if you hold every action it holds. The last holder of owner cannot be removed or demoted.";
     assert!(page.contains(foot), "{page}");
-    assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 3 + 1, "{page}");
+    assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 3 + 2, "{page}");
     let lists: Vec<_> = f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/members/list")).collect();
     assert_eq!(lists.len(), 1, "{lists:?}");
     assert_eq!(lists[0].path, format!("/lore/repositories/{REPO}/members/list"));
@@ -636,8 +639,8 @@ async fn the_branch_protection_panel_is_drawn_for_a_holder_of_set_protected_only
             assert!(page.contains(buttons), "{page}");
             let foot = "The current protection state is not shown here. Protect and Unprotect set it for the named branch.";
             assert!(page.contains(foot), "{page}");
-            // The members' add form, the protect form and the sign-out form each carry the token.
-            assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 2 + 1, "{page}");
+            // The members' add form, the protect form, the Merge rules form and the sign-out form each carry the token.
+            assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 2 + 2, "{page}");
         }
     }
 }
@@ -666,7 +669,8 @@ async fn the_visibility_panel_shows_the_visibility_the_anonymous_list_gives_to_a
         let head = format!(r#"<div class="panel-title">Visibility</div><div class="panel-meta">{meta}"#);
         assert!(page.contains(&head), "{page}");
         assert!(page.contains(checked), "{page}");
-        assert_eq!(page.matches(" checked>").count(), 1, "{page}");
+        // The one radio, and the two Merge rules checkboxes (both on by default).
+        assert_eq!(page.matches(" checked>").count(), 1 + 2, "{page}");
         assert!(page.contains(&format!(r#"<input type="hidden" name="shown_public" value="{shown}">"#)), "{page}");
         assert!(page.contains("Anyone can browse it, signed in or not. Only members can push."), "{page}");
     }
@@ -867,4 +871,96 @@ async fn a_protect_or_visibility_write_refused_for_another_reason_is_the_failure
         let page = body(response).await;
         assert!(!page.contains("Branch protection") && !page.contains("banner err"), "{path} {reason}: {page}");
     }
+}
+
+#[tokio::test]
+async fn the_merge_rules_panel_shows_review_defaults_while_none_are_stored() {
+    let f = fixture(&["read", "admin"]).await;
+    let page = body(f.get(&format!("/r/{REPO}/settings")).await).await;
+    let href = escaped(&format!("/r/{REPO}"));
+    assert!(page.contains(r#"<div class="panel-title">Merge rules</div><div class="panel-meta"><span class="badge plain">defaults</span></div>"#), "{page}");
+    assert!(page.contains(&format!(r#"<form class="form" method="post" action="{href}/rules">"#)), "{page}");
+    assert!(page.contains(r#"<input type="hidden" name="shown_revision" value="0">"#), "{page}");
+    assert!(page.contains(r#"name="review_required" value="true" checked>"#), "{page}");
+    assert!(page.contains(r#"name="override_allowed" value="true" checked>"#), "{page}");
+    assert!(page.contains(r#"name="round_limit" class="input mono" type="number" min="1" max="20" style="width: 80px" value="2""#), "{page}");
+    assert!(page.contains(r#"name="approvals_required" class="input mono" type="number" min="0" max="10" style="width: 80px" value="1""#), "{page}");
+}
+
+#[tokio::test]
+async fn the_merge_rules_panel_shows_the_stored_rules_and_their_revision() {
+    let f = fixture(&["read", "admin"]).await;
+    f.gateway.state.lock().unwrap().reviews.rules = Some(serde_json::json!({
+        "review_required": false, "round_limit": 5, "approvals_required": 3, "override_allowed": false, "revision": 4,
+    }));
+    let page = body(f.get(&format!("/r/{REPO}/settings")).await).await;
+    assert!(!page.contains(r#"<span class="badge plain">defaults</span>"#), "{page}");
+    assert!(page.contains(r#"<input type="hidden" name="shown_revision" value="4">"#), "{page}");
+    assert!(page.contains(r#"name="review_required" value="true">"#), "{page}");
+    assert!(page.contains(r#"name="override_allowed" value="true">"#), "{page}");
+    assert!(page.contains(r#"name="round_limit" class="input mono" type="number" min="1" max="20" style="width: 80px" value="5""#), "{page}");
+    assert!(page.contains(r#"name="approvals_required" class="input mono" type="number" min="0" max="10" style="width: 80px" value="3""#), "{page}");
+}
+
+#[tokio::test]
+async fn saving_the_merge_rules_posts_the_revision_the_form_showed_and_goes_back_to_the_settings_tab() {
+    let f = fixture(&["read", "admin"]).await;
+    let response = f
+        .post(&format!("/r/{REPO}/rules"), &f.signed("shown_revision=0&review_required=true&round_limit=3&approvals_required=2"))
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), format!("/r/{REPO}/settings"));
+    let writes = f.writes();
+    assert_eq!(writes.len(), 1, "{writes:?}");
+    assert_eq!(writes[0].path, format!("/review/repositories/{REPO}/rules"));
+    assert_eq!(
+        writes[0].body,
+        serde_json::json!({
+            "rules": { "review_required": true, "round_limit": 3, "approvals_required": 2, "override_allowed": false, "revision": 0 },
+            "revision": 0,
+        })
+    );
+    let page = body(f.get(&format!("/r/{REPO}/settings")).await).await;
+    assert!(page.contains(r#"name="shown_revision" value="1""#), "{page}");
+    assert!(page.contains(r#"name="override_allowed" value="true">"#), "{page}");
+}
+
+#[tokio::test]
+async fn a_merge_rules_save_without_the_csrf_token_or_numbers_calls_no_op() {
+    let f = fixture(&["read", "admin"]).await;
+    let response = f.post(&format!("/r/{REPO}/rules"), "shown_revision=0&round_limit=3&approvals_required=2").await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = f.post(&format!("/r/{REPO}/rules"), &f.signed("shown_revision=0&round_limit=x&approvals_required=2")).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(f.writes().is_empty());
+}
+
+#[tokio::test]
+async fn each_merge_rules_refusal_is_its_banner_on_the_panel() {
+    let cases = [
+        (StatusCode::CONFLICT, "the rules changed", "The merge rules changed since you loaded this page. Reload and try again."),
+        (StatusCode::FORBIDDEN, "needs admin", "Only a lore admin or owner may change the merge rules."),
+    ];
+    for (status, reason, text) in cases {
+        let f = fixture(&["read", "admin"]).await;
+        f.gateway.state.lock().unwrap().reviews.rules_refusal = Some((status, reason));
+        let response = f.post(&format!("/r/{REPO}/rules"), &f.signed("shown_revision=0&round_limit=3&approvals_required=2")).await;
+        assert_eq!(response.status(), status, "{reason}");
+        let page = body(response).await;
+        assert!(page.contains(&banner(text)), "{reason}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn a_merge_rules_save_over_a_moved_revision_is_the_reload_banner() {
+    let f = fixture(&["read", "admin"]).await;
+    let page = body(f.get(&format!("/r/{REPO}/settings")).await).await;
+    assert!(page.contains(r#"name="shown_revision" value="0""#));
+    let first = f.signed("shown_revision=0&round_limit=3&approvals_required=2");
+    assert_eq!(f.post(&format!("/r/{REPO}/rules"), &first).await.status(), StatusCode::SEE_OTHER);
+    let response = f.post(&format!("/r/{REPO}/rules"), &first).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let page = body(response).await;
+    assert!(page.contains("Reload and try again."), "{page}");
+    assert!(page.contains(r#"name="shown_revision" value="1""#), "{page}");
 }

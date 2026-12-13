@@ -120,6 +120,16 @@ pub(crate) struct MergeRequestView {
     pub(crate) override_by: String,
 }
 
+/// The merge rules of one repository (`reviewapi::RepositoryRules`); `revision` is `0` while none are stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub(crate) struct RepositoryRules {
+    pub(crate) review_required: bool,
+    pub(crate) round_limit: i64,
+    pub(crate) approvals_required: i64,
+    pub(crate) override_allowed: bool,
+    pub(crate) revision: i64,
+}
+
 /// A file the caller marked viewed, at the revision of its latest mark (`reviewapi::ViewedFile`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct ViewedFile {
@@ -306,6 +316,30 @@ impl Review<'_> {
     pub(crate) async fn viewed_files(&self, id: &str, cursor: &str, limit: u32) -> Result<ViewedFilePage, OpError> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
         self.call(&merge_request_path(id, "viewed/list")?, &body).await
+    }
+
+    /// The merge rules of repository `repository` (32 lowercase hex), the defaults with revision `0` when none are
+    /// stored (`review.rules`).
+    pub(crate) async fn rules(&self, repository: &str) -> Result<RepositoryRules, OpError> {
+        let path = format!("review/repositories/{}/rules/get", super::encode_segment(repository)?);
+        self.call(&path, &serde_json::json!({})).await
+    }
+
+    /// Replaces the merge rules of `repository` by `rules` (its `revision` is ignored) when the stored revision is
+    /// still `revision`, the one the form showed; Conflict otherwise (`review.setRules`, lore admin or owner).
+    pub(crate) async fn set_rules(&self, repository: &str, rules: &RepositoryRules, revision: i64) -> Result<RepositoryRules, OpError> {
+        let path = format!("review/repositories/{}/rules", super::encode_segment(repository)?);
+        let body = serde_json::json!({
+            "rules": {
+                "review_required": rules.review_required,
+                "round_limit": rules.round_limit,
+                "approvals_required": rules.approvals_required,
+                "override_allowed": rules.override_allowed,
+                "revision": 0,
+            },
+            "revision": revision,
+        });
+        self.call(&path, &body).await
     }
 
     /// Closes `id` (`review.close`).

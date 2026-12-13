@@ -74,6 +74,30 @@
             </div>
           </div>
           {%- endif %}
+          {%- if rules %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Merge rules</div>{% if rules_default %}<div class="panel-meta"><span class="badge plain">defaults</span></div>{% endif %}</div>
+            <div class="panel-body">
+              {%- if rules_banner %}
+              <div class="banner {{ rules_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ rules_banner.tail }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ repo.href }}/rules">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_revision" value="{{ rules.revision }}">
+                <div class="stack" style="gap: 8px">
+                  <label class="row" style="gap: 8px"><input type="checkbox" name="review_required" value="true"{% if rules.review_required %} checked{% endif %}><span>Review required</span><span class="dim small">A merge needs the approvals below at the current head.</span></label>
+                  <label class="row" style="gap: 8px"><input type="checkbox" name="override_allowed" value="true"{% if rules.override_allowed %} checked{% endif %}><span>Allow override</span><span class="dim small">The author may merge despite changes requested.</span></label>
+                </div>
+                <label class="fl" for="rl">Round limit</label>
+                <div><input id="rl" name="round_limit" class="input mono" type="number" min="1" max="20" style="width: 80px" value="{{ rules.round_limit }}"><div class="help">Verdicts one reviewer gives before the gate stops waiting for review.</div></div>
+                <label class="fl" for="ar">Approvals required</label>
+                <div><input id="ar" name="approvals_required" class="input mono" type="number" min="0" max="10" style="width: 80px" value="{{ rules.approvals_required }}"></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save merge rules</button></div>
+              </form>
+            </div>
+            <div class="panel-foot"><span class="dim small">Defaults apply until the rules are saved for the first time. Only lore admin or owner may save.</span></div>
+          </div>
+          {%- endif %}
           {%- if owns %}
           <div class="panel">
             <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>

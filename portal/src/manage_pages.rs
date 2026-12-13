@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::routes::same;
 use crate::browse_pages::{self, failed, page, signed_in};
+use crate::gateway::review::RepositoryRules;
 use crate::gateway::{Members, OpError, Visibility};
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
@@ -31,7 +32,7 @@ use crate::Portal;
 
 /// `GET`/`POST /new`, `GET /r/{id}/settings`, `POST /r/{id}/members`, `POST
 /// /r/{id}/members/change`, `POST /r/{id}/members/remove`, `POST /r/{id}/protect`, `POST
-/// /r/{id}/visibility` and `POST /r/{id}/delete`.
+/// /r/{id}/visibility`, `POST /r/{id}/rules` and `POST /r/{id}/delete`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/new", get(new_page).post(create))
@@ -41,6 +42,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/members/remove", axum::routing::post(remove_member))
         .route("/r/{id}/protect", axum::routing::post(protect))
         .route("/r/{id}/visibility", axum::routing::post(set_visibility))
+        .route("/r/{id}/rules", axum::routing::post(set_rules))
         .route("/r/{id}/delete", axum::routing::post(delete))
 }
 
@@ -107,6 +109,12 @@ struct SettingsPage {
     error: Option<String>,
     /// The name the delete form was sent with.
     confirm: String,
+    /// The repository's merge rules (`review.rules`): the Merge rules panel is drawn; none while review does not answer.
+    rules: Option<RepositoryRules>,
+    /// `rules` are review's defaults: nothing is stored yet.
+    rules_default: bool,
+    /// The banner of a refused save of the merge rules.
+    rules_banner: Option<Banner>,
 }
 
 /// One member row of the Settings tab.
@@ -138,6 +146,7 @@ struct Forms {
     visibility_banner: Option<Banner>,
     delete_error: Option<String>,
     confirm: String,
+    rules_banner: Option<Banner>,
 }
 
 #[derive(Default, Deserialize)]
@@ -185,6 +194,18 @@ struct VisibilityForm {
     /// `public` or `private`.
     visibility: String,
     shown_public: Option<bool>,
+}
+
+/// The Merge rules form: a checkbox is present when checked; `shown_revision` is the revision the page showed.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RulesForm {
+    csrf: Option<String>,
+    review_required: Option<String>,
+    override_allowed: Option<String>,
+    round_limit: String,
+    approvals_required: String,
+    shown_revision: Option<i64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -361,6 +382,14 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
     } else {
         members.grantable.first().cloned().unwrap_or_default()
     };
+    // A review that does not answer leaves the Merge rules panel out; the rest of the tab is not review's.
+    let rules = match portal.gateway.review(&token).rules(&repository.hex()).await {
+        Ok(rules) => Some(rules),
+        Err(error) => {
+            tracing::warn!("the merge rules of {id} are not shown: {error}");
+            None
+        }
+    };
     let repo = opened.view(portal);
     let owns = opened.owns();
     let protects = opened.protects();
@@ -387,6 +416,9 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         visibility_banner: forms.visibility_banner,
         error: forms.delete_error,
         confirm: forms.confirm,
+        rules_default: rules.is_some_and(|rules| rules.revision == 0),
+        rules,
+        rules_banner: forms.rules_banner,
     };
     let mut response = page(portal, "repo-settings.html", &model);
     if response.status() == StatusCode::OK {
@@ -661,6 +693,57 @@ async fn set_visibility(
     };
     tracing::warn!("set visibility on {id} refused: {error}");
     settings_page(&portal, &session, &id, Forms { visibility_banner: Some(banner), ..Forms::default() }, status).await
+}
+
+/// The banner and status of a refused save of the merge rules; `None` for an error that is the error page.
+fn rules_refused(error: &OpError) -> Option<(StatusCode, Banner)> {
+    Some(match error {
+        OpError::Conflict(_) => {
+            (StatusCode::CONFLICT, Banner::err("The merge rules changed since you loaded this page. Reload and try again."))
+        }
+        OpError::Forbidden(_) => {
+            (StatusCode::FORBIDDEN, Banner::err("Only a lore admin or owner may change the merge rules."))
+        }
+        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(format!("The merge rules are refused: {reason}."))),
+        _ => return None,
+    })
+}
+
+/// Saves the merge rules the form chose against the revision the page showed and goes back to the Settings tab; a
+/// refusal is the Settings tab again with its banner on the Merge rules panel.
+async fn set_rules(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(id): Path<String>,
+    Form(form): Form<RulesForm>,
+) -> Response {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set merge rules").await {
+        Ok(write) => write,
+        Err(response) => return *response,
+    };
+    let (Some(revision), Ok(round_limit), Ok(approvals_required)) =
+        (form.shown_revision, form.round_limit.trim().parse::<i64>(), form.approvals_required.trim().parse::<i64>())
+    else {
+        tracing::warn!("set merge rules on {id} refused: the form does not carry the shown revision and two numbers");
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let rules = RepositoryRules {
+        review_required: form.review_required.is_some(),
+        round_limit,
+        approvals_required,
+        override_allowed: form.override_allowed.is_some(),
+        revision: 0,
+    };
+    let token = session.login.lock().await.access_token.clone();
+    let error = match portal.gateway.review(&token).set_rules(&repository.hex(), &rules, revision).await {
+        Ok(_) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
+        Err(error) => error,
+    };
+    let Some((status, banner)) = rules_refused(&error) else {
+        return failed(&portal, Some(&session), &BrowseError::from(error)).await;
+    };
+    tracing::warn!("set merge rules on {id} refused: {error}");
+    settings_page(&portal, &session, &id, Forms { rules_banner: Some(banner), ..Forms::default() }, status).await
 }
 
 /// Deletes repository `id` when the typed name is its name and goes back to the list; a refusal
