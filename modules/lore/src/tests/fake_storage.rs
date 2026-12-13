@@ -1,6 +1,8 @@
 //! The fake loreserver's `StorageService`: `Get` reads the whole request stream, then answers its
 //! addresses in reverse order, as loreserver may answer out of order. An address the fake holds no
-//! blob for answers a per-item `NOT_FOUND`; one listed in `item_errors` answers that code.
+//! blob for answers a per-item `NOT_FOUND`; one listed in `item_errors` answers that code. The
+//! `unanswered`, `unasked` and `break_after` knobs leave addresses out, answer addresses no
+//! request asked for, and break the stream.
 
 use super::fake_lore::FakeLore;
 use super::*;
@@ -33,9 +35,10 @@ impl StorageService for FakeLore {
         }
         let mut state = self.state.lock().unwrap();
         state.got.extend(asked.iter().cloned());
-        let answers: Vec<_> = asked
-            .into_iter()
-            .rev()
+        let unasked = state.unasked.iter().map(|hash| Address { hash: hash.clone().into(), context: Default::default() });
+        let mut answers: Vec<_> = unasked
+            .chain(asked.into_iter().rev())
+            .filter(|address| !state.unanswered.iter().any(|hash| *hash == address.hash.to_vec()))
             .map(|address| {
                 let hash = address.hash.to_vec();
                 let mut answer = GetResponse { address: Some(address), ..Default::default() };
@@ -51,6 +54,10 @@ impl StorageService for FakeLore {
                 Ok(answer)
             })
             .collect();
+        if let Some(count) = state.break_after {
+            answers.truncate(count);
+            answers.push(Err(GrpcStatus::unavailable("the fake breaks the stream")));
+        }
         Ok(Response::new(Box::pin(futures::stream::iter(answers))))
     }
 

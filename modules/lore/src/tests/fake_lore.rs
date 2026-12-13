@@ -129,6 +129,12 @@ pub(super) struct FakeState {
     pub(super) blobs: HashMap<Vec<u8>, super::fake_storage::Blob>,
     /// Hashes storage `Get` answers this per-item code to.
     pub(super) item_errors: Vec<(Vec<u8>, tonic::Code)>,
+    /// Hashes storage `Get` leaves unanswered.
+    pub(super) unanswered: Vec<Vec<u8>>,
+    /// Hashes storage `Get` answers first though no request asked for them.
+    pub(super) unasked: Vec<Vec<u8>>,
+    /// The number of answers after which storage `Get` breaks the stream with `UNAVAILABLE`.
+    pub(super) break_after: Option<usize>,
     /// The address of each storage `Get` request, in arrival order.
     pub(super) got: Vec<lore_wire::lore::model::v1::Address>,
 }

@@ -330,9 +330,12 @@ impl LoreClient {
     }
 
     /// The content of each blob of `hashes`, in their order, read over one `Get` stream with an
-    /// empty addressing context; `None` for a blob loreserver does not hold (`NOT_FOUND`) or holds
-    /// in a form lore does not read ([`fragment::decode`]). loreserver answers in any order, each
-    /// answer naming its address.
+    /// empty addressing context. loreserver answers in any order, each answer naming its address.
+    /// A blob is `None` when loreserver does not hold it (`NOT_FOUND`), holds it in a form lore does
+    /// not read ([`fragment::decode`]), or fails it alone (logged): another per-item status, a
+    /// payload that does not decode or is over the limit, or no answer before the stream ended or
+    /// broke after an earlier answer. Opening the stream, a stream broken before any answer and the
+    /// deadline fail the call.
     pub(crate) async fn fetch_blobs(
         &self,
         repository: &RepositoryId,
@@ -355,7 +358,16 @@ impl LoreClient {
                 let mut stream = StorageServiceClient::new(self.channel.clone()).get(request).await?.into_inner();
                 let mut answers: HashMap<Vec<u8>, GetResponse> = HashMap::new();
                 while answers.len() < wanted.len() {
-                    let Some(answer) = stream.message().await? else { break };
+                    let answer = match stream.message().await {
+                        Ok(Some(answer)) => answer,
+                        Ok(None) => break,
+                        Err(status) if answers.is_empty() => return Err(status),
+                        Err(status) => {
+                            let code = status.code();
+                            tracing::warn!(answered = answers.len(), ?code, "lore: Get: the stream broke after an answer: {}", status.message());
+                            break;
+                        }
+                    };
                     let hash = answer.address.as_ref().map(|address| address.hash.to_vec()).unwrap_or_default();
                     if wanted.binary_search(&hash.as_slice()).is_ok() {
                         answers.insert(hash, answer);
@@ -364,13 +376,19 @@ impl LoreClient {
                 Ok(answers)
             })
             .await?;
-        hashes
+        Ok(hashes
             .iter()
-            .map(|hash| match answers.get(hash.as_slice()) {
-                Some(answer) => blob_of(hash, answer),
-                None => anyhow::bail!("lore: Get: the stream ended before blob {} was answered", to_hex(hash)),
+            .map(|hash| {
+                let Some(answer) = answers.get(hash.as_slice()) else {
+                    tracing::warn!(hash = %to_hex(hash), "lore: Get: the stream ended before this blob was answered");
+                    return None;
+                };
+                blob_of(hash, answer).unwrap_or_else(|e| {
+                    tracing::warn!(hash = %to_hex(hash), "lore: a blob lore cannot read: {e:#}");
+                    None
+                })
             })
-            .collect()
+            .collect())
     }
 
     /// loreserver's version, features, settings and host. `ServerInfo` needs no token and no
@@ -472,7 +490,6 @@ impl LoreReads for LoreClient {
     }
 }
 
-/// `status` as the [`Answered`] error of the call `what`.
 /// One `Get` answer's blob: a per-item status other than `OK` decides it before its fragment is read.
 fn blob_of(hash: &[u8], answer: &GetResponse) -> anyhow::Result<Option<Vec<u8>>> {
     if let Some(status) = answer.status.as_ref().filter(|status| status.code != Code::Ok as u32) {
@@ -492,6 +509,7 @@ fn blob_of(hash: &[u8], answer: &GetResponse) -> anyhow::Result<Option<Vec<u8>>>
     Ok(blob)
 }
 
+/// `status` as the [`Answered`] error of the call `what`.
 pub(crate) fn answered(what: &str, status: &tonic::Status) -> Answered {
     Answered {
         code: status.code(),

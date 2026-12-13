@@ -1,5 +1,6 @@
 //! A blob's content from built fragments (plain, LZ4, Zstd, the forms lore does not read, the size
-//! limit and a short decode), and `Get` over the fake loreserver: one stream, answers in request order.
+//! limit, a short decode and bytes past a Zstd frame), and `Get` over the fake loreserver: one stream,
+//! answers in request order, a blob failed alone `None` beside the others.
 
 use super::bridge_config::{bridge_vars, config_of};
 use super::fake_lore::FakeLore;
@@ -25,8 +26,24 @@ fn fragment(flags: u32, payload: &[u8], size: u64) -> Fragment {
     Fragment { flags, size_payload: payload.len() as u32, size_content: size }
 }
 
+/// Rewrites a frame from ruzstd's encoder to the single-segment header Lore's one-shot libzstd
+/// writes: no window descriptor, the window being the content size given as Frame_Content_Size.
+fn single_segment(frame: &[u8], size: u64) -> Vec<u8> {
+    let descriptor = frame[4];
+    assert_eq!(descriptor & 0b1110_0011, 0, "ruzstd writes a window descriptor, no content size or dictionary");
+    let size = u16::try_from(size - 256).expect("a fixture of 256..=65791 bytes");
+    // Frame_Content_Size_flag 1 (two bytes, less 256) and Single_Segment_flag; the checksum flag kept.
+    let mut out = frame[..4].to_vec();
+    out.push(0b0110_0000 | (descriptor & 0b100));
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&frame[6..]);
+    out
+}
+
+/// Lore's frame for `content`: ruzstd's encoding under a single-segment header.
 fn zstd(content: &[u8]) -> Vec<u8> {
-    ruzstd::encoding::compress_to_vec(content, ruzstd::encoding::CompressionLevel::Fastest)
+    let frame = ruzstd::encoding::compress_to_vec(content, ruzstd::encoding::CompressionLevel::Fastest);
+    single_segment(&frame, content.len() as u64)
 }
 
 #[test]
@@ -74,6 +91,29 @@ fn a_short_decode_is_an_error() {
     assert!(decode(&fragment(ZSTD, &frame, shorter), &frame).is_err(), "a Zstd blob past its fragment's size");
     assert!(decode(&fragment(LZ4, &lz4, shorter), &lz4).is_err(), "an LZ4 blob past its fragment's size");
 }
+#[test]
+fn a_zstd_window_past_the_blob_is_refused_before_decoding() {
+    // A 1 KiB window (Window_Descriptor 0), under the blob limit but past the 16-byte blob, and 64
+    // RLE blocks of 1 KiB each: 262 bytes that would decode 64 KiB for it.
+    let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0, 0];
+    for block in 0..64 {
+        let last = u32::from(block == 63);
+        let header = 1024 << 3 | 1 << 1 | last;
+        frame.extend_from_slice(&header.to_le_bytes()[..3]);
+        frame.push(b'x');
+    }
+    let refused = decode(&fragment(ZSTD, &frame, 16), &frame).unwrap_err();
+    assert!(format!("{refused:#}").contains("window"), "{refused:#}");
+}
+
+#[test]
+fn bytes_past_a_zstd_frame_are_an_error() {
+    let content = content();
+    let mut frame = zstd(&content);
+    frame.extend_from_slice(b"trailing");
+    let refused = decode(&fragment(ZSTD, &frame, content.len() as u64), &frame).unwrap_err();
+    assert!(format!("{refused:#}").contains("past its frame"), "{refused:#}");
+}
 
 async fn client_over(fake: &FakeLore) -> LoreClient {
     fake.state.lock().unwrap().accept = Some("t1".into());
@@ -117,17 +157,55 @@ async fn fetch_blobs_reads_one_get_stream_and_answers_in_request_order() {
 }
 
 #[tokio::test]
-async fn a_failed_item_or_a_broken_blob_fails_the_fetch() {
+async fn a_failed_item_or_a_broken_blob_is_none_beside_the_others() {
     let fake = FakeLore::default();
+    let plain = b"plain metadata".to_vec();
     let lz4 = lz4_flex::block::compress(&content());
     {
         let mut state = fake.state.lock().unwrap();
         state.item_errors.push((vec![5; 32], Code::Unavailable));
         state.blobs.insert(vec![6; 32], (fragment(LZ4, &lz4, content().len() as u64 + 1), lz4.clone()));
+        state.blobs.insert(vec![1; 32], (fragment(0, &plain, plain.len() as u64), plain.clone()));
     }
     let lore = client_over(&fake).await;
-    let failed = lore.fetch_blob(&REPO, &[5; 32]).await.unwrap_err();
-    assert!(format!("{failed:#}").contains("Unavailable"), "{failed:#}");
-    let short = lore.fetch_blobs(&REPO, &[vec![6; 32]]).await.unwrap_err();
-    assert!(format!("{short:#}").contains("decodes to"), "{short:#}");
+    assert_eq!(lore.fetch_blob(&REPO, &[5; 32]).await.unwrap(), None, "a per-item UNAVAILABLE");
+    let blobs = lore.fetch_blobs(&REPO, &[vec![5; 32], vec![1; 32], vec![6; 32]]).await.unwrap();
+    assert_eq!(blobs, [None, Some(plain), None], "UNAVAILABLE and a corrupt LZ4 blob beside a good one");
+}
+
+#[tokio::test]
+async fn an_unanswered_blob_is_none_and_an_unasked_answer_is_dropped() {
+    let fake = FakeLore::default();
+    let plain = b"plain metadata".to_vec();
+    let other = b"never asked for".to_vec();
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.blobs.insert(vec![1; 32], (fragment(0, &plain, plain.len() as u64), plain.clone()));
+        state.blobs.insert(vec![2; 32], (fragment(0, &plain, plain.len() as u64), plain.clone()));
+        state.blobs.insert(vec![9; 32], (fragment(0, &other, other.len() as u64), other.clone()));
+        state.unanswered.push(vec![2; 32]);
+        state.unasked.push(vec![9; 32]);
+    }
+    let lore = client_over(&fake).await;
+    let blobs = lore.fetch_blobs(&REPO, &[vec![2; 32], vec![1; 32]]).await.unwrap();
+    assert_eq!(blobs, [None, Some(plain)]);
+}
+
+#[tokio::test]
+async fn a_stream_broken_after_an_answer_keeps_it_and_before_any_fails_the_fetch() {
+    let fake = FakeLore::default();
+    let plain = b"plain metadata".to_vec();
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.blobs.insert(vec![1; 32], (fragment(0, &plain, plain.len() as u64), plain.clone()));
+        state.blobs.insert(vec![2; 32], (fragment(0, &plain, plain.len() as u64), plain.clone()));
+        state.break_after = Some(1);
+    }
+    let lore = client_over(&fake).await;
+    // The fake answers in reverse order, so blob 2 is answered and the stream breaks before blob 1.
+    let blobs = lore.fetch_blobs(&REPO, &[vec![1; 32], vec![2; 32]]).await.unwrap();
+    assert_eq!(blobs, [None, Some(plain)]);
+    fake.state.lock().unwrap().break_after = Some(0);
+    let broken = lore.fetch_blobs(&REPO, &[vec![1; 32], vec![2; 32]]).await.unwrap_err();
+    assert!(format!("{broken:#}").contains("Unavailable"), "{broken:#}");
 }

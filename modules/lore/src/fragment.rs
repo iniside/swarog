@@ -18,7 +18,8 @@ const OBLITERATION: u32 = 0b11_0000_0000;
 
 /// The blob's content, or `None` for a form lore does not read: a fragment list, an obliterated
 /// payload, or a codec other than LZ4 and Zstd. A `size_content` over [`MAX_BLOB_SIZE`] is refused
-/// before the payload is looked at, and content of another size than `size_content` is an error.
+/// before the payload is looked at; content of another size than `size_content` and bytes past a
+/// Zstd frame are errors.
 pub(crate) fn decode(fragment: &Fragment, payload: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
     let size = fragment.size_content;
     if size > MAX_BLOB_SIZE {
@@ -37,15 +38,19 @@ pub(crate) fn decode(fragment: &Fragment, payload: &[u8]) -> anyhow::Result<Opti
             content
         }
         ZSTD => {
-            // The window and the read are bounded, so a frame cannot make lore hold more than about
-            // twice the limit.
-            let mut decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(payload, MAX_BLOB_SIZE)
+            // Lore writes one-shot frames, whose window libzstd never makes larger than the content,
+            // so a window over `size` is refused; with the read bounded too, a frame does at most
+            // about twice the blob's size of work before the size check refuses it.
+            let mut decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(payload, size)
                 .map_err(|e| anyhow::anyhow!("lore: a Zstd blob does not decode: {e}"))?;
             let mut content = Vec::with_capacity(size as usize);
             (&mut decoder)
                 .take(size + 1)
                 .read_to_end(&mut content)
                 .map_err(|e| anyhow::anyhow!("lore: a Zstd blob does not decode: {e}"))?;
+            if !decoder.get_ref().is_empty() {
+                anyhow::bail!("lore: a Zstd blob has bytes past its frame");
+            }
             content
         }
         _ => return Ok(None),
