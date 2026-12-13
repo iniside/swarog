@@ -288,9 +288,9 @@ set again, lost when the reviewer is removed) and `current` (`reviewed_head` is 
 counts approved reviewers who are `current`. The repository rules (`review.rules`, `review.setRules`) are
 `review_required`, `round_limit` (default 2, at most 20), `approvals_required` (default 1), `override_allowed` and the
 `revision` writes compare against. `merge_allowed` is true when `merge_blockers` is empty: the request is not open or is
-a draft; a reviewer requested changes at the current head; with `review_required`, fewer current approvals than
-required. The last two stop blocking once any reviewer's `rounds` reaches `round_limit`; an author's override at the
-current head lifts them too. The gate is advisory: the merge is a Lore push that review only observes.
+a draft; and, only with `review_required` on, a reviewer requested changes at the current head or there are fewer
+current approvals than required (with it off only not-open and draft block). Those two stop blocking once any reviewer's
+`rounds` reaches `round_limit`; an author's override at the current head lifts them too. The gate is advisory: the merge is a Lore push that review only observes.
 
 ## Rate limit
 
