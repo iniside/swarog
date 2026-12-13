@@ -1,6 +1,6 @@
 # Agent tracker: roadmap
 
-Status: waiting for approval (revision 4; revision 1 approved 2026-12-10, owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"; revision 4 additions agreed 2026-12-11); no implementation scheduled
+Status: approved (revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", 2026-12-13: order and priorities rewritten, decision H); revision 1 approved 2026-12-10 (owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"), revision 4 additions agreed 2026-12-11; F1.0-F1.4, agent accounts and portal My agents done
 
 Erratum (2026-12-11, before implementation): the player → user rename landed first; the body was updated to the new vocabulary (cited line ranges re-checked at dc90354b, unchanged). Every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
@@ -155,17 +155,34 @@ placement; portal UI), the two 2026-12-06 research docs.
 
 ## Roadmap
 
-Revision 4 (2026-12-11; builds on revision 3 with owner-agreed additions: decision records,
-write provenance `on_behalf_of`/`model`, lease-based claims, structured duplicate results,
-OCC `version`, and list pagination): each phase lists its expected steps (one mechanism per
-step, about 60 implementer tool calls or 8 files), the invariants its tests must pin, and
-its order. Each phase still gets its own plan (research, one review, approval); that plan
-may split or merge the listed steps with a reason. Implementers write the tests in their
-own step to the bar "revert the change and the test fails"; `[test-author]` appears only for
-splitproof. Order: F1.0 (done) → F1.1 → F1.2 → F1.3/F1.4 (independent) → F1.5 → F1.6;
-F1.7 waits for the Lore review plan. Owner 2026-12-12 (decision G): F1.3 → agent accounts
-(feature-tracker row "Agent accounts (parent → agent)", its own plan) → F1.4 → F6 → F1.5 →
-F1.6 → F1.7.
+Revision 5 (2026-12-13, decision H): positions and priorities rewritten for dogfooding.
+Each phase lists its expected steps (one mechanism per step, about 60 implementer tool
+calls or 8 files), the invariants its tests must pin, and its order. Each phase still gets
+its own plan (research, one review, approval); that plan may split or merge the listed
+steps with a reason. Implementers write the tests in their own step to the bar "revert the
+change and the test fails"; `[test-author]` appears only for splitproof.
+
+Phases are numbered in the order they run. Revision 5 renumbered the open ones; older
+plans, commits and research use the old numbers:
+
+| Old number | New number | Phase |
+| --- | --- | --- |
+| — | F1.5 | Dogfood prep (new) |
+| — | F1.6 | Swarog in Lore (new) |
+| — | F1.7 | Deploy (new) |
+| F6 | F1.8 | Agent workflow through review |
+| F1.5 | F1.9 | Automatic commit links |
+| F1.7 | F1.10 | Portal views |
+| F1.6 | F1.11 | Split proof |
+
+F1.0-F1.4 keep their numbers (done 2026-12-10 … 2026-12-13); agent accounts and the
+portal My agents page ran between F1.3 and F1.5 as their own plans. Order: F1.5 → F1.6 →
+F1.7 → F1.8 → F1.9 → F1.10 → F1.11 → F2 → F3 → F4; F5 (import of `docs/todo`) blocks
+nothing and runs whenever useful (owner 2026-12-13).
+
+Done phases (kept for their decisions):
+- Agent accounts: `docs/plans/2026-12-12-1915-agent-accounts-plan.md` (done 2026-12-13).
+- Portal My agents: `docs/plans/2026-12-13-0950-portal-my-agents-plan.md` (done 2026-12-13).
 
 ### F1.0 Feasibility research (done 2026-12-10)
 - Findings: `docs/research/2026-12-10-2215-tracker-f1-0-feasibility.md`. Summary:
@@ -179,7 +196,7 @@ F1.6 → F1.7.
   4. Commit messages exist in Lore as revision metadata key `message`, reached through
      the `RevisionItem.metadata` hash and `lore.storage.v1` `GetMetadata`; swarog's lore
      drops that hash today and has never decoded a metadata blob. No loreserver change is
-     needed if the decode works; the F1.5 plan proves the decode first.
+     needed if the decode works; the F1.9 plan proves the decode first.
   5. `review` events carry the merge request title only, no description.
   6. Nothing checks that a subscribed topic has a running producer; `profile-game`
      already hosts consumers without lore. Tracker subscribing to `lore.*` boots without
@@ -187,7 +204,7 @@ F1.6 → F1.7.
   7. The routing and registration list for a new module is in the findings doc (F1.1
      step 6 works through it).
 
-### F1.1 Module skeleton, schema, project registry
+### F1.1 Module skeleton, schema, project registry (done 2026-12-11)
 - Plan: `docs/plans/2026-12-10-2230-tracker-f1-1-skeleton-plan.md` (approved 2026-12-11).
 - The player-to-user rename's step 28 (rename-only golden bless) landed 2026-12-11
   (183f58e8), so F1.1's goldens step blesses only tracker additions.
@@ -230,7 +247,8 @@ F1.6 → F1.7.
     unit-tested.
 - Lane: core-implementer, top tier, one per step.
 
-### F1.2 Item operations
+### F1.2 Item operations (done 2026-12-12)
+- Plan: `docs/plans/2026-12-11-2205-tracker-f1-2-items-plan.md`.
 - Expected steps:
   1. Item create/get by `KEY-n`/set fields/set state with optimistic concurrency
      (`version` / `expected_version`), write provenance (`on_behalf_of`, `model`),
@@ -308,7 +326,106 @@ F1.6 → F1.7.
   safe-verification).
 - Lane: core-implementer, opus.
 
-### F1.5 Automatic commit links
+### F1.5 Dogfood prep
+- Owner 2026-12-13. Small items that block daily agent use, plus the one schema change
+  known ahead, so it lands before any dogfood data exists.
+- Expected steps:
+  1. Portal My agents: the session command names the agent id
+     (`tracker agent session <id> --profile <name>`); the POSIX-quoted handle breaks in
+     cmd (spaces) and PowerShell (apostrophes). The CLI already takes an id (`docs/reference/tracker-cli.md`).
+  2. CLI `set-fields`, `decide` and `unlink` over the existing tracker user ops.
+  3. CLI: retry a lost device-poll answer; `agent session` refuses to overwrite an
+     existing profile without a flag.
+  4. Dev seed: the dev-client apikeys role lists the tracker and agent ops.
+  5. tracker: project → Lore repository link (former F1.9 step 4): one repository per
+     project, one project per repository, set only by a caller holding admin/owner on the
+     repository, checked through `AuthzQuery` on kind `lore` (no `requires(lore)`);
+     cleared when `lore.repository_changed` reports the repository unregistered. A new
+     column on `tracker.projects` (a DROP under today's rule, harmless before dogfooding).
+- Invariants and tests: the portal command works unquoted in every shell; the repository
+  link refuses a caller without admin/owner on the repository and a second project for
+  the same repository.
+- Lane: core-implementer per step; the portal step may be sonnet.
+
+### F1.6 Swarog in Lore
+- Owner 2026-12-13: swarog is copied into Lore so agents work on it where F1.8 and F1.9
+  apply. A small tool copies the git history into a Lore repository so both start at the
+  same point; after that every commit goes to both Lore and git. Git stays the fallback
+  if Lore has to be wiped.
+- Expected steps (the phase plan researches first whether the Lore client already has an
+  import path): (1) the copy tool, one-way git → Lore, re-runnable (it records the last
+  copied git commit and copies only newer ones), commit messages, authors and dates kept
+  verbatim; (2) the swarog repository in Lore on the test host and the tracker project
+  `SWG` linked to it (F1.5 step 5); (3) the dual-commit routine written into the agent
+  rules (how a commit reaches both), by owner decision.
+- Open for the phase plan: whether the tool also serves as the ongoing mirror (copy after
+  each git commit) instead of committing twice by hand.
+- Invariants and tests: a re-run copies nothing new; a copied revision carries the git
+  message byte for byte.
+
+### F1.7 Deploy
+- A redeploy of the test host with `profile-lore` and the widened `lore-portal` apikeys policy; agent accounts
+  per role (implementer, reviewer) and CLI profiles for the owner.
+- No new code expected. Goldens and verifyctl stay once at the end of F1, after F1.11
+  (decision F), not in F1.7.
+
+### F1.8 Agent workflow through review (Lore repositories)
+- Decision H: the main demonstration that the system works; first on swarog itself once F1.6 has put it in Lore.
+- Owner 2026-12-10: an agent pushes to a branch and opens a merge request; a reviewer
+  agent reviews and leaves the review on the merge request (visible in the portal); the
+  authoring agent merges after approval or when the round limit runs out ("to jest raczej
+  detal workflow dla kazdego uzytkownika").
+- The backend imposes no workflow: review on/off, round limit and merge rule are per-user
+  settings of the CLI/agent setup.
+- Needs: CLI `mr` commands over the existing `review` user ops; the agents' apikeys
+  role lists them; author and reviewer are separate accounts (the phase plan checks that
+  review refuses self-approval); merge from a client.
+- Agent roles and keys (owner 2026-12-11): each agent role is its own account with its own
+  apikeys role, e.g. `agent-implementer` (create MR, push, merge after approval or an
+  exhausted round limit, tracker ops) and `agent-reviewer` (read MR, comment, approve,
+  request changes; no merge, no MR create). The server roles are the hard limit; an
+  agent's tool list is not (any agent with Bash can run the CLI). The agent definition
+  (`.claude/agents/*.md`) names a CLI profile (`--profile reviewer`); the keys live in
+  the CLI's user config outside the repo, one per profile; with no profile and no
+  default the CLI refuses rather than use another account. This separates roles inside
+  one harness session (claims stay per session), but only against mistakes: an agent
+  that names another profile on purpose is not stopped, only the server roles bound it.
+- Open question for the F1.8 research (owner 2026-12-13): different repositories may need different
+  agent roles. Today an agent's per-repository rights come from its authz role on that repository or
+  project, and its apikeys role is one global upper bound per key; the workflow rules (review on/off,
+  round limit, who merges) are per-user CLI settings. Decide whether those rules move to a
+  per-repository setting the CLI and review ops honour, and whether an agent role is just a
+  per-repository authz role (no separate agent-type registry).
+- Option for the F1.8 research (owner 2026-12-11): an asymmetric signing key per agent
+  account, SSH style: the public key registered at the account on the server, the
+  private key outside the repo with the CLI or a key agent, and the definition naming
+  the key by its public key or fingerprint. The private key signs only a login
+  assertion at accounts (a one-time challenge or `private_key_jwt`) and gets the
+  standard 15-minute user JWT, so gateway, authz and the tracker keep today's single
+  rail. Signing every request (timestamp/nonce) is rejected: a second auth rail in the
+  gateway plus replay-nonce storage. It keeps the secret off the server, the repo and
+  transcripts; it does not separate agents inside one session (the CLI cannot tell
+  which subagent calls it). Unchecked whether accounts has `private_key_jwt` or a
+  challenge login; if not, it is a new accounts login path with its own plan. F1.8 starts on apikeys keys with CLI profiles and decides
+  on this once the research has priced it.
+- **Merge (owner 2026-12-12):** the authoring agent merges locally like a human: `lore branch
+  merge` in its working copy (Lore CLI, `lore-client/src/cli/commands/branch.rs`, conflicts
+  resolved there), then a push to the target. `review` marks the merge request merged when that
+  push reaches its source head (`docs/reference/lore.md` "Merge detection"; needs the event
+  bridge; a squash is not detected). So the portal Merge button (`docs/todo/lore.md`) is not a
+  prerequisite; a protected target needs `push-protected` for the agent's account.
+- **Prerequisite (owner 2026-12-11; done 2026-12-13):** the feature-tracker row "Agent accounts
+  (parent → agent)", lifecycle variant (relation, parent-managed agents, cascade on parent
+  delete/disable, server-known `on_behalf_of`); hierarchical permissions are not required.
+  Plain separate accounts are not enough once several humans run agents.
+- Automatic (arrives with F1.9, not part of F1.8): the merge request links to items it names; findings still open when
+  the round limit runs out become tracker items linked to the merge request.
+- Invariants and tests: the CLI never merges without approval or an exhausted round
+  limit; findings turned into items are idempotent per merge request.
+- Applies to Lore repositories; this repo joins through its F1.6 mirror, not through git support.
+
+### F1.9 Automatic commit links
+- Step 4 (project → repository link) moved to F1.5 so its column lands before dogfood data exists. Once F1.6 mirrors swarog into Lore, commit links work for this repo too; the F1.6 tool must keep commit messages verbatim (item keys in them become links).
 - Expected steps:
   1. lore: keep the `RevisionItem.metadata` hash and decode the `message` key through
      `GetMetadata` (F1.0 answer 4); the phase plan proves the decode against the
@@ -324,10 +441,7 @@ F1.6 → F1.7.
      revision (`implemented-by`); a closing keyword changes the state (words and target
      state settled in the phase plan); merge request titles and descriptions link the same way through
      `review` events, which gain an additive `description` field (owner 2026-12-11).
-  4. tracker: project → Lore repository link (one repository per project, one project
-     per repository), set only by a caller holding admin/owner on the repository, checked
-     through `AuthzQuery` on kind `lore` (no `requires(lore)`); cleared when
-     `lore.repository_changed` reports the repository unregistered.
+  4. (moved to F1.5, decision H.)
 - Invariants and tests:
   - Links idempotent under redelivery; an unknown key is ignored, not an error; the
     tracker never calls lore synchronously; boots without lore.
@@ -341,22 +455,9 @@ F1.6 → F1.7.
     `version`, so a concurrent human edit then gets `Conflict` and reloads.
 - Lane: core-implementer, top tier, one per step.
 
-### F1.6 Split proof
-- Named `tools/splitproof` assertions through gateway-svc with the seeded `tracker`
-  apikeys role key, DB-verified: create with structured duplicate candidates and
-  override, OCC stale-version conflict, state preconditions (incl. `on_behalf_of` never
-  granting `decide`), decision record write, claim lease + `claimed_for` release, member
-  grant and last-admin refusal, private-project refusal, anonymous public read,
-  user-deletion purge, and a push on lore-svc that becomes a link in tracker-svc (the
-  at-risk cross-process path). The `FakeLoreServer` harness
-  (`tools/splitproof/src/lore_bridge_checks.rs:105-143`) learns to serve revision
-  metadata with a message; the vocabulary page through admin-svc (`tools/splitproof`, as
-  `apikeys_admin_checks.rs`). After F1.5, once F1 code is final; does not wait for F1.7.
-- Lane: test-author, top tier.
-
-### F1.7 Portal views
-- After the Lore review plan (`2026-12-10-1300-lore-portal-review-plan.md`) lands; both
-  touch `portal/src/session.rs`, `shell.html` and the portal policy.
+### F1.10 Portal views
+- The Lore review plan it waited for landed (eace8030, 183f58e8).
+- Schema (research 2026-12-13): no tracker schema change. Every view reads existing tables (`projects`, `areas`, `items`, `item_history`, `comments`, `links`, `decisions`, vocabulary); missing are only read ops over them (item history, comment/link paging past `MAX_SHOWN`=200, public variants of `areas`, `vocabulary` and `decisions`). The repository setting and the repo Issues tab use the F1.5 column.
 - Expected steps: (1) mockups in `UILayout/portal/` (owner sees them first); (2) portal
   typed client and serde types; (3) `fake_gateway` routes and tracker ops in
   `SWAROG_PORTAL_API_POLICY` with the policy test; (4) Tracker nav, project list, item
@@ -371,6 +472,20 @@ F1.6 → F1.7.
   anonymous pages never show a private project; a refusal shows the server's message
   (400/409 text), not a generic error.
 - Lane: core-implementer for client and handlers, mockup-implementer sonnet for templates.
+
+### F1.11 Split proof
+- Covers F1.5, F1.8 and F1.9 as well.
+- Named `tools/splitproof` assertions through gateway-svc with the seeded `tracker`
+  apikeys role key, DB-verified: create with structured duplicate candidates and
+  override, OCC stale-version conflict, state preconditions (incl. `on_behalf_of` never
+  granting `decide`), decision record write, claim lease + `claimed_for` release, member
+  grant and last-admin refusal, private-project refusal, anonymous public read,
+  user-deletion purge, and a push on lore-svc that becomes a link in tracker-svc (the
+  at-risk cross-process path). The `FakeLoreServer` harness
+  (`tools/splitproof/src/lore_bridge_checks.rs:105-143`) learns to serve revision
+  metadata with a message; the vocabulary page through admin-svc (`tools/splitproof`, as
+  `apikeys_admin_checks.rs`). Once F1.5, F1.8, F1.9 and F1.10 code is final.
+- Lane: test-author, top tier.
 
 ### F2 Milestones, Roadmap view, dedupe job
 - Milestones per project (object kind `milestone`, linked through the F1 table),
@@ -402,76 +517,23 @@ F1.6 → F1.7.
   event crossing tracker-svc → notifications-svc.
 
 ### F5 Import Swarog's own tracking
+- Owner 2026-12-13: blocks nothing; off the critical path, after F4 or whenever useful.
 - A one-shot import of `docs/todo` (and later plans) into a tracker project. The F5 plan
   names which source is authoritative from the day of import; the markdown TODO rule
   changes only by owner decision.
 - Invariants and tests: re-running the import creates nothing new (keyed by source path
   and title); every imported item links back to its source file.
 
-### F6 Agent workflow through review (Lore repositories)
-- Owner 2026-12-10: an agent pushes to a branch and opens a merge request; a reviewer
-  agent reviews and leaves the review on the merge request (visible in the portal); the
-  authoring agent merges after approval or when the round limit runs out ("to jest raczej
-  detal workflow dla kazdego uzytkownika").
-- The backend imposes no workflow: review on/off, round limit and merge rule are per-user
-  settings of the CLI/agent setup.
-- Needs: CLI `mr` commands over the existing `review` user ops; the agents' apikeys
-  role lists them; author and reviewer are separate accounts (the phase plan checks that
-  review refuses self-approval); merge from a client.
-- Agent roles and keys (owner 2026-12-11): each agent role is its own account with its own
-  apikeys role, e.g. `agent-implementer` (create MR, push, merge after approval or an
-  exhausted round limit, tracker ops) and `agent-reviewer` (read MR, comment, approve,
-  request changes; no merge, no MR create). The server roles are the hard limit; an
-  agent's tool list is not (any agent with Bash can run the CLI). The agent definition
-  (`.claude/agents/*.md`) names a CLI profile (`--profile reviewer`); the keys live in
-  the CLI's user config outside the repo, one per profile; with no profile and no
-  default the CLI refuses rather than use another account. This separates roles inside
-  one harness session (claims stay per session), but only against mistakes: an agent
-  that names another profile on purpose is not stopped, only the server roles bound it.
-- Open question for the F6 research (owner 2026-12-13): different repositories may need different
-  agent roles. Today an agent's per-repository rights come from its authz role on that repository or
-  project, and its apikeys role is one global upper bound per key; the workflow rules (review on/off,
-  round limit, who merges) are per-user CLI settings. Decide whether those rules move to a
-  per-repository setting the CLI and review ops honour, and whether an agent role is just a
-  per-repository authz role (no separate agent-type registry).
-- Option for the F6 research (owner 2026-12-11): an asymmetric signing key per agent
-  account, SSH style: the public key registered at the account on the server, the
-  private key outside the repo with the CLI or a key agent, and the definition naming
-  the key by its public key or fingerprint. The private key signs only a login
-  assertion at accounts (a one-time challenge or `private_key_jwt`) and gets the
-  standard 15-minute user JWT, so gateway, authz and the tracker keep today's single
-  rail. Signing every request (timestamp/nonce) is rejected: a second auth rail in the
-  gateway plus replay-nonce storage. It keeps the secret off the server, the repo and
-  transcripts; it does not separate agents inside one session (the CLI cannot tell
-  which subagent calls it). Unchecked whether accounts has `private_key_jwt` or a
-  challenge login; if not, it is a new accounts login path with its own plan. F6 starts on apikeys keys with CLI profiles and decides
-  on this once the research has priced it.
-- **Merge (owner 2026-12-12):** the authoring agent merges locally like a human: `lore branch
-  merge` in its working copy (Lore CLI, `lore-client/src/cli/commands/branch.rs`, conflicts
-  resolved there), then a push to the target. `review` marks the merge request merged when that
-  push reaches its source head (`docs/reference/lore.md` "Merge detection"; needs the event
-  bridge; a squash is not detected). So the portal Merge button (`docs/todo/lore.md`) is not a
-  prerequisite; a protected target needs `push-protected` for the agent's account.
-- **Prerequisite (owner 2026-12-11):** the feature-tracker row "Agent accounts
-  (parent → agent)", lifecycle variant (relation, parent-managed agents, cascade on parent
-  delete/disable, server-known `on_behalf_of`); hierarchical permissions are not required.
-  Plain separate accounts are not enough once several humans run agents.
-- Automatic: the merge request links to items it names (F1.5); findings still open when
-  the round limit runs out become tracker items linked to the merge request.
-- Invariants and tests: the CLI never merges without approval or an exhausted round
-  limit; findings turned into items are idempotent per merge request.
-- Applies to Lore repositories; this repo joins when git support lands.
-
 ## Risks
 - Two writers for delegation: owner/delegate stay item fields only; authz holds only
   permissions.
-- Portal type drift: portal cannot import `api/tracker`; F1.7 adds a test comparing the
+- Portal type drift: portal cannot import `api/tracker`; F1.10 adds a test comparing the
   portal policy to `trackerapi` ops, as for lore.
 - A vocabulary or schema change after release follows wipe (DROP + fresh boot).
 - `pg_trgm` lives in schema `tracker`; an extension exists once per database, so another
   module wanting it later would need its own answer (cross-schema calls are banned), and
   `DROP SCHEMA tracker CASCADE` must not break anyone else.
-- The commit-message decode (F1.5 step 1) reads a Lore metadata format swarog has never
+- The commit-message decode (F1.9 step 1) reads a Lore metadata format swarog has never
   parsed; if it fails, option 1 needs a loreserver read and goes back to the owner.
 
 ## Not checked
@@ -492,11 +554,19 @@ F1.6 → F1.7.
   review-svc missing from `weles/fleet.split.toml`, are not leftovers.
 - **F. Goldens and verifyctl (owner 2026-12-12):** no phase plan blesses goldens or runs
   verifyctl; both run once after F1 is finished.
-- **G. F6 early (owner 2026-12-12):** F6 starts as soon as it can be used, for dogfooding.
+- **G. F1.8 early (owner 2026-12-12; phase numbers as of revision 5):** F1.8 starts as soon as it can be used, for dogfooding.
   Agent accounts land before it, before dogfooding starts: once agents use the tracker the
-  data is kept and schema changes become migrations, not `DROP SCHEMA`. Order: F1.3 → agent
-  accounts → F1.4 → F6 → F1.5 → F1.6 → F1.7. Owner 2026-12-12 (F1.4 plan approval): the portal
-  "my agents" page comes right after F1.4, before F6.
+  data is kept and schema changes become migrations, not `DROP SCHEMA` (superseded: the DROP
+  rule stays, owner 2026-12-12; order replaced by H). Order: F1.3 → agent
+  accounts → F1.4 → F1.8 → F1.9 → F1.11 → F1.10. Owner 2026-12-12 (F1.4 plan approval): the portal
+  "my agents" page comes right after F1.4, before F1.8.
+- **H. Dogfooding order (owner 2026-12-13, replaces G's order):** F1.5 dogfood prep → F1.6
+  swarog in Lore → F1.7 deploy → F1.8 → F1.9 → F1.10 → F1.11 → F2-F4; F5 "nie blokuje
+  niczego". Swarog is copied into Lore and committed to both Lore and git ("na wszelki
+  wypadek, jakby sie nam jednak lore wywrocilo i trzeba bylo wipe zrobic"). F1.8 "jest
+  istotny bo to glowny pokaz tego ze dziala". The schema rule stays DROP + fresh boot
+  until the owner switches it; the one known tracker column (repository) moves to F1.5 so
+  it lands before dogfood data.
 - **E. Red self-checks between steps (owner 2026-12-11):** a list or test that is red
   between steps of a plan (an svc without its checkmodules entry, say) is fine until the
   plan ends. It is neither a finding nor a reason to reorder steps.

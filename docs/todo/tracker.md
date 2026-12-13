@@ -26,7 +26,7 @@ _None._
 - [ ] **Nothing reads `item_history.operator`**
   A remap or rename stores the operator's login in `item_history.operator`
   (`modules/tracker/src/item_schema.rs:80`), but no op returns history rows. The first history read
-  op (F1.4/F1.7) must show it as the writer when `actor` is NULL.
+  op (F1.4/F1.10) must show it as the writer when `actor` is NULL.
 
 ### Known limits (tracker-f1-3-vocabulary step 8)
 
@@ -83,7 +83,7 @@ _None._
 
 - [ ] **Public reads fail while the accounts directory is down**
   `public_project`, `public_projects`, `public_item` and `public_items` resolve handles through
-  `accountsapi::Directory`, so they answer Unavailable while accounts is down. F1.7 may want to show
+  `accountsapi::Directory`, so they answer Unavailable while accounts is down. F1.10 may want to show
   no handles instead.
 - [ ] **Anonymous handle filters reveal whether a handle exists**
   Anonymous `public_items` with `owner:`, `delegate:`, `claimed_for:` or `on_behalf_of:` and an
@@ -93,7 +93,7 @@ _None._
 - [ ] **The dev client key cannot call the public tracker reads**
   `DEV_CLIENT_POLICY` in `modules/apikeys/src/lib.rs` lists no `tracker.*` op, so `dev-key-client`
   gets 403 on the public reads and on `tracker.vocabulary` (lore lists its public ops there). Needed
-  for the F1.6 split proof and F1.7.
+  for the F1.11 split proof and F1.10 (roadmap revision 5 numbers).
 
 ### Known limits (tracker-f1-2-items step 7)
 
