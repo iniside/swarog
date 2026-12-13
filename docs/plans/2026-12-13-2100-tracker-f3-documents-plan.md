@@ -170,7 +170,8 @@ written; a failing step rolls the whole sync back; generic titles ("tests", "doc
 
 (a) `Items::sync_document(identity, project, slug, doc_type, status, title, body, steps, expected_version,
 on_behalf_of, model) -> DocumentSynced` calling step 3a. Write permission as `create_item` requires. Validates
-every input before the call (slug grammar, step id grammar, unique ids ascending, ranges inside the body and not
+every input before the call (slug grammar, step id grammar without leading zeros, at most `MAX_DOC_STEPS` (200)
+steps, unique ids ascending, ranges inside the body and not
 overlapping, title ≤ 255 bytes with the id prefix, step text ≤ `MAX_BODY_BYTES`, body ≤ `MAX_DOC_BODY_BYTES`).
 Registration per the op checklist (service.rs, lib.rs, conformance.rs probes, policy.rs, opscatalog-gen, seed,
 tracker.sh implementer and reviewer policies, apikeysctl tests).

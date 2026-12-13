@@ -509,7 +509,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("tracker.syncDocument", "project", External), Opaque { rationale: "an opaque uuid in its canonical lowercase spelling, or a project key: tracker::commits::project_by_id_or_key answers NotFound for anything that is neither (trackerapi::check_key) before any statement or authz call, and reads the project by a bound parameter, so a malformed value is never persisted, interpolated or echoed" }),
         (key("tracker.syncDocument", "slug", External), Validated { cap: trackerapi::MAX_SLUG_BYTES, basis: "tracker validates the slug (a lowercase ASCII letter or digit, then lowercase letters, digits or dashes, at most MAX_SLUG_BYTES; the documents_slug_check CHECK repeats it) in tracker::documents::check_sync before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker sync document slug\" CapCase drives Items::sync_document itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
         (key("tracker.syncDocument", "status", External), Opaque { rationale: "a closed vocabulary, not free text: tracker::documents::check_sync answers Invalid naming trackerapi::DOC_STATUSES for anything else before any statement or authz call; the stored value is one of those statuses, CHECKed by documents_status_check" }),
-        (key("tracker.syncDocument", "steps.id", External), Opaque { rationale: "a step id: tracker::documents::check_sync answers Invalid, never echoing the value, for anything but decimal digits whose number fits a u32 and at most one lowercase ASCII letter, and for ids not unique and ascending, before any statement or authz call; a valid id (at most 11 bytes) is a bound jsonb value, never interpolated" }),
+        (key("tracker.syncDocument", "steps.id", External), Opaque { rationale: "a step id: tracker::documents::check_sync answers Invalid, never echoing the value, for anything but decimal digits without a leading zero whose number fits a u32 and at most one lowercase ASCII letter, and for ids not unique and ascending, before any statement or authz call; so a valid id is at most 11 bytes (ten digits and a letter), a bound jsonb value, never interpolated" }),
         (key("tracker.syncDocument", "steps.key", External), Opaque { rationale: "empty or an item key: tracker::documents::check_sync answers Invalid for anything but a project key (trackerapi::check_key), a dash and a positive decimal number (tracker::items::parse_key) before any statement or authz call; tracker.sync_document compares it with the step's task key as a bound jsonb value, never interpolated" }),
         (key("tracker.syncDocument", "steps.title", External), Validated { cap: trackerapi::MAX_TITLE_BYTES - 3, basis: "tracker validates the step title (1 byte up to MAX_TITLE_BYTES less the step id and \": \", the task title being \"<id>: <title>\") in tracker::documents::check_sync before its first pool, authz or directory call and answers Invalid over the cap; the cap shown is for a one-byte step id; the \"tracker sync document step title\" CapCase drives Items::sync_document itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
         (key("tracker.syncDocument", "title", External), Validated { cap: trackerapi::MAX_TITLE_BYTES, basis: "tracker validates the title (1 to MAX_TITLE_BYTES) in tracker::documents::check_sync before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker sync document title\" CapCase drives Items::sync_document itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
@@ -4039,6 +4039,16 @@ fn tracker() -> Entry {
                         credential: None,
                         proves: &[("tracker.syncDocument", "steps.title")],
                         probe: Arc::new(tracker::conformance::conformance_sync_document_step_title_rejected),
+                    },
+                    CapCase {
+                        name: "tracker sync document steps",
+                        cap: trackerapi::MAX_DOC_STEPS,
+                        exact: false,
+                        writer: None,
+                        credential: None,
+                        // A step count is no string input, so the inventory has no row for it to prove.
+                        proves: &[],
+                        probe: Arc::new(tracker::conformance::conformance_sync_document_steps_rejected),
                     },
                     CapCase {
                         name: "tracker record decision what",

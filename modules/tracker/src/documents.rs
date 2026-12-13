@@ -4,17 +4,19 @@
 use authzapi::Principal;
 use opsapi::Error;
 use trackerapi::{
-    DocStep, DocumentSynced, DOC_STATUSES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_SLUG_BYTES,
+    DocStep, DocumentSynced, DOC_STATUSES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_STEPS, MAX_SLUG_BYTES,
     MAX_TITLE_BYTES, WRITE,
 };
 
 use crate::document_store::{self, Synced, SyncWrite};
+use crate::item_store::Refusal;
 use crate::items::{check_handles, check_model, id_of, parse_key, purged, refused, MAY_NOT_WRITE};
 use crate::service::{holds, internal, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT};
 
 pub(crate) const MALFORMED_SLUG: &str =
     "slug: a lowercase letter or digit, then at most 255 lowercase letters, digits or dashes";
-pub(crate) const MALFORMED_STEP_ID: &str = "steps: a step id is digits and at most one lowercase letter";
+pub(crate) const MALFORMED_STEP_ID: &str = "steps: a step id is digits without a leading zero and at most one lowercase letter";
+pub(crate) const TASK_TYPE_ARCHIVED: &str = "steps: the item type task is archived; a step without a key needs it for its new task";
 pub(crate) const NEGATIVE_VERSION: &str = "expected_version: 0 for a new document, else the version the file was synced at";
 
 /// The arguments of [`trackerapi::Items::sync_document`] after the identity.
@@ -39,13 +41,14 @@ fn is_slug(slug: &str) -> bool {
         && bytes.iter().all(|b| allowed(b) || *b == b'-')
 }
 
-/// A step id as its order: the number and the letter (0 for none); `None` for no step id.
+/// A step id as its order: the number and the letter (0 for none); `None` for no step id. A leading zero is no step
+/// id, so one order has one spelling and a valid id is at most 11 bytes.
 fn step_order(id: &str) -> Option<(u32, u8)> {
     let (digits, letter) = match id.as_bytes().last() {
         Some(b) if b.is_ascii_lowercase() => (&id[..id.len() - 1], *b),
         _ => (id, 0),
     };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if digits.is_empty() || (digits.len() > 1 && digits.starts_with('0')) || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok().map(|n| (n, letter))
@@ -59,6 +62,9 @@ fn step_range(body: &str, step: &DocStep) -> Option<(usize, usize)> {
 }
 
 fn check_steps(body: &str, steps: &[DocStep]) -> Result<(), Error> {
+    if steps.len() > MAX_DOC_STEPS {
+        return Err(Error::invalid(format!("steps: at most {MAX_DOC_STEPS}")));
+    }
     let mut previous: Option<(&str, (u32, u8))> = None;
     let mut ranges = Vec::with_capacity(steps.len());
     for step in steps {
@@ -74,7 +80,7 @@ fn check_steps(body: &str, steps: &[DocStep]) -> Result<(), Error> {
             return Err(Error::invalid(format!("steps: the key of step {id} is not an item key")));
         }
         // The task's title is "<id>: <title>".
-        let title_cap = MAX_TITLE_BYTES - id.len() - 2;
+        let title_cap = MAX_TITLE_BYTES.saturating_sub(id.len() + 2);
         if step.title.is_empty() || step.title.len() > title_cap {
             return Err(Error::invalid(format!("steps: the title of step {id} is 1 to {title_cap} bytes")));
         }
@@ -167,6 +173,8 @@ impl Projects {
                 let live = if live.is_empty() { "none".to_string() } else { live };
                 return Err(Error::invalid(format!("doc_type: not one of {live}")));
             }
+            // Only a keyless step's new task checks the vocabulary, and only its type.
+            Synced::Refused { what: Refusal::Type, .. } => return Err(Error::invalid(TASK_TYPE_ARCHIVED)),
             Synced::Refused { what, live } => return Err(refused(what, &live)),
             Synced::Range(id) => {
                 return Err(Error::invalid(format!("steps: the text of step {id} is not a range of the body on character boundaries")))

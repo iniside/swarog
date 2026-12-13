@@ -791,7 +791,8 @@ pub trait Items: Send + Sync {
     ///
     /// Invalid before any I/O: a `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]), a `status` not one of
     /// [`crate::DOC_STATUSES`], a `title` empty or over [`MAX_TITLE_BYTES`], a `body` over
-    /// [`crate::MAX_DOC_BODY_BYTES`], step ids malformed, repeated or not ascending, a step key that is no item
+    /// [`crate::MAX_DOC_BODY_BYTES`], more than [`crate::MAX_DOC_STEPS`] steps, step ids malformed (a leading zero
+    /// included), repeated or not ascending, a step key that is no item
     /// key, a step title empty or over [`MAX_TITLE_BYTES`] with its id prefix, a step range outside the body, off
     /// a character boundary, over [`MAX_BODY_BYTES`] or overlapping another, and `on_behalf_of` and `model` as
     /// at [`Self::create_item`]. A `doc_type` that is no live type is Invalid naming the live ones.

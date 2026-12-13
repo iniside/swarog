@@ -5,11 +5,11 @@
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 use trackerapi::{
-    DocStep, DocumentSynced, Items, StepTask, CONTRIBUTOR_ROLE, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_HANDLE_BYTES, MAX_MODEL_BYTES,
-    VIEWER_ROLE,
+    DocStep, DocumentSynced, Items, StepTask, CONTRIBUTOR_ROLE, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_STEPS, MAX_HANDLE_BYTES,
+    MAX_MODEL_BYTES, VIEWER_ROLE,
 };
 
-use crate::documents::{MALFORMED_SLUG, MALFORMED_STEP_ID, NEGATIVE_VERSION, SyncDocument};
+use crate::documents::{MALFORMED_SLUG, MALFORMED_STEP_ID, NEGATIVE_VERSION, SyncDocument, TASK_TYPE_ARCHIVED};
 use crate::items::MAY_NOT_WRITE;
 use crate::service::UNKNOWN_PROJECT;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
@@ -94,6 +94,13 @@ async fn every_input_rule_is_refused_with_its_field() {
         ("two letters", Box::new(|d| d.steps[0].id = "1ab".into()), MALFORMED_STEP_ID.into()),
         ("empty id", Box::new(|d| d.steps[0].id = String::new()), MALFORMED_STEP_ID.into()),
         ("huge id", Box::new(|d| d.steps[0].id = "99999999999".into()), MALFORMED_STEP_ID.into()),
+        ("leading zero", Box::new(|d| d.steps[0].id = "01".into()), MALFORMED_STEP_ID.into()),
+        ("zero padded", Box::new(|d| d.steps[0].id = format!("{}1", "0".repeat(299))), MALFORMED_STEP_ID.into()),
+        (
+            "too many steps",
+            Box::new(move |d| d.steps = (1..=MAX_DOC_STEPS + 1).map(|n| step(&n.to_string(), "", "t", 0, 0)).collect()),
+            format!("steps: at most {MAX_DOC_STEPS}"),
+        ),
         (
             "repeated id",
             Box::new(|d| d.steps = vec![step("1", "", "A", 0, 1), step("1", "", "B", 2, 3)]),
@@ -174,6 +181,10 @@ async fn every_input_rule_is_refused_with_its_field() {
     d.slug = String::new();
     assert_refused(sync(&f, ALICE, d).await, Status::Invalid, MALFORMED_SLUG);
     assert_eq!(documents(&pool).await, 0);
+    // At the step cap the checks pass: an unknown project answers NotFound. Step 0 is a step id.
+    let mut d = doc("NOPE");
+    d.steps = (0..MAX_DOC_STEPS).map(|n| step(&n.to_string(), "", "t", 0, 0)).collect();
+    assert_refused(sync(&f, ALICE, d).await, Status::NotFound, UNKNOWN_PROJECT);
     // Adjacent texts and an empty one at a boundary pass, as does a step title at its cap.
     let mut d = doc("SWG");
     d.steps = vec![step("1", "", "A", 0, 10), step("2", "", "B", 10, 10), step("2a", "", &"t".repeat(251), 10, 12)];
@@ -280,4 +291,16 @@ async fn the_body_links_the_keys_it_names_outside_its_step_headings() {
     .await
     .unwrap();
     assert_eq!(linked, ["SWG-1"]);
+}
+
+#[tokio::test]
+async fn an_archived_task_type_refuses_a_keyless_step_naming_the_type() {
+    let f = fixture().await;
+    let pool = pool().await;
+    f.create(ALICE, "SWG", false).await.unwrap();
+    sqlx::query("UPDATE tracker.types SET archived = true WHERE name = 'task'").execute(&pool).await.unwrap();
+    let got = sync(&f, ALICE, doc("SWG")).await;
+    sqlx::query("UPDATE tracker.types SET archived = false WHERE name = 'task'").execute(&pool).await.unwrap();
+    assert_refused(got, Status::Invalid, TASK_TYPE_ARCHIVED);
+    assert_eq!(documents(&pool).await, 0);
 }

@@ -734,6 +734,17 @@ pub fn conformance_sync_document_step_title_rejected(len: usize) -> bool {
     })
 }
 
+/// `trackerapi::MAX_DOC_STEPS`, through `Items::sync_document` with `len` steps `1`, `2`…, each an empty text at the
+/// start of the body.
+#[doc(hidden)]
+pub fn conformance_sync_document_steps_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| {
+        d.steps = (1..=len)
+            .map(|n| trackerapi::DocStep { id: n.to_string(), key: String::new(), title: "t".into(), start: 0, end: 0 })
+            .collect()
+    })
+}
+
 /// `Items::record_decision` on `NO_ITEM` with one field set by `set`; every other field passes its cap.
 fn record_decision_rejected(set: impl FnOnce(&mut RecordDecision)) -> bool {
     let mut write = RecordDecision {
