@@ -20,7 +20,7 @@ fn fragment(flags: u32, payload: &[u8], size: u64) -> Fragment {
     Fragment { flags, size_payload: payload.len() as u32, size_content: size }
 }
 
-async fn client_over(fake: &FakeLore) -> LoreClient {
+pub(super) async fn client_over(fake: &FakeLore) -> LoreClient {
     fake.state.lock().unwrap().accept = Some("t1".into());
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();

@@ -2345,6 +2345,7 @@ mod leader;
 mod locks;
 mod lore_client;
 mod members;
+mod metadata;
 mod prune;
 mod reconcile;
 mod revisions;

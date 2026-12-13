@@ -50,6 +50,7 @@ use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Streaming};
 
 use crate::bridge::{Bridge, BridgeConfig, HealthTarget, Secret};
+use crate::metadata;
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
@@ -329,6 +330,35 @@ impl LoreClient {
     pub(crate) async fn fetch_blob(&self, repository: &RepositoryId, hash: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
         let mut blobs = self.fetch_blobs(repository, &[hash.to_vec()]).await?;
         Ok(blobs.pop().flatten())
+    }
+
+    /// The commit message of each revision metadata blob of `hashes`, in their order, read over one
+    /// [`Self::fetch_blobs`] stream. A message is `None` when its metadata names none, is the zero
+    /// hash (empty metadata, stored as no blob, never asked for), cannot be fetched or does not
+    /// decode ([`metadata::message`]); a failed fetch gives `None` for every hash, so a caller never
+    /// fails on a message. Each failure is logged.
+    pub(crate) async fn revision_messages(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>> {
+        let stored: Vec<Vec<u8>> = hashes.iter().filter(|hash| hash.iter().any(|b| *b != 0)).cloned().collect();
+        let mut blobs = match self.fetch_blobs(repository, &stored).await {
+            Ok(blobs) => blobs.into_iter(),
+            Err(e) => {
+                tracing::warn!(repository = %to_hex(repository), "lore: revision metadata not fetched: {e:#}");
+                return vec![None; hashes.len()];
+            }
+        };
+        hashes
+            .iter()
+            .map(|hash| {
+                if hash.iter().all(|b| *b == 0) {
+                    return None;
+                }
+                let blob = blobs.next().flatten()?;
+                metadata::message(&blob).unwrap_or_else(|e| {
+                    tracing::warn!(hash = %to_hex(hash), "lore: revision metadata lore cannot read: {e}");
+                    None
+                })
+            })
+            .collect()
     }
 
     /// The content of each blob of `hashes`, in their order, read over one `Get` stream with an

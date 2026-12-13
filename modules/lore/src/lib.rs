@@ -99,6 +99,7 @@ mod grpc;
 mod leader;
 mod locks;
 mod members;
+mod metadata;
 mod prune;
 mod reconcile;
 mod revisions;
