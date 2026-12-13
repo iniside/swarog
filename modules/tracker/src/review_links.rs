@@ -142,7 +142,7 @@ async fn carry_tx(conn: &mut PgConnection, e: &reviewevents::Merged, text: &str)
     .bind(&e.target_branch)
     .execute(&mut *conn)
     .await?;
-    let merge_request = [PushedRevision { signature: e.merge_request_id.clone(), message: text.to_string() }];
+    let merge_request = [PushedRevision { signature: e.merge_request_id.clone(), message: text.to_string(), ..PushedRevision::default() }];
     let (refs, keys, ns) = closing_refs(&merge_request);
     record_tx(conn, &e.repository, &e.target_branch, &refs, &keys, &ns).await.map(drop)
 }
@@ -159,7 +159,7 @@ async fn merged_tx(conn: &mut PgConnection, e: &reviewevents::Merged, text: &str
         }
         return Ok(());
     }
-    let merge_request = [PushedRevision { signature: e.merge_request_id.clone(), message: text.to_string() }];
+    let merge_request = [PushedRevision { signature: e.merge_request_id.clone(), message: text.to_string(), ..PushedRevision::default() }];
     let (refs, keys, ns) = closing_refs(&merge_request);
     record_tx(conn, &e.repository, &e.source_branch, &refs, &keys, &ns).await?;
     let Some(closer) = closer else {

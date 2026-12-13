@@ -105,7 +105,7 @@ fn work_push(message: &str) -> loreevents::BranchPushed {
         pushed_by: Some(ALICE.into()),
         revision_number: None,
         first_push: false,
-        revisions: vec![PushedRevision { signature: SIG1.into(), message: message.into() }],
+        revisions: vec![PushedRevision { signature: SIG1.into(), message: message.into(), ..PushedRevision::default() }],
         revisions_truncated: false,
         on_default_branch: false,
     }

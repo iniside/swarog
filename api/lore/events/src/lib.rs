@@ -71,13 +71,33 @@ pub const MAX_MESSAGE_BYTES: usize = 1024;
 /// One revision a push put on a branch.
 ///
 /// Evolve additively — see [`BranchPushed`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushedRevision {
     /// The revision's signature, lowercase hex.
     pub signature: String,
     /// Its commit message, at most [`MAX_MESSAGE_BYTES`]; empty when it has none or it was not read
-    /// (`revisions_truncated` is set then).
+    /// (`revisions_truncated` is set then). A longer message keeps its last paragraph (its
+    /// trailers) when that paragraph is at most half the limit, and loses the end of the body
+    /// before it; otherwise it keeps its start.
     pub message: String,
+    /// When the revision was committed, in microseconds since the epoch (Lore stores milliseconds);
+    /// `None` when its metadata holds no timestamp, it was not read, or the event predates the field.
+    #[serde(default)]
+    pub committed_at: Option<i64>,
+    /// Lore's `committed-by`, as the Lore client stamped it at commit. Declared, never verified, and
+    /// not necessarily a swarog user id; never use it for authorization (`pushed_by` of the event is
+    /// the verified actor).
+    #[serde(default)]
+    pub committed_by: Option<String>,
+    /// Lore's `created-by`, the origin of the work: set by the caller, or by the Lore client to the
+    /// committer when unset. Declared, never verified, like `committed_by`.
+    #[serde(default)]
+    pub created_by: Option<String>,
+    /// Whether lore read the revision's metadata (true too for empty metadata); `false` for a
+    /// metadata blob that could not be read, whose fields are then empty, and for an event from
+    /// before the field.
+    #[serde(default)]
+    pub metadata_read: bool,
 }
 
 /// A branch was seen for the first time, at `head`.
@@ -201,7 +221,14 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 pushed_by: Some("user-1".to_string()),
                 revision_number: Some(7),
                 first_push: true,
-                revisions: vec![PushedRevision { signature: "bb".repeat(32), message: "Fix the door".to_string() }],
+                revisions: vec![PushedRevision {
+                    signature: "bb".repeat(32),
+                    message: "Fix the door\n\nTask: TRK-12".to_string(),
+                    committed_at: Some(1_765_630_000_000_000),
+                    committed_by: Some("user-1".to_string()),
+                    created_by: Some("user-1".to_string()),
+                    metadata_read: true,
+                }],
                 revisions_truncated: true,
                 on_default_branch: true,
             })
@@ -235,7 +262,12 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 head: "aa".repeat(32),
                 pushed_by: Some("user-1".to_string()),
                 seeded: true,
-                revisions: vec![PushedRevision { signature: "aa".repeat(32), message: "Start the level".to_string() }],
+                revisions: vec![PushedRevision {
+                    signature: "aa".repeat(32),
+                    message: "Start the level".to_string(),
+                    metadata_read: true,
+                    ..PushedRevision::default()
+                }],
                 revisions_truncated: true,
                 on_default_branch: true,
             })
@@ -308,7 +340,7 @@ mod tests {
             head: "aa".repeat(32),
             pushed_by: Some("user-1".into()),
             seeded: true,
-            revisions: vec![PushedRevision { signature: "aa".repeat(32), message: "Start".into() }],
+            revisions: vec![PushedRevision { signature: "aa".repeat(32), message: "Start".into(), ..PushedRevision::default() }],
             revisions_truncated: true,
             on_default_branch: true,
         };
@@ -345,7 +377,7 @@ mod tests {
             pushed_by: Some("user-1".into()),
             revision_number: Some(3),
             first_push: true,
-            revisions: vec![PushedRevision { signature: "bb".repeat(32), message: "Fix".into() }],
+            revisions: vec![PushedRevision { signature: "bb".repeat(32), message: "Fix".into(), ..PushedRevision::default() }],
             revisions_truncated: true,
             on_default_branch: true,
         };
@@ -367,5 +399,25 @@ mod tests {
             ..pushed
         };
         assert_eq!(read, want, "a payload from before the fields is no first push and carries no revisions");
+    }
+    #[test]
+    fn a_pushed_revision_round_trips_its_metadata_and_reads_an_older_one_as_unread() {
+        let revision = PushedRevision {
+            signature: "cc".repeat(32),
+            message: "Fix\n\nTask: TRK-3".into(),
+            committed_at: Some(1_765_630_000_123_000),
+            committed_by: Some("committer".into()),
+            created_by: Some("creator".into()),
+            metadata_read: true,
+        };
+        let json = serde_json::to_value(&revision).unwrap();
+        assert_eq!(json["committed_at"], 1_765_630_000_123_000i64);
+        assert_eq!(serde_json::from_value::<PushedRevision>(json).unwrap(), revision);
+
+        let older = serde_json::json!({"signature": "cc".repeat(32), "message": "Fix"});
+        let read: PushedRevision = serde_json::from_value(older).unwrap();
+        let want = PushedRevision { signature: "cc".repeat(32), message: "Fix".into(), ..PushedRevision::default() };
+        assert_eq!(read, want, "a revision from before the fields has no metadata and was not read");
+        assert!(!read.metadata_read);
     }
 }

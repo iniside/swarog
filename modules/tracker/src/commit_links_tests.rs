@@ -23,7 +23,7 @@ async fn pool() -> PgPool {
 }
 
 fn rev(signature: &str, message: &str) -> PushedRevision {
-    PushedRevision { signature: signature.into(), message: message.into() }
+    PushedRevision { signature: signature.into(), message: message.into(), ..PushedRevision::default() }
 }
 
 fn pushed(repository: &str, revisions: Vec<PushedRevision>, truncated: bool, by: Option<&str>) -> loreevents::BranchPushed {

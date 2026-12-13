@@ -27,6 +27,7 @@ use tokio::sync::Semaphore;
 use crate::ancestry::{Budget, Signature, NONE};
 use crate::client::Revision;
 use crate::event_log::{record, Row};
+use crate::metadata::Meta;
 use crate::service::to_hex;
 use crate::store::RepositoryId;
 
@@ -97,9 +98,9 @@ pub(crate) trait LoreReads: Send + Sync {
         max: usize,
         budget: &mut Budget,
     ) -> (Vec<Revision>, bool);
-    /// The commit message of each revision metadata blob of `hashes`, in their order, `None` for
-    /// one that cannot be read; never fails.
-    async fn revision_messages(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>>;
+    /// The metadata of each revision metadata blob of `hashes`, in their order, `None` for one
+    /// that cannot be read; never fails.
+    async fn revision_metadata(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<Meta>>;
     /// The id of `repository`'s default branch, `None` when Lore names none or knows no such
     /// repository.
     async fn default_branch_id(&self, repository: &RepositoryId) -> anyhow::Result<Option<Vec<u8>>>;
@@ -280,9 +281,9 @@ struct Walked {
 
 /// Walks each branch whose head differs from `known` and that `walked` lacks: `head`'s first-parent
 /// line down to the known head, for a new branch to its fork point (the whole line without one), at
-/// most [`MAX_PUSHED_REVISIONS`] each, spending `budget`; then reads the messages of every revision it
-/// walked in one batch. A head or stop that is no signature, a walk cut short and a message not read
-/// leave what was read, truncated.
+/// most [`MAX_PUSHED_REVISIONS`] each, spending `budget`; then reads the metadata of every revision it
+/// walked in one batch. A head or stop that is no signature, a walk cut short and a stored metadata
+/// blob not read leave what was read, truncated; a blob read with no message is not truncated.
 async fn walk(
     reads: &dyn LoreReads,
     repository: &RepositoryId,
@@ -313,13 +314,13 @@ async fn walk(
         fresh.push((key, line, truncated));
     }
     let hashes: Vec<Vec<u8>> = fresh.iter().flat_map(|(_, line, _)| line.iter().map(|revision| revision.metadata.clone())).collect();
-    let mut messages = if hashes.is_empty() {
+    let mut metadata = if hashes.is_empty() {
         Vec::new()
     } else {
-        match tokio::time::timeout_at(budget.deadline, reads.revision_messages(repository, &hashes)).await {
-            Ok(messages) => messages,
+        match tokio::time::timeout_at(budget.deadline, reads.revision_metadata(repository, &hashes)).await {
+            Ok(metadata) => metadata,
             Err(_) => {
-                tracing::warn!(repository = %to_hex(repository), "lore: revision messages read past the reconcile's deadline");
+                tracing::warn!(repository = %to_hex(repository), "lore: revision metadata read past the reconcile's deadline");
                 vec![None; hashes.len()]
             }
         }
@@ -329,28 +330,73 @@ async fn walk(
         let revisions = line
             .into_iter()
             .map(|revision| {
-                let message = messages.next().flatten();
-                // A stored metadata blob whose message did not come back is a read that failed.
-                if message.is_none() && revision.metadata.iter().any(|b| *b != 0) {
+                let meta = metadata.next().flatten();
+                // A stored metadata blob that did not come back is a read that failed; the zero hash
+                // is empty metadata, read without asking.
+                let stored = revision.metadata.iter().any(|b| *b != 0);
+                if meta.is_none() && stored {
                     truncated = true;
                 }
-                PushedRevision { signature: to_hex(&revision.signature), message: cut(message.unwrap_or_default()) }
+                let metadata_read = meta.is_some() || !stored;
+                let meta = meta.unwrap_or_default();
+                PushedRevision {
+                    signature: to_hex(&revision.signature),
+                    message: cut(meta.message.unwrap_or_default()),
+                    committed_at: meta.timestamp.and_then(|ms| i64::try_from(ms).ok()?.checked_mul(1000)),
+                    committed_by: meta.committed_by,
+                    created_by: meta.created_by,
+                    metadata_read,
+                }
             })
             .collect();
         walked.insert(key, Walked { revisions, truncated });
     }
 }
 
-/// `message` cut to [`MAX_MESSAGE_BYTES`] on a char boundary.
+/// `message` cut to [`MAX_MESSAGE_BYTES`]. A longer message whose last paragraph (the text after
+/// its last blank line, trailing whitespace trimmed first) is at most half the limit keeps that
+/// paragraph, so its trailers survive, and the body before it is cut on a char boundary to fit; any
+/// other long message keeps its start, cut on a char boundary.
 pub(crate) fn cut(mut message: String) -> String {
-    if message.len() > MAX_MESSAGE_BYTES {
-        let mut end = MAX_MESSAGE_BYTES;
-        while !message.is_char_boundary(end) {
-            end -= 1;
-        }
-        message.truncate(end);
+    if message.len() <= MAX_MESSAGE_BYTES {
+        return message;
     }
+    let trimmed = message.trim_end();
+    if let Some((body_end, last)) = last_paragraph(trimmed) {
+        if last.len() <= MAX_MESSAGE_BYTES / 2 {
+            let body = trimmed[..body_end].trim_end();
+            let room = MAX_MESSAGE_BYTES - last.len() - 2;
+            let kept = &body[..floor_boundary(body, room.min(body.len()))];
+            return format!("{kept}\n\n{last}");
+        }
+    }
+    message.truncate(floor_boundary(&message, MAX_MESSAGE_BYTES));
     message
+}
+
+/// The end of the text before `text`'s last blank line and the paragraph after it, `None` when
+/// it has no blank line before a non-blank one.
+fn last_paragraph(text: &str) -> Option<(usize, &str)> {
+    let mut start = 0;
+    let mut found = None;
+    for line in text.split_inclusive('\n') {
+        let end = start + line.len();
+        if line.trim().is_empty() {
+            found = Some((start, end));
+        }
+        start = end;
+    }
+    let (blank_start, blank_end) = found?;
+    let last = &text[blank_end..];
+    (!last.trim().is_empty()).then(|| (blank_start, last))
+}
+
+/// The largest char boundary of `text` at or below `at`.
+fn floor_boundary(text: &str, mut at: usize) -> usize {
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
 }
 
 /// What a try read before its transaction, for the events it emits.

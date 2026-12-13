@@ -4,6 +4,7 @@
 //! or a known head the transaction sees moved; and whether the branch is the default one.
 
 use super::*;
+use crate::metadata::Meta;
 use crate::reconcile::{cut, RECONCILE_REVISIONS};
 use loreevents::{MAX_MESSAGE_BYTES, MAX_PUSHED_REVISIONS};
 
@@ -248,4 +249,112 @@ fn a_long_message_is_cut_on_a_char_boundary() {
     assert_eq!(cut.len(), MAX_MESSAGE_BYTES - 1, "the second byte of an é is past the limit");
     assert!(long.starts_with(&cut));
     assert_eq!(crate::reconcile::cut("short".into()), "short");
+}
+
+#[tokio::test]
+async fn a_push_carries_each_revisions_metadata_and_a_blob_without_a_message_is_not_truncated() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    let reads = FakeReads::default();
+    reads.set_branches(vec![at(MAIN, "main", 0)]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    reads.line(0, 2);
+    {
+        let mut metadata = reads.metadata.lock().unwrap();
+        let full = Meta {
+            message: Some("Fix\n\nTask: TRK-1".into()),
+            timestamp: Some(1_765_630_000_123),
+            created_by: Some("creator".into()),
+            committed_by: Some("committer".into()),
+        };
+        metadata.insert(sig(2).to_vec(), full);
+        metadata.insert(sig(1).to_vec(), Meta { committed_by: Some("committer".into()), ..Meta::default() });
+    }
+    reads.set_branches(vec![at(MAIN, "main", 2)]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+
+    let pushed = &last(&pool, &id, 1).await[0];
+    assert_eq!(pushed.1["revisions_truncated"], false, "a blob read with no message is not a failed read");
+    let revisions: Vec<loreevents::PushedRevision> = serde_json::from_value(pushed.1["revisions"].clone()).unwrap();
+    let want = vec![
+        loreevents::PushedRevision {
+            signature: to_hex(&sig(2)),
+            message: "Fix\n\nTask: TRK-1".into(),
+            committed_at: Some(1_765_630_000_123_000),
+            committed_by: Some("committer".into()),
+            created_by: Some("creator".into()),
+            metadata_read: true,
+        },
+        loreevents::PushedRevision {
+            signature: to_hex(&sig(1)),
+            committed_by: Some("committer".into()),
+            metadata_read: true,
+            ..Default::default()
+        },
+    ];
+    assert_eq!(revisions, want, "milliseconds become microseconds");
+}
+
+#[tokio::test]
+async fn an_unread_blob_carries_metadata_read_false() {
+    let _serial = SERIAL.lock().await;
+    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let inserted = Inserted::new(&pool);
+    let id = inserted.fresh().await;
+    insert_row(&inserted, &id).await;
+    let reads = FakeReads::default();
+    reads.set_branches(vec![at(MAIN, "main", 0)]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+    reads.line(0, 2);
+    reads.messages.lock().unwrap().remove(&sig(1).to_vec());
+    reads.set_branches(vec![at(MAIN, "main", 2)]);
+    reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
+
+    let pushed = &last(&pool, &id, 1).await[0];
+    assert_eq!(pushed.1["revisions_truncated"], true);
+    let read: Vec<bool> = pushed.1["revisions"].as_array().unwrap().iter().map(|r| r["metadata_read"].as_bool().unwrap()).collect();
+    assert_eq!(read, [true, false]);
+}
+
+/// A body of `n` bytes of `unit` (repeated whole), a blank line and `trailers`.
+fn with_trailers(unit: &str, n: usize, trailers: &str) -> String {
+    format!("{}\n\n{trailers}", unit.repeat(n / unit.len()))
+}
+
+#[test]
+fn a_long_message_keeps_its_trailer_paragraph() {
+    let trailers = "Task: TRK-12\nAgent: core-implementer\nCo-Authored-By: Claude <noreply@anthropic.com>";
+    let long = with_trailers("body line\n", 3 * 1024, trailers);
+    let kept = cut(long.clone());
+    assert!(kept.len() <= MAX_MESSAGE_BYTES, "{}", kept.len());
+    assert!(kept.ends_with(&format!("\n\n{trailers}")), "the last paragraph is whole: {kept:?}");
+    assert!(long.starts_with(kept.split("\n\n").next().unwrap()), "the body keeps its start");
+    assert_eq!(kept.len(), MAX_MESSAGE_BYTES, "the body fills the room left");
+
+    let trailing = format!("{long}\n\n  \n\t\n");
+    assert_eq!(cut(trailing), kept, "trailing blank lines are trimmed first");
+}
+
+#[test]
+fn a_long_message_with_no_blank_line_or_a_long_last_paragraph_keeps_its_start() {
+    let flat = "x".repeat(3 * 1024);
+    assert_eq!(cut(flat.clone()), flat[..MAX_MESSAGE_BYTES]);
+    let big_last = with_trailers("body ", 2048, &"t".repeat(MAX_MESSAGE_BYTES / 2 + 1));
+    assert_eq!(cut(big_last.clone()), big_last[..MAX_MESSAGE_BYTES], "a last paragraph over half the limit");
+    let half = with_trailers("body ", 2048, &"t".repeat(MAX_MESSAGE_BYTES / 2));
+    assert!(cut(half).ends_with(&"t".repeat(MAX_MESSAGE_BYTES / 2)), "exactly half the limit is kept");
+}
+
+#[test]
+fn a_kept_trailer_cuts_the_body_on_a_char_boundary() {
+    let trailers = "Task: TRK-7";
+    let long = with_trailers("é", 4 * 1024, trailers);
+    let kept = cut(long);
+    let room = MAX_MESSAGE_BYTES - trailers.len() - 2;
+    let body = kept.strip_suffix(&format!("\n\n{trailers}")).unwrap();
+    assert_eq!(body.len(), room - room % 2, "the body ends on a whole é");
+    assert!(body.chars().all(|c| c == 'é'));
 }

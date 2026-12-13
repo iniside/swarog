@@ -51,7 +51,7 @@ use tonic::{Code, Request, Streaming};
 
 use crate::ancestry::{self, Budget, Signature};
 use crate::bridge::{Bridge, BridgeConfig, HealthTarget, Secret};
-use crate::metadata;
+use crate::metadata::{self, Meta};
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
 use crate::service::to_hex;
 use crate::store::RepositoryId;
@@ -334,12 +334,12 @@ impl LoreClient {
         Ok(blobs.pop().flatten())
     }
 
-    /// The commit message of each revision metadata blob of `hashes`, in their order, read over one
-    /// [`Self::fetch_blobs`] stream. A message is `None` when its metadata names none, is the zero
-    /// hash (empty metadata, stored as no blob, never asked for), cannot be fetched or does not
-    /// decode ([`metadata::message`]); a failed fetch gives `None` for every hash, so a caller never
-    /// fails on a message. Each failure is logged.
-    pub(crate) async fn revision_messages(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>> {
+    /// The metadata of each revision metadata blob of `hashes`, in their order, read over one
+    /// [`Self::fetch_blobs`] stream. The zero hash (empty metadata, stored as no blob, never asked
+    /// for) and a blob with no entries are an empty [`Meta`]; one is `None` when its blob cannot be
+    /// fetched or does not decode ([`metadata::decode`]); a failed fetch gives `None` for every
+    /// hash, so a caller never fails on metadata. Each failure is logged.
+    pub(crate) async fn revision_metadata(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<Meta>> {
         let stored: Vec<Vec<u8>> = hashes.iter().filter(|hash| hash.iter().any(|b| *b != 0)).cloned().collect();
         let mut blobs = match self.fetch_blobs(repository, &stored).await {
             Ok(blobs) => blobs.into_iter(),
@@ -352,13 +352,16 @@ impl LoreClient {
             .iter()
             .map(|hash| {
                 if hash.iter().all(|b| *b == 0) {
-                    return None;
+                    return Some(Meta::default());
                 }
                 let blob = blobs.next().flatten()?;
-                metadata::message(&blob).unwrap_or_else(|e| {
-                    tracing::warn!(hash = %to_hex(hash), "lore: revision metadata lore cannot read: {e}");
-                    None
-                })
+                match metadata::decode(&blob) {
+                    Ok(meta) => Some(meta.unwrap_or_default()),
+                    Err(e) => {
+                        tracing::warn!(hash = %to_hex(hash), "lore: revision metadata lore cannot read: {e}");
+                        None
+                    }
+                }
             })
             .collect()
     }
@@ -534,8 +537,8 @@ impl LoreReads for LoreClient {
         ancestry::first_parent_line(self, repository, head, stop_at, max, budget).await
     }
 
-    async fn revision_messages(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>> {
-        LoreClient::revision_messages(self, repository, hashes).await
+    async fn revision_metadata(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<Meta>> {
+        LoreClient::revision_metadata(self, repository, hashes).await
     }
 
     async fn default_branch_id(&self, repository: &RepositoryId) -> anyhow::Result<Option<Vec<u8>>> {

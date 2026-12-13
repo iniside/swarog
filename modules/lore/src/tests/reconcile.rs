@@ -5,6 +5,7 @@
 use super::*;
 use crate::ancestry::{Budget, Signature, NONE};
 use crate::client::Revision;
+use crate::metadata::Meta;
 use crate::reconcile::{
     reconcile, reconcile_within, Branch, Hint, Lock, LoreReads, Reconciled, CONCURRENT_RECONCILES, TRIES,
 };
@@ -41,6 +42,9 @@ struct FakeReads {
     parents: Mutex<HashMap<Signature, Signature>>,
     /// The message of each revision, by its metadata hash, which the fake takes as its signature.
     messages: Mutex<HashMap<Vec<u8>, String>>,
+    /// The whole metadata of a revision, by its metadata hash; it takes precedence over `messages`.
+    /// A hash in neither is metadata that could not be read.
+    metadata: Mutex<HashMap<Vec<u8>, Meta>>,
     /// Every message read answers `None`, as a failed fetch does.
     fail_messages: AtomicBool,
     /// The id `default_branch_id` answers.
@@ -139,12 +143,17 @@ impl LoreReads for FakeReads {
         (line, truncated)
     }
 
-    async fn revision_messages(&self, _: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<String>> {
+    async fn revision_metadata(&self, _: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<Meta>> {
         if self.fail_messages.load(Ordering::SeqCst) {
             return vec![None; hashes.len()];
         }
-        let messages = self.messages.lock().unwrap();
-        hashes.iter().map(|hash| messages.get(hash).cloned()).collect()
+        let (metadata, messages) = (self.metadata.lock().unwrap(), self.messages.lock().unwrap());
+        hashes
+            .iter()
+            .map(|hash| {
+                metadata.get(hash).cloned().or_else(|| messages.get(hash).map(|m| Meta { message: Some(m.clone()), ..Meta::default() }))
+            })
+            .collect()
     }
 
     async fn default_branch_id(&self, _: &RepositoryId) -> anyhow::Result<Option<Vec<u8>>> {
