@@ -209,26 +209,31 @@ pub(crate) async fn comments(pipe: &Pipe, item: &str) -> Result<(Vec<CommentRow>
 }
 
 /// The links of the item `item` keyed `key`, both ways, whose other end `scope` reads, oldest first, at
-/// most [`MAX_SHOWN`], and whether more such exist. A link to an external value is always shown.
+/// most [`MAX_SHOWN`], and whether more such exist. A link to an external value is always shown; an item end
+/// shows as its key, a document end as its slug, read through its project as an item end is.
 pub(crate) async fn links(pipe: &Pipe, item: &str, key: &str, scope: &Scope) -> Result<(Vec<LinkRow>, bool), Error> {
     let sql = "SELECT from_key, kind, to_kind, to_key, source, coalesce(source_ref, ''), created_by::text, \
                on_behalf_of::text, on_behalf_of_deleted, model, tracker.utc_text(created_at) FROM ( \
                  SELECT l.id, $2::text AS from_key, l.kind, l.to_kind, \
-                        CASE WHEN l.to_kind = 'item' THEN tp.key || '-' || ti.n ELSE l.to_id END AS to_key, \
+                        CASE l.to_kind WHEN 'item' THEN tp.key || '-' || ti.n WHEN 'document' THEN td.slug \
+                             ELSE l.to_id END AS to_key, \
                         l.source, l.source_ref, l.created_by, l.on_behalf_of, l.on_behalf_of_deleted, l.model, l.created_at \
                  FROM tracker.links l \
                  LEFT JOIN tracker.items ti ON ti.id = CASE WHEN l.to_kind = 'item' THEN l.to_id::uuid END \
-                 LEFT JOIN tracker.projects tp ON tp.id = ti.project_id \
+                 LEFT JOIN tracker.documents td ON td.id = CASE WHEN l.to_kind = 'document' THEN l.to_id::uuid END \
+                 LEFT JOIN tracker.projects tp ON tp.id = coalesce(ti.project_id, td.project_id) \
                  WHERE l.from_kind = 'item' AND l.from_id = $1 \
-                   AND (l.to_kind <> 'item' OR (tp.id IS NOT NULL \
+                   AND (l.to_kind NOT IN ('item', 'document') OR (tp.id IS NOT NULL \
                         AND tracker.project_readable(tp.granted, tp.public, tp.id, $3, $4::text[]::uuid[]))) \
                  UNION ALL \
-                 SELECT l.id, fp.key || '-' || fi.n, l.kind, l.to_kind, $2::text, \
+                 SELECT l.id, CASE l.from_kind WHEN 'item' THEN fp.key || '-' || fi.n ELSE fd.slug END, \
+                        l.kind, l.to_kind, $2::text, \
                         l.source, l.source_ref, l.created_by, l.on_behalf_of, l.on_behalf_of_deleted, l.model, l.created_at \
                  FROM tracker.links l \
-                 JOIN tracker.items fi ON fi.id = l.from_id::uuid \
-                 JOIN tracker.projects fp ON fp.id = fi.project_id \
-                 WHERE l.to_kind = 'item' AND l.to_id = $1 AND l.from_kind = 'item' \
+                 LEFT JOIN tracker.items fi ON fi.id = CASE WHEN l.from_kind = 'item' THEN l.from_id::uuid END \
+                 LEFT JOIN tracker.documents fd ON fd.id = CASE WHEN l.from_kind = 'document' THEN l.from_id::uuid END \
+                 JOIN tracker.projects fp ON fp.id = coalesce(fi.project_id, fd.project_id) \
+                 WHERE l.to_kind = 'item' AND l.to_id = $1 AND l.from_kind IN ('item', 'document') \
                    AND tracker.project_readable(fp.granted, fp.public, fp.id, $3, $4::text[]::uuid[]) \
                ) shown ORDER BY created_at, id LIMIT $5";
     let rows = pipe

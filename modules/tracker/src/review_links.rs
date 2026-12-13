@@ -24,7 +24,7 @@ use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
 use loreevents::PushedRevision;
 use sqlx::PgConnection;
-use trackerapi::OBJECT_LORE_REVIEW;
+use trackerapi::{MAX_MENTIONS, OBJECT_LORE_REVIEW};
 
 use crate::commit_links::{apply_tx, closing, closing_refs, is_lore_id, record_tx, ref_links_tx, usable, writer, Closer};
 use crate::links::mentioned;
@@ -115,7 +115,7 @@ async fn link_tx(conn: &mut PgConnection, repository: &str, merge_request: &str,
         tracing::warn!(repository, id_len = merge_request.len(), "tracker: a merge request id no link can hold is not linked");
         return Ok(0);
     }
-    let (keys, ns) = mentioned(text);
+    let (keys, ns) = mentioned(text, MAX_MENTIONS);
     let refs = vec![merge_request.to_string(); keys.len()];
     ref_links_tx(conn, repository, OBJECT_LORE_REVIEW, "review", &refs, &keys, &ns, by).await
 }

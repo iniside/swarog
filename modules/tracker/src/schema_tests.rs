@@ -343,6 +343,7 @@ async fn migrate_refuses_a_check_that_does_not_admit_an_added_value() {
     let old = [
         ("commit", "CHECK (source IN ('manual', 'mention', 'discovered'))"),
         ("review", "CHECK (source IN ('manual', 'mention', 'discovered', 'commit'))"),
+        ("sync", "CHECK (source IN ('manual', 'mention', 'discovered', 'commit', 'review'))"),
     ];
     for (missing, check) in old {
         drop_schema(&pool).await;

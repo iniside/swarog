@@ -38,7 +38,7 @@ use crate::vocabulary_schema::VOCABULARY_DDL;
 /// `FOR NO KEY UPDATE`; it then locks the project's documents in id order, then its items in id order, then the
 /// links in id order: project, documents, items, links. Documents before items, each in id order, is the system
 /// order that `tracker.sync_document` and the purge sweep follow too.
-const SCHEMA_DDL: &str = r#"
+pub(crate) const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS tracker;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA tracker;
 DO $$
@@ -213,8 +213,11 @@ pub(crate) const ADDED_COLUMNS: [(&str, &str); 17] = [
 
 /// Values a CHECK admits since after its table's first release, as (table, constraint, value);
 /// `migrate` refuses a table whose constraint does not name one.
-pub(crate) const ADDED_CHECK_VALUES: [(&str, &str, &str); 2] =
-    [("links", "links_source_check", "commit"), ("links", "links_source_check", "review")];
+pub(crate) const ADDED_CHECK_VALUES: [(&str, &str, &str); 3] = [
+    ("links", "links_source_check", "commit"),
+    ("links", "links_source_check", "review"),
+    ("links", "links_source_check", "sync"),
+];
 
 /// Columns a key holds since after its table's first release, as (table, constraint, column);
 /// `migrate` refuses a table whose constraint lacks one, a missing constraint included.

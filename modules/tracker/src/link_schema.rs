@@ -1,9 +1,11 @@
 //! The comment and link tables and their writes. A link goes from an item to an item or to an
 //! external value (`to_id` an item's uuid as text, or the value as given); `trackerapi::LINK_PAIRS` in
-//! `links.rs` decides which pairs exist. One row per (from, kind, to), whatever wrote it: an
-//! automatic mention onto a row already there leaves that row. Every link change bumps the from
-//! item's version and writes a history row whose `changes` hold `{"links": [removed, added]}`, each a
-//! list of `tracker.link_entry` objects or null.
+//! `links.rs` decides which pairs exist. A link with a document end (`id` the document's uuid as text) is one
+//! of `trackerapi::DOC_LINK_PAIRS`, written by a document sync only. One row per (from, kind, to), whatever
+//! wrote it: an automatic mention onto a row already there leaves that row. Every link change of an item
+//! bumps the from item's version and writes a history row whose `changes` hold `{"links": [removed, added]}`,
+//! each a list of `tracker.link_entry` objects or null; a document's `addresses` links
+//! (`tracker.add_doc_mentions`) touch no item.
 //!
 //! Lock order of a write: the users, its item's project row `FOR KEY SHARE`, the item row, then the
 //! project rows of the items it links to `FOR KEY SHARE` in id order. `tracker.delete_project` takes its
@@ -30,7 +32,7 @@ CREATE TABLE IF NOT EXISTS tracker.links (
     kind         text        NOT NULL,
     to_kind      text        NOT NULL,
     to_id        text        NOT NULL CONSTRAINT links_to_id_check CHECK (octet_length(to_id) BETWEEN 1 AND 128),
-    source       text        NOT NULL CONSTRAINT links_source_check CHECK (source IN ('manual', 'mention', 'discovered', 'commit', 'review')),
+    source       text        NOT NULL CONSTRAINT links_source_check CHECK (source IN ('manual', 'mention', 'discovered', 'commit', 'review', 'sync')),
     source_ref   text,
     created_by   uuid,
     on_behalf_of uuid,
@@ -82,6 +84,47 @@ BEGIN
     SELECT jsonb_agg(tracker.link_entry('mentions', 'item', a.to_id, 'mention', p_ref) ORDER BY a.to_id) INTO v_added
     FROM added a;
     RETURN v_added;
+END;
+$$;
+
+-- Replaces the 'addresses' links of the document p_document that its body wrote (source 'mention') with one
+-- to every item keyed (p_keys[i], p_ns[i]) whose project is readable (`tracker.project_readable`); a link with
+-- another source stays. The caller holds the document row FOR UPDATE: documents lock before items, and this
+-- takes no item row lock, only the target projects FOR KEY SHARE in id order (as add_mentions does), then the
+-- document's addresses links FOR UPDATE in id order (as delete_project locks links). It writes no item_history
+-- and bumps no item's version. Answers the number of links added plus removed.
+CREATE OR REPLACE FUNCTION tracker.add_doc_mentions(
+    p_document uuid, p_keys text[], p_ns bigint[], p_all boolean, p_readable uuid[], p_actor uuid,
+    p_on_behalf_of uuid, p_model text)
+RETURNS integer
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_targets text[];
+    v_removed integer;
+    v_added integer;
+BEGIN
+    PERFORM 1 FROM tracker.projects p
+    WHERE p.key = ANY(coalesce(p_keys, '{}')) AND tracker.project_readable(p.granted, p.public, p.id, p_all, p_readable)
+    ORDER BY p.id FOR KEY SHARE;
+    SELECT coalesce(array_agg(i.id::text ORDER BY i.id), '{}') INTO v_targets
+    FROM unnest(p_keys, p_ns) AS k(key, n)
+    JOIN tracker.projects p ON p.key = k.key
+    JOIN tracker.items i ON i.project_id = p.id AND i.n = k.n
+    WHERE tracker.project_readable(p.granted, p.public, p.id, p_all, p_readable);
+    PERFORM 1 FROM tracker.links
+    WHERE from_kind = 'document' AND from_id = p_document::text AND kind = 'addresses'
+    ORDER BY id FOR UPDATE;
+    DELETE FROM tracker.links
+    WHERE from_kind = 'document' AND from_id = p_document::text AND kind = 'addresses' AND source = 'mention'
+      AND NOT (to_kind = 'item' AND to_id = ANY(v_targets));
+    GET DIAGNOSTICS v_removed = ROW_COUNT;
+    INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of, model)
+    SELECT gen_random_uuid(), 'document', p_document::text, 'addresses', 'item', t, 'mention', p_actor,
+           p_on_behalf_of, p_model
+    FROM unnest(v_targets) AS t
+    ON CONFLICT (from_kind, from_id, kind, to_kind, to_id) DO NOTHING;
+    GET DIAGNOSTICS v_added = ROW_COUNT;
+    RETURN v_added + v_removed;
 END;
 $$;
 

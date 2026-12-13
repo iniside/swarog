@@ -2,14 +2,15 @@
 //! text mentions and the scope of projects a caller reads. Each op checks its caps, reads the item
 //! (NotFound when unreadable), needs [`WRITE`] on its project, resolves `on_behalf_of` and, for an
 //! item at the other end, reads that item too (NotFound when unreadable), before its one statement
-//! (`link_schema.rs`). A mention links only items the writer reads, in the writing transaction.
+//! (`link_schema.rs`). A mention links only items the writer reads, in the writing transaction. The kinds of
+//! `DOC_LINK_PAIRS` are a document sync's own: link and unlink refuse them.
 
 use std::collections::{HashMap, HashSet};
 
 use authzapi::{Actions, Principal};
 use opsapi::Error;
 use trackerapi::{
-    Comment, Link, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS,
+    Comment, Link, DOC_LINK_PAIRS, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS,
     OBJECT_LORE_REVISION, READ,
     SOURCE_MANUAL, WRITE,
 };
@@ -24,7 +25,8 @@ use crate::service::{holds, internal, Projects};
 pub(crate) const LINK_EXISTS: &str = "tracker: the item already has this link";
 pub(crate) const NO_LINK: &str = "tracker: the item has no such link";
 pub(crate) const SELF_LINK: &str = "to: an item may not link to itself";
-pub(crate) const AUTOMATIC_LINK: &str = "kind: implemented-by is linked from pushes and merge requests only";
+pub(crate) const AUTOMATIC_LINK: &str =
+    "kind: implemented-by is linked from pushes and merge requests only, part-of and addresses by a document sync only";
 pub(crate) const REVISION_REF: &str =
     "to: a lore-revision is <repository>:<signature>, 32 and 64 lowercase hex digits";
 
@@ -39,13 +41,14 @@ pub(crate) struct LinkWrite {
 }
 
 /// The item keys `text` names, as project keys and numbers: a project key (`[A-Z]{2,10}`), a dash and
-/// a number, with no ASCII letter or digit on either side; the first [`MAX_MENTIONS`] distinct ones.
-pub(crate) fn mentioned(text: &str) -> (Vec<String>, Vec<i64>) {
+/// a number, with no ASCII letter or digit on either side; the first `cap` distinct ones ([`MAX_MENTIONS`] for
+/// an item's text, `trackerapi::MAX_DOC_MENTIONS` for a document body).
+pub(crate) fn mentioned(text: &str, cap: usize) -> (Vec<String>, Vec<i64>) {
     let bytes = text.as_bytes();
     let (mut keys, mut ns) = (Vec::new(), Vec::new());
     let mut seen = HashSet::new();
     let mut i = 0;
-    while i < bytes.len() && keys.len() < MAX_MENTIONS {
+    while i < bytes.len() && keys.len() < cap {
         if !bytes[i].is_ascii_uppercase() || (i > 0 && bytes[i - 1].is_ascii_alphanumeric()) {
             i += 1;
             continue;
@@ -96,6 +99,9 @@ fn allowed_pairs() -> String {
 fn check_link(write: &LinkWrite) -> Result<&'static str, Error> {
     if !LINK_KINDS.contains(&write.kind.as_str()) {
         return Err(Error::invalid(format!("kind: not one of {}", LINK_KINDS.join(", "))));
+    }
+    if DOC_LINK_PAIRS.iter().any(|(_, kind, _)| *kind == write.kind) {
+        return Err(Error::invalid(AUTOMATIC_LINK));
     }
     let to_kind = match write.to_kind.as_str() {
         "" => OBJECT_ITEM,
@@ -202,7 +208,7 @@ impl Projects {
 
     /// The item keys `text` mentions, with the scope they are kept to; no authz call without a key.
     pub(crate) async fn mentions(&self, caller: &Principal, held: &Actions, own: &str, text: &str) -> Result<Mentions, Error> {
-        let (keys, ns) = mentioned(text);
+        let (keys, ns) = mentioned(text, MAX_MENTIONS);
         if keys.is_empty() {
             return Ok(Mentions::default());
         }

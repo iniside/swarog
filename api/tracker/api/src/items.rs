@@ -71,17 +71,36 @@ pub const LINK_ORIGINATES_FROM: &str = "originates-from";
 /// ([`SOURCE_COMMIT`]) or a merge request ([`SOURCE_REVIEW`]); [`Items::link`] refuses it, [`Items::unlink`]
 /// removes one.
 pub const LINK_IMPLEMENTED_BY: &str = "implemented-by";
+/// A link from a plan step's task item to its document, written by a document sync ([`SOURCE_SYNC`]) only.
+pub const LINK_PART_OF: &str = "part-of";
+/// A link from a document to an item its body names ([`SOURCE_MENTION`]), written by a document sync only.
+pub const LINK_ADDRESSES: &str = "addresses";
 /// Every link kind.
-pub const LINK_KINDS: [&str; 6] =
-    [LINK_DUPLICATES, LINK_BLOCKS, LINK_MENTIONS, LINK_DISCOVERED_FROM, LINK_ORIGINATES_FROM, LINK_IMPLEMENTED_BY];
+pub const LINK_KINDS: [&str; 8] = [
+    LINK_DUPLICATES,
+    LINK_BLOCKS,
+    LINK_MENTIONS,
+    LINK_DISCOVERED_FROM,
+    LINK_ORIGINATES_FROM,
+    LINK_IMPLEMENTED_BY,
+    LINK_PART_OF,
+    LINK_ADDRESSES,
+];
 
 /// An item of the tracker, named by its key.
 pub const OBJECT_ITEM: &str = "item";
 pub const OBJECT_LORE_REVISION: &str = "lore-revision";
 pub const OBJECT_LORE_REVIEW: &str = "lore-review";
 pub const OBJECT_GIT_COMMIT: &str = "git-commit";
-/// Every kind a link may point to: an item, or an external value stored as given and never resolved.
-pub const OBJECT_KINDS: [&str; 4] = [OBJECT_ITEM, OBJECT_LORE_REVISION, OBJECT_LORE_REVIEW, OBJECT_GIT_COMMIT];
+/// A document of the tracker, stored by id and shown by its slug.
+pub const OBJECT_DOCUMENT: &str = "document";
+/// Every kind a link end may be: an item, a document, or an external value stored as given and never resolved.
+pub const OBJECT_KINDS: [&str; 5] =
+    [OBJECT_ITEM, OBJECT_LORE_REVISION, OBJECT_LORE_REVIEW, OBJECT_GIT_COMMIT, OBJECT_DOCUMENT];
+/// Every (from kind, link kind, to kind) a link with a document end takes. A document sync writes them;
+/// [`Items::link`] and [`Items::unlink`] refuse their kinds, which no pair of [`LINK_PAIRS`] names.
+pub const DOC_LINK_PAIRS: [(&str, &str, &str); 2] =
+    [(OBJECT_ITEM, LINK_PART_OF, OBJECT_DOCUMENT), (OBJECT_DOCUMENT, LINK_ADDRESSES, OBJECT_ITEM)];
 /// Every (link kind, `to` kind) a link from an item may take.
 pub const LINK_PAIRS: [(&str, &str); 12] = [
     (LINK_DUPLICATES, OBJECT_ITEM),
@@ -171,6 +190,8 @@ pub const SOURCE_DISCOVERED: &str = "discovered";
 pub const SOURCE_COMMIT: &str = "commit";
 /// A link written for an item key in a merge request's title or description.
 pub const SOURCE_REVIEW: &str = "review";
+/// A link written by a document sync.
+pub const SOURCE_SYNC: &str = "sync";
 
 /// An item the caller can read. Every user is shown by handle, an empty one being no user. A
 /// deleted `owner` or `delegate` is cleared to none; a deleted `created_by` or `on_behalf_of`,
@@ -375,18 +396,19 @@ pub struct DecisionPage {
     pub next: String,
 }
 
-/// A link from an item. Users are shown as in [`Item`].
+/// A link of an item, from it or to it. Users are shown as in [`Item`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
-    /// The key of the item the link is from.
+    /// The key of the item, or the slug of the document ([`LINK_ADDRESSES`]), the link is from.
     pub from: String,
     /// One of [`LINK_KINDS`].
     pub kind: String,
     /// One of [`OBJECT_KINDS`].
     pub to_kind: String,
-    /// An item key for [`OBJECT_ITEM`], else the external value.
+    /// An item key for [`OBJECT_ITEM`], a document's slug for [`OBJECT_DOCUMENT`], else the external value.
     pub to: String,
-    /// [`SOURCE_MANUAL`], [`SOURCE_MENTION`], [`SOURCE_DISCOVERED`], [`SOURCE_COMMIT`] or [`SOURCE_REVIEW`].
+    /// [`SOURCE_MANUAL`], [`SOURCE_MENTION`], [`SOURCE_DISCOVERED`], [`SOURCE_COMMIT`], [`SOURCE_REVIEW`] or
+    /// [`SOURCE_SYNC`].
     pub source: String,
     /// For a mention in a comment, the comment's id; else empty.
     pub source_ref: String,
@@ -595,7 +617,7 @@ pub trait Items: Send + Sync {
 
     /// Links the item `key` to `to`: an item key when `to_kind` is [`OBJECT_ITEM`] or empty, else a
     /// value of 1 to [`MAX_REF_BYTES`]. `kind` and `to_kind` must be one of [`LINK_PAIRS`], else Invalid
-    /// naming them; [`LINK_IMPLEMENTED_BY`] is Invalid here. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
+    /// naming them; [`LINK_IMPLEMENTED_BY`] and the kinds of [`DOC_LINK_PAIRS`] are Invalid here. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
     /// read both items (else NotFound); a link to the item itself, or one already there, is Invalid.
     /// It bumps the item's version and writes one history entry.
     #[http(verb = "POST", path = "/tracker/items/{key}/link", auth = "user", success = 200,
@@ -611,7 +633,8 @@ pub trait Items: Send + Sync {
         model: String,
     ) -> Result<Link, Error>;
 
-    /// Removes the link [`Self::link`] names, whatever wrote it; no such link is NotFound. Access,
+    /// Removes the link [`Self::link`] names, whatever wrote it; no such link is NotFound, a kind of
+    /// [`DOC_LINK_PAIRS`] Invalid. Access,
     /// the version and the history are as there. A removed mention returns at the next save of its text.
     #[http(verb = "POST", path = "/tracker/items/{key}/unlink", auth = "user", success = 200,
            path_args(key = "key"))]

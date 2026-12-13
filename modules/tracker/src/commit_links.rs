@@ -385,7 +385,7 @@ pub(crate) async fn link_tx(
             tracing::warn!(repository, signature_len = revision.signature.len(), "tracker: a pushed revision with no 32-hex repository or 64-hex signature is not linked");
             continue;
         }
-        let (named_keys, named_ns) = mentioned(&revision.message);
+        let (named_keys, named_ns) = mentioned(&revision.message, MAX_MENTIONS);
         refs.extend(std::iter::repeat_n(value, named_keys.len()));
         keys.extend(named_keys);
         ns.extend(named_ns);
