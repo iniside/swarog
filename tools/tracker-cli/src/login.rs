@@ -19,6 +19,9 @@ pub const TOKEN: &str = "/accounts/oidc/token";
 pub const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 /// What a `slow_down` answer adds to the interval (RFC 8628 §3.5).
 const SLOW_DOWN_SECS: u64 = 5;
+/// What `invalid_grant` means after a lost answer: the server redeemed the code for the lost
+/// answer, so the retry was a replay (which also revoked what that answer carried).
+pub const LOST_ANSWER: &str = "the sign-in answer was lost; run `tracker login` again";
 
 /// The `/device_authorization` answer.
 #[derive(Debug, Clone, Deserialize)]
@@ -77,7 +80,9 @@ pub fn authorize(http: &reqwest::blocking::Client, profile: &Profile) -> Result<
 
 /// Polls `/token` every `interval` seconds (`sleep` waits) until the grant settles:
 /// `authorization_pending` polls on, `slow_down` adds [`SLOW_DOWN_SECS`] to the interval,
-/// `expired_token` and `access_denied` fail, as does any other answer.
+/// `expired_token` and `access_denied` fail, as does any other answer. A lost answer (no answer,
+/// an unreadable one, or a 5xx) doubles the interval and polls on (RFC 8628 §3.5) while the code
+/// lives; an `invalid_grant` after one fails with [`LOST_ANSWER`].
 pub fn poll(
     http: &reqwest::blocking::Client,
     profile: &Profile,
@@ -86,10 +91,28 @@ pub fn poll(
 ) -> Result<Tokens, Fail> {
     let started = Instant::now();
     let mut interval = code.interval;
+    let mut retried = false;
     let form = [("grant_type", DEVICE_GRANT), ("device_code", code.device_code.as_str()), ("client_id", profile.client_id.as_str())];
     loop {
         sleep(Duration::from_secs(interval));
-        let (status, text) = post_form(http, profile, TOKEN, &form)?;
+        let answer = post_form(http, profile, TOKEN, &form).and_then(|(status, text)| {
+            if status >= 500 {
+                Err(http::status_failure(status, &text))
+            } else {
+                Ok((status, text))
+            }
+        });
+        let (status, text) = match answer {
+            Ok(answer) => answer,
+            Err(lost) => {
+                if started.elapsed() >= Duration::from_secs(code.expires_in) {
+                    return Err(lost);
+                }
+                retried = true;
+                interval = interval.saturating_mul(2).max(1);
+                continue;
+            }
+        };
         if (200..300).contains(&status) {
             return auth::token_answer(status, &text);
         }
@@ -101,6 +124,7 @@ pub fn poll(
                 return Err(Fail::Failed { status: Some(status), message: "the sign-in code expired: run `tracker login` again".into() })
             }
             Some("access_denied") => return Err(Fail::Failed { status: Some(status), message: "the sign-in was denied".into() }),
+            Some("invalid_grant") if retried => return Err(Fail::Failed { status: Some(status), message: LOST_ANSWER.into() }),
             _ => return Err(http::status_failure(status, &text)),
         }
         if started.elapsed() >= Duration::from_secs(code.expires_in) {

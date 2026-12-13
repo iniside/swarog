@@ -65,7 +65,7 @@ commands:
   logout
   agent create <role>
   agent list
-  agent session <agent> --profile <target> [--from <caller>] [--client-id <id>]
+  agent session <agent> --profile <target> [--from <caller>] [--client-id <id>] [--replace]
   agent disable|enable|delete <agent>
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
@@ -86,11 +86,12 @@ commands:
   unlink <item> <kind> <to-kind> <to>
 
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
-model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its --flags are the
-whole new set and --clear (delegate, area, flags, body or priority) empties a field. create exits 3 when it found likely duplicates and created nothing.
+model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its repeated
+--flag values are the whole new set and --clear (delegate, area, flags, body or priority) empties a field. create exits 3 when it found likely duplicates and created nothing.
 
 profile add's client id defaults to tracker-cli (the dev seed's); on a deployed host pass the --client-id the
-installer prints. A profile agent session creates takes --client-id, else the calling profile's.
+installer prints. A profile agent session creates takes --client-id, else the calling profile's;
+a target already holding a session is refused unless --replace.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
 CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else

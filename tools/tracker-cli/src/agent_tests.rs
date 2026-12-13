@@ -150,6 +150,40 @@ fn a_session_for_an_existing_target_uses_its_client_id() {
     assert_eq!(auth::load(&store, "me").unwrap().unwrap().access_token, "parent-access");
 }
 
+/// A config root whose `me` is logged in and whose `bot` already holds an older agent session.
+fn caller_and_live_bot(base: &str) -> TempDir {
+    let dir = caller(base);
+    let store = dir.store();
+    store.save_profile("bot", &profile(base)).unwrap();
+    let old = Tokens { access_token: "old-access".into(), refresh_token: Some("old-refresh".into()), expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "bot", &old).unwrap();
+    dir
+}
+
+#[test]
+fn a_target_holding_a_session_is_refused_before_any_request() {
+    let (base, seen) = stub(vec![(201, SESSION)]);
+    let dir = caller_and_live_bot(&base);
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("--replace"), "{err}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err(), "the stub saw a request");
+    assert_eq!(auth::load(&dir.store(), "bot").unwrap().unwrap().access_token, "old-access");
+}
+
+#[test]
+fn replace_mints_over_a_target_holding_a_session() {
+    let (base, seen) = stub(vec![(201, SESSION)]);
+    let dir = caller_and_live_bot(&base);
+    let (code, out, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot", "--replace"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains("created"), "{out}");
+    assert_eq!(next(&seen).0, "POST /accounts/agents/session HTTP/1.1");
+    let tokens = auth::load(&dir.store(), "bot").unwrap().unwrap();
+    assert_eq!((tokens.access_token.as_str(), tokens.refresh_token.as_deref()), ("agent-access", Some("agent-refresh")));
+    assert_eq!(auth::load(&dir.store(), "me").unwrap().unwrap().access_token, "parent-access");
+}
+
 #[test]
 fn a_session_into_the_calling_profile_is_refused_before_any_request() {
     let (base, seen) = stub(vec![(201, SESSION)]);

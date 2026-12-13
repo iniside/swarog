@@ -3,7 +3,8 @@
 //!
 //! `agent session <agent> --profile <p>` writes the minted session into profile `<p>`, never the
 //! caller's: there `--profile` names the target, and the caller is `--from`, else
-//! `TRACKER_PROFILE`, else the default profile.
+//! `TRACKER_PROFILE`, else the default profile. A target that already holds tokens is refused
+//! unless `--replace`.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -112,7 +113,7 @@ pub fn change(ctx: &Ctx, args: &Args, verb: &str, rest: &[&str], out: &mut dyn W
 }
 
 pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["from", "client-id"])?;
+    args.only(&["from", "client-id", "replace"])?;
     let agent = args::one_word(rest, "an agent id or handle")?;
     let target = args.require("profile")?.to_string();
     config::valid_name(&target)?;
@@ -150,6 +151,12 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
             on_behalf_of: None,
         },
     };
+    // Re-minting over a live session needs `--replace`; the old refresh family is left to expire.
+    if existing.is_some() && !args.has("replace") && auth::load(&store, &target)?.is_some() {
+        return Err(Fail::failed(format!(
+            "profile `{target}` already holds a session: pass `--replace` to replace it, or pick another `--profile`"
+        )));
+    }
     let id = agent_id(&session, agent)?;
     let answer = session.call(route("accounts.issueAgentSession"), &[], Some(&json!({ "agentId": id, "clientId": profile.client_id })))?;
     let minted: AgentSession = parse(answer, "agent session")?;

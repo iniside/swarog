@@ -8,7 +8,7 @@ const VALUE_FLAGS: &[&str] =
     "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "on-behalf-of", "query",
     "fields", "expected-version", "what", "quote", "by", "subject", "title", "clear", "item",
 ];
-const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current"];
+const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace"];
 /// Flags every command accepts.
 const GLOBAL_FLAGS: &[&str] = &["profile", "json"];
 

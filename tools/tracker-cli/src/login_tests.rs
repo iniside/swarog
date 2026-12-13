@@ -81,6 +81,36 @@ fn another_poll_error_fails_with_the_servers_text() {
 }
 
 #[test]
+fn a_lost_answer_doubles_the_interval_and_polls_on() {
+    let (base, seen) = stub(vec![(0, ""), (503, "unavailable"), (400, PENDING), (200, TOKENS)]);
+    let mut slept = Vec::new();
+    let tokens = poll(&http::client().unwrap(), &profile(&base), &code(5), &mut |d| slept.push(d.as_secs())).unwrap();
+    assert_eq!(slept, [5, 10, 20, 20]);
+    assert_eq!(tokens.access_token, "access-9");
+    for _ in 0..4 {
+        assert_eq!(seen.recv_timeout(WAIT).unwrap().line, "POST /accounts/oidc/token HTTP/1.1");
+    }
+}
+
+#[test]
+fn invalid_grant_after_a_lost_answer_says_the_answer_was_lost() {
+    let (base, _seen) = stub(vec![(0, ""), (400, r#"{"error":"invalid_grant"}"#)]);
+    let fail = poll(&http::client().unwrap(), &profile(&base), &code(0), &mut |_| {}).unwrap_err();
+    assert_eq!(fail, Fail::Failed { status: Some(400), message: LOST_ANSWER.into() });
+}
+
+#[test]
+fn a_lost_answer_after_the_code_expired_fails_without_another_poll() {
+    let (base, seen) = stub(vec![(0, ""), (200, TOKENS)]);
+    let mut expired = code(0);
+    expired.expires_in = 0;
+    let fail = poll(&http::client().unwrap(), &profile(&base), &expired, &mut |_| {}).unwrap_err();
+    assert!(matches!(&fail, Fail::Failed { status: None, message } if message.starts_with("no answer from")), "{fail:?}");
+    assert!(seen.recv_timeout(WAIT).is_ok());
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err(), "polled again after the code expired");
+}
+
+#[test]
 fn login_prints_the_code_and_stores_the_tokens_in_the_chosen_profile() {
     let answer = r#"{"device_code":"d","user_code":"WXYZ-1234","verification_uri":"http://i/device","verification_uri_complete":"http://i/device?user_code=WXYZ-1234","expires_in":600,"interval":0}"#;
     let (base, _seen) = stub(vec![(200, answer), (400, PENDING), (200, TOKENS)]);
