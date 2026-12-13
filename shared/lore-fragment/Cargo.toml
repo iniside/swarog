@@ -6,8 +6,9 @@ license.workspace = true
 publish = false
 
 # Lore's fragment flags and the decoding of one stored leaf (plain, LZ4 raw block, Zstd frame),
-# shared by the lore module and the portal. archcheck rule 24 holds it, as a crate the portal may
-# depend on, to no workspace crate and no tokio, tonic or sqlx at normal or build kind.
+# shared by the lore module and the portal. archcheck rule 24's shared rule holds every shared/
+# crate to no workspace crate but another shared/ crate, and no tokio, tonic or sqlx, at normal
+# or build kind.
 [dependencies]
 lz4_flex = { workspace = true }
 ruzstd = { workspace = true }

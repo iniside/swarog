@@ -12,9 +12,10 @@ modules it names). The plan it landed under:
   know it; it runs on its own.
 - It reaches Swarog only over the public OIDC endpoints and loreserver only over gRPC. archcheck rule 24
   (`tools/archcheck/src/isolation.rs`) holds it to that, with `tools/tracker-cli`, in its `ISOLATED` table: the portal
-  depends on no workspace crate but `lore-wire` and `lorefragment` (the fragment leaf decoder it shares with the lore
-  module; normal, build or dev dependency), the CLI on none, nothing depends on
-  either, and the rule fails when no workspace member is at `portal/Cargo.toml` or `tools/tracker-cli/Cargo.toml`.
+  depends on no workspace crate but `lore-wire` and the `shared/` crates (`lorefragment`, the fragment leaf decoder it
+  shares with the lore module; normal, build or dev dependency), the CLI on none, nothing depends on either, a
+  `shared/` crate depends at normal or build kind on no workspace crate but another `shared/` crate and on no tokio,
+  tonic or sqlx, and the rule fails when no workspace member is at `portal/Cargo.toml` or `tools/tracker-cli/Cargo.toml`.
 - The browser never holds a token. Pages are minijinja templates rendered by the portal; the CSS and `boot.js` are
   embedded at build time from `UILayout/` (`portal/src/assets.rs`).
 - Routes: `GET /healthz` (liveness only; it checks neither the issuer nor loreserver), `GET`/`POST /login`,

@@ -7,7 +7,8 @@ publish = false
 
 # The Lore portal: a server-rendered web front where a signed-in user browses the Lore
 # repositories they may read. A standalone binary outside Swarog's fleets and tools; it
-# depends on no workspace crate but `lore-wire` and `lorefragment` (archcheck rule 24).
+# depends on no workspace crate but `lore-wire` and shared/ crates (`lorefragment`; archcheck
+# rule 24).
 [[bin]]
 name = "portal"
 path = "src/main.rs"

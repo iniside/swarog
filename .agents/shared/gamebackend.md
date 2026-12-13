@@ -99,7 +99,10 @@ never a silent last-writer-wins overwrite.
    `#[rpc]`, transport-free — importable by any module), `<name>events` (payloads +
    `bus::define` descriptors — importable by any module), `<name>rpc` (generated
    transport glue via the meta-callback macro — importable ONLY by its own module,
-   `cmd/*` roots, and other `api/*/rpc` crates; never by a foreign module).
+   `cmd/*` roots, and other `api/*/rpc` crates; never by a foreign module). `api/` holds
+   only these; a small leaf crate shared across seams (no workspace dependency but
+   another shared crate, no tokio, tonic or sqlx; archcheck rule 24) lives in
+   `shared/<name>/`.
 4. Depend on a capability trait, not an impl crate. Declared `requires()` names
    domain capabilities from `modules/` only and must match real sync deps; process
    infrastructure (the `asyncevents` plane, metrics, the DB, HTTP) is never declared.

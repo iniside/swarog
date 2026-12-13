@@ -32,7 +32,10 @@ logs, and reports one authoritative result table.
   dependencies, topology-aware transport state inside modules, missing service
   composition roots, illegal consumers of `demos/*`, and (rule 23) a workspace
   member outside the known shapes and places, the places being `tools/*`, `weles`,
-  `weles/*`, `opscatalog` and `vendor/*`, or a place with no member. A `vendor/*` crate
+  `weles/*`, `opscatalog` and `vendor/*`, or a place with no member. A small leaf crate
+  shared across seams lives at `shared/<name>/` (`shared/<a>/<b>` is refused); rule 24
+  holds it, at normal and build kind, to no workspace crate but another `shared/` crate
+  and to no tokio, tonic or sqlx. A `vendor/*` crate
   is third-party code kept byte for byte unless a `SWAROG-PATCH.md` in the crate names
   the one patch; `vendor/sqlx-core` is such a crate, wired through `[patch.crates-io]`
   and excluded from the members.

@@ -162,7 +162,6 @@ members = [
     "api/lore/api",
     "api/lore/rpc",
     "api/lore/events",
-    "api/lore/fragment",
     "api/review/api",
     "api/review/rpc",
     "api/review/events",
@@ -207,8 +206,12 @@ members = [
     # one patch (archcheck place `vendor/*`): Lore's generated `lore.user.v1` gRPC
     # bindings, which lore-svc serves.
     "vendor/lore-wire",
+    # Small leaf crates shared across seams (archcheck `Kind::Shared`, `shared/<name>/`): they
+    # depend on no workspace crate but another shared/ crate, and on no tokio, tonic or sqlx.
+    # Lore's fragment leaf decoder, used by the lore module and the portal.
+    "shared/lore-fragment",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
-    # workspace dependency but lore-wire, and nothing depends on it).
+    # workspace dependency but lore-wire and shared/ crates, and nothing depends on it).
     "portal",
     # Process entrypoints (Go's cmd/).
     "cmd/server",
@@ -464,7 +467,7 @@ authzrpc = { path = "api/authz/rpc" }
 loreapi = { path = "api/lore/api" }
 lorerpc = { path = "api/lore/rpc" }
 loreevents = { path = "api/lore/events" }
-lorefragment = { path = "api/lore/fragment" }
+lorefragment = { path = "shared/lore-fragment" }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
 reviewevents = { path = "api/review/events" }

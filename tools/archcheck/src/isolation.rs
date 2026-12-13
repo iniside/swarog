@@ -1,37 +1,49 @@
-//! Rule 24: the members kept outside Swarog, the workspace crates each may depend on, and the check.
+//! Rule 24: the members kept outside Swarog, the workspace crates each may depend on, the
+//! shared/ crates they may share with it, and the check.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::{classify, Kind};
 
 /// A member rule 24 keeps outside Swarog: it depends on no workspace crate but
-/// `allowed`, at every dependency kind, and no workspace crate depends on it.
+/// `allowed` (and the shared/ crates, when `shared`), at every dependency kind, and no
+/// workspace crate depends on it.
 pub(crate) struct Isolation {
     /// What the messages call it.
     label: &'static str,
     /// Its manifest, relative to the workspace root; [`classify`] matches it exactly.
     pub(crate) manifest: &'static str,
-    /// The workspace crates it may depend on.
+    /// The workspace crates it may depend on beside the shared/ crates.
     allowed: &'static [&'static str],
-    /// The `allowed` crates that also depend on none of [`RUNTIME`]: a vendored, generated crate
-    /// (`lore-wire` uses tonic) is left out.
-    pure: &'static [&'static str],
+    /// Whether it may depend on any [`Kind::Shared`] crate.
+    shared: bool,
     /// Why: the rule's own text, ending the dependency message.
     why: &'static str,
 }
 
-/// The runtime crates a [`Isolation::pure`] crate never depends on at normal or build kind.
+impl Isolation {
+    /// Whether the member may depend on the workspace crate `name` of kind `kind`.
+    fn allows(&self, name: &str, kind: &Kind) -> bool {
+        self.allowed.contains(&name) || (self.shared && matches!(kind, Kind::Shared(_)))
+    }
+}
+
+/// The runtime crates a [`Kind::Shared`] crate never depends on at normal or build kind.
 const RUNTIME: [&str; 3] = ["tokio", "tonic", "sqlx"];
 
-/// The Lore portal: the vendored Lore wire and the shared fragment decoder are its workspace
+/// The shared rule's own text, ending its messages.
+const SHARED_WHY: &str = "a shared/ crate depends at normal or build kind on no workspace crate \
+                          but another shared/ crate, and on no tokio, tonic or sqlx";
+
+/// The Lore portal: the vendored Lore wire and the shared/ crates are its workspace
 /// dependencies.
 pub(crate) const PORTAL: Isolation = Isolation {
     label: "portal",
     manifest: "portal/Cargo.toml",
-    allowed: &["lore-wire", "lorefragment"],
-    pure: &["lorefragment"],
-    why: "the portal's only workspace dependencies are `lore-wire` and `lorefragment`; it reaches \
-          Swarog over the public OIDC endpoints and loreserver over gRPC",
+    allowed: &["lore-wire"],
+    shared: true,
+    why: "the portal's only workspace dependencies are `lore-wire` and shared/ crates; it \
+          reaches Swarog over the public OIDC endpoints and loreserver over gRPC",
 };
 
 /// The tracker CLI: it shares no crate with Swarog, so a contract drift shows up only
@@ -40,7 +52,7 @@ pub(crate) const TRACKER_CLI: Isolation = Isolation {
     label: "tracker CLI",
     manifest: "tools/tracker-cli/Cargo.toml",
     allowed: &[],
-    pure: &[],
+    shared: false,
     why: "the tracker CLI depends on no workspace crate; it reaches Swarog only over the \
           gateway's HTTP API",
 };
@@ -58,12 +70,14 @@ fn isolation(kind: &Kind) -> Option<&'static Isolation> {
 }
 
 /// Rule 24: the [`ISOLATED`] members stay outside Swarog. Each depends, over every
-/// dependency kind (normal, build and dev), on no workspace crate but its `allowed` list,
-/// and no workspace crate depends on it, at any kind either. Each crate on an `allowed` list
-/// depends at normal or build kind on no workspace crate, so the member cannot reach Swarog
-/// through it, and each of its `pure` crates on none of [`RUNTIME`] either. A workspace
-/// missing an isolated member fails too, so a moved or renamed member cannot leave this rule
-/// checking nothing.
+/// dependency kind (normal, build and dev), on no workspace crate it does not
+/// [`Isolation::allows`], and no workspace crate depends on it, at any kind either. Each
+/// crate on an `allowed` list depends at normal or build kind on no workspace crate, so the
+/// member cannot reach Swarog through it. The shared rule: every [`Kind::Shared`] crate
+/// depends at normal or build kind on no workspace crate but another shared crate, and on
+/// none of [`RUNTIME`], so a member allowed the shared crates cannot reach Swarog or a
+/// runtime through them. A workspace missing an isolated member fails too, so a moved or
+/// renamed member cannot leave this rule checking nothing.
 pub(crate) fn isolation_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<String> {
     let kinds: HashMap<&str, Kind> = packages
         .iter()
@@ -76,27 +90,36 @@ pub(crate) fn isolation_violations(ws: &str, packages: &[serde_json::Value]) -> 
     let mut seen: HashSet<&str> = HashSet::new();
     for pkg in packages {
         let name = pkg["name"].as_str().unwrap_or_default();
-        let own = kinds.get(name).and_then(isolation);
+        let own_kind = kinds.get(name);
+        let own = own_kind.and_then(isolation);
+        // Its directory under shared/, when it is a shared crate.
+        let shared = match own_kind {
+            Some(Kind::Shared(dir)) => Some(dir.as_str()),
+            _ => None,
+        };
         seen.extend(own.map(|iso| iso.manifest));
-        // The isolated members this crate is allowed to: held at its normal and build edges.
+        // The isolated members this crate is on the `allowed` list of: held at its normal and
+        // build edges.
         let carriers: Vec<&Isolation> =
             ISOLATED.iter().copied().filter(|iso| iso.allowed.contains(&name)).collect();
         for dep in pkg["dependencies"].as_array().into_iter().flatten() {
             let dep_name = dep["name"].as_str().unwrap_or_default();
             let edge = dep["kind"].as_str().unwrap_or("normal");
             let shipped = edge != "dev";
-            for iso in carriers.iter().filter(|iso| shipped && iso.pure.contains(&name)) {
-                if RUNTIME.contains(&dep_name) {
-                    violations.push(format!(
-                        "`{name}` (allowed to the {}) depends on `{dep_name}` ({edge}) — a crate \
-                         the {} may use stays free of tokio, tonic and sqlx",
-                        iso.label, iso.label
-                    ));
-                }
+            if let (Some(dir), true) = (shared, shipped && RUNTIME.contains(&dep_name)) {
+                violations.push(format!(
+                    "{name} (shared/{dir}/) depends on `{dep_name}` ({edge}) — {SHARED_WHY}"
+                ));
             }
             let Some(dep_kind) = kinds.get(dep_name) else {
                 continue; // not a workspace crate
             };
+            if let (Some(dir), true) = (shared, shipped && !matches!(dep_kind, Kind::Shared(_))) {
+                violations.push(format!(
+                    "{name} (shared/{dir}/) depends on workspace crate `{dep_name}` ({edge}) — \
+                     {SHARED_WHY}"
+                ));
+            }
             if shipped && isolation(dep_kind).is_none() {
                 for iso in &carriers {
                     violations.push(format!(
@@ -107,7 +130,7 @@ pub(crate) fn isolation_violations(ws: &str, packages: &[serde_json::Value]) -> 
                 }
             }
             if let Some(iso) = own {
-                if !iso.allowed.contains(&dep_name) {
+                if !iso.allows(dep_name, dep_kind) {
                     let dir = iso.manifest.trim_end_matches("Cargo.toml");
                     violations.push(format!(
                         "{name} ({dir}) depends on workspace crate `{dep_name}` ({edge}) — {}",

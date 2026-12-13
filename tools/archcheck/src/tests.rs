@@ -2220,7 +2220,7 @@ fn api_transport_rule_refuses_edge_and_passes_a_clean_contract() {
 /// One member at each `OTHER_PLACES` place under `ws`, so a fixture is not refused for a
 /// stale place.
 fn place_members(ws: &str) -> Vec<serde_json::Value> {
-    ["tools/t", "weles", "weles/w", "opscatalog", "vendor/v", "api/lore/fragment"]
+    ["tools/t", "weles", "weles/w", "opscatalog", "vendor/v"]
         .iter()
         .map(|dir| {
             let manifest = format!("{ws}/{dir}/Cargo.toml");
@@ -2261,9 +2261,15 @@ fn unknown_shape_under_api_is_refused() {
     assert_refused("/repo/api/authz/Cargo.toml", "api/authz/Cargo.toml");
     assert_refused("/repo/api/authz/api/sub/Cargo.toml", "api/authz/api/sub/Cargo.toml");
     assert_refused(r"C:\repo\api\authz\model\Cargo.toml", "api/authz/model/Cargo.toml");
-    // `api/lore/fragment` is a place of its own, not a shape: no other domain, nothing nested.
-    assert_refused("/repo/api/authz/fragment/Cargo.toml", "api/authz/fragment/Cargo.toml");
-    assert_refused("/repo/api/lore/fragment/sub/Cargo.toml", "api/lore/fragment/sub/Cargo.toml");
+    // A shared crate lives in shared/, never beside a domain's contract crates.
+    assert_refused("/repo/api/lore/fragment/Cargo.toml", "api/lore/fragment/Cargo.toml");
+}
+
+#[test]
+fn unknown_shape_under_shared_is_refused() {
+    assert_refused("/repo/shared/lore-fragment/sub/Cargo.toml", "shared/lore-fragment/sub/Cargo.toml");
+    assert_refused("/repo/shared/Cargo.toml", "shared/Cargo.toml");
+    assert_refused(r"C:\repo\shared\a\b\Cargo.toml", "shared/a/b/Cargo.toml");
 }
 
 #[test]
@@ -2376,8 +2382,8 @@ fn known_shapes_and_listed_places_are_not_refused() {
         "/repo/weles/master/Cargo.toml",
         "/repo/opscatalog/Cargo.toml",
         "/repo/vendor/lore-wire/Cargo.toml",
-        "/repo/api/lore/fragment/Cargo.toml",
-        r"C:\repo\api\lore\fragment\Cargo.toml",
+        "/repo/shared/lore-fragment/Cargo.toml",
+        r"C:\repo\shared\lore-fragment\Cargo.toml",
     ] {
         assert!(shape_violations(manifest).is_empty(), "{manifest}");
     }
@@ -2446,7 +2452,7 @@ fn workspace_violations_runs_every_rule() {
         member(&ws, "weles", "weles", &[]),
         member(&ws, "master", "weles/w", &[]),
         member(&ws, "vendored", "vendor/v", &[]),
-        member(&ws, "lorefragment", "api/lore/fragment", &[]),
+        member(&ws, "lorefragment", "shared/lore-fragment", &[]),
         member(&ws, "conformancecheck", "tools/conformancecheck", &[]),
         member(&ws, "gateway", "tools/gateway", &[]),
         member(&ws, "server", "cmd/server", &["conformancecheck", "metrics"]),
