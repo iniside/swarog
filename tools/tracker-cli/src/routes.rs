@@ -34,6 +34,7 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "tracker.setFields", method: Method::Post, path: "/tracker/items/{key}/fields" },
     Route { wire: "tracker.link", method: Method::Post, path: "/tracker/items/{key}/link" },
     Route { wire: "tracker.unlink", method: Method::Post, path: "/tracker/items/{key}/unlink" },
+    Route { wire: "tracker.commits", method: Method::Post, path: "/tracker/commits" },
     Route { wire: "tracker.myClaims", method: Method::Post, path: "/tracker/my-claims" },
     Route { wire: "review.list", method: Method::Post, path: "/review/merge-requests/list" },
     Route { wire: "review.openCounts", method: Method::Post, path: "/review/merge-requests/open-counts" },

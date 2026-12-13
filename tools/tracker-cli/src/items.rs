@@ -52,7 +52,7 @@ fn body(args: &Args) -> Result<Option<String>, Fail> {
     }
 }
 
-fn text_of(value: &Value, name: &str) -> String {
+pub(crate) fn text_of(value: &Value, name: &str) -> String {
     value[name].as_str().unwrap_or_default().to_string()
 }
 

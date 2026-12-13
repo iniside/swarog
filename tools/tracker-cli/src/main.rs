@@ -5,6 +5,7 @@ mod agent;
 mod args;
 mod auth;
 mod claims;
+mod commits;
 mod config;
 mod http;
 mod items;
@@ -98,6 +99,8 @@ commands:
   comment <item> (--body <text> | --body-file <path|->)
   decide <item> --what <text> --quote <text> [--by <handle>]
   decisions [--project <key>] [--item <item>] [--by <handle>] [--cursor <c>] [--limit <n>]
+  commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item>] [--item <item>] [--by <user-id>]
+         [--limit <n>] [--cursor <c>]   (pushed commits, newest push first)
   state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
   set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
          [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
@@ -197,6 +200,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["set-fields", rest @ ..] => items::set_fields(ctx, args, rest, out),
         ["link", rest @ ..] => items::link(ctx, args, rest, out),
         ["unlink", rest @ ..] => items::unlink(ctx, args, rest, out),
+        ["commits", rest @ ..] => commits::commits(ctx, args, rest, out),
         ["ready", rest @ ..] => claims::ready(ctx, args, rest, out),
         ["claim", rest @ ..] => claims::claim(ctx, args, rest, out),
         ["unclaim", rest @ ..] => claims::unclaim(ctx, args, rest, out),
