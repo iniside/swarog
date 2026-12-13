@@ -309,9 +309,8 @@ pub fn profile_use(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     emit(ctx, out, &format!("default profile: {name}"), &json!({ "default": name }))
 }
 
-/// Refuses a profile whose key was inherited from another profile.
-// Called by the ops that act as the profile's own identity (plan steps 9-12).
-#[allow(dead_code)]
+/// Refuses a profile whose key was inherited from another profile, before an op that acts as
+/// the profile's own identity.
 pub fn require_own_key(profile: &Profile) -> Result<(), Fail> {
     if profile.api_key_inherited {
         return Err(Fail::failed("set this profile's own key: tracker profile set-key"));

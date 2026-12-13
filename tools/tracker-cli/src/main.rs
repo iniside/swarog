@@ -9,6 +9,7 @@ mod config;
 mod http;
 mod items;
 mod login;
+mod lore;
 mod projects;
 mod routes;
 mod session;
@@ -87,6 +88,7 @@ commands:
          [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
   link <item> <kind> <to-kind> <to>
   unlink <item> <kind> <to-kind> <to>
+  lore -- <lore args...>   (runs LORE_BIN, else lore on PATH, as the profile's Lore session)
 
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
 model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its repeated
@@ -95,7 +97,7 @@ model with --model, else TRACKER_MODEL. set-fields leaves a field not given unch
 profile add's client id defaults to tracker-cli (the dev seed's); on a deployed host pass the --client-id the
 installer prints. A profile agent session creates takes --client-id, else the calling profile's;
 a target already holding a session is refused unless --replace. --lore-client also stores a session for that
-client in the profile's Lore token slot.
+client in the profile's Lore token slot, which `lore` hands the Lore CLI in LORE_IDENTITY_TOKEN.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
 CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else
@@ -116,14 +118,22 @@ pub fn run(argv: &[String], env: &config::Env, out: &mut dyn Write, err: &mut dy
     };
     let ctx = Ctx { env, json: args.json, profile: args.profile.clone() };
     match dispatch(&ctx, &args, out, err) {
-        Ok(()) => 0,
+        Ok(code) => code,
         Err(fail) => report(&fail, ctx.json, out, err),
     }
 }
 
-fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Fail> {
+/// The exit code of a command that succeeded: 0, or the child's for `lore`.
+fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Fail> {
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     match words.as_slice() {
+        ["lore", rest @ ..] => lore::lore(ctx, args, rest, &lore::Process),
+        _ => command(ctx, args, &words, out, err).map(|()| 0),
+    }
+}
+
+fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Fail> {
+    match words {
         [] | ["help"] => {
             args.only(&[])?;
             out.write_all(USAGE.as_bytes()).map_err(|err| Fail::failed(format!("stdout: {err}")))
