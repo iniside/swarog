@@ -1263,8 +1263,7 @@ impl Service {
     /// [`store::SUSPENDED_BY_PARENT`], else `Invalid`) under the user row lock
     /// ([`Service::suspend_locked_tx`]); an unknown user is `NotFound`.
     pub async fn suspend_user(&self, user_id: &str, by: &str) -> Result<(), Error> {
-        let operator = by.strip_prefix(store::SUSPENDED_BY_OPERATOR).is_some_and(|login| !login.is_empty());
-        if !operator && by != store::SUSPENDED_BY_PARENT {
+        if store::Suspender::of(by) == store::Suspender::Operator(None) {
             return Err(Error::invalid("unknown suspender"));
         }
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
@@ -2060,14 +2059,16 @@ impl accountsapi::AgentAccounts for Service {
         if self.store.suspended_tx(&mut tx, parent).await.map_err(internal)? {
             return Err(account_suspended());
         }
-        let lifted = self
-            .store
-            .unsuspend_tx(&mut tx, &agent_id, Some(store::SUSPENDED_BY_PARENT))
-            .await
-            .map_err(internal)?;
-        // The parent is not suspended, so a suspension left here is the agent's own, an operator's.
-        if !lifted && self.store.suspended_tx(&mut tx, &agent_id).await.map_err(internal)? {
-            return Err(Error::forbidden("an operator suspended this agent"));
+        let (_, own) = self.store.suspension_tx(&mut tx, &agent_id).await.map_err(internal)?;
+        match own.as_deref().map(store::Suspender::of) {
+            None => {}
+            Some(store::Suspender::Operator(_)) => return Err(Error::forbidden("an operator suspended this agent")),
+            Some(store::Suspender::Parent) => {
+                self.store
+                    .unsuspend_tx(&mut tx, &agent_id, Some(store::SUSPENDED_BY_PARENT))
+                    .await
+                    .map_err(internal)?;
+            }
         }
         let summary = self.agent_summary_tx(&mut tx, parent, &agent_id).await?;
         tx.commit().await.map_err(internal)?;

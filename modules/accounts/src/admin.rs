@@ -133,7 +133,8 @@ fn status_of(state: &AccountState) -> &'static str {
 
 /// Who holds an account's suspension, its own row decoded by [`Suspender::of`].
 enum Holder {
-    Operator(String),
+    /// The operator's login, `None` when the stored value names none.
+    Operator(Option<String>),
     /// The parent disabled the agent (`own`), or the parent's own suspension covers it.
     Parent { own: bool },
 }
@@ -152,7 +153,8 @@ fn holder(state: &AccountState) -> Option<Holder> {
 /// Who suspended the account, `None` while it is active: an operator by login, or its parent.
 fn suspended_by(state: &AccountState) -> Option<String> {
     holder(state).map(|h| match h {
-        Holder::Operator(login) => format!("operator {login}"),
+        Holder::Operator(Some(login)) => format!("operator {login}"),
+        Holder::Operator(None) => "operator".to_string(),
         Holder::Parent { own: true } => "parent".to_string(),
         Holder::Parent { own: false } => "parent (its parent is suspended)".to_string(),
     })

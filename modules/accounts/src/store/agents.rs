@@ -11,18 +11,37 @@ pub(crate) const SUSPENDED_BY_PARENT: &str = "parent";
 pub(crate) const SUSPENDED_BY_OPERATOR: &str = "operator:";
 
 /// Who wrote a `suspensions` row: the one decoder of the stored `suspended_by`
-/// (`operator:<login>` or [`SUSPENDED_BY_PARENT`]).
+/// (`operator:<login>` or [`SUSPENDED_BY_PARENT`]). It fails closed: only an exact
+/// [`SUSPENDED_BY_PARENT`] is the parent's, which the parent may lift; any other value is
+/// an operator's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Suspender {
-    Operator(String),
+    /// The operator's login, `None` when the value names none (a bare prefix or an unknown value).
+    Operator(Option<String>),
     Parent,
 }
 
 impl Suspender {
     pub fn of(suspended_by: &str) -> Self {
-        match suspended_by.strip_prefix(SUSPENDED_BY_OPERATOR) {
-            Some(login) => Suspender::Operator(login.to_string()),
-            None => Suspender::Parent,
+        if suspended_by == SUSPENDED_BY_PARENT {
+            return Suspender::Parent;
+        }
+        let login = suspended_by.strip_prefix(SUSPENDED_BY_OPERATOR).filter(|login| !login.is_empty());
+        Suspender::Operator(login.map(str::to_string))
+    }
+}
+
+#[cfg(test)]
+mod suspender_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_exact_parent_value_is_the_parent() {
+        assert_eq!(Suspender::of(SUSPENDED_BY_PARENT), Suspender::Parent);
+        assert_eq!(Suspender::of("operator:alice"), Suspender::Operator(Some("alice".to_string())));
+        assert_eq!(Suspender::of(SUSPENDED_BY_OPERATOR), Suspender::Operator(None), "a bare prefix names no login");
+        for junk in ["", "junk", "Parent", "parent ", "parents"] {
+            assert_eq!(Suspender::of(junk), Suspender::Operator(None), "{junk:?} is not the parent's");
         }
     }
 }
