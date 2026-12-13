@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS tracker.decisions (
     id           uuid        CONSTRAINT decisions_pkey PRIMARY KEY,
     n            bigint      NOT NULL GENERATED ALWAYS AS IDENTITY,
     project_id   uuid        NOT NULL REFERENCES tracker.projects (id) ON DELETE CASCADE,
-    item_id      uuid        NOT NULL REFERENCES tracker.items (id) ON DELETE CASCADE,
+    item_id      uuid        REFERENCES tracker.items (id) ON DELETE CASCADE,
+    document_id  uuid        REFERENCES tracker.documents (id) ON DELETE CASCADE,
     recorded_by  uuid,
     on_behalf_of uuid,
     on_behalf_of_deleted boolean NOT NULL DEFAULT false,
@@ -17,7 +18,8 @@ CREATE TABLE IF NOT EXISTS tracker.decisions (
     decided_by   uuid,
     decided_at   timestamptz NOT NULL,
     what         text        NOT NULL CONSTRAINT decisions_what_check CHECK (octet_length(what) BETWEEN 1 AND 4096),
-    quote        text        NOT NULL DEFAULT '' CONSTRAINT decisions_quote_check CHECK (octet_length(quote) <= 4096)
+    quote        text        NOT NULL DEFAULT '' CONSTRAINT decisions_quote_check CHECK (octet_length(quote) <= 4096),
+    CONSTRAINT decisions_target_check CHECK (num_nonnulls(item_id, document_id) = 1)
 );
 
 -- The caller holds the item's write lock; answers the new decision's id.

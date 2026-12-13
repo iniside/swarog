@@ -14,7 +14,9 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod documents;
 mod items;
+pub use documents::*;
 pub use items::*;
 
 /// The authz kind the tracker declares: a project is a resource of it, named by its id.

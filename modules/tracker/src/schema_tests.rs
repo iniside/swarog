@@ -393,17 +393,22 @@ async fn migrate_refuses_a_close_intents_key_without_the_branch() {
 }
 
 #[tokio::test]
-async fn migrate_refuses_links_without_the_lore_revision_check() {
+async fn migrate_refuses_a_table_without_an_added_constraint() {
     let _lock = DB_LOCK.lock().await;
     let pool = pool().await;
-    drop_schema(&pool).await;
-    migrate(&pool).await.unwrap();
-    sqlx::query("ALTER TABLE tracker.links DROP CONSTRAINT links_lore_revision_check").execute(&pool).await.unwrap();
-    let err = migrate(&pool).await.unwrap_err().to_string();
-    assert_eq!(
-        err,
-        "tracker: tracker.links has no links_lore_revision_check. Remedy: DROP SCHEMA tracker CASCADE; and reboot."
-    );
+    for (table, constraint) in crate::schema::ADDED_CONSTRAINTS {
+        drop_schema(&pool).await;
+        migrate(&pool).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!("ALTER TABLE tracker.{table} DROP CONSTRAINT {constraint}")))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let err = migrate(&pool).await.unwrap_err().to_string();
+        assert_eq!(
+            err,
+            format!("tracker: tracker.{table} has no {constraint}. Remedy: DROP SCHEMA tracker CASCADE; and reboot.")
+        );
+    }
     drop_schema(&pool).await;
     migrate(&pool).await.unwrap();
     assert_booted(&pool).await;

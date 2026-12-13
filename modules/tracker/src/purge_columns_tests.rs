@@ -9,7 +9,7 @@ use crate::purge::{sweep_tx, PER_FIRE};
 use crate::test_support::{fixture, ALICE, BOB, CAROL};
 
 /// A uuid column that holds no user: row ids, the rows a row belongs to, a claim's token and a commit's task.
-const NOT_A_USER: [&str; 6] = ["id", "project_id", "item_id", "area_id", "claim_token", "task_item"];
+const NOT_A_USER: [&str; 7] = ["id", "project_id", "item_id", "area_id", "claim_token", "task_item", "document_id"];
 
 /// The one uuid column holding a user the sweep leaves: the tombstone itself.
 const TOMBSTONE: (&str, &str) = ("purged_users", "user_id");
@@ -203,6 +203,14 @@ async fn plant(pool: &PgPool, rows: i64) {
         }
         run(pool, format!(
             "INSERT INTO tracker.decisions (id, project_id, item_id, recorded_by, on_behalf_of, decided_by, decided_at, what)              SELECT gen_random_uuid(), project_id, id, '{who}', '{who}', '{who}', now(), 'w'              FROM tracker.items WHERE title LIKE '{title}'"
+        ))
+        .await;
+        run(pool, format!(
+            "INSERT INTO tracker.documents (id, project_id, slug, doc_type, title, created_by, updated_by, on_behalf_of)              SELECT id, project_id, 'doc-' || n, 'plan', title, '{who}', '{who}', '{who}'              FROM tracker.items WHERE title LIKE '{title}'"
+        ))
+        .await;
+        run(pool, format!(
+            "INSERT INTO tracker.document_revisions (document_id, version, title, body, author, on_behalf_of)              SELECT d.id, 1, d.title, 'b', '{who}', '{who}' FROM tracker.documents d JOIN tracker.items i ON i.id = d.id              WHERE i.title LIKE '{title}'"
         ))
         .await;
     }

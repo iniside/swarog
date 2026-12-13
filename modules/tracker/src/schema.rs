@@ -5,6 +5,7 @@ use crate::claim_schema::CLAIM_DDL;
 use crate::close_schema::CLOSE_DDL;
 use crate::commit_schema::COMMIT_DDL;
 use crate::decision_schema::DECISION_DDL;
+use crate::document_schema::{DOCUMENT_DDL, DOCUMENT_SEED_DDL};
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
@@ -31,10 +32,11 @@ use crate::vocabulary_schema::VOCABULARY_DDL;
 /// operator's vocabulary page. Its name and description CHECKs repeat the caps of
 /// `vocabulary_store.rs`.
 ///
-/// A project's delete is `tracker.delete_project`, so whatever refers to its items goes in that one
-/// transaction: their comments and closing intents by cascade, and every link from or to one of them, which has no foreign
-/// key. Its `FOR UPDATE` waits for every write holding the row `FOR KEY SHARE` or `FOR NO KEY UPDATE`;
-/// it then locks the project's items in id order, the order of a vocabulary remap.
+/// A project's delete is `tracker.delete_project`, so whatever refers to its items and documents goes in that one
+/// transaction: their comments, closing intents, revisions and steps by cascade, and every link from or to one of
+/// them, which has no foreign key. Its `FOR UPDATE` waits for every write holding the row `FOR KEY SHARE` or
+/// `FOR NO KEY UPDATE`; it then locks the project's items in id order (the order of a vocabulary remap), then its
+/// documents in id order, then the links in id order: project, items, documents, links.
 const SCHEMA_DDL: &str = r#"
 CREATE SCHEMA IF NOT EXISTS tracker;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA tracker;
@@ -135,19 +137,25 @@ RETURNS boolean
 LANGUAGE plpgsql VOLATILE AS $$
 DECLARE
     v_items text[];
+    v_documents text[];
 BEGIN
     PERFORM 1 FROM tracker.projects WHERE id = p_id FOR UPDATE;
     -- In id order, as a vocabulary remap and the purge sweep (the ids its fire may change, up front) lock items, so a
     -- remap or a sweep over these items and this delete wait for each other instead of deadlocking.
     PERFORM 1 FROM tracker.items WHERE project_id = p_id ORDER BY id FOR UPDATE;
     SELECT coalesce(array_agg(id::text), '{}') INTO v_items FROM tracker.items WHERE project_id = p_id;
+    PERFORM 1 FROM tracker.documents WHERE project_id = p_id ORDER BY id FOR UPDATE;
+    SELECT coalesce(array_agg(id::text), '{}') INTO v_documents FROM tracker.documents WHERE project_id = p_id;
     -- In id order, so two deletes of projects linked to each other lock their shared links in one
     -- order and the second waits instead of deadlocking.
     PERFORM 1 FROM tracker.links
     WHERE (from_kind = 'item' AND from_id = ANY(v_items)) OR (to_kind = 'item' AND to_id = ANY(v_items))
+       OR (from_kind = 'document' AND from_id = ANY(v_documents)) OR (to_kind = 'document' AND to_id = ANY(v_documents))
     ORDER BY id FOR UPDATE;
     DELETE FROM tracker.links
-    WHERE (from_kind = 'item' AND from_id = ANY(v_items)) OR (to_kind = 'item' AND to_id = ANY(v_items));
+    WHERE (from_kind = 'item' AND from_id = ANY(v_items)) OR (to_kind = 'item' AND to_id = ANY(v_items))
+       OR (from_kind = 'document' AND from_id = ANY(v_documents)) OR (to_kind = 'document' AND to_id = ANY(v_documents));
+    DELETE FROM tracker.documents WHERE project_id = p_id;
     DELETE FROM tracker.items WHERE project_id = p_id;
     DELETE FROM tracker.projects WHERE id = p_id;
     RETURN FOUND;
@@ -181,7 +189,7 @@ INSERT INTO tracker.priorities (name, description, position) VALUES
 ON CONFLICT (name) DO NOTHING;"#;
 
 /// Columns added to a table after its first release; `migrate` refuses a table without one.
-pub(crate) const ADDED_COLUMNS: [(&str, &str); 16] = [
+pub(crate) const ADDED_COLUMNS: [(&str, &str); 17] = [
     ("projects", "next_n"),
     ("items", "on_behalf_of_deleted"),
     ("items", "decision_subject"),
@@ -198,6 +206,7 @@ pub(crate) const ADDED_COLUMNS: [(&str, &str); 16] = [
     ("priorities", "version"),
     ("item_history", "operator"),
     ("projects", "repository"),
+    ("decisions", "document_id"),
 ];
 
 /// Values a CHECK admits since after its table's first release, as (table, constraint, value);
@@ -211,7 +220,8 @@ pub(crate) const ADDED_KEY_COLUMNS: [(&str, &str, &str); 1] = [("close_intents",
 
 /// Constraints a table holds since after its first release, as (table, constraint); `migrate` refuses
 /// a table without one.
-pub(crate) const ADDED_CONSTRAINTS: [(&str, &str); 1] = [("links", "links_lore_revision_check")];
+pub(crate) const ADDED_CONSTRAINTS: [(&str, &str); 2] =
+    [("links", "links_lore_revision_check"), ("decisions", "decisions_target_check")];
 
 /// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`], whose CHECK does not
 /// admit one of [`ADDED_CHECK_VALUES`], whose key lacks one of [`ADDED_KEY_COLUMNS`], or without one of
@@ -302,6 +312,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     Ddl::new(pool)
         .sql(SCHEMA_DDL)
         .sql(ITEM_DDL)
+        .sql(DOCUMENT_DDL)
         .sql(LINK_DDL)
         .sql(DECISION_DDL)
         .sql(ITEM_WRITE_DDL)
@@ -393,6 +404,29 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
             "tracker.decisions_on_behalf_of_idx",
             "CREATE INDEX decisions_on_behalf_of_idx ON tracker.decisions (on_behalf_of)",
         )
+        .index(
+            "tracker.decisions_document_idx",
+            "CREATE INDEX decisions_document_idx ON tracker.decisions (document_id, n)",
+        )
+        .index("tracker.documents_search_idx", "CREATE INDEX documents_search_idx ON tracker.documents USING gin (search)")
+        .index(
+            "tracker.documents_title_trgm_idx",
+            "CREATE INDEX documents_title_trgm_idx ON tracker.documents USING gin (title tracker.gin_trgm_ops)",
+        )
+        .index("tracker.documents_created_by_idx", "CREATE INDEX documents_created_by_idx ON tracker.documents (created_by)")
+        .index("tracker.documents_updated_by_idx", "CREATE INDEX documents_updated_by_idx ON tracker.documents (updated_by)")
+        .index(
+            "tracker.documents_on_behalf_of_idx",
+            "CREATE INDEX documents_on_behalf_of_idx ON tracker.documents (on_behalf_of)",
+        )
+        .index(
+            "tracker.document_revisions_author_idx",
+            "CREATE INDEX document_revisions_author_idx ON tracker.document_revisions (author)",
+        )
+        .index(
+            "tracker.document_revisions_on_behalf_of_idx",
+            "CREATE INDEX document_revisions_on_behalf_of_idx ON tracker.document_revisions (on_behalf_of)",
+        )
         .index("tracker.decisions_decided_by_idx", "CREATE INDEX decisions_decided_by_idx ON tracker.decisions (decided_by)")
         // A merge's lookup of its source branch's unapplied intents (`review_links.rs`).
         .index(
@@ -404,12 +438,18 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
             "tracker.commits_project_seq_idx",
             "CREATE INDEX commits_project_seq_idx ON tracker.commits (project_id, seq DESC)",
         )
+        // A plan's commits, newest first.
+        .index(
+            "tracker.commits_project_plan_seq_idx",
+            "CREATE INDEX commits_project_plan_seq_idx ON tracker.commits (project_id, plan, seq DESC)",
+        )
         .index("tracker.commits_model_idx", "CREATE INDEX commits_model_idx ON tracker.commits (model)")
         .index("tracker.commits_agent_type_idx", "CREATE INDEX commits_agent_type_idx ON tracker.commits (agent_type)")
         .index("tracker.commits_task_item_idx", "CREATE INDEX commits_task_item_idx ON tracker.commits (task_item)")
         .index("tracker.commits_pushed_by_idx", "CREATE INDEX commits_pushed_by_idx ON tracker.commits (pushed_by)")
         .index("tracker.commits_ref_idx", "CREATE INDEX commits_ref_idx ON tracker.commits (ref)")
         .sql(VOCABULARY_SEED_DDL)
+        .sql(DOCUMENT_SEED_DDL)
         .run()
         .await?;
     Ok(())
