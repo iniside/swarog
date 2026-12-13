@@ -299,6 +299,10 @@ expect "the tracker profile hint" "$(swarog_tracker_profile_hint s.example c_trk
 tracker_client="$(grep '^ensure_client TRACKER_CLI ' "$script")"
 expect "the tracker CLI client line" "$tracker_client" \
   'ensure_client TRACKER_CLI 0 swarog --name "Tracker CLI" --public --grant "$device_code" --grant refresh_token'
+# The installer settles the tracker role with the tracker policy, checked as written
+# (the policy's content, no public read included, has its authority in tools/apikeysctl's tests).
+expect "the tracker role line" "$(grep '^ensure_api_role tracker ' "$script")" \
+  'ensure_api_role tracker "$SWAROG_TRACKER_API_POLICY"'
 
 # The default global role's name check mirrors authzapi::check_name.
 for r in repo-creator a 0.b_c-d "$(printf 'a%.0s' {1..64})"; do

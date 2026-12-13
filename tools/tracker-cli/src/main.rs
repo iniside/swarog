@@ -84,6 +84,8 @@ commands:
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
 model with --model, else TRACKER_MODEL. create exits 3 when it found likely duplicates and created nothing.
 
+profile add's client id defaults to tracker-cli (the dev seed's); on a deployed host pass the --client-id the
+installer prints. A profile agent session creates takes --client-id, else the calling profile's.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
 CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else

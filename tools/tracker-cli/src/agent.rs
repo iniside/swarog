@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::args::{self, Args};
 use crate::auth::{self, Tokens};
-use crate::config::{self, Profile, Store, DEFAULT_CLIENT_ID};
+use crate::config::{self, Profile, Store};
 use crate::http::{parse, Session};
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
@@ -126,7 +126,8 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         None => Profile {
             gateway: session.profile().gateway.clone(),
             api_key: session.profile().api_key.clone(),
-            client_id: args.value("client-id")?.unwrap_or(DEFAULT_CLIENT_ID).to_string(),
+            // The caller's client: on a deployed host it has a generated id, not the dev default.
+            client_id: args.value("client-id")?.unwrap_or(&session.profile().client_id).to_string(),
             project: session.profile().project.clone(),
             projects: BTreeMap::new(),
             on_behalf_of: None,

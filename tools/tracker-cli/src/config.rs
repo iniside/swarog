@@ -16,6 +16,8 @@ use serde_json::json;
 use crate::args::{self, Args};
 use crate::{emit, Ctx, Fail};
 
+/// The `profile add` default, the dev seed's fixed client id; a deployed host's client has a
+/// generated id, which the installer prints for `--client-id`.
 pub const DEFAULT_CLIENT_ID: &str = "tracker-cli";
 
 /// The process environment, captured once so tests pass their own.

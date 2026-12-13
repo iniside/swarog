@@ -104,6 +104,20 @@ fn a_session_lands_in_a_new_target_profile_never_the_callers() {
 }
 
 #[test]
+fn a_new_target_profile_takes_the_callers_client_id() {
+    let (base, seen) = stub(vec![(201, SESSION)]);
+    let dir = caller(&base);
+    let store = dir.store();
+    let mut me = profile(&base);
+    me.client_id = "c_X".into();
+    store.save_profile("me", &me).unwrap();
+    let (code, _, err) = run(&dir.env(), &["agent", "session", "agent-1", "--profile", "bot"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(next(&seen).1, json!({ "agentId": "agent-1", "clientId": "c_X" }));
+    assert_eq!(store.profile("bot").unwrap().unwrap().client_id, "c_X");
+}
+
+#[test]
 fn a_session_for_an_existing_target_uses_its_client_id() {
     let (base, seen) = stub(vec![(201, SESSION)]);
     let dir = caller(&base);
