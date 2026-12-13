@@ -168,7 +168,7 @@ async fn the_merge_gate_follows_the_rules_and_the_verdicts_at_the_head() {
         let off = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
         assert_eq!(gate(&f, &author, &off.id).await, (true, Vec::new()), "review not required");
         verdict(&f, &rex, &off.id, VERDICT_REQUEST_CHANGES).await;
-        assert_eq!(gate(&f, &author, &off.id).await, (false, asked), "changes requested under the limit block with review off too");
+        assert_eq!(gate(&f, &author, &off.id).await, (true, Vec::new()), "changes requested do not block with review off");
     })
     .await;
 }

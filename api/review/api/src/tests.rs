@@ -6,9 +6,9 @@ use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
-const READS: [&str; 4] = ["review.get", "review.list", "review.openCounts", "review.viewedFiles"];
+const READS: [&str; 5] = ["review.get", "review.list", "review.openCounts", "review.rules", "review.viewedFiles"];
 
-const MUTATIONS: [&str; 10] = [
+const MUTATIONS: [&str; 11] = [
     "review.close",
     "review.comment",
     "review.create",
@@ -18,6 +18,7 @@ const MUTATIONS: [&str; 10] = [
     "review.resolve",
     "review.review",
     "review.setReviewers",
+    "review.setRules",
     "review.viewed",
 ];
 
@@ -61,6 +62,12 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
             continue;
         }
         assert_eq!(path_args.len(), 1, "{}", op.method);
+        if ["review.rules", "review.setRules"].contains(&op.method.as_str()) {
+            assert_eq!(path_args[0].param, "repository", "{}", op.method);
+            assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "id".into() }, "{}", op.method);
+            assert!(op.path.starts_with("/review/repositories/{id}/rules"), "{}", op.path);
+            continue;
+        }
         assert_eq!(path_args[0].param, "merge_request_id", "{}", op.method);
         assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "id".into() }, "{}", op.method);
         assert!(op.path.starts_with("/review/merge-requests/{id}/"), "{}", op.path);
@@ -82,8 +89,10 @@ fn every_op_answers_its_success_code() {
         ("review.ready", 200),
         ("review.reopen", 200),
         ("review.resolve", 204),
+        ("review.rules", 200),
         ("review.review", 200),
         ("review.setReviewers", 200),
+        ("review.setRules", 200),
         ("review.viewed", 204),
         ("review.viewedFiles", 200),
     ]

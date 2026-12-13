@@ -75,8 +75,8 @@ pub(crate) fn approvals_at_head(reviewers: &[Reviewer]) -> i64 {
     reviewers.iter().filter(|r| r.current && r.state == REVIEWER_APPROVED).count() as i64
 }
 
-/// Why the author may not merge yet under `rules`; empty when the merge is allowed. Once any
-/// reviewer's rounds reach the round limit, review no longer blocks.
+/// Why the author may not merge yet under `rules`; empty when the merge is allowed. Review blocks
+/// only while `review_required` is on and no reviewer's rounds have reached the round limit.
 pub(crate) fn merge_blockers(merge_request: &MergeRequest, reviewers: &[Reviewer], rules: &RepositoryRules) -> Vec<String> {
     if merge_request.state != STATE_OPEN {
         return vec![format!("the merge request is {}", merge_request.state)];
@@ -85,7 +85,7 @@ pub(crate) fn merge_blockers(merge_request: &MergeRequest, reviewers: &[Reviewer
     if merge_request.draft != 0 {
         blockers.push("the merge request is a draft".to_string());
     }
-    if reviewers.iter().any(|r| r.rounds >= rules.round_limit) {
+    if !rules.review_required || reviewers.iter().any(|r| r.rounds >= rules.round_limit) {
         return blockers;
     }
     for reviewer in reviewers.iter().filter(|r| r.current && r.state == REVIEWER_CHANGES_REQUESTED) {
@@ -93,7 +93,7 @@ pub(crate) fn merge_blockers(merge_request: &MergeRequest, reviewers: &[Reviewer
         blockers.push(format!("{who} requested changes at the current head"));
     }
     let approvals = approvals_at_head(reviewers);
-    if rules.review_required && approvals < rules.approvals_required {
+    if approvals < rules.approvals_required {
         blockers.push(format!(
             "{approvals} of {} required approvals at the current head",
             rules.approvals_required

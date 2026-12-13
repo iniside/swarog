@@ -251,6 +251,7 @@ review.reopen	merge_request_id	external
 review.resolve	comment_id	external
 review.resolve	merge_request_id	external
 review.review	body	external
+review.review	head	external
 review.review	merge_request_id	external
 review.review	verdict	external
 review.rules	repository	external
