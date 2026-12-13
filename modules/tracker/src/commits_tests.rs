@@ -12,7 +12,7 @@ use trackerapi::{CommitPage, Item, Items};
 use crate::commit_links::on_branch_pushed;
 use crate::commits::{MALFORMED_PUSHED_BY, MALFORMED_REPOSITORY_FILTER, NOT_AN_ITEM_FILTER, NOT_A_TASK_KEY};
 use crate::query::{encode_cursor, FOREIGN_CURSOR};
-use crate::service::{MALFORMED_CURSOR, UNKNOWN_PROJECT};
+use crate::service::{MALFORMED_CURSOR, REGISTRATION_PENDING, UNKNOWN_PROJECT};
 use crate::test_support::{assert_refused, fixture, new_item, who, FakeAuthz, Fixture, ALICE, BOB, CAROL};
 
 const REPO: &str = "0123456789abcdef0123456789abcdef";
@@ -21,6 +21,9 @@ const BRANCH: &str = "11111111111111111111111111111111";
 const SIG1: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SIG2: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SIG3: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const SIG4: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+const SIG5: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const THIRD_REPO: &str = "00112233445566778899aabbccddeeff";
 
 const SIGNED: &str = "feat(tracker): a marmot (some-plan step 4a)\n\nBody that names SWG-2.\n\nTask: SWG-1\nAgent: core-implementer\nKind: review-fix\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_x";
 const PLAIN: &str = "chore: a plain one\n\nModel: other-model\nAgent: test-author";
@@ -81,24 +84,44 @@ fn sigs(page: &CommitPage) -> Vec<&str> {
 
 /// Project SWG of ALICE linked to REPO with items SWG-1 and SWG-2, and three commits pushed by ALICE:
 /// SIG1 (`SIGNED`), SIG2 (`PLAIN`, then moved to OTHER_REPO) and SIG3 (`TASKED`, then pushed_by BOB),
-/// seen in that order, SIG3 newest.
+/// all of one push listing SIG3 (the head) first, so SIG3 is newest.
 async fn setup(f: &Fixture) -> (String, Vec<Item>) {
-    let id = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let (id, items) = project_with_items(f, "SWG", REPO).await;
+    push(REPO, vec![read_rev(SIG3, TASKED), read_rev(SIG2, PLAIN), read_rev(SIG1, SIGNED)]).await;
     let pool = pool().await;
-    sqlx::query("UPDATE tracker.projects SET repository = $1 WHERE id = $2::uuid").bind(REPO).bind(&id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.commits SET repository = $2 WHERE signature = $1").bind(SIG2).bind(OTHER_REPO).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.commits SET pushed_by = $2::uuid WHERE signature = $1").bind(SIG3).bind(BOB).execute(&pool).await.unwrap();
+    (id, items)
+}
+
+/// Project `key` of ALICE linked to `repository`, with items `<key>-1` and `<key>-2`.
+async fn project_with_items(f: &Fixture, key: &str, repository: &str) -> (String, Vec<Item>) {
+    let id = f.create(ALICE, key, false).await.unwrap().id;
+    let pool = pool().await;
+    sqlx::query("UPDATE tracker.projects SET repository = $1 WHERE id = $2::uuid")
+        .bind(repository)
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let mut items = Vec::new();
     for i in 0..2 {
-        let mut new = new_item(&id, &format!("SWG commit read marmot {i}"));
+        let mut new = new_item(&id, &format!("{key} commit read marmot {i}"));
         new.distinct_because = "a test item".into();
         items.push(f.create_item(ALICE, new).await.unwrap());
     }
-    let revisions = vec![read_rev(SIG3, TASKED), read_rev(SIG2, PLAIN), read_rev(SIG1, SIGNED)];
+    (id, items)
+}
+
+/// Delivers one push of ALICE to `repository` carrying `revisions`, the head first, as the bus does.
+async fn push(repository: &str, revisions: Vec<PushedRevision>) {
+    let pool = pool().await;
     let event = loreevents::BranchPushed {
-        repository: REPO.into(),
+        repository: repository.into(),
         branch: BRANCH.into(),
         branch_name: "main".into(),
         previous_head: "d".repeat(64),
-        head: SIG3.into(),
+        head: revisions[0].signature.clone(),
         pushed_by: Some(ALICE.into()),
         revision_number: None,
         first_push: false,
@@ -111,12 +134,6 @@ async fn setup(f: &Fixture) -> (String, Vec<Item>) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    for (sig, at) in [(SIG1, "2026-01-01T00:00:01Z"), (SIG2, "2026-01-01T00:00:02Z"), (SIG3, "2026-01-01T00:00:03Z")] {
-        sqlx::query("UPDATE tracker.commits SET seen_at = $2::timestamptz WHERE signature = $1").bind(sig).bind(at).execute(&pool).await.unwrap();
-    }
-    sqlx::query("UPDATE tracker.commits SET repository = $2 WHERE signature = $1").bind(SIG2).bind(OTHER_REPO).execute(&pool).await.unwrap();
-    sqlx::query("UPDATE tracker.commits SET pushed_by = $2::uuid WHERE signature = $1").bind(SIG3).bind(BOB).execute(&pool).await.unwrap();
-    (id, items)
 }
 
 #[tokio::test]
@@ -144,7 +161,7 @@ async fn commits_answers_every_column_newest_first() {
     assert_eq!(c.trailers[0], ("Task".to_string(), "SWG-1".to_string()));
     assert_eq!(c.trailers.len(), 5);
     assert!(c.metadata_read);
-    assert_eq!(c.seen_at, "2026-01-01T00:00:01.000000Z");
+    assert!(c.seen_at.ends_with('Z') && c.seen_at.len() == "2026-01-01T00:00:01.000000Z".len(), "{}", c.seen_at);
     let by_key = commits(&f, ALICE, "SWG", Q::default()).await.unwrap();
     assert_eq!(by_key, page, "the project's key reads as its id");
 }
@@ -170,24 +187,29 @@ async fn each_filter_keeps_only_the_commits_it_names() {
     for (i, (q, want)) in cases.into_iter().enumerate() {
         assert_eq!(sigs(&commits(&f, ALICE, &id, q).await.unwrap()), want, "case {i}");
     }
-    // The item filter answers exactly the commits the item's implemented-by links name; SIG2 names no
-    // key, and SWG-2 is named in SIG1's body.
-    for (n, key) in [(1_i64, "SWG-1"), (2, "SWG-2")] {
-        let linked: Vec<String> = sqlx::query_scalar(
-            "SELECT l.to_id FROM tracker.links l JOIN tracker.items i ON l.from_id = i.id::text \
-             WHERE i.project_id = $1::uuid AND i.n = $2 AND l.kind = 'implemented-by' AND l.to_kind = 'lore-revision'",
-        )
-        .bind(&id)
-        .bind(n)
-        .fetch_all(&pool().await)
-        .await
-        .unwrap();
-        let want: Vec<&str> = [SIG3, SIG1].into_iter().filter(|sig| linked.contains(&format!("{REPO}:{sig}"))).collect();
-        let page = commits(&f, ALICE, &id, Q { item: key, ..Q::default() }).await.unwrap();
-        assert_eq!(sigs(&page), want, "{key}");
-        if key == "SWG-2" {
-            assert!(want.contains(&SIG1), "the body mention links SIG1: {linked:?}");
-        }
+}
+
+#[tokio::test]
+async fn the_item_filter_answers_the_commits_naming_that_item_in_its_own_project() {
+    let f = fixture().await;
+    let (id, _) = setup(&f).await;
+    // A second project of ALICE whose items have the same numbers, with commits naming them.
+    let (other, _) = project_with_items(&f, "OTH", THIRD_REPO).await;
+    push(THIRD_REPO, vec![read_rev(SIG5, "fix: other two\n\nNames OTH-2."), read_rev(SIG4, "feat: other one\n\nNames OTH-1.")])
+        .await;
+    // SIG1 names SWG-1 (its Task:) and SWG-2 (its body), SIG3 names SWG-2, SIG2 names none; SIG2 lives
+    // in OTHER_REPO but links as REPO:SIG2, so it is no item's.
+    let cases: [(&str, &str, &[&str]); 6] = [
+        (&id, "SWG-1", &[SIG1]),
+        (&id, "SWG-2", &[SIG3, SIG1]),
+        (&id, "OTH-1", &[]),
+        (&other, "OTH-1", &[SIG4]),
+        (&other, "OTH-2", &[SIG5]),
+        (&other, "SWG-1", &[]),
+    ];
+    for (project, key, want) in cases {
+        let page = commits(&f, ALICE, project, Q { item: key, ..Q::default() }).await.unwrap();
+        assert_eq!(sigs(&page), want, "{key} in {project}");
     }
 }
 
@@ -215,7 +237,7 @@ async fn commits_pages_newest_first_and_refuses_a_foreign_or_malformed_cursor() 
 
     let foreign = encode_cursor(&format!("00000000-0000-4000-8000-000000000999|{REPO}|{SIG1}"), 1);
     assert_refused(commits(&f, ALICE, &id, Q { cursor: foreign, ..Q::default() }).await, Status::Invalid, FOREIGN_CURSOR);
-    let malformed = encode_cursor(&format!("{id}|{REPO}"), 1);
+    let malformed = encode_cursor(&id, 0);
     assert_refused(commits(&f, ALICE, &id, Q { cursor: malformed, ..Q::default() }).await, Status::Invalid, MALFORMED_CURSOR);
     assert_refused(commits(&f, ALICE, &id, Q { limit: -1, ..Q::default() }).await, Status::Invalid, "limit: negative");
 }
@@ -247,4 +269,34 @@ async fn a_malformed_or_over_cap_filter_is_invalid_before_the_project_is_read() 
     for (q, msg) in cases {
         assert_refused(commits(&f, CAROL, "SWG", q).await, Status::Invalid, msg);
     }
+}
+
+#[tokio::test]
+async fn one_push_pages_in_its_own_order_and_a_later_push_comes_first() {
+    let f = fixture().await;
+    let (id, _) = project_with_items(&f, "SWG", REPO).await;
+    // One push of three revisions, the head first: every row has the same seen_at.
+    push(REPO, vec![read_rev(SIG3, PLAIN), read_rev(SIG1, PLAIN), read_rev(SIG2, PLAIN)]).await;
+    // A later push repeats SIG3, which keeps its place.
+    push(REPO, vec![read_rev(SIG5, PLAIN), read_rev(SIG4, PLAIN), read_rev(SIG3, PLAIN)]).await;
+    let mut seen = Vec::new();
+    let mut cursor = String::new();
+    loop {
+        let page = commits(&f, ALICE, &id, Q { cursor: cursor.clone(), limit: 1, ..Q::default() }).await.unwrap();
+        assert_eq!(page.commits.len(), 1);
+        seen.push(page.commits[0].signature.clone());
+        if page.next.is_empty() {
+            break;
+        }
+        cursor = page.next;
+    }
+    assert_eq!(seen, [SIG5, SIG4, SIG3, SIG1, SIG2], "newest first, each row once");
+}
+
+#[tokio::test]
+async fn a_project_whose_registration_is_pending_is_unavailable() {
+    let f = fixture().await;
+    let (id, _) = setup(&f).await;
+    sqlx::query("UPDATE tracker.projects SET granted = false WHERE id = $1::uuid").bind(&id).execute(&pool().await).await.unwrap();
+    assert_refused(commits(&f, ALICE, &id, Q::default()).await, Status::Unavailable, REGISTRATION_PENDING);
 }

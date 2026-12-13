@@ -398,7 +398,8 @@ pub(crate) async fn link_tx(
 /// pusher (`tracker.lock_users`; a purged one is stored NULL), the project `FOR KEY SHARE`, the task
 /// items `FOR KEY SHARE` in id order, then the rows. A row already there is left, unless it was written
 /// with `metadata_read` false and this delivery read the metadata: then its declared fields are filled.
-/// Answers the rows written or filled.
+/// The revisions are inserted oldest first (the event lists them newest first), so a newer commit gets
+/// a higher `seq`; a row already there keeps its own. Answers the rows written or filled.
 pub(crate) async fn commits_tx(
     conn: &mut PgConnection,
     repository: &str,
@@ -407,11 +408,12 @@ pub(crate) async fn commits_tx(
     pushed_by: Option<&str>,
 ) -> Result<u64, sqlx::Error> {
     let mut seen = HashSet::new();
-    let revisions: Vec<&PushedRevision> = revisions
+    let mut revisions: Vec<&PushedRevision> = revisions
         .iter()
         .filter(|r| usable(&r.signature) && is_revision_ref(&format!("{repository}:{}", r.signature)))
         .filter(|r| seen.insert(r.signature.as_str()))
         .collect();
+    revisions.reverse();
     if revisions.is_empty() {
         return Ok(0);
     }
@@ -487,8 +489,9 @@ pub(crate) async fn commits_tx(
            m.trailers::jsonb, m.metadata_read \
          FROM unnest($5::text[], $6::text[], $7::text[], $8::bigint[], $9::text[], $10::text[], $11::text[], $12::text[], \
                      $13::text[], $14::text[], $15::text[], $16::text[], $17::text[], $18::text[], $19::boolean[]) \
-           AS m(signature, committed_by, created_by, at, subject, model, agent_type, session, kind, task_key, task_item, \
-                plan, step, trailers, metadata_read) \
+           WITH ORDINALITY AS m(signature, committed_by, created_by, at, subject, model, agent_type, session, kind, \
+                task_key, task_item, plan, step, trailers, metadata_read, ord) \
+         ORDER BY m.ord \
          ON CONFLICT (repository, signature) DO UPDATE SET committed_by = EXCLUDED.committed_by, \
            created_by = EXCLUDED.created_by, committed_at = EXCLUDED.committed_at, subject = EXCLUDED.subject, \
            model = EXCLUDED.model, agent_type = EXCLUDED.agent_type, session = EXCLUDED.session, kind = EXCLUDED.kind, \

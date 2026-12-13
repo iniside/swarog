@@ -397,7 +397,7 @@ async fn authz_down_commits_nothing_and_the_redelivery_closes() {
 /// Every `tracker.commits` row as JSON, by `ref`; `seen_at` left out, `committed_at` in microseconds.
 async fn commit_rows() -> Vec<serde_json::Value> {
     let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT (to_jsonb(c) - 'seen_at' - 'committed_at' \
+        "SELECT (to_jsonb(c) - 'seen_at' - 'seq' - 'committed_at' \
            || jsonb_build_object('committed_at', (extract(epoch FROM c.committed_at) * 1000000)::bigint))::text \
          FROM tracker.commits c ORDER BY c.ref",
     )

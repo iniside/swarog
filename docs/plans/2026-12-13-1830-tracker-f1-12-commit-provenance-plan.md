@@ -142,13 +142,15 @@ tracker.projects ON DELETE CASCADE, repository text, signature text, branch text
 text, created_by text, committed_at timestamptz, subject text, model text, agent_type text, session text, kind
 text, task_key text, task_item uuid REFERENCES tracker.items ON DELETE SET NULL, plan text, step text, trailers
 jsonb NOT NULL, metadata_read boolean NOT NULL, ref text GENERATED ALWAYS AS (repository || ':' || signature) STORED,
-seen_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (repository, signature))` with byte CHECKs matching
-step 3's caps and indexes for the step 5 filters (project with `seen_at`, model, agent_type, task_item, pushed_by,
+seen_at timestamptz NOT NULL DEFAULT now(), seq bigint GENERATED ALWAYS AS IDENTITY, PRIMARY KEY (repository, signature))`
+with byte CHECKs matching step 3's caps and indexes for the step 5 filters (in `schema.rs`: `(project_id, seq DESC)`, model, agent_type, task_item, pushed_by,
 `ref`); added to `migrate`'s `.sql(...)` chain (`schema.rs:287-288`, after links and close). All trailer-sourced columns are declared values (column
 comment). `commit_links.rs`: a `commits_tx` next to `link_tx`, called by both handlers in the same
 transaction, taking, in this order: `tracker.lock_users(ARRAY[pushed_by])` (a purged pusher is stored NULL,
 `purge_schema.rs:15-17`, as `link_schema.rs:113-118`), the project `WHERE repository = $1 FOR KEY SHARE` (also its id),
-the resolved `task_item` rows `FOR KEY SHARE`, then the insert of one row per usable revision. `ON CONFLICT
+the resolved `task_item` rows `FOR KEY SHARE`, then the insert of one row per usable revision, oldest first (the
+event lists them newest first), so a newer commit gets a higher `seq` (one push shares one `seen_at`, so `seen_at`
+cannot order a page); a conflicting row keeps its `seq`. `ON CONFLICT
 DO UPDATE` only where the stored row has `metadata_read` false and the new one true (fills a row whose read failed);
 else nothing, so `branch` is the first branch seen. The lock order goes in the `commit_schema.rs` header and the
 `link_schema.rs:8-10` text. `task_item` resolved from `task_key` in that project.
@@ -168,7 +170,7 @@ by a later delivery; the purge clears `pushed_by`. `cargo test -p tracker`.
 `POST /tracker/commits`, `auth = "user"`, `#[retry_safe]`) taking `project` (key prefix or id, required), filters
 `pushed_by` (a user id), `model`, `agent_type`, `kind`, `task` (an item key: `task_item`), `item` (an item key:
 commits its `implemented-by` links name, joined `links.to_id = commits.ref`), `repository`, and `cursor`/`limit`
-as `my_claims`; newest `seen_at` first. `CommitSummary` carries every column but `project_id` and `ref`. Read
+as `my_claims`; newest first by `seq DESC`, the cursor carrying (project id, `seq`) and the keyset `seq < cursor`. `CommitSummary` carries every column but `project_id` and `ref`. Read
 needs project read, as `list_items`; the impl in `modules/tracker/src/commits.rs`. Registration sites:
 `modules/apikeys/src/lib.rs:134` (dev seed policy), `scripts/lib/tracker.sh:12, 17`, `tools/apikeysctl/src/tests.rs:291`
 (and the reviewer deny list at `:300` stays without it, reviewers may read), `opscatalog/src/generated.rs`

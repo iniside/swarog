@@ -8,6 +8,10 @@
 //! declared by whoever made the commit and never trusted for authorization. `task_item` is the item
 //! `task_key` names in the row's project, NULL for a key of another project or no such item.
 //!
+//! `seq` orders the rows as they were first seen: a delivery inserts its revisions oldest first, so a
+//! newer commit of one push, or of a later push, has a higher `seq`, and a row already there keeps its
+//! own. `seen_at` is when the row was written, the same for every row of one delivery.
+//!
 //! A row already there is left, so `branch` is the first branch seen, except that a row written while
 //! its metadata could not be read (`metadata_read` false) is filled by a later delivery that read it.
 //! A row goes with its project (`ON DELETE CASCADE`, so `tracker.delete_project` takes it).
@@ -39,12 +43,9 @@ CREATE TABLE IF NOT EXISTS tracker.commits (
     metadata_read boolean     NOT NULL,
     ref           text        GENERATED ALWAYS AS (repository || ':' || signature) STORED,
     seen_at       timestamptz NOT NULL DEFAULT now(),
+    seq           bigint      GENERATED ALWAYS AS IDENTITY,
     CONSTRAINT commits_pkey PRIMARY KEY (repository, signature)
 );
-
--- The read of `tracker.commits` (`commits.rs`): a project's commits, newest first.
-CREATE INDEX IF NOT EXISTS commits_project_seen_idx
-    ON tracker.commits (project_id, seen_at DESC, repository DESC, signature DESC);
 
 COMMENT ON COLUMN tracker.commits.pushed_by IS 'The pusher loreserver named: the only verified actor.';
 COMMENT ON COLUMN tracker.commits.committed_by IS 'Lore committed-by, stamped by the Lore client: declared, never verified.';

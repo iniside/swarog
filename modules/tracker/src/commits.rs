@@ -1,7 +1,7 @@
 //! The commit read (`trackerapi::Items::commits`): the rows of `tracker.commits` (`commit_schema.rs`)
-//! of one project the caller reads, newest `seen_at` first. Every filter is checked before any I/O, the
-//! project is read as `list_items` reads it, and one statement reads the page. The cursor carries the
-//! project and the last commit's `seen_at` (microseconds since the epoch), repository and signature.
+//! of one project the caller reads, newest first by `seq` (the order the rows were first seen). Every
+//! filter is checked before any I/O, the project is read as `list_items` reads it, and one statement
+//! reads the page. The cursor carries the project and the last commit's `seq`.
 
 use authzapi::Principal;
 use opsapi::Error;
@@ -11,9 +11,9 @@ use trackerapi::{
 };
 
 use crate::items::{check_model, parse_key};
-use crate::query::{check_cursor_cap, decode_scoped, encode_cursor, page_limit, FOREIGN_CURSOR};
+use crate::query::{check_cursor_cap, decode_cursor, encode_cursor, page_limit};
 use crate::service::{
-    internal, is_repository_or_empty, is_uuid, Projects, MALFORMED_CURSOR, REGISTRATION_PENDING, UNKNOWN_PROJECT,
+    internal, is_repository_or_empty, is_uuid, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT,
 };
 use crate::store::{self, ProjectRow};
 
@@ -57,32 +57,10 @@ fn number_in(row: &ProjectRow, key: Option<(&str, i64)>) -> Option<i64> {
     }
 }
 
-/// The page after `(seen_us, repository, signature)`; `None` for the first page. A cursor of another
-/// project is Invalid.
-fn decode_after(cursor: &str, project: &str) -> Result<Option<(i64, String, String)>, Error> {
-    let Some((scope, seen_us)) = decode_scoped(cursor)? else {
-        return Ok(None);
-    };
-    let malformed = || Error::invalid(MALFORMED_CURSOR);
-    let mut parts = scope.split('|');
-    let (Some(owner), Some(repository), Some(signature), None) = (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(malformed());
-    };
-    let hex = |s: &str, len: usize| s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if !hex(repository, 32) || !hex(signature, 64) {
-        return Err(malformed());
-    }
-    if owner != project {
-        return Err(Error::invalid(FOREIGN_CURSOR));
-    }
-    Ok(Some((seen_us, repository.to_string(), signature.to_string())))
-}
-
 const PAGE_SQL: &str = "SELECT c.repository, c.signature, c.branch, c.pushed_by::text, c.committed_by, c.created_by, \
          tracker.utc_text(c.committed_at), c.subject, c.model, c.agent_type, c.session, c.kind, c.task_key, \
          c.task_item::text, c.plan, c.step, c.trailers::text, c.metadata_read, tracker.utc_text(c.seen_at), \
-         (extract(epoch FROM c.seen_at) * 1000000)::bigint \
+         c.seq \
        FROM tracker.commits c \
        WHERE c.project_id = $1::uuid \
          AND ($2 = '' OR c.pushed_by = NULLIF($2, '')::uuid) \
@@ -91,11 +69,11 @@ const PAGE_SQL: &str = "SELECT c.repository, c.signature, c.branch, c.pushed_by:
          AND ($5 = '' OR c.kind = $5) \
          AND ($6 = 0 OR c.task_item = (SELECT i.id FROM tracker.items i WHERE i.project_id = $1::uuid AND i.n = $6)) \
          AND ($7 = 0 OR EXISTS (SELECT 1 FROM tracker.items i JOIN tracker.links l \
-               ON l.from_kind = 'item' AND l.from_id = i.id::text AND l.kind = $13 AND l.to_kind = $14 AND l.to_id = c.ref \
+               ON l.from_kind = 'item' AND l.from_id = i.id::text AND l.kind = $11 AND l.to_kind = $12 AND l.to_id = c.ref \
                WHERE i.project_id = $1::uuid AND i.n = $7)) \
          AND ($8 = '' OR c.repository = $8) \
-         AND ($9 = 0 OR ((extract(epoch FROM c.seen_at) * 1000000)::bigint, c.repository, c.signature) < ($9, $10, $11)) \
-       ORDER BY c.seen_at DESC, c.repository DESC, c.signature DESC LIMIT $12";
+         AND ($9 = 0 OR c.seq < $9) \
+       ORDER BY c.seq DESC LIMIT $10";
 
 impl Projects {
     /// `project` by its id or its key, when the caller reads it; NotFound otherwise.
@@ -138,11 +116,10 @@ impl Projects {
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }
-        let after = decode_after(&cursor, &row.id)?;
+        let after = decode_cursor(&cursor, &row.id)?.unwrap_or(0);
         let (Some(task_n), Some(item_n)) = (number_in(&row, task), number_in(&row, item)) else {
             return Ok(CommitPage::default());
         };
-        let (after_us, after_repository, after_signature) = after.unwrap_or_default();
         let fetch = limit + 1;
         let rows = self
             .pipe
@@ -157,9 +134,7 @@ impl Projects {
                     (&task_n, Type::INT8),
                     (&item_n, Type::INT8),
                     (&filter.repository, Type::TEXT),
-                    (&after_us, Type::INT8),
-                    (&after_repository, Type::TEXT),
-                    (&after_signature, Type::TEXT),
+                    (&after, Type::INT8),
                     (&fetch, Type::INT8),
                     (&LINK_IMPLEMENTED_BY, Type::TEXT),
                     (&OBJECT_LORE_REVISION, Type::TEXT),
@@ -194,13 +169,11 @@ impl Projects {
                 metadata_read: r.get(17),
                 seen_at: r.get(18),
             };
-            last = Some((r.get::<_, i64>(19), commit.repository.clone(), commit.signature.clone()));
+            last = Some(r.get::<_, i64>(19));
             commits.push(commit);
         }
         let next = match last {
-            Some((seen_us, repository, signature)) if rows.len() as i64 > limit => {
-                encode_cursor(&format!("{}|{repository}|{signature}", row.id), seen_us)
-            }
+            Some(seq) if rows.len() as i64 > limit => encode_cursor(&row.id, seq),
             _ => String::new(),
         };
         Ok(CommitPage { commits, next })

@@ -399,10 +399,10 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
             "tracker.close_intents_branch_idx",
             "CREATE INDEX close_intents_branch_idx ON tracker.close_intents (repository, branch) WHERE applied_at IS NULL",
         )
-        // The filters and the newest-first paging of the commits read.
+        // The newest-first paging of the commits read (`seq`, `commits.rs`) and its filters.
         .index(
-            "tracker.commits_project_seen_idx",
-            "CREATE INDEX commits_project_seen_idx ON tracker.commits (project_id, seen_at DESC, repository, signature)",
+            "tracker.commits_project_seq_idx",
+            "CREATE INDEX commits_project_seq_idx ON tracker.commits (project_id, seq DESC)",
         )
         .index("tracker.commits_model_idx", "CREATE INDEX commits_model_idx ON tracker.commits (model)")
         .index("tracker.commits_agent_type_idx", "CREATE INDEX commits_agent_type_idx ON tracker.commits (agent_type)")
