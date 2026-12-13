@@ -711,6 +711,9 @@ impl User for Service {
             _ => return Err(Error::invalid("verdict must be approve or request_changes")),
         };
         check_text("body", &body, MAX_BODY_BYTES, false)?;
+        if !head.is_empty() {
+            check_revision(&head)?;
+        }
         let merge_request = self.readable(&caller, &id).await?;
         if merge_request.author_id.eq_ignore_ascii_case(&caller) {
             return Err(Error::invalid("the author cannot review their own merge request"));

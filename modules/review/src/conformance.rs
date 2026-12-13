@@ -340,6 +340,11 @@ pub fn conformance_review_body_rejected(len: usize) -> bool {
 }
 
 #[doc(hidden)]
+pub fn conformance_review_head_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.review(user(), MERGE_REQUEST_ID.into(), "approve".into(), String::new(), hex(len)).await }, invalid)
+}
+
+#[doc(hidden)]
 pub fn conformance_rules_repository_rejected(len: usize) -> bool {
     outcome(|svc| async move { svc.rules(user(), hex(len)).await }, invalid)
 }

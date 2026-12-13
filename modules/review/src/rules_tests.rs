@@ -86,8 +86,19 @@ async fn set_rules_needs_admin_or_owner_and_compares_the_revision() {
         assert_eq!(f.svc.rules(Identity::user(&member), repository.clone()).await.unwrap(), first);
         assert_eq!(stored_by(&p, &repository).await.as_deref(), Some(admin.as_str()));
 
-        let second = set(&f, &owner, &repository, rules_of(true, 5, 2), 1).await.unwrap();
-        assert_eq!(second, RepositoryRules { revision: 2, ..rules_of(true, 5, 2) }, "a global owner may set them");
+        let (global_admin, repo_owner) = (user(), user());
+        for who in [&global_admin, &repo_owner] {
+            f.authz.grant_read(who, &repository);
+        }
+        f.authz.grant_action(&global_admin, None, loreapi::ADMIN_ACTION);
+        f.authz.grant_action(&repo_owner, Some(&repository), loreapi::OWNER_ACTION);
+        let by_global_admin = set(&f, &global_admin, &repository, rules_of(false, 3, 0), 1).await;
+        assert_eq!(by_global_admin.unwrap().revision, 2, "an admin held globally may set them");
+        let by_repo_owner = set(&f, &repo_owner, &repository, rules_of(false, 3, 0), 2).await;
+        assert_eq!(by_repo_owner.unwrap().revision, 3, "an owner held on the repository may set them");
+
+        let second = set(&f, &owner, &repository, rules_of(true, 5, 2), 3).await.unwrap();
+        assert_eq!(second, RepositoryRules { revision: 4, ..rules_of(true, 5, 2) }, "a global owner may set them");
         assert_eq!(stored_by(&p, &repository).await.as_deref(), Some(owner.as_str()));
         for (revision, what) in [(1, "a stale revision"), (0, "a first write over a stored row"), (3, "a revision never stored")] {
             assert_err(set(&f, &admin, &repository, rules_of(false, 1, 0), revision).await, Status::Conflict, RULES_MOVED, what);
@@ -106,10 +117,10 @@ async fn set_rules_needs_admin_or_owner_and_compares_the_revision() {
             assert_err(set(&f, &admin, &repository, rules, revision).await, Status::Invalid, msg, what);
         }
         assert_err(set(&f, &admin, "Not-Hex", rules_of(true, 2, 1), 0).await, Status::Invalid, "repository must be", "a malformed repository");
-        let edges = set(&f, &admin, &repository, rules_of(true, MAX_ROUND_LIMIT, MAX_APPROVALS_REQUIRED), 2).await.unwrap();
-        assert_eq!((edges.round_limit, edges.approvals_required, edges.revision), (MAX_ROUND_LIMIT, MAX_APPROVALS_REQUIRED, 3));
-        let low = set(&f, &admin, &repository, rules_of(true, 1, 0), 3).await.unwrap();
-        assert_eq!((low.round_limit, low.approvals_required, low.revision), (1, 0, 4));
+        let edges = set(&f, &admin, &repository, rules_of(true, MAX_ROUND_LIMIT, MAX_APPROVALS_REQUIRED), 4).await.unwrap();
+        assert_eq!((edges.round_limit, edges.approvals_required, edges.revision), (MAX_ROUND_LIMIT, MAX_APPROVALS_REQUIRED, 5));
+        let low = set(&f, &admin, &repository, rules_of(true, 1, 0), 5).await.unwrap();
+        assert_eq!((low.round_limit, low.approvals_required, low.revision), (1, 0, 6));
     })
     .await;
 }
@@ -150,7 +161,8 @@ async fn the_merge_gate_follows_the_rules_and_the_verdicts_at_the_head() {
 
         let draft = create_with(&f, &author, &repository, &target, 1, &["Rex#0002"]).await;
         verdict(&f, &rex, &draft.id, VERDICT_APPROVE).await;
-        assert_eq!(gate(&f, &author, &draft.id).await, (false, vec!["the merge request is a draft".to_string()]));
+        let is_draft = (false, vec!["the merge request is a draft".to_string()]);
+        assert_eq!(gate(&f, &author, &draft.id).await, is_draft);
 
         let closed = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
         verdict(&f, &rex, &closed.id, VERDICT_APPROVE).await;
@@ -169,6 +181,13 @@ async fn the_merge_gate_follows_the_rules_and_the_verdicts_at_the_head() {
         assert_eq!(gate(&f, &author, &off.id).await, (true, Vec::new()), "review not required");
         verdict(&f, &rex, &off.id, VERDICT_REQUEST_CHANGES).await;
         assert_eq!(gate(&f, &author, &off.id).await, (true, Vec::new()), "changes requested do not block with review off");
+        let off_draft = create_with(&f, &author, &repository, &target, 1, &["Rex#0002"]).await;
+        assert_eq!(gate(&f, &author, &off_draft.id).await, is_draft, "a draft blocks with review off");
+
+        set(&f, &admin, &repository, rules_of(true, 1, 1), 2).await.unwrap();
+        let limit_draft = create_with(&f, &author, &repository, &target, 1, &["Rex#0002"]).await;
+        verdict(&f, &rex, &limit_draft.id, VERDICT_REQUEST_CHANGES).await;
+        assert_eq!(gate(&f, &author, &limit_draft.id).await, is_draft, "a draft blocks at the round limit");
     })
     .await;
 }
@@ -207,4 +226,27 @@ async fn the_purges_delete_the_rules_and_clear_their_writer() {
         assert_eq!((rules.review_required, rules.round_limit, rules.revision), (false, 4, 1), "the rules stay");
     })
     .await;
+}
+
+#[test]
+fn a_reviewer_without_a_handle_is_named_by_user_id_in_the_blockers() {
+    let mr = reviewapi::MergeRequest { state: "open".into(), ..Default::default() };
+    let reviewer = reviewapi::Reviewer {
+        user_id: "u-1".into(),
+        state: reviewapi::REVIEWER_CHANGES_REQUESTED.into(),
+        current: true,
+        rounds: 1,
+        ..Default::default()
+    };
+    let blockers = crate::rules::merge_blockers(&mr, &[reviewer], &rules_of(true, 2, 0));
+    assert_eq!(blockers, vec!["u-1 requested changes at the current head".to_string()]);
+}
+
+#[test]
+fn a_malformed_review_head_is_invalid_and_a_revision_or_none_is_not() {
+    use crate::conformance::conformance_review_head_rejected as rejected;
+    assert!(rejected(reviewapi::REVISION_LEN + 1), "a head over the length");
+    assert!(rejected(reviewapi::REVISION_LEN - 1), "a head under the length");
+    assert!(!rejected(reviewapi::REVISION_LEN), "a revision passes the check");
+    assert!(!rejected(0), "no head skips the check");
 }

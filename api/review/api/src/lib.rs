@@ -520,7 +520,7 @@ pub trait User: Send + Sync {
     /// when the stored rules moved past it the call is [`opsapi::Status::Conflict`] and writes
     /// nothing. `rules.revision` is ignored. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
     /// an `approvals_required` outside `0..=`[`MAX_APPROVALS_REQUIRED`] or a negative `revision` is
-    /// Invalid. An unregistered repository is NotFound once its merge requests are deleted.
+    /// Invalid. An unregistered repository is NotFound as soon as its tombstone is planted.
     #[http(verb = "POST", path = "/review/repositories/{id}/rules", auth = "user", success = 200,
            path_args(repository = "id"))]
     async fn set_rules(&self, identity: Identity, repository: String, rules: RepositoryRules, revision: i64)
