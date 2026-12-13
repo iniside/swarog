@@ -13,6 +13,7 @@
 - [Team = solo + agents](team-is-solo-plus-agents-forever.md) — scaling means more agents; speak as we/our
 - [Update artifacts with mockups](update-artifacts-with-mockups.md) — any UILayout mockup edit → republish its claude-artifacts copy (Lore Portal mockups / Admin portal)
 - [Plans update mockups](plans-update-mockups.md) — user-visible backend plans add/update UILayout/portal mockups; ugly is fine, owner restyles later
+- [Small shared crates in shared/](small-shared-crates-in-shared.md) — never api/; Kind::Shared, rule 24
 - [Out of scope by owner](owner-out-of-scope.md) — C# client, all of Weles, admindiff, admincheck: never plan, run or raise
 
 ## Project / architecture / decisions
