@@ -218,6 +218,8 @@ claim as `set_item_state` does (`item_write_schema.rs:157-161`), bumps `version`
 `commit-close` or `review-close`; it takes no expected version (claim precedent, `claim_schema.rs:46`).
 Erratum (step 4, 2026-12-13): the columns are `item_id` and `project_id`, the names
 `purge_columns_tests.rs` reads as "not a user"; `branch` and `repository` are CHECKed as 32 lowercase hex.
+A manual link of kind `implemented-by` is Invalid (`AUTOMATIC_LINK`, `links.rs`); unlink stays allowed, and
+a redelivery may add the edge back.
 `schema.rs`: the boot check beside `ADDED_COLUMNS` (:181-210) also refuses a `tracker.links` whose
 `links_source_check` does not admit `commit` (from `pg_constraint`), with the DROP SCHEMA message. (b) First on
 the tracker side; 5-7 need it. (c) DROP SCHEMA tracker CASCADE + fresh boot on the local DB in this step; Hetzner
@@ -260,7 +262,8 @@ never removes. On `review.merged`, with `merged_by_id` holding `write`: unapplie
 `source_branch`) and the closing keys in title and description (as intents with `source_ref` the merge request
 id) are applied through `close_item`. (b) Needs 3, 4 and 6. (c) Tests: opened links; edited adds; a work-branch
 commit "fixes AB-1" then a merge by a writer closes AB-1 (the intent and `source_branch` match by branch id); a merge with no `merged_by_id` only links; redelivery
-closes once. `cargo test -p tracker`. (d) core-implementer, opus, effort medium.
+closes once. The intents lookup gets a partial index `tracker.close_intents_branch_idx` on (repository, branch)
+WHERE applied_at IS NULL (additive, no DROP). `cargo test -p tracker`. (d) core-implementer, opus, effort medium.
 
 ### Step 8: docs [docs-writer, sonnet]
 
