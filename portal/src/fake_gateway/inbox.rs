@@ -5,7 +5,7 @@
 //! row), with positions of the form `n<seq>` for the opaque cursor.
 
 use axum::extract::{Path, State as Extract};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{StatusCode, Uri};
 use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::post;
@@ -13,7 +13,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::review::{answer, is_uuid_text, text, Answer, NOW};
-use super::{record, FakeGateway};
+use super::{record, FakeGateway, Head};
 
 struct Row {
     seq: u64,
@@ -154,8 +154,8 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/notifications/{id}/read", post(mark_read))
 }
 
-async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
     }
     let state = fake.state.lock().unwrap();
@@ -165,8 +165,8 @@ async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap,
     answer(state.inbox.list(&state.reviews.caller_id, &body))
 }
 
-async fn mark_all_read(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+async fn mark_all_read(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
     }
     let mut state = fake.state.lock().unwrap();
@@ -178,10 +178,10 @@ async fn mark_read(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
     uri: Uri,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
     }
     let mut state = fake.state.lock().unwrap();

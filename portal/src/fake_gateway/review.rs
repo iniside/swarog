@@ -9,13 +9,13 @@
 use std::collections::BTreeMap;
 
 use axum::extract::{Path, State as Extract};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use super::{record, FakeGateway};
+use super::{record, FakeGateway, Head};
 
 /// Every timestamp the fake writes.
 pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";
@@ -540,8 +540,8 @@ pub(super) fn answer(result: Answer) -> Response {
 }
 
 /// Records the call, waits `review_delay` and answers the status a read of the review ops is set to fail with.
-async fn read_fault(fake: &FakeGateway, uri: &Uri, headers: &HeaderMap, body: &Value) -> Option<Response> {
-    let status = record(fake, uri.path().to_string(), headers, body);
+async fn read_fault(fake: &FakeGateway, uri: &Uri, head: &Head, body: &Value) -> Option<Response> {
+    let status = record(fake, uri.path().to_string(), head, body);
     let (review_status, delay) = {
         let state = fake.state.lock().unwrap();
         let applies = state.review_status_when.is_none_or(|when| when(body));
@@ -554,23 +554,23 @@ async fn read_fault(fake: &FakeGateway, uri: &Uri, headers: &HeaderMap, body: &V
     status.or(review_status).map(IntoResponse::into_response)
 }
 
-async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Some(fault) = read_fault(&fake, &uri, &headers, &body).await {
+async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
         return fault;
     }
     answer(fake.state.lock().unwrap().reviews.list(&body))
 }
 
-async fn open_counts(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Some(fault) = read_fault(&fake, &uri, &headers, &body).await {
+async fn open_counts(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
         return fault;
     }
     let readable: Vec<String> = fake.lore.state.lock().unwrap().repositories.iter().filter_map(super::hex).collect();
     answer(fake.state.lock().unwrap().reviews.open_counts(&body, &readable))
 }
 
-async fn create(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+async fn create(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
     }
     answer(fake.state.lock().unwrap().reviews.create(&body))
@@ -580,10 +580,10 @@ async fn on(
     Extract(fake): Extract<FakeGateway>,
     Path((id, op)): Path<(String, String)>,
     uri: Uri,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
     }
     answer(fake.state.lock().unwrap().reviews.on(&id, &op, &body))
@@ -593,10 +593,10 @@ async fn viewed_files(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
     uri: Uri,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Some(fault) = read_fault(&fake, &uri, &headers, &body).await {
+    if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
         return fault;
     }
     answer(fake.state.lock().unwrap().reviews.viewed_files(&id, &body))

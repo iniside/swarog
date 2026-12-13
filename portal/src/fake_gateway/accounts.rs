@@ -4,14 +4,14 @@
 //! a create at the limit Conflict, an unknown id NotFound and an enable of an operator's suspension Forbidden.
 
 use axum::extract::State as Extract;
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::review::{answer, text, Answer, NOW};
-use super::{record, FakeGateway};
+use super::{record, FakeGateway, Head};
 use crate::gateway::accounts::MAX_AGENTS_PER_PARENT;
 
 /// The fake's agents, as `accountsapi::AgentSummary` objects ordered by id.
@@ -46,7 +46,7 @@ impl Agents {
 
     fn create(&mut self, body: &Value) -> Answer {
         let name = text(body, "displayName");
-        if name.trim().is_empty() {
+        if name.is_empty() {
             return Err((INVALID, "display name is required"));
         }
         if self.rows.len() >= MAX_AGENTS_PER_PARENT {
@@ -73,7 +73,7 @@ impl Agents {
     fn enable(&mut self, body: &Value) -> Answer {
         let row = self.row(body)?;
         if row["suspended_by"] == "operator" {
-            return Err((StatusCode::FORBIDDEN, "suspended by an operator"));
+            return Err((StatusCode::FORBIDDEN, "an operator suspended this agent"));
         }
         row["suspended_by"] = json!("none");
         row["suspended"] = json!(false);
@@ -101,32 +101,32 @@ pub(super) fn routes() -> Router<FakeGateway> {
 }
 
 /// A list sends no body; one that does is recorded with its text.
-async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, body: String) -> Response {
+async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, body: String) -> Response {
     let body = if body.is_empty() { Value::Null } else { Value::String(body) };
-    if let Some(status) = record(&fake, uri.path().to_string(), &headers, &body) {
+    if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
     }
     answer(fake.state.lock().unwrap().agents.list())
 }
 
-async fn create(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    write(&fake, uri, &headers, &body, Agents::create)
+async fn create(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    write(&fake, uri, &head, &body, Agents::create)
 }
 
-async fn disable(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    write(&fake, uri, &headers, &body, Agents::disable)
+async fn disable(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    write(&fake, uri, &head, &body, Agents::disable)
 }
 
-async fn enable(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    write(&fake, uri, &headers, &body, Agents::enable)
+async fn enable(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    write(&fake, uri, &head, &body, Agents::enable)
 }
 
-async fn delete(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    write(&fake, uri, &headers, &body, Agents::delete)
+async fn delete(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    write(&fake, uri, &head, &body, Agents::delete)
 }
 
-fn write(fake: &FakeGateway, uri: Uri, headers: &HeaderMap, body: &Value, op: fn(&mut Agents, &Value) -> Answer) -> Response {
-    if let Some(status) = record(fake, uri.path().to_string(), headers, body) {
+fn write(fake: &FakeGateway, uri: Uri, head: &Head, body: &Value, op: fn(&mut Agents, &Value) -> Answer) -> Response {
+    if let Some(status) = record(fake, uri.path().to_string(), head, body) {
         return status.into_response();
     }
     answer(op(&mut fake.state.lock().unwrap().agents, body))

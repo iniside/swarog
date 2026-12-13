@@ -19,7 +19,7 @@ async fn the_list_is_a_get_with_the_key_and_the_bearer_and_no_body() {
     assert_eq!(agents[0].suspended_by, SuspendedBy::Operator);
     let calls = fake.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!(calls[0].path, "/accounts/agents");
+    assert_eq!((calls[0].method.as_str(), calls[0].path.as_str()), ("GET", "/accounts/agents"));
     assert_eq!(calls[0].api_key.as_deref(), Some(API_KEY));
     assert_eq!(calls[0].bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()));
     assert_eq!(calls[0].body, serde_json::Value::Null, "a GET carries no body");
@@ -67,8 +67,8 @@ async fn the_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     let held = fake.state.lock().unwrap().agents.add("Held", "operator");
     let held = held["id"].as_str().unwrap();
 
-    assert!(matches!(agents.enable(held).await, Err(OpError::Forbidden(text)) if text == "suspended by an operator"));
-    assert!(matches!(agents.create(" ").await, Err(OpError::Invalid(_))));
+    assert!(matches!(agents.enable(held).await, Err(OpError::Forbidden(text)) if text == "an operator suspended this agent"));
+    assert!(matches!(agents.create("").await, Err(OpError::Invalid(_))));
     assert!(matches!(agents.disable("no-such-agent").await, Err(OpError::NotFound)));
     for n in 1..MAX_AGENTS_PER_PARENT {
         agents.create(&format!("Agent{n}")).await.unwrap();

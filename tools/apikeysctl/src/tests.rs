@@ -184,10 +184,7 @@ async fn create_key_stores_only_the_digest_once() {
 fn the_installer_portal_policy_is_lore_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))
         .expect("scripts/lib/portal.sh is readable");
-    let policy = lib
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("SWAROG_PORTAL_API_POLICY="))
-        .expect("portal.sh sets SWAROG_PORTAL_API_POLICY");
+    let policy = shell_assignment(&lib, "SWAROG_PORTAL_API_POLICY");
     let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
     let mut ops: Vec<&str> = loreapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
     ops.extend(reviewapi::user_rpc::wire_ops().iter().map(|op| op.method));
@@ -211,6 +208,21 @@ fn the_installer_portal_policy_is_lore_ops_review_ops_three_inbox_ops_and_five_a
     assert!(!wanted.contains(&ISSUE_AGENT_SESSION), "the portal never issues an agent a session");
 }
 
+/// The value of the one line of a shell script that assigns `name` (`=` or `+=`, `export`ed or not); a second
+/// assignment or an append fails, since the test would read only part of the value.
+fn shell_assignment<'a>(script: &'a str, name: &str) -> &'a str {
+    let assigned = |line: &&str| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        line.starts_with(&format!("{name}=")) || line.starts_with(&format!("{name}+="))
+    };
+    let lines: Vec<&str> = script.lines().filter(assigned).collect();
+    assert_eq!(lines.len(), 1, "the script assigns {name} on exactly one line: {lines:?}");
+    let line = lines[0].trim();
+    let at = line.find(&format!("{name}=")).unwrap_or_else(|| panic!("{name} is assigned with =, not appended: {line}"));
+    line[at + name.len() + 1..].trim()
+}
+
 /// The one agent op the portal neither calls nor is allowed.
 const ISSUE_AGENT_SESSION: &str = "accounts.issueAgentSession";
 
@@ -223,10 +235,7 @@ const ISSUE_AGENT_SESSION: &str = "accounts.issueAgentSession";
 fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/tracker.sh"))
         .expect("scripts/lib/tracker.sh is readable");
-    let policy = lib
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("SWAROG_TRACKER_API_POLICY="))
-        .expect("tracker.sh sets SWAROG_TRACKER_API_POLICY");
+    let policy = shell_assignment(&lib, "SWAROG_TRACKER_API_POLICY");
     let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
     let tracker: Vec<opsapi::RouteBinding> =
         trackerapi::user_rpc::route_bindings().into_iter().chain(trackerapi::items_rpc::route_bindings()).collect();
@@ -386,7 +395,14 @@ fn the_portal_agent_routes_and_limit_match_the_contract() {
     assert_eq!(listed, bound, "the portal calls every agent op but {ISSUE_AGENT_SESSION}");
 
     let marker = "const MAX_AGENTS_PER_PARENT: usize = ";
-    let rest = &text[text.find(marker).expect("the portal copies MAX_AGENTS_PER_PARENT as a usize") + marker.len()..];
+    let declared = |line: &&str| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("pub(crate) ").or_else(|| line.strip_prefix("pub ")).unwrap_or(line);
+        line.starts_with("const MAX_AGENTS_PER_PARENT")
+    };
+    let lines: Vec<&str> = text.lines().filter(declared).collect();
+    assert_eq!(lines.len(), 1, "the portal declares MAX_AGENTS_PER_PARENT on exactly one line: {lines:?}");
+    let rest = &lines[0][lines[0].find(marker).expect("the portal copies MAX_AGENTS_PER_PARENT as a usize") + marker.len()..];
     let copied: usize = rest[..rest.find(';').expect("a closed constant")].parse().expect("a number literal");
     assert_eq!(copied, accountsapi::MAX_AGENTS_PER_PARENT);
 }

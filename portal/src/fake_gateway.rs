@@ -6,14 +6,16 @@
 //! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
 //! `.../visibility` (`lore.setVisibility`), `.../locks/list` (`lore.locks`) and
-//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), `.../users` (`lore.users`), the fourteen review ops (`review`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's path, `X-Api-Key`, bearer and body, and can answer every
+//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), `.../users` (`lore.users`), the fourteen review ops (`review`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
+use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::{Path, State as Extract};
-use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::extract::{FromRequestParts, Path, State as Extract};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -31,6 +33,7 @@ pub(crate) mod review;
 /// One call as the fake took it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Call {
+    pub(crate) method: String,
     pub(crate) path: String,
     pub(crate) api_key: Option<String>,
     pub(crate) bearer: Option<String>,
@@ -158,15 +161,30 @@ impl FakeGateway {
     }
 }
 
+/// The method and headers of a call the fake takes.
+pub(crate) struct Head {
+    method: Method,
+    headers: HeaderMap,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Head {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Head { method: parts.method.clone(), headers: parts.headers.clone() })
+    }
+}
+
 /// Records the call to `path`: the status every call answers, if set.
 fn record(
     fake: &FakeGateway,
     path: String,
-    headers: &HeaderMap,
+    head: &Head,
     body: &serde_json::Value,
 ) -> Option<(StatusCode, String)> {
-    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let text = |name: &str| head.headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let call = Call {
+        method: head.method.to_string(),
         path,
         api_key: text(API_KEY_HEADER),
         bearer: text(header::AUTHORIZATION.as_str()),
@@ -177,8 +195,8 @@ fn record(
     state.status.clone()
 }
 
-async fn unrouted(Extract(fake): Extract<FakeGateway>, uri: Uri, headers: HeaderMap) -> Response {
-    record(&fake, uri.path().to_string(), &headers, &serde_json::Value::Null);
+async fn unrouted(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head) -> Response {
+    record(&fake, uri.path().to_string(), &head, &serde_json::Value::Null);
     StatusCode::NOT_FOUND.into_response()
 }
 
@@ -187,10 +205,10 @@ pub(crate) const CREATED_ID: &str = "00112233445566778899aabbccddeeff";
 
 async fn create(
     Extract(fake): Extract<FakeGateway>,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, "/lore/repositories".to_string(), &headers, &body);
+    let status = record(&fake, "/lore/repositories".to_string(), &head, &body);
     let state = fake.state.lock().unwrap();
     if let Some((status, text)) = status.or_else(|| state.write_status.clone()) {
         return (status, text).into_response();
@@ -206,10 +224,10 @@ async fn create(
 async fn delete(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/repositories/{id}/delete"), &headers, &body);
+    let status = record(&fake, format!("/lore/repositories/{id}/delete"), &head, &body);
     let write_status = fake.state.lock().unwrap().write_status.clone();
     if let Some((status, text)) = status.or(write_status) {
         return (status, text).into_response();
@@ -220,10 +238,10 @@ async fn delete(
 async fn members(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/repositories/{id}/members/list"), &headers, &body);
+    let status = record(&fake, format!("/lore/repositories/{id}/members/list"), &head, &body);
     if let Some((status, text)) = status {
         return (status, text).into_response();
     }
@@ -236,10 +254,10 @@ async fn members(
 async fn write(
     Extract(fake): Extract<FakeGateway>,
     uri: axum::http::Uri,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, uri.path().to_string(), &headers, &body);
+    let status = record(&fake, uri.path().to_string(), &head, &body);
     let write_status = fake.state.lock().unwrap().write_status.clone();
     if let Some((status, text)) = status.or(write_status) {
         return (status, text).into_response();
@@ -247,8 +265,8 @@ async fn write(
     StatusCode::NO_CONTENT.into_response()
 }
 
-async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body): Json<serde_json::Value>) -> Response {
-    let status = record(&fake, "/lore/repositories/list".to_string(), &headers, &body);
+async fn list(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
+    let status = record(&fake, "/lore/repositories/list".to_string(), &head, &body);
     if let Some((status, text)) = status.or_else(|| fake.state.lock().unwrap().list_status.clone()) {
         return (status, text).into_response();
     }
@@ -271,10 +289,10 @@ async fn list(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body
 async fn locks(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/repositories/{id}/locks/list"), &headers, &body);
+    let status = record(&fake, format!("/lore/repositories/{id}/locks/list"), &head, &body);
     let delay = fake.state.lock().unwrap().locks_delay;
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;
@@ -291,10 +309,10 @@ async fn locks(
 async fn users(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/repositories/{id}/users"), &headers, &body);
+    let status = record(&fake, format!("/lore/repositories/{id}/users"), &head, &body);
     let state = fake.state.lock().unwrap();
     if let Some((status, text)) = status.or(state.users_status.clone()) {
         return (status, text).into_response();
@@ -313,8 +331,8 @@ fn on_branch(fake: &FakeGateway, body: &serde_json::Value) -> Vec<serde_json::Va
 
 /// `lore.myLocks`: the rows of `locks` the review fake's caller holds, with `locks_status` as for `lore.locks`, after
 /// `my_locks_delay`.
-async fn my_locks(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(body): Json<serde_json::Value>) -> Response {
-    let status = record(&fake, "/lore/my-locks/list".to_string(), &headers, &body);
+async fn my_locks(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
+    let status = record(&fake, "/lore/my-locks/list".to_string(), &head, &body);
     let delay = {
         let state = fake.state.lock().unwrap();
         let shell = body["cursor"] == "" && body["limit"] == crate::shell::COUNT_CAP;
@@ -340,10 +358,10 @@ async fn my_locks(Extract(fake): Extract<FakeGateway>, headers: HeaderMap, Json(
 async fn public_locks(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/public/repositories/{id}/locks/list"), &headers, &body);
+    let status = record(&fake, format!("/lore/public/repositories/{id}/locks/list"), &head, &body);
     let locks_status = fake.state.lock().unwrap().locks_status.clone();
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();
@@ -356,10 +374,10 @@ async fn public_locks(
 /// default branch, no action and no pusher id.
 async fn public_list(
     Extract(fake): Extract<FakeGateway>,
-    headers: HeaderMap,
+    head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, "/lore/public/repositories/list".to_string(), &headers, &body);
+    let status = record(&fake, "/lore/public/repositories/list".to_string(), &head, &body);
     let public_status = fake.state.lock().unwrap().public_status.clone();
     if let Some((status, text)) = status.or(public_status) {
         return (status, text).into_response();
