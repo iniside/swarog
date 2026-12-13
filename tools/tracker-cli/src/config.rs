@@ -75,6 +75,10 @@ pub struct Profile {
     /// when the profile holds none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lore_client_id: String,
+    /// The key was copied from the calling profile by `agent session`, not issued to this one;
+    /// `profile set-key` clears it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub api_key_inherited: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -249,7 +253,7 @@ pub fn profile_add(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     if store.profile(name)?.is_some() {
         return Err(Fail::failed(format!("profile `{name}` exists")));
     }
-    let profile = Profile { gateway, api_key, client_id, project, projects: BTreeMap::new(), on_behalf_of: None, lore_client_id: String::new() };
+    let profile = Profile { gateway, api_key, client_id, project, projects: BTreeMap::new(), on_behalf_of: None, lore_client_id: String::new(), api_key_inherited: false };
     store.save_profile(name, &profile)?;
     let mut settings = store.settings()?;
     let default = settings.default_profile.is_none();
@@ -303,6 +307,38 @@ pub fn profile_use(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     settings.default_profile = Some(name.to_string());
     store.save_settings(&settings)?;
     emit(ctx, out, &format!("default profile: {name}"), &json!({ "default": name }))
+}
+
+/// Refuses a profile whose key was inherited from another profile.
+// Called by the ops that act as the profile's own identity (plan steps 9-12).
+#[allow(dead_code)]
+pub fn require_own_key(profile: &Profile) -> Result<(), Fail> {
+    if profile.api_key_inherited {
+        return Err(Fail::failed("set this profile's own key: tracker profile set-key"));
+    }
+    Ok(())
+}
+
+/// `profile set-key`: reads the key as one line from stdin into the selected profile.
+pub fn profile_set_key(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    set_key_from(ctx, args, rest, &mut std::io::stdin().lock(), out)
+}
+
+pub fn set_key_from(ctx: &Ctx, args: &Args, rest: &[&str], input: &mut dyn std::io::BufRead, out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&[])?;
+    args::no_words(rest)?;
+    let store = Store::open(ctx.env)?;
+    let (name, mut profile) = select(ctx, &store)?;
+    let mut line = String::new();
+    input.read_line(&mut line).map_err(|err| Fail::failed(format!("stdin: {err}")))?;
+    let key = line.trim();
+    if key.is_empty() {
+        return Err(Fail::failed("no key on stdin: pipe the api key as one line"));
+    }
+    profile.api_key = key.to_string();
+    profile.api_key_inherited = false;
+    store.save_profile(&name, &profile)?;
+    emit(ctx, out, &format!("profile `{name}`: key set"), &json!({ "profile": name }))
 }
 
 #[cfg(test)]

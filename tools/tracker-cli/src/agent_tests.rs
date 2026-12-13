@@ -113,6 +113,7 @@ fn a_session_lands_in_a_new_target_profile_never_the_callers() {
 
     let target = store.profile("bot").unwrap().unwrap();
     assert_eq!((target.gateway.as_str(), target.api_key.as_str(), target.client_id.as_str()), (base.as_str(), "key-1", "tracker-cli"));
+    assert!(target.api_key_inherited, "the copied key must be flagged");
     let tokens = auth::load(&store, "bot", auth::Slot::Main).unwrap().unwrap();
     assert_eq!((tokens.access_token.as_str(), tokens.refresh_token.as_deref()), ("agent-access", Some("agent-refresh")));
     assert!(tokens.expires_at >= auth::now_secs() + 890);

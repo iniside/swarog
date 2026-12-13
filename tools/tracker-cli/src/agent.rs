@@ -168,6 +168,7 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
             projects: BTreeMap::new(),
             on_behalf_of: None,
             lore_client_id: String::new(),
+            api_key_inherited: true,
         },
     };
     // Re-minting over a live session needs `--replace`; the old refresh family is left to expire.

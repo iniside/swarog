@@ -131,6 +131,46 @@ fn a_missing_profile_refuses_and_never_falls_back() {
     assert!(matches!(selected(&dir.env(), Some("ghost"), &store), Err(Fail::Failed { message, .. }) if message.contains("ghost")));
 }
 
+fn set_key(dir: &TempDir, profile: Option<&str>, input: &str, rest: &[&str]) -> Result<(), Fail> {
+    let env = dir.env();
+    let ctx = Ctx { env: &env, json: false, profile: profile.map(str::to_string) };
+    let args = args::parse(&[]).unwrap();
+    set_key_from(&ctx, &args, rest, &mut input.as_bytes(), &mut Vec::new())
+}
+
+#[test]
+fn set_key_reads_stdin_and_clears_the_inherited_flag() {
+    let dir = TempDir::new();
+    assert_eq!(add(&dir, "me", &[]).0, 0);
+    let store = dir.store();
+    let mut inherited = store.profile("me").unwrap().unwrap();
+    inherited.api_key_inherited = true;
+    store.save_profile("me", &inherited).unwrap();
+    assert!(require_own_key(&store.profile("me").unwrap().unwrap()).is_err());
+
+    set_key(&dir, Some("me"), "  fresh-key \nignored\n", &[]).unwrap();
+    let me = store.profile("me").unwrap().unwrap();
+    assert_eq!((me.api_key.as_str(), me.api_key_inherited), ("fresh-key", false));
+    assert!(require_own_key(&me).is_ok());
+}
+
+#[test]
+fn set_key_refuses_an_empty_stdin_and_an_argument() {
+    let dir = TempDir::new();
+    assert_eq!(add(&dir, "me", &[]).0, 0);
+    assert!(matches!(set_key(&dir, Some("me"), "\n", &[]), Err(Fail::Failed { .. })));
+    assert!(matches!(set_key(&dir, Some("me"), "k\n", &["the-key"]), Err(Fail::Usage(_))));
+    assert_eq!(run(&dir.env(), &["profile", "set-key", "the-key"]).0, 2);
+    assert_eq!(dir.store().profile("me").unwrap().unwrap().api_key, "secret-key");
+}
+
+#[test]
+fn require_own_key_names_the_remedy() {
+    let mut inherited = profile("http://x");
+    inherited.api_key_inherited = true;
+    assert!(matches!(require_own_key(&inherited), Err(Fail::Failed { message, .. }) if message == "set this profile's own key: tracker profile set-key"));
+}
+
 impl Profile {
     fn with_key(mut self, key: &str) -> Self {
         self.api_key = key.to_string();

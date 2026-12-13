@@ -118,6 +118,7 @@ pub fn profile(gateway: &str) -> Profile {
         projects: BTreeMap::new(),
         on_behalf_of: None,
         lore_client_id: String::new(),
+        api_key_inherited: false,
     }
 }
 

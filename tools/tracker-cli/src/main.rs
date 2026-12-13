@@ -61,6 +61,7 @@ commands:
   profile add <name> --gateway <origin> --api-key-file <path> [--client-id <id>] [--project <key>]
   profile list
   profile use <name>
+  profile set-key   (reads the api key, one line, from stdin)
   login
   logout
   agent create <role>
@@ -130,6 +131,7 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Wri
         ["profile", "add", rest @ ..] => config::profile_add(ctx, args, rest, out),
         ["profile", "list", rest @ ..] => config::profile_list(ctx, args, rest, out),
         ["profile", "use", rest @ ..] => config::profile_use(ctx, args, rest, out),
+        ["profile", "set-key", rest @ ..] => config::profile_set_key(ctx, args, rest, out),
         ["login", rest @ ..] => login::login(ctx, args, rest, out, err),
         ["logout", rest @ ..] => login::logout(ctx, args, rest, out),
         ["agent", "create", rest @ ..] => agent::create(ctx, args, rest, out),
