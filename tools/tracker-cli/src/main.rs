@@ -10,6 +10,7 @@ mod http;
 mod items;
 mod login;
 mod lore;
+mod mr;
 mod projects;
 mod routes;
 mod session;
@@ -71,6 +72,10 @@ commands:
   agent disable|enable|delete <agent>
   project show [--project <key>]
   project repository [--project <key>] <repo-id | ->
+  mr list [--repo <id> | --project <key>] [--state open|draft|merged|closed|all]
+  mr show <id>
+  mr rules [--repo <id> | --project <key>]
+  mr set-rules [--repo <id> | --project <key>] [--review on|off] [--round-limit <n>] [--approvals <n>] [--override on|off]
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
   unclaim [--claim <item>]
@@ -99,6 +104,7 @@ profile add's client id defaults to tracker-cli (the dev seed's); on a deployed 
 installer prints. A profile agent session creates takes --client-id, else the calling profile's;
 a target already holding a session is refused unless --replace. --lore-client also stores a session for that
 client in the profile's Lore token slot, which `lore` hands the Lore CLI in LORE_IDENTITY_TOKEN.
+mr commands act on --repo, else the repository the project links; set-rules writes at the revision it read.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else
 CODEX_THREAD_ID, else CLAUDE_CODE_SESSION_ID. unclaim and renew act on --claim, else
@@ -151,6 +157,10 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["agent", verb @ ("disable" | "enable" | "delete"), rest @ ..] => agent::change(ctx, args, verb, rest, out),
         ["project", "show", rest @ ..] => projects::show(ctx, args, rest, out),
         ["project", "repository", rest @ ..] => projects::repository(ctx, args, rest, out),
+        ["mr", "list", rest @ ..] => mr::list(ctx, args, rest, out),
+        ["mr", "show", rest @ ..] => mr::show(ctx, args, rest, out),
+        ["mr", "rules", rest @ ..] => mr::rules(ctx, args, rest, out),
+        ["mr", "set-rules", rest @ ..] => mr::set_rules(ctx, args, rest, out),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),
         ["list", rest @ ..] => items::list(ctx, args, rest, out),

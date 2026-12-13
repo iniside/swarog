@@ -35,6 +35,23 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "tracker.link", method: Method::Post, path: "/tracker/items/{key}/link" },
     Route { wire: "tracker.unlink", method: Method::Post, path: "/tracker/items/{key}/unlink" },
     Route { wire: "tracker.myClaims", method: Method::Post, path: "/tracker/my-claims" },
+    Route { wire: "review.list", method: Method::Post, path: "/review/merge-requests/list" },
+    Route { wire: "review.openCounts", method: Method::Post, path: "/review/merge-requests/open-counts" },
+    Route { wire: "review.get", method: Method::Post, path: "/review/merge-requests/{id}/get" },
+    Route { wire: "review.create", method: Method::Post, path: "/review/merge-requests" },
+    Route { wire: "review.ready", method: Method::Post, path: "/review/merge-requests/{id}/ready" },
+    Route { wire: "review.edit", method: Method::Post, path: "/review/merge-requests/{id}/edit" },
+    Route { wire: "review.setReviewers", method: Method::Post, path: "/review/merge-requests/{id}/reviewers" },
+    Route { wire: "review.comment", method: Method::Post, path: "/review/merge-requests/{id}/comments" },
+    Route { wire: "review.resolve", method: Method::Post, path: "/review/merge-requests/{id}/resolve" },
+    Route { wire: "review.review", method: Method::Post, path: "/review/merge-requests/{id}/review" },
+    Route { wire: "review.viewed", method: Method::Post, path: "/review/merge-requests/{id}/viewed" },
+    Route { wire: "review.viewedFiles", method: Method::Post, path: "/review/merge-requests/{id}/viewed/list" },
+    Route { wire: "review.close", method: Method::Post, path: "/review/merge-requests/{id}/close" },
+    Route { wire: "review.reopen", method: Method::Post, path: "/review/merge-requests/{id}/reopen" },
+    Route { wire: "review.rules", method: Method::Post, path: "/review/repositories/{id}/rules/get" },
+    Route { wire: "review.setRules", method: Method::Post, path: "/review/repositories/{id}/rules" },
+    Route { wire: "review.overrideReview", method: Method::Post, path: "/review/merge-requests/{id}/override" },
 ];
 
 pub fn route(wire: &str) -> &'static Route {

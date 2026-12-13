@@ -402,8 +402,8 @@ fn the_tracker_cli_client_id_and_oidc_paths_match_accounts() {
 
 /// The tracker CLI's route table (`tools/tracker-cli/src/routes.rs`, read as text: the CLI shares no
 /// workspace crate) names every op with the wire name, HTTP method and path the contracts bind:
-/// `trackerapi::{user_rpc,items_rpc}::route_bindings()` and the accounts agent bindings. A renamed op, a
-/// changed path or a changed method in either contract fails here instead of on a deployed CLI.
+/// `trackerapi::{user_rpc,items_rpc}::route_bindings()`, the accounts agent bindings and `reviewapi::user_rpc::route_bindings()`. A renamed op, a
+/// changed path or a changed method in any of these contracts fails here instead of on a deployed CLI.
 #[test]
 fn the_tracker_cli_routes_match_the_contract_bindings() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tracker-cli/src/routes.rs"))
@@ -416,6 +416,7 @@ fn the_tracker_cli_routes_match_the_contract_bindings() {
         .into_iter()
         .chain(trackerapi::items_rpc::route_bindings())
         .chain(accountsapi::agent_accounts_rpc::route_bindings())
+        .chain(reviewapi::user_rpc::route_bindings())
         .collect();
     assert_routes_bound("the CLI", &routes, &bindings);
 }
