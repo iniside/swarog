@@ -961,15 +961,18 @@ async fn seed_private_events(conn: &mut sqlx::PgConnection, rows: i64, topics: i
     sqlx::query("ANALYZE pg_temp.events").execute(&mut *conn).await.unwrap();
 }
 
-/// A private copy (see [`private_events_copy`]) with `events_scan` on `scan_columns`,
+/// A private copy (see [`private_events_copy`]), with `events_scan` rebuilt on `scan_columns`
+/// when given and as copied from `asyncevents.events` otherwise,
 /// holding the topic spread of `run/loadgen/20261206-110847`: 30 000 events, one xid
 /// each, a 200-byte payload, over five topics at 33.4/33.2/16.7/16.67/0.03 %,
 /// interleaved by a fixed permutation, analyzed.
 // 30 000 rows is ANALYZE's whole sample at the default statistics target, so the
 // statistics, and the generic plans the tests assert, repeat run to run.
-async fn seed_skewed_private_events(conn: &mut sqlx::PgConnection, scan_columns: &str) {
+async fn seed_skewed_private_events(conn: &mut sqlx::PgConnection, scan_columns: Option<&str>) {
     private_events_copy(conn).await;
-    rebuild_events_scan(conn, scan_columns).await;
+    if let Some(columns) = scan_columns {
+        rebuild_events_scan(conn, columns).await;
+    }
     sqlx::raw_sql(
         "INSERT INTO pg_temp.events (generation, producer_xid, topic, contract_version, payload) \
          SELECT 1, (g + 1000)::text::xid8, \
@@ -996,8 +999,19 @@ async fn rebuild_events_scan(conn: &mut sqlx::PgConnection, scan_columns: &str) 
 /// `events_scan`'s columns before the step that put `contract_version` second.
 const NARROW_EVENTS_SCAN: &str = "topic, generation, producer_xid, tie_breaker";
 
-/// `events_scan`'s columns as `store.rs` creates them.
-const EVENTS_SCAN: &str = "topic, contract_version, generation, producer_xid, tie_breaker";
+/// The private copy's `events_scan`, copied from `asyncevents.events`, is on the columns the
+/// fixed statements bound. A shared database not wiped since the index changed fails here.
+async fn assert_private_events_scan_is_current(conn: &mut sqlx::PgConnection) {
+    let def: String = sqlx::query_scalar("SELECT pg_get_indexdef('pg_temp.events_scan'::regclass)")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        def.ends_with("(topic, contract_version, generation, producer_xid, tie_breaker)"),
+        "asyncevents.events_scan is not on (topic, contract_version, generation, producer_xid, \
+         tie_breaker); wipe the asyncevents schema: {def}"
+    );
+}
 
 /// The generic plan's node scanning `events` under `alias`.
 async fn events_node_of(conn: &mut sqlx::PgConnection, sql: &str, alias: &str) -> serde_json::Value {
@@ -1119,7 +1133,8 @@ async fn due_subs_generic_plan_bounds_events_scan_by_topic() {
          (got {node:#})"
     );
 
-    rebuild_events_scan(&mut conn, EVENTS_SCAN).await;
+    seed_private_events(&mut conn, 20_000, 3).await;
+    assert_private_events_scan_is_current(&mut conn).await;
     let probe = on_private_copy(crate::worker::DUE_SUBS_SQL, 1);
     let node = events_node_of(&mut conn, &probe, "e").await;
     assert_plans_events_scan_by_bounds("DUE_SUBS_SQL", "l.topic", "l.version", &node);
@@ -1134,7 +1149,7 @@ async fn skewed_generic_plans_stay_on_events_scan() {
     let Some(_pool) = test_pool().await else { return };
     let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
 
-    seed_skewed_private_events(&mut conn, NARROW_EVENTS_SCAN).await;
+    seed_skewed_private_events(&mut conn, Some(NARROW_EVENTS_SCAN)).await;
     for (text, sql, alias) in [
         ("EQ_TOPIC_NEXT_EVENT_SQL", EQ_TOPIC_NEXT_EVENT_SQL, "events"),
         ("EQ_TOPIC_DUE_SUBS_SQL", EQ_TOPIC_DUE_SUBS_SQL, "e"),
@@ -1147,7 +1162,8 @@ async fn skewed_generic_plans_stay_on_events_scan() {
         );
     }
 
-    seed_skewed_private_events(&mut conn, EVENTS_SCAN).await;
+    seed_skewed_private_events(&mut conn, None).await;
+    assert_private_events_scan_is_current(&mut conn).await;
     let next = events_node_of(&mut conn, &on_private_copy(crate::worker::NEXT_EVENT_SQL, 1), "events").await;
     assert_plans_events_scan_by_bounds("NEXT_EVENT_SQL", "$1", "$2", &next);
     let probe = events_node_of(&mut conn, &on_private_copy(crate::worker::DUE_SUBS_SQL, 1), "e").await;
