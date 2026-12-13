@@ -1,6 +1,6 @@
 # Event plane
 
-Last updated: 2026-12-11
+Last updated: 2026-12-13
 
 ## In progress
 
@@ -63,3 +63,13 @@ _None._
   path's NotFound says "no subscription" (a second text for one case), and `poison_event` mixes
   the "asyncevents:" and "eventctl:" prefixes. Fix: one neutral wording in the core and the
   CLI prefix added by eventctl itself (review of 8ac46dab).
+
+### Known limits (sqlx-to-tokio-postgres-and-function-sweep step 0)
+
+- [ ] **GC batch keeps the equality shape on skewed topics**
+  `GC_BATCH_SQL` (`core/asyncevents/src/retention.rs:248-262`) still filters with `topic = $1 AND
+  contract_version = $2` and orders by three columns. Only a uniform-spread plan test covers it
+  (`gc_batch_generic_plan_bounds_events_scan_by_topic`), so on the skewed spread of
+  `run/loadgen/20261206-110847` its generic plan may fall back to `events_pkey`. Fix: the same
+  both-ends bound shape as `NEXT_EVENT_SQL`, plus a GC case in
+  `skewed_generic_plans_stay_on_events_scan` (core/asyncevents/src/worker_tests.rs).
