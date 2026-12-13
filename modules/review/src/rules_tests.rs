@@ -243,6 +243,17 @@ fn a_reviewer_without_a_handle_is_named_by_user_id_in_the_blockers() {
 }
 
 #[test]
+fn an_override_never_lifts_the_draft_or_state_blockers() {
+    let head = "a".repeat(reviewapi::REVISION_LEN);
+    let open_draft = reviewapi::MergeRequest { state: "open".into(), draft: 1, source_head: head.clone(), ..Default::default() };
+    let blockers = crate::rules::merge_blockers(&open_draft, &[], &rules_of(true, 2, 1), &head);
+    assert_eq!(blockers, vec!["the merge request is a draft".to_string()]);
+    let closed = reviewapi::MergeRequest { state: "closed".into(), source_head: head.clone(), ..Default::default() };
+    let blockers = crate::rules::merge_blockers(&closed, &[], &rules_of(true, 2, 1), &head);
+    assert_eq!(blockers, vec!["the merge request is closed".to_string()]);
+}
+
+#[test]
 fn a_malformed_review_head_is_invalid_and_a_revision_or_none_is_not() {
     use crate::conformance::conformance_review_head_rejected as rejected;
     assert!(rejected(reviewapi::REVISION_LEN + 1), "a head over the length");

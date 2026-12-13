@@ -25,14 +25,18 @@ async fn an_override_at_the_head_passes_the_gate_until_the_next_push() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
     let (repository, target) = (lore_id(), lore_id());
-    let (author, rex) = (user(), user());
+    let (author, rex, admin) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        for who in [&author, &rex] {
+        for who in [&author, &rex, &admin] {
             f.authz.grant_read(who, &repository);
         }
+        f.authz.grant_action(&admin, Some(&repository), loreapi::ADMIN_ACTION);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
+        // Round limit 3, so the second request for changes after the push does not pass the gate by the limit.
+        let wide = RepositoryRules { review_required: true, round_limit: 3, approvals_required: 1, override_allowed: true, revision: 0 };
+        f.svc.set_rules(Identity::user(&admin), repository.clone(), wide, 0).await.unwrap();
         let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
         request_changes(&f, &rex, &mr.id).await;
         let before = view(&f, &author, &mr.id).await;
@@ -68,6 +72,9 @@ async fn an_override_at_the_head_passes_the_gate_until_the_next_push() {
         assert_eq!(pushed.merge_blockers, vec!["0 of 1 required approvals at the current head".to_string()]);
         assert_eq!(pushed.override_head, mr.source_head, "the override stays recorded at its own head");
         request_changes(&f, &rex, &mr.id).await;
+        let blocked = view(&f, &author, &mr.id).await;
+        assert!(!blocked.merge_allowed, "the new request for changes blocks until the override");
+        assert_eq!(blocked.merge_blockers, vec!["Rex#0002 requested changes at the current head".to_string(), "0 of 1 required approvals at the current head".to_string()]);
         override_at(&f, &author, &mr.id, &rev('d'), "again at the new head").await.unwrap();
         assert!(view(&f, &author, &mr.id).await.merge_allowed, "an override at the new head passes again");
     })
@@ -96,6 +103,7 @@ async fn an_override_is_the_authors_at_the_head_where_the_rules_allow_it() {
         assert_err(override_at(&f, &author, &mr.id, &mr.source_head, "").await, Status::Invalid, "reason must not be empty", "an empty reason");
         let long = "r".repeat(reviewapi::MAX_OVERRIDE_REASON_BYTES + 1);
         assert_err(override_at(&f, &author, &mr.id, &mr.source_head, &long).await, Status::Invalid, "reason exceeds", "a reason over the cap");
+        assert_err(override_at(&f, &author, &mr.id, &mr.source_head, "a\0b").await, Status::Invalid, "NUL", "a NUL in the reason");
         assert_err(override_at(&f, &author, &mr.id, "Not-Hex", "x").await, Status::Invalid, "revision must be", "a malformed head");
 
         let off = RepositoryRules { review_required: true, round_limit: 2, approvals_required: 1, override_allowed: false, revision: 0 };
@@ -113,6 +121,8 @@ async fn an_override_is_the_authors_at_the_head_where_the_rules_allow_it() {
         assert_err(override_at(&f, &author, &draft.id, &draft.source_head, "x").await, Status::Invalid, OVERRIDE_OF_DRAFT, "a draft");
         f.svc.close(Identity::user(&author), mr.id.clone()).await.unwrap();
         assert_err(override_at(&f, &author, &mr.id, &mr.source_head, "x").await, Status::Conflict, NOT_OPEN, "a closed merge request");
+        set_state(&p, &mr.id, "merged").await;
+        assert_err(override_at(&f, &author, &mr.id, &mr.source_head, "x").await, Status::Conflict, NOT_OPEN, "a merged merge request");
     })
     .await;
 }
