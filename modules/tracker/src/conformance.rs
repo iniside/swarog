@@ -36,6 +36,11 @@ const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebacke
 /// A project id that is no uuid: an op past its guards answers NotFound without a statement.
 const NO_PROJECT: &str = "not-a-project";
 
+/// A Lore repository id (its authz resource) has exactly this many lowercase hex bytes; tracker
+/// keeps its own copy, since it may not import lore.
+#[doc(hidden)]
+pub const ID_HEX_BYTES: usize = 32;
+
 fn down() -> Error {
     Error::unavailable("conformance: capability unreachable")
 }
@@ -308,6 +313,19 @@ pub fn conformance_add_area_name_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_rename_area_name_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.rename_area(id, NO_PROJECT.into(), NO_PROJECT.into(), filler(len)).await })
+}
+
+/// `ID_HEX_BYTES`, through `User::set_repository`'s `repository` (the filler is lowercase hex) with
+/// `shown_repository` empty: at the one admitted length it passes the format check and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_set_repository_repository_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.set_repository(id, NO_PROJECT.into(), filler(len), String::new()).await })
+}
+
+/// `ID_HEX_BYTES`, through `User::set_repository`'s `shown_repository` with `repository` empty.
+#[doc(hidden)]
+pub fn conformance_set_repository_shown_repository_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.set_repository(id, NO_PROJECT.into(), String::new(), filler(len)).await })
 }
 
 /// `Items::create_item` in `NO_PROJECT` with one field set by `set`; every other field passes its cap.
