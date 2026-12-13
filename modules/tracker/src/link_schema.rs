@@ -82,6 +82,66 @@ BEGIN
 END;
 $$;
 
+-- Links the items of the project linked to p_repository that the pushed revisions name: the triples
+-- (p_refs[i], p_keys[i], p_ns[i]) are a revision signature and an item key it names; a key of another
+-- project names nothing. Each new edge is an implemented-by link to the lore-revision p_refs[i]
+-- (source 'commit', source_ref the signature) and one link_history row; an edge already there is left
+-- as it is, with no version bump. p_by is the pusher: a user uuid as text, else created_by is NULL,
+-- as it is for a purged user. Answers the edges it added.
+CREATE OR REPLACE FUNCTION tracker.add_commit_links(p_repository text, p_refs text[], p_keys text[], p_ns bigint[],
+                                                    p_by text)
+RETURNS integer
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_actor uuid;
+    v_project uuid;
+    v_key text;
+    v_item uuid;
+    v_refs text[];
+    v_ref text;
+    v_status text;
+    v_added integer := 0;
+BEGIN
+    IF coalesce(cardinality(p_refs), 0) = 0 THEN
+        RETURN 0;
+    END IF;
+    IF p_by ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        v_actor := p_by::uuid;
+        IF tracker.lock_users(ARRAY[v_actor]) IS NOT NULL THEN
+            v_actor := NULL;
+        END IF;
+    END IF;
+    SELECT p.id, p.key INTO v_project, v_key FROM tracker.projects p WHERE p.repository = p_repository FOR KEY SHARE;
+    IF NOT FOUND THEN
+        RETURN 0;
+    END IF;
+    FOR v_item, v_refs IN
+        SELECT i.id, array_agg(DISTINCT m.ref ORDER BY m.ref)
+        FROM unnest(p_refs, p_keys, p_ns) AS m(ref, key, n)
+        JOIN tracker.items i ON i.project_id = v_project AND i.n = m.n
+        WHERE m.key = v_key
+        GROUP BY i.id
+        ORDER BY i.id
+    LOOP
+        SELECT l.out_status INTO v_status FROM tracker.lock_item_write(v_item, v_project, ARRAY[]::uuid[]) l;
+        CONTINUE WHEN v_status IS NOT NULL;
+        FOREACH v_ref IN ARRAY v_refs LOOP
+            INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, source_ref, created_by)
+            VALUES (gen_random_uuid(), 'item', v_item::text, 'implemented-by', 'lore-revision', v_ref, 'commit', v_ref,
+                    v_actor)
+            ON CONFLICT (from_kind, from_id, kind, to_kind, to_id) DO NOTHING;
+            IF FOUND THEN
+                PERFORM tracker.link_history(v_item, v_actor, NULL, '', 'commit',
+                    jsonb_build_object('links', jsonb_build_array(NULL::jsonb,
+                        jsonb_build_array(tracker.link_entry('implemented-by', 'lore-revision', v_ref, 'commit', v_ref)))));
+                v_added := v_added + 1;
+            END IF;
+        END LOOP;
+    END LOOP;
+    RETURN v_added;
+END;
+$$;
+
 -- Bumps the item's version and writes its history row; answers the new version and its time.
 CREATE OR REPLACE FUNCTION tracker.link_history(p_item uuid, p_actor uuid, p_on_behalf_of uuid, p_model text,
                                                 p_reason text, p_changes jsonb)
