@@ -162,8 +162,9 @@ pub(crate) async fn merged(
 /// `parent[1]` is never followed, and a page's other items are used only once such a link reaches
 /// them. `true` beside them when the line went on past what was read: `max` revisions read,
 /// `budget`'s revisions or calls spent, its deadline passed, or a read or a state that failed
-/// (logged). A `stop_at` that is not on the line reads it down to the first revision or a limit.
-/// What the walk spent is taken off `budget`.
+/// (logged). A `stop_at` other than [`NONE`] that the line never meets is `true` too, even at the
+/// first revision: the line then is not the revisions above `stop_at` (a rewind or a force-push
+/// moved it off the line). What the walk spent is taken off `budget`.
 pub(crate) async fn first_parent_line(
     lore: &LoreClient,
     repository: &RepositoryId,
@@ -174,10 +175,14 @@ pub(crate) async fn first_parent_line(
 ) -> (Vec<Revision>, bool) {
     let mut line = Vec::new();
     let mut pages = Pages::new(lore, repository, *budget);
+    pages.keep = true;
     let mut next = head;
     let truncated = loop {
-        if next == NONE || next == stop_at {
+        if next == stop_at {
             break false;
+        }
+        if next == NONE {
+            break stop_at != NONE;
         }
         if line.len() == max || line.len() == pages.budget.revisions {
             break true;
@@ -218,8 +223,10 @@ struct Pages<'a> {
     states: HashMap<Signature, Revision>,
     /// The parents of each state that checked out.
     verified: HashMap<Signature, [Signature; 2]>,
-    /// Each revision whose state checked out, until a walk takes it.
+    /// Each revision whose state checked out, until a walk takes it; kept only when `keep`.
     revisions: HashMap<Signature, Revision>,
+    /// Whether the walk takes the revisions it checks; `merged` keeps none.
+    keep: bool,
 }
 
 impl<'a> Pages<'a> {
@@ -232,6 +239,7 @@ impl<'a> Pages<'a> {
             states: HashMap::new(),
             verified: HashMap::new(),
             revisions: HashMap::new(),
+            keep: false,
         }
     }
 
@@ -268,7 +276,9 @@ impl<'a> Pages<'a> {
         })?;
         let parents = parents(signature, &revision.state)?;
         self.verified.insert(*signature, parents);
-        self.revisions.insert(*signature, revision);
+        if self.keep {
+            self.revisions.insert(*signature, revision);
+        }
         Ok(Some(parents))
     }
 

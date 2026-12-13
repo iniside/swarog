@@ -548,6 +548,18 @@ async fn the_first_parent_line_ends_before_stop_at_and_at_max() {
 }
 
 #[tokio::test]
+async fn a_stop_at_off_the_first_parent_line_truncates_it() {
+    // A rewind: the old head s1 is only a merged parent, so the line never meets it.
+    let t0 = revision_item(0, [ZERO, ZERO]);
+    let s1 = revision_item(1, [sig(&t0), ZERO]);
+    let m = revision_item(2, [sig(&t0), sig(&s1)]);
+    let (_fake, lore) = history_client(vec![t0.clone(), s1.clone(), m.clone()]).await;
+    let mut spent = budget(MAX_WALK, MAX_CALLS);
+    let answer = line_of(&lore, &m, sig(&s1), MAX_WALK, &mut spent).await;
+    assert_eq!(answer, (vec![sig(&m), sig(&t0)], true), "the first revision without stop_at is not the whole line");
+}
+
+#[tokio::test]
 async fn a_spent_budget_truncates_the_first_parent_line() {
     let c = chain(4);
     let (_fake, lore) = history_client(c.clone()).await;
@@ -561,7 +573,8 @@ async fn a_spent_budget_truncates_the_first_parent_line() {
     let mut no_calls = budget(MAX_WALK, 0);
     assert_eq!(line_of(&lore, &c[3], ZERO, MAX_WALK, &mut no_calls).await, (vec![], true), "no call left");
     // A passed deadline is truncated, not an error: a push event never fails on its line.
-    // Well past, so the timer fires on its first poll rather than racing a fast local answer.
+    // Timeout polls the call first, but a gRPC call is never ready on its first poll, so the
+    // passed deadline gives it up before any answer.
     let (_fake, lore) = history_client(c.clone()).await;
     let passed = Instant::now() - std::time::Duration::from_secs(1);
     let mut late = Budget { revisions: MAX_WALK, calls: MAX_CALLS, deadline: passed };
