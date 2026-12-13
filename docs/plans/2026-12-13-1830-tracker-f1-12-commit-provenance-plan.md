@@ -1,6 +1,6 @@
 # Tracker F1.12: commit provenance
 
-Status: in progress (approved 2026-12-13, owner: "zaczynaj")
+Status: done (approved 2026-12-13, owner: "zaczynaj"; landed 2026-12-13)
 
 Review 2026-12-13 (core-reviewer, REVISE, 21 items) is folded in.
 
