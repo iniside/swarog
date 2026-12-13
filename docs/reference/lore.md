@@ -114,7 +114,7 @@ Create in the portal a public client with grants `device_code`, `refresh_token` 
 ## Install and login
 
 `scripts/lore-install.sh` installs Swarog (`profile-lore`) and the portal behind Caddy, creates the OIDC clients and
-the portal's API key (`apikeysctl`), and writes `LORE_DEFAULT_GLOBAL_ROLE`: [lore-deploy](lore-deploy.md). `scripts/docker-install.sh` and `scripts/native-install.sh` with `--profile profile-lore`
+the portal's and the tracker CLI's API keys (`apikeysctl`; the CLI's key, role `tracker`, is `/etc/swarog/tracker-cli.key`, see [tracker-cli](tracker-cli.md)), and writes `LORE_DEFAULT_GLOBAL_ROLE`: [lore-deploy](lore-deploy.md). `scripts/docker-install.sh` and `scripts/native-install.sh` with `--profile profile-lore`
 write only `LORE_LOGIN_AUDIENCE=lore-cli`.
 
 The CLI dials loreserver by a host in `root_domains`: `lore login lore://<host>`, then

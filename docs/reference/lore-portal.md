@@ -11,9 +11,9 @@ modules it names). The plan it landed under:
 - A standalone binary (crate `portal`). devctl, verifyctl, the installer and the Swarog fleets never start it or
   know it; it runs on its own.
 - It reaches Swarog only over the public OIDC endpoints and loreserver only over gRPC. archcheck rule 24
-  (`tools/archcheck/src/main.rs`) holds it to that: a `Portal` crate depends on no workspace crate but
-  `lore-wire` (normal, build or dev dependency), nothing depends on it, and the rule fails when no workspace member
-  is at `portal/Cargo.toml`.
+  (`tools/archcheck/src/main.rs`) holds it to that, with `tools/tracker-cli`, in its `ISOLATED` table: the portal
+  depends on no workspace crate but `lore-wire` (normal, build or dev dependency), the CLI on none, nothing depends on
+  either, and the rule fails when no workspace member is at `portal/Cargo.toml` or `tools/tracker-cli/Cargo.toml`.
 - The browser never holds a token. Pages are minijinja templates rendered by the portal; the CSS and `boot.js` are
   embedded at build time from `UILayout/` (`portal/src/assets.rs`).
 - Routes: `GET /healthz` (liveness only; it checks neither the issuer nor loreserver), `GET`/`POST /login`,
@@ -85,6 +85,8 @@ Create the portal's client in the admin's Clients page ([accounts-oidc](accounts
 `scripts/lore-install.sh` creates this client with `accountsctl create-client`, and the API key with `apikeysctl`
 (role `lore-portal`), the operator CLI of apikeys: `create-role --name <r> --policy <p>` (an existing role keeps its
 stored policy), `set-policy --name <r> --from <shown> --policy <p>` (only while the role still holds `<shown>`) and `create-key --name <k> --role <r> --out <file>` ([lore-deploy](lore-deploy.md)).
+The same script also creates the tracker CLI's public client (`ensure_client TRACKER_CLI`) and API key (role
+`tracker`, written alone to `/etc/swarog/tracker-cli.key`): [tracker-cli](tracker-cli.md).
 
 Sign-in is the authorization code grant with PKCE S256, `state` and `nonce`; the ID token is checked against the
 issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls the gateway's `lore.list`

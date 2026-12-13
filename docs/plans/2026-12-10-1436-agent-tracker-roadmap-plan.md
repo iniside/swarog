@@ -288,7 +288,7 @@ F1.6 → F1.7.
   value is refused on write and still shown on old items.
 - Lane: core-implementer; mockup-implementer sonnet for the view.
 
-### F1.4 CLI and access
+### F1.4 CLI and access (done 2026-12-13)
 - Expected steps: (1) zero-sharing CLI crate (plain JSON over HTTP, reqwest as in
   `tools/demoseed/src/client.rs`) with device-grant login and local refresh token, plus
   the archcheck rule keeping it zero-sharing; (2) commands `ready`, `claim`, `unclaim`,

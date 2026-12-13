@@ -1,0 +1,107 @@
+# Tracker CLI
+
+`tracker` (crate `tools/tracker-cli`, binary `tracker`) is the agent tracker's command-line client. It speaks plain
+JSON over HTTP to the gateway and depends on no workspace crate in any dependency kind (archcheck rule 24,
+`tools/archcheck/src/main.rs`); its route table (`tools/tracker-cli/src/routes.rs`) is the only link to the
+contracts and a test checks it against them. Run `tracker help` for the full usage text.
+
+## Install and profiles
+
+Build with `cargo build -p tracker-cli --release`. Nothing installs the binary.
+
+Config root: `TRACKER_CONFIG_DIR`, else `%APPDATA%\swarog-tracker` on Windows, else `$XDG_CONFIG_HOME/swarog-tracker`,
+else `$HOME/.config/swarog-tracker`. It holds `config.json` (the default profile), `profiles/<name>.json`,
+`tokens/<name>.json`, `locks/<name>.refresh.lock` and `claims/<name>/<session>.json`.
+
+A profile is a gateway origin, an API key, a client id, an optional default project key, cached project uuids and an
+optional `on_behalf_of`:
+
+```
+tracker profile add <name> --gateway <origin> --api-key-file <path> [--client-id <id>] [--project <key>]
+tracker profile list
+tracker profile use <name>
+```
+
+The profile is `--profile`, else `TRACKER_PROFILE`, else the configured default; with none the CLI refuses and never
+uses another account. `--client-id` defaults to `tracker-cli`, the dev seed's client; on a deployed host pass the
+client id `scripts/lore-install.sh` prints, together with `/etc/swarog/tracker-cli.key` as the API key file
+([lore-deploy](lore-deploy.md)).
+
+## Login and agents
+
+`tracker login` runs the device authorization grant (RFC 8628) for the profile's client and stores the tokens;
+`tracker logout` deletes them. Every request sends `X-Api-Key` and `Authorization: Bearer`. An access token with less than 60 s left is refreshed first,
+one process at a time per profile (a lock file; a lock older than 30 s is taken over), because every parallel session
+of a profile shares one refresh token and a rotated token reused outside the server's grace window kills its family.
+
+A human account owns agent accounts; an agent never logs in itself, and accounts refuses an agent caller on these ops:
+
+```
+tracker agent create <role>
+tracker agent list
+tracker agent session <agent> --profile <target> [--from <caller>] [--client-id <id>]
+tracker agent disable|enable|delete <agent>
+```
+
+`<agent>` is an id or a `Name#1234` handle. `agent session` writes the minted tokens into profile `<target>`
+(created from the caller's gateway, API key and client id when absent), never into the caller's own; the caller is
+`--from`, else `TRACKER_PROFILE`, else the default profile. An agent's access token is refreshed like any other, but its
+refresh token family lives at most 30 days; after that the parent runs `agent session` again.
+
+## Commands
+
+```
+ready [--project <key>] [--limit <n>]
+claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
+unclaim [--claim <item>]
+renew [--claim <item>] [--ttl <secs>]
+mine [--cursor <cursor>] [--limit <n>]
+create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
+       [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
+show <item>
+list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
+comment <item> (--body <text> | --body-file <path|->)
+decide <item> --what <text> --quote <text> [--by <handle>]
+state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
+link <item> <kind> <to-kind> <to>
+```
+
+- `create` requires `--type`. It links the new item to the session's claim: `--claim` (or `TRACKER_CLAIM`) names one,
+  `--no-claim` sends none, else the claim file's one live claim; with no session key, no claim or several, nothing is
+  linked and nothing is refused.
+- Writes name the user they act for with `--on-behalf-of`, else `TRACKER_ON_BEHALF_OF`, else the profile's, and the
+  model with `--model`, else `TRACKER_MODEL`.
+- `state` moving an item out of `in-progress` deletes that claim from the local claim file, because the server
+  releases a lease when its item leaves `in-progress`.
+- `unclaim` for an agent caller records the agent's parent as `on_behalf_of` in the item's history. A key without a
+  token (`--claim` or `TRACKER_CLAIM` naming one no claim file of the profile holds) is released by the server only
+  for the user the claim is held for or a project admin; `renew` refuses it.
+
+## Session key and claim files
+
+A lease's token is shown once, in the `claim` answer, and `renew` and `unclaim` need it, so the CLI keeps it in
+`claims/<profile>/<session-key>.json`. The session key is the first set of `TRACKER_SESSION_ID`, `CODEX_THREAD_ID`,
+`CLAUDE_CODE_SESSION_ID` (an empty value counts as unset). The order serves the nesting we expect, Claude Code
+delegating to Codex, which inherits the Claude variable. A fixed order cannot detect the mirror nesting (Claude Code
+started inside Codex picks the Codex file); a nested harness sets `TRACKER_SESSION_ID`.
+
+`unclaim` and `renew` act on `--claim`, else `TRACKER_CLAIM`, else the file's one live claim; with none, several or no
+session key they refuse with exit 2 and ask for `--claim`. `claim` without a session key is refused: set
+`TRACKER_SESSION_ID`.
+
+## Output and exit codes
+
+Human text by default, one JSON document with `--json`.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | ok |
+| 1 | refused or failed: the server's message verbatim on stderr; `--json`: `{"error":{"status":<http>,"message":"..."}}` on stdout |
+| 2 | usage error |
+| 3 | `create` found likely duplicates and created nothing (`--json`: the `CreateResult` as sent) |
+
+## Limits
+
+- Antigravity sets no session variable, so there the CLI has no session key; claims need `TRACKER_SESSION_ID`.
+- Subagents of one harness session share its claim file; every change to it is made under the file's lock.
+- Nothing in the CLI reads item history.

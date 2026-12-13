@@ -1,12 +1,25 @@
 # Tracker
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (tracker-f1-4-cli step 8)
+
+- [ ] **Antigravity has no session variable**
+  The CLI's session key comes from `TRACKER_SESSION_ID`, `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`
+  (`tools/tracker-cli/src/session.rs`); Antigravity sets none, so `claim` there is refused until the user sets
+  `TRACKER_SESSION_ID`.
+- [ ] **Subagents share a claim file**
+  Subagents of one harness session have the same session key and so one claim file
+  (`tools/tracker-cli/src/claims.rs`), so `unclaim` and `renew` with several live claims need `--claim`.
+- [ ] **A 30-day refresh needs a new `agent session`**
+  An agent's refresh token family lives at most 30 days (`REFRESH_TTL_DAYS`, `modules/accounts/src/store.rs`); then its
+  parent must run `tracker agent session` again.
 
 ### Known limits (tracker-f1-3-vocabulary step 10)
 
