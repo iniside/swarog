@@ -38,7 +38,8 @@ goldens, verifyctl and splitproof (the portal is an external gateway client, so 
   `/accounts/agents` → `[AgentSummary]`; `disableAgent` / `enableAgent` POST `/accounts/agents/disable|enable`
   `{agentId}` → `AgentSummary` (enable 403 when an operator suspended it); `deleteAgent` POST
   `/accounts/agents/delete` `{agentId}` → 204 (a repeat is 404). `AgentSummary{id, handle, display_name,
-  created_at, suspended}` (:587). The CLI's table is `tools/tracker-cli/src/routes.rs:14-19`.
+  created_at, suspended, suspended_by}` (:587; `suspended_by` from Step 0: `none` also covers an agent whose
+  parent account is suspended, which then shows no Enable). The CLI's table is `tools/tracker-cli/src/routes.rs:14-19`.
   Checked by the plan review: `AgentSummary` carries only `suspended: bool` (its own suspension or its
   parent's); the store knows who suspended (`modules/accounts/src/store/agents.rs:7,37-40` `own_suspension`,
   `SUSPENDED_BY_PARENT`) but the wire does not, so decision 4 needs Step 0.
@@ -103,7 +104,8 @@ comments and the test name `the_installer_portal_policy_is_lore_ops_review_ops_a
 (a) `portal/src/agents_pages.rs` + template per Step 1's mockup: GET `/agents` lists; POST create, disable,
 enable, delete (CSRF, then redirect to `/agents` or the page with a reason banner; delete confirms by the portal's
 server-side typed-name pattern, `DeleteForm.confirm_name`, here the agent's handle); nav entry in
-`portal/src/templates/shell.html`; the CLI command with the agent's handle; a 403 on list is told apart by its body text: "an agent cannot own agents" gets a
+`portal/src/templates/shell.html`; the CLI command with the agent's handle shell-quoted
+(`tracker agent session 'Build helper#4821' --profile <name>`; a display name may hold spaces); a 403 on list is told apart by its body text: "an agent cannot own agents" gets a
 plain refusal, an API-key policy refusal (a deployed portal whose policy was not reapplied) says to rerun the
 installer.
 Tests through the fake gateway for every state and refusal. (b) Decisions 2-5. (c) `portal/src`. Tests:
