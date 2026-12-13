@@ -78,11 +78,16 @@ commands:
   list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
   comment <item> (--body <text> | --body-file <path|->)
   decide <item> --what <text> --quote <text> [--by <handle>]
+  decisions [--project <key>] [--item <item>] [--by <handle>] [--cursor <c>] [--limit <n>]
   state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
+  set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
+         [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
   link <item> <kind> <to-kind> <to>
+  unlink <item> <kind> <to-kind> <to>
 
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
-model with --model, else TRACKER_MODEL. create exits 3 when it found likely duplicates and created nothing.
+model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its --flags are the
+whole new set and --clear (delegate, area, flags, body or priority) empties a field. create exits 3 when it found likely duplicates and created nothing.
 
 profile add's client id defaults to tracker-cli (the dev seed's); on a deployed host pass the --client-id the
 installer prints. A profile agent session creates takes --client-id, else the calling profile's.
@@ -132,8 +137,11 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Wri
         ["list", rest @ ..] => items::list(ctx, args, rest, out),
         ["comment", rest @ ..] => items::comment(ctx, args, rest, out),
         ["decide", rest @ ..] => items::decide(ctx, args, rest, out),
+        ["decisions", rest @ ..] => items::decisions(ctx, args, rest, out),
         ["state", rest @ ..] => items::state(ctx, args, rest, out),
+        ["set-fields", rest @ ..] => items::set_fields(ctx, args, rest, out),
         ["link", rest @ ..] => items::link(ctx, args, rest, out),
+        ["unlink", rest @ ..] => items::unlink(ctx, args, rest, out),
         ["ready", rest @ ..] => claims::ready(ctx, args, rest, out),
         ["claim", rest @ ..] => claims::claim(ctx, args, rest, out),
         ["unclaim", rest @ ..] => claims::unclaim(ctx, args, rest, out),

@@ -326,3 +326,93 @@ fn a_refusal_is_json_with_the_status_on_every_command() {
         assert_eq!(parsed(&out), json!({ "error": { "status": 403, "message": "no" } }));
     }
 }
+
+#[test]
+fn set_fields_sends_the_fields_given_and_current_reads_the_version_first() {
+    let (base, seen) = stub(vec![(200, ITEM), (200, DETAIL), (200, ITEM)]);
+    let dir = caller(&base, None);
+    let argv = [
+        "set-fields", "TRK-7", "--expected-version", "4", "--title", "New", "--flag", "a", "--flag", "b", "--owner", "Boss#1",
+        "--clear", "area", "--clear", "delegate", "--model", "m-1", "--on-behalf-of", "Me#2",
+    ];
+    let (code, out, err) = run(&dir.env(), &argv);
+    assert_eq!((code, out.trim()), (0, "TRK-7 fields set  (version 5)"), "{err}");
+    let expected = json!({
+        "expected_version": 4, "title": "New", "body": "", "item_type": "", "priority": "", "flags": ["a", "b"], "area": "",
+        "owner": "Boss#1", "delegate": "", "clear": ["area", "delegate"], "on_behalf_of": "Me#2", "model": "m-1",
+    });
+    assert_eq!(next(&seen), ("POST /tracker/items/TRK-7/fields HTTP/1.1".into(), expected));
+    let (code, out, err) = run(&dir.env(), &["--json", "set-fields", "TRK-7", "--current", "--priority", "low"]);
+    assert_eq!((code, parsed(&out)["version"].as_i64()), (0, Some(5)), "{err}");
+    assert_eq!(next(&seen).0, "POST /tracker/items/TRK-7/get HTTP/1.1");
+    let (line, body) = next(&seen);
+    assert_eq!(line, "POST /tracker/items/TRK-7/fields HTTP/1.1");
+    assert_eq!((body["expected_version"].as_i64(), body["priority"].as_str()), (Some(4), Some("low")));
+    assert_eq!((body["flags"].clone(), body["clear"].clone()), (json!([]), json!([])));
+}
+
+#[test]
+fn set_fields_needs_one_version_source_and_shows_conflict_and_invalid() {
+    let (base, seen) = stub(vec![(409, "tracker: version conflict"), (400, "tracker: nothing to change")]);
+    let dir = caller(&base, None);
+    assert_eq!(run(&dir.env(), &["set-fields", "TRK-7", "--title", "x"]).0, crate::EXIT_USAGE);
+    assert_eq!(run(&dir.env(), &["set-fields", "TRK-7", "--current", "--expected-version", "1"]).0, crate::EXIT_USAGE);
+    assert_eq!(run(&dir.env(), &["set-fields", "--current"]).0, crate::EXIT_USAGE);
+    next_none(&seen);
+    let (code, _, err) = run(&dir.env(), &["set-fields", "TRK-7", "--expected-version", "1", "--title", "x"]);
+    assert_eq!((code, err.trim()), (crate::EXIT_FAILED, "tracker: version conflict"));
+    let (code, out, _) = run(&dir.env(), &["--json", "set-fields", "TRK-7", "--expected-version", "5"]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert_eq!(parsed(&out), json!({ "error": { "status": 400, "message": "tracker: nothing to change" } }));
+}
+
+#[test]
+fn unlink_posts_what_link_does_and_answers_null() {
+    let (base, seen) = stub(vec![(200, ""), (200, "")]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["unlink", "TRK-7", "blocks", "item", "TRK-8", "--model", "m-1"]);
+    assert_eq!((code, out.trim()), (0, "unlinked TRK-7 blocks item TRK-8"), "{err}");
+    let expected = json!({ "kind": "blocks", "to_kind": "item", "to": "TRK-8", "on_behalf_of": "", "model": "m-1" });
+    assert_eq!(next(&seen), ("POST /tracker/items/TRK-7/unlink HTTP/1.1".into(), expected));
+    let (code, out, _) = run(&dir.env(), &["--json", "unlink", "TRK-7", "blocks", "item", "TRK-8"]);
+    assert_eq!((code, parsed(&out)), (0, Value::Null));
+    assert_eq!(run(&dir.env(), &["unlink", "TRK-7", "blocks"]).0, crate::EXIT_USAGE);
+}
+
+#[test]
+fn unlink_shows_conflict_and_invalid() {
+    let (base, _seen) = stub(vec![(409, "tracker: version conflict"), (400, "tracker: bad kind")]);
+    let dir = caller(&base, None);
+    let (code, _, err) = run(&dir.env(), &["unlink", "TRK-7", "blocks", "item", "TRK-8"]);
+    assert_eq!((code, err.trim()), (crate::EXIT_FAILED, "tracker: version conflict"));
+    let (code, out, _) = run(&dir.env(), &["--json", "unlink", "TRK-7", "nope", "item", "TRK-8"]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert_eq!(parsed(&out), json!({ "error": { "status": 400, "message": "tracker: bad kind" } }));
+}
+
+#[test]
+fn decisions_builds_the_query_and_prints_the_next_page_command() {
+    let page = r#"{"decisions":[{"item":"TRK-7","decided_by":"Boss#1","decided_at":"2026-12-13T10:00:00Z","what":"ship"}],"next":"c2"}"#;
+    let (base, seen) = stub(vec![(200, page), (200, r#"{"decisions":[],"next":""}"#)]);
+    let dir = caller(&base, None);
+    let (code, out, err) = run(&dir.env(), &["decisions", "--item", "TRK-7", "--by", "Boss#1", "--limit", "1"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim(), "2026-12-13T10:00:00Z  TRK-7  Boss#1: ship\nmore: tracker decisions --item TRK-7 --by Boss#1 --limit 1 --cursor c2");
+    let expected = json!({ "query": "item:TRK-7 decided_by:Boss#1", "cursor": "", "limit": 1 });
+    assert_eq!(next(&seen), (format!("POST /tracker/projects/{PROJECT_ID}/decisions HTTP/1.1"), expected));
+    let (code, out, _) = run(&dir.env(), &["--json", "decisions", "--cursor", "c2"]);
+    assert_eq!((code, parsed(&out)["decisions"].clone()), (0, json!([])));
+    assert_eq!(next(&seen).1, json!({ "query": "", "cursor": "c2", "limit": 0 }));
+}
+
+#[test]
+fn decisions_shows_conflict_and_invalid() {
+    let (base, _seen) = stub(vec![(409, "tracker: conflict"), (400, "tracker: unknown token")]);
+    let dir = caller(&base, None);
+    let (code, _, err) = run(&dir.env(), &["decisions"]);
+    assert_eq!((code, err.trim()), (crate::EXIT_FAILED, "tracker: conflict"));
+    let (code, out, _) = run(&dir.env(), &["--json", "decisions", "--by", "Nobody#9"]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert_eq!(parsed(&out), json!({ "error": { "status": 400, "message": "tracker: unknown token" } }));
+    assert_eq!(run(&dir.env(), &["decisions", "extra"]).0, crate::EXIT_USAGE);
+}

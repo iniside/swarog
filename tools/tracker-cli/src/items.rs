@@ -1,4 +1,5 @@
-//! `tracker create|show|list|comment|decide|state|link`: the item ops of the caller's profile.
+//! `tracker create|show|list|comment|decide|decisions|state|set-fields|link|unlink`: the item ops of
+//! the caller's profile.
 //!
 //! A write names the user it acts for (`on_behalf_of`: `--on-behalf-of`, else
 //! `TRACKER_ON_BEHALF_OF`, else the profile's, else not sent) and the model (`--model`, else
@@ -218,18 +219,9 @@ pub fn state(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
         [] | [_] => return Err(Fail::usage("expected an item key and a state")),
         [_, _, extra, ..] => return Err(Fail::usage(format!("unexpected `{extra}`"))),
     };
-    let given = args::int(args, "expected-version")?;
-    if given.is_some() == args.has("current") {
-        return Err(Fail::usage("give exactly one of --expected-version <n> and --current"));
-    }
+    let given = expected_version(args)?;
     let session = Session::open(ctx)?;
-    let version = match given {
-        Some(version) => version,
-        None => {
-            let detail = session.call(route("tracker.getItem"), &[("key", key)], Some(&json!({})))?;
-            detail["item"]["version"].as_i64().ok_or_else(|| Fail::failed(format!("unreadable item answer for {key}: no version")))?
-        }
-    };
+    let version = version(&session, key, given)?;
     let request = json!({
         "expected_version": version,
         "state": state,
@@ -248,21 +240,128 @@ pub fn state(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     emit(ctx, out, &format!("{key} is now {}  (version {})", text_of(&answer, "state"), answer["version"]), &answer)
 }
 
-pub fn link(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["on-behalf-of", "model"])?;
-    let [key, kind, to_kind, to] = rest else {
-        return Err(Fail::usage("expected <item> <kind> <to-kind> <to>"));
-    };
+/// `--expected-version`, or `None` for `--current`; exactly one must be given.
+fn expected_version(args: &Args) -> Result<Option<i64>, Fail> {
+    let given = args::int(args, "expected-version")?;
+    if given.is_some() == args.has("current") {
+        return Err(Fail::usage("give exactly one of --expected-version <n> and --current"));
+    }
+    Ok(given)
+}
+
+/// The version a write expects: the one given, else the item's as read now.
+fn version(session: &Session, key: &str, given: Option<i64>) -> Result<i64, Fail> {
+    if let Some(version) = given {
+        return Ok(version);
+    }
+    let detail = session.call(route("tracker.getItem"), &[("key", key)], Some(&json!({})))?;
+    detail["item"]["version"].as_i64().ok_or_else(|| Fail::failed(format!("unreadable item answer for {key}: no version")))
+}
+
+/// Sends only the fields given: an empty one is unchanged. Repeated `--flag`s are the item's whole
+/// new set; flags are cleared only by `--clear flags`, as the op does.
+pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&[
+        "expected-version", "current", "title", "body", "body-file", "type", "priority", "flag", "area", "owner", "delegate",
+        "clear", "on-behalf-of", "model",
+    ])?;
+    let key = args::one_word(rest, "an item key")?;
+    let given = expected_version(args)?;
+    let text = body(args)?.unwrap_or_default();
     let session = Session::open(ctx)?;
+    let version = version(&session, key, given)?;
     let request = json!({
-        "kind": kind,
-        "to_kind": to_kind,
-        "to": to,
+        "expected_version": version,
+        "title": args.value("title")?.unwrap_or_default(),
+        "body": text,
+        "item_type": args.value("type")?.unwrap_or_default(),
+        "priority": args.value("priority")?.unwrap_or_default(),
+        "flags": args.values("flag"),
+        "area": args.value("area")?.unwrap_or_default(),
+        "owner": args.value("owner")?.unwrap_or_default(),
+        "delegate": args.value("delegate")?.unwrap_or_default(),
+        "clear": args.values("clear"),
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
         "model": model(ctx, args)?,
     });
+    let answer = session.call(route("tracker.setFields"), &[("key", key)], Some(&request))?;
+    emit(ctx, out, &format!("{key} fields set  (version {})", answer["version"]), &answer)
+}
+
+/// The four words `link` and `unlink` take.
+fn link_words<'a>(rest: &[&'a str]) -> Result<[&'a str; 4], Fail> {
+    match rest {
+        [key, kind, to_kind, to] => Ok([*key, *kind, *to_kind, *to]),
+        _ => Err(Fail::usage("expected <item> <kind> <to-kind> <to>")),
+    }
+}
+
+fn link_request(ctx: &Ctx, args: &Args, session: &Session, [_, kind, to_kind, to]: [&str; 4]) -> Result<Value, Fail> {
+    Ok(json!({
+        "kind": kind,
+        "to_kind": to_kind,
+        "to": to,
+        "on_behalf_of": on_behalf_of(ctx, args, session)?,
+        "model": model(ctx, args)?,
+    }))
+}
+
+pub fn link(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["on-behalf-of", "model"])?;
+    let words @ [key, kind, to_kind, to] = link_words(rest)?;
+    let session = Session::open(ctx)?;
+    let request = link_request(ctx, args, &session, words)?;
     let answer = session.call(route("tracker.link"), &[("key", key)], Some(&request))?;
     emit(ctx, out, &format!("linked {key} {kind} {to_kind} {to}"), &answer)
+}
+
+/// The op answers nothing; `--json` prints `null`.
+pub fn unlink(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["on-behalf-of", "model"])?;
+    let words @ [key, kind, to_kind, to] = link_words(rest)?;
+    let session = Session::open(ctx)?;
+    let request = link_request(ctx, args, &session, words)?;
+    let answer = session.call(route("tracker.unlink"), &[("key", key)], Some(&request))?;
+    emit(ctx, out, &format!("unlinked {key} {kind} {to_kind} {to}"), &answer)
+}
+
+/// `--item` and `--by` become the op's `item:` and `decided_by:` query tokens.
+pub fn decisions(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project", "item", "by", "cursor", "limit"])?;
+    args::no_words(rest)?;
+    let session = Session::open(ctx)?;
+    let project = projects::key(args, &session)?;
+    let mut query = Vec::new();
+    if let Some(item) = args.value("item")? {
+        query.push(format!("item:{item}"));
+    }
+    if let Some(by) = args.value("by")? {
+        query.push(format!("decided_by:{by}"));
+    }
+    let mut again = String::from("tracker decisions");
+    for name in ["project", "item", "by", "limit"] {
+        if let Some(value) = args.value(name)? {
+            again.push_str(&format!(" --{name} {}", shell_word(value)));
+        }
+    }
+    let request = json!({
+        "query": query.join(" "),
+        "cursor": args.value("cursor")?.unwrap_or_default(),
+        "limit": args::int(args, "limit")?.unwrap_or(0),
+    });
+    let answer = projects::call(&session, &project, route("tracker.decisions"), &request)?;
+    let decisions = answer["decisions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut lines: Vec<String> = decisions
+        .iter()
+        .map(|d| format!("{}  {}  {}: {}", text_of(d, "decided_at"), text_of(d, "item"), text_of(d, "decided_by"), text_of(d, "what")))
+        .collect();
+    if lines.is_empty() {
+        lines.push(format!("no decisions in {project}"));
+    }
+    if let Some(next) = answer["next"].as_str().filter(|next| !next.is_empty()) {
+        lines.push(format!("more: {again} --cursor {}", shell_word(next)));
+    }
+    emit(ctx, out, &lines.join("\n"), &answer)
 }
 
 #[cfg(test)]
