@@ -128,7 +128,7 @@ lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lo
 lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,lore.users,\
 accounts.createAgent,accounts.listAgents,accounts.disableAgent,accounts.enableAgent,\
 accounts.deleteAgent,accounts.issueAgentSession,\
-tracker.create,tracker.list,tracker.get,tracker.delete,tracker.setVisibility,\
+tracker.create,tracker.list,tracker.get,tracker.delete,tracker.setVisibility,tracker.setRepository,\
 tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,\
 tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,\
 tracker.createItem,tracker.listItems,tracker.getItem,tracker.ready,tracker.myClaims,\

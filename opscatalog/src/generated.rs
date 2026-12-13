@@ -115,6 +115,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "tracker.renameArea", verb: "POST", path: "/tracker/projects/{id}/areas/rename", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.renew", verb: "POST", path: "/tracker/items/{key}/renew", auth: "user", success: 200, path_args: &[("key", "key")] },
     OpInfo { method: "tracker.setFields", verb: "POST", path: "/tracker/items/{key}/fields", auth: "user", success: 200, path_args: &[("key", "key")] },
+    OpInfo { method: "tracker.setRepository", verb: "POST", path: "/tracker/projects/{id}/repository", auth: "user", success: 204, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.setState", verb: "POST", path: "/tracker/items/{key}/state", auth: "user", success: 200, path_args: &[("key", "key")] },
     OpInfo { method: "tracker.setVisibility", verb: "POST", path: "/tracker/projects/{id}/visibility", auth: "user", success: 204, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.unclaim", verb: "POST", path: "/tracker/items/{key}/unclaim", auth: "user", success: 200, path_args: &[("key", "key")] },
