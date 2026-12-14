@@ -17,7 +17,7 @@
 - [Out of scope by owner](owner-out-of-scope.md) — C# client, all of Weles, admindiff, admincheck: never plan, run or raise
 
 ## Project / architecture / decisions
-- [Hetzner test host](hetzner-test-host.md) — ssh hetzner, profile-lore + portal, redeploy with host profile, what not to touch
+- [Hetzner test host](hetzner-test-host.md) — ssh hetzner, profile-lorehub + portal, redeploy with host profile, what not to touch
 - [Player→user rename now](decision-player-to-user-rename.md) — 2026-12-11: full scope, wipe OK, before tracker/sweep; player only for real game domain
 - [Sweep before lore deploy](decision-sweep-before-lore-deploy.md) — 2026-12-13: tokio-postgres sweep before deploy; drop asyncevents for the events_scan change
 - [DROP SCHEMA rule stays for now](drop-schema-rule-stays-for-now.md) — owner will say when to switch to migrations; keep adding features

@@ -1,6 +1,6 @@
 ---
 name: hetzner-test-host
-description: "Lore test host (ssh hetzner): native Swarog profile-lore + portal behind Caddy; how to update and redeploy; what not to touch"
+description: "Lore test host (ssh hetzner): native Swarog profile-lorehub + portal behind Caddy; how to update and redeploy; what not to touch"
 metadata:
   node_type: memory
   type: project
@@ -14,13 +14,13 @@ Host: `ssh hetzner` (159.69.137.186), CentOS Stream 10. Live test host for Lore;
 - Caddy 443: lore.arcx.dev -> portal 127.0.0.1:8081, swarog.arcx.dev -> Swarog 127.0.0.1:8080. Cloudflare DNS only, IPv4 only.
 - Config /etc/swarog/{swarog.env,install.conf,portal.env,bridge.env}; binaries /opt/swarog/bin.
 - Source /opt/swarog-src is not git: update with `git archive HEAD <files> | ssh hetzner "tar -x -C /opt/swarog-src"`, build there with `~/.cargo/bin/cargo build --release -p <crate>`.
-- **Redeploy builds the host's profile:** read SWAROG_FEATURES in /etc/swarog/swarog.env; here `--no-default-features --features profile-lore`, never the default full monolith.
+- **Redeploy builds the host's profile:** read SWAROG_FEATURES in /etc/swarog/swarog.env; here `--no-default-features --features profile-lorehub`, never the default full monolith.
 - Postgres = Docker container swarog-postgres-1, db swarog. loreserver gRPC plaintext http://127.0.0.1:41337 (41339 = HTTP health; v0.15 logs 14 harmless opentelemetry errors at start).
 - Debug the portal with `journalctl -u swarog-portal`.
 - **A redeploy that adds portal gateway ops must also widen the `lore-portal` API key role** (the installer does it, a plain binary swap does not): `apikeysctl set-policy --name lore-portal --from <stored> --policy <SWAROG_PORTAL_API_POLICY from scripts/lib/portal.sh>` with swarog.env sourced; `create-role` prints stored_policy. Symptom: portal logs `forbidden (403): api key policy forbids this operation`, pages 500. Schema contract breaks: `docker exec swarog-postgres-1 psql -U swarog -d swarog -c 'DROP SCHEMA <m> CASCADE;'` (no psql on host).
-- CLI dials `lore://swarog.arcx.dev` (works, 2026-12-10); `lore://159.69.137.186` did not work for the owner. Since 2026-12-11 LORE_CLONE_HOST and PORTAL_CLONE_HOST are swarog.arcx.dev and LORE_ROOT_DOMAINS=swarog.arcx.dev,lore.arcx.dev.
+- CLI dials `lore://swarog.arcx.dev` (works, 2026-12-10); `lore://159.69.137.186` did not work for the owner. Since 2026-12-11 LOREHUB_CLONE_HOST and PORTAL_CLONE_HOST are swarog.arcx.dev and LORE_ROOT_DOMAINS=swarog.arcx.dev,lore.arcx.dev.
 - **lore-install.sh re-run refuses** these hand-set values (it derives clone host and root domains from LORE_GRPC_URL = 127.0.0.1): temporarily set them to the derived values in swarog.env, run, then restore swarog.env and PORTAL_CLONE_HOST in portal.env.
 - Test users are created with ACCOUNTS_OPEN_REGISTRATION=1 (systemd drop-in, removed after), a temp apikeys role `test-register` (accounts.register) and a public password-grant client `test-register`, then POST /accounts/register.
 - Admin password in /root/swarog-admin.pw. Test users iniside@test.local / reader@test.local, password qwerty (owner allowed sharing).
 
-**How to apply:** ask before stopping or deleting anything on the host. Leave alone: p4d (1666), forgejo (3000), the old /opt/swarog compose tree and old DB (owner: no cleanup), the loadgen nft table `inet swarog_loadgen` and /opt/swarog-loadgen. Open ports stay open by owner choice. Lore decisions: docs/reference/lore.md "Decisions".
+**How to apply:** ask before stopping or deleting anything on the host. Leave alone: p4d (1666), forgejo (3000), the old /opt/swarog compose tree and old DB (owner: no cleanup), the loadgen nft table `inet swarog_loadgen` and /opt/swarog-loadgen. Open ports stay open by owner choice. Lore decisions: docs/reference/lorehub.md "Decisions".
