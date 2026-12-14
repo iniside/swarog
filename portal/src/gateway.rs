@@ -21,6 +21,8 @@ use crate::reasons::REASON_TEXT;
 pub(crate) mod accounts;
 pub(crate) mod inbox;
 pub(crate) mod review;
+pub(crate) mod tracker;
+pub(crate) mod tracker_types;
 
 /// The header the gateway reads the API key from.
 pub(crate) const API_KEY_HEADER: &str = "x-api-key";

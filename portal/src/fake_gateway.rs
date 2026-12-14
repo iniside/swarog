@@ -29,6 +29,7 @@ use crate::lore::RepositoryId;
 pub(crate) mod accounts;
 pub(crate) mod inbox;
 pub(crate) mod review;
+pub(crate) mod tracker;
 
 /// One call as the fake took it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +116,8 @@ pub(crate) struct State {
     /// Every agent account write (create, disable, enable, delete) answers this status, with `body` as its text;
     /// `accounts.listAgents` still answers.
     pub(crate) agents_write_status: Option<(StatusCode, String)>,
+    /// The tracker projects, items, documents and injection knobs served by the tracker ops.
+    pub(crate) tracker: tracker::Tracker,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -153,6 +156,7 @@ impl FakeGateway {
             .merge(review::routes())
             .merge(inbox::routes())
             .merge(accounts::routes())
+            .merge(tracker::routes())
             .fallback(unrouted)
             .with_state(self.clone());
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

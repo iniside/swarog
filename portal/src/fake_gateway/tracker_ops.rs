@@ -1,0 +1,899 @@
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::Json;
+use serde_json::{json, Value};
+
+use super::{next_uuid, texts, Tracker, CONFLICT, FORBIDDEN, INVALID, NOT_FOUND};
+use crate::fake_gateway::review::{is_lore_id, text, Answer, NOW};
+use crate::gateway::tracker_types::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, MAX_REVISION_PAGE, STATES};
+
+const DEFAULT_FIELDS: [&str; 7] = ["title", "item_type", "priority", "state", "owner", "delegate", "updated_at"];
+
+fn valid_key(key: &str) -> bool {
+    (2..=10).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+fn check_limit(body: &Value, default: i64, max: i64) -> Result<usize, (StatusCode, &'static str)> {
+    match body["limit"].as_i64().unwrap_or(0) {
+        n if n < 0 => Err((INVALID, "limit must not be negative")),
+        0 => Ok(default as usize),
+        n => Ok(n.min(max) as usize),
+    }
+}
+
+fn page_vec(rows: Vec<Value>, cursor: &str, limit: usize) -> Result<(Vec<Value>, String), (StatusCode, &'static str)> {
+    let start: usize = if cursor.is_empty() {
+        0
+    } else {
+        cursor.parse().map_err(|_| (INVALID, "cursor is malformed"))?
+    };
+    let end = (start + limit).min(rows.len());
+    let next = if end < rows.len() { end.to_string() } else { String::new() };
+    Ok((rows[start.min(end)..end].to_vec(), next))
+}
+
+fn public_project_view(mut project: Value) -> Value {
+    project["actions"] = json!([]);
+    project["repository"] = json!("");
+    project
+}
+
+impl Tracker {
+    pub(super) fn project_id(&self, id_or_key: &str) -> Option<String> {
+        self.projects.iter().find(|p| p["id"] == id_or_key || p["key"] == id_or_key).map(|p| text(p, "id"))
+    }
+
+    pub(super) fn readable_project(&self, id_or_key: &str, public: bool) -> Result<Value, (StatusCode, &'static str)> {
+        let proj = self
+            .projects
+            .iter()
+            .find(|p| p["id"] == id_or_key || p["key"] == id_or_key)
+            .ok_or((NOT_FOUND, ""))?;
+        if public {
+            if proj["public"] != true {
+                return Err((NOT_FOUND, ""));
+            }
+            return Ok(public_project_view(proj.clone()));
+        }
+        let id = text(proj, "id");
+        let key = text(proj, "key");
+        if self.unreadable.iter().any(|u| u == &id || u == &key) {
+            return Err((NOT_FOUND, ""));
+        }
+        Ok(proj.clone())
+    }
+
+    fn is_project_readable(&self, pid: &str, public: bool) -> bool {
+        self.projects.iter().any(|p| {
+            p["id"] == pid
+                && if public {
+                    p["public"] == true
+                } else {
+                    let key = text(p, "key");
+                    !self.unreadable.iter().any(|u| u == pid || u == &key)
+                }
+        })
+    }
+
+    fn readable_item(&self, key: &str, public: bool) -> Result<Value, (StatusCode, &'static str)> {
+        let item = self.items.iter().find(|i| i["key"] == key).ok_or((NOT_FOUND, ""))?;
+        if !self.is_project_readable(&text(item, "project"), public) {
+            return Err((NOT_FOUND, ""));
+        }
+        Ok(item.clone())
+    }
+
+    fn link_target_readable(&self, link: &Value, key: &str, public: bool) -> bool {
+        let other_kind = if link["from"] == key { text(link, "to_kind") } else { "item".to_string() };
+        let other = if link["from"] == key { text(link, "to") } else { text(link, "from") };
+        match other_kind.as_str() {
+            "item" => self.readable_item(&other, public).is_ok(),
+            "document" => self.documents.iter().any(|(pid, d)| d["slug"] == other.as_str() && self.is_project_readable(pid, public)),
+            _ => true,
+        }
+    }
+
+    fn admin_project(&self, id_or_key: &str) -> Result<Value, (StatusCode, &'static str)> {
+        let proj = self.readable_project(id_or_key, false)?;
+        let actions = proj["actions"].as_array().into_iter().flatten();
+        if !actions.into_iter().any(|a| a == "admin") {
+            return Err((FORBIDDEN, "admin action required"));
+        }
+        Ok(proj)
+    }
+
+    pub(super) fn create_project(&mut self, body: &Value) -> Answer {
+        if !self.can_create_project {
+            return Err((FORBIDDEN, "missing create-project"));
+        }
+        let key = text(body, "key");
+        let name = text(body, "name");
+        if !valid_key(&key) {
+            return Err((INVALID, "key: 2 to 10 ASCII uppercase letters"));
+        }
+        if name.is_empty() {
+            return Err((INVALID, "name must not be empty"));
+        }
+        if self.projects.iter().any(|p| p["key"] == key.as_str()) {
+            return Err((CONFLICT, "project key already exists"));
+        }
+        let public = body["public"].as_bool().unwrap_or(false);
+        let mut proj = self.add_project(&key, &name, public);
+        proj["description"] = json!(text(body, "description"));
+        *self.projects.last_mut().unwrap() = proj.clone();
+        Ok((StatusCode::CREATED, Json(proj)).into_response())
+    }
+
+    pub(super) fn list_projects(&self, body: &Value, public: bool) -> Answer {
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let cursor = text(body, "cursor");
+        if !cursor.is_empty() && !valid_key(&cursor) {
+            return Err((INVALID, "cursor is not a valid project key"));
+        }
+        let mut rows: Vec<Value> = self
+            .projects
+            .iter()
+            .filter(|p| self.is_project_readable(&text(p, "id"), public))
+            .map(|p| if public { public_project_view(p.clone()) } else { p.clone() })
+            .collect();
+        rows.sort_by(|a, b| text(a, "key").cmp(&text(b, "key")));
+        if !cursor.is_empty() {
+            rows.retain(|p| text(p, "key") > cursor);
+        }
+        let has_more = rows.len() > limit;
+        rows.truncate(limit);
+        let next = if has_more { rows.last().map(|p| text(p, "key")).unwrap_or_default() } else { String::new() };
+        Ok(Json(json!({ "projects": rows, "next": next })).into_response())
+    }
+
+    pub(super) fn project_by_repo(&self, body: &Value, public: bool) -> Answer {
+        let repo = text(body, "repository");
+        if !is_lore_id(&repo) {
+            return Err((INVALID, "repository must be 32 lowercase hex characters"));
+        }
+        let proj = self
+            .projects
+            .iter()
+            .find(|p| p["repository"] == repo.as_str() && self.is_project_readable(&text(p, "id"), public))
+            .ok_or((NOT_FOUND, ""))?;
+        let out = if public { public_project_view(proj.clone()) } else { proj.clone() };
+        Ok(Json(out).into_response())
+    }
+
+    pub(super) fn delete_project(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        if text(body, "confirm_key") != text(&proj, "key") {
+            return Err((INVALID, "confirm_key does not match project key"));
+        }
+        let pid = text(&proj, "id");
+        self.projects.retain(|p| p["id"] != pid.as_str());
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    pub(super) fn set_visibility(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let public = body["public"].as_bool().unwrap_or(false);
+        let shown = body["shown_public"].as_bool().unwrap_or(false);
+        if public == shown {
+            return Err((INVALID, "visibility is already the requested value"));
+        }
+        if proj["public"].as_bool() != Some(shown) {
+            return Err((CONFLICT, "project visibility changed; reload and try again"));
+        }
+        let pid = text(&proj, "id");
+        if let Some(p) = self.projects.iter_mut().find(|p| p["id"] == pid.as_str()) {
+            p["public"] = json!(public);
+        }
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    pub(super) fn set_repository(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let repo = text(body, "repository");
+        let shown = text(body, "shown_repository");
+        if (!repo.is_empty() && !is_lore_id(&repo)) || (!shown.is_empty() && !is_lore_id(&shown)) {
+            return Err((INVALID, "repository must be 32 lowercase hex characters"));
+        }
+        if repo == shown {
+            return Err((INVALID, "repository is unchanged"));
+        }
+        if text(&proj, "repository") != shown {
+            return Err((CONFLICT, "project repository changed; reload and try again"));
+        }
+        if !repo.is_empty() && self.projects.iter().any(|p| p["repository"] == repo.as_str()) {
+            return Err((CONFLICT, "repository is already linked to another project"));
+        }
+        let pid = text(&proj, "id");
+        if let Some(p) = self.projects.iter_mut().find(|p| p["id"] == pid.as_str()) {
+            p["repository"] = json!(repo);
+        }
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    pub(super) fn members(&self, id_or_key: &str) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        let members = self.members.get(&pid).cloned().unwrap_or_default();
+        Ok(Json(json!({ "members": members, "grantable": ["viewer", "contributor", "maintainer", "admin"] })).into_response())
+    }
+
+    pub(super) fn add_member(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        let handle = text(body, "handle");
+        let role = text(body, "role");
+        let Some((uid, _)) = self.users.iter().find(|(_, h)| h == &handle).cloned() else {
+            return Err((INVALID, "no user has that handle"));
+        };
+        if !["viewer", "contributor", "maintainer", "admin"].contains(&role.as_str()) {
+            return Err((INVALID, "unknown role"));
+        }
+        let list = self.members.entry(pid).or_default();
+        if list.iter().any(|m| m["user"] == uid.as_str()) {
+            return Err((CONFLICT, "user already holds a role on this project"));
+        }
+        let member = json!({ "user": uid, "handle": handle, "role": role });
+        list.push(member.clone());
+        Ok((StatusCode::CREATED, Json(member)).into_response())
+    }
+
+    pub(super) fn change_member(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        let user = text(body, "user");
+        let role = text(body, "role");
+        let shown = text(body, "shown_role");
+        let list = self.members.entry(pid).or_default();
+        let admins = list.iter().filter(|m| m["role"] == "admin").count();
+        let Some(member) = list.iter_mut().find(|m| m["user"] == user.as_str()) else {
+            return Err((CONFLICT, "member changed; reload and try again"));
+        };
+        if text(member, "role") != shown {
+            return Err((CONFLICT, "member role changed; reload and try again"));
+        }
+        if shown == "admin" && role != "admin" && admins <= 1 {
+            return Err((CONFLICT, "cannot remove admin from the project's last admin"));
+        }
+        member["role"] = json!(role);
+        Ok(Json(member.clone()).into_response())
+    }
+
+    pub(super) fn remove_member(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        let user = text(body, "user");
+        let shown = text(body, "shown_role");
+        let list = self.members.entry(pid).or_default();
+        let admins = list.iter().filter(|m| m["role"] == "admin").count();
+        let Some(idx) = list.iter().position(|m| m["user"] == user.as_str()) else {
+            return Err((CONFLICT, "member changed; reload and try again"));
+        };
+        if text(&list[idx], "role") != shown {
+            return Err((CONFLICT, "member role changed; reload and try again"));
+        }
+        if shown == "admin" && admins <= 1 {
+            return Err((CONFLICT, "cannot remove the project's last admin"));
+        }
+        list.remove(idx);
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    pub(super) fn areas(&self, id_or_key: &str, public: bool) -> Answer {
+        let proj = self.readable_project(id_or_key, public)?;
+        let pid = text(&proj, "id");
+        let areas = self.areas.get(&pid).cloned().unwrap_or_default();
+        Ok(Json(json!({ "areas": areas })).into_response())
+    }
+
+    pub(super) fn add_area_op(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        let name = text(body, "name");
+        if name.is_empty() {
+            return Err((INVALID, "area name must not be empty"));
+        }
+        let list = self.areas.entry(pid).or_default();
+        if list.iter().any(|a| a["name"] == name.as_str()) {
+            return Err((INVALID, "area already exists"));
+        }
+        let area = json!({ "id": next_uuid(&mut self.next_id), "name": name, "archived": false });
+        list.push(area.clone());
+        Ok((StatusCode::CREATED, Json(area)).into_response())
+    }
+
+    pub(super) fn rename_area(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        let area_id = text(body, "area");
+        let name = text(body, "name");
+        if name.is_empty() {
+            return Err((INVALID, "area name must not be empty"));
+        }
+        let list = self.areas.entry(pid).or_default();
+        if list.iter().any(|a| a["id"] != area_id.as_str() && a["name"] == name.as_str()) {
+            return Err((INVALID, "area already exists"));
+        }
+        let area = list.iter_mut().find(|a| a["id"] == area_id.as_str()).ok_or((NOT_FOUND, ""))?;
+        if area["archived"] == true {
+            return Err((INVALID, "archived area cannot be renamed"));
+        }
+        area["name"] = json!(name);
+        Ok(Json(area.clone()).into_response())
+    }
+
+    pub(super) fn archive_area(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        let area_id = text(body, "area");
+        let list = self.areas.entry(pid).or_default();
+        let area = list.iter_mut().find(|a| a["id"] == area_id.as_str()).ok_or((NOT_FOUND, ""))?;
+        area["archived"] = json!(true);
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    pub(super) fn create_item(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.readable_project(id_or_key, false)?;
+        let pid = text(&proj, "id");
+        let title = text(body, "title");
+        if title.is_empty() {
+            return Err((INVALID, "title must not be empty"));
+        }
+        let item_type = text(body, "item_type");
+        if item_type.is_empty() {
+            return Err((INVALID, "item_type must not be empty"));
+        }
+        let distinct = text(body, "distinct_because");
+        if distinct.is_empty() {
+            let needle = title.to_lowercase();
+            let candidates: Vec<Value> = self
+                .items
+                .iter()
+                .filter(|i| i["project"] == pid.as_str() && !matches!(text(i, "state").as_str(), "done" | "obsolete" | "duplicate"))
+                .filter(|i| {
+                    let t = text(i, "title").to_lowercase();
+                    t == needle || t.contains(&needle) || needle.contains(&t)
+                })
+                .take(5)
+                .map(|i| json!({ "key": i["key"], "title": i["title"], "state": i["state"], "score": 0.9_f32 }))
+                .collect();
+            if !candidates.is_empty() {
+                return Ok(Json(json!({ "created": Value::Null, "candidates": candidates })).into_response());
+            }
+        }
+        let mut item = self.add_item(&pid, &title, &item_type, "open");
+        item["body"] = json!(text(body, "body"));
+        item["priority"] = json!(text(body, "priority"));
+        item["flags"] = json!(texts(body, "flags"));
+        item["area"] = json!(text(body, "area"));
+        if !text(body, "owner").is_empty() {
+            item["owner"] = json!(text(body, "owner"));
+        }
+        item["delegate"] = json!(text(body, "delegate"));
+        item["on_behalf_of"] = json!(text(body, "on_behalf_of"));
+        item["model"] = json!(text(body, "model"));
+        *self.items.last_mut().unwrap() = item.clone();
+        Ok(Json(json!({ "created": item, "candidates": [] })).into_response())
+    }
+
+    pub(super) fn get_item(&self, key: &str, public: bool) -> Answer {
+        let item = self.readable_item(key, public)?;
+        let all_comments = self.comments.get(key).cloned().unwrap_or_default();
+        let more_comments = all_comments.len() > self.max_shown;
+        let comments_start = all_comments.len().saturating_sub(self.max_shown);
+        let comments = all_comments[comments_start..].to_vec();
+        let next_comments = if more_comments { self.max_shown.to_string() } else { String::new() };
+
+        let all_links: Vec<Value> = self
+            .links
+            .iter()
+            .filter(|l| (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key)) && self.link_target_readable(l, key, public))
+            .cloned()
+            .collect();
+        let more_links = all_links.len() > self.max_shown;
+        let links: Vec<Value> = all_links.into_iter().take(self.max_shown).collect();
+        let next_links = if more_links { self.max_shown.to_string() } else { String::new() };
+
+        let all_decisions: Vec<Value> = self.decisions.iter().filter(|(_, d)| d["item"] == key).map(|(_, d)| d.clone()).collect();
+        let more_decisions = all_decisions.len() > self.max_shown;
+        let dec_start = all_decisions.len().saturating_sub(self.max_shown);
+        let decisions = all_decisions[dec_start..].to_vec();
+
+        Ok(Json(json!({
+            "item": item,
+            "comments": comments,
+            "more_comments": more_comments,
+            "links": links,
+            "more_links": more_links,
+            "decisions": decisions,
+            "more_decisions": more_decisions,
+            "next_comments": next_comments,
+            "next_links": next_links,
+        }))
+        .into_response())
+    }
+
+    pub(super) fn item_history(&self, key: &str, body: &Value, public: bool) -> Answer {
+        self.readable_item(key, public)?;
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let mut entries = self.history.get(key).cloned().unwrap_or_default();
+        entries.reverse();
+        if public {
+            for entry in &mut entries {
+                if let Some(changes) = entry.get_mut("changes").and_then(Value::as_object_mut) {
+                    if let Some(arr) = changes.get_mut("links").and_then(Value::as_array_mut) {
+                        arr.retain(|v| !v.as_str().is_some_and(|s| s.contains("PRIV")));
+                    }
+                }
+            }
+        }
+        let (entries, next) = page_vec(entries, &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "entries": entries, "next": next })).into_response())
+    }
+
+    pub(super) fn item_comments(&self, key: &str, body: &Value, public: bool) -> Answer {
+        self.readable_item(key, public)?;
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let mut all = self.comments.get(key).cloned().unwrap_or_default();
+        all.reverse();
+        let (mut page, next) = page_vec(all, &text(body, "cursor"), limit)?;
+        page.reverse();
+        Ok(Json(json!({ "comments": page, "next": next })).into_response())
+    }
+
+    pub(super) fn item_links(&self, key: &str, body: &Value, public: bool) -> Answer {
+        self.readable_item(key, public)?;
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let all: Vec<Value> = self
+            .links
+            .iter()
+            .filter(|l| (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key)) && self.link_target_readable(l, key, public))
+            .cloned()
+            .collect();
+        let (links, next) = page_vec(all, &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "links": links, "next": next })).into_response())
+    }
+
+    pub(super) fn list_items(&self, id_or_key: &str, body: &Value, public: bool) -> Answer {
+        let proj = self.readable_project(id_or_key, public)?;
+        let pid = text(&proj, "id");
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let query = text(body, "query");
+        let mut fields = texts(body, "fields");
+        if fields.is_empty() {
+            fields = DEFAULT_FIELDS.iter().map(|s| (*s).to_string()).collect();
+        }
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let mut rows: Vec<Value> = self
+            .items
+            .iter()
+            .rev()
+            .filter(|i| i["project"] == pid.as_str())
+            .filter(|i| tokens.iter().all(|tok| item_matches(i, tok)))
+            .map(|i| project_item_summary(i, &fields))
+            .collect();
+        let (items, next) = page_vec(std::mem::take(&mut rows), &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "items": items, "next": next })).into_response())
+    }
+
+    pub(super) fn comment(&mut self, key: &str, body: &Value) -> Answer {
+        self.readable_item(key, false)?;
+        let comment_body = text(body, "body");
+        if comment_body.is_empty() {
+            return Err((INVALID, "body must not be empty"));
+        }
+        let mut c = self.add_comment(key, &comment_body);
+        c["on_behalf_of"] = json!(text(body, "on_behalf_of"));
+        c["model"] = json!(text(body, "model"));
+        *self.comments.get_mut(key).unwrap().last_mut().unwrap() = c.clone();
+        Ok(Json(c).into_response())
+    }
+
+    pub(super) fn record_decision(&mut self, key: &str, body: &Value) -> Answer {
+        let item = self.readable_item(key, false)?;
+        let what = text(body, "what");
+        if what.is_empty() {
+            return Err((INVALID, "what must not be empty"));
+        }
+        let pid = text(&item, "project");
+        let decided_by = {
+            let d = text(body, "decided_by");
+            if d.is_empty() { self.caller_handle.clone() } else { d }
+        };
+        let dec = self.add_decision(
+            &pid,
+            json!({
+                "item": key,
+                "document": "",
+                "recorded_by": self.caller_handle,
+                "on_behalf_of": text(body, "on_behalf_of"),
+                "model": text(body, "model"),
+                "decided_by": decided_by,
+                "what": what,
+                "quote": text(body, "quote"),
+            }),
+        );
+        Ok(Json(dec).into_response())
+    }
+
+    pub(super) fn document_decision(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let proj = self.readable_project(id_or_key, false)?;
+        let pid = text(&proj, "id");
+        let slug = text(body, "slug");
+        if !self.documents.iter().any(|(p, d)| p == &pid && d["slug"] == slug.as_str()) {
+            return Err((NOT_FOUND, ""));
+        }
+        let what = text(body, "what");
+        if what.is_empty() {
+            return Err((INVALID, "what must not be empty"));
+        }
+        let decided_by = {
+            let d = text(body, "decided_by");
+            if d.is_empty() { self.caller_handle.clone() } else { d }
+        };
+        let dec = self.add_decision(
+            &pid,
+            json!({
+                "item": "",
+                "document": slug,
+                "recorded_by": self.caller_handle,
+                "on_behalf_of": text(body, "on_behalf_of"),
+                "model": text(body, "model"),
+                "decided_by": decided_by,
+                "what": what,
+                "quote": text(body, "quote"),
+            }),
+        );
+        Ok(Json(dec).into_response())
+    }
+
+    pub(super) fn decisions(&self, id_or_key: &str, body: &Value, public: bool) -> Answer {
+        let proj = self.readable_project(id_or_key, public)?;
+        let pid = text(&proj, "id");
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let query = text(body, "query");
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let rows: Vec<Value> = self
+            .decisions
+            .iter()
+            .rev()
+            .filter(|(p, _)| p == &pid)
+            .filter(|(_, d)| {
+                tokens.iter().all(|tok| {
+                    if let Some(k) = tok.strip_prefix("item:") {
+                        d["item"] == k
+                    } else if let Some(s) = tok.strip_prefix("doc:") {
+                        d["document"] == s
+                    } else if let Some(who) = tok.strip_prefix("decided_by:") {
+                        d["decided_by"] == who
+                    } else {
+                        false
+                    }
+                })
+            })
+            .map(|(_, d)| d.clone())
+            .collect();
+        let (decisions, next) = page_vec(rows, &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "decisions": decisions, "next": next })).into_response())
+    }
+
+    pub(super) fn link(&mut self, key: &str, body: &Value) -> Answer {
+        self.readable_item(key, false)?;
+        let kind = text(body, "kind");
+        let to_kind = {
+            let k = text(body, "to_kind");
+            if k.is_empty() { "item".to_string() } else { k }
+        };
+        let to = text(body, "to");
+        if to_kind == "item" {
+            self.readable_item(&to, false)?;
+            if to == key {
+                return Err((INVALID, "cannot link item to itself"));
+            }
+        }
+        if self.links.iter().any(|l| l["from"] == key && l["kind"] == kind.as_str() && l["to_kind"] == to_kind.as_str() && l["to"] == to.as_str()) {
+            return Err((INVALID, "link already exists"));
+        }
+        let link = json!({
+            "from": key,
+            "kind": kind,
+            "to_kind": to_kind,
+            "to": to,
+            "source": "manual",
+            "source_ref": "",
+            "created_by": self.caller_handle,
+            "on_behalf_of": text(body, "on_behalf_of"),
+            "model": text(body, "model"),
+            "created_at": NOW,
+        });
+        self.links.push(link.clone());
+        Ok(Json(link).into_response())
+    }
+
+    pub(super) fn unlink(&mut self, key: &str, body: &Value) -> Answer {
+        self.readable_item(key, false)?;
+        let kind = text(body, "kind");
+        let to_kind = {
+            let k = text(body, "to_kind");
+            if k.is_empty() { "item".to_string() } else { k }
+        };
+        let to = text(body, "to");
+        let before = self.links.len();
+        self.links.retain(|l| !(l["from"] == key && l["kind"] == kind.as_str() && l["to_kind"] == to_kind.as_str() && l["to"] == to.as_str()));
+        if self.links.len() == before {
+            return Err((NOT_FOUND, ""));
+        }
+        Ok(StatusCode::OK.into_response())
+    }
+
+    pub(super) fn set_fields(&mut self, key: &str, body: &Value) -> Answer {
+        self.readable_item(key, false)?;
+        let expected = body["expected_version"].as_i64().unwrap_or(0);
+        let clear = texts(body, "clear");
+        let item = self.items.iter_mut().find(|i| i["key"] == key).unwrap();
+        if item["version"].as_i64() != Some(expected) {
+            return Err((CONFLICT, "item version changed; reload and try again"));
+        }
+        for field in &clear {
+            match field.as_str() {
+                "flags" => item["flags"] = json!([]),
+                "delegate" | "area" | "body" | "priority" => item[field.as_str()] = json!(""),
+                _ => return Err((INVALID, "unknown clear field")),
+            }
+        }
+        for field in ["title", "body", "item_type", "priority", "area", "owner", "delegate"] {
+            let v = text(body, field);
+            if !v.is_empty() {
+                item[field] = json!(v);
+            }
+        }
+        let flags = texts(body, "flags");
+        if !flags.is_empty() {
+            item["flags"] = json!(flags);
+        }
+        let ver = item["version"].as_i64().unwrap_or(1) + 1;
+        item["version"] = json!(ver);
+        item["updated_at"] = json!(NOW);
+        Ok(Json(item.clone()).into_response())
+    }
+
+    pub(super) fn set_state(&mut self, key: &str, body: &Value) -> Answer {
+        self.readable_item(key, false)?;
+        let expected = body["expected_version"].as_i64().unwrap_or(0);
+        let state = text(body, "state");
+        if !STATES.contains(&state.as_str()) {
+            return Err((INVALID, "unknown state"));
+        }
+        let subject = text(body, "subject");
+        let what = text(body, "what");
+        let item = self.items.iter_mut().find(|i| i["key"] == key).unwrap();
+        if item["version"].as_i64() != Some(expected) {
+            return Err((CONFLICT, "item version changed; reload and try again"));
+        }
+        let prev = text(item, "state");
+        if state == "needs-decision" && subject.is_empty() {
+            return Err((INVALID, "subject is required for needs-decision"));
+        }
+        if prev == "needs-decision" && state != "needs-decision" && what.is_empty() {
+            return Err((INVALID, "decision what is required when leaving needs-decision"));
+        }
+        item["state"] = json!(state);
+        item["decision_subject"] = json!(if state == "needs-decision" { subject } else { String::new() });
+        let ver = item["version"].as_i64().unwrap_or(1) + 1;
+        item["version"] = json!(ver);
+        item["updated_at"] = json!(NOW);
+        let updated = item.clone();
+        if prev == "needs-decision" && state != "needs-decision" {
+            let pid = text(&updated, "project");
+            self.add_decision(
+                &pid,
+                json!({
+                    "item": key,
+                    "document": "",
+                    "recorded_by": self.caller_handle,
+                    "on_behalf_of": text(body, "on_behalf_of"),
+                    "model": text(body, "model"),
+                    "decided_by": if text(body, "decided_by").is_empty() { self.caller_handle.clone() } else { text(body, "decided_by") },
+                    "what": what,
+                    "quote": text(body, "quote"),
+                }),
+            );
+        }
+        Ok(Json(updated).into_response())
+    }
+
+    pub(super) fn unclaim(&mut self, key: &str, _body: &Value) -> Answer {
+        self.readable_item(key, false)?;
+        let item = self.items.iter_mut().find(|i| i["key"] == key).unwrap();
+        if text(item, "claimed_by").is_empty() {
+            return Err((INVALID, "item is not claimed"));
+        }
+        item["claimed_by"] = json!("");
+        item["claimed_for"] = json!("");
+        item["claim_model"] = json!("");
+        item["claim_expires_at"] = json!("");
+        item["state"] = json!("open");
+        let ver = item["version"].as_i64().unwrap_or(1) + 1;
+        item["version"] = json!(ver);
+        Ok(Json(item.clone()).into_response())
+    }
+
+    pub(super) fn my_claims(&self, body: &Value) -> Answer {
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let fields = ["title", "item_type", "priority", "state", "owner", "delegate", "version", "updated_at", "claimed_by", "claimed_for", "claim_model", "claim_expires_at"]
+            .map(str::to_string);
+        let rows: Vec<Value> = self
+            .items
+            .iter()
+            .filter(|i| self.is_project_readable(&text(i, "project"), false))
+            .filter(|i| i["claimed_by"] == self.caller_handle.as_str() || i["claimed_for"] == self.caller_handle.as_str())
+            .map(|i| project_item_summary(i, &fields))
+            .collect();
+        let (items, next) = page_vec(rows, &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "items": items, "next": next })).into_response())
+    }
+
+    pub(super) fn commits(&self, body: &Value, public: bool) -> Answer {
+        let proj = self.readable_project(&text(body, "project"), public)?;
+        let pid = text(&proj, "id");
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let plan = text(body, "plan");
+        let step_keys: Vec<String> = if plan.is_empty() {
+            Vec::new()
+        } else {
+            self.doc_steps
+                .get(&(pid.clone(), plan.clone()))
+                .into_iter()
+                .flatten()
+                .map(|s| text(s, "key"))
+                .collect()
+        };
+        let rows: Vec<Value> = self
+            .commits
+            .iter()
+            .rev()
+            .filter(|(p, _)| p == &pid)
+            .filter(|(_, c)| {
+                (plan.is_empty() || c["plan"] == plan.as_str() || step_keys.iter().any(|k| c["task_key"] == k.as_str()))
+                    && (text(body, "task").is_empty() || c["task_key"] == text(body, "task").as_str())
+                    && (text(body, "repository").is_empty() || c["repository"] == text(body, "repository").as_str())
+            })
+            .map(|(_, c)| c.clone())
+            .collect();
+        let (commits, next) = page_vec(rows, &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "commits": commits, "next": next })).into_response())
+    }
+
+    pub(super) fn get_document(&self, id_or_key: &str, body: &Value, public: bool) -> Answer {
+        let proj = self.readable_project(id_or_key, public)?;
+        let pid = text(&proj, "id");
+        let slug = text(body, "slug");
+        let doc = self
+            .documents
+            .iter()
+            .find(|(p, d)| p == &pid && d["slug"] == slug.as_str())
+            .map(|(_, d)| d.clone())
+            .ok_or((NOT_FOUND, ""))?;
+        let steps = self.doc_steps.get(&(pid.clone(), slug.clone())).cloned().unwrap_or_default();
+        let step_keys: Vec<String> = steps.iter().map(|s| text(s, "key")).collect();
+        let all_commits: Vec<Value> = self
+            .commits
+            .iter()
+            .rev()
+            .filter(|(p, c)| p == &pid && (c["plan"] == slug.as_str() || step_keys.iter().any(|k| c["task_key"] == k.as_str())))
+            .map(|(_, c)| c.clone())
+            .collect();
+        let more_commits = all_commits.len() > self.max_doc_commits;
+        let commits: Vec<Value> = all_commits.into_iter().take(self.max_doc_commits).collect();
+        let addresses: Vec<Value> = self
+            .links
+            .iter()
+            .filter(|l| l["from"] == slug.as_str() && l["kind"] == "addresses")
+            .filter_map(|l| self.readable_item(&text(l, "to"), public).ok())
+            .map(|i| json!({ "key": i["key"], "title": i["title"], "state": i["state"] }))
+            .collect();
+        let all_decisions: Vec<Value> = self
+            .decisions
+            .iter()
+            .filter(|(p, d)| p == &pid && d["document"] == slug.as_str())
+            .map(|(_, d)| d.clone())
+            .collect();
+        let more_decisions = all_decisions.len() > self.max_shown;
+        let dec_start = all_decisions.len().saturating_sub(self.max_shown);
+        let decisions = all_decisions[dec_start..].to_vec();
+        Ok(Json(json!({
+            "document": doc,
+            "steps": steps,
+            "commits": commits,
+            "more_commits": more_commits,
+            "addresses": addresses,
+            "decisions": decisions,
+            "more_decisions": more_decisions,
+        }))
+        .into_response())
+    }
+
+    pub(super) fn list_documents(&self, id_or_key: &str, body: &Value, public: bool) -> Answer {
+        let proj = self.readable_project(id_or_key, public)?;
+        let pid = text(&proj, "id");
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let doc_type = text(body, "doc_type");
+        let query = text(body, "query").to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let mut rows: Vec<Value> = self
+            .documents
+            .iter()
+            .filter(|(p, _)| p == &pid)
+            .filter(|(_, d)| doc_type.is_empty() || d["doc_type"] == doc_type.as_str())
+            .filter(|(_, d)| {
+                let hay = format!("{} {}", text(d, "title"), text(d, "body")).to_lowercase();
+                words.iter().all(|w| hay.contains(w))
+            })
+            .map(|(p, d)| {
+                let slug = text(d, "slug");
+                let steps = self.doc_steps.get(&(p.clone(), slug.clone())).map(Vec::as_slice).unwrap_or(&[]);
+                let done = steps.iter().filter(|s| s["state"] == "done").count() as i64;
+                json!({
+                    "slug": slug,
+                    "doc_type": d["doc_type"],
+                    "status": d["status"],
+                    "title": d["title"],
+                    "version": d["version"],
+                    "updated_at": d["updated_at"],
+                    "steps_total": steps.len() as i64,
+                    "steps_done": done,
+                })
+            })
+            .collect();
+        rows.sort_by(|a, b| text(a, "slug").cmp(&text(b, "slug")));
+        let (documents, next) = page_vec(rows, &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "documents": documents, "next": next })).into_response())
+    }
+
+    pub(super) fn document_revisions(&self, id_or_key: &str, body: &Value, public: bool) -> Answer {
+        let proj = self.readable_project(id_or_key, public)?;
+        let pid = text(&proj, "id");
+        let slug = text(body, "slug");
+        if !self.documents.iter().any(|(p, d)| p == &pid && d["slug"] == slug.as_str()) {
+            return Err((NOT_FOUND, ""));
+        }
+        let limit = check_limit(body, MAX_REVISION_PAGE, MAX_REVISION_PAGE)?;
+        let mut rows = self.doc_revisions.get(&(pid, slug)).cloned().unwrap_or_default();
+        rows.reverse();
+        let (revisions, next) = page_vec(rows, &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "revisions": revisions, "next": next })).into_response())
+    }
+}
+
+fn item_matches(item: &Value, token: &str) -> bool {
+    if let Some((field, val)) = token.split_once(':') {
+        match field {
+            "state" => item["state"] == val,
+            "type" => item["item_type"] == val,
+            "priority" => item["priority"] == val,
+            "flag" => item["flags"].as_array().is_some_and(|f| f.iter().any(|x| x == val)),
+            "area" => item["area"] == val,
+            "owner" => item["owner"] == val,
+            "delegate" => item["delegate"] == val,
+            "claimed_for" => item["claimed_for"] == val,
+            "on_behalf_of" => item["on_behalf_of"] == val,
+            "model" => item["model"] == val,
+            "no" => item[val].as_str().is_some_and(str::is_empty) || item[val].as_array().is_some_and(Vec::is_empty),
+            "has" => item[val].as_str().is_some_and(|s| !s.is_empty()) || item[val].as_array().is_some_and(|a| !a.is_empty()),
+            _ => false,
+        }
+    } else {
+        let hay = format!("{} {}", text(item, "title"), text(item, "body")).to_lowercase();
+        hay.contains(&token.to_lowercase())
+    }
+}
+
+fn project_item_summary(item: &Value, fields: &[String]) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("key".to_string(), item["key"].clone());
+    for field in fields {
+        if let Some(val) = item.get(field) {
+            map.insert(field.clone(), val.clone());
+        }
+    }
+    Value::Object(map)
+}

@@ -177,9 +177,10 @@ async fn create_key_stores_only_the_digest_once() {
 
 /// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
 /// `scripts/lib/portal.sh`) names every lorehub and review user op, exactly the notifications `list`,
-/// `markRead` and `markAllRead` (never `delete`) and every `accountsapi::AgentAccounts` op but
-/// `issueAgentSession`, so an op added to `lorehubapi::User`, `reviewapi::User` or `AgentAccounts` fails
-/// here instead of on a deployed portal.
+/// `markRead` and `markAllRead` (never `delete`), every `accountsapi::AgentAccounts` op but
+/// `issueAgentSession`, and every `trackerapi` op (both `auth = "user"` and `auth = "none"` `public*`)
+/// except the four CLI-only ops (`claim`, `renew`, `ready`, `syncDocument`), so an op added to any
+/// of these contracts fails here instead of on a deployed portal.
 #[test]
 fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))
@@ -193,6 +194,17 @@ fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_fiv
         accountsapi::agent_accounts_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
     assert!(agents.iter().any(|op| op == ISSUE_AGENT_SESSION), "AgentAccounts binds {ISSUE_AGENT_SESSION}");
     ops.extend(agents.iter().map(String::as_str).filter(|op| *op != ISSUE_AGENT_SESSION));
+    let tracker: Vec<opsapi::RouteBinding> =
+        trackerapi::user_rpc::route_bindings().into_iter().chain(trackerapi::items_rpc::route_bindings()).collect();
+    for excluded in CLI_ONLY_TRACKER_OPS {
+        assert!(tracker.iter().any(|b| b.operation.method == excluded), "trackerapi binds {excluded}");
+    }
+    ops.extend(
+        tracker
+            .iter()
+            .map(|b| b.operation.method.as_str())
+            .filter(|op| !CLI_ONLY_TRACKER_OPS.contains(op)),
+    );
     wanted.sort_unstable();
     ops.sort_unstable();
 
@@ -206,6 +218,9 @@ fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_fiv
     assert!(inbox.contains(&"notifications.delete"));
     assert!(!wanted.contains(&"notifications.delete"));
     assert!(!wanted.contains(&ISSUE_AGENT_SESSION), "the portal never issues an agent a session");
+    for excluded in CLI_ONLY_TRACKER_OPS {
+        assert!(!wanted.contains(&excluded), "the portal never calls CLI-only op {excluded}");
+    }
 }
 
 /// The value of the one line of a shell script that assigns `name` (`=` or `+=`, `export`ed or not); a second
@@ -225,6 +240,9 @@ fn shell_assignment<'a>(script: &'a str, name: &str) -> &'a str {
 
 /// The one agent op the portal neither calls nor is allowed.
 const ISSUE_AGENT_SESSION: &str = "accounts.issueAgentSession";
+
+/// The four CLI-only tracker ops the portal neither calls nor is allowed.
+const CLI_ONLY_TRACKER_OPS: [&str; 4] = ["tracker.claim", "tracker.renew", "tracker.ready", "tracker.syncDocument"];
 
 /// The policy `scripts/lore-install.sh` gives the tracker CLI's role (`SWAROG_TRACKER_API_POLICY` in
 /// `scripts/lib/tracker.sh`) names every `auth = "user"` op of `trackerapi::User` and
@@ -476,4 +494,27 @@ fn the_portal_agent_routes_and_limit_match_the_contract() {
     let rest = &lines[0][lines[0].find(marker).expect("the portal copies MAX_AGENTS_PER_PARENT as a usize") + marker.len()..];
     let copied: usize = rest[..rest.find(';').expect("a closed constant")].parse().expect("a number literal");
     assert_eq!(copied, accountsapi::MAX_AGENTS_PER_PARENT);
+}
+
+/// The portal's tracker route table (`portal/src/gateway/tracker.rs`, read as text: the portal shares no
+/// workspace crate with tracker) names every `trackerapi` op except the four CLI-only ops, each with
+/// the HTTP method and path the contract binds.
+#[test]
+fn the_portal_tracker_routes_match_the_contract() {
+    let text = repo_text("portal/src/gateway/tracker.rs");
+    let routes = route_table(&text).unwrap_or_else(|e| panic!("portal/src/gateway/tracker.rs: {e}"));
+    assert_eq!(routes.len(), text.matches("wire: \"").count(), "every route entry is in the table");
+
+    let bindings: Vec<opsapi::RouteBinding> =
+        trackerapi::user_rpc::route_bindings().into_iter().chain(trackerapi::items_rpc::route_bindings()).collect();
+    assert_routes_bound("the portal", &routes, &bindings);
+    let mut listed: Vec<&str> = routes.iter().map(|(wire, _, _)| wire.as_str()).collect();
+    let mut bound: Vec<&str> = bindings
+        .iter()
+        .map(|b| b.operation.method.as_str())
+        .filter(|op| !CLI_ONLY_TRACKER_OPS.contains(op))
+        .collect();
+    listed.sort_unstable();
+    bound.sort_unstable();
+    assert_eq!(listed, bound, "the portal calls every tracker op except CLI-only ops");
 }

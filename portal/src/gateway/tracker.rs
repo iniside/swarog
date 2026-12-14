@@ -1,0 +1,453 @@
+//! The tracker ops (`api/tracker/api/src/{lib.rs,items.rs}` `tracker.User` and `tracker.Items`) on
+//! [`Gateway`]'s call path: every op is `POST` and sent once, never retried. Read ops with a
+//! `public*` variant switch on whether `bearer` is `Some` (signed-in) or `None` (`auth = "none"`,
+//! the portal API key alone). Four CLI-only ops (`claim`, `renew`, `ready`, `syncDocument`) are omitted.
+
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+use super::accounts::Route;
+pub(crate) use super::tracker_types::*;
+use super::{encode_segment, Gateway, Method, OpError};
+
+/// Every tracker op the portal calls; `tools/apikeysctl` reads this table as text against the contract's bindings,
+/// so each entry stays one `Route { .. }` literal on its own line.
+pub(crate) const ROUTES: &[Route] = &[
+    Route { wire: "tracker.create", method: Method::Post, path: "/tracker/projects" },
+    Route { wire: "tracker.delete", method: Method::Post, path: "/tracker/projects/{id}/delete" },
+    Route { wire: "tracker.list", method: Method::Post, path: "/tracker/projects/list" },
+    Route { wire: "tracker.get", method: Method::Post, path: "/tracker/projects/{id}/get" },
+    Route { wire: "tracker.projectByRepository", method: Method::Post, path: "/tracker/projects/by-repository" },
+    Route { wire: "tracker.publicProjects", method: Method::Post, path: "/tracker/public/projects/list" },
+    Route { wire: "tracker.publicProject", method: Method::Post, path: "/tracker/public/projects/{id}/get" },
+    Route { wire: "tracker.publicProjectByRepository", method: Method::Post, path: "/tracker/public/projects/by-repository" },
+    Route { wire: "tracker.setVisibility", method: Method::Post, path: "/tracker/projects/{id}/visibility" },
+    Route { wire: "tracker.setRepository", method: Method::Post, path: "/tracker/projects/{id}/repository" },
+    Route { wire: "tracker.members", method: Method::Post, path: "/tracker/projects/{id}/members/list" },
+    Route { wire: "tracker.addMember", method: Method::Post, path: "/tracker/projects/{id}/members" },
+    Route { wire: "tracker.changeMember", method: Method::Post, path: "/tracker/projects/{id}/members/change" },
+    Route { wire: "tracker.removeMember", method: Method::Post, path: "/tracker/projects/{id}/members/remove" },
+    Route { wire: "tracker.areas", method: Method::Post, path: "/tracker/projects/{id}/areas/list" },
+    Route { wire: "tracker.publicAreas", method: Method::Post, path: "/tracker/public/projects/{id}/areas/list" },
+    Route { wire: "tracker.addArea", method: Method::Post, path: "/tracker/projects/{id}/areas" },
+    Route { wire: "tracker.renameArea", method: Method::Post, path: "/tracker/projects/{id}/areas/rename" },
+    Route { wire: "tracker.archiveArea", method: Method::Post, path: "/tracker/projects/{id}/areas/archive" },
+    Route { wire: "tracker.vocabulary", method: Method::Post, path: "/tracker/vocabulary" },
+    Route { wire: "tracker.publicVocabulary", method: Method::Post, path: "/tracker/public/vocabulary" },
+    Route { wire: "tracker.createItem", method: Method::Post, path: "/tracker/projects/{id}/items" },
+    Route { wire: "tracker.getItem", method: Method::Post, path: "/tracker/items/{key}/get" },
+    Route { wire: "tracker.publicItem", method: Method::Post, path: "/tracker/public/items/{key}/get" },
+    Route { wire: "tracker.itemHistory", method: Method::Post, path: "/tracker/items/{key}/history" },
+    Route { wire: "tracker.publicItemHistory", method: Method::Post, path: "/tracker/public/items/{key}/history" },
+    Route { wire: "tracker.itemComments", method: Method::Post, path: "/tracker/items/{key}/comments/list" },
+    Route { wire: "tracker.publicItemComments", method: Method::Post, path: "/tracker/public/items/{key}/comments/list" },
+    Route { wire: "tracker.itemLinks", method: Method::Post, path: "/tracker/items/{key}/links/list" },
+    Route { wire: "tracker.publicItemLinks", method: Method::Post, path: "/tracker/public/items/{key}/links/list" },
+    Route { wire: "tracker.listItems", method: Method::Post, path: "/tracker/projects/{id}/items/list" },
+    Route { wire: "tracker.publicItems", method: Method::Post, path: "/tracker/public/projects/{id}/items/list" },
+    Route { wire: "tracker.comment", method: Method::Post, path: "/tracker/items/{key}/comment" },
+    Route { wire: "tracker.recordDecision", method: Method::Post, path: "/tracker/items/{key}/decision" },
+    Route { wire: "tracker.documentDecision", method: Method::Post, path: "/tracker/projects/{id}/documents/decision" },
+    Route { wire: "tracker.decisions", method: Method::Post, path: "/tracker/projects/{id}/decisions" },
+    Route { wire: "tracker.publicDecisions", method: Method::Post, path: "/tracker/public/projects/{id}/decisions" },
+    Route { wire: "tracker.link", method: Method::Post, path: "/tracker/items/{key}/link" },
+    Route { wire: "tracker.unlink", method: Method::Post, path: "/tracker/items/{key}/unlink" },
+    Route { wire: "tracker.setFields", method: Method::Post, path: "/tracker/items/{key}/fields" },
+    Route { wire: "tracker.setState", method: Method::Post, path: "/tracker/items/{key}/state" },
+    Route { wire: "tracker.unclaim", method: Method::Post, path: "/tracker/items/{key}/unclaim" },
+    Route { wire: "tracker.myClaims", method: Method::Post, path: "/tracker/my-claims" },
+    Route { wire: "tracker.commits", method: Method::Post, path: "/tracker/commits" },
+    Route { wire: "tracker.publicCommits", method: Method::Post, path: "/tracker/public/commits" },
+    Route { wire: "tracker.getDocument", method: Method::Post, path: "/tracker/projects/{id}/documents/get" },
+    Route { wire: "tracker.publicDocument", method: Method::Post, path: "/tracker/public/projects/{id}/documents/get" },
+    Route { wire: "tracker.listDocuments", method: Method::Post, path: "/tracker/projects/{id}/documents/list" },
+    Route { wire: "tracker.publicDocuments", method: Method::Post, path: "/tracker/public/projects/{id}/documents/list" },
+    Route { wire: "tracker.documentRevisions", method: Method::Post, path: "/tracker/projects/{id}/documents/revisions" },
+    Route { wire: "tracker.publicDocumentRevisions", method: Method::Post, path: "/tracker/public/projects/{id}/documents/revisions" },
+];
+
+fn route(wire: &str) -> &'static Route {
+    ROUTES.iter().find(|r| r.wire == wire).unwrap_or_else(|| panic!("portal: no route for {wire}"))
+}
+
+fn path_for(wire: &str, placeholder: &str, value: &str) -> Result<(Method, String), OpError> {
+    let r = route(wire);
+    let seg = encode_segment(value)?;
+    Ok((r.method, r.path.trim_start_matches('/').replacen(placeholder, &seg, 1)))
+}
+
+/// The tracker ops; `bearer` is `Some` for a signed-in user and `None` for anonymous public reads.
+pub(crate) struct Tracker<'a> {
+    gateway: &'a Gateway,
+    bearer: Option<&'a str>,
+}
+
+impl Gateway {
+    /// The tracker ops as the signed-in user (`Some(bearer)`) or anonymously (`None`, `auth = "none"` reads).
+    pub(crate) fn tracker<'a>(&'a self, bearer: Option<&'a str>) -> Tracker<'a> {
+        Tracker { gateway: self, bearer }
+    }
+}
+
+impl Tracker<'_> {
+    fn require_bearer(&self) -> Result<&str, OpError> {
+        self.bearer.ok_or(OpError::Unauthorized)
+    }
+
+    async fn call_user<T: DeserializeOwned>(&self, wire: &str, body: &serde_json::Value) -> Result<T, OpError> {
+        let bearer = self.require_bearer()?;
+        let r = route(wire);
+        self.gateway.fetch(r.method, r.path.trim_start_matches('/'), Some(bearer), Some(body)).await
+    }
+
+    async fn call_user_at<T: DeserializeOwned>(
+        &self,
+        wire: &str,
+        placeholder: &str,
+        arg: &str,
+        body: &serde_json::Value,
+    ) -> Result<T, OpError> {
+        let bearer = self.require_bearer()?;
+        let (method, path) = path_for(wire, placeholder, arg)?;
+        self.gateway.fetch(method, &path, Some(bearer), Some(body)).await
+    }
+
+    async fn send_user_at(
+        &self,
+        wire: &str,
+        placeholder: &str,
+        arg: &str,
+        body: &serde_json::Value,
+    ) -> Result<(), OpError> {
+        let bearer = self.require_bearer()?;
+        let (method, path) = path_for(wire, placeholder, arg)?;
+        self.gateway.request(method, &path, Some(bearer), Some(body)).await.map(drop)
+    }
+
+    async fn call_dual<T: DeserializeOwned>(
+        &self,
+        user_wire: &str,
+        public_wire: &str,
+        body: &serde_json::Value,
+    ) -> Result<T, OpError> {
+        let r = route(if self.bearer.is_some() { user_wire } else { public_wire });
+        self.gateway.fetch(r.method, r.path.trim_start_matches('/'), self.bearer, Some(body)).await
+    }
+
+    async fn call_dual_at<T: DeserializeOwned>(
+        &self,
+        user_wire: &str,
+        public_wire: &str,
+        placeholder: &str,
+        arg: &str,
+        body: &serde_json::Value,
+    ) -> Result<T, OpError> {
+        let wire = if self.bearer.is_some() { user_wire } else { public_wire };
+        let (method, path) = path_for(wire, placeholder, arg)?;
+        self.gateway.fetch(method, &path, self.bearer, Some(body)).await
+    }
+
+    pub(crate) async fn create_project(
+        &self,
+        key: &str,
+        name: &str,
+        description: &str,
+        public: bool,
+    ) -> Result<Project, OpError> {
+        let body = json!({ "key": key, "name": name, "description": description, "public": public });
+        self.call_user("tracker.create", &body).await
+    }
+
+    pub(crate) async fn delete_project(&self, project: &str, confirm_key: &str) -> Result<(), OpError> {
+        self.send_user_at("tracker.delete", "{id}", project, &json!({ "confirm_key": confirm_key })).await
+    }
+
+    pub(crate) async fn list_projects(&self, cursor: &str, limit: i64) -> Result<ProjectPage, OpError> {
+        let body = json!({ "cursor": cursor, "limit": limit });
+        self.call_dual("tracker.list", "tracker.publicProjects", &body).await
+    }
+
+    pub(crate) async fn get_project(&self, project: &str) -> Result<Project, OpError> {
+        self.call_dual_at("tracker.get", "tracker.publicProject", "{id}", project, &json!({})).await
+    }
+
+    pub(crate) async fn project_by_repository(&self, repository: &str) -> Result<Project, OpError> {
+        let body = json!({ "repository": repository });
+        self.call_dual("tracker.projectByRepository", "tracker.publicProjectByRepository", &body).await
+    }
+
+    pub(crate) async fn set_visibility(&self, project: &str, public: bool, shown_public: bool) -> Result<(), OpError> {
+        let body = json!({ "public": public, "shown_public": shown_public });
+        self.send_user_at("tracker.setVisibility", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn set_repository(
+        &self,
+        project: &str,
+        repository: &str,
+        shown_repository: &str,
+    ) -> Result<(), OpError> {
+        let body = json!({ "repository": repository, "shown_repository": shown_repository });
+        self.send_user_at("tracker.setRepository", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn members(&self, project: &str) -> Result<Members, OpError> {
+        self.call_user_at("tracker.members", "{id}", project, &json!({})).await
+    }
+
+    pub(crate) async fn add_member(&self, project: &str, handle: &str, role: &str) -> Result<Member, OpError> {
+        let body = json!({ "handle": handle, "role": role });
+        self.call_user_at("tracker.addMember", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn change_member(
+        &self,
+        project: &str,
+        user: &str,
+        role: &str,
+        shown_role: &str,
+    ) -> Result<Member, OpError> {
+        let body = json!({ "user": user, "role": role, "shown_role": shown_role });
+        self.call_user_at("tracker.changeMember", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn remove_member(&self, project: &str, user: &str, shown_role: &str) -> Result<(), OpError> {
+        let body = json!({ "user": user, "shown_role": shown_role });
+        self.send_user_at("tracker.removeMember", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn areas(&self, project: &str) -> Result<Areas, OpError> {
+        self.call_dual_at("tracker.areas", "tracker.publicAreas", "{id}", project, &json!({})).await
+    }
+
+    pub(crate) async fn add_area(&self, project: &str, name: &str) -> Result<Area, OpError> {
+        self.call_user_at("tracker.addArea", "{id}", project, &json!({ "name": name })).await
+    }
+
+    pub(crate) async fn rename_area(&self, project: &str, area: &str, name: &str) -> Result<Area, OpError> {
+        let body = json!({ "area": area, "name": name });
+        self.call_user_at("tracker.renameArea", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn archive_area(&self, project: &str, area: &str) -> Result<(), OpError> {
+        self.send_user_at("tracker.archiveArea", "{id}", project, &json!({ "area": area })).await
+    }
+
+    pub(crate) async fn vocabulary(&self) -> Result<Vocabulary, OpError> {
+        self.call_dual("tracker.vocabulary", "tracker.publicVocabulary", &json!({})).await
+    }
+
+    pub(crate) async fn create_item(&self, project: &str, item: &NewItem<'_>) -> Result<CreateResult, OpError> {
+        let body = json!({
+            "title": item.title,
+            "body": item.body,
+            "item_type": item.item_type,
+            "priority": item.priority,
+            "flags": item.flags,
+            "area": item.area,
+            "owner": item.owner,
+            "delegate": item.delegate,
+            "on_behalf_of": item.on_behalf_of,
+            "model": item.model,
+            "distinct_because": item.distinct_because,
+            "claim_token": item.claim_token,
+        });
+        self.call_user_at("tracker.createItem", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn get_item(&self, key: &str) -> Result<ItemDetail, OpError> {
+        self.call_dual_at("tracker.getItem", "tracker.publicItem", "{key}", key, &json!({})).await
+    }
+
+    pub(crate) async fn item_history(&self, key: &str, cursor: &str, limit: i64) -> Result<ItemHistoryPage, OpError> {
+        let body = json!({ "cursor": cursor, "limit": limit });
+        self.call_dual_at("tracker.itemHistory", "tracker.publicItemHistory", "{key}", key, &body).await
+    }
+
+    pub(crate) async fn item_comments(&self, key: &str, cursor: &str, limit: i64) -> Result<CommentPage, OpError> {
+        let body = json!({ "cursor": cursor, "limit": limit });
+        self.call_dual_at("tracker.itemComments", "tracker.publicItemComments", "{key}", key, &body).await
+    }
+
+    pub(crate) async fn item_links(&self, key: &str, cursor: &str, limit: i64) -> Result<LinkPage, OpError> {
+        let body = json!({ "cursor": cursor, "limit": limit });
+        self.call_dual_at("tracker.itemLinks", "tracker.publicItemLinks", "{key}", key, &body).await
+    }
+
+    pub(crate) async fn list_items(
+        &self,
+        project: &str,
+        query: &str,
+        fields: &[String],
+        cursor: &str,
+        limit: i64,
+    ) -> Result<ItemPage, OpError> {
+        let body = json!({ "query": query, "fields": fields, "cursor": cursor, "limit": limit });
+        self.call_dual_at("tracker.listItems", "tracker.publicItems", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn comment(
+        &self,
+        key: &str,
+        body: &str,
+        on_behalf_of: &str,
+        model: &str,
+    ) -> Result<Comment, OpError> {
+        let payload = json!({ "body": body, "on_behalf_of": on_behalf_of, "model": model });
+        self.call_user_at("tracker.comment", "{key}", key, &payload).await
+    }
+
+    pub(crate) async fn record_decision(&self, key: &str, decision: &RecordDecision<'_>) -> Result<Decision, OpError> {
+        let body = json!({
+            "decided_by": decision.decided_by,
+            "what": decision.what,
+            "quote": decision.quote,
+            "on_behalf_of": decision.on_behalf_of,
+            "model": decision.model,
+        });
+        self.call_user_at("tracker.recordDecision", "{key}", key, &body).await
+    }
+
+    pub(crate) async fn document_decision(
+        &self,
+        project: &str,
+        slug: &str,
+        decision: &RecordDecision<'_>,
+    ) -> Result<Decision, OpError> {
+        let body = json!({
+            "slug": slug,
+            "decided_by": decision.decided_by,
+            "what": decision.what,
+            "quote": decision.quote,
+            "on_behalf_of": decision.on_behalf_of,
+            "model": decision.model,
+        });
+        self.call_user_at("tracker.documentDecision", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn decisions(
+        &self,
+        project: &str,
+        query: &str,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<DecisionPage, OpError> {
+        let body = json!({ "query": query, "cursor": cursor, "limit": limit });
+        self.call_dual_at("tracker.decisions", "tracker.publicDecisions", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn link(&self, key: &str, change: &LinkChange<'_>) -> Result<Link, OpError> {
+        let body = json!({
+            "kind": change.kind,
+            "to_kind": change.to_kind,
+            "to": change.to,
+            "on_behalf_of": change.on_behalf_of,
+            "model": change.model,
+        });
+        self.call_user_at("tracker.link", "{key}", key, &body).await
+    }
+
+    pub(crate) async fn unlink(&self, key: &str, change: &LinkChange<'_>) -> Result<(), OpError> {
+        let body = json!({
+            "kind": change.kind,
+            "to_kind": change.to_kind,
+            "to": change.to,
+            "on_behalf_of": change.on_behalf_of,
+            "model": change.model,
+        });
+        self.send_user_at("tracker.unlink", "{key}", key, &body).await
+    }
+
+    pub(crate) async fn set_fields(&self, key: &str, fields: &SetFields<'_>) -> Result<Item, OpError> {
+        let body = json!({
+            "expected_version": fields.expected_version,
+            "title": fields.title,
+            "body": fields.body,
+            "item_type": fields.item_type,
+            "priority": fields.priority,
+            "flags": fields.flags,
+            "area": fields.area,
+            "owner": fields.owner,
+            "delegate": fields.delegate,
+            "clear": fields.clear,
+            "on_behalf_of": fields.on_behalf_of,
+            "model": fields.model,
+        });
+        self.call_user_at("tracker.setFields", "{key}", key, &body).await
+    }
+
+    pub(crate) async fn set_state(&self, key: &str, state: &SetState<'_>) -> Result<Item, OpError> {
+        let body = json!({
+            "expected_version": state.expected_version,
+            "state": state.state,
+            "subject": state.subject,
+            "decided_by": state.decided_by,
+            "what": state.what,
+            "quote": state.quote,
+            "on_behalf_of": state.on_behalf_of,
+            "model": state.model,
+        });
+        self.call_user_at("tracker.setState", "{key}", key, &body).await
+    }
+
+    pub(crate) async fn unclaim(&self, key: &str, token: &str) -> Result<Item, OpError> {
+        self.call_user_at("tracker.unclaim", "{key}", key, &json!({ "token": token })).await
+    }
+
+    pub(crate) async fn my_claims(&self, cursor: &str, limit: i64) -> Result<ItemPage, OpError> {
+        self.call_user("tracker.myClaims", &json!({ "cursor": cursor, "limit": limit })).await
+    }
+
+    pub(crate) async fn commits(
+        &self,
+        filter: &CommitFilter<'_>,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<CommitPage, OpError> {
+        let body = json!({
+            "project": filter.project,
+            "pushed_by": filter.pushed_by,
+            "model": filter.model,
+            "agent_type": filter.agent_type,
+            "kind": filter.kind,
+            "task": filter.task,
+            "item": filter.item,
+            "repository": filter.repository,
+            "plan": filter.plan,
+            "cursor": cursor,
+            "limit": limit,
+        });
+        self.call_dual("tracker.commits", "tracker.publicCommits", &body).await
+    }
+
+    pub(crate) async fn get_document(&self, project: &str, slug: &str) -> Result<DocumentDetail, OpError> {
+        self.call_dual_at("tracker.getDocument", "tracker.publicDocument", "{id}", project, &json!({ "slug": slug })).await
+    }
+
+    pub(crate) async fn list_documents(
+        &self,
+        project: &str,
+        doc_type: &str,
+        query: &str,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<DocumentPage, OpError> {
+        let body = json!({ "doc_type": doc_type, "query": query, "cursor": cursor, "limit": limit });
+        self.call_dual_at("tracker.listDocuments", "tracker.publicDocuments", "{id}", project, &body).await
+    }
+
+    pub(crate) async fn document_revisions(
+        &self,
+        project: &str,
+        slug: &str,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<RevisionPage, OpError> {
+        let body = json!({ "slug": slug, "cursor": cursor, "limit": limit });
+        self.call_dual_at("tracker.documentRevisions", "tracker.publicDocumentRevisions", "{id}", project, &body).await
+    }
+}
+
+#[cfg(test)]
+#[path = "tracker_tests.rs"]
+mod tests;

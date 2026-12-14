@@ -15,6 +15,16 @@ use crate::pages::encode_path;
 /// `repo_href` (`/r/<id>`), rendered to an HTML fragment; `on` is the query a link to the repository's pages keeps
 /// (the page's branch), empty for none.
 pub(crate) fn render(source: &str, repo_href: &str, on: &str, folder: &str) -> String {
+    render_with(source, Some((repo_href, on, folder)))
+}
+
+/// `source` rendered to an HTML fragment without a repository context: raw HTML is escaped and
+/// script schemes become `#`, while relative links stay as written.
+pub(crate) fn render_plain(source: &str) -> String {
+    render_with(source, None)
+}
+
+fn render_with(source: &str, repo: Option<(&str, &str, &str)>) -> String {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
     // A link dropped to plain text drops its end too; CommonMark links do not nest.
     let mut dropped = false;
@@ -22,9 +32,10 @@ pub(crate) fn render(source: &str, repo_href: &str, on: &str, folder: &str) -> S
         Event::Html(raw) | Event::InlineHtml(raw) => Some(Event::Text(raw)),
         Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
             // An e-mail autolink's destination is the bare address; the writer adds `mailto:`.
-            let dest_url = match link_type {
-                LinkType::Email => Some(dest_url),
-                _ => target(safe(dest_url), repo_href, on, folder),
+            let dest_url = match (link_type, repo) {
+                (LinkType::Email, _) => Some(dest_url),
+                (_, Some((repo_href, on, folder))) => target(safe(dest_url), repo_href, on, folder),
+                (_, None) => Some(safe(dest_url)),
             };
             match dest_url {
                 Some(dest_url) => Some(Event::Start(Tag::Link { link_type, dest_url, title, id })),
@@ -123,7 +134,7 @@ fn decode(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{render, render_plain};
 
     const REPO: &str = "/r/0123";
 
@@ -209,5 +220,25 @@ mod tests {
         // The blob route answers a page, not the bytes: an image keeps its source.
         let page = render("![i](pic.png) [![i](pic.png)](../y/)", REPO, "", "docs");
         assert!(page.matches("src=\"pic.png\"").count() == 2 && page.contains("href=\"/r/0123/tree/y\""), "{page}");
+    }
+
+    #[test]
+    fn plain_mode_escapes_html_neutralises_scripts_and_leaves_relative_links_untouched() {
+        let source = "# Heading\n\n<script>alert(1)</script> <b>bold</b>\n\n\
+                      [rel](docs/guide.md) [up](../other.md#sec) [abs](https://a.example/p) \
+                      [js](javascript:alert(1)) [mix](JaVaScRiPt:alert(1)) \
+                      ![bad](data:image/svg+xml;base64,PHN2Zz4=) ![ok](img/a.png)\n";
+        let page = render_plain(source);
+        assert!(page.contains("<h1>Heading</h1>"), "{page}");
+        assert!(!page.contains("<script>") && !page.contains("<b>"), "{page}");
+        assert!(page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{page}");
+        assert!(page.contains("&lt;b&gt;bold&lt;/b&gt;"), "{page}");
+        assert!(page.contains("href=\"docs/guide.md\""), "{page}");
+        assert!(page.contains("href=\"../other.md#sec\""), "{page}");
+        assert!(!page.contains("/blob/") && !page.contains("/tree/"), "{page}");
+        assert!(page.contains("href=\"https://a.example/p\""), "{page}");
+        assert_eq!(page.matches("href=\"#\"").count(), 2, "{page}");
+        assert!(page.contains("src=\"#\"") && !page.contains("data:"), "{page}");
+        assert!(page.contains("src=\"img/a.png\""), "{page}");
     }
 }
