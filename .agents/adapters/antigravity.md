@@ -22,13 +22,15 @@ Tracked in git and auto-discovered by Antigravity:
   (`git_safety_hook.py`, `target_dir_guard.py`, `grep_sweep_guard.py`) as the
   single source of truth, adapted to Antigravity's protojson contract and
   generic `Co-Authored-By:` trailers.
-- **`agents/<id>.md`** — specialized subagents:
-  - `code-scout` and `researcher` are **Antigravity-native** (tuned for MCP
-    `rust-analyzer`, `rg`, and parallel tool batching without Claude-only
-    `REPL` / `view_guard` boilerplate).
-  - The remaining agents (`core-implementer`, `core-reviewer`, `proof-auditor`,
-    `test-author`, `docs-writer`, `mockup-implementer`) carry Antigravity
-    frontmatter plus a pointer body to `.claude/agents/<id>.md`.
+- **`agents/<id>.md`** — all 9 specialized subagents (`code-scout`,
+  `researcher`, `core-implementer`, `core-reviewer`, `proof-auditor`,
+  `test-author`, `docs-writer`, `mockup-implementer`, `build-runner`) are
+  **Antigravity-native** and self-contained (tuned for MCP `rust-analyzer`,
+  batched tool calls, and `safe-verification`, without Claude-only `REPL` /
+  `view_guard` / pointer-stub overhead).
+- **`rules/AGENTS.md`** (`trigger: always_on`) — injects compact routing,
+  batching, boundary, and commit-trailer rules automatically into every session
+  and subagent.
 - **`rules/<area>.md`** — mirrors `.claude/rules/<area>.md` via `trigger: glob`.
 - **Skills** — discovered natively from `.agents/skills/*/SKILL.md`.
 
