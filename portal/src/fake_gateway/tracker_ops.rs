@@ -83,12 +83,22 @@ impl Tracker {
         Ok(item.clone())
     }
 
+    fn document_readable(&self, slug: &str, public: bool) -> bool {
+        self.documents
+            .iter()
+            .any(|(pid, d)| d["slug"] == slug && self.is_project_readable(pid, public))
+    }
+
     fn link_target_readable(&self, link: &Value, key: &str, public: bool) -> bool {
-        let other_kind = if link["from"] == key { text(link, "to_kind") } else { "item".to_string() };
-        let other = if link["from"] == key { text(link, "to") } else { text(link, "from") };
+        let (other_kind, other) = if link["from"] == key {
+            (text(link, "to_kind"), text(link, "to"))
+        } else {
+            let kind = if link["kind"] == "addresses" { "document" } else { "item" };
+            (kind.to_string(), text(link, "from"))
+        };
         match other_kind.as_str() {
             "item" => self.readable_item(&other, public).is_ok(),
-            "document" => self.documents.iter().any(|(pid, d)| d["slug"] == other.as_str() && self.is_project_readable(pid, public)),
+            "document" => self.document_readable(&other, public),
             _ => true,
         }
     }
@@ -412,18 +422,42 @@ impl Tracker {
         .into_response())
     }
 
+    fn filter_history_link_side(&self, side: Value, public: bool) -> Value {
+        let Value::Array(entries) = side else {
+            return Value::Null;
+        };
+        let kept: Vec<Value> = entries
+            .into_iter()
+            .filter(|entry| match (entry["to_kind"].as_str(), entry["to"].as_str()) {
+                (Some("item"), Some(to)) => self.readable_item(to, public).is_ok(),
+                (Some("document"), Some(to)) => self.document_readable(to, public),
+                _ => true,
+            })
+            .collect();
+        if kept.is_empty() { Value::Null } else { Value::Array(kept) }
+    }
+
     pub(super) fn item_history(&self, key: &str, body: &Value, public: bool) -> Answer {
         self.readable_item(key, public)?;
         let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
         let mut entries = self.history.get(key).cloned().unwrap_or_default();
         entries.reverse();
-        if public {
-            for entry in &mut entries {
-                if let Some(changes) = entry.get_mut("changes").and_then(Value::as_object_mut) {
-                    if let Some(arr) = changes.get_mut("links").and_then(Value::as_array_mut) {
-                        arr.retain(|v| !v.as_str().is_some_and(|s| s.contains("PRIV")));
-                    }
+        for entry in &mut entries {
+            let Some(changes) = entry.get_mut("changes").and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let Some(Value::Array(pair)) = changes.remove("links") else {
+                continue;
+            };
+            let mut filtered: Vec<Value> = pair
+                .into_iter()
+                .map(|side| self.filter_history_link_side(side, public))
+                .collect();
+            if filtered.iter().any(|side| !side.is_null()) {
+                while filtered.len() < 2 {
+                    filtered.push(Value::Null);
                 }
+                changes.insert("links".to_string(), Value::Array(filtered));
             }
         }
         let (entries, next) = page_vec(entries, &text(body, "cursor"), limit)?;

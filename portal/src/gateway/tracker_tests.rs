@@ -26,7 +26,16 @@ fn seed_public_and_private(fake: &crate::fake_gateway::FakeGateway) {
         "PUB-1".to_string(),
         vec![json!({
             "version": 1, "actor": "Ann#1234", "on_behalf_of": "", "model": "",
-            "at": "2026-12-10T12:00:00Z", "reason": "create", "changes": { "links": ["PRIV-1", "PUB-1"] },
+            "at": "2026-12-10T12:00:00Z", "reason": "create",
+            "changes": {
+                "links": [
+                    null,
+                    [
+                        { "kind": "mentions", "to_kind": "item", "to": "PRIV-1" },
+                        { "kind": "mentions", "to_kind": "item", "to": "PUB-1" }
+                    ]
+                ]
+            },
         })],
     );
     t.links.push(json!({
@@ -127,7 +136,10 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     let pub_item = anon.get_item("PUB-1").await.unwrap();
     assert!(pub_item.links.is_empty(), "private target link filtered on public read");
     let pub_hist = anon.item_history("PUB-1", "", 10).await.unwrap();
-    assert_eq!(pub_hist.entries[0].changes["links"], vec![json!("PUB-1")]);
+    assert_eq!(
+        pub_hist.entries[0].changes["links"],
+        vec![json!(null), json!([{ "kind": "mentions", "to_kind": "item", "to": "PUB-1" }])]
+    );
     assert_eq!(anon.item_comments("PUB-1", "", 10).await.unwrap().comments.len(), 2);
     assert!(anon.item_links("PUB-1", "", 10).await.unwrap().links.is_empty());
     assert_eq!(anon.list_items("PUB", "", &[], "", 10).await.unwrap().items.len(), 1);
@@ -235,4 +247,107 @@ async fn ids_and_keys_stay_one_path_segment() {
         assert!(matches!(gateway.tracker(Some(BEARER)).get_item(bad).await, Err(OpError::NotFound)));
     }
     assert_eq!(fake.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn incoming_addresses_links_filter_by_document_readability() {
+    let (gateway, fake) = client(Vec::new()).await;
+    seed_public_and_private(&fake);
+    {
+        let mut s = fake.state.lock().unwrap();
+        let t = &mut s.tracker;
+        t.add_document("PRIV", "priv-plan", "plan", "draft", "Private Plan", "Secret");
+        for from in ["plan-one", "priv-plan"] {
+            t.links.push(json!({
+                "from": from, "kind": "addresses", "to_kind": "item", "to": "PUB-1",
+                "source": "doc", "source_ref": from, "created_by": "Ann#1234",
+                "on_behalf_of": "", "model": "", "created_at": "2026-12-10T12:00:00Z",
+            }));
+        }
+    }
+
+    let user = gateway.tracker(Some(BEARER));
+    let anon = gateway.tracker(None);
+
+    let signed_detail = user.get_item("PUB-1").await.unwrap();
+    let signed_addrs: Vec<&str> = signed_detail.links.iter().filter(|l| l.kind == "addresses").map(|l| l.from.as_str()).collect();
+    assert_eq!(signed_addrs, vec!["plan-one", "priv-plan"]);
+    let signed_page = user.item_links("PUB-1", "", 10).await.unwrap();
+    let signed_page_addrs: Vec<&str> = signed_page.links.iter().filter(|l| l.kind == "addresses").map(|l| l.from.as_str()).collect();
+    assert_eq!(signed_page_addrs, vec!["plan-one", "priv-plan"]);
+
+    let pub_detail = anon.get_item("PUB-1").await.unwrap();
+    assert_eq!(pub_detail.links.len(), 1);
+    assert_eq!(pub_detail.links[0].kind, "addresses");
+    assert_eq!(pub_detail.links[0].from, "plan-one");
+    let pub_page = anon.item_links("PUB-1", "", 10).await.unwrap();
+    assert_eq!(pub_page.links.len(), 1);
+    assert_eq!(pub_page.links[0].from, "plan-one");
+
+    fake.state.lock().unwrap().tracker.unreadable.push("PRIV".to_string());
+    let restricted_detail = user.get_item("PUB-1").await.unwrap();
+    let restricted_addrs: Vec<&str> = restricted_detail.links.iter().filter(|l| l.kind == "addresses").map(|l| l.from.as_str()).collect();
+    assert_eq!(restricted_addrs, vec!["plan-one"]);
+    let restricted_page = user.item_links("PUB-1", "", 10).await.unwrap();
+    let restricted_page_addrs: Vec<&str> = restricted_page.links.iter().filter(|l| l.kind == "addresses").map(|l| l.from.as_str()).collect();
+    assert_eq!(restricted_page_addrs, vec!["plan-one"]);
+}
+
+#[tokio::test]
+async fn item_history_filters_link_sides_and_omits_when_all_hidden() {
+    let (gateway, fake) = client(Vec::new()).await;
+    seed_public_and_private(&fake);
+    {
+        let mut s = fake.state.lock().unwrap();
+        let t = &mut s.tracker;
+        t.add_document("PRIV", "priv-plan", "plan", "draft", "Private Plan", "Secret");
+        t.history.insert(
+            "PUB-1".to_string(),
+            vec![
+                json!({
+                    "version": 1, "actor": "Ann#1234", "on_behalf_of": "", "model": "",
+                    "at": "2026-12-10T12:00:00Z", "reason": "link",
+                    "changes": {
+                        "links": [
+                            [{ "kind": "mentions", "to_kind": "item", "to": "PRIV-1" }],
+                            [{ "kind": "relates", "to_kind": "document", "to": "priv-plan" }]
+                        ]
+                    },
+                }),
+                json!({
+                    "version": 2, "actor": "Ann#1234", "on_behalf_of": "", "model": "",
+                    "at": "2026-12-10T12:01:00Z", "reason": "link",
+                    "changes": {
+                        "links": [
+                            [{ "kind": "mentions", "to_kind": "item", "to": "PRIV-1" }],
+                            [
+                                { "kind": "relates", "to_kind": "document", "to": "priv-plan" },
+                                { "kind": "relates", "to_kind": "document", "to": "plan-one" }
+                            ]
+                        ]
+                    },
+                }),
+            ],
+        );
+    }
+
+    let user = gateway.tracker(Some(BEARER));
+    let anon = gateway.tracker(None);
+
+    let full = user.item_history("PUB-1", "", 10).await.unwrap();
+    assert_eq!(full.entries.len(), 2);
+    assert!(full.entries[0].changes.contains_key("links"));
+    assert!(full.entries[1].changes.contains_key("links"));
+
+    let pub_hist = anon.item_history("PUB-1", "", 10).await.unwrap();
+    assert_eq!(pub_hist.entries.len(), 2);
+    assert_eq!(
+        pub_hist.entries[0].changes["links"],
+        vec![json!(null), json!([{ "kind": "relates", "to_kind": "document", "to": "plan-one" }])]
+    );
+    assert!(!pub_hist.entries[1].changes.contains_key("links"));
+
+    fake.state.lock().unwrap().tracker.unreadable.push("PRIV".to_string());
+    let restricted = user.item_history("PUB-1", "", 10).await.unwrap();
+    assert_eq!(restricted.entries, pub_hist.entries);
 }
