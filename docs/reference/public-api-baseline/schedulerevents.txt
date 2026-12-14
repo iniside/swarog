@@ -4,7 +4,7 @@ pub mod schedulerevents::schedule_names
 pub const schedulerevents::schedule_names::AUDIT_PRUNE: &str
 pub const schedulerevents::schedule_names::GROUPS_PRUNE: &str
 pub const schedulerevents::schedule_names::INVENTORY_GRANTS_PRUNE: &str
-pub const schedulerevents::schedule_names::LORE_EVENTS_PRUNE: &str
+pub const schedulerevents::schedule_names::LOREHUB_EVENTS_PRUNE: &str
 pub const schedulerevents::schedule_names::MAIL_PRUNE: &str
 pub const schedulerevents::schedule_names::NOTIFICATIONS_PRUNE: &str
 pub const schedulerevents::schedule_names::SESSIONS_PRUNE: &str

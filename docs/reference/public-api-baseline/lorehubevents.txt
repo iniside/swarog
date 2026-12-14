@@ -1,0 +1,180 @@
+# cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
+pub mod lorehubevents
+pub struct lorehubevents::BranchCreated
+pub lorehubevents::BranchCreated::branch: alloc::string::String
+pub lorehubevents::BranchCreated::branch_name: alloc::string::String
+pub lorehubevents::BranchCreated::head: alloc::string::String
+pub lorehubevents::BranchCreated::on_default_branch: bool
+pub lorehubevents::BranchCreated::pushed_by: core::option::Option<alloc::string::String>
+pub lorehubevents::BranchCreated::repository: alloc::string::String
+pub lorehubevents::BranchCreated::revisions: alloc::vec::Vec<lorehubevents::PushedRevision>
+pub lorehubevents::BranchCreated::revisions_truncated: bool
+pub lorehubevents::BranchCreated::seeded: bool
+impl core::clone::Clone for lorehubevents::BranchCreated
+pub fn lorehubevents::BranchCreated::clone(&self) -> Self
+impl core::cmp::Eq for lorehubevents::BranchCreated
+impl core::cmp::PartialEq for lorehubevents::BranchCreated
+pub fn lorehubevents::BranchCreated::eq(&self, &Self) -> bool
+impl core::fmt::Debug for lorehubevents::BranchCreated
+pub fn lorehubevents::BranchCreated::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubevents::BranchCreated
+impl serde_core::ser::Serialize for lorehubevents::BranchCreated
+pub fn lorehubevents::BranchCreated::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubevents::BranchCreated
+pub fn lorehubevents::BranchCreated::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubevents::BranchCreated
+impl core::marker::Freeze for lorehubevents::BranchCreated
+impl core::marker::Send for lorehubevents::BranchCreated
+impl core::marker::Sync for lorehubevents::BranchCreated
+impl core::marker::Unpin for lorehubevents::BranchCreated
+impl core::marker::UnsafeUnpin for lorehubevents::BranchCreated
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubevents::BranchCreated
+impl core::panic::unwind_safe::UnwindSafe for lorehubevents::BranchCreated
+pub struct lorehubevents::BranchDeleted
+pub lorehubevents::BranchDeleted::branch: alloc::string::String
+pub lorehubevents::BranchDeleted::branch_name: alloc::string::String
+pub lorehubevents::BranchDeleted::last_head: alloc::string::String
+pub lorehubevents::BranchDeleted::repository: alloc::string::String
+impl core::clone::Clone for lorehubevents::BranchDeleted
+pub fn lorehubevents::BranchDeleted::clone(&self) -> Self
+impl core::cmp::Eq for lorehubevents::BranchDeleted
+impl core::cmp::PartialEq for lorehubevents::BranchDeleted
+pub fn lorehubevents::BranchDeleted::eq(&self, &Self) -> bool
+impl core::fmt::Debug for lorehubevents::BranchDeleted
+pub fn lorehubevents::BranchDeleted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubevents::BranchDeleted
+impl serde_core::ser::Serialize for lorehubevents::BranchDeleted
+pub fn lorehubevents::BranchDeleted::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubevents::BranchDeleted
+pub fn lorehubevents::BranchDeleted::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubevents::BranchDeleted
+impl core::marker::Freeze for lorehubevents::BranchDeleted
+impl core::marker::Send for lorehubevents::BranchDeleted
+impl core::marker::Sync for lorehubevents::BranchDeleted
+impl core::marker::Unpin for lorehubevents::BranchDeleted
+impl core::marker::UnsafeUnpin for lorehubevents::BranchDeleted
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubevents::BranchDeleted
+impl core::panic::unwind_safe::UnwindSafe for lorehubevents::BranchDeleted
+pub struct lorehubevents::BranchPushed
+pub lorehubevents::BranchPushed::branch: alloc::string::String
+pub lorehubevents::BranchPushed::branch_name: alloc::string::String
+pub lorehubevents::BranchPushed::first_push: bool
+pub lorehubevents::BranchPushed::head: alloc::string::String
+pub lorehubevents::BranchPushed::on_default_branch: bool
+pub lorehubevents::BranchPushed::previous_head: alloc::string::String
+pub lorehubevents::BranchPushed::pushed_by: core::option::Option<alloc::string::String>
+pub lorehubevents::BranchPushed::repository: alloc::string::String
+pub lorehubevents::BranchPushed::revision_number: core::option::Option<u64>
+pub lorehubevents::BranchPushed::revisions: alloc::vec::Vec<lorehubevents::PushedRevision>
+pub lorehubevents::BranchPushed::revisions_truncated: bool
+impl core::clone::Clone for lorehubevents::BranchPushed
+pub fn lorehubevents::BranchPushed::clone(&self) -> Self
+impl core::cmp::Eq for lorehubevents::BranchPushed
+impl core::cmp::PartialEq for lorehubevents::BranchPushed
+pub fn lorehubevents::BranchPushed::eq(&self, &Self) -> bool
+impl core::fmt::Debug for lorehubevents::BranchPushed
+pub fn lorehubevents::BranchPushed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubevents::BranchPushed
+impl serde_core::ser::Serialize for lorehubevents::BranchPushed
+pub fn lorehubevents::BranchPushed::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubevents::BranchPushed
+pub fn lorehubevents::BranchPushed::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubevents::BranchPushed
+impl core::marker::Freeze for lorehubevents::BranchPushed
+impl core::marker::Send for lorehubevents::BranchPushed
+impl core::marker::Sync for lorehubevents::BranchPushed
+impl core::marker::Unpin for lorehubevents::BranchPushed
+impl core::marker::UnsafeUnpin for lorehubevents::BranchPushed
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubevents::BranchPushed
+impl core::panic::unwind_safe::UnwindSafe for lorehubevents::BranchPushed
+pub struct lorehubevents::LockChanged
+pub lorehubevents::LockChanged::branch: alloc::string::String
+pub lorehubevents::LockChanged::hash: alloc::string::String
+pub lorehubevents::LockChanged::locked: bool
+pub lorehubevents::LockChanged::owner: alloc::string::String
+pub lorehubevents::LockChanged::path: alloc::string::String
+pub lorehubevents::LockChanged::repository: alloc::string::String
+impl core::clone::Clone for lorehubevents::LockChanged
+pub fn lorehubevents::LockChanged::clone(&self) -> Self
+impl core::cmp::Eq for lorehubevents::LockChanged
+impl core::cmp::PartialEq for lorehubevents::LockChanged
+pub fn lorehubevents::LockChanged::eq(&self, &Self) -> bool
+impl core::fmt::Debug for lorehubevents::LockChanged
+pub fn lorehubevents::LockChanged::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubevents::LockChanged
+impl serde_core::ser::Serialize for lorehubevents::LockChanged
+pub fn lorehubevents::LockChanged::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubevents::LockChanged
+pub fn lorehubevents::LockChanged::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubevents::LockChanged
+impl core::marker::Freeze for lorehubevents::LockChanged
+impl core::marker::Send for lorehubevents::LockChanged
+impl core::marker::Sync for lorehubevents::LockChanged
+impl core::marker::Unpin for lorehubevents::LockChanged
+impl core::marker::UnsafeUnpin for lorehubevents::LockChanged
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubevents::LockChanged
+impl core::panic::unwind_safe::UnwindSafe for lorehubevents::LockChanged
+pub struct lorehubevents::PushedRevision
+pub lorehubevents::PushedRevision::committed_at: core::option::Option<i64>
+pub lorehubevents::PushedRevision::committed_by: core::option::Option<alloc::string::String>
+pub lorehubevents::PushedRevision::created_by: core::option::Option<alloc::string::String>
+pub lorehubevents::PushedRevision::message: alloc::string::String
+pub lorehubevents::PushedRevision::metadata_read: bool
+pub lorehubevents::PushedRevision::signature: alloc::string::String
+impl core::clone::Clone for lorehubevents::PushedRevision
+pub fn lorehubevents::PushedRevision::clone(&self) -> Self
+impl core::cmp::Eq for lorehubevents::PushedRevision
+impl core::cmp::PartialEq for lorehubevents::PushedRevision
+pub fn lorehubevents::PushedRevision::eq(&self, &Self) -> bool
+impl core::default::Default for lorehubevents::PushedRevision
+pub fn lorehubevents::PushedRevision::default() -> Self
+impl core::fmt::Debug for lorehubevents::PushedRevision
+pub fn lorehubevents::PushedRevision::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubevents::PushedRevision
+impl serde_core::ser::Serialize for lorehubevents::PushedRevision
+pub fn lorehubevents::PushedRevision::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubevents::PushedRevision
+pub fn lorehubevents::PushedRevision::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubevents::PushedRevision
+impl core::marker::Freeze for lorehubevents::PushedRevision
+impl core::marker::Send for lorehubevents::PushedRevision
+impl core::marker::Sync for lorehubevents::PushedRevision
+impl core::marker::Unpin for lorehubevents::PushedRevision
+impl core::marker::UnsafeUnpin for lorehubevents::PushedRevision
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubevents::PushedRevision
+impl core::panic::unwind_safe::UnwindSafe for lorehubevents::PushedRevision
+pub struct lorehubevents::RepositoryChanged
+pub lorehubevents::RepositoryChanged::by: alloc::string::String
+pub lorehubevents::RepositoryChanged::change: alloc::string::String
+pub lorehubevents::RepositoryChanged::name: alloc::string::String
+pub lorehubevents::RepositoryChanged::repository: alloc::string::String
+impl core::clone::Clone for lorehubevents::RepositoryChanged
+pub fn lorehubevents::RepositoryChanged::clone(&self) -> Self
+impl core::cmp::Eq for lorehubevents::RepositoryChanged
+impl core::cmp::PartialEq for lorehubevents::RepositoryChanged
+pub fn lorehubevents::RepositoryChanged::eq(&self, &Self) -> bool
+impl core::fmt::Debug for lorehubevents::RepositoryChanged
+pub fn lorehubevents::RepositoryChanged::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubevents::RepositoryChanged
+impl serde_core::ser::Serialize for lorehubevents::RepositoryChanged
+pub fn lorehubevents::RepositoryChanged::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubevents::RepositoryChanged
+pub fn lorehubevents::RepositoryChanged::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubevents::RepositoryChanged
+impl core::marker::Freeze for lorehubevents::RepositoryChanged
+impl core::marker::Send for lorehubevents::RepositoryChanged
+impl core::marker::Sync for lorehubevents::RepositoryChanged
+impl core::marker::Unpin for lorehubevents::RepositoryChanged
+impl core::marker::UnsafeUnpin for lorehubevents::RepositoryChanged
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubevents::RepositoryChanged
+impl core::panic::unwind_safe::UnwindSafe for lorehubevents::RepositoryChanged
+pub const lorehubevents::CHANGE_REGISTERED: &str
+pub const lorehubevents::CHANGE_RENAMED: &str
+pub const lorehubevents::CHANGE_UNREGISTERED: &str
+pub const lorehubevents::MAX_MESSAGE_BYTES: usize
+pub const lorehubevents::MAX_PUSHED_REVISIONS: usize
+pub static lorehubevents::BRANCH_CREATED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::BranchCreated>>
+pub static lorehubevents::BRANCH_DELETED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::BranchDeleted>>
+pub static lorehubevents::BRANCH_PUSHED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::BranchPushed>>
+pub static lorehubevents::LOCK_CHANGED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::LockChanged>>
+pub static lorehubevents::REPOSITORY_CHANGED: std::sync::lazy_lock::LazyLock<bus::EventType<lorehubevents::RepositoryChanged>>
