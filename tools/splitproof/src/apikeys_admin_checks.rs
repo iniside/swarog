@@ -324,7 +324,7 @@ async fn checks(
     // each with its outcome (the detail up to its first ':'): two apikeys.role.create ok (the
     // role and the ghost), one apikeys.key.create ok (the minted key) and one
     // apikeys.key.create conflict (the 409, the refused attempt included).
-    let recorded = audit_since(pool, audit_mark).await?;
+    let recorded = audit_since(pool, audit_mark, &["apikeys.role.create", "apikeys.key.create"]).await?;
     let mut outcomes: Vec<(String, String)> = recorded
         .iter()
         .map(|(action, detail)| (action.clone(), detail.split(':').next().unwrap_or_default().to_string()))
@@ -398,14 +398,14 @@ async fn checks(
 }
 
 /// One opened modal: its html, and the csrf and instance id it posts.
-struct Opened {
-    html: String,
-    csrf: String,
-    form_id: String,
+pub(super) struct Opened {
+    pub(super) html: String,
+    pub(super) csrf: String,
+    pub(super) form_id: String,
 }
 
 /// GET a modal as the browser opens it and read its `_csrf` and `_form`.
-async fn open(admin: &reqwest::Client, front: &str, url: &str) -> Result<Opened> {
+pub(super) async fn open(admin: &reqwest::Client, front: &str, url: &str) -> Result<Opened> {
     let (code, html) = fetch(admin, &format!("{front}{url}")).await?;
     let fields = extract_form_fields(&html);
     let pick = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
@@ -461,7 +461,7 @@ async fn menu_action(admin: &reqwest::Client, front: &str, kind: &str, id: &str,
 }
 
 /// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
-fn toast(html: &str) -> String {
+pub(super) fn toast(html: &str) -> String {
     let Some(at) = html.find("<div data-toast") else { return String::new() };
     let rest = &html[at..];
     let end = rest.find("</div>").unwrap_or(rest.len());
@@ -499,25 +499,27 @@ async fn revoked(pool: &PgPool, name: &str) -> Result<Option<(Option<String>, i6
 }
 
 /// The newest event's `tie_breaker` (an identity, so every event appended later is above it).
-async fn audit_mark(pool: &PgPool) -> Result<i64> {
+pub(super) async fn audit_mark(pool: &PgPool) -> Result<i64> {
     sqlx::query_scalar("SELECT coalesce(max(tie_breaker), 0) FROM asyncevents.events")
         .fetch_one(pool)
         .await
-        .context("mark the event plane before the apikeys posts")
+        .context("mark the event plane before the admin posts")
 }
 
-/// proofadmin's apikeys create `admin.action` rows appended after `mark`: (action, detail).
-async fn audit_since(pool: &PgPool, mark: i64) -> Result<Vec<(String, String)>> {
+/// proofadmin's `admin.action` rows for `actions` appended after `mark`: (action, detail).
+pub(super) async fn audit_since(pool: &PgPool, mark: i64, actions: &[&str]) -> Result<Vec<(String, String)>> {
+    let wanted: Vec<String> = actions.iter().map(|s| (*s).to_string()).collect();
     sqlx::query_as(
         "SELECT payload->>'action', payload->>'detail' FROM asyncevents.events \
           WHERE topic = 'admin.action' AND payload->>'actor' = 'proofadmin' AND tie_breaker > $1 \
-            AND payload->>'action' IN ('apikeys.role.create', 'apikeys.key.create') \
+            AND payload->>'action' = ANY($2) \
           ORDER BY tie_breaker",
     )
     .bind(mark)
+    .bind(wanted)
     .fetch_all(pool)
     .await
-    .context("read the apikeys admin.action rows")
+    .context("read the admin.action rows")
 }
 
 /// Sends the request `build` makes until the answer is not a 429 (ten tries, a growing pause

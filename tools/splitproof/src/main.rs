@@ -63,6 +63,7 @@ mod review_schema_checks;
 mod scheduler_admin_checks;
 mod storage_admin_checks;
 mod storage_checks;
+mod tracker_admin_checks;
 mod wallet_ledger_checks;
 
 #[cfg(test)]
@@ -557,6 +558,7 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
     // Boxed inside `assertions`, out of line: see its doc.
     notifications_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
     apikeys_admin_checks::assertions(ctx, pool, p, &m, &jar, "m").await?;
+    Box::pin(tracker_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     // [AZA1m]-[AZA8m] the authz admin page; the kind is declared by SQL (no internal edge here).
     Box::pin(authz_admin_checks::assertions(ctx, pool, p, &m, &jar, None, "m")).await?;
     // [LO1m] the lorehub kind declared in-process; [LO2e]/[LO3e] are split-only (no internal edge).
@@ -5949,6 +5951,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // Boxed inside `assertions`, out of line: see its doc.
     notifications_admin_checks::assertions(ctx, pool, p, &g, &cfg, "").await?;
     apikeys_admin_checks::assertions(ctx, pool, p, &g, &cfg, "").await?;
+    Box::pin(tracker_admin_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
     // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &g, &cfg, "")).await?;
