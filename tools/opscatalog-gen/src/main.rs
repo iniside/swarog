@@ -71,6 +71,7 @@ fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::Descri
         ("accountsapi::auth_rpc", accountsapi::auth_rpc::route_bindings(), accountsapi::auth_rpc::describe()),
         ("accountsapi::client_directory_rpc", accountsapi::client_directory_rpc::route_bindings(), accountsapi::client_directory_rpc::describe()),
         ("accountsapi::directory_rpc", accountsapi::directory_rpc::route_bindings(), accountsapi::directory_rpc::describe()),
+        ("accountsapi::profile_rpc", accountsapi::profile_rpc::route_bindings(), accountsapi::profile_rpc::describe()),
         ("accountsapi::service_tokens_rpc", accountsapi::service_tokens_rpc::route_bindings(), accountsapi::service_tokens_rpc::describe()),
         ("accountsapi::token_state_rpc", accountsapi::token_state_rpc::route_bindings(), accountsapi::token_state_rpc::describe()),
         ("accountsapi::token_verifier_rpc", accountsapi::token_verifier_rpc::route_bindings(), accountsapi::token_verifier_rpc::describe()),

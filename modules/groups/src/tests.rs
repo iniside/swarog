@@ -148,7 +148,7 @@ impl FakeDirectory {
                 user_id: id.to_string(),
                 display_name: handle.to_string(),
                 handle: handle.to_string(),
-                online_until: String::new(),
+                ..UserSummary::default()
             },
         );
     }

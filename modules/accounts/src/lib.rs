@@ -61,6 +61,7 @@ mod ops;
 mod password;
 mod providers;
 mod secret;
+mod service_profile;
 mod signing_keys;
 mod store;
 mod web;
@@ -2602,6 +2603,7 @@ impl Accounts {
                 accountsrpc::token_verifier_rpc::register_server(server, svc.clone());
                 accountsrpc::service_tokens_rpc::register_server(server, svc.clone());
                 accountsrpc::agent_accounts_rpc::register_server(server, svc.clone());
+                accountsrpc::profile_rpc::register_server(server, svc.clone());
                 accountsrpc::auth_rpc::register_server(server, svc);
             }),
         );
@@ -2619,6 +2621,7 @@ impl Accounts {
             opsapi::DescribeManifest::concat([
                 accountsrpc::auth_rpc::describe(),
                 accountsrpc::agent_accounts_rpc::describe(),
+                accountsrpc::profile_rpc::describe(),
                 accountsrpc::token_state_rpc::describe(),
                 accountsrpc::directory_rpc::describe(),
                 accountsrpc::client_directory_rpc::describe(),
@@ -2695,8 +2698,10 @@ impl Module for Accounts {
         );
         ctx.registry().provide::<dyn accountsapi::ServiceTokens>(
             accountsapi::service_tokens_rpc::REGISTRY_KEY,
-            svc,
+            svc.clone(),
         );
+        ctx.registry()
+            .provide::<dyn accountsapi::Profile>(accountsapi::profile_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 

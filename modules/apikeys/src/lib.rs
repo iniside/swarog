@@ -129,6 +129,8 @@ lorehub.list,lorehub.publicList,lorehub.create,lorehub.delete,lorehub.members,lo
 lorehub.removeMember,lorehub.protect,lorehub.setVisibility,lorehub.locks,lorehub.myLocks,lorehub.publicLocks,lorehub.users,\
 accounts.createAgent,accounts.listAgents,accounts.disableAgent,accounts.enableAgent,\
 accounts.deleteAgent,accounts.issueAgentSession,\
+accounts.updateProfile,accounts.listSessions,accounts.revokeSession,\
+accounts.createPat,accounts.listPats,accounts.revokePat,\
 tracker.create,tracker.list,tracker.get,tracker.projectByRepository,tracker.delete,tracker.setVisibility,tracker.setRepository,\
 tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,\
 tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,\

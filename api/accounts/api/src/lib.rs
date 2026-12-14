@@ -34,6 +34,33 @@ pub const MAX_HANDLE_BYTES: usize = MAX_DISPLAY_NAME_BYTES + 5;
 /// The most agent accounts one user may own.
 pub const MAX_AGENTS_PER_PARENT: usize = 32;
 
+/// Maximum accepted `profile_name` size in bytes.
+pub const MAX_PROFILE_NAME_BYTES: usize = 128;
+
+/// Maximum accepted Personal Access Token name size in bytes.
+pub const MAX_PAT_NAME_BYTES: usize = 80;
+
+/// Maximum accepted Personal Access Token `resource` scope size in bytes.
+pub const MAX_PAT_RESOURCE_BYTES: usize = 128;
+
+/// Maximum active (non-revoked, non-expired) Personal Access Tokens one user may hold.
+pub const MAX_PATS_PER_USER: usize = 50;
+
+/// Minimum Personal Access Token lifetime in days.
+pub const MIN_PAT_TTL_DAYS: u32 = 1;
+
+/// Maximum Personal Access Token lifetime in days.
+pub const MAX_PAT_TTL_DAYS: u32 = 365;
+
+/// Prefix of every Personal Access Token secret.
+pub const PAT_PREFIX: &str = "lore_pat_";
+
+/// Personal Access Token access level permitting read and presign operations.
+pub const PAT_ACCESS_READ: &str = "read";
+
+/// Personal Access Token access level permitting read, presign, and write operations.
+pub const PAT_ACCESS_WRITE: &str = "write";
+
 /// The `Unauthorized` message of a mint refused because the account or its parent is
 /// suspended.
 pub const ACCOUNT_SUSPENDED: &str = "accounts: account suspended";
@@ -261,6 +288,10 @@ pub struct MeView {
     pub user_id: String,
     pub display_name: String,
     pub handle: String,
+    #[serde(default)]
+    pub profile_name: Option<String>,
+    #[serde(default)]
+    pub show_profile_name: bool,
     pub identities: Vec<IdentityRef>,
 }
 
@@ -274,6 +305,10 @@ pub struct UserSummary {
     pub user_id: String,
     pub display_name: String,
     pub handle: String,
+    #[serde(default)]
+    pub profile_name: Option<String>,
+    #[serde(default)]
+    pub show_profile_name: bool,
     pub online_until: String,
 }
 
@@ -654,4 +689,89 @@ pub trait AgentAccounts: Send + Sync {
     /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. 201.
     #[http(verb = "POST", path = "/accounts/agents/session", auth = "user", success = 201, body_names(agent_id = "agentId", client_id = "clientId"))]
     async fn issue_agent_session(&self, identity: Identity, agent_id: String, client_id: String) -> Result<Session, Error>;
+}
+
+/// Result of a session or Personal Access Token revocation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevokeResult {
+    pub revoked: bool,
+}
+
+/// One live session family of the calling user.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub client_id: String,
+    pub client_name: String,
+    pub grant_kind: String,
+    pub user_agent: Option<String>,
+    pub ip: Option<String>,
+    pub created_at: String,
+    pub last_used_at: String,
+    pub access_expires_at: String,
+}
+
+/// Metadata of one Personal Access Token owned by the calling user.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatSummary {
+    pub id: String,
+    pub name: String,
+    pub prefix: String,
+    pub access: String,
+    pub resource: Option<String>,
+    pub created_at: String,
+    pub expires_at: String,
+    pub last_used_at: Option<String>,
+}
+
+/// A newly created Personal Access Token with its plaintext secret shown once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedPat {
+    pub token: String,
+    pub summary: PatSummary,
+}
+
+/// Own-profile display settings, active login sessions, and Personal Access Tokens.
+#[rpc(prefix = "accounts")]
+#[async_trait]
+pub trait Profile: Send + Sync {
+    /// Updates the calling user's optional `profile_name` and `show_profile_name` preference. 200.
+    #[http(verb = "POST", path = "/accounts/profile", auth = "user", success = 200)]
+    async fn update_profile(
+        &self,
+        identity: Identity,
+        profile_name: Option<String>,
+        show_profile_name: bool,
+    ) -> Result<MeView, Error>;
+
+    /// Lists the calling user's live session families, newest activity first. 200.
+    #[http(verb = "GET", path = "/accounts/sessions", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn list_sessions(&self, identity: Identity) -> Result<Vec<SessionSummary>, Error>;
+
+    /// Revokes one of the calling user's session families by `family_id`. 200.
+    #[http(verb = "POST", path = "/accounts/sessions/revoke", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn revoke_session(&self, identity: Identity, family_id: String) -> Result<RevokeResult, Error>;
+
+    /// Creates a Personal Access Token for the calling user, revealing its secret once. 201.
+    #[http(verb = "POST", path = "/accounts/pats", auth = "user", success = 201)]
+    async fn create_pat(
+        &self,
+        identity: Identity,
+        name: String,
+        access: String,
+        resource: Option<String>,
+        expires_in_days: u32,
+    ) -> Result<CreatedPat, Error>;
+
+    /// Lists the calling user's non-revoked Personal Access Tokens. 200.
+    #[http(verb = "GET", path = "/accounts/pats", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn list_pats(&self, identity: Identity) -> Result<Vec<PatSummary>, Error>;
+
+    /// Revokes one of the calling user's Personal Access Tokens by `pat_id`. 200.
+    #[http(verb = "POST", path = "/accounts/pats/revoke", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn revoke_pat(&self, identity: Identity, pat_id: String) -> Result<RevokeResult, Error>;
 }

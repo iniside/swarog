@@ -91,7 +91,7 @@ impl FakeDirectory {
             user_id: id.into(),
             display_name: name.into(),
             handle: format!("{name}#1234"),
-            online_until: String::new(),
+            ..UserSummary::default()
         };
         Ok(vec![summary("p1", "Ada"), summary("p2", "Bob")])
     }

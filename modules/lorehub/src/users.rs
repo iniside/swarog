@@ -44,7 +44,13 @@ impl LorehubUser {
         let found = self.users.users_by_id(ids).await?;
         let users = found
             .into_iter()
-            .map(|p| UserProfile { id: p.user_id, handle: p.handle, display_name: p.display_name })
+            .map(|p| UserProfile {
+                id: p.user_id,
+                handle: p.handle,
+                display_name: p.display_name,
+                profile_name: p.profile_name,
+                show_profile_name: p.show_profile_name,
+            })
             .collect();
         Ok(UserProfiles { users })
     }

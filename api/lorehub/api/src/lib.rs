@@ -151,6 +151,10 @@ pub struct UserProfile {
     pub handle: String,
     /// The user's display name, which is not unique.
     pub display_name: String,
+    #[serde(default)]
+    pub profile_name: Option<String>,
+    #[serde(default)]
+    pub show_profile_name: bool,
 }
 
 /// The answer of [`User::users`].

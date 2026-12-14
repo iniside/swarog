@@ -165,6 +165,8 @@ fn summary_of(row: (String, String, String, String)) -> accountsapi::UserSummary
         handle: render_handle(&display_name, &discriminator),
         user_id,
         display_name,
+        profile_name: None,
+        show_profile_name: false,
         online_until,
     }
 }
@@ -1553,6 +1555,8 @@ impl Store {
                 handle: render_handle(&display_name, &discriminator),
                 user_id,
                 display_name,
+                profile_name: None,
+                show_profile_name: false,
                 identities: providers
                     .into_iter()
                     .zip(subjects)

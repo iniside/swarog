@@ -69,8 +69,8 @@ async fn users_names_the_known_ids_from_one_lookup_of_the_distinct_ids() {
     let asked = vec!["p2".into(), "p1".into(), "gone".into(), "p2".into()];
     let found = t.user.users(as_user("p1"), to_hex(&id), asked).await.unwrap();
     assert_eq!(sorted(found), vec![
-        UserProfile { id: "p1".into(), handle: "Ada#1234".into(), display_name: "Ada".into() },
-        UserProfile { id: "p2".into(), handle: "Bob#1234".into(), display_name: "Bob".into() },
+        UserProfile { id: "p1".into(), handle: "Ada#1234".into(), display_name: "Ada".into(), profile_name: None, show_profile_name: false },
+        UserProfile { id: "p2".into(), handle: "Bob#1234".into(), display_name: "Bob".into(), profile_name: None, show_profile_name: false },
     ], "an unknown id is left out");
     assert_eq!(accounts.calls(), vec![vec!["gone".to_string(), "p1".into(), "p2".into()]], "one lookup, each id once");
 

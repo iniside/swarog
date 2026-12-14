@@ -177,10 +177,11 @@ async fn create_key_stores_only_the_digest_once() {
 
 /// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
 /// `scripts/lib/portal.sh`) names every lorehub and review user op, exactly the notifications `list`,
-/// `markRead` and `markAllRead` (never `delete`), every `accountsapi::AgentAccounts` op but
-/// `issueAgentSession`, and every `trackerapi` op (both `auth = "user"` and `auth = "none"` `public*`)
-/// except the four CLI-only ops (`claim`, `renew`, `ready`, `syncDocument`), so an op added to any
-/// of these contracts fails here instead of on a deployed portal.
+/// `markRead` and `markAllRead` (never `delete`), `accounts.me`, every `accountsapi::Profile` op,
+/// every `accountsapi::AgentAccounts` op but `issueAgentSession`, and every `trackerapi` op (both
+/// `auth = "user"` and `auth = "none"` `public*`) except the four CLI-only ops (`claim`, `renew`,
+/// `ready`, `syncDocument`), so an op added to any of these contracts fails here instead of on a
+/// deployed portal.
 #[test]
 fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))
@@ -189,7 +190,10 @@ fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_fiv
     let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
     let mut ops: Vec<&str> = lorehubapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
     ops.extend(reviewapi::user_rpc::wire_ops().iter().map(|op| op.method));
-    ops.extend(["notifications.list", "notifications.markRead", "notifications.markAllRead"]);
+    ops.extend(["notifications.list", "notifications.markRead", "notifications.markAllRead", "accounts.me"]);
+    let profile: Vec<String> =
+        accountsapi::profile_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
+    ops.extend(profile.iter().map(String::as_str));
     let agents: Vec<String> =
         accountsapi::agent_accounts_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
     assert!(agents.iter().any(|op| op == ISSUE_AGENT_SESSION), "AgentAccounts binds {ISSUE_AGENT_SESSION}");

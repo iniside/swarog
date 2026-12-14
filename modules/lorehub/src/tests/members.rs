@@ -140,7 +140,7 @@ impl MemberAuthz {
             user_id: id.into(),
             display_name: handle.split('#').next().unwrap_or_default().into(),
             handle: handle.into(),
-            online_until: String::new(),
+            ..UserSummary::default()
         }
     }
 }
