@@ -6,11 +6,21 @@ use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
-const READS: [&str; 5] = ["review.get", "review.list", "review.openCounts", "review.rules", "review.viewedFiles"];
+const READS: [&str; 8] = [
+    "review.byMergeRevisions",
+    "review.get",
+    "review.list",
+    "review.openCounts",
+    "review.revisionComments",
+    "review.rules",
+    "review.timeline",
+    "review.viewedFiles",
+];
 
-const MUTATIONS: [&str; 12] = [
+const MUTATIONS: [&str; 13] = [
     "review.close",
     "review.comment",
+    "review.commentRevision",
     "review.create",
     "review.edit",
     "review.overrideReview",
@@ -62,7 +72,28 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
             assert!(path_args.is_empty(), "{}", op.method);
             continue;
         }
+        if ["review.revisionComments", "review.commentRevision"].contains(&op.method.as_str()) {
+            assert_eq!(path_args.len(), 2, "{}", op.method);
+            assert_eq!(path_args[0].param, "repository", "{}", op.method);
+            assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "repository".into() }, "{}", op.method);
+            assert_eq!(path_args[1].param, "revision", "{}", op.method);
+            assert_eq!(path_args[1].source, ArgSource::Path { wildcard: "revision".into() }, "{}", op.method);
+            assert!(op.path.starts_with("/review/repositories/{repository}/revisions/{revision}/comments"), "{}", op.path);
+            continue;
+        }
         assert_eq!(path_args.len(), 1, "{}", op.method);
+        if op.method == "review.byMergeRevisions" {
+            assert_eq!(path_args[0].param, "repository", "{}", op.method);
+            assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "repository".into() }, "{}", op.method);
+            assert_eq!(op.path, "/review/repositories/{repository}/merge-revisions");
+            continue;
+        }
+        if op.method == "review.timeline" {
+            assert_eq!(path_args[0].param, "merge_request_id", "{}", op.method);
+            assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "merge_request_id".into() }, "{}", op.method);
+            assert_eq!(op.path, "/review/merge-requests/{merge_request_id}/timeline");
+            continue;
+        }
         if ["review.rules", "review.setRules"].contains(&op.method.as_str()) {
             assert_eq!(path_args[0].param, "repository", "{}", op.method);
             assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "id".into() }, "{}", op.method);
@@ -80,8 +111,10 @@ fn every_op_answers_its_success_code() {
     let success: BTreeMap<String, u16> =
         user_rpc::describe().ops.into_iter().map(|o| (o.method, o.success)).collect();
     let expected: BTreeMap<String, u16> = [
+        ("review.byMergeRevisions", 200),
         ("review.close", 200),
         ("review.comment", 201),
+        ("review.commentRevision", 201),
         ("review.create", 201),
         ("review.edit", 200),
         ("review.get", 200),
@@ -91,10 +124,12 @@ fn every_op_answers_its_success_code() {
         ("review.ready", 200),
         ("review.reopen", 200),
         ("review.resolve", 204),
+        ("review.revisionComments", 200),
         ("review.rules", 200),
         ("review.review", 200),
         ("review.setReviewers", 200),
         ("review.setRules", 200),
+        ("review.timeline", 200),
         ("review.viewed", 204),
         ("review.viewedFiles", 200),
     ]

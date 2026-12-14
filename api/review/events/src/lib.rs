@@ -193,6 +193,10 @@ pub struct Merged {
     /// A merge closes tracker items only into the default branch.
     #[serde(default)]
     pub into_default_branch: bool,
+    /// The commit on `target_branch` that merged `source_head`, empty on an event written before
+    /// it existed.
+    #[serde(default)]
+    pub merge_revision: String,
 }
 
 /// `MinRetention { days: 30 }` matches `AUDIT_RETENTION_DAYS`'s default: the log is the
@@ -363,6 +367,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 merged_by_id: Some("user-2".to_string()),
                 merged_by_handle: "Bob#5678".to_string(),
                 into_default_branch: true,
+                merge_revision: "e".repeat(64),
             })
             .expect("Merged serializes to json"),
         ),
@@ -383,6 +388,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 merged_by_id: None,
                 merged_by_handle: String::new(),
                 into_default_branch: true,
+                merge_revision: "f".repeat(64),
             })
             .expect("Merged serializes to json"),
         ),

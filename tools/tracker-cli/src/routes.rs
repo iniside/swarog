@@ -58,6 +58,10 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "review.rules", method: Method::Post, path: "/review/repositories/{id}/rules/get" },
     Route { wire: "review.setRules", method: Method::Post, path: "/review/repositories/{id}/rules" },
     Route { wire: "review.overrideReview", method: Method::Post, path: "/review/merge-requests/{id}/override" },
+    Route { wire: "review.byMergeRevisions", method: Method::Post, path: "/review/repositories/{repository}/merge-revisions" },
+    Route { wire: "review.timeline", method: Method::Post, path: "/review/merge-requests/{merge_request_id}/timeline" },
+    Route { wire: "review.revisionComments", method: Method::Post, path: "/review/repositories/{repository}/revisions/{revision}/comments/list" },
+    Route { wire: "review.commentRevision", method: Method::Post, path: "/review/repositories/{repository}/revisions/{revision}/comments" },
 ];
 
 pub fn route(wire: &str) -> &'static Route {

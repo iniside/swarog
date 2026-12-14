@@ -447,6 +447,7 @@ async fn derives_every_logged_topic() {
                 merged_by_id: None,
                 merged_by_handle: String::new(),
                 into_default_branch: true,
+                merge_revision: String::new(),
             }),
             [SYSTEM_ACTOR.into(), "merged".into(), format!("merge_request:mr-{m}"), "Forest · h2".into()],
         ),

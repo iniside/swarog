@@ -124,18 +124,22 @@ party.kick,party.promote,party.setReady,party.heartbeat,\
 review.create,review.list,review.get,review.close,review.reopen,review.ready,\
 review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
 review.viewedFiles,review.edit,review.openCounts,review.rules,review.setRules,review.overrideReview,\
+review.byMergeRevisions,review.timeline,review.revisionComments,review.commentRevision,\
 lorehub.list,lorehub.publicList,lorehub.create,lorehub.delete,lorehub.members,lorehub.addMember,lorehub.changeMember,\
 lorehub.removeMember,lorehub.protect,lorehub.setVisibility,lorehub.locks,lorehub.myLocks,lorehub.publicLocks,lorehub.users,\
 accounts.createAgent,accounts.listAgents,accounts.disableAgent,accounts.enableAgent,\
 accounts.deleteAgent,accounts.issueAgentSession,\
-tracker.create,tracker.list,tracker.get,tracker.delete,tracker.setVisibility,tracker.setRepository,\
+tracker.create,tracker.list,tracker.get,tracker.projectByRepository,tracker.delete,tracker.setVisibility,tracker.setRepository,\
 tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,\
 tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,\
-tracker.createItem,tracker.listItems,tracker.getItem,tracker.ready,tracker.myClaims,tracker.commits,tracker.syncDocument,tracker.getDocument,tracker.listDocuments,tracker.documentRevisions,\
+tracker.createItem,tracker.listItems,tracker.getItem,tracker.itemComments,tracker.itemHistory,tracker.itemLinks,\
+tracker.ready,tracker.myClaims,tracker.commits,tracker.syncDocument,tracker.getDocument,tracker.listDocuments,tracker.documentRevisions,\
 tracker.claim,tracker.renew,tracker.unclaim,tracker.setState,tracker.setFields,\
 tracker.comment,tracker.link,tracker.unlink,tracker.recordDecision,tracker.documentDecision,tracker.decisions,\
-tracker.vocabulary,tracker.publicProjects,tracker.publicProject,tracker.publicItems,\
-tracker.publicItem";
+tracker.vocabulary,tracker.publicProjects,tracker.publicProject,tracker.publicProjectByRepository,\
+tracker.publicAreas,tracker.publicVocabulary,tracker.publicItems,tracker.publicItem,\
+tracker.publicItemComments,tracker.publicItemHistory,tracker.publicItemLinks,\
+tracker.publicDecisions,tracker.publicCommits,tracker.publicDocument,tracker.publicDocuments,tracker.publicDocumentRevisions";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[

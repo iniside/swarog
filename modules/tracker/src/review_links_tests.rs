@@ -91,6 +91,7 @@ fn merged(title: &str, description: &str, by: Option<&str>) -> reviewevents::Mer
         merged_by_id: by.map(Into::into),
         merged_by_handle: String::new(),
         into_default_branch: true,
+        merge_revision: String::new(),
     }
 }
 

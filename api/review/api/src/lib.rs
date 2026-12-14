@@ -83,6 +83,38 @@ pub const DEFAULT_PAGE_LIMIT: i64 = 50;
 /// Most repository ids one [`User::open_counts`] asks about; more is Invalid.
 pub const MAX_COUNTED_REPOSITORIES: usize = 1_000;
 
+/// Most revision signatures one [`User::by_merge_revisions`] asks about; more is Invalid.
+pub const MAX_MERGE_REVISIONS: usize = 50;
+
+/// Upper bound on a [`User::timeline`] `limit`; a larger value is clamped to it.
+pub const MAX_TIMELINE_LIMIT: i64 = 100;
+
+/// Upper bound on a [`User::revision_comments`] `limit`; a larger value is clamped to it.
+pub const MAX_REVISION_COMMENTS_LIMIT: i64 = 100;
+
+/// [`TimelineEvent::kind`] when a merge request is opened.
+pub const TIMELINE_OPENED: &str = "opened";
+/// [`TimelineEvent::kind`] when a draft merge request is marked ready.
+pub const TIMELINE_READY: &str = "ready";
+/// [`TimelineEvent::kind`] when the title or description is edited.
+pub const TIMELINE_EDITED: &str = "edited";
+/// [`TimelineEvent::kind`] when reviewers are updated.
+pub const TIMELINE_REVIEWERS: &str = "reviewers";
+/// [`TimelineEvent::kind`] when new revisions are pushed to the source branch.
+pub const TIMELINE_PUSHED: &str = "pushed";
+/// [`TimelineEvent::kind`] when a reviewer submits a verdict.
+pub const TIMELINE_REVIEWED: &str = "reviewed";
+/// [`TimelineEvent::kind`] when a comment thread is resolved.
+pub const TIMELINE_RESOLVED: &str = "resolved";
+/// [`TimelineEvent::kind`] when a merge request is closed.
+pub const TIMELINE_CLOSED: &str = "closed";
+/// [`TimelineEvent::kind`] when a closed merge request is reopened.
+pub const TIMELINE_REOPENED: &str = "reopened";
+/// [`TimelineEvent::kind`] when a merge request is merged.
+pub const TIMELINE_MERGED: &str = "merged";
+/// [`TimelineEvent::kind`] when the author overrides review blockers.
+pub const TIMELINE_OVERRIDDEN: &str = "overridden";
+
 /// [`MergeRequest::state`] of a merge request open for review.
 pub const STATE_OPEN: &str = "open";
 
@@ -153,6 +185,8 @@ pub struct MergeRequest {
     pub closed_by_handle: String,
     pub closed_at: String,
     pub merged_by_handle: String,
+    #[serde(default)]
+    pub merge_revision: String,
     pub comment_count: i64,
 }
 
@@ -204,6 +238,9 @@ pub struct Reviewer {
     /// Whether `reviewed_head` is the merge request's current source head.
     #[serde(default)]
     pub current: bool,
+    /// The comment body submitted with the latest verdict, empty when none was given.
+    #[serde(default)]
+    pub verdict_comment: String,
 }
 
 /// A comment. A top-level comment has an empty `thread_root`; a reply names its thread's
@@ -223,6 +260,8 @@ pub struct ReviewComment {
     pub revision: String,
     pub thread_root: String,
     pub resolved: i64,
+    #[serde(default)]
+    pub resolved_by_handle: String,
     /// RFC3339.
     pub created_at: String,
 }
@@ -317,6 +356,58 @@ pub struct ViewedFile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewedFilePage {
     pub items: Vec<ViewedFile>,
+    pub next_cursor: String,
+}
+
+/// A merge request matched to a target-branch merge revision by [`User::by_merge_revisions`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeRevisionRef {
+    pub revision: String,
+    pub merge_request_id: String,
+    pub number: i64,
+    pub target_branch: String,
+}
+
+/// One lifecycle event on a merge request's timeline ([`User::timeline`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineEvent {
+    pub id: String,
+    pub kind: String,
+    pub actor_id: String,
+    pub actor_handle: String,
+    pub detail: String,
+    /// RFC3339.
+    pub created_at: String,
+}
+
+/// One page of [`User::timeline`], oldest first. `next_cursor` is opaque and EMPTY on the last page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelinePage {
+    pub items: Vec<TimelineEvent>,
+    pub next_cursor: String,
+}
+
+/// A comment on a specific revision outside a merge request ([`User::comment_revision`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionComment {
+    pub id: String,
+    pub repository: String,
+    pub revision: String,
+    pub author_id: String,
+    pub author_handle: String,
+    pub body: String,
+    pub file: String,
+    pub line: i64,
+    pub side: String,
+    pub thread_root: String,
+    /// RFC3339.
+    pub created_at: String,
+}
+
+/// One page of [`User::revision_comments`], oldest first. `next_cursor` is opaque and EMPTY on the last page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionCommentPage {
+    pub items: Vec<RevisionComment>,
     pub next_cursor: String,
 }
 
@@ -555,6 +646,67 @@ pub trait User: Send + Sync {
            path_args(merge_request_id = "id"))]
     async fn override_review(&self, identity: Identity, merge_request_id: String, head: String, reason: String)
         -> Result<ReviewComment, Error>;
+
+    /// Looks up merged merge requests in `repository` whose `merge_revision` is in `revisions`.
+    /// More than [`MAX_MERGE_REVISIONS`] revisions or a malformed revision is Invalid; a repository
+    /// the caller cannot read is [`opsapi::Status::NotFound`].
+    #[http(verb = "POST", path = "/review/repositories/{repository}/merge-revisions", auth = "user",
+           success = 200, path_args(repository = "repository"))]
+    #[retry_safe]
+    async fn by_merge_revisions(
+        &self,
+        identity: Identity,
+        repository: String,
+        revisions: Vec<String>,
+    ) -> Result<Vec<MergeRevisionRef>, Error>;
+
+    /// One page of lifecycle events on `merge_request_id`, oldest first and keyset-paged by
+    /// `cursor`. `limit == 0` uses [`DEFAULT_PAGE_LIMIT`] and values over [`MAX_TIMELINE_LIMIT`]
+    /// are clamped. A merge request in a repository the caller cannot read is
+    /// [`opsapi::Status::NotFound`].
+    #[http(verb = "POST", path = "/review/merge-requests/{merge_request_id}/timeline", auth = "user",
+           success = 200, path_args(merge_request_id = "merge_request_id"))]
+    #[retry_safe]
+    async fn timeline(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<TimelinePage, Error>;
+
+    /// One page of comments on `revision` in `repository`, oldest first and keyset-paged by
+    /// `cursor`. `limit == 0` uses [`DEFAULT_PAGE_LIMIT`] and values over
+    /// [`MAX_REVISION_COMMENTS_LIMIT`] are clamped. A repository the caller cannot read is
+    /// [`opsapi::Status::NotFound`].
+    #[http(verb = "POST", path = "/review/repositories/{repository}/revisions/{revision}/comments/list",
+           auth = "user", success = 200, path_args(repository = "repository", revision = "revision"))]
+    #[retry_safe]
+    async fn revision_comments(
+        &self,
+        identity: Identity,
+        repository: String,
+        revision: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<RevisionCommentPage, Error>;
+
+    /// Adds a comment on `revision` in `repository`. `file`, `line`, `side`, and `thread_root`
+    /// follow the validation rules of [`User::comment`]. A repository the caller cannot read is
+    /// [`opsapi::Status::NotFound`].
+    #[http(verb = "POST", path = "/review/repositories/{repository}/revisions/{revision}/comments",
+           auth = "user", success = 201, path_args(repository = "repository", revision = "revision"))]
+    async fn comment_revision(
+        &self,
+        identity: Identity,
+        repository: String,
+        revision: String,
+        body: String,
+        file: String,
+        line: i64,
+        side: String,
+        thread_root: String,
+    ) -> Result<RevisionComment, Error>;
 }
 
 #[cfg(test)]

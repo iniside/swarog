@@ -201,6 +201,7 @@ fn merged_closed_and_reopened_tell_the_author() {
         merged_by_id: None,
         merged_by_handle: String::new(),
         into_default_branch: true,
+        merge_revision: String::new(),
     });
     assert_eq!(rows(&merged), vec![row(AUTHOR, KIND_REVIEW_MERGED)]);
     assert_eq!(merged.actor_handle, "", "review.merged has no actor");
@@ -528,6 +529,7 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
         merged_by_id: None,
         merged_by_handle: String::new(),
         into_default_branch: true,
+        merge_revision: String::new(),
     };
     emit(&ctx, &pool, &reviewevents::MERGED, &merged).await;
 
