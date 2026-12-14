@@ -532,3 +532,34 @@ async fn a_document_decision_waits_for_the_projects_numbering_lock() {
     assert!(waited, "document_decision must take the project row FOR NO KEY UPDATE");
     recorded.unwrap();
 }
+
+#[tokio::test]
+async fn a_document_decision_is_scoped_to_its_project_and_refuses_a_non_member_and_a_purged_decider() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f).await;
+    document(&f, &swg).await;
+    // A second project with its own a-plan.
+    let other = f.create(ALICE, "OTH", false).await.unwrap().id;
+    f.authz.grants(BOB, &other, CONTRIBUTOR_ROLE);
+    document(&f, &other).await;
+
+    document_record(&f, BOB, "SWG", "a-plan", "", "left").await.unwrap();
+    let per_project: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT d.project_id::text, count(*) FROM tracker.decisions x JOIN tracker.documents d ON d.id = x.document_id GROUP BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(per_project, vec![(swg.clone(), 1)], "the other project's a-plan has no decision row");
+
+    // A non-member of a private project learns nothing of it.
+    assert_refused(document_record(&f, CAROL, "SWG", "a-plan", "", "no").await, Status::NotFound, UNKNOWN_PROJECT);
+
+    // A decider purged since is refused, and nothing is written.
+    f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(BOB).execute(&pool).await.unwrap();
+    assert_refused(document_record(&f, CAROL, "SWG", "a-plan", "Bob#0002", "left").await, Status::Invalid, "decided_by: the user is deleted");
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.decisions WHERE document_id IS NOT NULL").fetch_one(&pool).await.unwrap();
+    assert_eq!(total, 1);
+}

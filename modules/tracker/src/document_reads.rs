@@ -95,7 +95,7 @@ fn distinct(ids: impl IntoIterator<Item = Option<String>>) -> Vec<String> {
 
 impl Projects {
     /// The project the caller reads, by its id or key, once its grant landed.
-    pub(crate) async fn granted_project(&self, caller: &Principal, project: &str) -> Result<ProjectRow, Error> {
+    async fn granted_project(&self, caller: &Principal, project: &str) -> Result<ProjectRow, Error> {
         let (row, _) = self.project_by_id_or_key(caller, project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
