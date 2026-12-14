@@ -126,7 +126,7 @@ pub(crate) struct Members {
     pub(crate) grantable: Vec<String>,
 }
 
-/// A file lock lore holds (`lorehubapi::Lock`).
+/// A file lock lorehub holds (`lorehubapi::Lock`).
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Lock {
     /// The repository (hex) the lock is in; empty in an answer of one repository's locks.

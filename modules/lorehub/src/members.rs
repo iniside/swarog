@@ -20,7 +20,7 @@ use crate::user::LorehubUser;
 use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPOSITORY};
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION};
 
-/// Reasons a user op answers, part of the lore contract.
+/// Reasons a user op answers, part of the lorehub contract.
 pub(crate) use lorehubapi::reasons::{
     ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_USER, MALFORMED_ROLE, MAY_NOT_MANAGE, MEMBER_CHANGED,
     MEMBER_ROLE_NOT_HELD, NOT_A_ROLE, ROLE_NOT_HELD, UNKNOWN_HANDLE,

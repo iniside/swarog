@@ -166,7 +166,7 @@ async fn each_authz_answer_maps_to_its_token_error() {
 
 /// A list-only answer for an `audience` (a client holding a role on some resource of the server
 /// and no global role) mints a service token with authz's audience and root domains and no
-/// resource (`resources: []`), which accounts' `TokenVerifier`, lore's check on a
+/// resource (`resources: []`), which accounts' `TokenVerifier`, lorehub's check on a
 /// `lore.user.v1` call, accepts as the client for that audience.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_only_audience_mints_a_token_with_no_resource() {

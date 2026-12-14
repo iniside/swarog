@@ -1,5 +1,5 @@
 //! `User::set_repository`: the link of a project to a Lore repository, against the local
-//! Postgres and the in-memory authz double's lore kind.
+//! Postgres and the in-memory authz double's lorehub kind.
 
 use bus::{AnyTx, Delivery};
 use opsapi::{Error, Status};

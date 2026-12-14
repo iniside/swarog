@@ -32,7 +32,7 @@ impl Drop for TempFile {
     }
 }
 
-/// The variables of a complete bridge over `url`, with lore's resource server.
+/// The variables of a complete bridge over `url`, with lorehub's resource server.
 pub(super) fn bridge_vars(url: &str) -> Vec<(&'static str, String)> {
     vec![
         (AUDIENCE_VAR, AUDIENCE.into()),

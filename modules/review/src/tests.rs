@@ -1,5 +1,5 @@
 //! review tests. The cursor and limit codecs are pure; the op tests drive the real `Service` against
-//! the local Postgres through a real durable plane, over in-memory authz, lore and directory fakes
+//! the local Postgres through a real durable plane, over in-memory authz, lorehub and directory fakes
 //! (never another module's impl crate). An unreachable local DB fails them (`testdb::test_pool`
 //! panics) unless `TESTDB_ALLOW_SKIP` is on, when they skip.
 
@@ -106,7 +106,7 @@ enum AuthzMode {
     Up,
     /// authz cannot be reached.
     Down,
-    /// lore has not declared its kind yet: authz answers NotFound.
+    /// lorehub has not declared its kind yet: authz answers NotFound.
     Undeclared,
     /// `resources_for` answers every page with `next` "0", the cursor of its second page.
     RepeatsCursor,

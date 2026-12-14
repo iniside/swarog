@@ -17,7 +17,7 @@ fn classifies_the_portal_manifest() {
 
 /// A workspace at `/repo` with the portal (dependencies `portal_deps` as `(name, kind)`),
 /// `lore-wire`, core `app`, a tool depending on `tool_deps`, the tracker CLI (no dependencies),
-/// the shared/ crates `lorefragment` and `othershared`, lore's contract crate `lorehubapi` and the
+/// the shared/ crates `lorefragment` and `othershared`, lorehub's contract crate `lorehubapi` and the
 /// module crate `alpha`.
 fn portal_workspace(portal_deps: &[(&str, Option<&str>)], tool_deps: &[(&str, Option<&str>)])
     -> Vec<serde_json::Value> {

@@ -2,7 +2,7 @@
 //!
 //! A repository id is Lore's 16-byte id; its authz resource is the id as 32 lowercase hex
 //! characters. Only the caller whose insert created the row is granted the creator role, and no
-//! lore-side lock is held across an authz call. A row is marked granted once that grant is made,
+//! lorehub-side lock is held across an authz call. A row is marked granted once that grant is made,
 //! and register answers Ok only for a granted row. Every authz error passes through unchanged, so
 //! an unreachable authz answers Unavailable: nothing is allowed without an authz answer.
 //!
@@ -51,7 +51,7 @@ const ALL_TAG: &str = "a:";
 /// The tag of a cursor paging the repositories authz lists for the caller.
 const ONLY_TAG: &str = "o:";
 
-/// Reasons a user op answers, part of the lore contract.
+/// Reasons a user op answers, part of the lorehub contract.
 pub(crate) use lorehubapi::reasons::{
     MALFORMED_CURSOR, MALFORMED_ID, MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, UNKNOWN_REPOSITORY,
     ZERO_LIMIT,
@@ -490,7 +490,7 @@ pub(crate) fn holds(held: &Actions, action: &str) -> bool {
     held.global.iter().chain(&held.resource).any(|a| a == action)
 }
 
-/// The lore actions `held` holds, global and on the resource, in catalog order, without
+/// The lorehub actions `held` holds, global and on the resource, in catalog order, without
 /// [`CREATE_REPO`].
 pub(crate) fn permissions(held: &Actions) -> Vec<String> {
     ACTIONS

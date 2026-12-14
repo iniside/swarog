@@ -3,7 +3,7 @@
 //!
 //! Every RPC reads `authorization: Bearer <token>` and has accounts' `TokenVerifier` check it
 //! for the accepted audiences: the login clients' (`LORE_LOGIN_AUDIENCE`, shared by the Lore CLI and
-//! the Lore portal) and, when lore declares a resource server, that server's. A missing, empty or
+//! the Lore portal) and, when lorehub declares a resource server, that server's. A missing, empty or
 //! refused token is UNAUTHENTICATED. The verified subject is the caller, a user or a service
 //! client. The registry RPCs are the `Service` methods, authorized there by authz; a token's
 //! `resources` are never consulted. `UserGet` and `UserFind` answer any verified caller through accounts' `Directory`.
@@ -238,7 +238,7 @@ pub(crate) fn status(e: Error) -> tonic::Status {
     }
 }
 
-/// The gRPC status of a verifier error: Unavailable stays UNAVAILABLE; anything else is lore's
+/// The gRPC status of a verifier error: Unavailable stays UNAVAILABLE; anything else is lorehub's
 /// request or accounts' answer gone wrong, never the caller's, so INTERNAL.
 fn verifier_status(e: Error) -> tonic::Status {
     if e.status == Status::Unavailable {

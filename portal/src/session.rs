@@ -45,7 +45,7 @@ pub(crate) struct PreLogin {
 
 /// A signed-in user; the browser holds only the cookie naming the session.
 pub(crate) struct Session {
-    /// The id token's `sub`: the user id lore and review name the user by.
+    /// The id token's `sub`: the user id lorehub and review name the user by.
     pub(crate) user_id: String,
     pub(crate) handle: String,
     /// What every form this session posts carries; a cross-site page cannot read it.

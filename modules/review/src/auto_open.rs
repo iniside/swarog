@@ -3,7 +3,7 @@
 //! names its pusher and is not `seeded`, or by a `lorehub.branch_pushed` delivery with `first_push` set
 //! that names its pusher (`merge_checks`). Nothing is queued in a purged repository or for a branch a
 //! merge request was ever from. The merge-check worker's loop claims
-//! due rows under a lease, reads the repository's default branch and both heads from lore, checks the
+//! due rows under a lease, reads the repository's default branch and both heads from lorehub, checks the
 //! pusher's `read`, and opens a draft from the branch into the default branch, titled with the
 //! branch name and authored by the pusher, in `create`'s transaction; the row is deleted in it.
 

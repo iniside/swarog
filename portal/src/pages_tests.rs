@@ -129,7 +129,7 @@ fn pushed(n: u8, name: &str, age_ms: Option<u64>, handle: &str, locks: Option<u3
     r
 }
 
-/// `ms` as lore writes it: RFC3339 in UTC with microseconds.
+/// `ms` as lorehub writes it: RFC3339 in UTC with microseconds.
 fn iso(ms: u64) -> String {
     let secs = ms / 1000;
     let (days, rest) = (secs / 86_400, secs % 86_400);

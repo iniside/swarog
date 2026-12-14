@@ -64,7 +64,7 @@ async fn read(portal: &Portal, session: &Session) -> ShellCounts {
     ShellCounts { review: asked.map(open), mine: mine.map(open), locks }
 }
 
-/// The My locks badge of one page of `count` locks, `more` when lore holds more past it: "3", "3+", "100+"; none for an
+/// The My locks badge of one page of `count` locks, `more` when lorehub holds more past it: "3", "3+", "100+"; none for an
 /// empty page, which holds no count to show even with more past it.
 fn held(count: usize, more: bool) -> Option<String> {
     match (more, count) {

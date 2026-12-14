@@ -52,7 +52,7 @@ struct MemberAuthz {
 }
 
 impl MemberAuthz {
-    /// lore's declared roles and authz's creator role, which holds the whole catalog.
+    /// lorehub's declared roles and authz's creator role, which holds the whole catalog.
     fn declared(users: &[(&str, &str)]) -> MemberAuthz {
         let mut roles: Vec<RoleInfo> =
             role_decls().into_iter().map(|d| RoleInfo { name: d.name, actions: d.actions }).collect();
@@ -717,7 +717,7 @@ async fn change_and_remove_answer_not_found_forbidden_and_invalid_as_the_other_m
     untouched(&t);
 }
 
-/// A member holding a role lore never offers is judged by that role's stored actions, not as a
+/// A member holding a role lorehub never offers is judged by that role's stored actions, not as a
 /// role holding nothing: `repo-creator` holds `create-repo`, which `admin` lacks.
 #[tokio::test]
 async fn a_member_holding_a_role_never_offered_is_changed_only_by_a_caller_holding_its_actions() {

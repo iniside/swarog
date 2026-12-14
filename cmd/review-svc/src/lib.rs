@@ -1,15 +1,15 @@
 //! Library half of `review-svc`'s composition root: the real module list, extracted so
 //! `tools/checkmodules` can build the SAME set the process boots without hand-mirroring
-//! it. `main.rs` resolves the authz, lore and accounts peer edge addresses from env into a
+//! it. `main.rs` resolves the authz, lorehub and accounts peer edge addresses from env into a
 //! [`ProcessWiring`] and calls `modules(&wiring)`; the checker harness builds an empty
 //! `ProcessWiring` and gets the same default back from [`ProcessWiring::peer_or`]. This crate
 //! never touches I/O.
 
 use lifecycle::{Module, ProcessWiring};
 
-/// review-svc hosts review and fills its `authz`, `lore` and `accounts` dependencies with
+/// review-svc hosts review and fills its `authz`, `lorehub` and `accounts` dependencies with
 /// `remote::Stub`s that dial authz-svc, lorehub-svc and accounts-svc over the QUIC edge:
-/// `Review::requires` declares all three and its `init` resolves the authz query, lore's
+/// `Review::requires` declares all three and its `init` resolves the authz query, lorehub's
 /// revisions and accounts' user directory under the keys those stubs `provide`.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![

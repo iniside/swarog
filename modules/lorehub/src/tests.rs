@@ -31,7 +31,7 @@ use testdb::test_pool;
 use tokio::sync::Notify;
 use tonic::Code;
 
-/// One recorded `declare_kind` call: owner, kind, actions, and the lore readiness verdict then.
+/// One recorded `declare_kind` call: owner, kind, actions, and the lorehub readiness verdict then.
 type DeclareCall = (String, String, Vec<String>, Result<(), String>);
 
 /// One recorded `declare_resource_server` call: kind, owner, server, and the verdicts of the
@@ -39,7 +39,7 @@ type DeclareCall = (String, String, Vec<String>, Result<(), String>);
 type ServerCall = (String, String, ResourceServer, Result<(), String>, Result<(), String>);
 
 /// An `AuthzCatalog` answering `declare_kind` from `answers` and `declare_resource_server` from
-/// `server_answers` (empty: Ok), recording each call with the lore readiness verdicts at the
+/// `server_answers` (empty: Ok), recording each call with the lorehub readiness verdicts at the
 /// time of the call, and the order of the calls.
 struct FakeCatalog {
     answers: Mutex<VecDeque<Result<(), Error>>>,
@@ -51,7 +51,7 @@ struct FakeCatalog {
     order: Mutex<Vec<&'static str>>,
     role_answers: Mutex<VecDeque<Result<(), Error>>>,
     role_calls: Mutex<Vec<(String, String, Vec<RoleDecl>)>>,
-    /// The lore readiness verdict at the time of each `declare_roles` call.
+    /// The lorehub readiness verdict at the time of each `declare_roles` call.
     role_ready: Mutex<Vec<Result<(), String>>>,
 }
 
@@ -477,7 +477,7 @@ fn lore_env() -> Env {
     env(&[(AUDIENCE_VAR, AUDIENCE), (RESOURCE_TEMPLATE_VAR, TEMPLATE)])
 }
 
-/// What lore declares with `lore_env`: the wildcard `urc-*` and the nine repository actions, never
+/// What lorehub declares with `lore_env`: the wildcard `urc-*` and the nine repository actions, never
 /// `create-repo`.
 fn lore_server() -> ResourceServer {
     ResourceServer {
@@ -676,7 +676,7 @@ async fn a_failing_server_declaration_keeps_its_check_red_and_backs_off() {
 }
 
 /// The declaration exactly as `init` builds it from an operator's variables, passed through
-/// authzapi's own rules: lore's catalog, not a copy of it, must fit them.
+/// authzapi's own rules: lorehub's catalog, not a copy of it, must fit them.
 #[test]
 fn the_declaration_lore_builds_passes_validate() {
     let server = catalog::resource_server(&*lore_env()).unwrap().expect("both variables set");
@@ -1128,7 +1128,7 @@ async fn granted(pool: &PgPool, id: &RepositoryId) -> Option<bool> {
 }
 
 /// Deletes the rows of `ids` (their state cascades), their intents, their `lorehub.events` rows and
-/// every `lore.*` durable event of them.
+/// every `lorehub.*` durable event of them.
 async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
     let hex: Vec<String> = ids.iter().map(|id| to_hex(id)).collect();
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();

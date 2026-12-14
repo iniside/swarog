@@ -1,4 +1,4 @@
-//! lore's service token: minted through accounts' `ServiceTokens` for the bridge client and lore's
+//! lorehub's service token: minted through accounts' `ServiceTokens` for the bridge client and lorehub's
 //! audience, cached, and renewed when under [`RENEW_MARGIN`] remains (half the life of a short
 //! token, see `reuse_for`) or loreserver refuses it. One cache serves the bridge's leader runs and
 //! the admin provider (see [`TokenCache`]).
@@ -37,7 +37,7 @@ pub(crate) const RENEW_MARGIN: Duration = Duration::from_secs(120);
 /// The least time a minted token is reused, however short its life.
 pub(crate) const MIN_REUSE: Duration = Duration::from_secs(1);
 
-/// The one token of lore's service client, shared on purpose by every caller in the process: the
+/// The one token of lorehub's service client, shared on purpose by every caller in the process: the
 /// bridge's leader runs and the admin provider's writes.
 ///
 /// A refusal is a fact about the token, not about the call that met it: every caller sends the

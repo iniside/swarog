@@ -103,7 +103,7 @@ impl AuthzWrite for FakeGlobal {
     }
 }
 
-/// lore's own roles declaration, landed.
+/// lorehub's own roles declaration, landed.
 fn declared_catalog() -> Arc<CatalogState> {
     let state = Arc::new(CatalogState::new("pending".into()));
     state.set(Ok(()));

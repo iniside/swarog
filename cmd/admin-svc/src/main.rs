@@ -7,7 +7,7 @@
 //! anywhere else. It hosts NO edge server and no `gateway` module: a browser reaches
 //! `/admin` through gateway-svc's HTTP passthrough. It only DIALS the sixteen peers'
 //! `cp.*` faces (characters, inventory, config, accounts, audit, scheduler, apikeys,
-//! wallet, notifications, mail, friends, groups, storage, authz, lore, tracker).
+//! wallet, notifications, mail, friends, groups, storage, authz, lorehub, tracker).
 //!
 //! Peer edge addresses come from `<PEER>_EDGE_ADDR` (defaulting to the split-proof
 //! ports); the shared dev CA (`EDGE_CA_CERT`/`EDGE_CA_KEY`) authenticates the dials.

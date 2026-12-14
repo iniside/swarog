@@ -1,6 +1,6 @@
-//! `lore` — the Swarog side of a Lore version-control server. It owns schema `lorehub`, the
+//! `lorehub` — the Swarog side of a Lore version-control server. It owns schema `lorehub`, the
 //! repositories the Lore server registered (Lore's 16-byte id and the name), and declares the
-//! `lore` resource kind with authz, whose grants say who may do what on a repository.
+//! `lorehub` resource kind with authz, whose grants say who may do what on a repository.
 //!
 //! `start` declares the kind in the background and retries until authz accepts it; the
 //! `/readyz` check `lorehub-catalog` is red until then. `start` never waits for it.
@@ -28,7 +28,7 @@
 //! checks every caller's token with accounts' `TokenVerifier` for the login audience and, when
 //! set, `LORE_AUDIENCE`. Settling a registration and deleting a registered repository each emit
 //! durable `lorehub.repository_changed` (`lorehubevents`) in the transaction that writes the row.
-//! Open limits: `docs/todo/lore.md`.
+//! Open limits: `docs/todo/lorehub.md`.
 //!
 //! With the event bridge configured (`bridge.rs`), `start` runs it under a Postgres leader lock
 //! with supervision (`leader.rs`): while this process leads, one loreserver stream per granted
@@ -47,7 +47,7 @@
 //! `LOREHUB_CLONE_HOST` (optional) is the host of the repository page's clone URL
 //! `lore://<host>/<name>`; unset, the page shows none, and a value that is not a bare host fails `init`.
 //! `LOREHUB_PUBLIC_CLIENT_ID` (optional, blank = unset) is the anonymous client: a repository is public
-//! when that client holds `public-viewer` (lore's role for it, read and presign only) on it, which the
+//! when that client holds `public-viewer` (lorehub's role for it, read and presign only) on it, which the
 //! repository's Access tab sets and the Repositories table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
 //! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
 //! The user op `lorehub.publicList` (`auth = "none"`, the gateway's API key only) pages the granted
@@ -60,7 +60,7 @@
 //! (`default_role.rs`); a user who holds a global role there keeps it. Set, `start` checks the kind
 //! declares it and the `/readyz` check `lorehub-default-role` is red while it does not.
 //!
-//! Every `lore.*` event is also a `lorehub.events` row written in its transaction (`event_log.rs`),
+//! Every `lorehub.*` event is also a `lorehub.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
 //! `scheduler.fired{lorehub-events-prune}` deletes the rows older than 90 days and the expired
 //! repository intents that have no pending row (`prune.rs`).
@@ -208,7 +208,7 @@ const PUBLIC_CLIENT_VAR: &str = "LOREHUB_PUBLIC_CLIENT_ID";
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
 
-/// The lore module. It serves the `lorehubapi::User` ops (`user.rs`), mounts `lore.user.v1`
+/// The lorehub module. It serves the `lorehubapi::User` ops (`user.rs`), mounts `lore.user.v1`
 /// (`grpc.rs`) and serves `lorehubapi::Revisions` on the internal edge.
 pub struct Lorehub {
     env: Env,

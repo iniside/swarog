@@ -1,4 +1,4 @@
-//! Merged detection: `lorehub.branch_pushed` deliveries and merge-check passes over the fake lore.
+//! Merged detection: `lorehub.branch_pushed` deliveries and merge-check passes over the fake lorehub.
 //! The passes of these tests run one at a time (`PASSES`): a pass claims every due row, and a row
 //! of another test's repository only backs off, since the fake answers Unavailable for it.
 
@@ -15,7 +15,7 @@ async fn push(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, previo
     push_by(f, pool, repository, branch, previous_head, head, None).await;
 }
 
-/// A push `pushed_by` names, as lore's push hint does.
+/// A push `pushed_by` names, as lorehub's push hint does.
 pub(super) async fn push_by(
     f: &Fixture,
     pool: &PgPool,
@@ -28,7 +28,7 @@ pub(super) async fn push_by(
     deliver_push(f, pool, (repository, branch), (previous_head, head), pushed_by, false).await;
 }
 
-/// A new branch's first push, as lore marks it with `first_push`.
+/// A new branch's first push, as lorehub marks it with `first_push`.
 pub(super) async fn first_push_by(
     f: &Fixture,
     pool: &PgPool,
@@ -161,7 +161,7 @@ async fn db_now(pool: &PgPool) -> f64 {
     sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::float8").fetch_one(pool).await.unwrap()
 }
 
-/// A merge request from `source` into `target` by a new author, the fake lore answering for
+/// A merge request from `source` into `target` by a new author, the fake lorehub answering for
 /// `repository`; its source re-check is still queued.
 async fn create_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
     let author = user();
@@ -171,7 +171,7 @@ async fn create_request(f: &Fixture, repository: &str, source: &str, target: &st
     create_plain(f, &author, repository, source, target).await.unwrap()
 }
 
-/// An open merge request from `source` into `target`, the fake lore answering for `repository`; its
+/// An open merge request from `source` into `target`, the fake lorehub answering for `repository`; its
 /// source re-check and the target check that queues have run, and the fake's calls are cleared.
 pub(super) async fn open_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
     let mr = create_request(f, repository, source, target).await;
@@ -517,7 +517,7 @@ async fn an_invalid_answer_drops_the_check_and_any_other_failure_retries_it() {
     .await;
 }
 
-/// A worker whose lease ran out while it waited on lore: another pass reclaims the row, and the first
+/// A worker whose lease ran out while it waited on lorehub: another pass reclaims the row, and the first
 /// one's answer, whether a walk, a failure to back off or an Invalid to drop, touches nothing.
 #[tokio::test]
 async fn a_worker_whose_lease_ran_out_cannot_delete_or_delay_the_reclaimed_check() {
@@ -749,7 +749,7 @@ async fn a_source_with_no_head_or_deleted_keeps_the_stored_head() {
     .await;
 }
 
-/// A re-check of a merge request that is gone asks lore nothing, drops its row and queues no target check.
+/// A re-check of a merge request that is gone asks lorehub nothing, drops its row and queues no target check.
 #[tokio::test]
 async fn a_source_recheck_of_a_missing_request_drops_the_row() {
     let Some(pool) = test_pool().await else { return };

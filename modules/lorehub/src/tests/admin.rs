@@ -1,5 +1,5 @@
 //! The admin provider: its manifest, the Repositories page's tiles, table and counter read from
-//! lore's tables, the New repository action against the fake loreserver, and the Server instance
+//! lorehub's tables, the New repository action against the fake loreserver, and the Server instance
 //! page's three panels.
 
 use super::bridge_config::{bridge_vars, config_of};
@@ -244,7 +244,7 @@ async fn provider_on(fake: &FakeLore) -> LorehubAdmin {
     provider_over(fake, lazy_pool()).await
 }
 
-/// `provider_on` reading lore's tables through `pool`.
+/// `provider_on` reading lorehub's tables through `pool`.
 async fn provider_over(fake: &FakeLore, pool: PgPool) -> LorehubAdmin {
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
@@ -1652,7 +1652,7 @@ struct RoleAuthz {
     refuse: Option<Error>,
     writes: Mutex<Vec<String>>,
     held: Mutex<Vec<(String, String, Option<String>)>>,
-    /// Each principal's global role on lore before any checked global write, read over `held`
+    /// Each principal's global role on lorehub before any checked global write, read over `held`
     /// under [`GLOBAL`].
     globals: Vec<(Principal, String)>,
 }
@@ -1926,7 +1926,7 @@ fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
-/// The roles lore declares, as authz lists them by name, plus authz's creator with the full catalog.
+/// The roles lorehub declares, as authz lists them by name, plus authz's creator with the full catalog.
 fn lore_roles() -> Vec<(String, Vec<String>)> {
     let mut roles: Vec<(String, Vec<String>)> =
         PRESET_ROLES.iter().map(|(name, actions)| (name.to_string(), strings(actions))).collect();

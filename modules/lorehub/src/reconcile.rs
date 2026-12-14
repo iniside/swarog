@@ -164,7 +164,7 @@ pub(crate) type Heads = BTreeMap<BranchKey, Vec<u8>>;
 
 /// [`reconcile_within`], also answering the heads of the read it committed; `None` with
 /// [`Reconciled::Absent`]. Each try reads, after Lore's listing and with no transaction open, the
-/// heads lore holds (only a reconcile writes them, so the generation bump that commits the try
+/// heads lorehub holds (only a reconcile writes them, so the generation bump that commits the try
 /// proves them current) and walks each changed head's first-parent line for its event
 /// ([`walk`]), all tries sharing one [`Budget`] and the walks already made.
 pub(crate) async fn reconcile_listing(
@@ -233,7 +233,7 @@ pub(crate) async fn reconcile_listing(
     anyhow::bail!("lorehub: another reconcile moved the repository's generation under {TRIES} reads of Lore")
 }
 
-/// What lore held of a repository before a try's transaction: each branch's head, and whether no
+/// What lorehub held of a repository before a try's transaction: each branch's head, and whether no
 /// reconcile committed for it yet (the try is then `seeded` and walks nothing).
 struct Known {
     heads: BTreeMap<BranchKey, Vec<u8>>,
@@ -268,7 +268,7 @@ async fn read_default_branch(reads: &dyn LoreReads, repository: &RepositoryId, d
     }
 }
 
-/// A branch, the head lore held for it before the try (`None` for a branch new to lore) and the
+/// A branch, the head lorehub held for it before the try (`None` for a branch new to lorehub) and the
 /// head Lore lists.
 type WalkKey = (BranchKey, Option<Vec<u8>>, Vec<u8>);
 

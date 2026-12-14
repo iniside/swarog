@@ -59,7 +59,7 @@ pub(crate) struct DefaultRole {
     role: Option<String>,
     write: Arc<dyn AuthzWrite>,
     /// lorehub's own kind and roles declaration (`lorehub-catalog`): until it lands, an unknown role may
-    /// be one lore has not declared yet, so the delivery fails and is retried instead.
+    /// be one lorehub has not declared yet, so the delivery fails and is retried instead.
     catalog: Arc<CatalogState>,
 }
 
@@ -82,7 +82,7 @@ impl DefaultRole {
     }
 
     /// Grants the role to `user_id` unless it holds a global role on the kind. Ok also for a
-    /// user deleted since (nothing to grant to), and for a role the kind lacks once lore's roles
+    /// user deleted since (nothing to grant to), and for a role the kind lacks once lorehub's roles
     /// are declared (logged; the readiness check is red). Every other error fails the delivery.
     async fn grant(&self, user_id: &str) -> Result<(), Error> {
         let Some(role) = &self.role else {

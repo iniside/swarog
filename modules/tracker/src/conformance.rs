@@ -38,7 +38,7 @@ const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebacke
 const NO_PROJECT: &str = "not-a-project";
 
 /// A Lore repository id (its authz resource) has exactly this many lowercase hex bytes; tracker
-/// keeps its own copy, since it may not import lore.
+/// keeps its own copy, since it may not import lorehub.
 #[doc(hidden)]
 pub const ID_HEX_BYTES: usize = 32;
 

@@ -1,6 +1,6 @@
 //! The Lore portal: a server-rendered web front (a backend for the browser) where a
 //! signed-in user browses the Lore repositories they may read. A standalone binary outside
-//! Swarog's fleets: it reaches Swarog only over the public OIDC endpoints and the gateway's lore
+//! Swarog's fleets: it reaches Swarog only over the public OIDC endpoints and the gateway's lorehub
 //! user ops (JSON over HTTP), and loreserver only over gRPC, and depends on no workspace crate
 //! but `lore-wire` and shared/ crates (`lorefragment`; archcheck rule 24).
 //! The browser never holds a token; pages are minijinja templates rendered here.

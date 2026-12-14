@@ -67,7 +67,7 @@ pub(crate) struct BridgeConfig {
     pub(crate) tls: Option<Tls>,
     pub(crate) client_id: String,
     pub(crate) client_secret: Secret,
-    /// lore's `LORE_AUDIENCE`, the audience the service token is minted for.
+    /// lorehub's `LORE_AUDIENCE`, the audience the service token is minted for.
     pub(crate) audience: String,
     pub(crate) sweep: Duration,
 }
@@ -124,7 +124,7 @@ fn platform_trust(provider: Arc<CryptoProvider>) -> anyhow::Result<Arc<dyn Serve
     Ok(Arc::new(rustls_platform_verifier::Verifier::new(provider)?))
 }
 
-/// The bridge config from `env`, or `None` when none of its variables is set. `server` is lore's
+/// The bridge config from `env`, or `None` when none of its variables is set. `server` is lorehub's
 /// resource server, whose audience the service token is minted for.
 pub(crate) fn config(
     env: &dyn Fn(&str) -> Option<OsString>,

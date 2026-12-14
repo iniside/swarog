@@ -1,4 +1,4 @@
-//! `lorehubapi` — the lore module's PURE, transport-free contract under the `lore` prefix: the
+//! `lorehubapi` — the lorehub module's PURE, transport-free contract under the `lorehub` prefix: the
 //! wire-only [`Revisions`] capability, which reads a Lore repository's branches and history from
 //! loreserver for a trusted peer, and the client-facing [`User`] capability, which lists,
 //! creates and deletes the caller's repositories, manages their members, protects their branches, sets their visibility, reads their locks and names the users in their history. `#[rpc]` generates their transport-free surface
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod reasons;
 
-/// The authz kind lore declares: a repository is a resource of it, named by its 32-character id.
+/// The authz kind lorehub declares: a repository is a resource of it, named by its 32-character id.
 pub const AUTHZ_KIND: &str = "lorehub";
 
 /// The action on an [`AUTHZ_KIND`] resource that allows reading the repository.
@@ -65,21 +65,21 @@ pub const MAX_USER_IDS: usize = 256;
 /// empty or longer one is Invalid.
 pub const MAX_BRANCH_NAME_BYTES: usize = 1000;
 
-/// A repository the caller can read, with the lore actions it holds there and what lore keeps
+/// A repository the caller can read, with the lorehub actions it holds there and what lorehub keeps
 /// about it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repository {
     /// 32 lowercase hex characters.
     pub id: String,
     pub name: String,
-    /// The caller's lore actions on the repository, global and on it, in catalog order.
+    /// The caller's lorehub actions on the repository, global and on it, in catalog order.
     pub actions: Vec<String>,
     /// The description given to [`User::create`]; `None` for a repository created another way
     /// (Lore's CLI, the admin page).
     pub description: Option<String>,
     /// The default branch's name as [`User::create`] made it; `None` as for `description`.
     pub default_branch: Option<String>,
-    /// When lore's event bridge last heard a push on Lore's notification stream, RFC3339 in UTC;
+    /// When lorehub's event bridge last heard a push on Lore's notification stream, RFC3339 in UTC;
     /// `None` before the first push it heard, and always without the bridge. A push made while
     /// the bridge's stream was down is not counted.
     pub last_push_at: Option<String>,
@@ -115,10 +115,10 @@ pub struct Created {
 pub enum Visibility {
     /// Anyone can browse it.
     Public,
-    /// Only its members can: `public` was not asked, or making it public failed (lore logs why).
+    /// Only its members can: `public` was not asked, or making it public failed (lorehub logs why).
     Private,
     /// Making it public lost its answer and reading the grant back failed, so it may be either
-    /// (lore logs why).
+    /// (lorehub logs why).
     Unknown,
 }
 
@@ -160,13 +160,13 @@ pub struct UserProfiles {
     pub users: Vec<UserProfile>,
 }
 
-/// A file lock Lore holds, as lore's event bridge last saw it.
+/// A file lock Lore holds, as lorehub's event bridge last saw it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lock {
     /// The repository's id, 32 lowercase hex characters.
     pub repository: String,
     pub repository_name: String,
-    /// The locked branch's name; empty when lore knows no live branch of the lock's branch id.
+    /// The locked branch's name; empty when lorehub knows no live branch of the lock's branch id.
     pub branch: String,
     pub path: String,
     /// The user id Lore names as the holder: the user id for a lock a user took, any string
@@ -216,9 +216,9 @@ pub struct MergedHeads {
     pub truncated: bool,
 }
 
-/// A Lore repository's branches and history, read from loreserver with lore's service token.
+/// A Lore repository's branches and history, read from loreserver with lorehub's service token.
 /// Wire-only: no `Identity`, no `#[http]`. Without a configured loreserver every method is
-/// Unavailable, and so is a loreserver that cannot be reached or refuses lore's token.
+/// Unavailable, and so is a loreserver that cannot be reached or refuses lorehub's token.
 #[rpc(prefix = "lorehub")]
 #[async_trait]
 pub trait Revisions: Send + Sync {
@@ -261,7 +261,7 @@ pub trait Revisions: Send + Sync {
 #[async_trait]
 pub trait User: Send + Sync {
     /// One page of the granted repositories the caller can read, each with the caller's actions
-    /// there and the fields of [`Repository`] lore keeps in its own tables, read in one query; the
+    /// there and the fields of [`Repository`] lorehub keeps in its own tables, read in one query; the
     /// last pusher's handle comes from one accounts lookup per page; when that lookup fails the
     /// page still answers, every `last_push_handle` `None`.
     /// An empty `cursor` starts at the first page; `limit` 0 is Invalid, a larger one is clamped
@@ -271,7 +271,7 @@ pub trait User: Send + Sync {
     async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
 
     /// One page of the granted repositories anyone may read without signing in: those on which
-    /// lore's anonymous client (`LOREHUB_PUBLIC_CLIENT_ID`) holds `read`, with the fields and the
+    /// lorehub's anonymous client (`LOREHUB_PUBLIC_CLIENT_ID`) holds `read`, with the fields and the
     /// paging of [`User::list`]; `actions` is empty and `last_push_by` `None` in every row, so a
     /// visitor sees the pusher's handle, never the user id. Needs no identity, only the gateway's
     /// API key. With no anonymous client configured the page is empty.
@@ -279,7 +279,7 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn public_list(&self, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
 
-    /// Creates a repository on loreserver with a default branch `main`; the caller needs lore's
+    /// Creates a repository on loreserver with a default branch `main`; the caller needs lorehub's
     /// global `create-repo` (else Forbidden) and becomes its creator. `public` also makes it
     /// readable without signing in; with no anonymous client configured `public` is Invalid and
     /// nothing is created. A name loreserver already holds is Conflict, one it refuses Invalid
@@ -359,12 +359,12 @@ pub trait User: Send + Sync {
            path_args(repository = "id"))]
     async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error>;
 
-    /// One page of the locks held in `repository`, as lore's event bridge last saw them; `branch`
+    /// One page of the locks held in `repository`, as lorehub's event bridge last saw them; `branch`
     /// empty is every branch, else the live branches of that name only. A repository the caller
     /// cannot read is NotFound; a `branch` over [`MAX_BRANCH_NAME_BYTES`] or holding a NUL is
     /// Invalid [`reasons::MALFORMED_BRANCH`]. Each owner's handle comes from one accounts lookup
     /// per page; when it fails the page still answers, every `owner_handle` empty. Without the
-    /// bridge (`LORE_GRPC_URL` unset) lore holds no locks, so the op answers Unavailable rather
+    /// bridge (`LORE_GRPC_URL` unset) lorehub holds no locks, so the op answers Unavailable rather
     /// than an empty page. An empty `cursor` starts at the first page; `limit` 0 is Invalid, a
     /// larger one is clamped to 100.
     #[http(verb = "POST", path = "/lorehub/repositories/{id}/locks/list", auth = "user", success = 200,
@@ -385,7 +385,7 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error>;
 
-    /// [`User::locks`] for anyone who may read `repository` without signing in: lore's anonymous
+    /// [`User::locks`] for anyone who may read `repository` without signing in: lorehub's anonymous
     /// client (`LOREHUB_PUBLIC_CLIENT_ID`) must hold `read` there, else NotFound, as it is with no
     /// anonymous client configured. Needs no identity, only the gateway's API key. Each lock's
     /// `owner_id` is empty: a signed-out reader gets the owner's handle, never the user id.

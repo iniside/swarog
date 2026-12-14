@@ -326,7 +326,7 @@ impl Review<'_> {
     }
 
     /// Replaces the merge rules of `repository` by `rules` (its `revision` is ignored) when the stored revision is
-    /// still `revision`, the one the form showed; Conflict otherwise (`review.setRules`, lore admin or owner).
+    /// still `revision`, the one the form showed; Conflict otherwise (`review.setRules`, lorehub admin or owner).
     pub(crate) async fn set_rules(&self, repository: &str, rules: &RepositoryRules, revision: i64) -> Result<RepositoryRules, OpError> {
         let path = format!("review/repositories/{}/rules", super::encode_segment(repository)?);
         let body = serde_json::json!({

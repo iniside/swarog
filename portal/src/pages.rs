@@ -131,7 +131,7 @@ struct RepositoryRow {
     description: String,
     default_branch: String,
     public: bool,
-    /// "6 min ago"; none when lore heard no push there.
+    /// "6 min ago"; none when lorehub heard no push there.
     pushed: Option<String>,
     pushed_by: Option<String>,
     locks: Option<u32>,
@@ -197,7 +197,7 @@ pub(crate) fn repositories(
     }
 }
 
-/// Unix milliseconds of an RFC3339 UTC time as lore writes it (`2026-12-10T08:00:00.123456Z`);
+/// Unix milliseconds of an RFC3339 UTC time as lorehub writes it (`2026-12-10T08:00:00.123456Z`);
 /// none for any other shape.
 pub(crate) fn rfc3339_ms(text: &str) -> Option<u64> {
     let b = text.as_bytes();
@@ -259,7 +259,7 @@ pub(crate) struct RepoView {
     access_tone: &'static str,
     /// The caller lacks `write` there: the header draws the Read only chip.
     pub(crate) read_only: bool,
-    /// The locks held there as lore last saw them, the Locks tab's count; none without the bridge.
+    /// The locks held there as lorehub last saw them, the Locks tab's count; none without the bridge.
     pub(crate) locks: Option<u32>,
     /// The open merge requests the Merge requests tab counts; none when unknown (no session, or the read failed).
     pub(crate) merge_requests: Option<i64>,

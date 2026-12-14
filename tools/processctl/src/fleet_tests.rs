@@ -303,7 +303,7 @@ fn split_gateway_grpc_origin_is_lore_svc_http_port() {
     }
 }
 
-/// gateway-svc reaches lore's user ops at lorehub-svc's own edge port in every flavor, so a
+/// gateway-svc reaches lorehub's user ops at lorehub-svc's own edge port in every flavor, so a
 /// dropped or moved `LOREHUB_EDGE_ADDR` goes red here rather than as a gateway-svc that dials
 /// nothing (or another svc) in a split proof.
 #[test]
@@ -412,10 +412,10 @@ fn provider_allowlists_match_the_accounts_provider_keys() {
 
 /// Both topologies declare the one Lore resource server in both flavors: lorehub-svc and the
 /// monolith carry the pinned `LORE_*` pair, which `authzapi::ResourceServer::validate` accepts
-/// (lore's `init` fails on a pair it refuses), and an ambient `LORE_*` reaches neither.
+/// (lorehub's `init` fails on a pair it refuses), and an ambient `LORE_*` reaches neither.
 /// accounts-svc gets authz-svc's edge address and no `deps` entry, since authz-svc depends on
 /// accounts-svc. A key dropped from either builder, or a pair the validator refuses, fails here.
-/// Both also carry the pinned `LORE_LOGIN_AUDIENCE`, which lore's `migrate` requires, and lorehub-svc
+/// Both also carry the pinned `LORE_LOGIN_AUDIENCE`, which lorehub's `migrate` requires, and lorehub-svc
 /// waits on accounts-svc and dials its edge for the token verifier and the user directory.
 #[test]
 fn lore_resource_server_env_in_both_topologies() {
@@ -471,7 +471,7 @@ fn lore_resource_server_env_in_both_topologies() {
     }
 }
 
-/// The lore event bridge runs only in the `Proof` flavor, in both topologies, at the fake
+/// The lorehub event bridge runs only in the `Proof` flavor, in both topologies, at the fake
 /// loreserver `tools/splitproof` serves, and an ambient value reaches no flavor: a `Development`
 /// fleet dialing a fake nobody serves would fail its sweeps.
 #[test]
@@ -504,8 +504,8 @@ fn lore_bridge_env_only_in_the_proof_flavor() {
     }
 }
 
-/// lore's anonymous client is configured only in the `Proof` flavor, in both topologies, so
-/// `tools/splitproof`'s [LP4]/[LP6] reach lore's public branch; an ambient value reaches no flavor.
+/// lorehub's anonymous client is configured only in the `Proof` flavor, in both topologies, so
+/// `tools/splitproof`'s [LP4]/[LP6] reach lorehub's public branch; an ambient value reaches no flavor.
 #[test]
 fn lore_public_client_only_in_the_proof_flavor() {
     let key = "LOREHUB_PUBLIC_CLIENT_ID";

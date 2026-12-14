@@ -455,7 +455,7 @@ pub const PAGE_MAP: &[Page] = &[
 
 const NO_LORE: &str = "the lore module draws no such page or action yet";
 
-/// Not built: lore grants are edited on the authz page (lore roadmap step 9a).
+/// Not built: lorehub grants are edited on the authz page (lore roadmap step 9a).
 const NO_LORE_PERMISSIONS: &str = "not built: lore grants are edited on the Access control page (lore roadmap 9a)";
 
 /// No player-side Lore page exists or is planned.

@@ -32,7 +32,7 @@ const REPO: &str = "0123456789abcdef0123456789abcdef";
 /// A repository the one `lorehub.list` page does not hold.
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
 const BOB: &str = "user-bob";
-/// An owner id no user account has: lore sends no handle for it.
+/// An owner id no user account has: lorehub sends no handle for it.
 const OPERATOR: &str = "operator-7";
 
 struct Fixture {

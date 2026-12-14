@@ -6,7 +6,7 @@
 //!
 //! A lock's resource is built as Lore's CLI builds it (`lore-revision`'s
 //! `assemble_resource_for_path`, called with the relative path): the branch id, the blake3 hash of
-//! the path's bytes and the path itself as the description. The lore bridge keeps that description
+//! the path's bytes and the path itself as the description. The lorehub bridge keeps that description
 //! as a lock's path, so the path the pages show and the one sent here are one form. Paths arrive
 //! here as the pages route them; a leading `/` is dropped, as Lore's relative paths have none.
 

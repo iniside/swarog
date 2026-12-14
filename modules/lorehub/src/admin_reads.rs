@@ -1,7 +1,7 @@
-//! The SQL the lore pages read: the Repositories tiles, table, nav counter and search, a
+//! The SQL the lorehub pages read: the Repositories tiles, table, nav counter and search, a
 //! repository's page head, Branches tab and Protection form, the Locks tables, and the Events
-//! timelines and counts, all from lore's own tables. Each function is one statement on the caller's connection and writes
-//! nothing (the provider writes no lore table). Times and ages come from the database clock.
+//! timelines and counts, all from lorehub's own tables. Each function is one statement on the caller's connection and writes
+//! nothing (the provider writes no lorehub table). Times and ages come from the database clock.
 
 use lorehubevents::{BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED};
 use sqlx::{PgConnection, Row};

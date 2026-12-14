@@ -78,7 +78,7 @@ impl UserAuthz {
         self.on.lock().unwrap().get(&(principal.to_string(), to_hex(id))).cloned()
     }
 
-    /// The `public-viewer` role as lore declares it.
+    /// The `public-viewer` role as lorehub declares it.
     fn declares_public_viewer(&self) {
         let actions = PUBLIC_ACTIONS.iter().map(|action| action.to_string()).collect();
         *self.roles.lock().unwrap() = vec![RoleInfo { name: PUBLIC_ROLE.into(), actions }];
@@ -714,7 +714,7 @@ async fn a_public_create_answered_before_its_registration_stays_private() {
     assert_eq!(stored_name(&t.pool, &id).await, None, "loreserver never registered it");
 }
 
-/// The user loses `create-repo` between the op's check and loreserver's callback: lore's
+/// The user loses `create-repo` between the op's check and loreserver's callback: lorehub's
 /// `register` refuses as the user, and loreserver passes that refusal on.
 #[tokio::test]
 async fn a_create_the_registry_callback_refuses_is_forbidden() {
@@ -830,7 +830,7 @@ async fn a_repeated_delete_refreshes_the_intent() {
     assert_eq!(t.fake.state.lock().unwrap().deleted.len(), 2, "each delete reaches loreserver");
 }
 
-/// The user loses `owner` between the op's check and loreserver's callback: lore's
+/// The user loses `owner` between the op's check and loreserver's callback: lorehub's
 /// `unregister` refuses as the user although the bridge itself holds `owner`.
 #[tokio::test]
 async fn a_delete_the_registry_callback_refuses_is_forbidden() {
@@ -1043,7 +1043,7 @@ fn anonymous_roles(t: &Ops, id: &RepositoryId) -> Vec<String> {
     checked.iter().filter(|(on, held_by, ..)| *on == to_hex(id) && *held_by == anonymous).map(|(.., role)| role.clone()).collect()
 }
 
-/// A granted repository `p1` owns, with `public-viewer` declared as lore declares it.
+/// A granted repository `p1` owns, with `public-viewer` declared as lorehub declares it.
 async fn owned(t: &Ops) -> RepositoryId {
     t.authz.declares_public_viewer();
     let id = fresh_id(&t.pool).await;

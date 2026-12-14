@@ -92,7 +92,7 @@ pub(super) const REDIRECT_URI: &str = "http://127.0.0.1:9/oc/callback";
 /// A redirect URI on the same host that no client registers.
 const FOREIGN_REDIRECT_URI: &str = "http://127.0.0.1:9/oc/elsewhere";
 /// L's audience, which the gateway's verifier does not accept: a client's login audience, never
-/// a web one. Not lore's `LORE_AUDIENCE` env, the web audience of its resource server, which an
+/// a web one. Not lorehub's `LORE_AUDIENCE` env, the web audience of its resource server, which an
 /// exchanged token carries.
 const LORE_CLIENT_AUDIENCE: &str = "lore";
 /// The `X-Forwarded-For` client of the pass's hosted sign-in, from TEST-NET-3 and used by no

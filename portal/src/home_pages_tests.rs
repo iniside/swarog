@@ -1,6 +1,6 @@
 //! Home end to end over the fake issuer, the fake loreserver and the fake gateway: its crumb, heading and repository
 //! count, the Review requested, Your open merge requests and Your locks panels with the reads they send, a stale lock,
-//! a locks page lore holds more of, a panel whose read fails beside the panels that render, and the sidebar's Home item.
+//! a locks page lorehub holds more of, a panel whose read fails beside the panels that render, and the sidebar's Home item.
 
 use std::net::SocketAddr;
 use std::sync::Arc;

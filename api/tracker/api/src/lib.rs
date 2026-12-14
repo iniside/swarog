@@ -247,9 +247,9 @@ pub trait User: Send + Sync {
     /// Links `project` to the Lore repository `repository` (32 lowercase hex, its authz
     /// resource), or unlinks it when `repository` is empty; any other value, or such a
     /// `shown_repository`, is Invalid. The caller needs [`ADMIN`] there (else Forbidden), and a
-    /// project the caller cannot read is NotFound. A link also needs lore's `admin` or `owner`
+    /// project the caller cannot read is NotFound. A link also needs lorehub's `admin` or `owner`
     /// on the repository, global or on it, for the caller itself (else Forbidden; Unavailable
-    /// while authz has no lore kind). `shown_repository` is the link the caller saw (empty for
+    /// while authz has no lorehub kind). `shown_repository` is the link the caller saw (empty for
     /// none): `repository` equal to it is Invalid, a link changed since is Conflict, and a
     /// repository another project links is Conflict. Whether the repository is registered is
     /// not checked.

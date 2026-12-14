@@ -2,7 +2,7 @@
 //! `testdb::DEV_ACCOUNTS_SIGNING_KEK`, and every launcher's `ACCOUNTS_OIDC_ISSUER` to its own
 //! front door. verifyctl sees testdb, processctl's fleet builders and weles's own fleet loader;
 //! none of those launchers can depend on testdb themselves. Both compose files also give the
-//! server the `LORE_LOGIN_AUDIENCE` lore's `migrate` requires.
+//! server the `LORE_LOGIN_AUDIENCE` lorehub's `migrate` requires.
 
 use std::path::{Path, PathBuf};
 
@@ -155,7 +155,7 @@ fn compose_passes_both_accounts_keys_through() {
     }
 }
 
-/// lore's `migrate` refuses an unset `LORE_LOGIN_AUDIENCE`, so both compose files give the
+/// lorehub's `migrate` refuses an unset `LORE_LOGIN_AUDIENCE`, so both compose files give the
 /// server one: compose.yaml defaults it, compose.dev.yaml pins it.
 #[test]
 fn compose_files_give_the_server_the_lore_login_audience() {

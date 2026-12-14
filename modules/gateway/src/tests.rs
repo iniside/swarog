@@ -657,7 +657,7 @@ async fn jwt_verifier_refuses_a_wrong_aud_iss_kid_or_signature() {
     }
 }
 
-/// The Lore portal calls the lore user ops with its signed-in user's login token, minted for the
+/// The Lore portal calls the lorehub user ops with its signed-in user's login token, minted for the
 /// portal's confidential client: the verifier knows no client kind (signature, `iss`, `aud`
 /// `swarog` and revocations only), so such a token is a user's like any other.
 #[tokio::test]

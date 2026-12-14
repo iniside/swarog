@@ -24,7 +24,7 @@ const NUMERIC: u32 = 5;
 /// `LoreMetadataType::String`: UTF-8, not terminated.
 const STRING: u32 = 6;
 
-/// What lore reads of a revision's metadata; a key the blob lacks, or holds under a type lore does
+/// What lorehub reads of a revision's metadata; a key the blob lacks, or holds under a type lorehub does
 /// not read for it, is `None`. `created_by` and `committed_by` are as the Lore client wrote
 /// them: declared, never verified.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

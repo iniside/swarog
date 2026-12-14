@@ -93,7 +93,7 @@ async fn locks_pages_a_repositorys_locks_oldest_first_with_names_handles_and_sta
 }
 
 /// `branch` keeps the locks of the live branches of that name; empty keeps every lock, one on a
-/// branch lore knows no name for with an empty branch.
+/// branch lorehub knows no name for with an empty branch.
 #[tokio::test]
 async fn locks_filters_by_branch_name() {
     let Some(t) = lock_ops().await else { return };

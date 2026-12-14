@@ -1,6 +1,6 @@
-//! The `lore` control-plane provider: the Lore section's Repositories, Locks, Events, Server
-//! instance and Billing pages. Tables come from lore's own schema; every write goes to loreserver
-//! (the provider writes no lore table) and its result comes back through the event bridge.
+//! The `lorehub` control-plane provider: the Lore section's Repositories, Locks, Events, Server
+//! instance and Billing pages. Tables come from lorehub's own schema; every write goes to loreserver
+//! (the provider writes no lorehub table) and its result comes back through the event bridge.
 //!
 //! Loreserver is reached over one lazily built client of the provider's own, on the bridge's
 //! token cache: only the token is shared, the bridge's leader runs keep their own client. With
@@ -123,7 +123,7 @@ pub(crate) const PARAM_BRANCH: &str = "branch";
 pub(crate) const REPO_PROTECTION_SAVE: &str = "repo.protection.save";
 pub(crate) const FIELD_BRANCH: &str = "branch";
 pub(crate) const FIELD_PROTECTED: &str = "protected";
-/// Reasons a user op answers, part of the lore contract.
+/// Reasons a user op answers, part of the lorehub contract.
 pub(crate) use lorehubapi::reasons::{
     NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD, SEVERAL_BRANCHES,
     VISIBILITY_CHANGED,
@@ -163,14 +163,14 @@ pub(crate) const UNKNOWN_USER_NAME: &str = "a deleted user";
 pub(crate) const UNKNOWN_CLIENT_NAME: &str = "a deleted service client";
 
 /// The user page's Repositories tab with its count, its Add Repository tool and each row's
-/// Change role and Remove: the lore grants of the user, written as the Access tab writes them.
+/// Change role and Remove: the lorehub grants of the user, written as the Access tab writes them.
 pub(crate) const TAB_REPOSITORIES: &str = "repositories";
 pub(crate) const USER_REPOS: &str = "user.repos";
 pub(crate) const USER_REPOS_COUNT: &str = "user.repos.count";
 pub(crate) const USER_REPO_ADD: &str = "user.repos.add";
 pub(crate) const USER_REPO_CHANGE: &str = "user.repos.change";
 pub(crate) const USER_REPO_REMOVE: &str = "user.repos.remove";
-/// The tab's "Can create repositories" panel and its switch: the user's global role on lore,
+/// The tab's "Can create repositories" panel and its switch: the user's global role on lorehub,
 /// [`REPO_CREATOR_ROLE`] or none, written through authz's checked global grant and revoke.
 pub(crate) const USER_REPO_CREATOR: &str = "user.repos.creator";
 pub(crate) const USER_REPO_CREATOR_SET: &str = "user.repos.creator.set";
@@ -179,10 +179,10 @@ pub(crate) const FIELD_CAN_CREATE: &str = "can_create";
 /// The switch form's hidden copy of the global role the form showed: empty for none, else
 /// [`REPO_CREATOR_ROLE`].
 pub(crate) const HIDDEN_SHOWN: &str = "shown";
-/// The switch on a user whose global role on lore is another than [`REPO_CREATOR_ROLE`].
+/// The switch on a user whose global role on lorehub is another than [`REPO_CREATOR_ROLE`].
 pub(crate) const GLOBAL_ROLE_MANAGED: &str =
     "This user's global role on lorehub is managed on the Access control page; change it there.";
-/// The switch after the user's global role on lore changed since the form was shown.
+/// The switch after the user's global role on lorehub changed since the form was shown.
 pub(crate) const GLOBAL_ROLE_CHANGED: &str = "This user's global role on lorehub changed since the tab was shown; \
      reload the tab and try again.";
 /// The Access tab's Visibility panel, a one-row table whose row offers the one action that
@@ -419,7 +419,7 @@ impl LorehubAdmin {
         Ok(repos_body(rows, total, &anonymous))
     }
 
-    /// Creates a repository on loreserver under two fresh random ids; lore's row appears once
+    /// Creates a repository on loreserver under two fresh random ids; lorehub's row appears once
     /// loreserver registers it and the bridge's next reads see it.
     async fn create(&self, input: &BTreeMap<String, String>) -> Result<InvokeOutcome, Error> {
         let lore = self.lore()?;
@@ -612,7 +612,7 @@ impl LorehubAdmin {
     }
 
     /// The Access table: every principal holding a role on this repository, a page of them with
-    /// the lore actions their role gives there.
+    /// the lorehub actions their role gives there.
     async fn access(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let (id, _) = self.detail(req.entity.as_ref()).await?;
         let after = req.cursor.as_deref().map(parse_access_cursor).transpose()?;
@@ -756,7 +756,7 @@ impl LorehubAdmin {
         }
     }
 
-    /// Every lore grant of `principal` by resource, read across authz's pages; never a global role.
+    /// Every lorehub grant of `principal` by resource, read across authz's pages; never a global role.
     async fn grants_of(&self, principal: &Principal) -> Result<BTreeMap<String, String>, Error> {
         let mut grants = BTreeMap::new();
         let mut cursor = None;
@@ -792,7 +792,7 @@ impl LorehubAdmin {
         Ok(name.unwrap_or_else(|| unknown_repository(resource)))
     }
 
-    /// The user's Repositories tab: a page of the user's lore grants in authz's resource order,
+    /// The user's Repositories tab: a page of the user's lorehub grants in authz's resource order,
     /// each with its repository's name, or [`UNKNOWN_REPOSITORY`] and the short id.
     async fn user_repos(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let principal = user_of(req.entity.as_ref())?;
@@ -890,7 +890,7 @@ impl LorehubAdmin {
         Ok(done(format!("{what}: {} on {repo}.", role_label(&role))))
     }
 
-    /// The user's global role on lore, as authz answers it.
+    /// The user's global role on lorehub, as authz answers it.
     async fn global_role_of(&self, principal: &Principal) -> Result<Option<String>, Error> {
         self.access.query.global_role(principal.clone(), AUTHZ_KIND.into()).await
     }
@@ -901,7 +901,7 @@ impl LorehubAdmin {
         Ok(can_create_body(global.as_deref()))
     }
 
-    /// The switch's form, preset to the user's global role on lore and carrying it; Invalid
+    /// The switch's form, preset to the user's global role on lorehub and carrying it; Invalid
     /// while the user holds another global role, which the switch never replaces.
     async fn prepare_can_create(&self, req: &PrepareCall) -> Result<Then, Error> {
         let principal = user_of(req.entity.as_ref())?;
@@ -913,7 +913,7 @@ impl LorehubAdmin {
         Ok(Then::Form(can_create_form(shown.as_deref(), &name)))
     }
 
-    /// Sets or clears the user's global [`REPO_CREATOR_ROLE`] on lore through authz's checked
+    /// Sets or clears the user's global [`REPO_CREATOR_ROLE`] on lorehub through authz's checked
     /// global grant and revoke, against the global role the form showed: on from none grants it,
     /// off from [`REPO_CREATOR_ROLE`] revokes it, the shown state again writes nothing. Another
     /// global role is never replaced: a form showing one is Invalid, and one set since the form was
@@ -1409,7 +1409,7 @@ fn visibility_changed(e: Error) -> Error {
     e
 }
 
-/// Refuses Make public, as `refuse` answers the refusal, while lore's [`PUBLIC_ROLE`] is missing or
+/// Refuses Make public, as `refuse` answers the refusal, while lorehub's [`PUBLIC_ROLE`] is missing or
 /// holds an action beyond [`PUBLIC_ACTIONS`], as authz lists it now.
 pub(crate) async fn public_role_sound(query: &dyn AuthzQuery, refuse: fn(PublicRefusal) -> Error) -> Result<(), Error> {
     match public_refusal(&query.roles(AUTHZ_KIND.into()).await?) {
@@ -1641,7 +1641,7 @@ pub(crate) async fn branch_to_protect(
 
 /// A failed `BranchProtect` or `BranchUnprotect` as the admin Protection form and the user
 /// `protect` op answer it: a bridge setup error, or loreserver's PERMISSION_DENIED (`bridge`'s
-/// service client lacks lore's global admin role, an operator's fix), is Unavailable;
+/// service client lacks lorehub's global admin role, an operator's fix), is Unavailable;
 /// INVALID_ARGUMENT is answered as `invalid` answers it; anything else Unavailable.
 pub(crate) fn protect_error(e: anyhow::Error, bridge: Option<&Bridge>, invalid: fn(anyhow::Error) -> Error) -> Error {
     if is_setup_error(&e) {
@@ -2159,7 +2159,7 @@ pub(crate) fn add_user_form(roles: &[RoleInfo], repo: &str) -> FormSpec {
     access_form(vec![user, role_field(roles)], "Add", format!("Add a user to {repo}"))
 }
 
-/// Add Repository for the user `user`: a repository picked by name from lore's own table, and
+/// Add Repository for the user `user`: a repository picked by name from lorehub's own table, and
 /// one of `roles`.
 pub(crate) fn add_repository_form(roles: &[RoleInfo], user: &str) -> FormSpec {
     let repository = Field {
@@ -2170,7 +2170,7 @@ pub(crate) fn add_repository_form(roles: &[RoleInfo], user: &str) -> FormSpec {
 }
 
 /// The "Can create repositories" switch of the user `user`, preset to `shown`, the global role
-/// on lore the tab showed (none or [`REPO_CREATOR_ROLE`]), which the form carries so the write is
+/// on lorehub the tab showed (none or [`REPO_CREATOR_ROLE`]), which the form carries so the write is
 /// checked against it. Optional, as an unchecked box posts nothing.
 pub(crate) fn can_create_form(shown: Option<&str>, user: &str) -> FormSpec {
     let on = shown == Some(REPO_CREATOR_ROLE);
@@ -2509,7 +2509,7 @@ impl PublicRefusal {
     }
 }
 
-/// Why Make public is refused, from lore's `roles` as authz lists them: `None` while
+/// Why Make public is refused, from lorehub's `roles` as authz lists them: `None` while
 /// [`PUBLIC_ROLE`] is present and holds no action beyond [`PUBLIC_ACTIONS`].
 pub(crate) fn public_refusal(roles: &[RoleInfo]) -> Option<PublicRefusal> {
     let Some(role) = roles.iter().find(|r| r.name == PUBLIC_ROLE) else {
@@ -3093,7 +3093,7 @@ pub(crate) fn locks_body(mut rows: Vec<LockRow>, total: i64, repos: Option<Vec<S
     PanelBody::new(Primitive::DataTable(table))
 }
 
-/// One holder of the Access tab: its role on the repository and the lore actions that role gives
+/// One holder of the Access tab: its role on the repository and the lorehub actions that role gives
 /// there.
 #[derive(Clone, Debug)]
 pub(crate) struct AccessRow {
@@ -3385,7 +3385,7 @@ impl Provider for LorehubAdmin {
     }
 
     /// Refuses an input value over the cap first. The Access, Visibility and user Repositories
-    /// writes go to authz alone, so they run with no loreserver; every other lore write calls loreserver, so a
+    /// writes go to authz alone, so they run with no loreserver; every other lorehub write calls loreserver, so a
     /// provider with none answers it Unavailable before it looks at the action.
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, Error> {
         if !controlplane::input_within_cap(&req.input) {

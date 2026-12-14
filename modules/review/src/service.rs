@@ -66,7 +66,7 @@ impl Service {
             .ok_or_else(|| Error::invalid("missing user identity"))
     }
 
-    /// The lore actions `caller` holds on `repository`, globally or on the repository.
+    /// The lorehub actions `caller` holds on `repository`, globally or on the repository.
     pub(crate) async fn held_actions(&self, caller: &str, repository: &str) -> Result<Vec<String>, Error> {
         let principal = Principal { kind: PrincipalKind::User, id: caller.to_string() };
         let held = self

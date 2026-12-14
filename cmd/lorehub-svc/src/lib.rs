@@ -6,7 +6,7 @@
 
 use lifecycle::{Module, ProcessWiring};
 
-/// lorehub-svc hosts lore and fills its `authz` and `accounts` dependencies with `remote::Stub`s
+/// lorehub-svc hosts lorehub and fills its `authz` and `accounts` dependencies with `remote::Stub`s
 /// that dial authz-svc and accounts-svc over the QUIC edge: `Lorehub::requires` declares both and
 /// its `init` resolves the catalog, write and query capabilities under the `authz` keys, and the
 /// token verifier, the user and client directories and, with the event bridge configured, the

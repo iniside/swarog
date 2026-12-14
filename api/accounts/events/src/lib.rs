@@ -33,7 +33,7 @@ pub struct UserRegistered {
 }
 
 /// The `user.registered` topic. Consumed by `audit` (the raw ledger sink), by
-/// `wallet` (the non-guest starter grant) and by `lore` (the non-guest default global role).
+/// `wallet` (the non-guest starter grant) and by `lorehub` (the non-guest default global role).
 ///
 /// `bus::define` is not `const`, so the descriptor is a `LazyLock` static; callers
 /// pass it as `&*accountsevents::USER_REGISTERED`.

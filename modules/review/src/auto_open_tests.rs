@@ -1,5 +1,5 @@
 //! Draft auto-open: `lorehub.branch_created` and first-push `lorehub.branch_pushed` deliveries and auto-open
-//! passes over the fake lore. The
+//! passes over the fake lorehub. The
 //! passes run one at a time (`AUTO_PASSES`): a pass claims every due row, and a row of another
 //! test's repository only backs off, since each test's fake answers Unavailable for it.
 
@@ -14,7 +14,7 @@ use super::merge_checks::{first_push_by, push_by};
 
 static AUTO_PASSES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// A branch created after lore first saw its repository.
+/// A branch created after lorehub first saw its repository.
 async fn created(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, pushed_by: Option<&str>) {
     created_as(f, pool, repository, branch, pushed_by, false).await;
 }
@@ -81,7 +81,7 @@ async fn requests(f: &Fixture, repository: &str) -> Vec<MergeRequest> {
     out
 }
 
-/// A pusher who reads `repository`, the fake lore answering for it with `default` as its default
+/// A pusher who reads `repository`, the fake lorehub answering for it with `default` as its default
 /// branch.
 fn setup(f: &Fixture, repository: &str, default: Option<&str>) -> String {
     let pusher = user();

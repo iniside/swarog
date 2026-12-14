@@ -184,7 +184,7 @@ impl RevisionService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    /// A branch of the partition's repository by id, as review's `branch_head` reads it over lore
+    /// A branch of the partition's repository by id, as review's `branch_head` reads it over lorehub
     /// ([RV1]); NOT_FOUND for an id the repository does not hold.
     async fn branch_get(&self, request: Request<BranchGetRequest>) -> Answer<BranchGetResponse> {
         let partition = self.record("BranchGet", &request);
@@ -225,7 +225,7 @@ impl RevisionService for FakeLore {
 
     /// Every revision of the partition's repository as one page, newest first, when it holds the
     /// anchor, so the page also holds revisions newer than the anchor, as loreserver's may
-    /// (`RevisionListResponse`); NOT_FOUND otherwise. lore's ancestry walk reads it for [RV5].
+    /// (`RevisionListResponse`); NOT_FOUND otherwise. lorehub's ancestry walk reads it for [RV5].
     async fn revision_list(&self, request: Request<RevisionListRequest>) -> Answer<RevisionListResponse> {
         let partition = self.record("RevisionList", &request);
         let Some(revision_list_request::Start::Signature(anchor)) = request.into_inner().start else {
@@ -476,7 +476,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
 }
 
 /// Whether `bearer` is `Bearer <token>` with a service token accounts minted for the bridge's
-/// client and lore's audience under `issuer`, and the claims either way.
+/// client and lorehub's audience under `issuer`, and the claims either way.
 fn service_token(bearer: &str, issuer: &str) -> (bool, String) {
     let token = bearer.strip_prefix("Bearer ").unwrap_or_default();
     let (header, claims) = jwt_parts(token);

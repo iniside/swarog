@@ -1,5 +1,5 @@
-//! The one writer of `lorehub.events`: each `lore.*` event lore emits is also a row of that table,
-//! written in the transaction that emits it, so the admin pages read the history from lore's own
+//! The one writer of `lorehub.events`: each `lorehub.*` event lorehub emits is also a row of that table,
+//! written in the transaction that emits it, so the admin pages read the history from lorehub's own
 //! schema. `record` is the only place that emits; a test fails on an emit anywhere else in
 //! `src` (`tests/event_log.rs`).
 //!

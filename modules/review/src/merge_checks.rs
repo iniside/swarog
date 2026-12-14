@@ -6,7 +6,7 @@
 //! marks those merged with `review.merged` in one transaction under the repository's lock; the event
 //! says whether the target is the repository's default branch (`Revisions::default_branch`, false
 //! when that read fails). A claim
-//! leases its row under a claim token; the lease is renewed after every lore call, and a worker whose
+//! leases its row under a claim token; the lease is renewed after every lorehub call, and a worker whose
 //! claim another one took deletes and delays nothing. A row `create` queued re-checks the request's
 //! source head instead.
 
@@ -38,7 +38,7 @@ pub(crate) const BRANCH_PUSHED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpe
 pub(crate) const READY_CHECK: &str = "review-merge-checks";
 
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
-/// Bounds each lore call; the lease, renewed after each, outlasts one.
+/// Bounds each lorehub call; the lease, renewed after each, outlasts one.
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const LEASE: Duration = Duration::from_secs(CALL_TIMEOUT.as_secs() * 2);
 const BACKOFF_BASE: Duration = Duration::from_secs(5);
@@ -109,7 +109,7 @@ pub(crate) async fn run_pass(svc: &Service, stop: &watch::Receiver<bool>) -> Res
     Ok(outcomes)
 }
 
-/// Pushes the claim's lease out after a lore call; false once another claim took the row.
+/// Pushes the claim's lease out after a lorehub call; false once another claim took the row.
 async fn renew(svc: &Service, check: &MergeCheck) -> Result<bool, Error> {
     svc.store.delay_merge_check(&check.id, &check.claim, LEASE).await.map_err(internal)
 }
@@ -123,7 +123,7 @@ async fn finish(svc: &Service, check: &MergeCheck, outcome: Outcome) -> Result<O
     }
 }
 
-/// Whether lore answered that `branch` has no head or does not exist.
+/// Whether lorehub answered that `branch` has no head or does not exist.
 fn no_branch_head(e: &Error) -> bool {
     e.status == Status::NotFound && (e.msg == NO_HEAD || e.msg == UNKNOWN_BRANCH)
 }
@@ -350,9 +350,9 @@ async fn mark_merged(
     Ok(marked.len())
 }
 
-/// Whether the check's target is its repository's default branch, read from lore's
+/// Whether the check's target is its repository's default branch, read from lorehub's
 /// `default_branch`. A failed, timed-out or empty read is false: the merge is marked all the same and
-/// closes no tracker item, rather than waiting on lore.
+/// closes no tracker item, rather than waiting on lorehub.
 async fn is_default_branch(svc: &Service, check: &MergeCheck) -> bool {
     let asked = svc.revisions().default_branch(check.repository.clone());
     match tokio::time::timeout(CALL_TIMEOUT, asked).await {

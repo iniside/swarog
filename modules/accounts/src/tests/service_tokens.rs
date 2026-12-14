@@ -35,7 +35,7 @@ async fn mint(svc: &Service, client_id: &str, secret: &str, audience: &str) -> R
     svc.mint_service_token(client_id.to_string(), secret.to_string(), audience.to_string()).await
 }
 
-/// A client holding a global lore role gets the service token `/token` mints: of the client
+/// A client holding a global lorehub role gets the service token `/token` mints: of the client
 /// itself, for the requested audience, carrying `urc-*`, living the access TTL, and the
 /// TokenVerifier takes it for that audience as the client.
 #[tokio::test(flavor = "multi_thread")]
@@ -97,7 +97,7 @@ async fn a_deleted_client_is_refused() {
     assert_eq!((refusal.status, refusal.msg.as_str()), (Status::Unauthorized, "client refused"));
 }
 
-/// A client holding no lore role authz admits, or one authz lets only list, gets no token, so no
+/// A client holding no lorehub role authz admits, or one authz lets only list, gets no token, so no
 /// `urc-*`: `Forbidden`. An
 /// audience no resource server has is `Invalid`, as is a padded one, refused before authz.
 #[tokio::test(flavor = "multi_thread")]

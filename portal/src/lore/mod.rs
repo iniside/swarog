@@ -114,7 +114,7 @@ impl RepositoryId {
 }
 
 /// A repository the caller may read, as `lorehub.list` or `lorehub.publicList` answered it; a row whose
-/// description and default branch lore does not keep (a CLI or admin create) has them empty until
+/// description and default branch lorehub does not keep (a CLI or admin create) has them empty until
 /// `RepositoryGet` fills them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ListedRepository {
@@ -124,14 +124,14 @@ pub(crate) struct ListedRepository {
     pub(crate) default_branch: String,
     /// The anonymous client may read it too (its row says Public).
     pub(crate) public: bool,
-    /// The caller's lore actions there as `lorehub.list` answered them; empty on a row only the public
+    /// The caller's lorehub actions there as `lorehub.list` answered them; empty on a row only the public
     /// list or a repository's own record named.
     pub(crate) actions: Vec<String>,
-    /// When lore last heard a push there, RFC3339 in UTC.
+    /// When lorehub last heard a push there, RFC3339 in UTC.
     pub(crate) last_push_at: Option<String>,
     /// The handle of that push's user.
     pub(crate) last_push_handle: Option<String>,
-    /// The locks held there as lore last saw them.
+    /// The locks held there as lorehub last saw them.
     pub(crate) locks: Option<u32>,
 }
 

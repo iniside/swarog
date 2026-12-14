@@ -6,7 +6,7 @@
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
 //! re-check in it; `reopen` makes no remote call. `lorehub.branch_pushed` keeps the source heads of
 //! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
-//! A new branch's first push naming a pusher, as lore marks it on `lorehub.branch_created` (not
+//! A new branch's first push naming a pusher, as lorehub marks it on `lorehub.branch_created` (not
 //! `seeded`) or `lorehub.branch_pushed` (`first_push`), queues a draft merge request into the default
 //! branch, which the same worker opens (`auto_open`).
 //!
@@ -52,7 +52,7 @@ use tokio::task::JoinHandle;
 /// are opaque. `created_at` defaults to `clock_timestamp()` so rows written in one transaction
 /// still order by time. `viewed_files.file` is `COLLATE "C"`: the contract pages it in byte order.
 /// A `merge_checks` row walks the target's history from `head` back to `previous_head`; `head` is
-/// empty when the check reads the target's head from lore at check time. A row with a
+/// empty when the check reads the target's head from lorehub at check time. A row with a
 /// `merge_request_id` is a source re-check of that merge request, set only while its
 /// `source_pushes` is still `expected_pushes`, the count `create` stored. `source_pushes` counts
 /// every move of the source head: a forced push can move a branch back to an earlier head, so the
@@ -287,7 +287,7 @@ impl Module for Review {
         "review"
     }
 
-    /// Sync dependencies: authz answers every op, lore the heads and merged detection, accounts the
+    /// Sync dependencies: authz answers every op, lorehub the heads and merged detection, accounts the
     /// handles.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "lorehub".into(), "accounts".into()]

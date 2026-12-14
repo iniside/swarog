@@ -176,7 +176,7 @@ async fn create_key_stores_only_the_digest_once() {
 }
 
 /// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
-/// `scripts/lib/portal.sh`) names every lore and review user op, exactly the notifications `list`,
+/// `scripts/lib/portal.sh`) names every lorehub and review user op, exactly the notifications `list`,
 /// `markRead` and `markAllRead` (never `delete`) and every `accountsapi::AgentAccounts` op but
 /// `issueAgentSession`, so an op added to `lorehubapi::User`, `reviewapi::User` or `AgentAccounts` fails
 /// here instead of on a deployed portal.

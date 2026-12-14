@@ -95,7 +95,7 @@ pub(super) struct FakeState {
     pub(super) taken: Vec<String>,
     /// `RepositoryCreate` answers `PERMISSION_DENIED`, as for a client without `create-repo`.
     pub(super) deny_create: bool,
-    /// `BranchProtect` and `BranchUnprotect` answer `PERMISSION_DENIED`, as for a client without lore's
+    /// `BranchProtect` and `BranchUnprotect` answer `PERMISSION_DENIED`, as for a client without lorehub's
     /// global admin role.
     pub(super) deny_protect: bool,
     /// `BranchProtect` and `BranchUnprotect` answer `INVALID_ARGUMENT`, as for a repository id
@@ -103,7 +103,7 @@ pub(super) struct FakeState {
     pub(super) invalid_protect: bool,
     /// `Unlock` answers `NOT_FOUND`, as for a lock no longer held.
     pub(super) unlock_missing: bool,
-    /// `Unlock` answers `PERMISSION_DENIED`, as for a client without lore's global admin role.
+    /// `Unlock` answers `PERMISSION_DENIED`, as for a client without lorehub's global admin role.
     pub(super) deny_unlock: bool,
     /// `Unlock` of a resource whose hash is listed answers that code.
     pub(super) unlock_answers: Vec<(Vec<u8>, tonic::Code)>,

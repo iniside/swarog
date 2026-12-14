@@ -215,7 +215,7 @@ swarog_pin_toolchain || exit 1
 cargo build --release --locked -p server --no-default-features --features profile-lorehub
 cargo build --release --locked -p portal -p adminctl -p accountsctl -p authzctl -p apikeysctl
 
-# PostgreSQL 14+ (the lore bridge's leader lock needs it), through the built tool.
+# PostgreSQL 14+ (the lorehub bridge's leader lock needs it), through the built tool.
 pg_major="$(DATABASE_URL="$database_url" target/release/accountsctl check-db | sed -n 's/^postgres_major=//p')" \
   || die "cannot reach the database; check the database URL and that PostgreSQL accepts it"
 [ "${pg_major:-0}" -ge 14 ] 2>/dev/null || die "PostgreSQL $pg_major is older than 14"

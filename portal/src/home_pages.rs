@@ -45,14 +45,14 @@ struct HeldLock {
     path: String,
     /// The repository's name, else "unknown repository".
     repository: String,
-    /// How long it has been held ("7 h"); empty when lore sent no time.
+    /// How long it has been held ("7 h"); empty when lorehub sent no time.
     held: String,
     stale: bool,
 }
 
 #[derive(Serialize)]
 struct Locks {
-    /// "3", or "10+" when lore holds more than the page shown.
+    /// "3", or "10+" when lorehub holds more than the page shown.
     held: String,
     rows: Vec<HeldLock>,
 }

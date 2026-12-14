@@ -1,4 +1,4 @@
-//! The user-facing repository ops (`lorehubapi::User`): list, public_list (the rows lore's
+//! The user-facing repository ops (`lorehubapi::User`): list, public_list (the rows lorehub's
 //! anonymous client reads, for a visitor who is not signed in), create, delete, protect and
 //! set_visibility, the member ops of `members.rs`, the lock reads of `locks.rs` and the user names
 //! of `users.rs`. Create and
@@ -37,7 +37,7 @@ use crate::token::is_setup_error;
 
 /// The default branch every created repository starts with.
 pub(crate) const DEFAULT_BRANCH: &str = "main";
-/// Reasons a user op answers, part of the lore contract.
+/// Reasons a user op answers, part of the lorehub contract.
 pub(crate) use lorehubapi::reasons::{
     MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_USER, NAME_MISMATCH,
     NAME_TAKEN, VISIBILITY_UNCHANGED,
@@ -138,7 +138,7 @@ impl LorehubUser {
         }
     }
 
-    /// `page` as the list ops answer it: each row with what lore's own tables keep of it, read in
+    /// `page` as the list ops answer it: each row with what lorehub's own tables keep of it, read in
     /// one query, and the last pusher's handle from one accounts lookup per page.
     async fn rows(&self, page: Page) -> Result<RepositoryPage, Error> {
         let ids: Vec<_> = page.repositories.iter().map(|r| r.id).collect();
@@ -327,7 +327,7 @@ impl lorehubapi::User for LorehubUser {
     }
 
     /// Mirrors the admin Protection form: the branch is looked up by name in
-    /// `lorehub.branch_heads` and the bridge's client sends the change; lore writes nothing.
+    /// `lorehub.branch_heads` and the bridge's client sends the change; lorehub writes nothing.
     async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error> {
         let caller = user(&identity)?;
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
@@ -358,7 +358,7 @@ impl lorehubapi::User for LorehubUser {
 
     /// Mirrors the admin Visibility panel: the anonymous client's `public-viewer` grant is written
     /// through authz's checked grant or revoke against `shown_public` (admin::write_visibility).
-    /// The read and owner check run in lore and the write in authz, so an operator's role edit
+    /// The read and owner check run in lorehub and the write in authz, so an operator's role edit
     /// between them is not seen, as for the panel.
     async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error> {
         let caller = user(&identity)?;

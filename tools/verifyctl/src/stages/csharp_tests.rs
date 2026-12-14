@@ -8,7 +8,7 @@ fn health_client_builds_without_an_ambient_runtime() {
 }
 
 /// The fixture server seals with the testdb KEK, names its own HTTP port as issuer and
-/// carries the login audience lore's migrate requires.
+/// carries the login audience lorehub's migrate requires.
 #[test]
 fn stage_env_pins_the_kek_and_names_the_fixture_port_as_issuer() {
     let env = stage_env("postgres://pin");

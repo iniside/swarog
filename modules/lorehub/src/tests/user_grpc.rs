@@ -19,7 +19,7 @@ const EXCHANGED_P1: &str = "exchanged-p1";
 const LOGIN_P2: &str = "login-p2";
 /// A service token for client `ci`, which carries the resource server's audience.
 const SERVICE_CI: &str = "service-ci";
-/// A game API token for user `p1`, whose audience lore never accepts.
+/// A game API token for user `p1`, whose audience lorehub never accepts.
 const SWAROG_P1: &str = "swarog-p1";
 
 /// A `TokenVerifier` answering each known token with its subject when the asked audiences hold
@@ -234,7 +234,7 @@ async fn no_accepted_audience_accepts_no_token() {
 }
 
 /// `init` mounts both services with accounts' verifier and directory, accepting the login
-/// audience and, when lore declares a resource server, its audience.
+/// audience and, when lorehub declares a resource server, its audience.
 #[tokio::test]
 async fn init_mounts_lore_user_v1_for_the_configured_audiences() {
     let get = || UserGetRequest {

@@ -172,7 +172,7 @@ fn comment(row: &PgRow) -> Result<ReviewComment, sqlx::Error> {
 /// A keyset position: microseconds since the epoch and the row id.
 pub(crate) type Position = (i64, String);
 
-/// What `create` writes; the heads come from lore, the handles from the directory.
+/// What `create` writes; the heads come from lorehub, the handles from the directory.
 pub(crate) struct NewMergeRequest<'a> {
     pub(crate) repository: &'a str,
     pub(crate) source_branch: &'a str,
@@ -211,7 +211,7 @@ pub(crate) fn is_open_pair_violation(e: &sqlx::Error) -> bool {
 
 /// A queued merge check as a worker claimed it; `previous_head` is where the walk stops. With a
 /// `merge_request_id` it is a source re-check of that merge request instead, which sets the source
-/// head lore reports only while the request's push counter is still `expected_pushes`, the count
+/// head lorehub reports only while the request's push counter is still `expected_pushes`, the count
 /// `create` stored. `claim` is the token of this claim: a delay or delete under another token
 /// touches nothing.
 #[derive(sqlx::FromRow)]
@@ -822,7 +822,7 @@ impl Store {
     }
 
     /// Queues a check of which open merge requests into `target_branch` its history holds, walked from
-    /// `head` back to `stop_at`; an empty `head` is the head lore reports at check time. `pushed_by` is
+    /// `head` back to `stop_at`; an empty `head` is the head lorehub reports at check time. `pushed_by` is
     /// the pusher of a target push, credited with the merges the check finds; `None` otherwise.
     pub(crate) async fn queue_merge_check_tx(
         &self,

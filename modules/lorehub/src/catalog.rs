@@ -1,4 +1,4 @@
-//! The `lore` resource kind and, when configured, its resource server: declared with authz from
+//! The `lorehub` resource kind and, when configured, its resource server: declared with authz from
 //! `start`, the kind first, each retried until authz accepts it.
 
 use std::ffi::OsString;
@@ -27,7 +27,7 @@ pub(crate) const ACTIONS: [&str; 10] = [
     SET_PROTECTED,
 ];
 
-/// The preset roles lore declares with its kind, each with the actions it holds: `viewer` reads,
+/// The preset roles lorehub declares with its kind, each with the actions it holds: `viewer` reads,
 /// `developer` also writes, `lead` also pushes to protected branches, `admin` also owns, administers,
 /// migrates, obliterates and sets or clears a branch's protection. A repository's creator holds authz's own creator role instead.
 pub(crate) const PRESET_ROLES: [(&str, &[&str]); 4] = [
@@ -48,7 +48,7 @@ pub(crate) const PUBLIC_ROLE: &str = "public-viewer";
 /// The actions [`PUBLIC_ROLE`] is declared with, all an anonymous visitor may ever hold.
 pub(crate) const PUBLIC_ACTIONS: [&str; 2] = [READ, "presign"];
 
-/// The roles lore declares: [`PRESET_ROLES`], [`REPO_CREATOR_ROLE`] and [`PUBLIC_ROLE`].
+/// The roles lorehub declares: [`PRESET_ROLES`], [`REPO_CREATOR_ROLE`] and [`PUBLIC_ROLE`].
 pub(crate) fn role_decls() -> Vec<RoleDecl> {
     let role = |name: &str, actions: &[&str]| RoleDecl {
         name: name.to_string(),
@@ -104,7 +104,7 @@ pub(crate) fn readiness_check(name: &'static str, state: Arc<CatalogState>) -> h
     })
 }
 
-/// The resource server lore declares, read from [`AUDIENCE_VAR`], [`RESOURCE_TEMPLATE_VAR`] and
+/// The resource server lorehub declares, read from [`AUDIENCE_VAR`], [`RESOURCE_TEMPLATE_VAR`] and
 /// [`ROOT_DOMAINS_VAR`] through `env`: `None` when none is set, an error when one of the pair is
 /// set alone, the root domains are set without the pair, a value is not UTF-8, or the pair or the
 /// domains break a rule of [`ResourceServer::validate`]. The domains are the comma-separated

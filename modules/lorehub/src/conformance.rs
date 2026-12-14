@@ -1,4 +1,4 @@
-//! Minimal factual probes consumed by `tools/conformance`: each answers "does the lore op itself
+//! Minimal factual probes consumed by `tools/conformance`: each answers "does the lorehub op itself
 //! reject this input at this many bytes (or this many candidates)?".
 //!
 //! Every id probe runs the `lorehubapi::Revisions` op on a `LorehubRevisions` that has no loreserver

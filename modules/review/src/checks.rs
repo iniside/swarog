@@ -59,7 +59,7 @@ pub(crate) const NOT_A_DRAFT: &str = "merge request is not a draft";
 /// What `review` answers when the head the reviewer saw is no longer the source head (Conflict).
 pub(crate) const HEAD_MOVED: &str = "the merge request moved on; review the new head";
 
-/// What `set_rules` answers a reader who holds neither lore `admin` nor `owner` (Forbidden).
+/// What `set_rules` answers a reader who holds neither lorehub `admin` nor `owner` (Forbidden).
 pub(crate) const MAY_NOT_SET_RULES: &str = "only a repository admin or owner may change its merge rules";
 
 /// What `set_rules` answers when the stored rules moved past the revision it was given (Conflict).

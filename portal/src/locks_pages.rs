@@ -103,12 +103,12 @@ struct HolderOption {
 #[derive(Serialize)]
 struct Row {
     path: String,
-    /// The holder's handle, else the owner id lore sent.
+    /// The holder's handle, else the owner id lorehub sent.
     owner: String,
     initials: String,
     mine: bool,
     branch: String,
-    /// "3 d ago"; empty when lore sent no time.
+    /// "3 d ago"; empty when lorehub sent no time.
     since: String,
     stale: bool,
     /// The row carries a Release form.
@@ -135,7 +135,7 @@ struct LocksPage {
     banner: Option<Banner>,
     /// The first page, when this is a later one.
     first: Option<String>,
-    /// The page after this one, when lore holds more.
+    /// The page after this one, when lorehub holds more.
     next: Option<String>,
 }
 
@@ -152,7 +152,7 @@ fn href(base: &str, filter: &str, holder: &str, cursor: &str) -> String {
     format!("{base}?{}", query.finish())
 }
 
-/// The row of `lock` for the user `user_id` at `now` (Unix milliseconds); an owner lore sent no handle for is
+/// The row of `lock` for the user `user_id` at `now` (Unix milliseconds); an owner lorehub sent no handle for is
 /// named by `names`.
 fn row(lock: Lock, user_id: &str, names: &Names, now: u64) -> Row {
     let mine = is_mine(&lock, user_id);
@@ -352,7 +352,7 @@ struct MyLocksPage {
 struct StaleLock {
     /// The file's name, the last segment of its path.
     name: String,
-    /// How long it has been held ("16 d"); empty when lore sent no time.
+    /// How long it has been held ("16 d"); empty when lorehub sent no time.
     held: String,
 }
 

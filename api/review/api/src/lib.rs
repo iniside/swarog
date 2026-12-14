@@ -370,7 +370,7 @@ pub trait User: Send + Sync {
     ) -> Result<MergeRequestView, Error>;
 
     /// Opens a merge request of `source_branch` into `target_branch`, authored by the caller,
-    /// with both heads read from lore (an unknown branch is NotFound, lore unreachable is
+    /// with both heads read from lorehub (an unknown branch is NotFound, lorehub unreachable is
     /// Unavailable). An unregistered repository that passes the read check is NotFound once its
     /// merge requests are deleted, Unavailable before that, while it is registered again, or when
     /// it was unregistered after the read check.
@@ -529,7 +529,7 @@ pub trait User: Send + Sync {
     async fn rules(&self, identity: Identity, repository: String) -> Result<RepositoryRules, Error>;
 
     /// Replaces the merge rules of `repository` and answers them with the new revision; the wire
-    /// method is `review.setRules`. Needs lore `admin` or `owner`, globally or on the
+    /// method is `review.setRules`. Needs lorehub `admin` or `owner`, globally or on the
     /// repository: a reader without either is [`opsapi::Status::Forbidden`], a caller without
     /// `read` NotFound. `revision` is the one [`User::rules`] answered (`0` for none stored);
     /// when the stored rules moved past it the call is [`opsapi::Status::Conflict`] and writes

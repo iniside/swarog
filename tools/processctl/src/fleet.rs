@@ -173,28 +173,28 @@ pub const PROOF_MAIL_PROVIDER: &str = "log";
 /// STARTUP on a provider without a from-address, so the pair is written together.
 pub const PROOF_MAIL_FROM: &str = "dev@localhost";
 
-/// The Lore resource server every fleet flavor declares, in both topologies: lore's
+/// The Lore resource server every fleet flavor declares, in both topologies: lorehub's
 /// `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`, and the values `tools/splitproof` asserts an
 /// exchanged token against. A web audience, which no OIDC client may carry, and a template
 /// written as the URL parser writes it, so `authzapi::ResourceServer::validate` accepts the
-/// pair and lore's `init` boots. Nothing dials this host: it names a Lore server, and accounts
+/// pair and lorehub's `init` boots. Nothing dials this host: it names a Lore server, and accounts
 /// only copies it into the token. Neither key is on an overrideable list, so no ambient value
 /// reaches a fleet.
 pub const PROOF_LORE_AUDIENCE: &str = "http://lore.localhost";
 /// The resource template beside [`PROOF_LORE_AUDIENCE`]; `{id}` is the repository id.
 pub const PROOF_LORE_RESOURCE_TEMPLATE: &str = "http://lore.localhost/repo/{id}";
-/// lore's `LORE_ROOT_DOMAINS` beside [`PROOF_LORE_AUDIENCE`], which every token for the resource
+/// lorehub's `LORE_ROOT_DOMAINS` beside [`PROOF_LORE_AUDIENCE`], which every token for the resource
 /// server carries: `127.0.0.1`, the host `tools/splitproof` dials the front at in both topologies
 /// (gateway-svc's origin in the split, [`PROOF_ACCOUNTS_ISSUER_MONOLITH`]'s in the monolith), where
 /// a Lore client sends such a token.
 pub const PROOF_LORE_ROOT_DOMAINS: &str = "127.0.0.1";
-/// lore's `LORE_LOGIN_AUDIENCE` in every fleet flavor, in both topologies: the audience of the Lore
-/// CLI login client's tokens, which lore accepts beside [`PROOF_LORE_AUDIENCE`]. Not a web audience
-/// and not `swarog`, so lore boots; the portal accepts it as a client's audience.
+/// lorehub's `LORE_LOGIN_AUDIENCE` in every fleet flavor, in both topologies: the audience of the Lore
+/// CLI login client's tokens, which lorehub accepts beside [`PROOF_LORE_AUDIENCE`]. Not a web audience
+/// and not `swarog`, so lorehub boots; the portal accepts it as a client's audience.
 pub const PROOF_LORE_LOGIN_AUDIENCE: &str = "lore-cli";
-/// lore's `LORE_GRPC_URL` in the `Proof` flavor, in both topologies: the fake loreserver
+/// lorehub's `LORE_GRPC_URL` in the `Proof` flavor, in both topologies: the fake loreserver
 /// `tools/splitproof` serves on loopback h2c, so the event bridge runs in the proof fleet. Plain
-/// http: the bridge's TLS dial is proven by lore's unit tests, not here.
+/// http: the bridge's TLS dial is proven by lorehub's unit tests, not here.
 pub const PROOF_LORE_GRPC_URL: &str = "http://127.0.0.1:8102";
 /// The confidential client the `Proof` lorehub bridge mints its service token as
 /// (`LOREHUB_BRIDGE_CLIENT_ID`). `tools/splitproof` seeds it and its global role on kind `lorehub`
@@ -208,7 +208,7 @@ pub const PROOF_LOREHUB_BRIDGE_CLIENT_SECRET: &str = "cs_splitproof-lore-bridge-
 /// The `Proof` bridge's sweep period (`LOREHUB_BRIDGE_SWEEP_SECS`), so a new repository and a
 /// change the fake makes are reconciled within seconds instead of the 60 s default.
 pub const PROOF_LOREHUB_BRIDGE_SWEEP_SECS: &str = "5";
-/// lore's anonymous client (`LOREHUB_PUBLIC_CLIENT_ID`) in the `Proof` flavor, in both topologies:
+/// lorehub's anonymous client (`LOREHUB_PUBLIC_CLIENT_ID`) in the `Proof` flavor, in both topologies:
 /// a repository is public while this client holds `public-viewer` on it. `tools/splitproof`
 /// seeds the client row by SQL, since authz checks a client principal against accounts.
 pub const PROOF_LOREHUB_PUBLIC_CLIENT_ID: &str = "splitproof-lore-public";
@@ -222,7 +222,7 @@ pub fn proof_lore_grpc_port() -> u16 {
         .expect("PROOF_LORE_GRPC_URL carries an explicit port")
 }
 
-/// The lore event bridge's four variables in the `Proof` flavor, the same in both topologies.
+/// The lorehub event bridge's four variables in the `Proof` flavor, the same in both topologies.
 fn proof_lore_bridge_env() -> [(&'static str, &'static str); 4] {
     [
         ("LORE_GRPC_URL", PROOF_LORE_GRPC_URL),

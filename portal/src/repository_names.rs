@@ -1,4 +1,4 @@
-//! The repository a page names: lore keeps each as a 32-hex id, the pages show its name, never the id.
+//! The repository a page names: lorehub keeps each as a 32-hex id, the pages show its name, never the id.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;

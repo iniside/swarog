@@ -1,4 +1,4 @@
-//! lore's gRPC client to loreserver over one channel: the bridge's `BranchList` and lock `Query`
+//! lorehub's gRPC client to loreserver over one channel: the bridge's `BranchList` and lock `Query`
 //! behind [`LoreReads`] and `Subscribe`; `Revisions`' `BranchGet`, `RevisionList` and `RepositoryGet`; storage `Get` of
 //! whole blobs; the admin
 //! provider's force `Unlock`, legacy `BranchProtect`/`BranchUnprotect`, `RepositoryCreate` and
@@ -57,7 +57,7 @@ use crate::service::to_hex;
 use crate::store::RepositoryId;
 use crate::token::{SetupError, TokenCache};
 
-/// The largest blob lore reads, Lore's `METADATA_MAX_SIZE` (1 MiB).
+/// The largest blob lorehub reads, Lore's `METADATA_MAX_SIZE` (1 MiB).
 pub(crate) const MAX_BLOB_SIZE: u64 = 1 << 20;
 
 /// The Unavailable answer of a loreserver-backed call when no bridge is configured.
@@ -185,7 +185,7 @@ impl LoreClient {
 
     /// Releases the lock on `path` (`hash`) of `branch` in `repository` whoever holds it:
     /// loreserver skips the owner check for a caller holding `owner` or `admin` there, which the
-    /// service client's global lore role gives. The resource is sent as the lock `Query` answered it.
+    /// service client's global lorehub role gives. The resource is sent as the lock `Query` answered it.
     pub(crate) async fn unlock(&self, repository: &RepositoryId, branch: &[u8], hash: &[u8], path: &str) -> anyhow::Result<()> {
         self.authorized("Unlock", |token| async move {
             let resource = Resource {
@@ -221,7 +221,7 @@ impl LoreClient {
     }
 
     /// Creates `new` on loreserver, which registers it with lore's `RepositoryRegister` under the
-    /// caller's bearer: the creator is the service client, which needs lore's global `create-repo`
+    /// caller's bearer: the creator is the service client, which needs lorehub's global `create-repo`
     /// and receives the creator grant (D7, `docs/reference/lorehub.md`). No partition: the repository
     /// does not exist yet. A name clash is `ALREADY_EXISTS` in [`Answered`].
     pub(crate) async fn create_repository(&self, new: &NewRepository) -> anyhow::Result<()> {

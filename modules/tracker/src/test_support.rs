@@ -29,8 +29,8 @@ pub(crate) const AGENT: &str = "00000000-0000-4000-8000-00000000000d";
 pub(crate) const PROJECT_ACTIONS: [&str; 4] = ["read", "write", "decide", "admin"];
 
 /// Global actions and per-project roles by user id, and the kind's roles; `lore_global` and
-/// `lore_on` answer the lore kind's actions by user id (and repository), and `lore_undeclared`
-/// answers it as authz does before lore declares it. `grant_answers` answers
+/// `lore_on` answer the lorehub kind's actions by user id (and repository), and `lore_undeclared`
+/// answers it as authz does before lorehub declares it. `grant_answers` answers
 /// `grant_creator` first and `drop_answers` `drop_resource`; `down` answers every query with
 /// `down`'s error. The checked writes keep `keep` as authz does: a write leaving no user holding
 /// that action on the project where one did is Conflict `LAST_HOLDER`.

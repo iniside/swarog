@@ -1,14 +1,14 @@
-//! `lorehubevents` — the published event vocabulary of the "lore" domain: what happened to a
+//! `lorehubevents` — the published event vocabulary of the "lorehub" domain: what happened to a
 //! Lore repository's branches, locks and registration. Anyone who reacts to it imports this;
-//! nobody imports the lore implementation.
+//! nobody imports the lorehub implementation.
 //!
 //! Every id is lowercase hex: a repository is 32 characters, the form of its authz resource.
 //! The topics ride the **durable** plane. [`REPOSITORY_CHANGED`] is emitted INSIDE the
-//! transaction that marks a `lore.repositories` row granted, renames a granted one or deletes a
+//! transaction that marks a `lorehub.repositories` row granted, renames a granted one or deletes a
 //! granted one, so the event is durable iff the registration change is.
 //!
 //! A branch's first sighting emits [`BRANCH_CREATED`] only, its `head` being the state; a later
-//! head change emits [`BRANCH_PUSHED`]. A branch created after lore first saw its repository, with
+//! head change emits [`BRANCH_PUSHED`]. A branch created after lorehub first saw its repository, with
 //! no pusher, has its first head change emitted with [`BranchPushed::first_push`] set. Both carry
 //! the revisions the change put on the branch ([`PushedRevision`]) and whether the branch is the
 //! repository's default.
@@ -95,7 +95,7 @@ pub struct PushedRevision {
     /// committer when unset. Declared, never verified, like `committed_by`.
     #[serde(default)]
     pub created_by: Option<String>,
-    /// Whether lore read the revision's metadata (true too for empty metadata); `false` for a
+    /// Whether lorehub read the revision's metadata (true too for empty metadata); `false` for a
     /// metadata blob that could not be read, whose fields are then empty, and for an event from
     /// before the field.
     #[serde(default)]
@@ -113,18 +113,18 @@ pub struct BranchCreated {
     pub head: String,
     /// The user loreserver's push event names for `head` of this branch, when the stream saw one
     /// before the reconcile that first saw the branch; `None` for a branch first seen without one
-    /// (a sweep, a stream that was down, a rebuilt lore schema) and in an event emitted before
+    /// (a sweep, a stream that was down, a rebuilt lorehub schema) and in an event emitted before
     /// this field existed.
     #[serde(default)]
     pub pushed_by: Option<String>,
-    /// True when lore held no branch of this repository before the reconcile that saw this one (a
-    /// first sighting of the repository or a rebuilt `lore` schema), so the branch may be old; false
+    /// True when lorehub held no branch of this repository before the reconcile that saw this one (a
+    /// first sighting of the repository or a rebuilt `lorehub` schema), so the branch may be old; false
     /// in an event emitted before this field existed.
     #[serde(default)]
     pub seeded: bool,
     /// The revisions of the branch above the revision it forked from, newest first: `head`'s
     /// first-parent line down to, not including, the fork point (the whole line when Lore names none),
-    /// at most [`MAX_PUSHED_REVISIONS`]; empty for a `seeded` branch, whose history lore never
+    /// at most [`MAX_PUSHED_REVISIONS`]; empty for a `seeded` branch, whose history lorehub never
     /// reads, and in an event emitted before this field existed.
     #[serde(default)]
     pub revisions: Vec<PushedRevision>,
@@ -179,8 +179,8 @@ pub struct RepositoryChanged {
     pub by: String,
 }
 
-/// `MinRetention { days: 30 }` on every lore topic: the durable log is the DELIVERY path, not
-/// the archive — the authority is the Lore server and `lore.repositories`. The history policy
+/// `MinRetention { days: 30 }` on every lorehub topic: the durable log is the DELIVERY path, not
+/// the archive — the authority is the Lore server and `lorehub.repositories`. The history policy
 /// is IMMUTABLE after the first emit.
 pub static BRANCH_PUSHED: LazyLock<EventType<BranchPushed>> =
     LazyLock::new(|| define("lorehub.branch_pushed", 1, HistoryPolicy::MinRetention { days: 30 }));
