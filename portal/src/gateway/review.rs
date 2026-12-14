@@ -184,6 +184,29 @@ pub(crate) struct TimelinePage {
     pub(crate) next_cursor: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct RevisionComment {
+    pub(crate) id: String,
+    pub(crate) repository: String,
+    pub(crate) revision: String,
+    pub(crate) author_id: String,
+    pub(crate) author_handle: String,
+    pub(crate) body: String,
+    pub(crate) file: String,
+    pub(crate) line: i64,
+    pub(crate) side: String,
+    pub(crate) thread_root: String,
+    pub(crate) created_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct RevisionCommentPage {
+    pub(crate) items: Vec<RevisionComment>,
+    pub(crate) next_cursor: String,
+}
+
+pub(crate) const MAX_REVISION_COMMENTS_LIMIT: i64 = 100;
+
 /// `reviewapi::MAX_MERGE_REVISIONS`: the most revision signatures one `review.byMergeRevisions` call names.
 pub(crate) const MAX_MERGE_REVISIONS: usize = 50;
 
@@ -227,6 +250,15 @@ pub(crate) struct NewComment<'a> {
     pub(crate) line: i64,
     pub(crate) side: &'a str,
     pub(crate) revision: &'a str,
+    pub(crate) thread_root: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NewRevisionComment<'a> {
+    pub(crate) body: &'a str,
+    pub(crate) file: &'a str,
+    pub(crate) line: i64,
+    pub(crate) side: &'a str,
     pub(crate) thread_root: &'a str,
 }
 
@@ -398,5 +430,41 @@ impl Review<'_> {
     pub(crate) async fn timeline(&self, id: &str, cursor: &str, limit: i64) -> Result<TimelinePage, OpError> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
         self.call(&merge_request_path(id, "timeline")?, &body).await
+    }
+
+    pub(crate) async fn revision_comments(
+        &self,
+        repository: &str,
+        revision: &str,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<RevisionCommentPage, OpError> {
+        let path = format!(
+            "review/repositories/{}/revisions/{}/comments/list",
+            super::encode_segment(repository)?,
+            super::encode_segment(revision)?,
+        );
+        self.call(&path, &serde_json::json!({ "cursor": cursor, "limit": limit })).await
+    }
+
+    pub(crate) async fn comment_revision(
+        &self,
+        repository: &str,
+        revision: &str,
+        comment: &NewRevisionComment<'_>,
+    ) -> Result<RevisionComment, OpError> {
+        let path = format!(
+            "review/repositories/{}/revisions/{}/comments",
+            super::encode_segment(repository)?,
+            super::encode_segment(revision)?,
+        );
+        let body = serde_json::json!({
+            "body": comment.body,
+            "file": comment.file,
+            "line": comment.line,
+            "side": comment.side,
+            "thread_root": comment.thread_root,
+        });
+        self.call(&path, &body).await
     }
 }

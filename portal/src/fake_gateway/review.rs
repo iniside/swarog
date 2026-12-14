@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 
 use super::{record, FakeGateway, Head};
 
+#[path = "review_revisions.rs"]
+mod revisions;
+
 /// Every timestamp the fake writes.
 pub(crate) const NOW: &str = "2026-12-10T12:00:00Z";
 
@@ -31,6 +34,8 @@ pub(crate) struct Reviews {
     pub(crate) reviewers: BTreeMap<String, Vec<Value>>,
     /// Each merge request's `reviewapi::ReviewComment` objects, oldest first, by merge request id.
     pub(crate) comments: BTreeMap<String, Vec<Value>>,
+    /// Each revision's `reviewapi::RevisionComment` objects, oldest first, by `(repository, revision)`.
+    pub(crate) revision_comments: BTreeMap<(String, String), Vec<Value>>,
     /// Each merge request's `reviewapi::TimelineEvent` objects, oldest first, by merge request id.
     pub(crate) timeline_events: BTreeMap<String, Vec<Value>>,
     /// The caller's viewed marks: (merge request id, file) to revision.
@@ -59,6 +64,7 @@ impl Default for Reviews {
             merge_requests: Vec::new(),
             reviewers: BTreeMap::new(),
             comments: BTreeMap::new(),
+            revision_comments: BTreeMap::new(),
             timeline_events: BTreeMap::new(),
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
@@ -73,7 +79,7 @@ impl Default for Reviews {
 
 pub(super) type Answer = Result<Response, (StatusCode, &'static str)>;
 
-const INVALID: StatusCode = StatusCode::BAD_REQUEST;
+pub(super) const INVALID: StatusCode = StatusCode::BAD_REQUEST;
 const NOT_OPEN: (StatusCode, &str) = (StatusCode::CONFLICT, "merge request is not open");
 const NOT_AUTHOR: (StatusCode, &str) = (StatusCode::FORBIDDEN, "only the author may change this merge request");
 const NO_THREAD: (StatusCode, &str) = (INVALID, "no comment with that id in this merge request");
@@ -83,9 +89,9 @@ const OPEN_EXISTS: &str = "an open merge request already exists for this source 
 /// `reviewapi::MAX_VIEWED_FILES`: the most files one caller marks viewed on one merge request.
 const MAX_VIEWED_FILES: usize = 1_000;
 /// reviewapi's refusal of a file path over `reviewapi::MAX_FILE_BYTES` (1024).
-const FILE_OVER_CAP: (StatusCode, &str) = (INVALID, "file exceeds 1024 bytes");
+pub(super) const FILE_OVER_CAP: (StatusCode, &str) = (INVALID, "file exceeds 1024 bytes");
 /// `reviewapi::MAX_FILE_BYTES`.
-const MAX_FILE_BYTES: usize = 1_024;
+pub(super) const MAX_FILE_BYTES: usize = 1_024;
 /// reviewapi's reason for a cursor it cannot decode.
 const MALFORMED_CURSOR: (StatusCode, &str) = (INVALID, "cursor is malformed");
 
@@ -99,7 +105,7 @@ fn texts(body: &Value, key: &str) -> Vec<String> {
 
 /// The page of `rows` after the offset `cursor` names, `limit` 0 taking 50 and clamped to 100; a cursor that is
 /// not an offset is refused.
-fn page(rows: Vec<Value>, body: &Value) -> Result<(Vec<Value>, String), (StatusCode, &'static str)> {
+pub(super) fn page(rows: Vec<Value>, body: &Value) -> Result<(Vec<Value>, String), (StatusCode, &'static str)> {
     let cursor = text(body, "cursor");
     let start: usize = match cursor.as_str() {
         "" => 0,
@@ -115,7 +121,7 @@ fn page(rows: Vec<Value>, body: &Value) -> Result<(Vec<Value>, String), (StatusC
 }
 
 /// reviewapi's revision check: 64 lowercase hex characters.
-fn is_revision(text: &str) -> bool {
+pub(super) fn is_revision(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
@@ -180,12 +186,12 @@ impl Reviews {
     }
 
     /// The next id, uuid text as reviewapi issues.
-    fn next_uuid(&mut self) -> String {
+    pub(super) fn next_uuid(&mut self) -> String {
         self.next_id += 1;
         format!("00000000-0000-4000-8000-{:012x}", self.next_id)
     }
 
-    fn handle_of(&self, user_id: &str) -> String {
+    pub(super) fn handle_of(&self, user_id: &str) -> String {
         self.users.iter().find(|(id, _)| id == user_id).map(|(_, handle)| handle.clone()).unwrap_or_default()
     }
 
@@ -707,6 +713,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/merge-requests/{id}/{op}", post(on))
         .route("/review/merge-requests/{id}/timeline", post(timeline))
         .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
+        .merge(revisions::routes())
 }
 
 pub(super) fn answer(result: Answer) -> Response {
@@ -714,7 +721,7 @@ pub(super) fn answer(result: Answer) -> Response {
 }
 
 /// Records the call, waits `review_delay` and answers the status a read of the review ops is set to fail with.
-async fn read_fault(fake: &FakeGateway, uri: &Uri, head: &Head, body: &Value) -> Option<Response> {
+pub(super) async fn read_fault(fake: &FakeGateway, uri: &Uri, head: &Head, body: &Value) -> Option<Response> {
     let status = record(fake, uri.path().to_string(), head, body);
     let (review_status, delay) = {
         let state = fake.state.lock().unwrap();

@@ -44,7 +44,10 @@ use crate::merge_request_pages::{
 use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
 use crate::read_budget;
-use crate::pages_history::{self, binary_view, Binary, BinaryView, DiffRow, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, DIFF_TIME, MAX_DIFFS};
+use crate::pages_history::{
+    self, binary_view, position, row_of, Binary, BinaryView, Diffs, FileDiff, FileRow, LineForm, DIFF_CAP_LABEL,
+    DIFF_TIME, MAX_DIFFS,
+};
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
@@ -97,18 +100,6 @@ struct Target {
     body: String,
 }
 
-/// The comment form of a section.
-#[derive(Serialize)]
-struct LineForm {
-    /// 0: the form on the whole file, above it.
-    line: i64,
-    side: String,
-    /// The hunk and the row in it the form follows, for a line above 0.
-    hunk: usize,
-    row: usize,
-    body: String,
-}
-
 /// One diffed file with the threads listed above it.
 #[derive(Serialize)]
 struct Section {
@@ -116,19 +107,6 @@ struct Section {
     diff: FileDiff,
     /// Threads on this file at another revision than the rendered source head.
     outdated: Vec<Thread>,
-    /// Threads on the whole file (line 0).
-    file_level: Vec<Thread>,
-    /// Threads on a line no rendered row shows: outside the hunks, or in a diff not shown line by line.
-    unplaced: Vec<Thread>,
-    /// The file's new path as review names it; [`FileDiff`]'s path is its label ("from → to" on a rename).
-    file: String,
-    /// The page's URL naming this file, absolute so the links hold on a page a refused form renders; a comment link
-    /// adds its line and side.
-    line_href: String,
-    form: Option<LineForm>,
-    /// The caller's mark: "viewed" at the rendered source head, "changed" at another revision, "none", or "unknown"
-    /// when the marks could not be read.
-    viewed: &'static str,
     /// The lock on the file on the source branch, another user's before the viewer's; none for no lock read.
     lock: Option<HeldRow>,
     /// `lock` is the viewer's own.
@@ -328,25 +306,6 @@ pub(crate) async fn build(compared: Compared) -> Result<Shown, BrowseError> {
     }
 }
 
-/// The hunk and the row in it of the rendered row of `diff` that shows `line` of `side` ("old" or "new").
-fn position(diff: &FileDiff, side: &str, line: i64) -> Option<(usize, usize)> {
-    let line = usize::try_from(line).ok().filter(|line| *line > 0)?;
-    diff.hunks.iter().enumerate().find_map(|(at, hunk)| {
-        let row = hunk.rows.iter().position(|row| match side {
-            "old" => row.old == Some(line),
-            "new" => row.new == Some(line),
-            _ => false,
-        });
-        row.map(|row| (at, row))
-    })
-}
-
-/// The rendered row of `diff` that shows `line` of `side` ("old" or "new").
-fn row_of<'a>(diff: &'a mut FileDiff, side: &str, line: i64) -> Option<&'a mut DiffRow> {
-    let (hunk, row) = position(diff, side, line)?;
-    diff.hunks.get_mut(hunk)?.rows.get_mut(row)
-}
-
 /// Puts the comment form `target` on its file among `sections` (whose new paths `paths` hold): above it for line 0,
 /// else under the row showing its line of its side; nowhere when no rendered row shows that line.
 fn aim(sections: &mut [Section], paths: &[(String, String)], target: Target) {
@@ -358,7 +317,7 @@ fn aim(sections: &mut [Section], paths: &[(String, String)], target: Target) {
         let Some((hunk, row)) = position(&section.diff, &target.side, target.line) else { return };
         (hunk, row, target.side)
     };
-    section.form = Some(LineForm { line: target.line, side, hunk, row, body: target.body });
+    section.diff.form = Some(LineForm { line: target.line, side, hunk, row, body: target.body });
 }
 
 /// The changed `files` (whose new paths `changed` holds) grouped by folder: the files at the repository's root first,
@@ -436,11 +395,11 @@ fn place(
         if !root.revision.eq_ignore_ascii_case(source_head) {
             section.outdated.push(thread);
         } else if root.line == 0 {
-            section.file_level.push(thread);
+            section.diff.file_level.push(thread);
         } else if let Some(row) = row_of(&mut section.diff, &root.side, root.line) {
             row.threads.push(thread);
         } else {
-            section.unplaced.push(thread);
+            section.diff.unplaced.push(thread);
         }
     }
     elsewhere
@@ -566,20 +525,19 @@ async fn render(
             let mut sections: Vec<Section> = diffs
                 .into_iter()
                 .zip(&paths)
-                .map(|(diff, (path, from))| {
+                .map(|(mut diff, (path, from))| {
                     let (lock, lock_mine) = lock_on(locks.as_ref(), path, from, now);
+                    diff.file = path.clone();
+                    diff.line_href = format!("{}/files?file={}", model.href, query_value(path));
+                    diff.viewed = viewed_state(marks.as_ref(), path, &mr.source_head);
+                    diff.size_pair = true;
                     Section {
-                    diff,
-                    outdated: Vec::new(),
-                    file_level: Vec::new(),
-                    unplaced: Vec::new(),
-                    file: path.clone(),
-                    line_href: format!("{}/files?file={}", model.href, query_value(path)),
-                    form: None,
-                    viewed: viewed_state(marks.as_ref(), path, &mr.source_head),
-                    lock,
-                    lock_mine,
-                }})
+                        diff,
+                        outdated: Vec::new(),
+                        lock,
+                        lock_mine,
+                    }
+                })
                 .collect();
             let elsewhere = place(&view.comments, threads, &mut sections, &paths, &mr.source_head);
             if let Some(target) = target {

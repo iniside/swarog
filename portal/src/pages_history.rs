@@ -17,6 +17,7 @@ use crate::lore::content::Content;
 use crate::lore::history::{Diff, DIFF_CAP};
 use crate::lore::linked::Link;
 use crate::lore::{ListedRepository, LISTING_CAP};
+use crate::manage_pages::Banner;
 use crate::merge_request_pages::Thread;
 use crate::review_pages::segment;
 use crate::pages::{size, RepoView};
@@ -320,9 +321,18 @@ struct SideView {
 }
 
 #[derive(Serialize)]
+pub(crate) struct LineForm {
+    pub(crate) line: i64,
+    pub(crate) side: String,
+    pub(crate) hunk: usize,
+    pub(crate) row: usize,
+    pub(crate) body: String,
+}
+
+#[derive(Serialize)]
 pub(crate) struct FileDiff {
     status: &'static str,
-    path: String,
+    pub(crate) path: String,
     add: String,
     del: String,
     /// "text", "asset", "unread", "large" (past a row cap) or "slow" (past the diff deadline).
@@ -331,6 +341,34 @@ pub(crate) struct FileDiff {
     before: Option<SideView>,
     after: Option<SideView>,
     note: String,
+    pub(crate) file: String,
+    pub(crate) line_href: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) file_level: Vec<Thread>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unplaced: Vec<Thread>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) form: Option<LineForm>,
+    pub(crate) viewed: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) size_pair: bool,
+}
+
+pub(crate) fn position(diff: &FileDiff, side: &str, line: i64) -> Option<(usize, usize)> {
+    let line = usize::try_from(line).ok().filter(|line| *line > 0)?;
+    diff.hunks.iter().enumerate().find_map(|(at, hunk)| {
+        let row = hunk.rows.iter().position(|row| match side {
+            "old" => row.old == Some(line),
+            "new" => row.new == Some(line),
+            _ => false,
+        });
+        row.map(|row| (at, row))
+    })
+}
+
+pub(crate) fn row_of<'a>(diff: &'a mut FileDiff, side: &str, line: i64) -> Option<&'a mut DiffRow> {
+    let (hunk, row) = position(diff, side, line)?;
+    diff.hunks.get_mut(hunk)?.rows.get_mut(row)
 }
 
 #[derive(Serialize)]
@@ -374,7 +412,9 @@ pub(crate) struct MergedRequest {
 pub(crate) struct RevisionPage {
     title: String,
     user: Option<User>,
-    repo: RepoView,
+    pub(crate) repo: RepoView,
+    pub(crate) href: String,
+    pub(crate) revision: String,
     number: u64,
     /// The full revision id, for Copy id.
     id: String,
@@ -390,12 +430,17 @@ pub(crate) struct RevisionPage {
     parents: Vec<ParentView>,
     /// The revision has no parent: there is nothing to diff against.
     no_parent: bool,
+    pub(crate) banner: Option<Banner>,
+    pub(crate) more_comments: bool,
+    pub(crate) elsewhere: Vec<Thread>,
+    pub(crate) general_threads: Vec<Thread>,
+    pub(crate) comment: String,
     count: usize,
     added: usize,
     removed: usize,
     files: Vec<FileRow>,
     links: Vec<LinkRow>,
-    diffs: Vec<FileDiff>,
+    pub(crate) diffs: Vec<FileDiff>,
     /// Changed files listed without a diff.
     undiffed: usize,
     /// The reads stopped at the page's deadline: the files past them are listed without a diff.
@@ -594,6 +639,13 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
         before: None,
         after: None,
         note,
+        file: change.path.clone(),
+        line_href: String::new(),
+        file_level: Vec::new(),
+        unplaced: Vec::new(),
+        form: None,
+        viewed: "unknown",
+        size_pair: false,
     };
     let only = |diff| Shown { diff, added: 0, removed: 0, rows: 0, sized: AssetSize::Text };
     if matches!(from, Read::Failed) || matches!(to, Read::Failed) {
@@ -797,19 +849,28 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
         None
     };
     let parents = revision.parent_self.iter().chain(&revision.parent_other).map(|p| parent_view(&repo, p)).collect();
+    let id = hex(&revision.signature);
+    let href = format!("{}/rev/{id}", repo.href);
     RevisionPage {
         title: format!("rev:{}", revision.number),
         number: revision.number,
         body: body.map(str::to_string),
         initials: initials(&names.of(&revision.created_by)),
         author: names.of(&revision.created_by),
-        id: hex(&revision.signature),
+        href,
+        revision: id.clone(),
+        id,
         browse: browse_at(&repo, &revision.signature),
         committed: day_and_time(revision.timestamp, now_ms),
         merge,
         merge_request,
         parents,
         no_parent: revision.parent_self.is_none(),
+        banner: None,
+        more_comments: false,
+        elsewhere: Vec::new(),
+        general_threads: Vec::new(),
+        comment: String::new(),
         count: files.len(),
         undiffed: files.len().saturating_sub(diffs.len()),
         late,

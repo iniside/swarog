@@ -5,8 +5,41 @@
     .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
     .small { font-size: 12px; }
     .fl-row:target { background: var(--selected); }
+    .dv tr.threads td { padding: 8px 14px; background: var(--surface-2); }
+    .above { padding: 8px 14px; border-bottom: 1px solid var(--border); }
+    .above .lbl { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+    .dv td.k { width: 1%; padding: 0 6px; font-size: 11px; }
+    .dv tr.line-form td { padding: 8px 14px; background: var(--surface-2); }
+    .textarea { width: 100%; min-height: 70px; font-family: var(--font-sans); font-size: 12.5px; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--control-border); border-radius: var(--radius); background: var(--panel); color: var(--text); resize: vertical; box-sizing: border-box; }
+    .md { font-size: 13px; line-height: 1.55; }
+    .md h3 { font-size: 13px; margin: 10px 0 4px; }
+    .md ul { margin: 4px 0; padding-left: 18px; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--muted-soft); padding: 0 4px; border-radius: 3px; }
+    .thread form { margin: 0; }
   </style>
 {% endblock %}
+{% macro show_thread(thread) %}
+          <div class="thread" id="c-{{ thread.root_id }}" style="max-width: none">
+            {%- if thread.root %}
+            <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ thread.root.initials }}</span><div><div class="h"><b>{{ thread.root.author }}</b> · {{ thread.root.when }}{% if thread.root.file %} · on <span class="mono">{{ thread.root.file }}</span>{% if thread.root.line %} line {{ thread.root.line }}{% endif %}{% endif %}</div><div class="md">{{ thread.root.body | safe }}</div></div></div>
+            {%- endif %}
+            {%- for reply in thread.replies %}
+            <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ reply.initials }}</span><div><div class="h"><b>{{ reply.author }}</b> · {{ reply.when }}</div><div class="md">{{ reply.body | safe }}</div></div></div>
+            {%- endfor %}
+            {%- if thread.answerable and user %}
+            <form class="thread-foot" method="post" action="{{ href }}/comment">
+              <input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="thread_root" value="{{ thread.root_id }}">
+              <input class="input grow" name="body" placeholder="Reply" aria-label="Reply" value="{{ thread.reply }}"><button class="btn sm" type="submit">Reply</button>
+            </form>
+            {%- endif %}
+          </div>
+{%- endmacro %}
+{% macro comment_form(diff, href, revision, csrf) %}
+          <form id="c" method="post" action="{{ href }}/comment" aria-label="Comment on {{ diff.path }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="file" value="{{ diff.file }}"><input type="hidden" name="line" value="{{ diff.form.line }}"><input type="hidden" name="side" value="{{ diff.form.side }}">
+            <textarea class="textarea" name="body" style="min-height: 70px; font-family: var(--font-sans)" placeholder="{{ "Comment on the whole file" if diff.form.line == 0 else "Comment on this line" }}" aria-label="Comment">{{ diff.form.body }}</textarea>
+            <div class="row" style="margin-top: 6px; gap: 8px"><button class="btn primary" type="submit">Comment</button><a class="btn" href="{{ href }}">Cancel</a></div>
+          </form>
+{%- endmacro %}
 {% block crumbs %}<a href="/repositories">Repositories</a><span class="sep">/</span><a class="mono" href="{{ repo.href }}">{{ repo.name }}</a><span class="sep">/</span><a href="{{ repo.href }}/history">History</a><span class="sep">/</span><span class="cur mono">rev:{{ number }}</span>{% endblock %}
 {% block content %}
       <div class="page-head">
@@ -29,6 +62,9 @@
           </dl>
         </div>
       </div>
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
       {%- if cut %}
       <div class="banner warn">Only the first {{ cap }} changes of this revision are shown: the diff was cut at {{ cap }}.</div>
       {%- endif %}
@@ -36,6 +72,17 @@
       <div class="banner warn">Loreserver did not answer in time: {{ diffs | length }} {{ "changed file is" if diffs | length == 1 else "changed files are" }} diffed, the other {{ undiffed }} are only listed.</div>
       {%- elif undiffed %}
       <div class="banner info">Diffs are shown for the first {{ max_diffs }} changed files; the other {{ undiffed }} are only listed.</div>
+      {%- endif %}
+      {%- if more_comments %}
+      <div class="banner info">Only the threads on the first page of comments are shown here.</div>
+      {%- endif %}
+      {%- if elsewhere %}
+      <div class="panel" aria-label="Threads on files with no diff shown">
+        <div class="panel-head"><div class="panel-title">Threads on files with no diff shown</div></div>
+        <div class="panel-body">
+          {%- for thread in elsewhere %}{{ show_thread(thread) }}{% endfor %}
+        </div>
+      </div>
       {%- endif %}
       <div class="grid" style="grid-template-columns: 340px 1fr; gap: 16px; align-items: start">
         <div class="panel">
@@ -55,6 +102,22 @@
           {%- for diff in diffs %}
           {%- include "file-diff.html" %}
           {%- endfor %}
+          {%- if general_threads or user %}
+          <div class="stack" style="gap: 12px" aria-label="Revision comments">
+            {%- for thread in general_threads %}
+            {{ show_thread(thread) }}
+            {%- endfor %}
+            {%- if user %}
+            <form class="thread" style="max-width: none" method="post" action="{{ href }}/comment" aria-label="Comment on revision">
+              <input type="hidden" name="csrf" value="{{ user.csrf }}">
+              <div style="padding: 10px 12px" class="stack">
+                <textarea class="textarea" name="body" style="min-height: 70px; font-family: var(--font-sans)" placeholder="Leave a comment on this revision" aria-label="Leave a comment">{{ comment }}</textarea>
+                <div class="row"><span class="dim small">Markdown supported</span><span class="grow"></span><button class="btn primary" type="submit">Comment</button></div>
+              </div>
+            </form>
+            {%- endif %}
+          </div>
+          {%- endif %}
         </div>
       </div>
 {% endblock %}

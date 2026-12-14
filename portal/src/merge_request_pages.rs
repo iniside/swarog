@@ -146,26 +146,26 @@ pub(crate) struct Head {
 }
 
 #[derive(Serialize)]
-struct Comment {
-    author: String,
-    initials: String,
-    when: String,
-    file: String,
-    line: i64,
-    body: String,
+pub(crate) struct Comment {
+    pub(crate) author: String,
+    pub(crate) initials: String,
+    pub(crate) when: String,
+    pub(crate) file: String,
+    pub(crate) line: i64,
+    pub(crate) body: String,
 }
 
 /// A thread: its root comment and the replies on this page. A reply whose root is on an earlier page is a thread
 /// without a root, never answerable from here.
 #[derive(Serialize)]
 pub(crate) struct Thread {
-    root: Option<Comment>,
+    pub(crate) root: Option<Comment>,
     pub(crate) root_id: String,
-    replies: Vec<Comment>,
-    resolved: bool,
-    resolved_by_handle: String,
-    answerable: bool,
-    reply: String,
+    pub(crate) replies: Vec<Comment>,
+    pub(crate) resolved: bool,
+    pub(crate) resolved_by_handle: String,
+    pub(crate) answerable: bool,
+    pub(crate) reply: String,
 }
 
 #[derive(Serialize)]
@@ -777,7 +777,7 @@ async fn view(
 }
 
 /// `reason` as a sentence: its first letter upper case, a full stop at its end.
-fn sentence(reason: &str) -> String {
+pub(crate) fn sentence(reason: &str) -> String {
     let mut chars = reason.chars();
     let mut text: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
     if !text.ends_with('.') {

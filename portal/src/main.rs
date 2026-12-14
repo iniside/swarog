@@ -40,6 +40,7 @@ mod reasons;
 mod repository_names;
 mod request_id;
 mod review_pages;
+mod revision_comments;
 mod session;
 mod shell;
 mod tracker_docs_pages;
@@ -186,6 +187,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             counted(review_pages::routes(), &portal)
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            counted(revision_comments::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(

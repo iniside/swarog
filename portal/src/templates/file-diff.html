@@ -4,8 +4,8 @@
     delta), the table a comment column, and threads and the comment form (that page's macros) are drawn
     where they sit. A `diff.lock` (that page's too) draws the file's lock under the head. #}
           <div class="dfile"><div class="dfile-head"><span class="st {{ diff.status }}">{{ diff.status }}</span><span class="path grow">{{ diff.path }}</span>
-            {%- if diff.line_href and diff.kind == "asset" and diff.before and diff.after and diff.before.size and diff.after.size %}<span class="sizechg">{{ diff.before.size }} → {{ diff.after.size }}</span>
-            {%- elif diff.line_href and diff.kind == "asset" and not diff.before and diff.after and diff.after.size %}<span class="sizechg chg"><span class="a">new · {{ diff.after.size }}</span></span>
+            {%- if diff.size_pair and diff.kind == "asset" and diff.before and diff.after and diff.before.size and diff.after.size %}<span class="sizechg">{{ diff.before.size }} → {{ diff.after.size }}</span>
+            {%- elif diff.size_pair and diff.kind == "asset" and not diff.before and diff.after and diff.after.size %}<span class="sizechg chg"><span class="a">new · {{ diff.after.size }}</span></span>
             {%- else %}<span class="chg"><span class="a">{{ diff.add }}</span> <span class="d">{{ diff.del }}</span></span>{% endif %}
             {%- if diff.line_href %}<a class="btn sm ghost" href="{{ diff.line_href }}&line=0#c">Comment on file</a>
             {%- if diff.viewed != "unknown" %}<form method="post" action="{{ href }}/files/viewed" aria-label="Viewed {{ diff.path }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="file" value="{{ diff.file }}"><input type="hidden" name="revision" value="{{ revision }}">
@@ -46,10 +46,10 @@
               <tr{% if row.kind != "ctx" %} class="{{ row.kind }}"{% endif %}><td class="o">{% if row.old is not none %}{{ row.old }}{% endif %}</td><td class="n">{% if row.new is not none %}{{ row.new }}{% endif %}</td>
               {%- if diff.line_href %}<td class="k">{% if row.new is not none %}<a href="{{ diff.line_href }}&line={{ row.new }}&side=new#c">comment</a>{% elif row.old is not none %}<a href="{{ diff.line_href }}&line={{ row.old }}&side=old#c">comment</a>{% endif %}</td>{% endif %}<td class="s">{{ row.sign }}</td><td class="c">{{ row.text }}</td></tr>
               {%- if row.threads %}
-              <tr class="threads"><td colspan="5">{% for thread in row.threads %}{{ show_thread(thread) }}{% endfor %}</td></tr>
+              <tr class="threads"><td colspan="{{ 5 if diff.line_href else 4 }}">{% for thread in row.threads %}{{ show_thread(thread) }}{% endfor %}</td></tr>
               {%- endif %}
               {%- if diff.form and diff.form.line != 0 and diff.form.hunk == hunk_at and diff.form.row == loop.index0 %}
-              <tr class="line-form"><td colspan="5">{{ comment_form(diff, href, revision, user.csrf) }}</td></tr>
+              <tr class="line-form"><td colspan="{{ 5 if diff.line_href else 4 }}">{{ comment_form(diff, href, revision, user.csrf) }}</td></tr>
               {%- endif %}
               {%- endfor %}
               {%- endfor %}

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Extension, Router};
@@ -28,8 +29,10 @@ use crate::gateway::REVIEW_PAGE;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Divergence, HistoryQuery, RevisionRef};
 use crate::lore::RepositoryId;
+use crate::manage_pages::Banner;
 use crate::pages;
 use crate::read_budget;
+use crate::revision_comments::{self, Kept, RevisionParams, Target};
 use crate::pages_history::{
     self, BranchCounts, BranchInput, BranchesInput, HistoryInput, MergedRequest, OpenSources, Read, RevisionInput,
     SourceOf, BRANCH_PAGE, DIFF_TIME, MAX_DIFFS,
@@ -170,13 +173,37 @@ async fn revision(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, signature)): Path<(String, String)>,
+    params: Result<Query<RevisionParams>, QueryRejection>,
+) -> Response {
+    let kept = if session.is_some() {
+        params
+            .ok()
+            .and_then(|Query(params)| {
+                let line = params.line.parse().ok()?;
+                Some(Kept::Placed(Target { file: params.file, line, side: params.side, body: String::new() }))
+            })
+            .unwrap_or(Kept::None)
+    } else {
+        Kept::None
+    };
+    render_revision(&portal, session.as_deref(), &id, &signature, kept, None, StatusCode::OK).await
+}
+
+pub(crate) async fn render_revision(
+    portal: &Portal,
+    session: Option<&Session>,
+    id: &str,
+    signature: &str,
+    kept: Kept,
+    banner: Option<Banner>,
+    status: StatusCode,
 ) -> Response {
     let deadline = tokio::time::Instant::now() + READS_TIME;
     let built = async {
         let signature = Bytes::from(
-            pages_history::unhex(&signature).ok_or_else(|| not_found(format_args!("revision {signature:?} is not hex")))?,
+            pages_history::unhex(signature).ok_or_else(|| not_found(format_args!("revision {signature:?} is not hex")))?,
         );
-        let opened = open(&portal, session.as_deref(), &id).await?;
+        let opened = open(portal, session, id).await?;
         let revision = opened.repo.revision(RevisionRef::Signature(signature)).await?;
         let diff = match &revision.parent_self {
             Some(parent) => Some(
@@ -191,6 +218,8 @@ async fn revision(
             None => None,
         };
         let changes = diff.as_ref().map(pages_history::file_changes).unwrap_or_default();
+        let paths: Vec<(String, String)> =
+            changes.iter().take(MAX_DIFFS).map(|c| (c.path.clone(), c.path_from.clone())).collect();
         // Collected first: a lazy iterator held across the awaits would make the handler not Send.
         let pairs: Vec<_> = changes
             .into_iter()
@@ -202,20 +231,24 @@ async fn revision(
                 )
             })
             .collect();
-        let accounts = opened.accounts(&portal, session.as_deref()).await;
-        let repository = RepositoryId::parse(&id).map(|id| id.hex()).unwrap_or_default();
-        let ((reads, late), names, merge_request) = tokio::join!(
+        let accounts = opened.accounts(portal, session).await;
+        let repository = RepositoryId::parse(id).map(|id| id.hex()).unwrap_or_default();
+        let sig_hex = pages_history::hex(&revision.signature);
+        let ((reads, late), names, merge_request, (comments, more_comments)) = tokio::join!(
             gather(pairs, deadline),
             accounts.names([revision.created_by.as_str()]),
-            merge_revision_of(&portal, session.as_deref(), &opened, &repository, &revision, deadline),
+            merge_revision_of(portal, session, &opened, &repository, &revision, deadline),
+            revision_comments::read(portal, session, &repository, &sig_hex, deadline),
         );
         if late {
             read_budget::late("the diffs of the revision's files", READS_TIME);
         }
-        let (user, repo, known) = (signed_in(&portal, session.as_deref()).await, opened.view(&portal), opened.known.clone());
+        let (user, repo, known) = (signed_in(portal, session).await, opened.view(portal), opened.known.clone());
+        let signed = user.is_some();
+        let now = now_ms();
         // The line diffs are CPU work bounded by DIFF_TIME: off the runtime's worker threads.
         let page = tokio::task::spawn_blocking(move || {
-            pages_history::revision(RevisionInput {
+            let mut model = pages_history::revision(RevisionInput {
                 user,
                 repo,
                 revision: &revision,
@@ -226,15 +259,23 @@ async fn revision(
                 known: &known,
                 names: &names,
                 merge_request,
-                now_ms: now_ms(),
-            })
+                now_ms: now,
+            });
+            revision_comments::apply(&mut model, &paths, &comments, more_comments, kept, banner, signed, now);
+            model
         });
         page.await.map_err(|error| BrowseError::Failed(format!("the revision page was not built: {error}")))
     }
     .await;
     match built {
-        Ok(model) => page(&portal, "revision.html", &model),
-        Err(error) => failed(&portal, session.as_deref(), &error).await,
+        Ok(model) => {
+            let mut response = page(portal, "revision.html", &model);
+            if response.status() == StatusCode::OK {
+                *response.status_mut() = status;
+            }
+            response
+        }
+        Err(error) => failed(portal, session, &error).await,
     }
 }
 
@@ -516,3 +557,6 @@ async fn branches(
 #[cfg(test)]
 #[path = "history_pages_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "revision_comments_tests.rs"]
+mod revision_comments_tests;

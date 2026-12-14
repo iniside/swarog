@@ -9,7 +9,8 @@ use tonic::codegen::Bytes;
 
 use super::inbox::{InboxFilter, Notification};
 use super::review::{
-    ListFilter, MergeRequestPage, MergeRevisionRef, NewComment, NewMergeRequest, StateCounts, ViewedFile,
+    ListFilter, MergeRequestPage, MergeRevisionRef, NewComment, NewMergeRequest, NewRevisionComment, StateCounts,
+    ViewedFile,
 };
 use super::{Gateway, OpError};
 use crate::auth::Timeouts;
@@ -303,6 +304,24 @@ async fn every_review_op(gateway: &Gateway, id: &str) -> Vec<(&'static str, Resu
         ("reopen", review.reopen(id).await.map(drop)),
         ("timeline", review.timeline(id, "", 0).await.map(drop)),
         ("by_merge_revisions", review.by_merge_revisions("00000000000000000000000000000000", &[]).await.map(drop)),
+        (
+            "revision_comments",
+            review
+                .revision_comments("00000000000000000000000000000000", &"a".repeat(64), "", 0)
+                .await
+                .map(drop),
+        ),
+        (
+            "comment_revision",
+            review
+                .comment_revision(
+                    "00000000000000000000000000000000",
+                    &"a".repeat(64),
+                    &NewRevisionComment { body: "b", ..Default::default() },
+                )
+                .await
+                .map(drop),
+        ),
     ]
 }
 
@@ -321,7 +340,7 @@ async fn each_refusing_status_of_every_review_op_is_its_error_and_no_error_names
     for (status, expected) in cases {
         fake.state.lock().unwrap().status = Some((status, "REASON".to_string()));
         let answers = every_review_op(&gateway, MISSING).await;
-        assert_eq!(answers.len(), 15);
+        assert_eq!(answers.len(), 17);
         for (op, answer) in answers {
             let error = answer.unwrap_err();
             assert!(expected(&error), "{op} {status}: {error:?}");
@@ -329,7 +348,7 @@ async fn each_refusing_status_of_every_review_op_is_its_error_and_no_error_names
             assert!(!text.contains(API_KEY) && !text.contains(BEARER), "{text}");
         }
     }
-    assert_eq!(fake.calls().len(), 7 * 15, "a refused op is called once, never retried");
+    assert_eq!(fake.calls().len(), 7 * 17, "a refused op is called once, never retried");
 }
 
 #[tokio::test]
@@ -422,6 +441,106 @@ async fn by_merge_revisions_returns_matched_refs_and_enforces_validation_and_unr
     assert!(matches!(review.by_merge_revisions(repo, &over).await, Err(OpError::Invalid(_))));
     fake.state.lock().unwrap().reviews.unreadable = vec![repo.to_string()];
     assert!(matches!(review.by_merge_revisions(repo, &[rev1]).await, Err(OpError::NotFound)));
+}
+
+#[tokio::test]
+async fn revision_comments_round_trip_paginate_reply_and_reject_invalid_or_unreadable() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let review = gateway.review(BEARER);
+    let repo = "0123456789abcdef0123456789abcdef";
+    let rev = "a".repeat(64);
+    let other_rev = "b".repeat(64);
+
+    let general = review
+        .comment_revision(repo, &rev, &NewRevisionComment { body: "Overall good", ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            general.repository.as_str(),
+            general.revision.as_str(),
+            general.author_id.as_str(),
+            general.author_handle.as_str(),
+            general.body.as_str(),
+            general.file.as_str(),
+            general.line,
+            general.side.as_str(),
+            general.thread_root.as_str(),
+        ),
+        (repo, rev.as_str(), "user-ann", "Ann#1234", "Overall good", "", 0, "", ""),
+    );
+
+    let line = review
+        .comment_revision(
+            repo,
+            &rev,
+            &NewRevisionComment { body: "Check line", file: "src/a.txt", line: 10, side: "new", thread_root: "" },
+        )
+        .await
+        .unwrap();
+    let reply = review
+        .comment_revision(
+            repo,
+            &rev,
+            &NewRevisionComment { body: "Done", thread_root: &line.id, ..Default::default() },
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.thread_root, line.id);
+
+    let p1 = review.revision_comments(repo, &rev, "", 2).await.unwrap();
+    assert_eq!((p1.items.len(), p1.items[0].id.as_str(), p1.next_cursor.as_str()), (2, general.id.as_str(), "2"));
+    let p2 = review.revision_comments(repo, &rev, &p1.next_cursor, 2).await.unwrap();
+    assert_eq!((p2.items.len(), p2.items[0].id.as_str(), p2.next_cursor.as_str()), (1, reply.id.as_str(), ""));
+    assert!(review.revision_comments(repo, &other_rev, "", 10).await.unwrap().items.is_empty());
+
+    assert!(matches!(review.revision_comments("bad", &rev, "", 0).await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.revision_comments(repo, "bad", "", 0).await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.revision_comments(repo, &rev, "bad", 0).await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.revision_comments(repo, &rev, "", -1).await, Err(OpError::Invalid(_))));
+    assert!(matches!(
+        review.comment_revision(repo, &rev, &NewRevisionComment::default()).await,
+        Err(OpError::Invalid(_))
+    ));
+    assert!(matches!(
+        review
+            .comment_revision(
+                repo,
+                &rev,
+                &NewRevisionComment { body: "x", file: "a", line: 1, side: "both", thread_root: "" },
+            )
+            .await,
+        Err(OpError::Invalid(_))
+    ));
+    assert!(matches!(
+        review
+            .comment_revision(
+                repo,
+                &rev,
+                &NewRevisionComment { body: "x", thread_root: &reply.id, ..Default::default() },
+            )
+            .await,
+        Err(OpError::Invalid(_))
+    ));
+    assert!(matches!(
+        review
+            .comment_revision(
+                repo,
+                &other_rev,
+                &NewRevisionComment { body: "x", thread_root: &line.id, ..Default::default() },
+            )
+            .await,
+        Err(OpError::Invalid(_))
+    ));
+
+    fake.state.lock().unwrap().reviews.unreadable = vec![repo.to_string()];
+    assert!(matches!(review.revision_comments(repo, &rev, "", 10).await, Err(OpError::NotFound)));
+    assert!(matches!(
+        review
+            .comment_revision(repo, &rev, &NewRevisionComment { body: "x", ..Default::default() })
+            .await,
+        Err(OpError::NotFound)
+    ));
 }
 
 #[tokio::test]
