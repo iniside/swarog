@@ -1,12 +1,19 @@
 # Authz
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Admin UX gaps (F1.15 deploy, 2026-12-15)
+
+- [ ] **User page in `/admin` has no authz roles management**
+  Operators cannot view or change a user's `authz` global roles or grants from the **Users** entity page; they have to leave the user page and navigate to **Access control** (`/admin/p/authz/authz`) → kind → **Global** / **Grants**. Add a `modules/authz` contribution tab (e.g. **Roles**) on the `user` entity.
+- [ ] **Authz `Global` tab naming and `User` / `Client` form fields have no picker or autocomplete**
+  The `Global` / `+ Global role` labels are opaque for day-to-day user role management, the `User` field in `global.set` / `grant.set` (`modules/authz/src/admin.rs`) is a raw text input with no user autocomplete/search, and the `Client` field is a bare text input with no OIDC client picker or clear separation from user assignment.
 
 ### Known limits (authz-module step 2)
 

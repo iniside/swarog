@@ -1,12 +1,23 @@
 # Tracker
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## In progress
 
 _None._
 
 ## Open
+
+### UX and GitHub-model gaps (F1.15 deploy, 2026-12-15)
+
+- [ ] **New repositories have no linked tracker project (Issues/Docs tabs missing out of the box)**
+  Creating a repository via `/new` or `lore create` leaves `/r/{id}` without **Issues** or **Docs** tabs until the user manually creates a project under `/tracker/new` and links the repository in `/t/{key}/settings`. New repositories should get their tracker project automatically on creation, and existing repositories without a project should still expose an **Issues** tab with a one-click **Enable Issues & Docs** action for repository admins/owners.
+- [ ] **No `TRACKER_DEFAULT_GLOBAL_ROLE` matching `LOREHUB_DEFAULT_GLOBAL_ROLE`**
+  `lorehub` grants `repo-creator` to every new user automatically (`modules/lorehub/src/default_role.rs`), while `tracker` has no equivalent (`TRACKER_DEFAULT_GLOBAL_ROLE=project-creator` in `modules/tracker` and `scripts/lore-install.sh`). Users who can create repositories cannot create tracker projects until an operator manually grants `project-creator` in `/admin`.
+- [ ] **Repository members (`lorehub`) and linked project members (`tracker`) are separate**
+  In the GitHub model, repository membership and its Issues/Docs permissions move together; today adding a user or agent to a repository in `lorehub` does not grant them access to the linked tracker project.
+- [ ] **Repository created from `/admin` assigns no human owner**
+  `modules/lorehub/src/admin.rs:424` creates repositories as the `bridge` service client, so no user gets `owner` automatically unless an operator adds them manually on the repository's Members tab.
 
 ### Known limits (tracker-f3-documents step 8)
 
