@@ -749,9 +749,9 @@ async fn the_clone_host_is_a_bare_host_or_init_fails() {
     assert_eq!(crate::clone_host(&*env(&[])).unwrap(), None, "unset");
     let host = crate::clone_host(&*env(&[(crate::CLONE_HOST_VAR, "lore.example.com:7443")])).unwrap();
     assert_eq!(host.as_deref(), Some("lore.example.com:7443"));
-    let refused = "invalid LORE_CLONE_HOST: a host holds no whitespace, control character, '/', '@', '?' or '#'";
+    let refused = "invalid LOREHUB_CLONE_HOST: a host holds no whitespace, control character, '/', '@', '?' or '#'";
     let cases = [
-        ("", "invalid LORE_CLONE_HOST: blank"),
+        ("", "invalid LOREHUB_CLONE_HOST: blank"),
         (" ", refused),
         ("lore host", refused),
         ("lore\u{7}host", refused),
@@ -783,10 +783,10 @@ async fn the_anonymous_client_is_unset_when_blank_and_a_malformed_one_fails_init
     assert_eq!(crate::public_client(&*env(&[(var, at_cap.as_str())])).unwrap(), Some(at_cap.clone()));
     for bad in [" anon", "anon ", "an\u{7}on", "an\non", long.as_str()] {
         let e = crate::public_client(&*env(&[(var, bad)])).expect_err(bad);
-        assert!(e.to_string().starts_with("invalid LORE_PUBLIC_CLIENT_ID: "), "{bad:?}: {e}");
+        assert!(e.to_string().starts_with("invalid LOREHUB_PUBLIC_CLIENT_ID: "), "{bad:?}: {e}");
     }
     let e = try_wired(Arc::new(Silent), env(&[(var, "anon ")])).map(|_| ()).expect_err("padded");
-    assert!(format!("{e:#}").contains("invalid LORE_PUBLIC_CLIENT_ID"), "init reads it: {e:#}");
+    assert!(format!("{e:#}").contains("invalid LOREHUB_PUBLIC_CLIENT_ID"), "init reads it: {e:#}");
     assert!(try_wired(Arc::new(Silent), env(&[(var, "anon")])).is_ok());
 }
 
@@ -971,7 +971,7 @@ async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
     let clone = hosted.panel(on(&g, REPO_FACT_CLONE)).await.unwrap();
     assert_eq!(the_cell(&clone).value, format!("lore://lore.test:7443/{name}"));
     let clone = bare.panel(on(&g, REPO_FACT_CLONE)).await.unwrap();
-    assert_eq!((the_cell(&clone).kind, the_cell(&clone).value.as_str()), (CellKind::Muted, "—"), "no LORE_CLONE_HOST");
+    assert_eq!((the_cell(&clone).kind, the_cell(&clone).value.as_str()), (CellKind::Muted, "—"), "no LOREHUB_CLONE_HOST");
     assert_eq!(the_cell(&hosted.panel(on(&g, REPO_FACT_ID)).await.unwrap()).value, to_hex(&g));
     assert_eq!(the_cell(&hosted.panel(on(&g, REPO_BRANCHES_COUNT)).await.unwrap()).value, "2");
     let by = the_cell(&hosted.panel(on(&g, REPO_FACT_REGISTERED_BY)).await.unwrap()).clone();

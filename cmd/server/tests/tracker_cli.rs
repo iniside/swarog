@@ -87,6 +87,7 @@ fn spawn_server(dir: &Path, port: u16) -> ServerProcess {
             || key.starts_with("ACME_")
             || key.starts_with("MAIL_")
             || key.starts_with("LORE_")
+            || key.starts_with("LOREHUB_")
         {
             cmd.env_remove(&key);
         }

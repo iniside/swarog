@@ -44,9 +44,9 @@
 //! It shares the bridge's config and token cache and builds its own loreserver client; with
 //! `LORE_GRPC_URL` unset its loreserver-backed calls answer Unavailable. `LORE_HTTP_URL`
 //! (optional, `bridge::health_target`) is loreserver's HTTP listener, its health check's target.
-//! `LORE_CLONE_HOST` (optional) is the host of the repository page's clone URL
+//! `LOREHUB_CLONE_HOST` (optional) is the host of the repository page's clone URL
 //! `lore://<host>/<name>`; unset, the page shows none, and a value that is not a bare host fails `init`.
-//! `LORE_PUBLIC_CLIENT_ID` (optional, blank = unset) is the anonymous client: a repository is public
+//! `LOREHUB_PUBLIC_CLIENT_ID` (optional, blank = unset) is the anonymous client: a repository is public
 //! when that client holds `public-viewer` (lore's role for it, read and presign only) on it, which the
 //! repository's Access tab sets and the Repositories table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
 //! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
@@ -55,7 +55,7 @@
 //! stays); unset, it answers an empty page. `lorehub.publicLocks` (`auth = "none"` too) pages the locks of
 //! one repository that client reads; unset, every repository is NotFound. The user op `lorehub.users`
 //! names, for a reader of a repository, the users behind at most 256 ids in one accounts lookup.
-//! `LORE_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
+//! `LOREHUB_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
 //! on kind `lore` a non-guest user receives at registration or at a guest's promotion
 //! (`default_role.rs`); a user who holds a global role there keeps it. Set, `start` checks the kind
 //! declares it and the `/readyz` check `lorehub-default-role` is red while it does not.
@@ -201,9 +201,9 @@ CREATE TABLE IF NOT EXISTS lorehub.billing_snapshots (
 
 /// The audience of the Lore CLI login client's tokens.
 const LOGIN_AUDIENCE_VAR: &str = "LORE_LOGIN_AUDIENCE";
-const CLONE_HOST_VAR: &str = "LORE_CLONE_HOST";
+const CLONE_HOST_VAR: &str = "LOREHUB_CLONE_HOST";
 /// The anonymous client whose `public-viewer` grant makes a repository public.
-const PUBLIC_CLIENT_VAR: &str = "LORE_PUBLIC_CLIENT_ID";
+const PUBLIC_CLIENT_VAR: &str = "LOREHUB_PUBLIC_CLIENT_ID";
 
 /// Reads one process environment variable.
 type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
@@ -317,11 +317,11 @@ impl Module for Lorehub {
         let default_role = default_role::configured(&*self.env)?;
         match &default_role {
             Some(role) => tracing::info!(role = %role, "lorehub: non-guest users receive a default global role"),
-            None => tracing::info!("lorehub: LORE_DEFAULT_GLOBAL_ROLE unset, so users receive no global role"),
+            None => tracing::info!("lorehub: LOREHUB_DEFAULT_GLOBAL_ROLE unset, so users receive no global role"),
         }
         match &public_client {
             Some(id) => tracing::info!(client = %id, "lorehub: the anonymous client makes repositories public"),
-            None => tracing::info!("lorehub: LORE_PUBLIC_CLIENT_ID unset, so no repository can be made public"),
+            None => tracing::info!("lorehub: LOREHUB_PUBLIC_CLIENT_ID unset, so no repository can be made public"),
         }
         match &server {
             Some(server) => tracing::info!(

@@ -10,7 +10,7 @@
 //! A repository's Access tab reads its holders and the kind's roles from authz and adds, changes and
 //! removes a holder through authz's checked grant writes; neither needs loreserver. Its Visibility
 //! panel makes the repository public or private: public is the anonymous client
-//! (`LORE_PUBLIC_CLIENT_ID`) holding [`PUBLIC_ROLE`] there, written through the same checked writes,
+//! (`LOREHUB_PUBLIC_CLIENT_ID`) holding [`PUBLIC_ROLE`] there, written through the same checked writes,
 //! and that client never shows as a holder. The Repositories table reads its Visibility column from
 //! the anonymous client's grants.
 //! The Server instance page probes loreserver on each render and shows this replica's
@@ -200,7 +200,7 @@ pub(crate) const VISIBILITY_HELP: &str =
 /// The panel when accounts no longer knows the configured anonymous client.
 pub(crate) const PUBLIC_CLIENT_MISSING: &str = "Anonymous client missing: the configured client no longer exists in \
      accounts. Deleting the anonymous client makes every public repository private. Recreate the client, set \
-     LORE_PUBLIC_CLIENT_ID and make repositories public again.";
+     LOREHUB_PUBLIC_CLIENT_ID and make repositories public again.";
 /// A visibility write while the anonymous client holds another role than [`PUBLIC_ROLE`] there.
 pub(crate) const VISIBILITY_MANAGED: &str = "The anonymous client's role on this repository is managed on the \
      Access control page; change it there.";
@@ -290,9 +290,9 @@ pub(crate) struct LorehubAdmin {
     health: Option<HealthTarget>,
     /// The bridge's lead and streams in this process; `None` without a bridge.
     lead: Option<Arc<Health>>,
-    /// `LORE_CLONE_HOST`, the host of a repository's clone URL; `None` when unset.
+    /// `LOREHUB_CLONE_HOST`, the host of a repository's clone URL; `None` when unset.
     clone_host: Option<String>,
-    /// `LORE_PUBLIC_CLIENT_ID`, the anonymous client whose [`PUBLIC_ROLE`] grant makes a repository
+    /// `LOREHUB_PUBLIC_CLIENT_ID`, the anonymous client whose [`PUBLIC_ROLE`] grant makes a repository
     /// public; `None` when unset.
     public_client: Option<String>,
 }
@@ -953,7 +953,7 @@ impl LorehubAdmin {
         Ok(done(format!("{name} {what}.")))
     }
 
-    /// The anonymous client as an authz principal; `None` with `LORE_PUBLIC_CLIENT_ID` unset.
+    /// The anonymous client as an authz principal; `None` with `LOREHUB_PUBLIC_CLIENT_ID` unset.
     fn anonymous(&self) -> Option<Principal> {
         self.public_client.as_ref().map(|id| Principal { kind: PrincipalKind::Client, id: id.clone() })
     }
@@ -1471,7 +1471,7 @@ pub(crate) fn last_push_fact(repo: &RepoDetail) -> Cell {
     Cell { row: true, more: by.collect(), ..cell(CellKind::Text, format!("last push {}", ago(secs))) }
 }
 
-/// `lore://<host>/<name>`; a dash without `LORE_CLONE_HOST`.
+/// `lore://<host>/<name>`; a dash without `LOREHUB_CLONE_HOST`.
 pub(crate) fn clone_fact(host: Option<&str>, name: &str) -> Cell {
     match host {
         Some(host) => cell(CellKind::Mono, format!("lore://{host}/{name}")),

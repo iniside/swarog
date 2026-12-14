@@ -19,7 +19,7 @@
 #                       terminal) before the build, never echoed
 #   --default-global-role r
 #                       the global lore role every new non-guest user gets
-#                       (LORE_DEFAULT_GLOBAL_ROLE); '' gives none. Asked on a
+#                       (LOREHUB_DEFAULT_GLOBAL_ROLE); '' gives none. Asked on a
 #                       terminal when swarog.env holds none yet, else repo-creator;
 #                       swarog.env keeps it
 #
@@ -163,19 +163,19 @@ case "$database_url" in
   *[[:space:]\"\'\\]*) die "the database URL holds whitespace, a quote or a backslash, which a systemd env file does not keep" ;;
 esac
 
-# LORE_DEFAULT_GLOBAL_ROLE, the global lore role every new non-guest user gets:
+# LOREHUB_DEFAULT_GLOBAL_ROLE, the global lore role every new non-guest user gets:
 # asked once, before the build. swarog.env keeps the answer (blank = none).
 default_role_written=0
 written_role=""
-if swarog_env_get written_role "$env_file" LORE_DEFAULT_GLOBAL_ROLE; then
+if swarog_env_get written_role "$env_file" LOREHUB_DEFAULT_GLOBAL_ROLE; then
   default_role_written=1
   if [ "$default_role_given" = 1 ] && [ "$default_role" != "$written_role" ]; then
-    die "--default-global-role differs from the LORE_DEFAULT_GLOBAL_ROLE in $env_file, which keeps it; edit that file and restart swarog instead"
+    die "--default-global-role differs from the LOREHUB_DEFAULT_GLOBAL_ROLE in $env_file, which keeps it; edit that file and restart swarog instead"
   fi
   default_role="$written_role"
 elif [ "$default_role_given" = 0 ]; then
   if [ -t 0 ]; then
-    printf 'Global lore role every new user gets (LORE_DEFAULT_GLOBAL_ROLE) [repo-creator; none for none]: ' >&2
+    printf 'Global lore role every new user gets (LOREHUB_DEFAULT_GLOBAL_ROLE) [repo-creator; none for none]: ' >&2
     read -r default_role || die "no default global role read"
     case "$default_role" in
       "") default_role=repo-creator ;;
@@ -183,7 +183,7 @@ elif [ "$default_role_given" = 0 ]; then
     esac
   else
     default_role=repo-creator
-    echo "lore-install: LORE_DEFAULT_GLOBAL_ROLE=repo-creator, the default (--default-global-role '' gives none)"
+    echo "lore-install: LOREHUB_DEFAULT_GLOBAL_ROLE=repo-creator, the default (--default-global-role '' gives none)"
   fi
 fi
 if [ -n "$default_role" ]; then
@@ -230,8 +230,8 @@ if [ "$default_role_written" = 0 ]; then
   if [ -s "$env_file" ] && [ -n "$(tail -c 1 "$env_file")" ]; then
     echo >>"$env_file" || die "writing $env_file failed"
   fi
-  printf 'LORE_DEFAULT_GLOBAL_ROLE=%s\n' "$default_role" >>"$env_file" || die "writing $env_file failed"
-  echo "lore-install: $env_file: LORE_DEFAULT_GLOBAL_ROLE=$default_role"
+  printf 'LOREHUB_DEFAULT_GLOBAL_ROLE=%s\n' "$default_role" >>"$env_file" || die "writing $env_file failed"
+  echo "lore-install: $env_file: LOREHUB_DEFAULT_GLOBAL_ROLE=$default_role"
 fi
 chown root:swarog "$env_file"
 chmod 600 "$env_file"

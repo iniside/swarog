@@ -127,23 +127,23 @@ fn each_malformed_value_is_refused_before_the_combination() {
         (GRPC_URL_VAR, "lore.internal:41337", "invalid LORE_GRPC_URL"),
         (GRPC_URL_VAR, "http://lore.internal/grpc", "invalid LORE_GRPC_URL: a path or query is not allowed"),
         (GRPC_URL_VAR, "http://user:pw@lore.internal", "invalid LORE_GRPC_URL: credentials in the URL are not allowed"),
-        (CLIENT_ID_VAR, "   ", "invalid LORE_BRIDGE_CLIENT_ID: blank"),
-        (CLIENT_ID_VAR, " lore-bridge", "invalid LORE_BRIDGE_CLIENT_ID: surrounding whitespace"),
-        (CLIENT_SECRET_VAR, "   ", "invalid LORE_BRIDGE_CLIENT_SECRET: blank"),
-        (CLIENT_SECRET_VAR, "s3cret-value\n", "invalid LORE_BRIDGE_CLIENT_SECRET: surrounding whitespace"),
+        (CLIENT_ID_VAR, "   ", "invalid LOREHUB_BRIDGE_CLIENT_ID: blank"),
+        (CLIENT_ID_VAR, " lore-bridge", "invalid LOREHUB_BRIDGE_CLIENT_ID: surrounding whitespace"),
+        (CLIENT_SECRET_VAR, "   ", "invalid LOREHUB_BRIDGE_CLIENT_SECRET: blank"),
+        (CLIENT_SECRET_VAR, "s3cret-value\n", "invalid LOREHUB_BRIDGE_CLIENT_SECRET: surrounding whitespace"),
         (CA_FILE_VAR, "   ", "invalid LORE_GRPC_CA_FILE: blank"),
         (CA_FILE_VAR, "no/such/lore-ca.pem", "invalid LORE_GRPC_CA_FILE: cannot read"),
-        (SWEEP_SECS_VAR, "0", "invalid LORE_BRIDGE_SWEEP_SECS"),
-        (SWEEP_SECS_VAR, "sixty", "invalid LORE_BRIDGE_SWEEP_SECS"),
-        (SWEEP_SECS_VAR, "86401", "invalid LORE_BRIDGE_SWEEP_SECS"),
+        (SWEEP_SECS_VAR, "0", "invalid LOREHUB_BRIDGE_SWEEP_SECS"),
+        (SWEEP_SECS_VAR, "sixty", "invalid LOREHUB_BRIDGE_SWEEP_SECS"),
+        (SWEEP_SECS_VAR, "86401", "invalid LOREHUB_BRIDGE_SWEEP_SECS"),
     ];
     for (var, value, expect) in cases {
         refused(&[(var, value.to_string())], expect);
     }
-    refused(&[(CLIENT_ID_VAR, "c".repeat(accountsapi::MAX_CLIENT_ID_BYTES + 1))], "invalid LORE_BRIDGE_CLIENT_ID: over");
+    refused(&[(CLIENT_ID_VAR, "c".repeat(accountsapi::MAX_CLIENT_ID_BYTES + 1))], "invalid LOREHUB_BRIDGE_CLIENT_ID: over");
     refused(
         &[(CLIENT_SECRET_VAR, "s".repeat(accountsapi::MAX_CLIENT_SECRET_BYTES + 1))],
-        "invalid LORE_BRIDGE_CLIENT_SECRET: over",
+        "invalid LOREHUB_BRIDGE_CLIENT_SECRET: over",
     );
 }
 
@@ -181,7 +181,7 @@ fn a_ca_file_or_sweep_without_a_bridge_is_refused() {
     let ca = test_ca("alone");
     let file = TempFile::new("alone-ca.pem", ca.cert.pem().as_bytes());
     refused(&[(CA_FILE_VAR, file.path().into())], "LORE_GRPC_CA_FILE is set but the lore bridge is not");
-    refused(&[(SWEEP_SECS_VAR, "60".into())], "LORE_BRIDGE_SWEEP_SECS is set but the lore bridge is not");
+    refused(&[(SWEEP_SECS_VAR, "60".into())], "LOREHUB_BRIDGE_SWEEP_SECS is set but the lore bridge is not");
 }
 
 #[test]

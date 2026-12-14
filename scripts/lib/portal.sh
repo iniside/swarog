@@ -192,9 +192,9 @@ swarog_bridge_env() {
   if [ -n "$2" ]; then
     echo "LORE_GRPC_CA_FILE=$2"
   fi
-  echo "LORE_BRIDGE_CLIENT_ID=$3"
-  echo "LORE_BRIDGE_CLIENT_SECRET=$4"
-  echo "LORE_PUBLIC_CLIENT_ID=$5"
+  echo "LOREHUB_BRIDGE_CLIENT_ID=$3"
+  echo "LOREHUB_BRIDGE_CLIENT_SECRET=$4"
+  echo "LOREHUB_PUBLIC_CLIENT_ID=$5"
 }
 
 # swarog_service_unit description env_file optional_env_file exec after: a

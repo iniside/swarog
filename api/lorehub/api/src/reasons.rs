@@ -27,8 +27,8 @@ pub const NAME_MISMATCH: &str = "lorehub: confirm_name does not match the reposi
 /// Conflict: loreserver already holds a repository of that name.
 pub const NAME_TAKEN: &str = "lorehub: a repository of that name already exists";
 /// Invalid: making a repository public, while lorehub has no anonymous client
-/// (`LORE_PUBLIC_CLIENT_ID` unset).
-pub const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LORE_PUBLIC_CLIENT_ID is unset \
+/// (`LOREHUB_PUBLIC_CLIENT_ID` unset).
+pub const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LOREHUB_PUBLIC_CLIENT_ID is unset \
      on the lorehub module, so every repository stays private.";
 /// Invalid: Make public while lorehub's `public-viewer` role is missing from authz.
 pub const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lorehub's public-viewer role is missing (deleted \

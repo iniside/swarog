@@ -2343,14 +2343,14 @@ fn lorehub() -> Entry {
                         expect: "LORE_GRPC_URL is set but LORE_AUDIENCE is not",
                     },
                     EnvCase {
-                        var: "LORE_BRIDGE_CLIENT_ID",
+                        var: "LOREHUB_BRIDGE_CLIENT_ID",
                         bad_value: "lore-bridge",
-                        expect: "LORE_BRIDGE_CLIENT_ID is set but LORE_AUDIENCE is not",
+                        expect: "LOREHUB_BRIDGE_CLIENT_ID is set but LORE_AUDIENCE is not",
                     },
                     EnvCase {
-                        var: "LORE_BRIDGE_CLIENT_SECRET",
+                        var: "LOREHUB_BRIDGE_CLIENT_SECRET",
                         bad_value: "bridge-secret",
-                        expect: "LORE_BRIDGE_CLIENT_SECRET is set but LORE_AUDIENCE is not",
+                        expect: "LOREHUB_BRIDGE_CLIENT_SECRET is set but LORE_AUDIENCE is not",
                     },
                     EnvCase {
                         var: "LORE_GRPC_URL",
@@ -2358,14 +2358,14 @@ fn lorehub() -> Entry {
                         expect: "invalid LORE_GRPC_URL: the scheme must be http or https",
                     },
                     EnvCase {
-                        var: "LORE_BRIDGE_CLIENT_ID",
+                        var: "LOREHUB_BRIDGE_CLIENT_ID",
                         bad_value: "   ",
-                        expect: "invalid LORE_BRIDGE_CLIENT_ID: blank",
+                        expect: "invalid LOREHUB_BRIDGE_CLIENT_ID: blank",
                     },
                     EnvCase {
-                        var: "LORE_BRIDGE_CLIENT_SECRET",
+                        var: "LOREHUB_BRIDGE_CLIENT_SECRET",
                         bad_value: "   ",
-                        expect: "invalid LORE_BRIDGE_CLIENT_SECRET: blank",
+                        expect: "invalid LOREHUB_BRIDGE_CLIENT_SECRET: blank",
                     },
                     EnvCase {
                         var: "LORE_GRPC_CA_FILE",
@@ -2373,9 +2373,9 @@ fn lorehub() -> Entry {
                         expect: "invalid LORE_GRPC_CA_FILE: cannot read",
                     },
                     EnvCase {
-                        var: "LORE_BRIDGE_SWEEP_SECS",
+                        var: "LOREHUB_BRIDGE_SWEEP_SECS",
                         bad_value: "0",
-                        expect: "invalid LORE_BRIDGE_SWEEP_SECS",
+                        expect: "invalid LOREHUB_BRIDGE_SWEEP_SECS",
                     },
                 ])),
             ),

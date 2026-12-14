@@ -1,10 +1,10 @@
 //! The event bridge's configuration, read at `init`: loreserver's gRPC URL and what the bridge
 //! trusts there, and the confidential client whose service token it calls with.
 //!
-//! `LORE_GRPC_URL`, `LORE_BRIDGE_CLIENT_ID` and `LORE_BRIDGE_CLIENT_SECRET` are set together or not
+//! `LORE_GRPC_URL`, `LOREHUB_BRIDGE_CLIENT_ID` and `LOREHUB_BRIDGE_CLIENT_SECRET` are set together or not
 //! at all; none set is no bridge. Set, they need `LORE_AUDIENCE`, the audience the service token is
 //! minted for. `LORE_GRPC_CA_FILE` (`https` only) is the one CA the bridge trusts, with no system
-//! fallback; unset, an `https` URL is verified against the OS trust store. `LORE_BRIDGE_SWEEP_SECS`
+//! fallback; unset, an `https` URL is verified against the OS trust store. `LOREHUB_BRIDGE_SWEEP_SECS`
 //! is the sweep period. Each variable's own value is checked before the combination, and any
 //! failure fails startup.
 //!
@@ -29,10 +29,10 @@ use crate::catalog::AUDIENCE_VAR;
 use crate::token::TokenCache;
 
 pub(crate) const GRPC_URL_VAR: &str = "LORE_GRPC_URL";
-pub(crate) const CLIENT_ID_VAR: &str = "LORE_BRIDGE_CLIENT_ID";
-pub(crate) const CLIENT_SECRET_VAR: &str = "LORE_BRIDGE_CLIENT_SECRET";
+pub(crate) const CLIENT_ID_VAR: &str = "LOREHUB_BRIDGE_CLIENT_ID";
+pub(crate) const CLIENT_SECRET_VAR: &str = "LOREHUB_BRIDGE_CLIENT_SECRET";
 pub(crate) const CA_FILE_VAR: &str = "LORE_GRPC_CA_FILE";
-pub(crate) const SWEEP_SECS_VAR: &str = "LORE_BRIDGE_SWEEP_SECS";
+pub(crate) const SWEEP_SECS_VAR: &str = "LOREHUB_BRIDGE_SWEEP_SECS";
 pub(crate) const HTTP_URL_VAR: &str = "LORE_HTTP_URL";
 
 pub(crate) const DEFAULT_SWEEP: Duration = Duration::from_secs(60);

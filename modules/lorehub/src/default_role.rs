@@ -1,4 +1,4 @@
-//! The default global role: with `LORE_DEFAULT_GLOBAL_ROLE` set, a user who registers with a
+//! The default global role: with `LOREHUB_DEFAULT_GLOBAL_ROLE` set, a user who registers with a
 //! non-guest identity (`user.registered`) and a guest who gains one (`user.promoted`) each
 //! receive that global role on kind `lore`, written by two durable subscriptions through authz's
 //! checked global grant expecting no global role. A user who already holds a global role there,
@@ -22,7 +22,7 @@ use opsapi::{Error, Status};
 use crate::catalog::{CatalogState, FIRST_BACKOFF, KIND, MAX_BACKOFF};
 
 /// The global role every non-guest user receives on kind `lore`; optional, blank = unset.
-pub(crate) const ROLE_VAR: &str = "LORE_DEFAULT_GLOBAL_ROLE";
+pub(crate) const ROLE_VAR: &str = "LOREHUB_DEFAULT_GLOBAL_ROLE";
 /// The `/readyz` check that is red while the configured role is not declared on kind `lorehub`;
 /// absent when none is configured.
 pub(crate) const READY_CHECK: &str = "lorehub-default-role";

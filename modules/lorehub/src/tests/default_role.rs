@@ -259,7 +259,7 @@ fn the_role_config_is_optional_and_format_checked() {
     assert_eq!(configured(&*env(&[(ROLE_VAR, ROLE)])).unwrap().as_deref(), Some(ROLE));
     for bad in ["Developer", " developer", "-dev", "dev role"] {
         let e = configured(&*env(&[(ROLE_VAR, bad)])).unwrap_err().to_string();
-        assert!(e.starts_with("invalid LORE_DEFAULT_GLOBAL_ROLE"), "{bad:?}: {e}");
+        assert!(e.starts_with("invalid LOREHUB_DEFAULT_GLOBAL_ROLE"), "{bad:?}: {e}");
     }
 }
 

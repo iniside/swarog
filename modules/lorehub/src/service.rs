@@ -8,7 +8,7 @@
 //!
 //! A caller is a user or a service client, each authorized by authz as itself. The row keeps
 //! its inserting caller as [`registrant`], so a user and a client are never the same caller.
-//! One exception: the bridge client (`LORE_BRIDGE_CLIENT_ID`) calling with a matching intent in
+//! One exception: the bridge client (`LOREHUB_BRIDGE_CLIENT_ID`) calling with a matching intent in
 //! `lorehub.repository_intents` acts as that intent's user, who is checked, granted and named as
 //! the actor; an intent grants nothing by itself. The bridge client never deletes as itself: its
 //! unregister without a live delete intent is Forbidden.

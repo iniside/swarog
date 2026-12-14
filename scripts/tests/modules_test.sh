@@ -142,8 +142,8 @@ fi
 
 f="$tmp/game.env"
 swarog_env_write --target compose --file "$f" --host g.example --features profile-game >/dev/null 2>&1
-if grep -q '^MAIL_PROVIDER=' "$f" && ! grep -q '^LORE_' "$f"; then
-  pass "profile-game: MAIL_*, no LORE_*"
+if grep -q '^MAIL_PROVIDER=' "$f" && ! grep -q '^LORE_' "$f" && ! grep -q '^LOREHUB_' "$f"; then
+  pass "profile-game: MAIL_*, no LORE_* or LOREHUB_*"
 else
   fail "profile-game env: $(keys_of "$f")"
 fi

@@ -274,7 +274,7 @@ pub(super) struct Ops {
 }
 
 /// The user ops over a migrated pool, a real durable plane and `loreserver`, with `public` as
-/// `LORE_PUBLIC_CLIENT_ID`; the bridge client may create and own repositories globally, as
+/// `LOREHUB_PUBLIC_CLIENT_ID`; the bridge client may create and own repositories globally, as
 /// operators set it up. `None` without a local Postgres.
 pub(super) async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<Ops> {
     let pool = test_pool().await?;

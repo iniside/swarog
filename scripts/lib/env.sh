@@ -69,8 +69,8 @@ swarog_env_check_features() {
 #   --features <cargo feature string>
 # Writes the env file unless it exists. compose: the keys compose.yaml reads
 # from .env. native: also what compose.yaml sets inline (database, ports, paths),
-# with the database role and name swarog on 127.0.0.1. LORE_* only when lore is
-# selected, MAIL_* only when mail is.
+# with the database role and name swarog on 127.0.0.1. LORE_* and LOREHUB_* only
+# when lorehub is selected, MAIL_* only when mail is.
 swarog_env_write() {
   local target="" file="" host="" features="" have_features=0 url_host set
   while [ $# -gt 0 ]; do
@@ -213,7 +213,7 @@ swarog_proxied_lore_env() {
   echo "LORE_AUDIENCE=https://$swarog/lore"
   echo "LORE_RESOURCE_TEMPLATE=https://$swarog/lore/repo/{id}"
   echo "LORE_ROOT_DOMAINS=$roots"
-  echo "LORE_CLONE_HOST=$lore_host"
+  echo "LOREHUB_CLONE_HOST=$lore_host"
   echo "ADMIN_DEPLOYMENT_NAME=$swarog"
 }
 

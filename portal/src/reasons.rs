@@ -15,7 +15,7 @@ pub(crate) const MALFORMED_DESCRIPTION: &str = "lorehub: malformed repository de
 /// `lorehub.create`, Forbidden: the caller's global role on lorehub lacks `create-repo`.
 pub(crate) const MAY_NOT_REGISTER: &str = "lorehub: may not register a repository";
 /// `lorehub.create` and `lorehub.setVisibility`, Invalid: lorehub has no anonymous client.
-pub(crate) const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LORE_PUBLIC_CLIENT_ID is unset \
+pub(crate) const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LOREHUB_PUBLIC_CLIENT_ID is unset \
      on the lorehub module, so every repository stays private.";
 /// `lorehub.delete`, Invalid: `confirm_name` is not the repository's name.
 pub(crate) const NAME_MISMATCH: &str = "lorehub: confirm_name does not match the repository name";

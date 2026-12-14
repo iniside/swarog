@@ -197,21 +197,21 @@ pub const PROOF_LORE_LOGIN_AUDIENCE: &str = "lore-cli";
 /// http: the bridge's TLS dial is proven by lore's unit tests, not here.
 pub const PROOF_LORE_GRPC_URL: &str = "http://127.0.0.1:8102";
 /// The confidential client the `Proof` lore bridge mints its service token as
-/// (`LORE_BRIDGE_CLIENT_ID`). `tools/splitproof` seeds it and its global role on kind `lore`
+/// (`LOREHUB_BRIDGE_CLIENT_ID`). `tools/splitproof` seeds it and its global role on kind `lore`
 /// by SQL; nothing else creates it, and the `Development` flavor runs no bridge.
-pub const PROOF_LORE_BRIDGE_CLIENT_ID: &str = "splitproof-lore-bridge";
-/// The secret of [`PROOF_LORE_BRIDGE_CLIENT_ID`] (`LORE_BRIDGE_CLIENT_SECRET`), seeded as its
+pub const PROOF_LOREHUB_BRIDGE_CLIENT_ID: &str = "splitproof-lore-bridge";
+/// The secret of [`PROOF_LOREHUB_BRIDGE_CLIENT_ID`] (`LOREHUB_BRIDGE_CLIENT_SECRET`), seeded as its
 /// digest. A fixed dev value, like the signing KEK: it guards a client that `tools/splitproof`
 /// deletes, with its role, once its proof phase ends; a run that fails while its fleet starts
 /// leaves both behind until the next run's seed.
-pub const PROOF_LORE_BRIDGE_CLIENT_SECRET: &str = "cs_splitproof-lore-bridge-secret";
-/// The `Proof` bridge's sweep period (`LORE_BRIDGE_SWEEP_SECS`), so a new repository and a
+pub const PROOF_LOREHUB_BRIDGE_CLIENT_SECRET: &str = "cs_splitproof-lore-bridge-secret";
+/// The `Proof` bridge's sweep period (`LOREHUB_BRIDGE_SWEEP_SECS`), so a new repository and a
 /// change the fake makes are reconciled within seconds instead of the 60 s default.
-pub const PROOF_LORE_BRIDGE_SWEEP_SECS: &str = "5";
-/// lore's anonymous client (`LORE_PUBLIC_CLIENT_ID`) in the `Proof` flavor, in both topologies:
+pub const PROOF_LOREHUB_BRIDGE_SWEEP_SECS: &str = "5";
+/// lore's anonymous client (`LOREHUB_PUBLIC_CLIENT_ID`) in the `Proof` flavor, in both topologies:
 /// a repository is public while this client holds `public-viewer` on it. `tools/splitproof`
 /// seeds the client row by SQL, since authz checks a client principal against accounts.
-pub const PROOF_LORE_PUBLIC_CLIENT_ID: &str = "splitproof-lore-public";
+pub const PROOF_LOREHUB_PUBLIC_CLIENT_ID: &str = "splitproof-lore-public";
 
 /// The port [`PROOF_LORE_GRPC_URL`] names, for the harness to bind.
 pub fn proof_lore_grpc_port() -> u16 {
@@ -226,9 +226,9 @@ pub fn proof_lore_grpc_port() -> u16 {
 fn proof_lore_bridge_env() -> [(&'static str, &'static str); 4] {
     [
         ("LORE_GRPC_URL", PROOF_LORE_GRPC_URL),
-        ("LORE_BRIDGE_CLIENT_ID", PROOF_LORE_BRIDGE_CLIENT_ID),
-        ("LORE_BRIDGE_CLIENT_SECRET", PROOF_LORE_BRIDGE_CLIENT_SECRET),
-        ("LORE_BRIDGE_SWEEP_SECS", PROOF_LORE_BRIDGE_SWEEP_SECS),
+        ("LOREHUB_BRIDGE_CLIENT_ID", PROOF_LOREHUB_BRIDGE_CLIENT_ID),
+        ("LOREHUB_BRIDGE_CLIENT_SECRET", PROOF_LOREHUB_BRIDGE_CLIENT_SECRET),
+        ("LOREHUB_BRIDGE_SWEEP_SECS", PROOF_LOREHUB_BRIDGE_SWEEP_SECS),
     ]
 }
 
@@ -1180,7 +1180,7 @@ pub fn game_backend_fleet_with_environment(
             for (key, value) in proof_lore_bridge_env() {
                 lore.env.insert(key.into(), value.into());
             }
-            lore.env.insert("LORE_PUBLIC_CLIENT_ID".into(), PROOF_LORE_PUBLIC_CLIENT_ID.into());
+            lore.env.insert("LOREHUB_PUBLIC_CLIENT_ID".into(), PROOF_LOREHUB_PUBLIC_CLIENT_ID.into());
     }
 
     FleetSpec::new(vec![
@@ -1256,7 +1256,7 @@ pub fn game_backend_monolith(
         for (key, value) in proof_lore_bridge_env() {
             env.insert(key.into(), value.into());
         }
-        env.insert("LORE_PUBLIC_CLIENT_ID".into(), PROOF_LORE_PUBLIC_CLIENT_ID.into());
+        env.insert("LOREHUB_PUBLIC_CLIENT_ID".into(), PROOF_LOREHUB_PUBLIC_CLIENT_ID.into());
     }
     ServiceSpec {
         name: "monolith", executable_package: "server", http_port,

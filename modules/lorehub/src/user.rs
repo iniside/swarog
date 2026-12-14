@@ -53,7 +53,7 @@ pub(crate) struct LorehubUser {
     pub(crate) write: Arc<dyn AuthzWrite>,
     pub(crate) bridge: Option<Arc<Bridge>>,
     pub(crate) client: LazyClient,
-    /// `LORE_PUBLIC_CLIENT_ID`: the anonymous client a public repository grants [`PUBLIC_ROLE`].
+    /// `LOREHUB_PUBLIC_CLIENT_ID`: the anonymous client a public repository grants [`PUBLIC_ROLE`].
     pub(crate) public_client: Option<String>,
     /// accounts' user lookups, which name a member by handle.
     pub(crate) users: Arc<dyn Directory>,

@@ -271,7 +271,7 @@ pub trait User: Send + Sync {
     async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
 
     /// One page of the granted repositories anyone may read without signing in: those on which
-    /// lore's anonymous client (`LORE_PUBLIC_CLIENT_ID`) holds `read`, with the fields and the
+    /// lore's anonymous client (`LOREHUB_PUBLIC_CLIENT_ID`) holds `read`, with the fields and the
     /// paging of [`User::list`]; `actions` is empty and `last_push_by` `None` in every row, so a
     /// visitor sees the pusher's handle, never the user id. Needs no identity, only the gateway's
     /// API key. With no anonymous client configured the page is empty.
@@ -348,7 +348,7 @@ pub trait User: Send + Sync {
     async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error>;
 
     /// Makes `repository` public (`public`) or private: the anonymous client of
-    /// `LORE_PUBLIC_CLIENT_ID` gains or loses the `public-viewer` role there. The caller needs
+    /// `LOREHUB_PUBLIC_CLIENT_ID` gains or loses the `public-viewer` role there. The caller needs
     /// `owner` there, global actions included (else Forbidden); a repository the caller cannot
     /// read is NotFound. `shown_public` is the visibility the caller saw: `public` equal to it is
     /// Invalid, and a visibility changed since is Conflict. Making public is Invalid while
@@ -386,7 +386,7 @@ pub trait User: Send + Sync {
     async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error>;
 
     /// [`User::locks`] for anyone who may read `repository` without signing in: lore's anonymous
-    /// client (`LORE_PUBLIC_CLIENT_ID`) must hold `read` there, else NotFound, as it is with no
+    /// client (`LOREHUB_PUBLIC_CLIENT_ID`) must hold `read` there, else NotFound, as it is with no
     /// anonymous client configured. Needs no identity, only the gateway's API key. Each lock's
     /// `owner_id` is empty: a signed-out reader gets the owner's handle, never the user id.
     #[http(verb = "POST", path = "/lorehub/public/repositories/{id}/locks/list", auth = "none", success = 200,

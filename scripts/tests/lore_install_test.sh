@@ -147,14 +147,14 @@ expect "root domains: Swarog's name and the loreserver host" \
 expect "root domains: one entry when the loreserver host is Swarog's name" \
   "$(swarog_proxied_lore_env swarog.example swarog.example | sed -n 's/^LORE_ROOT_DOMAINS=//p')" "swarog.example"
 expect "clone host is the loreserver host" \
-  "$(swarog_proxied_lore_env swarog.example 159.69.137.186 | sed -n 's/^LORE_CLONE_HOST=//p')" "159.69.137.186"
+  "$(swarog_proxied_lore_env swarog.example 159.69.137.186 | sed -n 's/^LOREHUB_CLONE_HOST=//p')" "159.69.137.186"
 
 # swarog.env: behind the proxy, written once.
 f="$tmp/etc/swarog.env"
 dsn='postgres://swarog:pw0rd@127.0.0.1:5432/swarog?sslmode=disable'
 log="$(swarog_env_write_proxied --file "$f" --swarog-domain swarog.example --lore-host 159.69.137.186 \
   --database-url "$dsn" 2>&1)" || fail "swarog_env_write_proxied failed: $log"
-want_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT CLIENT_EDGE_ADDR TRUSTED_PROXY_CIDRS ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE LORE_AUDIENCE LORE_RESOURCE_TEMPLATE LORE_ROOT_DOMAINS LORE_CLONE_HOST ADMIN_DEPLOYMENT_NAME SWAROG_FEATURES "
+want_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT CLIENT_EDGE_ADDR TRUSTED_PROXY_CIDRS ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE LORE_AUDIENCE LORE_RESOURCE_TEMPLATE LORE_ROOT_DOMAINS LOREHUB_CLONE_HOST ADMIN_DEPLOYMENT_NAME SWAROG_FEATURES "
 expect "swarog.env keys, in order, and no TLS_*" "$(keys_of "$f")" "$want_keys"
 want_values="DATABASE_URL=$dsn
 PORT=127.0.0.1:8080
@@ -165,7 +165,7 @@ LORE_LOGIN_AUDIENCE=lore-cli
 LORE_AUDIENCE=https://swarog.example/lore
 LORE_RESOURCE_TEMPLATE=https://swarog.example/lore/repo/{id}
 LORE_ROOT_DOMAINS=swarog.example,159.69.137.186
-LORE_CLONE_HOST=159.69.137.186
+LOREHUB_CLONE_HOST=159.69.137.186
 ADMIN_DEPLOYMENT_NAME=swarog.example
 SWAROG_FEATURES=profile-lorehub"
 expect "swarog.env values" "$(grep -v '^ACCOUNTS_SIGNING_KEK=' "$f")" "$want_values"
@@ -201,7 +201,7 @@ else
   fail "changed Swarog domain: $log"
 fi
 log="$(swarog_env_check_proxied "$f" swarog.example 198.51.100.1 2>&1)"
-if [ $? = 1 ] && [[ "$log" == *"LORE_CLONE_HOST=159.69.137.186"* ]]; then
+if [ $? = 1 ] && [[ "$log" == *"LOREHUB_CLONE_HOST=159.69.137.186"* ]]; then
   pass "a changed loreserver host against swarog.env is refused"
 else
   fail "changed loreserver host: $log"
@@ -375,9 +375,9 @@ else
   pass "a confidential client output without a secret is refused, clients.conf unchanged"
 fi
 expect "bridge.env without a CA" "$(swarog_bridge_env http://lore.example:41339 "" c_b cs_b c_pub)" "LORE_GRPC_URL=http://lore.example:41339
-LORE_BRIDGE_CLIENT_ID=c_b
-LORE_BRIDGE_CLIENT_SECRET=cs_b
-LORE_PUBLIC_CLIENT_ID=c_pub"
+LOREHUB_BRIDGE_CLIENT_ID=c_b
+LOREHUB_BRIDGE_CLIENT_SECRET=cs_b
+LOREHUB_PUBLIC_CLIENT_ID=c_pub"
 
 # The units.
 u="$(swarog_service_unit "Swarog" /etc/swarog/swarog.env /etc/swarog/bridge.env /opt/swarog/bin/server postgresql.service)"

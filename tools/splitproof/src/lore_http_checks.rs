@@ -10,8 +10,8 @@
 //! route, a 503 for a dead peer) fails the check. An op error's body is the plain-text reason
 //! (`modules/gateway/src/reply.rs` `error_response`), compared whole.
 //!
-//! Fixtures, by SQL: lore's anonymous client `PROOF_LORE_PUBLIC_CLIENT_ID` (the `Proof` fleet's
-//! `LORE_PUBLIC_CLIENT_ID` in both topologies), seeded so authz's client check accepts it; a
+//! Fixtures, by SQL: lore's anonymous client `PROOF_LOREHUB_PUBLIC_CLIENT_ID` (the `Proof` fleet's
+//! `LOREHUB_PUBLIC_CLIENT_ID` in both topologies), seeded so authz's client check accepts it; a
 //! granted repository R on which user A holds lore's creator role; a granted repository Q on
 //! which A holds the creator role too; and on each a decoy grant of `public-viewer` to a client
 //! the fleet does not configure as the anonymous one. B holds nothing on R; C is the member A
@@ -56,7 +56,7 @@ use accountsapi::grant_types::AUTHORIZATION_CODE;
 use anyhow::{bail, Context as _, Result};
 use authzapi::CREATOR_ROLE;
 use lorehubapi::reasons::{MAY_NOT_REGISTER, UNKNOWN_REPOSITORY, ZERO_LIMIT};
-use processctl::PROOF_LORE_PUBLIC_CLIENT_ID;
+use processctl::PROOF_LOREHUB_PUBLIC_CLIENT_ID;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -77,7 +77,7 @@ const DECOY_CLIENT: &str = "splitproof-lore-public-decoy";
 /// The client API key every call carries but [LP6]'s keyless one.
 const API_KEY: &str = "dev-key-client";
 /// How long the pass waits for the bridge to copy the fake's locks: a sweep period
-/// (`PROOF_LORE_BRIDGE_SWEEP_SECS`) and the reconcile, with room, as [LB3] waits.
+/// (`PROOF_LOREHUB_BRIDGE_SWEEP_SECS`) and the reconcile, with room, as [LB3] waits.
 const LOCK_WAIT: Duration = Duration::from_secs(45);
 
 /// `[LP1{tag}]`-`[LP8{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
@@ -132,7 +132,7 @@ async fn seed_public_client(pool: &PgPool) -> Result<()> {
          ON CONFLICT (client_id) DO UPDATE SET grant_types = EXCLUDED.grant_types, audience = EXCLUDED.audience, \
          secret_digest = NULL",
     )
-    .bind(PROOF_LORE_PUBLIC_CLIENT_ID)
+    .bind(PROOF_LOREHUB_PUBLIC_CLIENT_ID)
     .bind(vec![AUTHORIZATION_CODE.to_string()])
     .bind(accountsapi::SWAROG_AUDIENCE)
     .execute(pool)
@@ -351,11 +351,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
         post(ctx, front, true, Some(&a.token), &visibility, json!({"public": false, "shown_public": true})).await?;
     let when_private = client_grants(pool, &repo).await?;
     let decoy = (DECOY_CLIENT.to_string(), PUBLIC_ROLE.to_string());
-    let anonymous = (PROOF_LORE_PUBLIC_CLIENT_ID.to_string(), PUBLIC_ROLE.to_string());
+    let anonymous = (PROOF_LOREHUB_PUBLIC_CLIENT_ID.to_string(), PUBLIC_ROLE.to_string());
     let mut want_public = vec![decoy.clone(), anonymous];
     want_public.sort();
     p.check(
-        &format!("[LP4{tag}] lorehub.setVisibility on R through {front}: A makes it public -> 204 and {PROOF_LORE_PUBLIC_CLIENT_ID}'s {PUBLIC_ROLE} row on R beside the decoy's; private again -> 204, that row gone and the decoy's kept"),
+        &format!("[LP4{tag}] lorehub.setVisibility on R through {front}: A makes it public -> 204 and {PROOF_LOREHUB_PUBLIC_CLIENT_ID}'s {PUBLIC_ROLE} row on R beside the decoy's; private again -> 204, that row gone and the decoy's kept"),
         pub_code == 204 && when_public == want_public && priv_code == 204 && when_private == [decoy],
         format!("public={pub_code} {pub_body} grants={when_public:?} private={priv_code} {priv_body} grants={when_private:?}"),
     );

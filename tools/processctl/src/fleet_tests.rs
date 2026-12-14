@@ -7,8 +7,9 @@ use crate::{
     PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT, PROOF_GATEWAY_RATE_LIMIT_BURST,
     PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_LOGIN_AUDIENCE,
     PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
-    PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS, PROOF_LORE_BRIDGE_CLIENT_ID, PROOF_LORE_BRIDGE_CLIENT_SECRET,
-    PROOF_LORE_BRIDGE_SWEEP_SECS, PROOF_LORE_GRPC_URL, PROOF_LORE_PUBLIC_CLIENT_ID,
+    PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS, PROOF_LOREHUB_BRIDGE_CLIENT_ID,
+    PROOF_LOREHUB_BRIDGE_CLIENT_SECRET, PROOF_LOREHUB_BRIDGE_SWEEP_SECS, PROOF_LORE_GRPC_URL,
+    PROOF_LOREHUB_PUBLIC_CLIENT_ID,
 };
 use crate::fleet::{
     ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK,
@@ -475,13 +476,13 @@ fn lore_resource_server_env_in_both_topologies() {
 /// fleet dialing a fake nobody serves would fail its sweeps.
 #[test]
 fn lore_bridge_env_only_in_the_proof_flavor() {
-    let keys = ["LORE_GRPC_URL", "LORE_BRIDGE_CLIENT_ID", "LORE_BRIDGE_CLIENT_SECRET", "LORE_BRIDGE_SWEEP_SECS"];
+    let keys = ["LORE_GRPC_URL", "LOREHUB_BRIDGE_CLIENT_ID", "LOREHUB_BRIDGE_CLIENT_SECRET", "LOREHUB_BRIDGE_SWEEP_SECS"];
     let environment = ambient(&keys);
     let pinned = [
         PROOF_LORE_GRPC_URL,
-        PROOF_LORE_BRIDGE_CLIENT_ID,
-        PROOF_LORE_BRIDGE_CLIENT_SECRET,
-        PROOF_LORE_BRIDGE_SWEEP_SECS,
+        PROOF_LOREHUB_BRIDGE_CLIENT_ID,
+        PROOF_LOREHUB_BRIDGE_CLIENT_SECRET,
+        PROOF_LOREHUB_BRIDGE_SWEEP_SECS,
     ];
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
@@ -507,12 +508,12 @@ fn lore_bridge_env_only_in_the_proof_flavor() {
 /// `tools/splitproof`'s [LP4]/[LP6] reach lore's public branch; an ambient value reaches no flavor.
 #[test]
 fn lore_public_client_only_in_the_proof_flavor() {
-    let key = "LORE_PUBLIC_CLIENT_ID";
+    let key = "LOREHUB_PUBLIC_CLIENT_ID";
     let environment = ambient(&[key]);
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
         let monolith = game_backend_monolith(&inputs(), flavor, &environment).env;
-        let want = (flavor == FleetFlavor::Proof).then_some(PROOF_LORE_PUBLIC_CLIENT_ID);
+        let want = (flavor == FleetFlavor::Proof).then_some(PROOF_LOREHUB_PUBLIC_CLIENT_ID);
         assert_eq!(monolith.get(key).map(String::as_str), want, "{flavor:?} monolith {key}");
         for svc in fleet.services() {
             let want = want.filter(|_| svc.name == "lorehub-svc");

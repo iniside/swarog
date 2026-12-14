@@ -3,7 +3,7 @@
 //! The harness is the loreserver: [`FakeLore`] serves lore-wire's `RevisionService`,
 //! `LockService` and `NotificationService` on loopback h2c at `processctl::PROOF_LORE_GRPC_URL`,
 //! where the `Proof` fleet points lore's bridge, and records every call's partition and bearer. The
-//! bridge mints its service token as `PROOF_LORE_BRIDGE_CLIENT_ID`, which [`seed_client`] writes
+//! bridge mints its service token as `PROOF_LOREHUB_BRIDGE_CLIENT_ID`, which [`seed_client`] writes
 //! by SQL with lore's creator role as its global role (the [CC4] survivor's pattern; the portal
 //! path is [CC1]'s proof).
 //!
@@ -57,7 +57,9 @@ use lore_wire::urc::lock::{
     AdminLockRequest, AdminLockResponse, Lock as WireLock, LockRequest, LockResponse, QueryRequest, QueryResponse,
     Resource, StatusRequest, StatusResponse, UnlockRequest, UnlockResponse,
 };
-use processctl::{proof_lore_grpc_port, PROOF_LORE_AUDIENCE, PROOF_LORE_BRIDGE_CLIENT_ID, PROOF_LORE_BRIDGE_CLIENT_SECRET};
+use processctl::{
+    proof_lore_grpc_port, PROOF_LORE_AUDIENCE, PROOF_LOREHUB_BRIDGE_CLIENT_ID, PROOF_LOREHUB_BRIDGE_CLIENT_SECRET,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -72,7 +74,7 @@ use crate::{pass_nonce, Proof};
 const PARTITION_KEY: &str = "lore-partition-bin";
 /// The name prefix of the pass's repositories, which the next run deletes when one is left over.
 const NAME_PREFIX: &str = "splitproof-bridge-";
-/// How long the pass waits for the bridge: a sweep period (`PROOF_LORE_BRIDGE_SWEEP_SECS`) to
+/// How long the pass waits for the bridge: a sweep period (`PROOF_LOREHUB_BRIDGE_SWEEP_SECS`) to
 /// pick a repository up or see a change, the reconcile, and the audit delivery, with room.
 const WAIT: Duration = Duration::from_secs(45);
 
@@ -290,7 +292,7 @@ impl NotificationService for FakeLore {
 /// it) and its global role on kind `lore`, lore's creator role, in one transaction; a repeat
 /// rewrites both. Fails while kind `lore` has no creator role row, which lore's declaration writes.
 pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
-    let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(PROOF_LORE_BRIDGE_CLIENT_SECRET.as_bytes()));
+    let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(PROOF_LOREHUB_BRIDGE_CLIENT_SECRET.as_bytes()));
     let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO accounts.oidc_clients (client_id, display_name, grant_types, audience, secret_digest) \
@@ -298,7 +300,7 @@ pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
          ON CONFLICT (client_id) DO UPDATE SET grant_types = EXCLUDED.grant_types, audience = EXCLUDED.audience, \
          secret_digest = EXCLUDED.secret_digest",
     )
-    .bind(PROOF_LORE_BRIDGE_CLIENT_ID)
+    .bind(PROOF_LOREHUB_BRIDGE_CLIENT_ID)
     .bind(vec![accountsapi::grant_types::CLIENT_CREDENTIALS.to_string()])
     .bind(accountsapi::SWAROG_AUDIENCE)
     .bind(&digest)
@@ -309,7 +311,7 @@ pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
         "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) VALUES ('lorehub', 'client', $1, $2) \
          ON CONFLICT ON CONSTRAINT global_roles_pkey DO UPDATE SET role = EXCLUDED.role",
     )
-    .bind(PROOF_LORE_BRIDGE_CLIENT_ID)
+    .bind(PROOF_LOREHUB_BRIDGE_CLIENT_ID)
     .bind(authzapi::CREATOR_ROLE)
     .execute(&mut *tx)
     .await
@@ -328,14 +330,14 @@ pub(super) async fn clear_client(pool: &PgPool) {
     let role = sqlx::query(
         "DELETE FROM authz.global_roles WHERE kind = 'lorehub' AND principal_kind = 'client' AND principal_id = $1",
     )
-    .bind(PROOF_LORE_BRIDGE_CLIENT_ID)
+    .bind(PROOF_LOREHUB_BRIDGE_CLIENT_ID)
     .execute(pool)
     .await;
     if let Err(e) = role {
         println!("[splitproof] WARN: could not delete the lore bridge client's global role: {e}");
     }
     let client = sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")
-        .bind(PROOF_LORE_BRIDGE_CLIENT_ID)
+        .bind(PROOF_LOREHUB_BRIDGE_CLIENT_ID)
         .execute(pool)
         .await;
     if let Err(e) = client {
@@ -403,7 +405,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     let tokens: Vec<(bool, String)> = bearers.iter().map(|b| service_token(b, issuer)).collect();
     let want_created = json!({"repository": repo, "branch": hex(&branch), "branch_name": "main", "head": hex(&h1), "pushed_by": null, "seeded": true});
     p.check(
-        &format!("[LB1{tag}] a granted repository registered by SQL, the fake holding branch main at H1 and no lock -> the bridge's first reconcile emits exactly one lore.branch_created at H1 and no lore.branch_pushed; the fake saw BranchList, Query and Subscribe for the repository, every bearer a service token accounts minted for {PROOF_LORE_BRIDGE_CLIENT_ID} (iss {issuer}, aud {PROOF_LORE_AUDIENCE}, is_service_account)"),
+        &format!("[LB1{tag}] a granted repository registered by SQL, the fake holding branch main at H1 and no lock -> the bridge's first reconcile emits exactly one lore.branch_created at H1 and no lore.branch_pushed; the fake saw BranchList, Query and Subscribe for the repository, every bearer a service token accounts minted for {PROOF_LOREHUB_BRIDGE_CLIENT_ID} (iss {issuer}, aud {PROOF_LORE_AUDIENCE}, is_service_account)"),
         created.len() == 1
             && created[0].1 == want_created
             && pushed_early.is_empty()
@@ -480,8 +482,8 @@ fn service_token(bearer: &str, issuer: &str) -> (bool, String) {
     let (header, claims) = jwt_parts(token);
     let ok = s(&header, "typ") == "at+jwt"
         && s(&claims, "iss") == issuer
-        && s(&claims, "sub") == PROOF_LORE_BRIDGE_CLIENT_ID
-        && s(&claims, "client_id") == PROOF_LORE_BRIDGE_CLIENT_ID
+        && s(&claims, "sub") == PROOF_LOREHUB_BRIDGE_CLIENT_ID
+        && s(&claims, "client_id") == PROOF_LOREHUB_BRIDGE_CLIENT_ID
         && s(&claims, "aud") == PROOF_LORE_AUDIENCE
         && claims["is_service_account"] == Value::Bool(true);
     let detail = format!(
