@@ -57,6 +57,8 @@ switches it and the choice is saved; the first visit follows the OS setting.
 | Tracker items: filter box (`field:value`, `no:`/`has:`, `linked:KEY-n`, text), field chips, cursor paging | `tracker-items.html` |
 | Tracker item: fields, state, owner, delegate, provenance (model, on behalf of), claim box, decisions, history, links by kind, comments, edit/state/decide forms with `expected_version` Conflict text | `tracker-item.html` |
 | New tracker item with the DuplicatesFound state and the "distinct because" field | `tracker-item-new.html` |
+| Tracker documents: type filter chips, search query, document table with `done/total` step counts, version, cursor paging | `tracker-docs.html` |
+| Tracker document: header/provenance, rendered markdown body, steps table, addressed items, decisions + record-decision form, recent commits, revision history | `tracker-doc.html` |
 | My agents (own agents: Create at 32 limit, status active/disabled/suspended by an operator, Enable/Disable, typed-handle Delete, `tracker agent session` command, refusal banners) | `my-agents.html` |
 | My active agents (model, lease expiry, renew, release) | `tracker-my-agents.html` |
 | Tracker project settings: members, areas with archive, visibility, danger zone | `tracker-project-settings.html` |
