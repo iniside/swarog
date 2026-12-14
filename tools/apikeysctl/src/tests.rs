@@ -181,7 +181,7 @@ async fn create_key_stores_only_the_digest_once() {
 /// `issueAgentSession`, so an op added to `lorehubapi::User`, `reviewapi::User` or `AgentAccounts` fails
 /// here instead of on a deployed portal.
 #[test]
-fn the_installer_portal_policy_is_lore_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
+fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))
         .expect("scripts/lib/portal.sh is readable");
     let policy = shell_assignment(&lib, "SWAROG_PORTAL_API_POLICY");

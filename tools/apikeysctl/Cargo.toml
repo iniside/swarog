@@ -19,7 +19,7 @@ sqlx = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [dev-dependencies]
-# The lore, review and notifications user ops, against which a test checks the policy scripts/lore-install.sh gives the portal.
+# The lorehub, review and notifications user ops, against which a test checks the policy scripts/lore-install.sh gives the portal.
 lorehubapi = { workspace = true }
 reviewapi = { workspace = true }
 notificationsapi = { workspace = true }

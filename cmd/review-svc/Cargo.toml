@@ -8,7 +8,7 @@ publish = false
 # The review fortress process. Hosts review and stands up one shared QUIC edge server,
 # installing whatever review contributes to `edge::EDGE_SLOT`. It fills review's three sync
 # dependencies with `remote::Stub`s: `authz` (the `read` check on every op) dialing
-# authz-svc, `lore` (the branch heads at create) dialing lorehub-svc and `accounts` (reviewer
+# authz-svc, `lorehub` (the branch heads at create) dialing lorehub-svc and `accounts` (reviewer
 # handles) dialing accounts-svc, each with its `*rpc` glue. It hosts NO gateway: users
 # reach review's ops through gateway-svc.
 [[bin]]
@@ -23,7 +23,7 @@ metrics = { workspace = true }
 review = { workspace = true }
 remote = { workspace = true }
 # The glue crates only: this cmd/ root passes each provider's `remote_factories()` into the
-# generic `remote::Stub`; it never names the authz, lore or accounts IMPL crate.
+# generic `remote::Stub`; it never names the authz, lorehub or accounts IMPL crate.
 authzrpc = { workspace = true }
 lorehubrpc = { workspace = true }
 accountsrpc = { workspace = true }

@@ -290,7 +290,7 @@ fn split_gateway_origin_is_the_gateway_port() {
 /// in every flavor, so a lorehub-svc moved off it goes red here rather than as an UNAVAILABLE
 /// in a split proof.
 #[test]
-fn split_gateway_grpc_origin_is_lore_svc_http_port() {
+fn split_gateway_grpc_origin_is_lorehub_svc_http_port() {
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet(&inputs(), flavor);
         let lore = fleet.service("lorehub-svc").unwrap();
@@ -307,7 +307,7 @@ fn split_gateway_grpc_origin_is_lore_svc_http_port() {
 /// dropped or moved `LOREHUB_EDGE_ADDR` goes red here rather than as a gateway-svc that dials
 /// nothing (or another svc) in a split proof.
 #[test]
-fn split_gateway_lore_edge_is_lore_svc_edge_port() {
+fn split_gateway_lorehub_edge_is_lorehub_svc_edge_port() {
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet(&inputs(), flavor);
         let lore = fleet.service("lorehub-svc").unwrap();

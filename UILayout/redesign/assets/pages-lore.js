@@ -215,7 +215,7 @@
         body: table({ pager: false, cols: [{ label: "Time" }, { label: "Probe" }, { label: "Result" }, { label: "Latency", num: true }], rows: [["14:12:30", "GET /health_check", "ok", "11 ms"], ["14:12:20", "GET /health_check", "ok", "9 ms"], ["14:12:10", "GET /health_check", "ok", "14 ms"], ["2026-10-21 12:01:44", "GET /health_check", "fail", "timeout"]].map(r => [`<span class="mono">${r[0]}</span>`, r[1], status(r[2]), r[3]]) }) });
       const streams = panel({ c: { module: "lorehub", point: "page", prim: "ServiceStatus" }, title: "Notification streams", meta: "NotificationService.Subscribe, one per repository", flush: true,
         body: UI.services(D.repos.map((r, i) => ({ name: r.name, state: i === 3 ? "degraded" : "running", p99: i === 3 ? "lag 4 s" : "lag 0", note: i === 3 ? "reconnected 2× in 1 h; the stream is at-most-once, so events during the gap are lost" : "" })), { bars: false }),
-        foot: `${icon("info")} Events are copied onto durable <span class="mono">lore.*</span> topics. Repository create/obliterate are not streamed by stock loreserver.` });
+        foot: `${icon("info")} Events are copied onto durable <span class="mono">lorehub.*</span> topics. Repository create/obliterate are not streamed by stock loreserver.` });
       const hist = panel({ c: { module: "lorehub", point: "page", prim: "Timeline" }, title: "Process history", flush: true, body: timeline([
         { day: "Oct 21", t: "12:02", html: "Started <span class='mono'>0.1.0</span>", meta: "after restart by marta.k", icon: "play", tone: "ok" },
         { day: "Oct 21", t: "12:01", html: "Restart requested", meta: "marta.k · reason: config reload ([server.auth])", icon: "refresh", tone: "warn" },
@@ -241,13 +241,13 @@
       const types = ["push", "branch", "lock", "unlock", "protect"];
       const filt = P.evType;
       const list = D.loreEvents.filter(e => !filt || e.type === filt);
-      const tl = panel({ c: { module: "lorehub", point: "page", prim: "Timeline" }, flush: true, title: "Timeline", meta: "durable lore.* topics",
+      const tl = panel({ c: { module: "lorehub", point: "page", prim: "Timeline" }, flush: true, title: "Timeline", meta: "durable lorehub.* topics",
         tools: `<span class="badge ok">live</span>`,
         body: `<div class="tbl-toolbar"><div class="seg"><button class="${!filt ? "on" : ""}" onclick="PAGES.evType='';REG.render()">All</button>${types.map(t => `<button class="${filt === t ? "on" : ""}" onclick="PAGES.evType='${t}';REG.render()">${t}</button>`).join("")}</div><span class="filter-chip">Repository: <b>all</b><span class="x">${icon("x")}</span></span><span class="filter-chip">User: <b>any</b><span class="x">${icon("x")}</span></span></div>${list.length ? timeline(loreTimelineItems(list)) : UI.stateBlock("empty", { title: "No events match", detail: "Clear a filter to see more.", actions: "" })}`,
         foot: `<button class="btn sm">Load older</button><span>Showing ${list.length} events since yesterday 10:00</span>` });
       const counts = panel({ c: { module: "lorehub", point: "page", prim: "PropertyList" }, title: "Last 24 h", body: props([["Pushes", "41 · 8.6 GB"], ["Branches created / deleted", "3 / 1"], ["Locks taken / released", "29 / 22"], ["Force unlocks", '<span style="color:var(--err)">1</span>'], ["Protection changes", "1"]]) });
-      const sub = panel({ c: { module: "core.events", point: "page", prim: "ServiceStatus" }, title: "Consumers of lore.*", flush: true,
-        body: UI.services(D.subs.filter(s => s.topic.startsWith("lore.")).map(s => ({ name: s.id, state: s.state, p99: `lag ${s.lag}` })), { bars: false }),
+      const sub = panel({ c: { module: "core.events", point: "page", prim: "ServiceStatus" }, title: "Consumers of lorehub.*", flush: true,
+        body: UI.services(D.subs.filter(s => s.topic.startsWith("lorehub.")).map(s => ({ name: s.id, state: s.state, p99: `lag ${s.lag}` })), { bars: false }),
         foot: `<a href="events.html">Event plane ${icon("right")}</a>` });
       return P.head("Events", "Pushes, branch changes and locks across all repositories.", "") + `<div class="grid g-21">${tl}<div class="stack">${counts}${sub}</div></div>`;
     },
@@ -262,7 +262,7 @@
         { label: "Seats (current)", value: "8", delta: "users with Lore access · peak this month 8" },
         { label: "Store (current)", value: totalTB.toFixed(2), unit: "TB", bar: 66, delta: `of ${b.volumeTB} TB volume` },
         { label: "Growth (30 d)", value: "+1.19", unit: "TB", delta: "Sep → Oct" },
-        { label: "Last snapshot", value: "14:00", delta: "scheduler · lore.billing_snapshot · hourly" },
+        { label: "Last snapshot", value: "14:00", delta: "scheduler · lorehub.billing_snapshot · hourly" },
       ].map(t => kpi({ ...t, c: { module: "lorehub", point: "page", prim: "KpiTile" } })).join("");
       const ch = panel({ c: { module: "lorehub", point: "page", prim: "TimeSeriesChart" }, title: "Seats and store over time", meta: "monthly peak",
         tools: `<div class="legend"><span><i style="background:var(--chart-1)"></i>Seats</span><span><i style="background:var(--chart-2)"></i>Store (TB)</span></div><div class="seg"><button class="on">6 mo</button><button>12 mo</button></div>`,
