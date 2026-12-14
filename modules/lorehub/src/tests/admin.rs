@@ -453,7 +453,7 @@ async fn exec(conn: &mut sqlx::PgConnection, sql: impl sqlx::SqlSafeStr, binds: 
     q.execute(&mut *conn).await.unwrap_or_else(|e| panic!("{}: {e}", sql.as_str()));
 }
 
-const PUSHED: &str = "lore.branch_pushed";
+const PUSHED: &str = "lorehub.branch_pushed";
 
 /// A `topic` event of `repo` `ago` before now, by `actor`, naming no branch.
 async fn event(conn: &mut sqlx::PgConnection, repo: &RepositoryId, topic: &str, ago: &str, actor: Option<&str>) {
@@ -547,7 +547,7 @@ async fn the_tiles_count_granted_repositories_stale_locks_and_pushes_by_bucket()
     event(&mut tx, &a, PUSHED, "4 hours", None).await;
     event(&mut tx, &b, PUSHED, "23 hours", None).await;
     event(&mut tx, &b, PUSHED, "25 hours", None).await;
-    event(&mut tx, &a, "lore.branch_created", "1 hour", None).await;
+    event(&mut tx, &a, "lorehub.branch_created", "1 hour", None).await;
     let after = admin_reads::tiles(&mut tx, PUSHED).await.unwrap();
     tx.rollback().await.unwrap();
 
@@ -596,7 +596,7 @@ async fn the_table_orders_by_last_push_filters_by_locks_and_pages() {
     // Push events the row does not carry date nothing: the row is the one source.
     event(&mut tx, a, PUSHED, "5 minutes", Some("user-2")).await;
     event(&mut tx, d, PUSHED, "1 hour", Some("user-4")).await;
-    event(&mut tx, c, "lore.branch_created", "1 hour", Some("user-3")).await;
+    event(&mut tx, c, "lorehub.branch_created", "1 hour", Some("user-3")).await;
     for (branch, head) in [([1u8; 16], "h1"), ([2u8; 16], "h2")] {
         exec(&mut tx, "INSERT INTO lorehub.branch_heads (repository, branch, name, head) VALUES ($1, $2, 'b', $3)", &[&a[..], &branch, head.as_bytes()]).await;
     }
@@ -801,15 +801,15 @@ async fn the_branches_read_the_newest_push_or_creation_and_count_locks_per_branc
     for (b, name) in [(1, "pushed"), (2, "created"), (3, "locked"), (4, "quiet"), (5, "anon"), (6, "quiet")] {
         branch(&mut tx, &id, b, name).await;
     }
-    let created = "lore.branch_created";
+    let created = "lorehub.branch_created";
     branch_event(&mut tx, &id, Some(1), PUSHED, "2 hours", Some("user-1")).await;
     branch_event(&mut tx, &id, Some(1), created, "5 hours", None).await;
-    branch_event(&mut tx, &id, Some(1), "lore.lock_changed", "10 minutes", Some("user-9")).await;
+    branch_event(&mut tx, &id, Some(1), "lorehub.lock_changed", "10 minutes", Some("user-9")).await;
     event(&mut tx, &id, PUSHED, "1 minute", Some("user-8")).await;
     set_last_push(&mut tx, &id, "1 minute", Some("user-8")).await;
     branch_event(&mut tx, &id, Some(2), PUSHED, "3 hours", Some("user-2")).await;
     branch_event(&mut tx, &id, Some(2), created, "1 hour", Some("svc")).await;
-    branch_event(&mut tx, &id, Some(3), "lore.lock_changed", "1 minute", Some("user-3")).await;
+    branch_event(&mut tx, &id, Some(3), "lorehub.lock_changed", "1 minute", Some("user-3")).await;
     branch_event(&mut tx, &id, Some(5), PUSHED, "30 minutes", None).await;
     branch_event(&mut tx, &other, Some(4), PUSHED, "1 minute", Some("user-7")).await;
     lock_on(&mut tx, &id, 1, 1, "now()").await;
@@ -2841,7 +2841,7 @@ fn event_row(id: i64) -> EventRow {
         at: "2026-12-01T10:00:00Z".into(),
         at_us: 1_000 + id,
         repository: [7; 16],
-        topic: "lore.branch_pushed".into(),
+        topic: "lorehub.branch_pushed".into(),
         actor: None,
         branch: None,
         branch_name: None,
@@ -2935,15 +2935,15 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
     let (g, p) = (fresh_id(&pool).await, fresh_id(&pool).await);
     committed(&inserted, &g, &format!("t9i-{}", to_hex(&g)), true, &[(1, "main")]).await;
     committed(&inserted, &p, &format!("t9i-{}", to_hex(&p)), false, &[]).await;
-    let lock = "lore.lock_changed";
-    summary_event(&pool, &g, None, "lore.repository_changed", "6 minutes", Some("p0"), r#"{"change":"registered"}"#)
+    let lock = "lorehub.lock_changed";
+    summary_event(&pool, &g, None, "lorehub.repository_changed", "6 minutes", Some("p0"), r#"{"change":"registered"}"#)
         .await;
     let pushed = r#"{"branch_name":"main","previous_head":"aaaaaaaa11","head":"bbbbbbbb22"}"#;
     summary_event(&pool, &g, Some(1), PUSHED, "5 minutes", Some("p1"), pushed).await;
     let created = r#"{"branch_name":"feat","head":"cccccccc33"}"#;
-    summary_event(&pool, &g, Some(2), "lore.branch_created", "4 minutes", None, created).await;
+    summary_event(&pool, &g, Some(2), "lorehub.branch_created", "4 minutes", None, created).await;
     let deleted = r#"{"branch_name":"feat","last_head":"dddddddd44"}"#;
-    summary_event(&pool, &g, Some(2), "lore.branch_deleted", "3 minutes", None, deleted).await;
+    summary_event(&pool, &g, Some(2), "lorehub.branch_deleted", "3 minutes", None, deleted).await;
     let taken = r#"{"path":"Maps/a.umap","owner":"p2","locked":true}"#;
     summary_event(&pool, &g, Some(1), lock, "2 minutes", Some("p2"), taken).await;
     let released = r#"{"path":"Maps/b.umap","owner":"p3","locked":false}"#;
@@ -3054,12 +3054,12 @@ async fn the_counts_read_the_last_24_hours_of_granted_events_by_kind() {
         (&a, PUSHED, "23 hours", "{}".to_string()),
         (&a, PUSHED, "25 hours", "{}".to_string()),
         (&pending, PUSHED, "1 hour", "{}".to_string()),
-        (&a, "lore.branch_created", "1 hour", "{}".to_string()),
-        (&a, "lore.branch_deleted", "1 hour", "{}".to_string()),
-        (&a, "lore.lock_changed", "1 hour", lock(true)),
-        (&a, "lore.lock_changed", "2 hours", lock(true)),
-        (&a, "lore.lock_changed", "1 hour", lock(false)),
-        (&a, "lore.repository_changed", "1 hour", "{}".to_string()),
+        (&a, "lorehub.branch_created", "1 hour", "{}".to_string()),
+        (&a, "lorehub.branch_deleted", "1 hour", "{}".to_string()),
+        (&a, "lorehub.lock_changed", "1 hour", lock(true)),
+        (&a, "lorehub.lock_changed", "2 hours", lock(true)),
+        (&a, "lorehub.lock_changed", "1 hour", lock(false)),
+        (&a, "lorehub.repository_changed", "1 hour", "{}".to_string()),
     ] {
         sqlx::query(insert).bind(ago).bind(&repo_id[..]).bind(topic).bind(summary).execute(&mut *tx).await.unwrap();
     }

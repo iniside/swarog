@@ -1049,7 +1049,7 @@ async fn registry(gate: Option<(Arc<Notify>, Arc<Notify>)>) -> Option<(PgPool, A
     Some((pool, fake, svc))
 }
 
-/// The `lore.repository_changed` events of `id`, oldest first, as `(change, name, by)`, after
+/// The `lorehub.repository_changed` events of `id`, oldest first, as `(change, name, by)`, after
 /// asserting that `lorehub.events` holds the same events with `by` as their actor.
 async fn changes(pool: &PgPool, id: &RepositoryId) -> Vec<(String, String, String)> {
     let payloads: Vec<serde_json::Value> = sqlx::query_scalar(
@@ -1147,7 +1147,7 @@ async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM asyncevents.events WHERE topic LIKE 'lore.%' AND payload->>'repository' = ANY($1)")
+    sqlx::query("DELETE FROM asyncevents.events WHERE topic LIKE 'lorehub.%' AND payload->>'repository' = ANY($1)")
         .bind(hex)
         .execute(pool)
         .await

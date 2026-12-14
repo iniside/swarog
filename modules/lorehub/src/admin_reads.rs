@@ -253,12 +253,12 @@ pub(crate) struct BranchQuery<'a> {
 // only from constants, never from a bound parameter of a generic plan.
 macro_rules! pushed_topic {
     () => {
-        "lore.branch_pushed"
+        "lorehub.branch_pushed"
     };
 }
 macro_rules! created_topic {
     () => {
-        "lore.branch_created"
+        "lorehub.branch_created"
     };
 }
 

@@ -1,4 +1,4 @@
-//! The links of pushed revisions. `lore.branch_pushed` and `lore.branch_created` carry the revisions a
+//! The links of pushed revisions. `lorehub.branch_pushed` and `lorehub.branch_created` carry the revisions a
 //! push put on a branch; each item key a revision's message names (`links::mentioned`) of an item in
 //! the project linked to the repository gets an `implemented-by` link to that `lore-revision`, named
 //! `<repository>:<signature>` ([`is_revision_ref`]), in the

@@ -1,4 +1,4 @@
-//! Purge (R4, R5). `user.deleted` and `lore.repository_changed` only write tombstones, in the
+//! Purge (R4, R5). `user.deleted` and `lorehub.repository_changed` only write tombstones, in the
 //! delivery transaction; the `user-purge` fire drains them, at most [`MRS_PER_FIRE`] merge
 //! requests a fire. A repository sweep deletes the repository's merge requests and merge checks
 //! under its lock; a user sweep deletes the user's merge requests and viewed files and clears

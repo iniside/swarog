@@ -29,8 +29,8 @@ lorehubapi = { workspace = true }
 bus = { workspace = true }
 accountsevents = { workspace = true }
 schedulerevents = { workspace = true }
-# lore.repository_changed `unregistered` unlinks the repository; lore.branch_pushed and
-# lore.branch_created link and close the items their revisions name (commit_links.rs).
+# lorehub.repository_changed `unregistered` unlinks the repository; lorehub.branch_pushed and
+# lorehub.branch_created link and close the items their revisions name (commit_links.rs).
 lorehubevents = { workspace = true }
 # review.opened, review.updated and review.merged link and close the items a merge request names
 # (review_links.rs).

@@ -1,4 +1,4 @@
-//! The repository link's lifecycle. `lore.repository_changed` `unregistered` unlinks the repository
+//! The repository link's lifecycle. `lorehub.repository_changed` `unregistered` unlinks the repository
 //! from its project in the delivery transaction; a later `registered` of the same id links nothing.
 
 use bus::{Delivery, Error as BusError};

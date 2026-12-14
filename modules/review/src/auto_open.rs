@@ -1,6 +1,6 @@
 //! Draft merge requests on the first push of a new branch. Lore decides which push that is: an
-//! auto-open row is queued, in the delivery transaction, by a `lore.branch_created` delivery that
-//! names its pusher and is not `seeded`, or by a `lore.branch_pushed` delivery with `first_push` set
+//! auto-open row is queued, in the delivery transaction, by a `lorehub.branch_created` delivery that
+//! names its pusher and is not `seeded`, or by a `lorehub.branch_pushed` delivery with `first_push` set
 //! that names its pusher (`merge_checks`). Nothing is queued in a purged repository or for a branch a
 //! merge request was ever from. The merge-check worker's loop claims
 //! due rows under a lease, reads the repository's default branch and both heads from lore, checks the

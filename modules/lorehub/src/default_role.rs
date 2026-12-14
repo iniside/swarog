@@ -30,12 +30,12 @@ pub(crate) const READY_CHECK: &str = "lore-default-role";
 /// The subscription on `user.registered`. The id and start position are a durable contract:
 /// changing either is a new subscription.
 pub(crate) const REGISTERED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "lore.user-registered.v1",
+    id: "lorehub.user-registered.v1",
     start: bus::StartPosition::AfterRegistration,
 };
 /// The subscription on `user.promoted`, the guest who gains a non-guest identity.
 pub(crate) const PROMOTED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "lore.user-promoted.v1",
+    id: "lorehub.user-promoted.v1",
     start: bus::StartPosition::AfterRegistration,
 };
 

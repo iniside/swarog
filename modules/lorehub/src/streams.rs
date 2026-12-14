@@ -24,7 +24,7 @@
 //! database never stalls the stream; the write never moves the row's generation, which only the
 //! reconcile compares and bumps (`reconcile.rs`). A failed write is logged and dropped; the loops
 //! go on. Only a push the stream hears is written: one made while the stream is down reaches
-//! `lore.branch_pushed` through the sweep but not the row, and a first sighting (a new stream, a
+//! `lorehub.branch_pushed` through the sweep but not the row, and a first sighting (a new stream, a
 //! fresh schema) leaves the row as it was.
 //!
 //! The sweep and every stream share one bound of [`CONCURRENT_RECONCILES`] reconciles at once; a

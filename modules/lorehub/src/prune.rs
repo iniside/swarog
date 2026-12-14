@@ -1,4 +1,4 @@
-//! The retention of `lorehub.events`: on each `scheduler.fired{lore-events-prune}` the rows older
+//! The retention of `lorehub.events`: on each `scheduler.fired{lorehub-events-prune}` the rows older
 //! than 90 days are deleted in batches inside the delivery transaction, so they commit with the
 //! checkpoint; a fire that spends its budget keeps what it deleted and the next fire goes on. The
 //! same fire deletes the expired `lorehub.repository_intents` rows, except one whose user's row is
@@ -13,11 +13,11 @@ use sqlx::PgConnection;
 /// The prune's subscription id, a durable contract: renaming it abandons the checkpoint. `Genesis`
 /// so a boot that never subscribed still prunes on the next fire.
 pub(crate) const PRUNE_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
-    id: "lore.events-prune-on-scheduler.v1",
+    id: "lorehub.events-prune-on-scheduler.v1",
     start: bus::StartPosition::Genesis,
 };
 
-pub(crate) const PRUNE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::LORE_EVENTS_PRUNE;
+pub(crate) const PRUNE_SCHEDULE_NAME: &str = schedulerevents::schedule_names::LOREHUB_EVENTS_PRUNE;
 
 /// Rows per DELETE statement. The prune loops batches until a short one, each resuming from the
 /// previous batch's highest `at`: every batch runs inside the one delivery transaction, where the

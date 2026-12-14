@@ -2,7 +2,7 @@
 //! [`Store::mark_granted`] and [`Store::rename_granted`]; the rules live in `service.rs`. The
 //! writes that announce a registration change, [`Store::mark_granted`], [`Store::rename_granted`]
 //! and [`Store::delete_granted`], run on the caller's transaction, which emits
-//! `lore.repository_changed` beside them. It also reads and deletes the `lorehub.repository_intents`
+//! `lorehub.repository_changed` beside them. It also reads and deletes the `lorehub.repository_intents`
 //! rows a user op writes before it calls loreserver with the bridge's token.
 
 use sqlx::{PgConnection, PgExecutor, PgPool};

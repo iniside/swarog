@@ -152,11 +152,11 @@ fn derived_columns() -> String {
          WHEN 'group.member_joined' THEN {group} \
          WHEN 'group.member_left' THEN {group} \
          WHEN 'group.role_changed' THEN {group} \
-         WHEN 'lore.branch_pushed' THEN {repository} \
-         WHEN 'lore.branch_created' THEN {repository} \
-         WHEN 'lore.branch_deleted' THEN {repository} \
-         WHEN 'lore.lock_changed' THEN {repository} \
-         WHEN 'lore.repository_changed' THEN {repository} \
+         WHEN 'lorehub.branch_pushed' THEN {repository} \
+         WHEN 'lorehub.branch_created' THEN {repository} \
+         WHEN 'lorehub.branch_deleted' THEN {repository} \
+         WHEN 'lorehub.lock_changed' THEN {repository} \
+         WHEN 'lorehub.repository_changed' THEN {repository} \
          WHEN 'review.opened' THEN {merge_request} \
          WHEN 'review.updated' THEN {merge_request} \
          WHEN 'review.commented' THEN {merge_request} \
@@ -195,11 +195,11 @@ fn derived_columns() -> String {
          WHEN 'group.member_joined' THEN {member} || ' · ' || {role} \
          WHEN 'group.member_left' THEN {member} || ' · ' || {reason} \
          WHEN 'group.role_changed' THEN {member} || ' → ' || {role} \
-         WHEN 'lore.branch_pushed' THEN {branch_name} || ' → ' || {head} \
-         WHEN 'lore.branch_created' THEN {branch_name} || ' · ' || {head} \
-         WHEN 'lore.branch_deleted' THEN {branch_name} || ' · ' || {last_head} \
-         WHEN 'lore.lock_changed' THEN {lock_state} || ' · ' || {path} || ' · ' || {lock_owner} \
-         WHEN 'lore.repository_changed' THEN {change} || ' · ' || {name} || ' · ' || {by} \
+         WHEN 'lorehub.branch_pushed' THEN {branch_name} || ' → ' || {head} \
+         WHEN 'lorehub.branch_created' THEN {branch_name} || ' · ' || {head} \
+         WHEN 'lorehub.branch_deleted' THEN {branch_name} || ' · ' || {last_head} \
+         WHEN 'lorehub.lock_changed' THEN {lock_state} || ' · ' || {path} || ' · ' || {lock_owner} \
+         WHEN 'lorehub.repository_changed' THEN {change} || ' · ' || {name} || ' · ' || {by} \
          WHEN 'review.opened' THEN {title} || ' · ' || {author_handle} \
          WHEN 'review.updated' THEN {change} || ' · ' || {actor_handle} \
          WHEN 'review.commented' THEN {actor_handle} || ' · ' || {title} \

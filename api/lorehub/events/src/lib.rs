@@ -41,7 +41,7 @@ pub struct BranchPushed {
     pub head: String,
     pub pushed_by: Option<String>,
     pub revision_number: Option<u64>,
-    /// The first head change of a branch whose `lore.branch_created` had `seeded` false and no
+    /// The first head change of a branch whose `lorehub.branch_created` had `seeded` false and no
     /// pusher; false for every later one and in an event emitted before this field existed.
     #[serde(default)]
     pub first_push: bool,
@@ -183,23 +183,23 @@ pub struct RepositoryChanged {
 /// the archive — the authority is the Lore server and `lore.repositories`. The history policy
 /// is IMMUTABLE after the first emit.
 pub static BRANCH_PUSHED: LazyLock<EventType<BranchPushed>> =
-    LazyLock::new(|| define("lore.branch_pushed", 1, HistoryPolicy::MinRetention { days: 30 }));
+    LazyLock::new(|| define("lorehub.branch_pushed", 1, HistoryPolicy::MinRetention { days: 30 }));
 
 /// Retention as [`BRANCH_PUSHED`].
 pub static BRANCH_CREATED: LazyLock<EventType<BranchCreated>> =
-    LazyLock::new(|| define("lore.branch_created", 1, HistoryPolicy::MinRetention { days: 30 }));
+    LazyLock::new(|| define("lorehub.branch_created", 1, HistoryPolicy::MinRetention { days: 30 }));
 
 /// Retention as [`BRANCH_PUSHED`].
 pub static BRANCH_DELETED: LazyLock<EventType<BranchDeleted>> =
-    LazyLock::new(|| define("lore.branch_deleted", 1, HistoryPolicy::MinRetention { days: 30 }));
+    LazyLock::new(|| define("lorehub.branch_deleted", 1, HistoryPolicy::MinRetention { days: 30 }));
 
 /// Retention as [`BRANCH_PUSHED`].
 pub static LOCK_CHANGED: LazyLock<EventType<LockChanged>> =
-    LazyLock::new(|| define("lore.lock_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
+    LazyLock::new(|| define("lorehub.lock_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
 
 /// Retention as [`BRANCH_PUSHED`].
 pub static REPOSITORY_CHANGED: LazyLock<EventType<RepositoryChanged>> =
-    LazyLock::new(|| define("lore.repository_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
+    LazyLock::new(|| define("lorehub.repository_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
 
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so
 /// serde's actual JSON keys land in the golden and a silent `#[serde(rename)]` or a
@@ -212,7 +212,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
     const BRANCH: &str = "fedcba9876543210fedcba9876543210";
     vec![
         (
-            "lore.branch_pushed",
+            "lorehub.branch_pushed",
             1,
             serde_json::to_value(BranchPushed {
                 repository: REPOSITORY.to_string(),
@@ -237,7 +237,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             .expect("BranchPushed serializes to json"),
         ),
         (
-            "lore.branch_pushed",
+            "lorehub.branch_pushed",
             1,
             serde_json::to_value(BranchPushed {
                 repository: REPOSITORY.to_string(),
@@ -255,7 +255,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             .expect("BranchPushed serializes to json"),
         ),
         (
-            "lore.branch_created",
+            "lorehub.branch_created",
             1,
             serde_json::to_value(BranchCreated {
                 repository: REPOSITORY.to_string(),
@@ -278,7 +278,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             .expect("BranchCreated serializes to json"),
         ),
         (
-            "lore.branch_created",
+            "lorehub.branch_created",
             1,
             serde_json::to_value(BranchCreated {
                 repository: REPOSITORY.to_string(),
@@ -294,7 +294,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             .expect("BranchCreated serializes to json"),
         ),
         (
-            "lore.branch_deleted",
+            "lorehub.branch_deleted",
             1,
             serde_json::to_value(BranchDeleted {
                 repository: REPOSITORY.to_string(),
@@ -305,7 +305,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             .expect("BranchDeleted serializes to json"),
         ),
         (
-            "lore.lock_changed",
+            "lorehub.lock_changed",
             1,
             serde_json::to_value(LockChanged {
                 repository: REPOSITORY.to_string(),
@@ -318,7 +318,7 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
             .expect("LockChanged serializes to json"),
         ),
         (
-            "lore.repository_changed",
+            "lorehub.repository_changed",
             1,
             serde_json::to_value(RepositoryChanged {
                 repository: REPOSITORY.to_string(),

@@ -255,7 +255,7 @@ async fn derives_every_logged_topic() {
             [SYSTEM_ACTOR.into(), "role_changed".into(), format!("group:g-{m}"), format!("user:{p} → officer")],
         ),
         (
-            "lore.branch_pushed",
+            "lorehub.branch_pushed",
             payload(lorehubevents::BranchPushed {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
@@ -272,7 +272,7 @@ async fn derives_every_logged_topic() {
             [SYSTEM_ACTOR.into(), "branch_pushed".into(), format!("repository:r-{m}"), "main → h2".into()],
         ),
         (
-            "lore.branch_created",
+            "lorehub.branch_created",
             payload(lorehubevents::BranchCreated {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
@@ -287,7 +287,7 @@ async fn derives_every_logged_topic() {
             [SYSTEM_ACTOR.into(), "branch_created".into(), format!("repository:r-{m}"), "main · h1".into()],
         ),
         (
-            "lore.branch_deleted",
+            "lorehub.branch_deleted",
             payload(lorehubevents::BranchDeleted {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
@@ -297,7 +297,7 @@ async fn derives_every_logged_topic() {
             [SYSTEM_ACTOR.into(), "branch_deleted".into(), format!("repository:r-{m}"), "feature · h3".into()],
         ),
         (
-            "lore.lock_changed",
+            "lorehub.lock_changed",
             payload(lorehubevents::LockChanged {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
@@ -309,7 +309,7 @@ async fn derives_every_logged_topic() {
             [SYSTEM_ACTOR.into(), "lock_changed".into(), format!("repository:r-{m}"), format!("locked · a/b.umap · {p}")],
         ),
         (
-            "lore.lock_changed",
+            "lorehub.lock_changed",
             payload(lorehubevents::LockChanged {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
@@ -321,7 +321,7 @@ async fn derives_every_logged_topic() {
             [SYSTEM_ACTOR.into(), "lock_changed".into(), format!("repository:r-{m}"), format!("unlocked · a/b.umap · {p}")],
         ),
         (
-            "lore.repository_changed",
+            "lorehub.repository_changed",
             payload(lorehubevents::RepositoryChanged {
                 repository: format!("r-{m}"),
                 name: "game".into(),

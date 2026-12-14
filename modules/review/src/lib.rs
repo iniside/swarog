@@ -4,10 +4,10 @@
 //! merge request in a repository the caller cannot read is NotFound and absent from every list.
 //! `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
-//! re-check in it; `reopen` makes no remote call. `lore.branch_pushed` keeps the source heads of
+//! re-check in it; `reopen` makes no remote call. `lorehub.branch_pushed` keeps the source heads of
 //! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
-//! A new branch's first push naming a pusher, as lore marks it on `lore.branch_created` (not
-//! `seeded`) or `lore.branch_pushed` (`first_push`), queues a draft merge request into the default
+//! A new branch's first push naming a pusher, as lore marks it on `lorehub.branch_created` (not
+//! `seeded`) or `lorehub.branch_pushed` (`first_push`), queues a draft merge request into the default
 //! branch, which the same worker opens (`auto_open`).
 //!
 //! Each write and its durable `review.*` event commit in ONE transaction, which first takes the

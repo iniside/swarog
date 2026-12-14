@@ -43,7 +43,7 @@ async fn fire(ctx: &Context, pool: &PgPool, transport: &asyncevents::testing::Te
 async fn seed(pool: &PgPool, repository: &RepositoryId, age_days: i32) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO lorehub.events (repository, topic, at, summary) \
-         VALUES ($1, 'lore.prune_test', now() - make_interval(days => $2), '{}'::jsonb) RETURNING id",
+         VALUES ($1, 'lorehub.prune_test', now() - make_interval(days => $2), '{}'::jsonb) RETURNING id",
     )
     .bind(&repository[..])
     .bind(age_days)
@@ -120,7 +120,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
          CREATE TEMP TABLE lore_prune_probe (seq serial, n bigint) ON COMMIT DROP; \
          CREATE FUNCTION pg_temp.lore_prune_probe_log() RETURNS trigger LANGUAGE plpgsql AS $fn$ \
            BEGIN INSERT INTO lore_prune_probe (n) SELECT count(*) FROM removed; RETURN NULL; END $fn$; \
-         CREATE TRIGGER lore_events_prune_probe AFTER DELETE ON lorehub.events \
+         CREATE TRIGGER lorehub_events_prune_probe AFTER DELETE ON lorehub.events \
            REFERENCING OLD TABLE AS removed FOR EACH STATEMENT \
            EXECUTE FUNCTION pg_temp.lore_prune_probe_log();",
     )
@@ -133,7 +133,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
     // reaches the row left behind.
     sqlx::query(
         "INSERT INTO lorehub.events (repository, topic, at, summary) \
-         SELECT $3, 'lore.prune_test', now() - make_interval(days => 99) \
+         SELECT $3, 'lorehub.prune_test', now() - make_interval(days => 99) \
                   - make_interval(secs => (CASE WHEN n = $2 THEN n + 1 ELSE n END) / 1000.0), '{}'::jsonb \
            FROM generate_series(1, $1) AS n",
     )

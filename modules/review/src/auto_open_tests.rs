@@ -1,4 +1,4 @@
-//! Draft auto-open: `lore.branch_created` and first-push `lore.branch_pushed` deliveries and auto-open
+//! Draft auto-open: `lorehub.branch_created` and first-push `lorehub.branch_pushed` deliveries and auto-open
 //! passes over the fake lore. The
 //! passes run one at a time (`AUTO_PASSES`): a pass claims every due row, and a row of another
 //! test's repository only backs off, since each test's fake answers Unavailable for it.

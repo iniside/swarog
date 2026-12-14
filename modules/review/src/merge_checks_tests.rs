@@ -1,4 +1,4 @@
-//! Merged detection: `lore.branch_pushed` deliveries and merge-check passes over the fake lore.
+//! Merged detection: `lorehub.branch_pushed` deliveries and merge-check passes over the fake lore.
 //! The passes of these tests run one at a time (`PASSES`): a pass claims every due row, and a row
 //! of another test's repository only backs off, since the fake answers Unavailable for it.
 

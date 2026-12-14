@@ -27,7 +27,7 @@
 //! `grpc.rs` serves it as `lore.user.v1` on the process router, beside the user lookups, and
 //! checks every caller's token with accounts' `TokenVerifier` for the login audience and, when
 //! set, `LORE_AUDIENCE`. Settling a registration and deleting a registered repository each emit
-//! durable `lore.repository_changed` (`lorehubevents`) in the transaction that writes the row.
+//! durable `lorehub.repository_changed` (`lorehubevents`) in the transaction that writes the row.
 //! Open limits: `docs/todo/lore.md`.
 //!
 //! With the event bridge configured (`bridge.rs`), `start` runs it under a Postgres leader lock
@@ -62,7 +62,7 @@
 //!
 //! Every `lore.*` event is also a `lorehub.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
-//! `scheduler.fired{lore-events-prune}` deletes the rows older than 90 days and the expired
+//! `scheduler.fired{lorehub-events-prune}` deletes the rows older than 90 days and the expired
 //! repository intents that have no pending row (`prune.rs`).
 //! `lorehub.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none; `owner`, indexed
 //! for `lorehub.myLocks`, is the user id Lore names as the holder (`locks.rs` serves the user reads).

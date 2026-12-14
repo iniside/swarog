@@ -19,7 +19,7 @@ edge = { workspace = true }
 reviewapi = { workspace = true }
 reviewrpc = { workspace = true }
 reviewevents = { workspace = true }
-# `lore.branch_pushed` moves source heads and queues merge checks; `lore.repository_changed`,
+# `lorehub.branch_pushed` moves source heads and queues merge checks; `lorehub.repository_changed`,
 # `user.deleted` and the `user-purge` fire drive the purge.
 lorehubevents = { workspace = true }
 accountsevents = { workspace = true }

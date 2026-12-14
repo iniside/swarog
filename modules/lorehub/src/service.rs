@@ -14,7 +14,7 @@
 //! unregister without a live delete intent is Forbidden.
 //!
 //! Marking a row granted, renaming a granted row and deleting a granted row each emit
-//! `lore.repository_changed` (`registered`/`renamed`/`unregistered`) and write its `lorehub.events`
+//! `lorehub.repository_changed` (`registered`/`renamed`/`unregistered`) and write its `lorehub.events`
 //! row (`event_log.rs`) in the same transaction, so the event is durable iff the change is. A
 //! repeat that finds the row granted, a rename to the stored name, a failed grant and the removal
 //! of a pending row emit nothing: only a granted row was ever announced.
@@ -377,7 +377,7 @@ async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resou
 }
 
 /// Marks the row `caller` inserted granted, after its creator grant, and emits
-/// `lore.repository_changed` `registered` in the same transaction, which also deletes the id's
+/// `lorehub.repository_changed` `registered` in the same transaction, which also deletes the id's
 /// create intent; a row granted already emits nothing. Unavailable [`REGISTER_RACED`] when the row
 /// is gone.
 async fn mark_granted(store: &Store, bus: &Bus, id: &RepositoryId, caller: &Principal) -> Result<(), Error> {
@@ -392,7 +392,7 @@ async fn mark_granted(store: &Store, bus: &Bus, id: &RepositoryId, caller: &Prin
     tx.commit().await.map_err(internal)
 }
 
-/// Deletes the granted row of `id` and its delete intent and emits `lore.repository_changed`
+/// Deletes the granted row of `id` and its delete intent and emits `lorehub.repository_changed`
 /// `unregistered` by `by` in the same transaction; a row granted or gone meanwhile deletes and
 /// emits nothing.
 async fn delete_granted(store: &Store, bus: &Bus, id: &RepositoryId, by: String) -> Result<(), Error> {
@@ -419,7 +419,7 @@ pub(crate) async fn rename_granted(
 
 /// Renames the granted row of `id` to `name` on `conn`, deciding on the row version
 /// [`Store::rename_granted`] holds locked: a different name is written and emits
-/// `lore.repository_changed` `renamed` by `by` on `conn`; the same name writes and emits
+/// `lorehub.repository_changed` `renamed` by `by` on `conn`; the same name writes and emits
 /// nothing; no granted row to lock is NotFound [`UNKNOWN_REPOSITORY`].
 pub(crate) async fn rename_on(
     store: &Store,

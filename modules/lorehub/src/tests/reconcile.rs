@@ -277,12 +277,12 @@ fn lock_changed(id: &RepositoryId, l: &Lock, locked: bool) -> (String, serde_jso
     (lorehubevents::LOCK_CHANGED.topic().to_string(), serde_json::to_value(changed).unwrap())
 }
 
-/// Every `lore.*` event of `id` other than `repository_changed`, oldest first, after asserting
+/// Every `lorehub.*` event of `id` other than `repository_changed`, oldest first, after asserting
 /// that `lorehub.events` holds the same events in the same order: each emit wrote its row.
 pub(super) async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, serde_json::Value)> {
     let emitted: Vec<(String, serde_json::Value)> = sqlx::query_as(
         "SELECT topic, payload FROM asyncevents.events
-         WHERE topic LIKE 'lore.%' AND topic <> $1 AND payload->>'repository' = $2 ORDER BY tie_breaker",
+         WHERE topic LIKE 'lorehub.%' AND topic <> $1 AND payload->>'repository' = $2 ORDER BY tie_breaker",
     )
     .bind(lorehubevents::REPOSITORY_CHANGED.topic())
     .bind(to_hex(id))
@@ -332,7 +332,7 @@ pub(super) async fn last_push(pool: &PgPool, id: &RepositoryId) -> (Option<i64>,
     .unwrap()
 }
 
-/// The `at` of each `lore.branch_pushed` row of `lorehub.events`, oldest first, in microseconds.
+/// The `at` of each `lorehub.branch_pushed` row of `lorehub.events`, oldest first, in microseconds.
 async fn push_ats(pool: &PgPool, id: &RepositoryId) -> Vec<i64> {
     topic_ats(pool, id, lorehubevents::BRANCH_PUSHED.topic()).await
 }
@@ -377,7 +377,7 @@ async fn held(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, Vec<u8>, String
 
 mod pushed_revisions;
 
-/// A created branch is no `lore.branch_pushed` event, and no reconcile writes the row's last push:
+/// A created branch is no `lorehub.branch_pushed` event, and no reconcile writes the row's last push:
 /// a first sighting leaves it `NULL`.
 #[tokio::test]
 async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
@@ -413,8 +413,8 @@ async fn a_first_sighting_emits_branch_created_only_and_a_repeat_nothing() {
     assert_eq!(applied, Reconciled::Applied(1));
     let want = vec![created(&id, &main), created(&id, &dev), created_new(&id, &feature, Some("p2"))];
     assert_eq!(events(&pool, &id).await, want, "a branch pushed new is created only, its event naming the hint's pusher");
-    assert_eq!(event_rows(&pool, &id).await[2], ("lore.branch_created".to_string(), Some(feature.id.clone()), Some("p2".to_string())));
-    assert!(push_ats(&pool, &id).await.is_empty(), "no lore.branch_pushed for a new branch");
+    assert_eq!(event_rows(&pool, &id).await[2], ("lorehub.branch_created".to_string(), Some(feature.id.clone()), Some("p2".to_string())));
+    assert!(push_ats(&pool, &id).await.is_empty(), "no lorehub.branch_pushed for a new branch");
     assert_eq!(last_push(&pool, &id).await, (None, None), "nor a last push, its hint notwithstanding");
 
     let (old, other) = (branch([4; 16], "old", 0xdd), branch([5; 16], "other", 0xee));
@@ -866,7 +866,7 @@ async fn an_unregister_during_a_read_does_not_wait_and_the_reconcile_writes_noth
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(all, vec!["lore.repository_changed"], "the reconcile emitted nothing");
+    assert_eq!(all, vec!["lorehub.repository_changed"], "the reconcile emitted nothing");
 }
 
 #[tokio::test]
@@ -958,12 +958,12 @@ async fn each_event_row_names_its_branch_and_actor() {
 
     let some = |s: &str| Some(s.to_string());
     let want = vec![
-        ("lore.branch_created".to_string(), Some(MAIN.to_vec()), None),
-        ("lore.branch_created".to_string(), Some(DEV.to_vec()), None),
-        ("lore.branch_pushed".to_string(), Some(MAIN.to_vec()), some("p1")),
-        ("lore.branch_deleted".to_string(), Some(DEV.to_vec()), None),
-        ("lore.lock_changed".to_string(), Some(MAIN.to_vec()), some("p2")),
-        ("lore.repository_changed".to_string(), None, some("p3")),
+        ("lorehub.branch_created".to_string(), Some(MAIN.to_vec()), None),
+        ("lorehub.branch_created".to_string(), Some(DEV.to_vec()), None),
+        ("lorehub.branch_pushed".to_string(), Some(MAIN.to_vec()), some("p1")),
+        ("lorehub.branch_deleted".to_string(), Some(DEV.to_vec()), None),
+        ("lorehub.lock_changed".to_string(), Some(MAIN.to_vec()), some("p2")),
+        ("lorehub.repository_changed".to_string(), None, some("p3")),
     ];
     assert_eq!(event_rows(&pool, &id).await, want, "the unregister's row outlives the repository's");
 }

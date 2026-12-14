@@ -1,4 +1,4 @@
-//! Merged detection. A `lore.branch_pushed` delivery moves the source head of the open and closed
+//! Merged detection. A `lorehub.branch_pushed` delivery moves the source head of the open and closed
 //! merge requests from the pushed branch and queues `merge_checks` rows, all in the delivery
 //! transaction with no remote call; a delivery with `first_push` set that names its pusher also queues
 //! a draft (`auto_open`). A worker started in `start` claims due rows, asks
