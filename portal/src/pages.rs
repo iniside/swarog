@@ -273,6 +273,10 @@ pub(crate) struct RepoView {
     pub(crate) switch: Vec<BranchLink>,
     /// The number of the revision a Files tab page is pinned to (`?rev=`): the picker names it in place of the branch.
     pub(crate) revision: Option<u64>,
+    /// The linked tracker project's Items page (`/t/<key>`), when a readable project is linked.
+    pub(crate) tracker_issues: Option<String>,
+    /// The linked tracker project's Docs page (`/t/<key>/docs`), when a readable project is linked.
+    pub(crate) tracker_docs: Option<String>,
 }
 
 /// A link to a page on one branch.
@@ -312,6 +316,8 @@ impl RepoView {
             branch_on: String::new(),
             switch: Vec::new(),
             revision: None,
+            tracker_issues: None,
+            tracker_docs: None,
         }
     }
 
@@ -942,6 +948,25 @@ pub(crate) fn unknown_branch(user: Option<User>, default: BranchLink) -> StatePa
         sign_in: false,
         lock: false,
         default_branch: Some(default),
+    }
+}
+
+/// The identical 404 page rendered for both private and missing tracker projects.
+pub(crate) fn tracker_not_found(user: Option<User>) -> StatePage {
+    let heading = "Not found";
+    let sign_in = user.is_none();
+    StatePage {
+        title: heading,
+        user,
+        kind: "denied",
+        heading,
+        detail: "This project does not exist, or you may not read it.",
+        retries: false,
+        retry: None,
+        failure: None,
+        sign_in,
+        lock: false,
+        default_branch: None,
     }
 }
 

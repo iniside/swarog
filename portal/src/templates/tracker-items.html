@@ -1,0 +1,62 @@
+{% extends "tracker-project.html" %}
+{% block project_crumb %}<span class="cur">Items</span>{% endblock %}
+{% block project_body %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <div class="panel">
+        <div class="tbl-toolbar">
+          <form class="row" style="gap: 8px; flex-wrap: wrap" method="get" action="{{ base_href }}">
+            <input class="input mono" style="width: 420px; max-width: 100%" name="q" value="{{ query }}" placeholder="state:open no:delegate text" aria-label="Filter items">
+            <button class="btn" type="submit">Filter</button>
+            {%- if query %}
+            <a class="btn ghost sm" href="{{ base_href }}">Clear</a>
+            {%- endif %}
+          </form>
+          {%- for chip in chips %}
+          {%- if chip.clear %}
+          <a class="filter-chip" href="{{ chip.clear }}" aria-label="Clear {{ chip.label }} filter">{{ chip.label }}: <b>{{ chip.value }}</b><span class="x">×</span></a>
+          {%- else %}
+          <div data-pop>
+            <button class="filter-chip add" type="button" data-pop-toggle aria-haspopup="menu" aria-expanded="false">{{ chip.label }}</button>
+            <div class="menu" role="menu">
+              {%- for opt in chip.options %}
+              <a class="menu-item" role="menuitem" href="{{ opt.href }}">{{ opt.label }}</a>
+              {%- else %}
+              <div class="menu-item disabled" role="presentation">{{ chip.empty }}</div>
+              {%- endfor %}
+            </div>
+          </div>
+          {%- endif %}
+          {%- endfor %}
+          <span class="grow"></span><span class="dim small">Newest first</span>
+        </div>
+        <div class="panel-foot" style="border-top: 0"><span class="dim small">Filter syntax: <span class="mono">field:value</span> for state, type, priority, flag, area, owner, delegate, claimed_for; <span class="mono">no:field</span> and <span class="mono">has:field</span>; <span class="mono">linked:{{ project.key }}-1</span>; any other word is text in the title and body.</span></div>
+        <div class="panel-body flush">
+          {%- if rows %}
+          <table class="tbl">
+            <thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Flags</th><th>Area</th><th>State</th><th>Owner</th><th>Delegate</th><th>Updated</th></tr></thead>
+            <tbody>
+              {%- for row in rows %}
+              <tr>
+                <td><a class="key" href="{{ row.href }}">{{ row.key }}</a></td>
+                <td class="wrap">{{ row.title }}</td>
+                <td>{{ row.item_type or "—" }}</td>
+                <td>{{ row.priority or "—" }}</td>
+                <td>{% for flag in row.flags %}<span class="badge plain">{{ flag }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td>
+                <td>{{ row.area or "—" }}</td>
+                <td><span class="badge {{ row.state_tone }}">{{ row.state }}</span></td>
+                <td class="mono">{{ row.owner or "—" }}</td>
+                <td class="mono">{{ row.delegate or "—" }}</td>
+                <td class="dim small">{{ row.updated or "—" }}</td>
+              </tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">{% if query %}No matching items{% else %}No items{% endif %}</div><div class="state-detail">{% if query %}No items match the current filter.{% else %}This project has no items yet.{% endif %}</div></div>
+          {%- endif %}
+        </div>
+        <div class="tbl-foot"><span class="dim small">{% if prev or next %}Showing {{ rows | length }} {{ "item" if rows | length == 1 else "items" }} on this page.{% else %}{{ rows | length }} {{ "item" if rows | length == 1 else "items" }}.{% endif %}</span><div class="pager">{% if prev %}<a class="btn sm" href="{{ prev }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
+      </div>
+{%- endblock %}

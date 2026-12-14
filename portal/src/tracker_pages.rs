@@ -17,9 +17,10 @@ use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::tracker_types::{ItemSummary, Project, DEFAULT_PAGE_LIMIT};
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
+use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
-use crate::pages::rfc3339_ms;
+use crate::pages::{self, rfc3339_ms};
 use crate::pages_history::{clock, date};
 use crate::session::Session;
 use crate::views::User;
@@ -145,12 +146,85 @@ struct ReleaseForm {
     back: String,
 }
 
-fn encode_key(value: &str) -> String {
+pub(crate) fn encode_key(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
-fn valid_project_key(key: &str) -> bool {
+pub(crate) fn valid_project_key(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Shared project header and tab links rendered by `tracker-project.html`.
+#[derive(Serialize)]
+pub(crate) struct ProjectChrome {
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) public: bool,
+    pub(crate) role: Option<&'static str>,
+    pub(crate) role_tone: &'static str,
+    pub(crate) can_write: bool,
+    pub(crate) can_admin: bool,
+    pub(crate) href: String,
+    pub(crate) docs_href: String,
+    pub(crate) new_item_href: String,
+    pub(crate) settings_href: String,
+    pub(crate) repo_href: Option<String>,
+}
+
+impl ProjectChrome {
+    pub(crate) fn of(project: &Project, signed_in: bool) -> Self {
+        let seg = encode_key(&project.key);
+        let href = format!("/t/{seg}");
+        let has = |action: &str| signed_in && project.actions.iter().any(|a| a == action);
+        let (role, role_tone) = if has("admin") {
+            (Some("admin"), "ok")
+        } else if has("decide") {
+            (Some("decide"), "accent")
+        } else if has("write") {
+            (Some("write"), "accent")
+        } else if has("read") {
+            (Some("read"), "plain")
+        } else {
+            (None, "plain")
+        };
+        let repo_href = (!project.repository.is_empty() && RepositoryId::parse(&project.repository).is_some())
+            .then(|| format!("/r/{}", project.repository));
+        Self {
+            key: project.key.clone(),
+            name: project.name.clone(),
+            description: project.description.clone(),
+            public: project.public,
+            role,
+            role_tone,
+            can_write: has("write"),
+            can_admin: has("admin"),
+            docs_href: format!("{href}/docs"),
+            new_item_href: format!("{href}/items/new"),
+            settings_href: format!("{href}/settings"),
+            href,
+            repo_href,
+        }
+    }
+}
+
+pub(crate) fn state_tone(state: &str) -> &'static str {
+    match state {
+        "in-progress" => "accent",
+        "open" => "info",
+        "needs-decision" | "needs-check" => "warn",
+        "blocked" => "err",
+        "done" => "ok",
+        _ => "plain",
+    }
+}
+
+pub(crate) fn project_not_found(portal: &Portal, user: Option<User>) -> Response {
+    let mut response = page(portal, "state.html", &pages::tracker_not_found(user));
+    if response.status() == StatusCode::OK {
+        *response.status_mut() = StatusCode::NOT_FOUND;
+    }
+    response
 }
 
 fn page_href(base: &str, cursor: &str, trail: &[String]) -> String {
@@ -182,7 +256,7 @@ fn pager(base: &str, cursor: &str, trail: &[String], next_cursor: &str) -> (Opti
     (prev, next)
 }
 
-fn banner_of(error: &OpError, fallback_unavailable: &str) -> Option<(StatusCode, Banner)> {
+pub(crate) fn banner_of(error: &OpError, fallback_unavailable: &str) -> Option<(StatusCode, Banner)> {
     let or_else = |text: &str, default: &str| {
         if text.is_empty() { default.to_string() } else { text.to_string() }
     };

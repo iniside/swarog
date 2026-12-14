@@ -22,7 +22,7 @@ use crate::file_highlight;
 use crate::file_types::{self, Serve};
 use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
-use crate::gateway::{owned_by, Lock};
+use crate::gateway::{owned_by, Lock, OpError};
 use crate::lock_release::{self, Current};
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
@@ -207,6 +207,8 @@ pub(crate) struct Opened<'a> {
     pub(crate) branch: Branch,
     /// What the Merge requests tab counts.
     pub(crate) merge_requests: Option<i64>,
+    /// The linked tracker project's key, when readable.
+    pub(crate) tracker_key: Option<String>,
     /// The revision a Files tab page reads in place of the branch's head (`?rev=`, [`open_files`]); none on the head.
     pinned: Option<Pinned>,
 }
@@ -255,17 +257,48 @@ pub(crate) async fn open_counting<'a>(
         listed.description = record.description;
         listed.default_branch = record.default_branch;
     }
+    let token = match session {
+        Some(session) => Some(session_token(session).await),
+        None => None,
+    };
     let counted = async {
-        match session {
-            Some(session) if count => open_merge_requests(portal, &session_token(session).await, &hex).await,
+        match token.as_deref() {
+            Some(token) if count => open_merge_requests(portal, token, &hex).await,
             _ => None,
         }
     };
-    let (branches, merge_requests) = tokio::join!(repo.branches(), counted);
+    let linked = linked_project(portal, token.as_deref(), &hex);
+    let (branches, merge_requests, tracker_key) = tokio::join!(repo.branches(), counted, linked);
     let branches = branches?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
     let branch = default_branch.clone();
-    Ok(Opened { repo, known, listed, visibility_known, branches, default_branch, branch, merge_requests, pinned: None })
+    Ok(Opened {
+        repo,
+        known,
+        listed,
+        visibility_known,
+        branches,
+        default_branch,
+        branch,
+        merge_requests,
+        tracker_key,
+        pinned: None,
+    })
+}
+
+async fn linked_project(portal: &Portal, bearer: Option<&str>, hex: &str) -> Option<String> {
+    let tracker = portal.gateway.tracker(bearer);
+    let found = read_budget::within(COUNT_BUDGET, "the linked tracker project", async {
+        match tracker.project_by_repository(hex).await {
+            Ok(project) => Ok(Some(project)),
+            Err(OpError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    })
+    .await?;
+    found
+        .map(|project| project.key)
+        .filter(|key| crate::tracker_pages::valid_project_key(key))
 }
 
 /// The query of a Files tab page: the branch it reads, and the revision (its signature in hex) it reads instead of
@@ -394,6 +427,11 @@ impl Opened<'_> {
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         let mut view = RepoView::new(&self.listed, &self.branches, &portal.config.clone_host);
         view.merge_requests = self.merge_requests;
+        if let Some(key) = &self.tracker_key {
+            let encoded = crate::tracker_pages::encode_key(key);
+            view.tracker_issues = Some(format!("/t/{encoded}"));
+            view.tracker_docs = Some(format!("/t/{encoded}/docs"));
+        }
         view.device = format!("{}/device", portal.config.issuer.as_str().trim_end_matches('/'));
         if !self.on_default() {
             view.branch = self.branch.name.clone();

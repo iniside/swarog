@@ -1,0 +1,69 @@
+{% extends "tracker-project.html" %}
+{% block project_crumb %}<a href="{{ project.href }}">Items</a><span class="sep">/</span><span class="cur">New item</span>{% endblock %}
+{% block project_body %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <form method="post" action="{{ project.new_item_href }}">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <div class="grid g-21">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">New item in {{ project.key }}</div></div>
+            <div class="panel-body">
+              <div class="form">
+                <label class="fl" for="nt">Title</label>
+                <div><input id="nt" name="title" class="input" style="width: 100%" value="{{ form.title }}"></div>
+                <label class="fl" for="nb">Body</label>
+                <div><textarea id="nb" name="body" class="textarea" style="min-height: 100px">{{ form.body }}</textarea></div>
+                <label class="fl" for="nty">Type</label>
+                <div><select id="nty" name="item_type" class="select">{% for t in types %}<option value="{{ t.value }}"{% if t.selected %} selected{% endif %}>{{ t.label }}</option>{% endfor %}</select></div>
+                <label class="fl" for="npr">Priority</label>
+                <div><select id="npr" name="priority" class="select"><option value="">none</option>{% for p in priorities %}<option value="{{ p.value }}"{% if p.selected %} selected{% endif %}>{{ p.label }}</option>{% endfor %}</select></div>
+                <label class="fl" for="nfl">Flags</label>
+                <div><input id="nfl" name="flags" class="input" style="width: 280px" placeholder="regression, console" value="{{ form.flags }}"><div class="help">At most 16, comma-separated.{% if live_flags %} Live flags: {{ live_flags }}.{% endif %}</div></div>
+                <label class="fl" for="nar">Area</label>
+                <div><select id="nar" name="area" class="select"><option value="">none</option>{% for a in areas %}<option value="{{ a.value }}"{% if a.selected %} selected{% endif %}>{{ a.label }}</option>{% endfor %}</select></div>
+                <label class="fl" for="now">Owner</label>
+                <div><input id="now" name="owner" class="input mono" placeholder="default: on behalf of, else you" value="{{ form.owner }}"></div>
+                <label class="fl" for="nde">Delegate</label>
+                <div><input id="nde" name="delegate" class="input mono" placeholder="optional" value="{{ form.delegate }}"></div>
+                <label class="fl" for="nob">On behalf of</label>
+                <div><input id="nob" name="on_behalf_of" class="input mono" placeholder="handle, optional" value="{{ form.on_behalf_of }}"></div>
+                <label class="fl" for="nmo">Model</label>
+                <div><input id="nmo" name="model" class="input mono" placeholder="optional, at most 64 bytes" value="{{ form.model }}"></div>
+                <div class="form-actions">
+                  <button class="btn primary" type="submit">Create item</button>
+                  <a class="btn" href="{{ project.href }}">Cancel</a>
+                </div>
+              </div>
+            </div>
+          </div>
+          {%- if candidates or form.distinct_because %}
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-head"><div class="panel-title">Possible duplicates</div>{% if candidates %}<div class="panel-meta">{{ candidates | length }}</div>{% endif %}</div>
+              {%- if candidates %}
+              <div class="panel-body"><div class="banner warn"><div class="grow">The item was not created. Open items already look like it. Confirm that yours is a different item.</div></div></div>
+              <div class="panel-body flush">
+                <table class="tbl">
+                  <tbody>
+                    {%- for cand in candidates %}
+                    <tr><td><a class="key" href="{{ cand.href }}">{{ cand.key }}</a></td><td class="wrap">{{ cand.title }}</td><td><span class="badge {{ cand.state_tone }}">{{ cand.state }}</span></td></tr>
+                    {%- endfor %}
+                  </tbody>
+                </table>
+              </div>
+              {%- endif %}
+              <div class="panel-body">
+                <div class="form">
+                  <label class="fl" for="db">Distinct because</label>
+                  <div><textarea id="db" name="distinct_because" class="textarea" style="min-height: 60px" placeholder="Say how this differs from the items above">{{ form.distinct_because }}</textarea><div class="help">Required to create the item despite the candidates.</div></div>
+                  <div class="form-actions"><button class="btn primary" type="submit">Create anyway</button></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          {%- endif %}
+        </div>
+      </form>
+{%- endblock %}

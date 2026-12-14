@@ -1,0 +1,461 @@
+//! End-to-end tests for `/t/{key}`, `/t/{key}/items`, `/t/{key}/items/new`,
+//! and the repository Issues/Docs tabs on `/r/{id}`.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::body::{to_bytes, Body};
+use axum::extract::connect_info::MockConnectInfo;
+use axum::http::{header, Request, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use lore_wire::lore::model::v1::{Branch, Repository};
+use serde_json::json;
+use tonic::codegen::Bytes;
+use tower::ServiceExt as _;
+
+use crate::auth::Timeouts;
+use crate::browse_pages::COUNT_BUDGET;
+use crate::config;
+use crate::fake_gateway::{Call, FakeGateway};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, USER_ID};
+use crate::gateway::tracker_types::DEFAULT_PAGE_LIMIT;
+use crate::lore::fake_lore::FakeLore;
+use crate::session::{random_token, Login, Session, SESSION_COOKIE};
+use crate::{router, Portal};
+
+const REPO_ID: &str = "0123456789abcdef0123456789abcdef";
+
+struct Fixture {
+    app: Router,
+    cookie: String,
+    session: Arc<Session>,
+    gateway: FakeGateway,
+    _issuer: FakeIssuer,
+}
+
+async fn fixture(with_public_client: bool, empty_repo: bool) -> Fixture {
+    let issuer = FakeIssuer::start().await;
+    let fake_lore = FakeLore::default();
+    if empty_repo {
+        let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO_ID[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let repo = Repository {
+            id: Bytes::from(id),
+            name: "ashfall-game".to_string(),
+            default_branch_name: "main".to_string(),
+            ..Default::default()
+        };
+        let main = Branch { id: Bytes::from_static(b"main-id"), name: "main".to_string(), ..Default::default() };
+        let mut state = fake_lore.state.lock().unwrap();
+        state.repositories = vec![repo.clone()];
+        state.public = vec![repo];
+        state.branches = vec![main];
+    }
+    if with_public_client {
+        issuer.set_public(&[REPO_ID]);
+    }
+    let lore_addr = fake_lore.serve(None).await;
+    let gateway = FakeGateway::over(&fake_lore);
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.tracker.caller_id = USER_ID.to_string();
+        state.tracker.caller_handle = HANDLE.to_string();
+        state.tracker.users = vec![(USER_ID.to_string(), HANDLE.to_string())];
+    }
+    let gateway_addr = gateway.serve().await;
+    let mut vars = crate::tests::complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    vars.insert(config::LORE_GRPC_URL, format!("http://{lore_addr}"));
+    vars.insert(config::GATEWAY_URL, format!("http://{gateway_addr}"));
+    if with_public_client {
+        vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
+        vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
+    }
+    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let now = Instant::now();
+    let expires = now + Duration::from_secs(900);
+    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let cookie = random_token();
+    let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
+    portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
+    let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
+    Fixture { app, cookie, session, gateway, _issuer: issuer }
+}
+
+impl Fixture {
+    async fn send(&self, request: Request<Body>) -> Response {
+        self.app.clone().oneshot(request).await.unwrap()
+    }
+
+    async fn get(&self, path: &str) -> Response {
+        let request = Request::get(path).header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
+        self.send(request.body(Body::empty()).unwrap()).await
+    }
+
+    async fn get_anon(&self, path: &str) -> Response {
+        self.send(Request::get(path).body(Body::empty()).unwrap()).await
+    }
+
+    async fn post(&self, path: &str, form: &str) -> Response {
+        let request = Request::post(path)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
+        self.send(request.body(Body::from(form.to_string())).unwrap()).await
+    }
+
+    async fn post_anon(&self, path: &str, form: &str) -> Response {
+        let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        self.send(request.body(Body::from(form.to_string())).unwrap()).await
+    }
+
+    fn signed(&self, form: &str) -> String {
+        format!("csrf={}&{form}", self.session.csrf)
+    }
+
+    fn tracker_calls(&self) -> Vec<Call> {
+        self.gateway.calls().into_iter().filter(|c| c.path.starts_with("/tracker/")).collect()
+    }
+}
+
+async fn body(response: Response) -> String {
+    let bytes = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+fn location(response: &Response) -> &str {
+    response.headers().get(header::LOCATION).unwrap().to_str().unwrap()
+}
+
+fn escaped(href: &str) -> String {
+    href.replace('/', "&#x2f;")
+}
+
+fn encoded(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+fn pager_href(page: &str, label: &str) -> String {
+    let pager = page.split(r#"<div class="pager">"#).nth(1).unwrap_or_else(|| panic!("expected pager: {page}"));
+    let marker = format!(r#">{label}</a>"#);
+    let before = pager.split(&marker).next().unwrap_or_else(|| panic!("expected {label} link in pager: {pager}"));
+    before
+        .rsplit(r#"href=""#)
+        .next()
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .replace("&amp;", "&")
+        .replace("&#x2f;", "/")
+}
+
+#[tokio::test]
+async fn signed_in_and_anonymous_project_items_filter_chips_and_pagination() {
+    let f = fixture(false, false).await;
+    let area_id = {
+        let mut state = f.gateway.state.lock().unwrap();
+        let proj = state.tracker.add_project("ASH", "Ashfall", true);
+        let pid = proj["id"].as_str().unwrap().to_string();
+        state.tracker.projects[0]["description"] = json!("Studio game tracker");
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        let area = state.tracker.add_area(&pid, "Lighting");
+        let area_id = area["id"].as_str().unwrap().to_string();
+        let total = usize::try_from(DEFAULT_PAGE_LIMIT).unwrap() + 2;
+        for i in 0..total {
+            let item = state.tracker.add_item(
+                "ASH",
+                &format!("Item {i}"),
+                if i % 2 == 0 { "bug" } else { "task" },
+                if i == total - 1 { "in-progress" } else { "open" },
+            );
+            let key = item["key"].as_str().unwrap().to_string();
+            let stored = state.tracker.items.iter_mut().find(|it| it["key"] == key).unwrap();
+            stored["priority"] = json!(if i == total - 1 { "p1" } else { "p2" });
+            stored["flags"] = json!(if i == total - 1 { vec!["regression"] } else { vec![] });
+            stored["area"] = json!(area_id);
+            stored["claimed_for"] = json!(if i == total - 1 { HANDLE } else { "" });
+        }
+        area_id
+    };
+
+    // Anonymous access works even with public_client: None and hides write/admin chrome + repo link.
+    let anon_res = f.get_anon("/t/ASH").await;
+    assert_eq!(anon_res.status(), StatusCode::OK);
+    let anon_page = body(anon_res).await;
+    assert!(anon_page.contains("ASH") && anon_page.contains("Ashfall"), "{anon_page}");
+    assert!(anon_page.contains("Studio game tracker"), "{anon_page}");
+    assert!(anon_page.contains("You are not signed in"), "{anon_page}");
+    assert!(!anon_page.contains(&escaped("/t/ASH/items/new")), "anonymous hides New item: {anon_page}");
+    assert!(!anon_page.contains(&escaped("/t/ASH/settings")), "anonymous hides Settings tab: {anon_page}");
+    assert!(!anon_page.contains(&escaped(&format!("/r/{REPO_ID}"))), "publicProject hides repo link: {anon_page}");
+    assert!(anon_page.contains(&format!(r#"href="{}""#, escaped("/t/ASH/docs"))), "{anon_page}");
+    assert!(anon_page.contains(&format!(r#"<a class="key" href="{}">ASH-52</a>"#, escaped("/t/ASH/i/ASH-52"))), "{anon_page}");
+    assert!(anon_page.contains("<td>Lighting</td>"), "area UUID must resolve to Lighting: {anon_page}");
+    for chip in ["state", "type", "priority", "flag", "area", "owner", "claimed_for"] {
+        assert!(anon_page.contains(&format!(">{chip}</button>")), "missing {chip} chip: {anon_page}");
+    }
+    let anon_calls = f.tracker_calls();
+    assert!(anon_calls.iter().all(|c| c.path.starts_with("/tracker/public/") && c.bearer.is_none()), "{anon_calls:?}");
+
+    // Anonymous /t/{key}/items also works and filters + paginates cleanly.
+    let filtered = body(f.get_anon(&format!("/t/ASH/items?q={}", encoded("state:in-progress"))).await).await;
+    assert!(filtered.contains("ASH-52"), "{filtered}");
+    assert!(!filtered.contains("ASH-51"), "{filtered}");
+    assert!(filtered.contains("state: <b>in-progress</b>"), "{filtered}");
+
+    // Pagination on /t/ASH (Next -> page 2 -> Previous -> page 1).
+    let next_href = pager_href(&anon_page, "Next");
+    assert!(next_href.starts_with("/t/ASH?cursor="), "{next_href}");
+    let page2 = body(f.get_anon(&next_href).await).await;
+    assert!(page2.contains("ASH-1") && page2.contains("ASH-2"), "{page2}");
+    let prev_href = pager_href(&page2, "Previous");
+    let back_page1 = body(f.get_anon(&prev_href).await).await;
+    assert!(back_page1.contains("ASH-52"), "{back_page1}");
+
+    // Signed-in view shows admin badge, Settings tab, New item button, and linked repo link.
+    let signed_page = body(f.get("/t/ASH").await).await;
+    assert!(signed_page.contains(&escaped("/t/ASH/items/new")), "{signed_page}");
+    assert!(signed_page.contains(&escaped("/t/ASH/settings")), "{signed_page}");
+    assert!(signed_page.contains(&escaped(&format!("/r/{REPO_ID}"))), "{signed_page}");
+
+    // Active area chip resolves area UUID to area name.
+    let area_filtered = body(f.get(&format!("/t/ASH?q={}", encoded(&format!("area:{area_id}")))).await).await;
+    assert!(area_filtered.contains("area: <b>Lighting</b>"), "{area_filtered}");
+
+    // Non-admin / read-only member hides New item and Settings tab.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.projects[0]["actions"] = json!(["read"]);
+    }
+    let ro_page = body(f.get("/t/ASH").await).await;
+    assert!(!ro_page.contains(&escaped("/t/ASH/items/new")), "read-only hides New item: {ro_page}");
+    assert!(!ro_page.contains(&escaped("/t/ASH/settings")), "read-only hides Settings: {ro_page}");
+
+    // Invalid query error from tracker renders 400 with inline banner and keeps q.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.status = Some((StatusCode::BAD_REQUEST, "state: one of open, in-progress".to_string()));
+        state.tracker.status_when = Some(|path, _| path.ends_with("/items/list"));
+    }
+    let bad_q = f.get("/t/ASH?q=state%3Afinished").await;
+    assert_eq!(bad_q.status(), StatusCode::BAD_REQUEST);
+    let bad_page = body(bad_q).await;
+    assert!(bad_page.contains("state: one of open, in-progress"), "{bad_page}");
+    assert!(bad_page.contains(r#"value="state:finished""#), "{bad_page}");
+}
+
+#[tokio::test]
+async fn private_and_unknown_projects_render_identical_404_for_anonymous_callers() {
+    let f = fixture(true, false).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("SECRET", "Secret Internal Project", false);
+    }
+
+    let priv_res = f.get_anon("/t/SECRET").await;
+    let miss_res = f.get_anon("/t/UNKNOWN").await;
+    assert_eq!(priv_res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(miss_res.status(), StatusCode::NOT_FOUND);
+    let priv_body = body(priv_res).await;
+    let miss_body = body(miss_res).await;
+    assert_eq!(priv_body, miss_body, "private and unknown project 404 pages must be identical");
+    assert!(!priv_body.contains("SECRET") && !priv_body.contains("Secret Internal"), "{priv_body}");
+
+    let priv_items_res = f.get_anon("/t/SECRET/items").await;
+    let miss_items_res = f.get_anon("/t/UNKNOWN/items").await;
+    assert_eq!(priv_items_res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(miss_items_res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body(priv_items_res).await, body(miss_items_res).await);
+}
+
+#[tokio::test]
+async fn new_item_csrf_duplicates_override_and_refusal_banners() {
+    let f = fixture(true, false).await;
+    let area_id = {
+        let mut state = f.gateway.state.lock().unwrap();
+        let proj = state.tracker.add_project("ASH", "Ashfall", false);
+        let pid = proj["id"].as_str().unwrap().to_string();
+        let area = state.tracker.add_area(&pid, "Lighting");
+        state.tracker.add_item("ASH", "Night fog pops at the ridge", "bug", "open");
+        area["id"].as_str().unwrap().to_string()
+    };
+
+    // Anonymous GET and POST redirect to login.
+    let anon_get = f.get_anon("/t/ASH/items/new").await;
+    assert_eq!(anon_get.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&anon_get), "/login?next=%2Ft%2FASH%2Fitems%2Fnew");
+    let anon_post = f.post_anon("/t/ASH/items/new", "title=Hello&item_type=bug").await;
+    assert_eq!(anon_post.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&anon_post), "/login?next=%2Ft%2FASH%2Fitems%2Fnew");
+
+    // Signed-in GET renders form with CSRF, live vocabulary, and area UUID options.
+    let get_res = f.get("/t/ASH/items/new").await;
+    assert_eq!(get_res.status(), StatusCode::OK);
+    let get_page = body(get_res).await;
+    assert!(get_page.contains(&format!(r#"name="csrf" value="{}""#, f.session.csrf)), "{get_page}");
+    assert!(get_page.contains(&format!(r#"value="{area_id}">Lighting</option>"#)), "{get_page}");
+    assert!(!get_page.contains("distinct_because"), "distinct_because only appears on DuplicatesFound: {get_page}");
+
+    // Missing CSRF is refused 403 before createItem is called.
+    let no_csrf = f.post("/t/ASH/items/new", "title=Night+fog&item_type=bug").await;
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+    assert!(
+        f.tracker_calls().iter().all(|c| c.path != "/tracker/projects/ASH/items"),
+        "CSRF refusal must precede createItem"
+    );
+
+    // 400 refusal preserves all inputs and shows server message in Banner.
+    let invalid_res = f
+        .post(
+            "/t/ASH/items/new",
+            &f.signed(&format!(
+                "title=&body=Body+kept&item_type=task&priority=p1&flags=urgent&area={area_id}&owner={}&delegate={}&on_behalf_of={}&model=gpt-5",
+                encoded(HANDLE),
+                encoded(HANDLE),
+                encoded(HANDLE),
+            )),
+        )
+        .await;
+    assert_eq!(invalid_res.status(), StatusCode::BAD_REQUEST);
+    let invalid_page = body(invalid_res).await;
+    assert!(invalid_page.contains("title must not be empty"), "{invalid_page}");
+    assert!(invalid_page.contains(">Body kept</textarea>"), "{invalid_page}");
+    assert!(invalid_page.contains(r#"value="task" selected"#), "{invalid_page}");
+    assert!(invalid_page.contains(r#"value="p1" selected"#), "{invalid_page}");
+    assert!(invalid_page.contains(r#"value="urgent""#), "{invalid_page}");
+    assert!(invalid_page.contains(&format!(r#"value="{area_id}" selected"#)), "{invalid_page}");
+    assert!(invalid_page.contains(r#"value="gpt-5""#), "{invalid_page}");
+
+    // 409 conflict refusal surfaces server message in Banner with preserved inputs.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.write_status = Some((StatusCode::CONFLICT, "duplicate check conflicted".to_string()));
+    }
+    let conflict_res = f
+        .post("/t/ASH/items/new", &f.signed("title=Keep+title&body=Keep+body&item_type=bug"))
+        .await;
+    assert_eq!(conflict_res.status(), StatusCode::CONFLICT);
+    let conflict_page = body(conflict_res).await;
+    assert!(conflict_page.contains("duplicate check conflicted"), "{conflict_page}");
+    assert!(conflict_page.contains(r#"value="Keep title""#) && conflict_page.contains(">Keep body</textarea>"), "{conflict_page}");
+
+    // Clear fault, trigger DuplicatesFound -> renders candidates + preserved inputs + distinct_because.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.write_status = None;
+    }
+    let dup_res = f
+        .post(
+            "/t/ASH/items/new",
+            &f.signed(&format!(
+                "title=Night+fog&body=Detailed+notes&item_type=bug&priority=p1&flags=urgent,+regression&area={area_id}&model=opus",
+            )),
+        )
+        .await;
+    assert_eq!(dup_res.status(), StatusCode::OK);
+    let dup_page = body(dup_res).await;
+    assert!(dup_page.contains("Possible duplicates"), "{dup_page}");
+    assert!(dup_page.contains(&format!(r#"<a class="key" href="{}">ASH-1</a>"#, escaped("/t/ASH/i/ASH-1"))), "{dup_page}");
+    assert!(dup_page.contains("Night fog pops at the ridge"), "{dup_page}");
+    assert!(dup_page.contains(r#"name="distinct_because""#), "{dup_page}");
+    assert!(dup_page.contains(r#"value="Night fog""#), "{dup_page}");
+    assert!(dup_page.contains(">Detailed notes</textarea>"), "{dup_page}");
+    assert!(dup_page.contains(r#"value="p1" selected"#), "{dup_page}");
+    assert!(dup_page.contains(r#"value="urgent, regression""#), "{dup_page}");
+    assert!(dup_page.contains(&format!(r#"value="{area_id}" selected"#)), "{dup_page}");
+    assert!(dup_page.contains(r#"value="opus""#), "{dup_page}");
+
+    // Resubmitting with distinct_because creates the item and redirects 303 to /t/ASH/i/ASH-2.
+    let ok_res = f
+        .post(
+            "/t/ASH/items/new",
+            &f.signed(&format!(
+                "title=Night+fog&body=Detailed+notes&item_type=bug&priority=p1&flags=urgent,+regression&area={area_id}&model=opus&distinct_because=Different+cascade+path",
+            )),
+        )
+        .await;
+    assert_eq!(ok_res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&ok_res), "/t/ASH/i/ASH-2");
+
+    let create_calls: Vec<_> = f
+        .tracker_calls()
+        .into_iter()
+        .filter(|c| c.path == "/tracker/projects/ASH/items")
+        .collect();
+    let last_body = &create_calls.last().unwrap().body;
+    assert_eq!(last_body["flags"], json!(["urgent", "regression"]));
+    assert_eq!(last_body["area"], json!(area_id));
+    assert_eq!(last_body["distinct_because"], json!("Different cascade path"));
+}
+
+#[tokio::test]
+async fn repository_page_shows_issues_and_docs_tabs_when_linked_and_degrades_on_503() {
+    let f = fixture(true, true).await;
+    let repo_url = format!("/r/{REPO_ID}");
+
+    // Unlinked repository: 200 OK, no Issues/Docs tabs, and NO stale partial banner.
+    let unlinked_signed = f.get(&repo_url).await;
+    assert_eq!(unlinked_signed.status(), StatusCode::OK);
+    let unlinked_html = body(unlinked_signed).await;
+    assert!(!unlinked_html.contains(">Issues</a>") && !unlinked_html.contains(">Docs</a>"), "{unlinked_html}");
+    assert!(!unlinked_html.contains("Some of this page could not be read"), "404 must not mark partial: {unlinked_html}");
+
+    // Link a private project to the repository: signed-in user sees tabs, anonymous does not.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", false);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+    }
+    let linked_signed = body(f.get(&repo_url).await).await;
+    assert!(linked_signed.contains(&format!(r#"<a class="tab" href="{}">Issues</a>"#, escaped("/t/ASH"))), "{linked_signed}");
+    assert!(linked_signed.contains(&format!(r#"<a class="tab" href="{}">Docs</a>"#, escaped("/t/ASH/docs"))), "{linked_signed}");
+
+    let linked_anon_private = body(f.get_anon(&repo_url).await).await;
+    assert!(!linked_anon_private.contains(">Issues</a>") && !linked_anon_private.contains(">Docs</a>"), "{linked_anon_private}");
+    assert!(!linked_anon_private.contains("Some of this page could not be read"), "{linked_anon_private}");
+
+    // Make the project public: anonymous caller now sees Issues and Docs tabs too.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.projects[0]["public"] = json!(true);
+    }
+    let linked_anon_public = body(f.get_anon(&repo_url).await).await;
+    assert!(linked_anon_public.contains(&format!(r#"<a class="tab" href="{}">Issues</a>"#, escaped("/t/ASH"))), "{linked_anon_public}");
+    assert!(linked_anon_public.contains(&format!(r#"<a class="tab" href="{}">Docs</a>"#, escaped("/t/ASH/docs"))), "{linked_anon_public}");
+    assert!(
+        f.tracker_calls()
+            .iter()
+            .any(|c| c.path == "/tracker/public/projects/by-repository" && c.bearer.is_none()),
+        "anonymous repo page must call publicProjectByRepository without bearer"
+    );
+
+    // Tracker 503 on by-repository hides Issues/Docs tabs gracefully and never fails /r/{id}.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.status = Some((StatusCode::SERVICE_UNAVAILABLE, "tracker down".to_string()));
+        state.tracker.status_when = Some(|path, _| path.ends_with("/by-repository"));
+    }
+    let down_signed = f.get(&repo_url).await;
+    assert_eq!(down_signed.status(), StatusCode::OK);
+    let down_signed_html = body(down_signed).await;
+    assert!(!down_signed_html.contains(">Issues</a>") && !down_signed_html.contains(">Docs</a>"), "{down_signed_html}");
+
+    let down_anon = f.get_anon(&repo_url).await;
+    assert_eq!(down_anon.status(), StatusCode::OK);
+    let down_anon_html = body(down_anon).await;
+    assert!(!down_anon_html.contains(">Issues</a>") && !down_anon_html.contains(">Docs</a>"), "{down_anon_html}");
+
+    // Tracker timeout past COUNT_BUDGET also hides tabs gracefully without blocking past budget.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.status = None;
+        state.tracker.status_when = None;
+        state.tracker.delay = Some(COUNT_BUDGET * 4);
+        state.tracker.delay_when = Some(|path, _| path.ends_with("/by-repository"));
+    }
+    let started = Instant::now();
+    let late_anon = f.get_anon(&repo_url).await;
+    assert_eq!(late_anon.status(), StatusCode::OK);
+    assert!(started.elapsed() < COUNT_BUDGET * 3, "repo lookup must respect COUNT_BUDGET");
+}
