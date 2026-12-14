@@ -1,4 +1,4 @@
-//! `lore.users` over the local Postgres, the user ops' authz double and a counting accounts
+//! `lorehub.users` over the local Postgres, the user ops' authz double and a counting accounts
 //! double: who may ask, which ids are refused, and that every answer comes from one lookup.
 
 use super::user::{as_user, assert_refused, insert_named, ops, Loreserver, NoAccounts, Ops};
@@ -29,7 +29,7 @@ impl Directory for Counted {
     }
 
     async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
-        unreachable!("lore.users resolves users by id")
+        unreachable!("lorehub.users resolves users by id")
     }
 }
 

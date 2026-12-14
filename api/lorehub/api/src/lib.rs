@@ -219,7 +219,7 @@ pub struct MergedHeads {
 /// A Lore repository's branches and history, read from loreserver with lore's service token.
 /// Wire-only: no `Identity`, no `#[http]`. Without a configured loreserver every method is
 /// Unavailable, and so is a loreserver that cannot be reached or refuses lore's token.
-#[rpc(prefix = "lore")]
+#[rpc(prefix = "lorehub")]
 #[async_trait]
 pub trait Revisions: Send + Sync {
     /// The name and head of `branch` in `repository`. A malformed id is Invalid; a branch
@@ -257,7 +257,7 @@ pub trait Revisions: Send + Sync {
 /// and every op but `public_list` and `public_locks` needs a user identity. Without a configured
 /// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable; `list`, `public_list`,
 /// the member ops, `set_visibility` and `users` need none.
-#[rpc(prefix = "lore")]
+#[rpc(prefix = "lorehub")]
 #[async_trait]
 pub trait User: Send + Sync {
     /// One page of the granted repositories the caller can read, each with the caller's actions
@@ -266,7 +266,7 @@ pub trait User: Send + Sync {
     /// page still answers, every `last_push_handle` `None`.
     /// An empty `cursor` starts at the first page; `limit` 0 is Invalid, a larger one is clamped
     /// to 100.
-    #[http(verb = "POST", path = "/lore/repositories/list", auth = "user", success = 200)]
+    #[http(verb = "POST", path = "/lorehub/repositories/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
 
@@ -275,7 +275,7 @@ pub trait User: Send + Sync {
     /// paging of [`User::list`]; `actions` is empty and `last_push_by` `None` in every row, so a
     /// visitor sees the pusher's handle, never the user id. Needs no identity, only the gateway's
     /// API key. With no anonymous client configured the page is empty.
-    #[http(verb = "POST", path = "/lore/public/repositories/list", auth = "none", success = 200)]
+    #[http(verb = "POST", path = "/lorehub/public/repositories/list", auth = "none", success = 200)]
     #[retry_safe]
     async fn public_list(&self, cursor: String, limit: u32) -> Result<RepositoryPage, Error>;
 
@@ -285,13 +285,13 @@ pub trait User: Send + Sync {
     /// nothing is created. A name loreserver already holds is Conflict, one it refuses Invalid
     /// [`reasons::MALFORMED_NAME`]. The repository exists once this answers, whatever its
     /// [`Visibility`].
-    #[http(verb = "POST", path = "/lore/repositories", auth = "user", success = 201)]
+    #[http(verb = "POST", path = "/lorehub/repositories", auth = "user", success = 201)]
     async fn create(&self, identity: Identity, name: String, description: String, public: bool) -> Result<Created, Error>;
 
     /// Deletes `repository` on loreserver; the caller needs `owner` there (else Forbidden) and
     /// `confirm_name` must be its name (else Invalid). A repository the caller cannot read is
     /// NotFound; an id loreserver refuses is Invalid [`reasons::MALFORMED_ID`].
-    #[http(verb = "POST", path = "/lore/repositories/{id}/delete", auth = "user", success = 204,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/delete", auth = "user", success = 204,
            path_args(repository = "id"))]
     async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error>;
 
@@ -299,7 +299,7 @@ pub trait User: Send + Sync {
     /// needs `admin` or `owner` there (else Forbidden); a repository the caller cannot read is
     /// NotFound. A role is given, changed or removed only by a caller holding every action of it
     /// there, global actions included.
-    #[http(verb = "POST", path = "/lore/repositories/{id}/members/list", auth = "user", success = 200,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/members/list", auth = "user", success = 200,
            path_args(repository = "id"))]
     #[retry_safe]
     async fn members(&self, identity: Identity, repository: String) -> Result<Members, Error>;
@@ -308,7 +308,7 @@ pub trait User: Send + Sync {
     /// rules of [`User::members`]. A role with an action the caller does not hold there is
     /// Forbidden; an unknown handle, or a role that cannot be given on a repository, is Invalid; a
     /// user who already holds a role there is Conflict.
-    #[http(verb = "POST", path = "/lore/repositories/{id}/members", auth = "user", success = 201,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/members", auth = "user", success = 201,
            path_args(repository = "id"))]
     async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error>;
 
@@ -319,7 +319,7 @@ pub trait User: Send + Sync {
     /// for a reload; taking `owner` from the repository's last user holding it is Conflict
     /// (service clients holding `owner` do not count). `role` equal to `shown_role` writes
     /// nothing.
-    #[http(verb = "POST", path = "/lore/repositories/{id}/members/change", auth = "user", success = 200,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/members/change", auth = "user", success = 200,
            path_args(repository = "id"))]
     async fn change_member(
         &self,
@@ -333,7 +333,7 @@ pub trait User: Send + Sync {
     /// Takes the role `shown_role` of `user` on `repository` away, under the member rules of
     /// [`User::change_member`]; removing the repository's last user holding `owner` is
     /// Conflict (the repository is deleted instead).
-    #[http(verb = "POST", path = "/lore/repositories/{id}/members/remove", auth = "user", success = 204,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/members/remove", auth = "user", success = 204,
            path_args(repository = "id"))]
     async fn remove_member(&self, identity: Identity, repository: String, user: String, shown_role: String) -> Result<(), Error>;
 
@@ -343,7 +343,7 @@ pub trait User: Send + Sync {
     /// several branches have, is Invalid ([`reasons::NO_SUCH_BRANCH`], [`reasons::SEVERAL_BRANCHES`]),
     /// and an id loreserver refuses is Invalid [`reasons::MALFORMED_ID`]. loreserver reports no
     /// state back, so the answer is bare success.
-    #[http(verb = "POST", path = "/lore/repositories/{id}/protect", auth = "user", success = 204,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/protect", auth = "user", success = 204,
            path_args(repository = "id"))]
     async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error>;
 
@@ -355,7 +355,7 @@ pub trait User: Send + Sync {
     /// `public-viewer` is missing ([`reasons::PUBLIC_ROLE_MISSING`]) or holds more than read and
     /// presign ([`reasons::PUBLIC_ROLE_TOO_BROAD`]), and both are Invalid with no anonymous client
     /// configured. Needs no loreserver.
-    #[http(verb = "POST", path = "/lore/repositories/{id}/visibility", auth = "user", success = 204,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/visibility", auth = "user", success = 204,
            path_args(repository = "id"))]
     async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error>;
 
@@ -367,7 +367,7 @@ pub trait User: Send + Sync {
     /// bridge (`LORE_GRPC_URL` unset) lore holds no locks, so the op answers Unavailable rather
     /// than an empty page. An empty `cursor` starts at the first page; `limit` 0 is Invalid, a
     /// larger one is clamped to 100.
-    #[http(verb = "POST", path = "/lore/repositories/{id}/locks/list", auth = "user", success = 200,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/locks/list", auth = "user", success = 200,
            path_args(repository = "id"))]
     #[retry_safe]
     async fn locks(
@@ -381,7 +381,7 @@ pub trait User: Send + Sync {
 
     /// One page of the locks the caller holds, in the repositories the caller can read, with the
     /// fields, order, paging and Unavailable of [`User::locks`].
-    #[http(verb = "POST", path = "/lore/my-locks/list", auth = "user", success = 200)]
+    #[http(verb = "POST", path = "/lorehub/my-locks/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error>;
 
@@ -389,7 +389,7 @@ pub trait User: Send + Sync {
     /// client (`LORE_PUBLIC_CLIENT_ID`) must hold `read` there, else NotFound, as it is with no
     /// anonymous client configured. Needs no identity, only the gateway's API key. Each lock's
     /// `owner_id` is empty: a signed-out reader gets the owner's handle, never the user id.
-    #[http(verb = "POST", path = "/lore/public/repositories/{id}/locks/list", auth = "none", success = 200,
+    #[http(verb = "POST", path = "/lorehub/public/repositories/{id}/locks/list", auth = "none", success = 200,
            path_args(repository = "id"))]
     #[retry_safe]
     async fn public_locks(&self, repository: String, branch: String, cursor: String, limit: u32) -> Result<LockPage, Error>;
@@ -399,7 +399,7 @@ pub trait User: Send + Sync {
     /// read is NotFound; more than [`MAX_USER_IDS`] ids is Invalid [`reasons::TOO_MANY_IDS`], an
     /// empty id or one over [`MAX_USER_ID_BYTES`] Invalid [`reasons::MALFORMED_USER`]. A failed
     /// accounts lookup is its error (Unavailable for an unreachable accounts). Needs no loreserver.
-    #[http(verb = "POST", path = "/lore/repositories/{id}/users", auth = "user", success = 200,
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/users", auth = "user", success = 200,
            path_args(repository = "id"))]
     #[retry_safe]
     async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error>;

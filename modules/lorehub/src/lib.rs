@@ -50,10 +50,10 @@
 //! when that client holds `public-viewer` (lore's role for it, read and presign only) on it, which the
 //! repository's Access tab sets and the Repositories table shows. `init` checks only its format, since it cannot reach accounts in the split; a client
 //! accounts no longer knows shows as missing in the panel. Unset, the panel offers no toggle.
-//! The user op `lore.publicList` (`auth = "none"`, the gateway's API key only) pages the granted
-//! rows that client reads, with `lore.list`'s fields but no actions and no pusher id (the handle
-//! stays); unset, it answers an empty page. `lore.publicLocks` (`auth = "none"` too) pages the locks of
-//! one repository that client reads; unset, every repository is NotFound. The user op `lore.users`
+//! The user op `lorehub.publicList` (`auth = "none"`, the gateway's API key only) pages the granted
+//! rows that client reads, with `lorehub.list`'s fields but no actions and no pusher id (the handle
+//! stays); unset, it answers an empty page. `lorehub.publicLocks` (`auth = "none"` too) pages the locks of
+//! one repository that client reads; unset, every repository is NotFound. The user op `lorehub.users`
 //! names, for a reader of a repository, the users behind at most 256 ids in one accounts lookup.
 //! `LORE_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
 //! on kind `lore` a non-guest user receives at registration or at a guest's promotion
@@ -65,7 +65,7 @@
 //! `scheduler.fired{lore-events-prune}` deletes the rows older than 90 days and the expired
 //! repository intents that have no pending row (`prune.rs`).
 //! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none; `owner`, indexed
-//! for `lore.myLocks`, is the user id Lore names as the holder (`locks.rs` serves the user reads).
+//! for `lorehub.myLocks`, is the user id Lore names as the holder (`locks.rs` serves the user reads).
 //! `lore.billing_snapshots` holds the seat counts the billing page reads.
 //!
 //! `lore.repositories.description` and `default_branch` are copied from the create intent by the

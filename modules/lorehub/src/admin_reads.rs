@@ -420,12 +420,12 @@ pub(crate) struct LockScope<'a> {
     pub(crate) stale: bool,
     /// Text the path contains, case-insensitively.
     pub(crate) search: Option<&'a str>,
-    /// The locks of the branches with this name in `lore.branch_heads`, the user `lore.locks`
+    /// The locks of the branches with this name in `lore.branch_heads`, the user `lorehub.locks`
     /// filter; a lock whose branch has no row there is never in it.
     pub(crate) branch_name: Option<&'a str>,
-    /// The locks this owner holds, the user `lore.myLocks` page's.
+    /// The locks this owner holds, the user `lorehub.myLocks` page's.
     pub(crate) owner: Option<&'a str>,
-    /// The locks of these repositories only, the repositories the caller of `lore.myLocks` reads.
+    /// The locks of these repositories only, the repositories the caller of `lorehub.myLocks` reads.
     pub(crate) repositories: Option<&'a [RepositoryId]>,
 }
 

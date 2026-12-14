@@ -102,17 +102,17 @@ async fn set_policy_replaces_only_the_policy_it_was_shown() {
     let Some((pool, suffix)) = migrated().await else { return };
     let (name, gone) = (format!("t-ctl-p-{suffix}"), format!("t-ctl-gone-{suffix}"));
     let set = |name: &str, from: &str, policy: &str| PolicySet { name: name.into(), from: from.into(), policy: policy.into() };
-    assert_eq!(create_role(&pool, &Role { name: name.clone(), policy: "lore.list".into() }).await, 0);
+    assert_eq!(create_role(&pool, &Role { name: name.clone(), policy: "lorehub.list".into() }).await, 0);
 
-    assert_eq!(set_policy(&pool, &set(&name, "full", "lore.list,lore.publicList")).await, REFUSED);
-    assert_eq!(stored_policy(&pool, &name).await.as_deref(), Some("lore.list"));
-    assert_eq!(set_policy(&pool, &set(&name, "lore.list", "a.b,a.b")).await, REFUSED);
-    assert_eq!(stored_policy(&pool, &name).await.as_deref(), Some("lore.list"));
-    assert_eq!(set_policy(&pool, &set(&gone, "lore.list", "full")).await, REFUSED);
+    assert_eq!(set_policy(&pool, &set(&name, "full", "lorehub.list,lorehub.publicList")).await, REFUSED);
+    assert_eq!(stored_policy(&pool, &name).await.as_deref(), Some("lorehub.list"));
+    assert_eq!(set_policy(&pool, &set(&name, "lorehub.list", "a.b,a.b")).await, REFUSED);
+    assert_eq!(stored_policy(&pool, &name).await.as_deref(), Some("lorehub.list"));
+    assert_eq!(set_policy(&pool, &set(&gone, "lorehub.list", "full")).await, REFUSED);
     assert_eq!(stored_policy(&pool, &gone).await, None);
 
-    assert_eq!(set_policy(&pool, &set(&name, "lore.list", "lore.list,lore.publicList")).await, 0);
-    assert_eq!(stored_policy(&pool, &name).await.as_deref(), Some("lore.list,lore.publicList"));
+    assert_eq!(set_policy(&pool, &set(&name, "lorehub.list", "lorehub.list,lorehub.publicList")).await, 0);
+    assert_eq!(stored_policy(&pool, &name).await.as_deref(), Some("lorehub.list,lorehub.publicList"));
 
     cleanup(&pool, &[], &[&name]).await;
 }

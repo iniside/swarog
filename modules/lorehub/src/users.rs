@@ -15,7 +15,7 @@ use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPO
 const _: () = assert!(MAX_USER_IDS <= accountsapi::MAX_LOOKUP_IDS);
 
 impl LorehubUser {
-    /// `lore.users`: checks every field, then that the caller reads the granted repository (else
+    /// `lorehub.users`: checks every field, then that the caller reads the granted repository (else
     /// NotFound, as the other user ops), then asks accounts once for the distinct ids.
     pub(crate) async fn repository_users(
         &self,

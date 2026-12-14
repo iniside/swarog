@@ -39,7 +39,7 @@ fn page_limit(limit: u32) -> Result<i64, Error> {
 }
 
 impl LorehubUser {
-    /// `lore.locks` and `lore.publicLocks`: checks every field, then the bridge, then that the caller
+    /// `lorehub.locks` and `lorehub.publicLocks`: checks every field, then the bridge, then that the caller
     /// reads the granted repository (else NotFound, as the other user ops); no caller (no anonymous
     /// client configured) reads none, answered before any read.
     pub(crate) async fn repository_locks(
@@ -77,7 +77,7 @@ impl LorehubUser {
         self.lock_page(&scope, after.as_ref(), limit).await
     }
 
-    /// `lore.myLocks`: the caller's locks, restricted in the page's own query to the repositories
+    /// `lorehub.myLocks`: the caller's locks, restricted in the page's own query to the repositories
     /// it reads, so a page is never short of what it could hold.
     pub(crate) async fn caller_locks(&self, caller: Principal, cursor: String, limit: u32) -> Result<LockPage, Error> {
         let after = lock_after(&cursor)?;

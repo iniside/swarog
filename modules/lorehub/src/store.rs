@@ -45,7 +45,7 @@ pub(crate) struct Creating<'a> {
     pub(crate) default_branch: &'a str,
 }
 
-/// A granted repository as `lore.list` shows it: `last_push_at` is RFC3339 in UTC and `locks` the
+/// A granted repository as `lorehub.list` shows it: `last_push_at` is RFC3339 in UTC and `locks` the
 /// number of its `lore.locks` rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Listing {
@@ -250,7 +250,7 @@ impl Store {
         Ok(rows.into_iter().filter_map(|id| id.try_into().ok()).collect())
     }
 
-    /// What `lore.list` shows of the granted rows among `ids`, with the count of their
+    /// What `lorehub.list` shows of the granted rows among `ids`, with the count of their
     /// `lore.locks` rows, in one statement.
     pub(crate) async fn listing(&self, ids: &[RepositoryId]) -> Result<Vec<Listing>, sqlx::Error> {
         let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();

@@ -210,8 +210,8 @@ swarog_proxied_lore_env() {
   echo "ACCOUNTS_OIDC_ISSUER=https://$swarog/accounts/oidc"
   echo "LORE_LOGIN_AUDIENCE=lore-cli"
   # LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE go together: a lone one fails startup.
-  echo "LORE_AUDIENCE=https://$swarog/lore"
-  echo "LORE_RESOURCE_TEMPLATE=https://$swarog/lore/repo/{id}"
+  echo "LORE_AUDIENCE=https://$swarog/lorehub"
+  echo "LORE_RESOURCE_TEMPLATE=https://$swarog/lorehub/repo/{id}"
   echo "LORE_ROOT_DOMAINS=$roots"
   echo "LORE_CLONE_HOST=$lore_host"
   echo "ADMIN_DEPLOYMENT_NAME=$swarog"

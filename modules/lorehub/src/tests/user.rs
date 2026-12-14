@@ -368,7 +368,7 @@ impl Directory for Handles {
     }
 
     async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
-        unreachable!("lore.list resolves users by id")
+        unreachable!("lorehub.list resolves users by id")
     }
 }
 
@@ -382,7 +382,7 @@ impl Directory for NoAccounts {
     }
 
     async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
-        unreachable!("lore.list resolves users by id")
+        unreachable!("lorehub.list resolves users by id")
     }
 }
 

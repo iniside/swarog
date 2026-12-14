@@ -127,7 +127,7 @@ swarog_role_name_ok() {
 # notifications list, markRead and markAllRead (not delete) and the agent account
 # list, create, disable, enable and delete (not issueAgentSession) the portal calls
 # through the gateway. tools/apikeysctl's tests check it against the contract crates.
-SWAROG_PORTAL_API_POLICY="lore.list,lore.publicList,lore.create,lore.delete,lore.members,lore.addMember,lore.changeMember,lore.removeMember,lore.protect,lore.setVisibility,lore.locks,lore.myLocks,lore.publicLocks,lore.users,review.list,review.openCounts,review.get,review.create,review.edit,review.ready,review.setReviewers,review.comment,review.resolve,review.review,review.viewed,review.viewedFiles,review.close,review.reopen,review.rules,review.setRules,review.overrideReview,notifications.list,notifications.markRead,notifications.markAllRead,accounts.listAgents,accounts.createAgent,accounts.disableAgent,accounts.enableAgent,accounts.deleteAgent"
+SWAROG_PORTAL_API_POLICY="lorehub.list,lorehub.publicList,lorehub.create,lorehub.delete,lorehub.members,lorehub.addMember,lorehub.changeMember,lorehub.removeMember,lorehub.protect,lorehub.setVisibility,lorehub.locks,lorehub.myLocks,lorehub.publicLocks,lorehub.users,review.list,review.openCounts,review.get,review.create,review.edit,review.ready,review.setReviewers,review.comment,review.resolve,review.review,review.viewed,review.viewedFiles,review.close,review.reopen,review.rules,review.setRules,review.overrideReview,notifications.list,notifications.markRead,notifications.markAllRead,accounts.listAgents,accounts.createAgent,accounts.disableAgent,accounts.enableAgent,accounts.deleteAgent"
 
 # swarog_policy_same a b: whether two comma-separated apikeys policies name the
 # same entries, in any order.
@@ -172,7 +172,7 @@ swarog_portal_env() {
   if [ -n "$5" ]; then
     echo "PORTAL_LORE_GRPC_CA_FILE=$5"
   fi
-  echo "PORTAL_LORE_RESOURCE_TEMPLATE=https://$1/lore/repo/{id}"
+  echo "PORTAL_LORE_RESOURCE_TEMPLATE=https://$1/lorehub/repo/{id}"
   echo "PORTAL_CLONE_HOST=$4"
   echo "PORTAL_LISTEN_ADDR=127.0.0.1:8081"
   echo "PORTAL_TRUSTED_PROXIES=127.0.0.1,::1"
@@ -246,13 +246,13 @@ user_url = "https://$1"
 
 [server.auth]
 jwt_issuer = ["https://$1/accounts/oidc"]
-jwt_audience = ["https://$1/lore", "lore-cli"]
+jwt_audience = ["https://$1/lorehub", "lore-cli"]
 jwt_typ = ["at+jwt"]
 resource_claim = "resources"
 
 [server.auth.oidc]
 client_id = "$2"
 scopes = []
-resource_template = "https://$1/lore/repo/{id}"
+resource_template = "https://$1/lorehub/repo/{id}"
 TOML
 }

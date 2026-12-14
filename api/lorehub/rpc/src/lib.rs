@@ -11,8 +11,8 @@
 use lorehubapi::*;
 use opsapi::{Error, Identity};
 
-lorehubapi::lore_revisions_meta!(rpc_macro::generate_glue);
-lorehubapi::lore_user_meta!(rpc_macro::generate_glue);
+lorehubapi::lorehub_revisions_meta!(rpc_macro::generate_glue);
+lorehubapi::lorehub_user_meta!(rpc_macro::generate_glue);
 
 /// The client-registration closures for a process where `lore` lives in a PEER process,
 /// consumed by [`remote::Stub`]: each provides its trait's edge-backed `Client` under the

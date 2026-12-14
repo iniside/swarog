@@ -19,28 +19,28 @@
 //! registered, R's locks by A and by B and Q's locks by A and by C; the bridge's reconcile copies
 //! them into `lore.locks`, which the lock ops read, and the pass waits for the four rows.
 //!
-//! - [LP1] `lore.list` as A -> 200 with R, its name and the `owner` action; as B -> 200
+//! - [LP1] `lorehub.list` as A -> 200 with R, its name and the `owner` action; as B -> 200
 //!   without R (a list that ignored grants shows it).
-//! - [LP2] `lore.members` on R as A -> 200, A the one member under the creator role and
+//! - [LP2] `lorehub.members` on R as A -> 200, A the one member under the creator role and
 //!   `viewer` grantable; as B -> 404 [`UNKNOWN_REPOSITORY`] (I7: never Forbidden).
-//! - [LP3] `lore.addMember` as A, C by handle as `viewer` -> 201 naming C, the authz grant
-//!   row written, and C's own `lore.list` then shows R with `read` and without `owner`.
-//! - [LP4] `lore.setVisibility` on R as A, public -> 204 and the anonymous client's
+//! - [LP3] `lorehub.addMember` as A, C by handle as `viewer` -> 201 naming C, the authz grant
+//!   row written, and C's own `lorehub.list` then shows R with `read` and without `owner`.
+//! - [LP4] `lorehub.setVisibility` on R as A, public -> 204 and the anonymous client's
 //!   `public-viewer` row on R beside the decoy's; private again -> 204, the anonymous client's
 //!   row gone and the decoy's kept: the op writes the configured client's grant, no other.
-//! - [LP5] `lore.create` as A, who holds no global `create-repo` -> 403
+//! - [LP5] `lorehub.create` as A, who holds no global `create-repo` -> 403
 //!   [`MAY_NOT_REGISTER`] and no create intent for A: the op ran lore's authz check before it
 //!   wrote anything. I8 (create Unavailable without a bridge) is not reachable here: the
 //!   `Proof` fleet always runs the bridge; lore's unit tests prove it.
-//! - [LP6] R made public again; `lore.publicList` (`auth = "none"`) with the API key and NO
+//! - [LP6] R made public again; `lorehub.publicList` (`auth = "none"`) with the API key and NO
 //!   bearer -> 200 listing R under its name with no actions and no `last_push_by`, and not Q,
 //!   which only the decoy client and A can read: the list reads the configured client's grants,
 //!   not any client's `public-viewer`, nor a user's. Limit 0 -> 400 [`ZERO_LIMIT`], which
 //!   only lore's handler answers; no API key -> 401.
-//! - [LP7] `lore.locks` on R as A and as C (a viewer since [LP3]) -> 200 with exactly R's two
+//! - [LP7] `lorehub.locks` on R as A and as C (a viewer since [LP3]) -> 200 with exactly R's two
 //!   locks, each naming R, its owner's id and handle; as B, who cannot read R -> 404
 //!   [`UNKNOWN_REPOSITORY`] (a lock read that skipped the read check answers B's page).
-//! - [LP8] `lore.myLocks` as A -> 200 with exactly A's locks on R and Q, not B's or C's (a page
+//! - [LP8] `lorehub.myLocks` as A -> 200 with exactly A's locks on R and Q, not B's or C's (a page
 //!   that dropped the owner filter shows them); as C, who reads R but not Q -> 200 and empty,
 //!   though C holds Q's lock (a page that dropped the readable-repositories filter shows it;
 //!   C reads R, so the empty-readable shortcut does not answer for it); as B -> 200 and empty.
@@ -284,11 +284,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     let list = json!({"cursor": "", "limit": 100});
 
     // ---- [LP1] list: A sees R with its actions, B does not -------------------------------------
-    let (a_code, a_page) = post(ctx, front, true, Some(&a.token), "/lore/repositories/list", list.clone()).await?;
-    let (b_code, b_page) = post(ctx, front, true, Some(&b.token), "/lore/repositories/list", list.clone()).await?;
+    let (a_code, a_page) = post(ctx, front, true, Some(&a.token), "/lorehub/repositories/list", list.clone()).await?;
+    let (b_code, b_page) = post(ctx, front, true, Some(&b.token), "/lorehub/repositories/list", list.clone()).await?;
     let a_row = row(&a_page, &repo);
     p.check(
-        &format!("[LP1{tag}] lore.list through {front}: the creator A -> 200 with R, its name and the owner action; B, holding nothing on R -> 200 without R"),
+        &format!("[LP1{tag}] lorehub.list through {front}: the creator A -> 200 with R, its name and the owner action; B, holding nothing on R -> 200 without R"),
         a_code == 200
             && a_row.is_some_and(|r| r.get("name").and_then(Value::as_str) == Some(name.as_str()) && actions(r).contains(&"owner"))
             && b_code == 200
@@ -298,14 +298,14 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     );
 
     // ---- [LP2] members: A reads them, B is NotFound -------------------------------------------
-    let path = format!("/lore/repositories/{repo}/members/list");
+    let path = format!("/lorehub/repositories/{repo}/members/list");
     let (am_code, am) = post(ctx, front, true, Some(&a.token), &path, json!({})).await?;
     let (bm_code, bm) = post(ctx, front, true, Some(&b.token), &path, json!({})).await?;
     let members = am.get("members").and_then(Value::as_array).cloned().unwrap_or_default();
     let grantable: Vec<&str> =
         am.get("grantable").and_then(Value::as_array).map(|g| g.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     p.check(
-        &format!("[LP2{tag}] lore.members on R through {front}: A -> 200, A the one member under {CREATOR_ROLE} with viewer grantable; B -> 404 {UNKNOWN_REPOSITORY:?} (I7)"),
+        &format!("[LP2{tag}] lorehub.members on R through {front}: A -> 200, A the one member under {CREATOR_ROLE} with viewer grantable; B -> 404 {UNKNOWN_REPOSITORY:?} (I7)"),
         am_code == 200
             && members.len() == 1
             && members[0].get("user").and_then(Value::as_str) == Some(a.user_id.as_str())
@@ -318,7 +318,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     );
 
     // ---- [LP3] add_member: A gives C viewer -----------------------------------------------------
-    let (add_code, added) = post(ctx, front, true, Some(&a.token), &format!("/lore/repositories/{repo}/members"),
+    let (add_code, added) = post(ctx, front, true, Some(&a.token), &format!("/lorehub/repositories/{repo}/members"),
         json!({"handle": c.handle, "role": "viewer"})).await?;
     let grant: Option<String> = sqlx::query_scalar(
         "SELECT role FROM authz.grants WHERE kind = $1 AND resource = $2 AND principal_kind = 'user' AND principal_id = $3::uuid::text",
@@ -329,10 +329,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     .fetch_optional(pool)
     .await
     .context("read C's grant on R")?;
-    let (c_code, c_page) = post(ctx, front, true, Some(&c.token), "/lore/repositories/list", list.clone()).await?;
+    let (c_code, c_page) = post(ctx, front, true, Some(&c.token), "/lorehub/repositories/list", list.clone()).await?;
     let c_actions = row(&c_page, &repo).map(actions);
     p.check(
-        &format!("[LP3{tag}] lore.addMember on R through {front}: A adds C by handle as viewer -> 201 naming C, the authz grant row viewer, and C's lore.list shows R with read and without owner"),
+        &format!("[LP3{tag}] lorehub.addMember on R through {front}: A adds C by handle as viewer -> 201 naming C, the authz grant row viewer, and C's lorehub.list shows R with read and without owner"),
         add_code == 201
             && added.get("user").and_then(Value::as_str) == Some(c.user_id.as_str())
             && added.get("role").and_then(Value::as_str) == Some("viewer")
@@ -343,7 +343,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     );
 
     // ---- [LP4] set_visibility: the anonymous client's grant, written and revoked ---------------
-    let visibility = format!("/lore/repositories/{repo}/visibility");
+    let visibility = format!("/lorehub/repositories/{repo}/visibility");
     let made_public = json!({"public": true, "shown_public": false});
     let (pub_code, pub_body) = post(ctx, front, true, Some(&a.token), &visibility, made_public.clone()).await?;
     let when_public = client_grants(pool, &repo).await?;
@@ -355,13 +355,13 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     let mut want_public = vec![decoy.clone(), anonymous];
     want_public.sort();
     p.check(
-        &format!("[LP4{tag}] lore.setVisibility on R through {front}: A makes it public -> 204 and {PROOF_LORE_PUBLIC_CLIENT_ID}'s {PUBLIC_ROLE} row on R beside the decoy's; private again -> 204, that row gone and the decoy's kept"),
+        &format!("[LP4{tag}] lorehub.setVisibility on R through {front}: A makes it public -> 204 and {PROOF_LORE_PUBLIC_CLIENT_ID}'s {PUBLIC_ROLE} row on R beside the decoy's; private again -> 204, that row gone and the decoy's kept"),
         pub_code == 204 && when_public == want_public && priv_code == 204 && when_private == [decoy],
         format!("public={pub_code} {pub_body} grants={when_public:?} private={priv_code} {priv_body} grants={when_private:?}"),
     );
 
     // ---- [LP5] create: A holds no global create-repo -------------------------------------------
-    let (create_code, create) = post(ctx, front, true, Some(&a.token), "/lore/repositories",
+    let (create_code, create) = post(ctx, front, true, Some(&a.token), "/lorehub/repositories",
         json!({"name": format!("{NAME_PREFIX}new-{nonce}"), "description": "", "public": false})).await?;
     let intents: i64 = sqlx::query_scalar("SELECT count(*) FROM lore.repository_intents WHERE user_id = $1")
         .bind(&a.user_id)
@@ -369,7 +369,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
         .await
         .context("count A's intents")?;
     p.check(
-        &format!("[LP5{tag}] lore.create through {front}: A without the global create-repo -> 403 {MAY_NOT_REGISTER:?} and no create intent written"),
+        &format!("[LP5{tag}] lorehub.create through {front}: A without the global create-repo -> 403 {MAY_NOT_REGISTER:?} and no create intent written"),
         create_code == 403 && is_reason(&create, MAY_NOT_REGISTER) && intents == 0,
         format!("code={create_code} {create} intents={intents}"),
     );
@@ -377,13 +377,13 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     // ---- [LP6] publicList: the API key, no bearer -----------------------------------------------
     // R public again, through the op [LP4] proved; Q stays readable only by A and the decoy client.
     let (again_code, again) = post(ctx, front, true, Some(&a.token), &visibility, made_public).await?;
-    let public_list = "/lore/public/repositories/list";
+    let public_list = "/lorehub/public/repositories/list";
     let (list_code, page) = post(ctx, front, true, None, public_list, list.clone()).await?;
     let (zero_code, zero) = post(ctx, front, true, None, public_list, json!({"cursor": "", "limit": 0})).await?;
     let (keyless_code, _) = post(ctx, front, false, None, public_list, list).await?;
     let r_row = row(&page, &repo);
     p.check(
-        &format!("[LP6{tag}] lore.publicList through {front} with the API key and no bearer, R public again -> 200 listing R by name with no actions and no last_push_by, and not Q (only the decoy client and A read it); limit 0 -> 400 {ZERO_LIMIT:?}; no API key -> 401"),
+        &format!("[LP6{tag}] lorehub.publicList through {front} with the API key and no bearer, R public again -> 200 listing R by name with no actions and no last_push_by, and not Q (only the decoy client and A read it); limit 0 -> 400 {ZERO_LIMIT:?}; no API key -> 401"),
         again_code == 204
             && list_code == 200
             && r_row.is_some_and(|r| {
@@ -401,7 +401,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
 
     // ---- [LP7] locks: R's locks for its readers, NotFound for B --------------------------------
     let (r_locks, q_locks) = (poll_locks(pool, repository, 2).await?, poll_locks(pool, private, 2).await?);
-    let locks_path = format!("/lore/repositories/{repo}/locks/list");
+    let locks_path = format!("/lorehub/repositories/{repo}/locks/list");
     let page_req = json!({"branch": "", "cursor": "", "limit": 100});
     let (al_code, al) = post(ctx, front, true, Some(&a.token), &locks_path, page_req.clone()).await?;
     let (cl_code, cl) = post(ctx, front, true, Some(&c.token), &locks_path, page_req.clone()).await?;
@@ -415,7 +415,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
         })
     };
     p.check(
-        &format!("[LP7{tag}] lore.locks on R through {front}, the fake's two locks on R copied by the bridge: A (creator) and C (viewer) -> 200 with exactly R's locks by A and by B, each naming R, its owner's id and handle; B, who cannot read R -> 404 {UNKNOWN_REPOSITORY:?}"),
+        &format!("[LP7{tag}] lorehub.locks on R through {front}, the fake's two locks on R copied by the bridge: A (creator) and C (viewer) -> 200 with exactly R's locks by A and by B, each naming R, its owner's id and handle; B, who cannot read R -> 404 {UNKNOWN_REPOSITORY:?}"),
         r_locks == 2
             && al_code == 200
             && lock_rows(&al) == want_r
@@ -429,7 +429,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     );
 
     // ---- [LP8] myLocks: the caller's own locks, in the repositories it reads ------------------
-    let my_path = "/lore/my-locks/list";
+    let my_path = "/lorehub/my-locks/list";
     let my_req = json!({"cursor": "", "limit": 100});
     let (am_code, am) = post(ctx, front, true, Some(&a.token), my_path, my_req.clone()).await?;
     let (cm_code, cm) = post(ctx, front, true, Some(&c.token), my_path, my_req.clone()).await?;
@@ -437,7 +437,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     let mut want_a = vec![mine(a_path, &a, &repo), mine(q_path, &a, &q_repo)];
     want_a.sort();
     p.check(
-        &format!("[LP8{tag}] lore.myLocks through {front}: A -> 200 with exactly A's locks on R and Q, not B's on R nor C's on Q; C, who reads R but not Q, -> 200 and empty though it holds Q's lock; B, reading neither, -> 200 and empty"),
+        &format!("[LP8{tag}] lorehub.myLocks through {front}: A -> 200 with exactly A's locks on R and Q, not B's on R nor C's on Q; C, who reads R but not Q, -> 200 and empty though it holds Q's lock; B, reading neither, -> 200 and empty"),
         q_locks == 2
             && am_code == 200
             && lock_rows(&am) == want_a
