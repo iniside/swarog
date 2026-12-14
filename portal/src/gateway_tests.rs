@@ -202,6 +202,12 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     let page = review.list(&filter, "", 20).await.unwrap();
     assert_eq!((page.items.len(), page.counts), (1, StateCounts { open: 0, merged: 0, closed: 1, draft: 0 }));
     assert_eq!(review.reopen(id).await.unwrap().state, "open");
+    let timeline = review.timeline(id, "", 50).await.unwrap();
+    let kinds: Vec<&str> = timeline.items.iter().map(|ev| ev.kind.as_str()).collect();
+    assert_eq!(kinds, ["opened", "ready", "edited", "resolved", "reviewed", "closed", "reopened"]);
+    assert_eq!(timeline.items[3].detail, "a.txt");
+    assert_eq!(timeline.items[4].detail, "approve");
+    assert_eq!(timeline.next_cursor, "");
 
     let calls = fake.calls();
     for call in &calls {
@@ -235,6 +241,7 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
             "repository": "r1", "state": "closed", "author_id": "", "reviewer_id": "", "cursor": "", "limit": 20,
         })),
         (at("reopen"), json!({})),
+        (at("timeline"), json!({ "cursor": "", "limit": 50 })),
     ];
     let taken: Vec<_> = calls.iter().map(|c| (c.path.clone(), c.body.clone())).collect();
     assert_eq!(taken, expected);
@@ -294,6 +301,7 @@ async fn every_review_op(gateway: &Gateway, id: &str) -> Vec<(&'static str, Resu
         ("viewed_files", review.viewed_files(id, "", 0).await.map(drop)),
         ("close", review.close(id).await.map(drop)),
         ("reopen", review.reopen(id).await.map(drop)),
+        ("timeline", review.timeline(id, "", 0).await.map(drop)),
         ("by_merge_revisions", review.by_merge_revisions("00000000000000000000000000000000", &[]).await.map(drop)),
     ]
 }
@@ -313,7 +321,7 @@ async fn each_refusing_status_of_every_review_op_is_its_error_and_no_error_names
     for (status, expected) in cases {
         fake.state.lock().unwrap().status = Some((status, "REASON".to_string()));
         let answers = every_review_op(&gateway, MISSING).await;
-        assert_eq!(answers.len(), 14);
+        assert_eq!(answers.len(), 15);
         for (op, answer) in answers {
             let error = answer.unwrap_err();
             assert!(expected(&error), "{op} {status}: {error:?}");
@@ -321,7 +329,7 @@ async fn each_refusing_status_of_every_review_op_is_its_error_and_no_error_names
             assert!(!text.contains(API_KEY) && !text.contains(BEARER), "{text}");
         }
     }
-    assert_eq!(fake.calls().len(), 7 * 14, "a refused op is called once, never retried");
+    assert_eq!(fake.calls().len(), 7 * 15, "a refused op is called once, never retried");
 }
 
 #[tokio::test]
@@ -357,6 +365,35 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     let error = review.create(&NewMergeRequest { target_branch: &upper, ..again }).await.unwrap_err();
     assert!(matches!(&error, OpError::Invalid(text) if text == "target_branch must be 32 lowercase hex characters"), "{error:?}");
     assert!(matches!(review.reopen(&open).await, Err(OpError::Conflict(_))));
+    assert!(matches!(review.timeline("not-a-uuid", "", 0).await, Err(OpError::NotFound)));
+    assert!(matches!(review.timeline(MISSING, "", 0).await, Err(OpError::NotFound)));
+    assert!(matches!(review.timeline(&open, "bad", 0).await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.timeline(&open, "", -1).await, Err(OpError::Invalid(_))));
+}
+
+#[tokio::test]
+async fn timeline_pages_events_and_rejects_unreadable_repository() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let review = gateway.review(BEARER);
+    let mr = {
+        let mut state = fake.state.lock().unwrap();
+        let mr = state.reviews.add("r1", A, MAIN, "tl", "user-ann", "open");
+        let id = mr["id"].as_str().unwrap().to_string();
+        state.reviews.timeline_events.insert(
+            id.clone(),
+            vec![
+                json!({ "id": "e1", "kind": "opened", "actor_id": "user-ann", "actor_handle": "Ann#1234", "detail": "", "created_at": "2026-12-10T12:00:00Z" }),
+                json!({ "id": "e2", "kind": "pushed", "actor_id": "", "actor_handle": "", "detail": "a".repeat(64), "created_at": "2026-12-10T12:01:00Z" }),
+            ],
+        );
+        id
+    };
+    let first = review.timeline(&mr, "", 1).await.unwrap();
+    assert_eq!((first.items.len(), first.items[0].kind.as_str(), first.next_cursor.as_str()), (1, "opened", "1"));
+    let second = review.timeline(&mr, &first.next_cursor, 1).await.unwrap();
+    assert_eq!((second.items.len(), second.items[0].kind.as_str(), second.next_cursor.as_str()), (1, "pushed", ""));
+    fake.state.lock().unwrap().reviews.unreadable = vec!["r1".to_string()];
+    assert!(matches!(review.timeline(&mr, "", 10).await, Err(OpError::NotFound)));
 }
 
 #[tokio::test]

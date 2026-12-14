@@ -31,6 +31,8 @@ pub(crate) struct Reviews {
     pub(crate) reviewers: BTreeMap<String, Vec<Value>>,
     /// Each merge request's `reviewapi::ReviewComment` objects, oldest first, by merge request id.
     pub(crate) comments: BTreeMap<String, Vec<Value>>,
+    /// Each merge request's `reviewapi::TimelineEvent` objects, oldest first, by merge request id.
+    pub(crate) timeline_events: BTreeMap<String, Vec<Value>>,
     /// The caller's viewed marks: (merge request id, file) to revision.
     pub(crate) viewed: BTreeMap<(String, String), String>,
     /// Repositories of `lorehub.list` the caller cannot read: `review.openCounts` leaves them out.
@@ -57,6 +59,7 @@ impl Default for Reviews {
             merge_requests: Vec::new(),
             reviewers: BTreeMap::new(),
             comments: BTreeMap::new(),
+            timeline_events: BTreeMap::new(),
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
             write_refusal: None,
@@ -160,7 +163,20 @@ impl Reviews {
             "comment_count": 0,
         });
         self.merge_requests.push(merge_request.clone());
+        self.push_timeline(&id, "opened", author_id, &handle, "");
         merge_request
+    }
+
+    fn push_timeline(&mut self, id: &str, kind: &str, actor_id: &str, actor_handle: &str, detail: &str) {
+        let event = json!({
+            "id": self.next_uuid(),
+            "kind": kind,
+            "actor_id": actor_id,
+            "actor_handle": actor_handle,
+            "detail": detail,
+            "created_at": NOW,
+        });
+        self.timeline_events.entry(id.to_string()).or_default().push(event);
     }
 
     /// The next id, uuid text as reviewapi issues.
@@ -410,11 +426,18 @@ impl Reviews {
         }
         let comment_id = comment_id.to_ascii_lowercase();
         self.open(id)?;
-        let handle = self.handle_of(&self.caller_id);
+        let caller = self.caller_id.clone();
+        let handle = self.handle_of(&caller);
         let root = self.thread_root(id, &comment_id)?;
-        if root["resolved"] != 1 {
+        let changed = root["resolved"] != 1;
+        let file = text(root, "file");
+        if changed {
             root["resolved"] = json!(1);
             root["resolved_by_handle"] = json!(handle);
+        }
+        if changed {
+            let detail = if file.is_empty() { comment_id.as_str() } else { file.as_str() };
+            self.push_timeline(id, "resolved", &caller, &handle, detail);
         }
         Ok(StatusCode::NO_CONTENT.into_response())
     }
@@ -435,8 +458,10 @@ impl Reviews {
         if !asked.is_empty() && source_head != asked.as_str() {
             return Err((StatusCode::CONFLICT, "the merge request moved on; review the new head"));
         }
+        let verdict = text(body, "verdict");
+        let handle = self.handle_of(&caller);
         let reviewer = json!({
-            "user_id": caller, "handle": self.handle_of(&caller), "state": state,
+            "user_id": caller, "handle": handle, "state": state,
             "reviewed_head": source_head, "reviewed_at": "", "rounds": 1, "current": true,
             "verdict_comment": text(body, "body"),
         });
@@ -445,6 +470,7 @@ impl Reviews {
             Some(held) => *held = reviewer.clone(),
             None => reviewers.push(reviewer.clone()),
         }
+        self.push_timeline(id, "reviewed", &caller, &handle, &verdict);
         if !text(body, "body").is_empty() {
             self.push_comment(id, &json!({ "body": body["body"] }), "");
         }
@@ -499,6 +525,21 @@ impl Reviews {
         Ok(Json(json!({ "items": items, "next_cursor": next_cursor })).into_response())
     }
 
+    fn timeline(&mut self, id: &str, body: &Value) -> Answer {
+        if !is_uuid_text(id) {
+            return Err((StatusCode::NOT_FOUND, ""));
+        }
+        let id = id.to_ascii_lowercase();
+        if body["limit"].as_i64().is_some_and(|limit| limit < 0) {
+            return Err((INVALID, "limit must not be negative"));
+        }
+        page(Vec::new(), body)?;
+        self.find(&id)?;
+        let rows = self.timeline_events.get(&id).cloned().unwrap_or_default();
+        let (items, next_cursor) = page(rows, body)?;
+        Ok(Json(json!({ "items": items, "next_cursor": next_cursor })).into_response())
+    }
+
     fn by_merge_revisions(&self, repository: &str, body: &Value) -> Answer {
         if !is_lore_id(repository) {
             return Err((INVALID, "repository must be 32 lowercase hex characters"));
@@ -547,7 +588,7 @@ impl Reviews {
         if let Some(refusal) = self.write_refusal.filter(|_| op != "get") {
             return Err(refusal);
         }
-        let merge_request = match op {
+        match op {
             "get" => return self.get(id, body),
             "comments" => return self.comment(id, body),
             "resolve" => return self.resolve(id, body),
@@ -565,33 +606,66 @@ impl Reviews {
                 let before = self.reviewers.get(id).cloned().unwrap_or_default();
                 let reviewers = self.named(&handles, &author, &before)?;
                 self.open(id)?;
+                let mut detail_parts: Vec<String> = reviewers
+                    .iter()
+                    .filter(|r| !before.iter().any(|b| b["user_id"] == r["user_id"]))
+                    .map(|r| format!("+{}", text(r, "handle")))
+                    .collect();
+                for r in &before {
+                    if !reviewers.iter().any(|n| n["user_id"] == r["user_id"]) {
+                        let label = {
+                            let h = text(r, "handle");
+                            if h.is_empty() { text(r, "user_id") } else { h }
+                        };
+                        detail_parts.push(format!("-{label}"));
+                    }
+                }
                 self.reviewers.insert(id.to_string(), reviewers.clone());
+                if !detail_parts.is_empty() {
+                    let caller = self.caller_id.clone();
+                    let handle = self.handle_of(&caller);
+                    self.push_timeline(id, "reviewers", &caller, &handle, &detail_parts.join(","));
+                }
                 return Ok(Json(reviewers).into_response());
             }
             "ready" => {
+                let caller = self.caller_id.clone();
+                let handle = self.handle_of(&caller);
                 let merge_request = self.authored(id)?;
                 if merge_request["draft"] != 1 {
                     return Err((INVALID, "merge request is not a draft"));
                 }
                 merge_request["draft"] = json!(0);
-                merge_request
+                merge_request["updated_at"] = json!(NOW);
+                let answer = merge_request.clone();
+                self.push_timeline(id, "ready", &caller, &handle, "");
+                return Ok(Json(answer).into_response());
             }
             "edit" => {
                 if text(body, "title").is_empty() || text(body, "title").len() > 200 {
                     return Err((INVALID, "title must be 1 to 200 bytes"));
                 }
+                let caller = self.caller_id.clone();
+                let handle = self.handle_of(&caller);
                 let merge_request = self.authored(id)?;
                 merge_request["title"] = body["title"].clone();
                 merge_request["description"] = body["description"].clone();
-                merge_request
+                merge_request["updated_at"] = json!(NOW);
+                let answer = merge_request.clone();
+                self.push_timeline(id, "edited", &caller, &handle, "");
+                return Ok(Json(answer).into_response());
             }
             "close" => {
-                let handle = self.handle_of(&self.caller_id);
+                let caller = self.caller_id.clone();
+                let handle = self.handle_of(&caller);
                 let merge_request = self.open(id)?;
                 merge_request["state"] = json!("closed");
                 merge_request["closed_by_handle"] = json!(handle);
                 merge_request["closed_at"] = json!(NOW);
-                merge_request
+                merge_request["updated_at"] = json!(NOW);
+                let answer = merge_request.clone();
+                self.push_timeline(id, "closed", &caller, &handle, "");
+                return Ok(Json(answer).into_response());
             }
             "reopen" => {
                 let merge_request = self.find(id)?.clone();
@@ -605,16 +679,19 @@ impl Reviews {
                 if self.merge_requests.iter().any(|m| m["state"] == "open" && pair.iter().all(|k| m[k] == merge_request[k])) {
                     return Err((StatusCode::CONFLICT, OPEN_EXISTS));
                 }
+                let caller = self.caller_id.clone();
+                let handle = self.handle_of(&caller);
                 let merge_request = self.find(id)?;
                 merge_request["state"] = json!("open");
                 merge_request["closed_by_handle"] = json!("");
                 merge_request["closed_at"] = json!("");
-                merge_request
+                merge_request["updated_at"] = json!(NOW);
+                let answer = merge_request.clone();
+                self.push_timeline(id, "reopened", &caller, &handle, "");
+                return Ok(Json(answer).into_response());
             }
             _ => return Err((StatusCode::NOT_FOUND, "")),
-        };
-        merge_request["updated_at"] = json!(NOW);
-        Ok(Json(merge_request.clone()).into_response())
+        }
     }
 }
 
@@ -628,6 +705,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/repositories/{id}/rules", post(set_rules))
         .route("/review/repositories/{id}/merge-revisions", post(by_merge_revisions))
         .route("/review/merge-requests/{id}/{op}", post(on))
+        .route("/review/merge-requests/{id}/timeline", post(timeline))
         .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
 }
 
@@ -738,6 +816,19 @@ async fn viewed_files(
         return fault;
     }
     answer(fake.state.lock().unwrap().reviews.viewed_files(&id, &body))
+}
+
+async fn timeline(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
+        return fault;
+    }
+    answer(fake.state.lock().unwrap().reviews.timeline(&id, &body))
 }
 
 async fn by_merge_revisions(

@@ -20,8 +20,9 @@ use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
-use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer};
+use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer, TimelineEvent};
 use crate::gateway::OpError;
+use crate::history_pages::READS_TIME;
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
 use crate::lore::RepositoryId;
@@ -30,7 +31,7 @@ use crate::merge_box::{self, MergeBox, Reads};
 use crate::merge_request_files::{compare, diff_pair};
 use crate::merge_request_revisions::source_history;
 use crate::pages::{ago, encode_path, rfc3339_ms};
-use crate::pages_history::{binary_view, BinaryView, DIFF_CAP_LABEL};
+use crate::pages_history::{binary_view, unhex, BinaryView, DIFF_CAP_LABEL};
 use crate::read_budget;
 use crate::repository_names::{Names, UNKNOWN_REPOSITORY};
 use crate::session::Session;
@@ -39,6 +40,8 @@ use crate::{markdown, Portal};
 
 /// Comments per page.
 const PAGE: u32 = 50;
+/// Timeline events per page.
+const TIMELINE_LIMIT: i64 = 100;
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
@@ -177,6 +180,21 @@ struct ReviewerRow {
 }
 
 #[derive(Serialize)]
+struct TimelineRow {
+    tone: &'static str,
+    icon: &'static str,
+    actor: String,
+    lead: &'static str,
+    handles: Vec<String>,
+    removed: Vec<String>,
+    file: String,
+    rev_short: String,
+    rev_href: Option<String>,
+    extra: String,
+    when: String,
+}
+
+#[derive(Serialize)]
 struct Person {
     handle: String,
     initials: String,
@@ -223,6 +241,7 @@ struct ConversationPage {
     revisions_text: Option<String>,
     binary: Option<BinaryView>,
     threads: Vec<Thread>,
+    timeline: Vec<TimelineRow>,
     later: Option<String>,
     first: Option<String>,
     /// The page as it is, its comment page kept: the review popover's Cancel, which reloads it with no popover open.
@@ -352,6 +371,141 @@ fn reviewer_row(reviewer: &Reviewer) -> ReviewerRow {
     ReviewerRow { handle: reviewer.handle.clone(), initials: initials(&reviewer.handle), class, label, stale: reviewer.state == "approved" && !reviewer.current, rounds: reviewer.rounds }
 }
 
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+fn timeline_rev(detail: &str, repo_href: &str) -> (String, Option<String>) {
+    if detail.is_empty() {
+        return (String::new(), None);
+    }
+    let short: String = detail.chars().take(7).collect();
+    let href = unhex(detail).map(|_| format!("{repo_href}/rev/{}", encode_path(detail)));
+    (short, href)
+}
+
+fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> TimelineRow {
+    let actor = event.actor_handle.trim().to_string();
+    let empty = actor.is_empty();
+    let when = when(&event.created_at, now);
+    let mut row = TimelineRow {
+        tone: "",
+        icon: "branch",
+        actor,
+        lead: "",
+        handles: Vec::new(),
+        removed: Vec::new(),
+        file: String::new(),
+        rev_short: String::new(),
+        rev_href: None,
+        extra: String::new(),
+        when,
+    };
+    match event.kind.as_str() {
+        "opened" => {
+            row.lead = if empty { "Opened" } else { "opened" };
+        }
+        "ready" => {
+            row.icon = "ok";
+            row.lead = if empty { "Marked ready for review" } else { "marked ready for review" };
+        }
+        "edited" => {
+            row.icon = "edit";
+            row.lead = if empty { "Edited title or description" } else { "edited title or description" };
+        }
+        "reviewers" => {
+            row.icon = "user";
+            let mut added = Vec::new();
+            let mut removed = Vec::new();
+            for part in event.detail.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                if let Some(handle) = part.strip_prefix('+') {
+                    if !handle.is_empty() {
+                        added.push(handle.to_string());
+                    }
+                } else if let Some(handle) = part.strip_prefix('-') {
+                    if !handle.is_empty() {
+                        removed.push(handle.to_string());
+                    }
+                }
+            }
+            if !added.is_empty() {
+                row.lead = if empty { "Requested review from" } else { "requested review from" };
+                row.handles = added;
+                row.removed = removed;
+            } else if !removed.is_empty() {
+                row.lead = if empty { "Removed reviewer" } else { "removed reviewer" };
+                row.handles = removed;
+            } else {
+                row.lead = if empty { "Updated reviewers" } else { "updated reviewers" };
+            }
+        }
+        "pushed" => {
+            row.icon = "commit";
+            row.lead = if empty { "Pushed" } else { "pushed" };
+            (row.rev_short, row.rev_href) = timeline_rev(&event.detail, repo_href);
+        }
+        "reviewed" => match event.detail.as_str() {
+            "approve" => {
+                row.tone = " ok";
+                row.icon = "ok";
+                row.lead = if empty { "Approved" } else { "approved" };
+            }
+            "request_changes" => {
+                row.tone = " err";
+                row.icon = "err";
+                row.lead = if empty { "Requested changes" } else { "requested changes" };
+            }
+            _ => {
+                row.icon = "user";
+                row.lead = if empty { "Reviewed" } else { "reviewed" };
+            }
+        },
+        "resolved" => {
+            row.tone = " ok";
+            row.icon = "ok";
+            row.lead = if empty { "Resolved a thread" } else { "resolved a thread" };
+            if !event.detail.is_empty() && !is_uuid(&event.detail) {
+                row.file = event.detail.clone();
+            }
+        }
+        "closed" => {
+            row.tone = " err";
+            row.icon = "err";
+            row.lead = if empty { "Closed" } else { "closed" };
+        }
+        "reopened" => {
+            row.lead = if empty { "Reopened" } else { "reopened" };
+        }
+        "merged" => {
+            row.tone = " ok";
+            row.icon = "merged";
+            (row.rev_short, row.rev_href) = timeline_rev(&event.detail, repo_href);
+            row.lead = match (empty, row.rev_short.is_empty()) {
+                (true, true) => "Merged",
+                (true, false) => "Merged as",
+                (false, true) => "merged",
+                (false, false) => "merged as",
+            };
+        }
+        "overridden" => {
+            row.tone = " warn";
+            row.icon = "warn";
+            (row.rev_short, row.rev_href) = timeline_rev(&event.detail, repo_href);
+            row.lead = match (empty, row.rev_short.is_empty()) {
+                (true, true) => "Overrode review blockers",
+                (true, false) => "Overrode review blockers at",
+                (false, true) => "overrode review blockers",
+                (false, false) => "overrode review blockers at",
+            };
+        }
+        other => {
+            row.extra = other.to_string();
+        }
+    }
+    row
+}
+
 /// The author, then each other comment author of this page, each once.
 fn participants(mr: &MergeRequest, comments: &[ReviewComment]) -> Vec<Person> {
     let mut handles: Vec<&str> = vec![mr.author_handle.as_str()];
@@ -378,19 +532,21 @@ struct Input<'a> {
     ends: Ends,
     reads: Option<Reads>,
     counts: Counts,
+    timeline: Vec<TimelineEvent>,
     kept: Kept,
     banner: Option<Banner>,
     now: u64,
 }
 
 fn conversation(input: Input<'_>) -> ConversationPage {
-    let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, counts, kept, banner, now } = input;
+    let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, counts, timeline, kept, banner, now } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let open = mr.state == "open";
     let may = may(mr, session);
     let head = head(mr, &ends, &repo_href, now);
     let threads = threads(&view.comments, open, &kept, &repo_href, now);
+    let timeline = timeline.iter().map(|ev| timeline_row(ev, &repo_href, now)).collect();
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
     let cancel = if cursor.is_empty() { href.clone() } else { format!("{href}?cursor={}", query_value(cursor)) };
@@ -414,6 +570,7 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         revisions_count: counts.revisions,
         binary: counts.binary,
         threads,
+        timeline,
         later,
         first,
         cancel,
@@ -565,6 +722,15 @@ async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr
     read_budget::by(deadline, &format!("the counts of merge request {}", mr.id), read).await.unwrap_or_default()
 }
 
+async fn read_timeline(portal: &Portal, token: &str, mr: &str) -> Vec<TimelineEvent> {
+    let review = portal.gateway.review(token);
+    let what = format!("the timeline of merge request {mr}");
+    read_budget::within(READS_TIME, &what, review.timeline(mr, "", TIMELINE_LIMIT))
+        .await
+        .map(|page| page.items)
+        .unwrap_or_default()
+}
+
 /// The page `at` names, read again, with `status`.
 async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
     let Read { repository, token, view, repo_name, ends } =
@@ -573,9 +739,10 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
             Err(response) => return *response,
         };
     let hex = repository.hex();
-    let (reads, counts) = tokio::join!(
+    let (reads, counts, timeline) = tokio::join!(
         merge_box::read(portal, session, &token, repository, &view.merge_request, &ends),
         counts(portal, session, repository, &view.merge_request, &ends),
+        read_timeline(portal, &token, &view.merge_request.id),
     );
     let model = conversation(Input {
         session,
@@ -587,6 +754,7 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
         ends,
         reads,
         counts,
+        timeline,
         kept,
         banner,
         now: now_ms(),

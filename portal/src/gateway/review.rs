@@ -166,6 +166,24 @@ pub(crate) struct MergeRevisionRef {
     pub(crate) target_branch: String,
 }
 
+/// One lifecycle event on a merge request's timeline (`reviewapi::TimelineEvent`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct TimelineEvent {
+    pub(crate) id: String,
+    pub(crate) kind: String,
+    pub(crate) actor_id: String,
+    pub(crate) actor_handle: String,
+    pub(crate) detail: String,
+    pub(crate) created_at: String,
+}
+
+/// One page of `review.timeline` (`reviewapi::TimelinePage`), oldest first; `next_cursor` is empty on the last page.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct TimelinePage {
+    pub(crate) items: Vec<TimelineEvent>,
+    pub(crate) next_cursor: String,
+}
+
 /// `reviewapi::MAX_MERGE_REVISIONS`: the most revision signatures one `review.byMergeRevisions` call names.
 pub(crate) const MAX_MERGE_REVISIONS: usize = 50;
 
@@ -374,5 +392,11 @@ impl Review<'_> {
     pub(crate) async fn by_merge_revisions(&self, repository: &str, revisions: &[String]) -> Result<Vec<MergeRevisionRef>, OpError> {
         let path = format!("review/repositories/{}/merge-revisions", super::encode_segment(repository)?);
         self.call(&path, &serde_json::json!({ "revisions": revisions })).await
+    }
+
+    /// The page after `cursor` of lifecycle events on merge request `id`, oldest first (`review.timeline`).
+    pub(crate) async fn timeline(&self, id: &str, cursor: &str, limit: i64) -> Result<TimelinePage, OpError> {
+        let body = serde_json::json!({ "cursor": cursor, "limit": limit });
+        self.call(&merge_request_path(id, "timeline")?, &body).await
     }
 }

@@ -542,6 +542,71 @@ async fn resolved_threads_show_resolver_handle_or_fall_back_to_resolved() {
     assert!(body.contains(r#"border-bottom: 1px solid var(--border)">Resolved</div>"#), "{body}");
 }
 
+#[tokio::test]
+async fn timeline_renders_all_event_kinds_with_empty_actor_fallback_and_html_escaping() {
+    let f = fixture().await;
+    let pushed_rev = "1".repeat(64);
+    let override_rev = "2".repeat(64);
+    let merge_rev = "3".repeat(64);
+    let events = vec![
+        json!({ "id": "e01", "kind": "opened", "actor_id": USER_ID, "actor_handle": HANDLE, "detail": "", "created_at": NOW }),
+        json!({ "id": "e02", "kind": "ready", "actor_id": USER_ID, "actor_handle": HANDLE, "detail": "", "created_at": NOW }),
+        json!({ "id": "e03", "kind": "edited", "actor_id": USER_ID, "actor_handle": HANDLE, "detail": "", "created_at": NOW }),
+        json!({ "id": "e04", "kind": "reviewers", "actor_id": USER_ID, "actor_handle": HANDLE, "detail": "+Bob#5678,-<script>x</script>", "created_at": NOW }),
+        json!({ "id": "e05", "kind": "pushed", "actor_id": "", "actor_handle": "", "detail": pushed_rev, "created_at": NOW }),
+        json!({ "id": "e06", "kind": "reviewed", "actor_id": BOB, "actor_handle": BOB_HANDLE, "detail": "approve", "created_at": NOW }),
+        json!({ "id": "e07", "kind": "reviewed", "actor_id": BOB, "actor_handle": BOB_HANDLE, "detail": "request_changes", "created_at": NOW }),
+        json!({ "id": "e08", "kind": "overridden", "actor_id": USER_ID, "actor_handle": HANDLE, "detail": override_rev, "created_at": NOW }),
+        json!({ "id": "e09", "kind": "resolved", "actor_id": USER_ID, "actor_handle": HANDLE, "detail": "src/<evil>.rs", "created_at": NOW }),
+        json!({ "id": "e10", "kind": "resolved", "actor_id": "", "actor_handle": "", "detail": "00000000-0000-4000-9000-000000000001", "created_at": NOW }),
+        json!({ "id": "e11", "kind": "closed", "actor_id": "", "actor_handle": "<script>bad</script>", "detail": "", "created_at": NOW }),
+        json!({ "id": "e12", "kind": "reopened", "actor_id": BOB, "actor_handle": BOB_HANDLE, "detail": "", "created_at": NOW }),
+        json!({ "id": "e13", "kind": "merged", "actor_id": "", "actor_handle": "", "detail": merge_rev, "created_at": NOW }),
+    ];
+    f.gateway.state.lock().unwrap().reviews.timeline_events.insert(f.mine.clone(), events);
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rev_link = |rev: &str| {
+        format!(r#"<a class="mono" href="{}&#x2f;rev&#x2f;{rev}">rev:{}</a>"#, escaped(&format!("/r/{REPO}")), &rev[..7])
+    };
+    for expected in [
+        "<b>aiko.tanaka</b> opened",
+        "<b>aiko.tanaka</b> marked ready for review",
+        "<b>aiko.tanaka</b> edited title or description",
+        "<b>aiko.tanaka</b> requested review from <b>Bob#5678</b> and removed <b>&lt;script&gt;x&lt;&#x2f;script&gt;</b>",
+        &format!("<span>Pushed {} <span class=\"dim\">", rev_link(&pushed_rev)),
+        "<b>Bob#5678</b> approved",
+        "<b>Bob#5678</b> requested changes",
+        &format!("<b>aiko.tanaka</b> overrode review blockers at {}", rev_link(&override_rev)),
+        r#"<b>aiko.tanaka</b> resolved a thread on <span class="mono">src&#x2f;&lt;evil&gt;.rs</span>"#,
+        "<span>Resolved a thread <span class=\"dim\">",
+        "<b>&lt;script&gt;bad&lt;&#x2f;script&gt;</b> closed",
+        "<b>Bob#5678</b> reopened",
+        &format!("<span>Merged as {} <span class=\"dim\">", rev_link(&merge_rev)),
+    ] {
+        assert!(body.contains(expected), "{expected} missing: {body}");
+    }
+    assert!(!body.contains("<script>"), "raw HTML escaped: {body}");
+    assert!(!body.contains(&format!(">{pushed_rev}<")) && !body.contains(&format!(">{merge_rev}<")), "64-hex shortened in text: {body}");
+    assert!(!body.contains("00000000-0000-4000-9000-000000000001"), "comment uuid hidden in resolved row: {body}");
+    assert!(!body.contains("<b></b>"), "no blank author bold tag: {body}");
+}
+
+#[tokio::test]
+async fn a_failed_timeline_read_marks_the_page_stale_without_failing_the_page() {
+    let f = fixture().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "timeline down".to_string()));
+        state.review_status_when = Some(|body| body["limit"] == 100 && body.get("state").is_none());
+    }
+    let (status, body) = f.page(&f.path(&f.mine)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Mine open"), "page still renders: {body}");
+    assert!(body.contains(crate::browse_pages::tests::STALE), "stale banner shown: {body}");
+    assert!(!body.contains(r#"<div class="ev">"#), "no timeline rows rendered on failure: {body}");
+}
+
 /// The merge box of `body`: the page from the box on.
 pub(super) fn merge_box(body: &str) -> &str {
     let at = body.find(r#"<div class="mbox""#).unwrap_or_else(|| panic!("no merge box: {body}"));
