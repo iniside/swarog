@@ -16,7 +16,7 @@ use opsapi::Error;
 
 use crate::admin::{holders_on, is_conflict, offered, UNKNOWN_USER_NAME};
 use crate::catalog::KIND;
-use crate::user::LoreUser;
+use crate::user::LorehubUser;
 use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPOSITORY};
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION};
 
@@ -42,7 +42,7 @@ fn role_named(roles: &[RoleInfo], name: &str) -> RoleInfo {
     found.cloned().unwrap_or_else(|| RoleInfo { name: name.to_string(), actions: Vec::new() })
 }
 
-impl LoreUser {
+impl LorehubUser {
     /// The caller's actions on `repository` (global ones included) and every role of the kind as
     /// authz stores it, the ones never offered included ([`offered`] picks a role choice).
     /// NotFound unless the caller reads a granted repository; Forbidden without admin or owner.
@@ -196,7 +196,7 @@ impl LoreUser {
     }
 }
 
-/// A member a change or remove acts on, as [`LoreUser::target`] checked it.
+/// A member a change or remove acts on, as [`LorehubUser::target`] checked it.
 struct Target {
     /// The caller's actions on the repository.
     held: Actions,

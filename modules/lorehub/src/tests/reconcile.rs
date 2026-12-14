@@ -171,7 +171,7 @@ pub(super) async fn bridge() -> Option<(PgPool, Arc<Bus>, Arc<FakeAuthz>, Servic
     let dsn = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
     asyncevents::Plane::new(pool.clone(), dsn).unwrap().migrate().await.unwrap();
-    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let fake = Arc::new(FakeAuthz::new(&pool));

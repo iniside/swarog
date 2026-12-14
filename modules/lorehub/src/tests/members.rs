@@ -10,7 +10,7 @@ use crate::members::{
     ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_USER, MALFORMED_ROLE, MAY_NOT_MANAGE, MEMBER_CHANGED,
     MEMBER_ROLE_NOT_HELD, NOT_A_ROLE, ROLE_NOT_HELD, UNKNOWN_HANDLE,
 };
-use crate::user::LoreUser;
+use crate::user::LorehubUser;
 use crate::service::{Service, READ};
 use crate::store::Store;
 use accountsapi::Directory;
@@ -302,7 +302,7 @@ struct Ops {
     pool: PgPool,
     rows: Inserted,
     authz: Arc<MemberAuthz>,
-    user: LoreUser,
+    user: LorehubUser,
 }
 
 /// The user ops with no bridge over a migrated pool and `users` as accounts knows them; `None`
@@ -310,7 +310,7 @@ struct Ops {
 async fn ops(users: &[(&str, &str)]) -> Option<Ops> {
     let pool = test_pool().await?;
     asyncevents::Plane::new(pool.clone(), dsn()).unwrap().migrate().await.unwrap();
-    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let authz = Arc::new(MemberAuthz::declared(users));
     let user = user_over(&pool, pool.clone(), &authz);
     Some(Ops { rows: Inserted::new(&pool), pool, authz, user })
@@ -322,8 +322,8 @@ fn dsn() -> String {
 }
 
 /// The user ops with no bridge, their store over `store`.
-fn user_over(pool: &PgPool, store: PgPool, authz: &Arc<MemberAuthz>) -> LoreUser {
-    LoreUser {
+fn user_over(pool: &PgPool, store: PgPool, authz: &Arc<MemberAuthz>) -> LorehubUser {
+    LorehubUser {
         svc: Arc::new(Service::new(pool.clone(), Arc::new(bus::Bus::new()), authz.clone(), authz.clone())),
         store: Store::new(store),
         query: authz.clone(),

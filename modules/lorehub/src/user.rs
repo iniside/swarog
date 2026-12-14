@@ -46,7 +46,7 @@ pub(crate) use lorehubapi::reasons::{
 /// the caller.
 pub(crate) const NOT_SETTLED: &str = "its registration is not settled yet";
 
-pub(crate) struct LoreUser {
+pub(crate) struct LorehubUser {
     pub(crate) svc: Arc<Service>,
     pub(crate) store: Store,
     pub(crate) query: Arc<dyn AuthzQuery>,
@@ -102,7 +102,7 @@ enum NotPublic {
     Unknown(String),
 }
 
-impl LoreUser {
+impl LorehubUser {
     /// Grants the anonymous client [`PUBLIC_ROLE`] on `id` once `caller`'s registration of it is
     /// granted. The checked grant is not retry-safe, so an Unavailable answer may hide an applied
     /// grant: the anonymous client's role is read back before the answer says private.
@@ -191,7 +191,7 @@ fn list_cursor(cursor: String) -> Result<Option<String>, Error> {
 }
 
 #[async_trait]
-impl lorehubapi::User for LoreUser {
+impl lorehubapi::User for LorehubUser {
     async fn list(&self, identity: Identity, cursor: String, limit: u32) -> Result<RepositoryPage, Error> {
         let caller = user(&identity)?;
         let page = self.svc.list(caller, list_cursor(cursor)?, limit).await?;

@@ -277,7 +277,7 @@ pub(crate) struct AccessDeps {
     pub(crate) clients: Arc<dyn ClientDirectory>,
 }
 
-pub(crate) struct LoreAdmin {
+pub(crate) struct LorehubAdmin {
     /// Lore's schema, read by the table-backed panels.
     pool: PgPool,
     /// The Access tab's authz and accounts handles.
@@ -297,25 +297,25 @@ pub(crate) struct LoreAdmin {
     public_client: Option<String>,
 }
 
-impl LoreAdmin {
+impl LorehubAdmin {
     pub(crate) fn new(
         pool: PgPool,
         access: AccessDeps,
         bridge: Option<Arc<Bridge>>,
         health: Option<HealthTarget>,
         clone_host: Option<String>,
-    ) -> LoreAdmin {
-        LoreAdmin { pool, access, bridge, client: LazyClient::default(), health, lead: None, clone_host, public_client: None }
+    ) -> LorehubAdmin {
+        LorehubAdmin { pool, access, bridge, client: LazyClient::default(), health, lead: None, clone_host, public_client: None }
     }
 
     /// The provider with `client` as the anonymous client of the Visibility panel and column.
-    pub(crate) fn with_public_client(self, client: Option<String>) -> LoreAdmin {
-        LoreAdmin { public_client: client, ..self }
+    pub(crate) fn with_public_client(self, client: Option<String>) -> LorehubAdmin {
+        LorehubAdmin { public_client: client, ..self }
     }
 
     /// Shows the streams of the bridge whose lead `lead` records.
-    pub(crate) fn leading_by(self, lead: Arc<Health>) -> LoreAdmin {
-        LoreAdmin { lead: Some(lead), ..self }
+    pub(crate) fn leading_by(self, lead: Arc<Health>) -> LorehubAdmin {
+        LorehubAdmin { lead: Some(lead), ..self }
     }
 
     /// The provider's loreserver client, built once over the bridge's token cache.
@@ -3322,7 +3322,7 @@ fn unlock_confirm(body: String, impact: Vec<(String, Cell)>) -> ConfirmSpec {
 }
 
 #[async_trait]
-impl Provider for LoreAdmin {
+impl Provider for LorehubAdmin {
     fn manifest(&self) -> Manifest {
         manifest()
     }

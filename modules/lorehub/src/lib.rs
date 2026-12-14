@@ -210,7 +210,7 @@ type Env = Box<dyn Fn(&str) -> Option<OsString> + Send + Sync>;
 
 /// The lore module. It serves the `lorehubapi::User` ops (`user.rs`), mounts `lore.user.v1`
 /// (`grpc.rs`) and serves `lorehubapi::Revisions` on the internal edge.
-pub struct Lore {
+pub struct Lorehub {
     env: Env,
     catalog: OnceLock<Arc<dyn AuthzCatalog>>,
     server: OnceLock<Option<ResourceServer>>,
@@ -218,26 +218,26 @@ pub struct Lore {
     server_state: Arc<CatalogState>,
     declaring: Mutex<Option<JoinHandle<()>>>,
     bridge: OnceLock<leader::Supervisor<leader::PgCandidacy, leader::BridgeSession>>,
-    revisions: Arc<revisions::LoreRevisions>,
+    revisions: Arc<revisions::LorehubRevisions>,
     /// The configured default global role and the roles query its `start` check asks; `None`
     /// when [`default_role::ROLE_VAR`] is unset.
     default_role: OnceLock<Option<(String, Arc<dyn AuthzQuery>)>>,
     default_role_state: Arc<CatalogState>,
 }
 
-impl Default for Lore {
+impl Default for Lorehub {
     fn default() -> Self {
-        Lore::new()
+        Lorehub::new()
     }
 }
 
-impl Lore {
-    pub fn new() -> Lore {
-        Lore::with_env(Box::new(|var| std::env::var_os(var)))
+impl Lorehub {
+    pub fn new() -> Lorehub {
+        Lorehub::with_env(Box::new(|var| std::env::var_os(var)))
     }
 
-    fn with_env(env: Env) -> Lore {
-        Lore {
+    fn with_env(env: Env) -> Lorehub {
+        Lorehub {
             env,
             catalog: OnceLock::new(),
             server: OnceLock::new(),
@@ -260,7 +260,7 @@ impl Lore {
 }
 
 #[async_trait]
-impl Module for Lore {
+impl Module for Lorehub {
     fn name(&self) -> &str {
         "lore"
     }
@@ -391,7 +391,7 @@ impl Module for Lore {
         }
         // No topology condition: the `cp.*` face serves it wherever lore runs.
         let (bridge, lead) = bridge.unzip();
-        let user = Arc::new(user::LoreUser {
+        let user = Arc::new(user::LorehubUser {
             svc,
             store: store::Store::new(pool.clone()),
             query: query.clone(),
@@ -413,7 +413,7 @@ impl Module for Lore {
         ctx.contribute(opsapi::DESCRIBE_SLOT, lorehubrpc::user_rpc::describe());
         let default_role_query = query.clone();
         let access = admin::AccessDeps { query, write: write.clone(), users: directory, clients };
-        let mut admin = admin::LoreAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);
+        let mut admin = admin::LorehubAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);
         if let Some(lead) = lead {
             admin = admin.leading_by(lead);
         }

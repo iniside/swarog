@@ -16,12 +16,12 @@ use crate::store::RepositoryId;
 
 /// Provided at `register`; `init` hands it the bridge.
 #[derive(Default)]
-pub(crate) struct LoreRevisions {
+pub(crate) struct LorehubRevisions {
     bridge: OnceLock<Option<Arc<Bridge>>>,
     client: LazyClient,
 }
 
-impl LoreRevisions {
+impl LorehubRevisions {
     /// Sets the configured bridge, `None` without one.
     pub(crate) fn wire(&self, bridge: Option<Arc<Bridge>>) -> anyhow::Result<()> {
         self.bridge
@@ -45,7 +45,7 @@ fn revision(what: &str, hex: &str) -> Result<Signature, Error> {
 }
 
 #[async_trait]
-impl Revisions for LoreRevisions {
+impl Revisions for LorehubRevisions {
     async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
         let repository = repository_id(&repository)?;
         let branch = from_hex(&branch).ok_or_else(|| Error::invalid("lore: a branch id is 32 lowercase hex characters"))?;

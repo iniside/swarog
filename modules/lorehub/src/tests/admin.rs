@@ -8,7 +8,7 @@ use super::token_cache::{token, Mint};
 use super::*;
 use crate::admin::{
     branch_cursor_of, branches_body, clone_fact, create_form, cursor_of, manifest, parse_branch_cursor, parse_cursor,
-    repo_ref, repos_body, tiles_body, LoreAdmin, BILLING, EVENTS, FIELD_BRANCH, FIELD_DEFAULT_BRANCH,
+    repo_ref, repos_body, tiles_body, LorehubAdmin, BILLING, EVENTS, FIELD_BRANCH, FIELD_DEFAULT_BRANCH,
     FIELD_DESCRIPTION, FIELD_NAME, FIELD_PROTECTED, KIND, LOCKS, NAME_TAKEN, NO_SUCH_BRANCH,
     PAGE_SIZE, PARAM_BRANCH, PARAM_LOCKS, REPOS, REPOS_COUNT, REPOS_CREATE, REPOS_LIST, REPOS_TILES, REPO_BRANCHES,
     REPO_BRANCHES_COUNT, REPO_FACT_CLONE, REPO_FACT_ID, REPO_FACT_LAST_PUSH, REPO_FACT_REGISTERED,
@@ -240,16 +240,16 @@ async fn without_a_bridge_the_provider_builds_and_a_loreserver_write_is_unavaila
 }
 
 /// A provider whose bridge points at `fake`, its token minted as `t1`; its pool is never used.
-async fn provider_on(fake: &FakeLore) -> LoreAdmin {
+async fn provider_on(fake: &FakeLore) -> LorehubAdmin {
     provider_over(fake, lazy_pool()).await
 }
 
 /// `provider_on` reading lore's tables through `pool`.
-async fn provider_over(fake: &FakeLore, pool: PgPool) -> LoreAdmin {
+async fn provider_over(fake: &FakeLore, pool: PgPool) -> LorehubAdmin {
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1"), token("t2")]));
-    LoreAdmin::new(pool, unused_access(), Some(Arc::new(bridge)), None, None)
+    LorehubAdmin::new(pool, unused_access(), Some(Arc::new(bridge)), None, None)
 }
 
 #[tokio::test]
@@ -440,7 +440,7 @@ fn the_tiles_carry_deltas_link_and_spark() {
 /// A migrated local pool; `None` without a local Postgres.
 async fn migrated() -> Option<PgPool> {
     let pool = test_pool().await?;
-    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     Some(pool)
 }
 
@@ -633,7 +633,7 @@ async fn the_table_orders_by_last_push_filters_by_locks_and_pages() {
 #[tokio::test]
 async fn the_page_draws_from_the_tables_without_a_bridge() {
     let Some(pool) = migrated().await else { return };
-    let admin = LoreAdmin::new(pool, unused_access(), None, None, None);
+    let admin = LorehubAdmin::new(pool, unused_access(), None, None, None);
     let tiles = admin.panel(panel_query(REPOS_TILES)).await.unwrap();
     assert!(matches!(&tiles.primitive, Primitive::KpiTiles(t) if t.len() == 3), "{tiles:?}");
     let list = admin.panel(panel_query(REPOS_LIST)).await.unwrap();
@@ -869,7 +869,7 @@ async fn the_last_push_and_registered_facts_read_the_rows_last_push_and_the_regi
     let id = inserted.fresh().await;
     let mut conn = pool.acquire().await.unwrap();
     repo(&mut conn, &id, &format!("t9f-{}", to_hex(&id)), true, "timestamptz '2026-11-30 08:05:00+00'").await;
-    let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), unused_access(), None, None, None);
     let fact = |contribution| admin.panel(on(&id, contribution));
 
     let registered = fact(REPO_FACT_REGISTERED).await.unwrap();
@@ -953,8 +953,8 @@ async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
     committed(&inserted, &g, &name, true, &[(1, "main"), (2, "dev")]).await;
     committed(&inserted, &p, &format!("{prefix}-p"), false, &[(3, "main")]).await;
     lock_on(&mut pool.acquire().await.unwrap(), &g, 2, 1, "now()").await;
-    let hosted = LoreAdmin::new(pool.clone(), unused_access(), None, None, Some("lore.test:7443".into()));
-    let bare = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
+    let hosted = LorehubAdmin::new(pool.clone(), unused_access(), None, None, Some("lore.test:7443".into()));
+    let bare = LorehubAdmin::new(pool.clone(), unused_access(), None, None, None);
 
     let header = hosted.panel(on(&g, REPO_HEADER)).await.unwrap();
     let Primitive::EntityHeader(h) = &header.primitive else { panic!("{header:?}") };
@@ -1210,7 +1210,7 @@ async fn the_locks_tables_read_granted_locks_in_held_order_filtered_searched_and
     lock_at(&pool, &g, 1, 4, "Maps/mid.umap", "p1", "now() - interval '2 days'").await;
     lock_at(&pool, &other, 1, 1, "Maps/other.umap", "p1", "now()").await;
     lock_at(&pool, &p, 1, 1, "Maps/pending.umap", "p1", "now() - interval '30 days'").await;
-    let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), unused_access(), None, None, None);
 
     let page = admin.panel(with(panel_query(LOCKS_LIST), PARAM_REPO, &name)).await.unwrap();
     let files: Vec<String> = rows_of(&page).into_iter().map(|(f, _)| f).collect();
@@ -1953,7 +1953,7 @@ async fn the_access_tab_lists_the_repository_holders_with_their_role_and_its_act
     ];
     grants.extend((0..26).map(|i| (r.clone(), user(&format!("q{i:02}")), "viewer".to_string())));
     let authz = Arc::new(RoleAuthz { grants, roles: lore_roles(), ..RoleAuthz::default() });
-    let admin = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
 
     let first = admin.panel(on(&g, REPO_ACCESS)).await.unwrap();
     let shown = access_rows(&first);
@@ -1987,7 +1987,7 @@ async fn the_access_tab_lists_the_repository_holders_with_their_role_and_its_act
     let downs =
         [RoleAuthz { down: true, ..RoleAuthz::default() }, RoleAuthz { roles_down: true, ..RoleAuthz::default() }];
     for authz in downs {
-        let down = LoreAdmin::new(pool.clone(), access_over(Arc::new(authz)), None, None, None);
+        let down = LorehubAdmin::new(pool.clone(), access_over(Arc::new(authz)), None, None, None);
         let e = down.panel(on(&g, REPO_ACCESS)).await.expect_err("authz is down");
         assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no holders");
     }
@@ -2010,7 +2010,7 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
         ..RoleAuthz::default()
     });
     // No bridge: `self.lore()` answers Unavailable, so these must run before it.
-    let admin = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
     let entity = Some(repo_ref(&g));
     let act = |action: &str, item: Option<&str>, input: &[(&str, &str)]| InvokeCall {
         entity: entity.clone(),
@@ -2106,7 +2106,7 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
         refuse: Some(Error::not_found("authz: unknown user p9")),
         ..RoleAuthz::default()
     });
-    let admin = LoreAdmin::new(pool.clone(), access_over(refusing), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), access_over(refusing), None, None, None);
     let e = admin.invoke(act(ACCESS_ADD, None, &[(FIELD_USER, "p9"), (FIELD_ROLE, "Lead")])).await.unwrap_err();
     assert_eq!(
         (e.status, e.msg.as_str()),
@@ -2127,7 +2127,7 @@ async fn add_change_and_remove_refuse_a_holder_whose_role_is_not_the_one_shown_a
         roles: lore_roles(),
         ..RoleAuthz::default()
     });
-    let admin = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
     let act = |action: &str, item: Option<&str>, input: &[(&str, &str)]| InvokeCall {
         entity: Some(repo_ref(&g)),
         item: item.map(Into::into),
@@ -2166,7 +2166,7 @@ async fn add_change_and_remove_refuse_a_holder_whose_role_is_not_the_one_shown_a
         refuse: Some(Error::conflict(authzapi::RESOURCE_DROPPED)),
         ..RoleAuthz::default()
     });
-    let admin = LoreAdmin::new(pool.clone(), access_over(refusing), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), access_over(refusing), None, None, None);
     let e = admin.invoke(act(ACCESS_REMOVE, Some(&as_lead), &[])).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, authzapi::RESOURCE_DROPPED), "another Conflict passes");
 }
@@ -2192,8 +2192,8 @@ fn the_access_tab_declares_the_visibility_panel_above_the_holders_with_make_publ
 }
 
 /// A provider over `authz` with no loreserver whose anonymous client is `anon`.
-fn public_admin(pool: &PgPool, authz: &Arc<RoleAuthz>) -> LoreAdmin {
-    LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None).with_public_client(Some("anon".into()))
+fn public_admin(pool: &PgPool, authz: &Arc<RoleAuthz>) -> LorehubAdmin {
+    LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None).with_public_client(Some("anon".into()))
 }
 
 /// The Visibility panel's one row: its value, tone and actions.
@@ -2263,7 +2263,7 @@ async fn make_private_and_make_public_write_the_anonymous_viewer_grant_and_the_h
     assert_eq!(shown, [("p1".to_string(), "Lead".to_string())], "the anonymous client is no holder");
     assert_eq!(table(&holders).page.total, Some(1), "nor counted");
     // Unconfigured, the same client is an ordinary holder.
-    let plain = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let plain = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
     assert_eq!(table(&plain.panel(on(&g, REPO_ACCESS)).await.unwrap()).page.total, Some(2));
 }
 
@@ -2369,7 +2369,7 @@ async fn without_a_configured_or_known_anonymous_client_the_visibility_panel_off
     let authz = Arc::new(RoleAuthz { roles: lore_roles(), names: anon_names(), ..RoleAuthz::default() });
     let act = InvokeCall { entity: Some(repo_ref(&g)), ..call(VISIBILITY_PUBLIC, &[]) };
 
-    let unset = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let unset = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
     let body = unset.panel(on(&g, REPO_VISIBILITY)).await.unwrap();
     let note = ("not configured".to_string(), Some((Tone::Info, PUBLIC_NOT_CONFIGURED.to_string())));
     assert_eq!(visibility_note(&body), note);
@@ -2381,7 +2381,7 @@ async fn without_a_configured_or_known_anonymous_client_the_visibility_panel_off
     }
     assert!(authz.writes().is_empty());
 
-    let ghost = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None)
+    let ghost = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None)
         .with_public_client(Some("ghost".into()));
     let body = ghost.panel(on(&g, REPO_VISIBILITY)).await.unwrap();
     let note = ("anonymous client missing".to_string(), Some((Tone::Warn, PUBLIC_CLIENT_MISSING.to_string())));
@@ -2410,7 +2410,7 @@ async fn the_repositories_table_reads_visibility_from_every_page_of_the_anonymou
 
     let admin = public_admin(&pool, &authz);
     assert_eq!(shown(admin.panel(query.clone()).await.unwrap()), expect(3));
-    let unset = LoreAdmin::new(pool.clone(), access_over(authz), None, None, None);
+    let unset = LorehubAdmin::new(pool.clone(), access_over(authz), None, None, None);
     assert_eq!(shown(unset.panel(query).await.unwrap()), expect(0), "unconfigured, every repository is private");
 }
 
@@ -2487,7 +2487,7 @@ async fn the_user_repositories_tab_lists_names_the_wildcard_and_unknown_ids_acro
     grants.extend(fillers.iter().map(|f| (f.clone(), user("p1"), "viewer".to_string())));
     let authz = Arc::new(RoleAuthz { grants, roles: lore_roles(), ..RoleAuthz::default() });
     // No bridge: the tab reads authz and lore's table only.
-    let admin = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
     let tab = |cursor: Option<&str>| PanelQuery {
         entity: Some(user_ref("p1")),
         cursor: cursor.map(Into::into),
@@ -2525,7 +2525,7 @@ async fn the_user_repositories_tab_lists_names_the_wildcard_and_unknown_ids_acro
     let on_repo = PanelQuery { entity: Some(repo_ref(&g)), ..panel_query(USER_REPOS) };
     assert_eq!(admin.panel(on_repo).await.unwrap_err().status, Status::Invalid, "only a user has the tab");
     let down_authz = Arc::new(RoleAuthz { down: true, ..RoleAuthz::default() });
-    let down = LoreAdmin::new(pool.clone(), access_over(down_authz), None, None, None);
+    let down = LorehubAdmin::new(pool.clone(), access_over(down_authz), None, None, None);
     for contribution in [USER_REPOS, USER_REPOS_COUNT] {
         let q = PanelQuery { entity: Some(user_ref("p1")), ..panel_query(contribution) };
         let e = down.panel(q).await.expect_err("authz is down");
@@ -2550,7 +2550,7 @@ async fn add_repository_change_role_and_remove_write_the_users_grant_with_no_lor
         ..RoleAuthz::default()
     });
     // No bridge: `self.lore()` answers Unavailable, so these must run before it.
-    let admin = LoreAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
     let act = |action: &str, item: Option<&str>, input: &[(&str, &str)]| InvokeCall {
         entity: Some(user_ref("p1")),
         item: item.map(Into::into),
@@ -2646,11 +2646,11 @@ async fn add_repository_change_role_and_remove_write_the_users_grant_with_no_lor
         refuse: Some(Error::not_found("authz: unknown user p1")),
         ..RoleAuthz::default()
     });
-    let admin = LoreAdmin::new(pool.clone(), access_over(refusing), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), access_over(refusing), None, None, None);
     let e = admin.invoke(act(USER_REPO_ADD, None, &[(FIELD_REPOSITORY, &rh), (FIELD_ROLE, "Lead")])).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, "authz: unknown user p1"), "authz's refusal passes");
     let down_authz = Arc::new(RoleAuthz { down: true, ..RoleAuthz::default() });
-    let down = LoreAdmin::new(pool.clone(), access_over(down_authz), None, None, None);
+    let down = LorehubAdmin::new(pool.clone(), access_over(down_authz), None, None, None);
     let e = down.invoke(act(USER_REPO_ADD, None, &[(FIELD_REPOSITORY, &rh), (FIELD_ROLE, "Lead")])).await.unwrap_err();
     assert_eq!(e.status, Status::Unavailable, "an unreachable authz");
 }
@@ -2692,7 +2692,7 @@ async fn the_can_create_repositories_switch_sets_and_clears_the_global_repo_crea
         ..RoleAuthz::default()
     });
     // No bridge and no database: the switch reads and writes authz alone.
-    let admin = LoreAdmin::new(lazy_pool(), access_over(authz.clone()), None, None, None);
+    let admin = LorehubAdmin::new(lazy_pool(), access_over(authz.clone()), None, None, None);
     let shown = || PanelQuery { entity: Some(user_ref("p1")), ..panel_query(USER_REPO_CREATOR) };
     let form = || async {
         let Then::Form(form) = admin.prepare(prep(USER_REPO_CREATOR_SET, Some(user_ref("p1")), None)).await.unwrap()
@@ -2753,10 +2753,10 @@ async fn the_can_create_repositories_switch_sets_and_clears_the_global_repo_crea
     assert_eq!(authz.writes().len(), 2, "a refused call writes nothing");
 
     let refusing = Arc::new(RoleAuthz { refuse: Some(Error::not_found("authz: unknown user p1")), ..RoleAuthz::default() });
-    let admin = LoreAdmin::new(lazy_pool(), access_over(refusing), None, None, None);
+    let admin = LorehubAdmin::new(lazy_pool(), access_over(refusing), None, None, None);
     let e = admin.invoke(act(switch_input(&off, true))).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, "authz: unknown user p1"), "authz's refusal passes");
-    let down = LoreAdmin::new(lazy_pool(), access_over(Arc::new(RoleAuthz { down: true, ..RoleAuthz::default() })), None, None, None);
+    let down = LorehubAdmin::new(lazy_pool(), access_over(Arc::new(RoleAuthz { down: true, ..RoleAuthz::default() })), None, None, None);
     let e = down.panel(shown()).await.expect_err("authz is down");
     assert_eq!(e.status, Status::Unavailable, "an unreachable authz never reads as no");
     let e = down.prepare(prep(USER_REPO_CREATOR_SET, Some(user_ref("p1")), None)).await.expect_err("authz is down");
@@ -2764,7 +2764,7 @@ async fn the_can_create_repositories_switch_sets_and_clears_the_global_repo_crea
 
     // The user is named before the write, so an accounts outage leaves authz untouched.
     let nameless = Arc::new(RoleAuthz { roles: lore_roles(), names_down: true, ..RoleAuthz::default() });
-    let admin = LoreAdmin::new(lazy_pool(), access_over(nameless.clone()), None, None, None);
+    let admin = LorehubAdmin::new(lazy_pool(), access_over(nameless.clone()), None, None, None);
     for (shown, on) in [(&off, true), (&on, false)] {
         let e = admin.invoke(act(switch_input(shown, on))).await.expect_err("accounts is down");
         assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "accounts unreachable"), "on: {on}");
@@ -2775,7 +2775,7 @@ async fn the_can_create_repositories_switch_sets_and_clears_the_global_repo_crea
 #[tokio::test]
 async fn another_global_role_is_shown_by_name_and_the_switch_never_replaces_it() {
     let authz = Arc::new(RoleAuthz { roles: lore_roles(), globals: vec![(user("p1"), "admin".into())], ..RoleAuthz::default() });
-    let admin = LoreAdmin::new(lazy_pool(), access_over(authz.clone()), None, None, None);
+    let admin = LorehubAdmin::new(lazy_pool(), access_over(authz.clone()), None, None, None);
     let shown = PanelQuery { entity: Some(user_ref("p1")), ..panel_query(USER_REPO_CREATOR) };
     assert_eq!(can_create(&admin.panel(shown).await.unwrap()), "admin, set on the Access control page");
     let e = admin.prepare(prep(USER_REPO_CREATOR_SET, Some(user_ref("p1")), None)).await.expect_err("managed elsewhere");
@@ -2949,7 +2949,7 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
     let released = r#"{"path":"Maps/b.umap","owner":"p3","locked":false}"#;
     summary_event(&pool, &g, Some(9), lock, "1 minute", Some("p3"), released).await;
     summary_event(&pool, &p, Some(1), PUSHED, "1 minute", Some("p1"), pushed).await;
-    let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None);
+    let admin = LorehubAdmin::new(pool.clone(), unused_access(), None, None, None);
 
     let tab = admin.panel(on(&g, REPO_EVENTS)).await.unwrap();
     let t = timeline(&tab);
@@ -3136,7 +3136,7 @@ async fn the_health_check_needs_only_the_http_url_and_draws_an_ok_or_a_fail_row(
 #[tokio::test(start_paused = true)]
 async fn a_health_check_past_its_deadline_draws_a_timeout_row() {
     let (addr, _heads) = http_listener(None).await;
-    let admin = LoreAdmin::new(lazy_pool(), unused_access(), None, Some(health_target(addr)), None);
+    let admin = LorehubAdmin::new(lazy_pool(), unused_access(), None, Some(health_target(addr)), None);
     let body = admin.panel(server_query(SERVER_HEALTH)).await.unwrap();
     let cells = &table(&body).rows[0].cells;
     assert_eq!((cells[2].value.as_str(), cells[2].tone), ("fail", Some(Tone::Err)));
@@ -3154,11 +3154,11 @@ fn a_failed_health_check_names_its_error() {
 }
 
 /// A provider over `fake`'s bridge, probing `health`.
-async fn status_provider(fake: &FakeLore, health: Option<HealthTarget>) -> (LoreAdmin, String) {
+async fn status_provider(fake: &FakeLore, health: Option<HealthTarget>) -> (LorehubAdmin, String) {
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
-    (LoreAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), health, None), addr.to_string())
+    (LorehubAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), health, None), addr.to_string())
 }
 
 fn property<'a>(body: &'a PanelBody, label: &str) -> &'a Cell {
@@ -3211,7 +3211,7 @@ async fn a_server_info_that_never_answers_is_unavailable_at_the_provider_bound()
     let (silent, _heads) = http_listener(None).await;
     let config = config_of(&bridge_vars(&format!("http://{silent}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
-    let admin = LoreAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), None, None);
+    let admin = LorehubAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), None, None);
     let started = tokio::time::Instant::now();
     let e = admin.panel(server_query(SERVER_STATUS)).await.expect_err("no answer");
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, "loreserver did not answer ServerInfo within 4 s"));
@@ -3225,7 +3225,7 @@ async fn a_hung_server_info_and_health_check_answer_within_the_server_deadline()
     let config = config_of(&bridge_vars(&format!("http://{silent}"))).unwrap().unwrap();
     let bridge = Bridge::new(config, Mint::answering(vec![token("t1")]));
     let health = Some(health_target(silent_http));
-    let admin = LoreAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), health, None);
+    let admin = LorehubAdmin::new(lazy_pool(), unused_access(), Some(Arc::new(bridge)), health, None);
     let started = tokio::time::Instant::now();
     let e = admin.panel(server_query(SERVER_STATUS)).await.expect_err("no answer");
     let took = started.elapsed();
@@ -3276,7 +3276,7 @@ async fn the_streams_panel_shows_only_the_leader_s_streams_by_repository_name() 
     let name = format!("t9j-{}", to_hex(&named));
     committed(&inserted, &named, &name, true, &[]).await;
     let lead = Arc::new(Health::new(Duration::from_secs(60)));
-    let admin = LoreAdmin::new(pool.clone(), unused_access(), None, None, None).leading_by(lead.clone());
+    let admin = LorehubAdmin::new(pool.clone(), unused_access(), None, None, None).leading_by(lead.clone());
 
     let body = admin.panel(server_query(SERVER_STREAMS)).await.unwrap();
     let Primitive::Empty { title, .. } = &body.primitive else { panic!("{body:?}") };

@@ -265,7 +265,7 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     registry.provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, Arc::new(Unused));
     registry.provide::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY, Arc::new(Unused));
     registry.provide::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY, Arc::new(NoMint));
-    let module = Lore::with_env(pairs(&bridge_vars("http://lore.internal:41337")));
+    let module = Lorehub::with_env(pairs(&bridge_vars("http://lore.internal:41337")));
     module.register(&ctx).unwrap();
     module.init(&ctx).unwrap();
     let bridge = &module.bridge.get().expect("init keeps the bridge").session.bridge;

@@ -7,14 +7,14 @@
 use lifecycle::{Module, ProcessWiring};
 
 /// lorehub-svc hosts lore and fills its `authz` and `accounts` dependencies with `remote::Stub`s
-/// that dial authz-svc and accounts-svc over the QUIC edge: `Lore::requires` declares both and
+/// that dial authz-svc and accounts-svc over the QUIC edge: `Lorehub::requires` declares both and
 /// its `init` resolves the catalog, write and query capabilities under the `authz` keys, and the
 /// token verifier, the user and client directories and, with the event bridge configured, the
 /// service-token mint under the `accounts` keys, that the stubs `provide`.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer
-        Box::new(lorehub::Lore::new()),
+        Box::new(lorehub::Lorehub::new()),
         // `remote` is generic: this composition root injects authz's swap closures
         // explicitly, so `remote` never names `authz` and this crate never imports its IMPL.
         Box::new(remote::Stub::new(

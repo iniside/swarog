@@ -14,7 +14,7 @@ use crate::bridge::Bridge;
 use crate::catalog::{PUBLIC_ACTIONS, PUBLIC_ROLE};
 use crate::client::{answered, LazyClient, NO_LORESERVER};
 use crate::user::{
-    protect_invalid_for_user, LoreUser, MALFORMED_BRANCH, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_USER,
+    protect_invalid_for_user, LorehubUser, MALFORMED_BRANCH, MAY_NOT_PROTECT, MAY_NOT_SET_VISIBILITY, MISSING_USER,
     NAME_MISMATCH, NAME_TAKEN, VISIBILITY_UNCHANGED,
 };
 use crate::service::{Service, READ, SET_PROTECTED};
@@ -270,7 +270,7 @@ pub(super) struct Ops {
     pub(super) rows: Inserted,
     pub(super) authz: Arc<UserAuthz>,
     fake: FakeLore,
-    pub(super) user: LoreUser,
+    pub(super) user: LorehubUser,
 }
 
 /// The user ops over a migrated pool, a real durable plane and `loreserver`, with `public` as
@@ -281,7 +281,7 @@ pub(super) async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<
     let dsn = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
     asyncevents::Plane::new(pool.clone(), dsn).unwrap().migrate().await.unwrap();
-    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let authz = Arc::new(UserAuthz::default());
@@ -300,7 +300,7 @@ pub(super) async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<
             Some(Arc::new(Bridge::new(config, Mint::answering(vec![token("t1"), token("t2")]))))
         }
     };
-    let user = LoreUser {
+    let user = LorehubUser {
         svc,
         store: Store::new(pool.clone()),
         query: authz.clone(),

@@ -1,13 +1,13 @@
 //! Minimal factual probes consumed by `tools/conformance`: each answers "does the lore op itself
 //! reject this input at this many bytes (or this many candidates)?".
 //!
-//! Every id probe runs the `lorehubapi::Revisions` op on a `LoreRevisions` that has no loreserver
+//! Every id probe runs the `lorehubapi::Revisions` op on a `LorehubRevisions` that has no loreserver
 //! configured. Only the field under test varies and every other input is valid, so within the
 //! cap the op passes its checks and answers Unavailable from the missing loreserver; past it
 //! `Invalid` can come only from that field's own check. Deleting the check sends the long value
 //! on to the loreserver call too, and the case goes red.
 //!
-//! Every `lorehubapi::User` probe runs the op on a `LoreUser` with no bridge and an authz that
+//! Every `lorehubapi::User` probe runs the op on a `LorehubUser` with no bridge and an authz that
 //! answers Unavailable and an anonymous client configured, as a user: within the cap `create`,
 //! `delete`, `protect`, `locks`, `my_locks` and `public_locks` (as the anonymous client) reach the
 //! missing loreserver and `list` and `public_list` (as the
@@ -26,10 +26,10 @@ use controlplane::{InvokeCall, Provider as _};
 use lorehubapi::{User as _, Revisions};
 use opsapi::{Error, Identity};
 
-use crate::admin::{AccessDeps, LoreAdmin, REPOS_CREATE};
+use crate::admin::{AccessDeps, LorehubAdmin, REPOS_CREATE};
 use crate::client::LazyClient;
-use crate::user::LoreUser;
-use crate::revisions::LoreRevisions;
+use crate::user::LorehubUser;
+use crate::revisions::LorehubRevisions;
 use crate::service::Service;
 use crate::store::Store;
 
@@ -67,7 +67,7 @@ pub const MAX_USER_IDS: usize = lorehubapi::MAX_USER_IDS;
 #[doc(hidden)]
 pub const MAX_BRANCH_NAME_BYTES: usize = lorehubapi::MAX_BRANCH_NAME_BYTES;
 
-/// The cap every `cp.invoke` input value meets before `LoreAdmin::invoke` reads anything.
+/// The cap every `cp.invoke` input value meets before `LorehubAdmin::invoke` reads anything.
 #[doc(hidden)]
 pub const CP_INVOKE_INPUT_VALUE_BYTES: usize = controlplane::MAX_INPUT_VALUE_BYTES;
 
@@ -327,11 +327,11 @@ fn as_user() -> Identity {
     Identity::user("conformance")
 }
 
-/// Runs `op` on a `LoreUser` with no bridge, no reachable database and an authz that answers
+/// Runs `op` on a `LorehubUser` with no bridge, no reachable database and an authz that answers
 /// Unavailable; true iff it answers `Invalid`.
 fn user_rejected<T, F, Fut>(op: F) -> bool
 where
-    F: FnOnce(LoreUser) -> Fut,
+    F: FnOnce(LorehubUser) -> Fut,
     Fut: Future<Output = Result<T, Error>>,
 {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -345,7 +345,7 @@ where
             .connect_lazy("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend?sslmode=disable")
             .expect("lazy pool from a well-formed DSN");
         let authz = Arc::new(NoAuthz);
-        LoreUser {
+        LorehubUser {
             svc: Arc::new(Service::new(pool.clone(), Arc::new(bus::Bus::new()), authz.clone(), authz.clone())),
             store: Store::new(pool),
             query: authz.clone(),
@@ -469,7 +469,7 @@ impl AuthzQuery for NoAuthz {
     }
 }
 
-/// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `LoreAdmin::invoke` on a provider with no
+/// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `LorehubAdmin::invoke` on a provider with no
 /// loreserver: an at-cap value reaches the loreserver check and answers `Unavailable`; one byte
 /// over, the cap's `Invalid` is the only refusal it can meet.
 #[doc(hidden)]
@@ -490,7 +490,7 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
             users: Arc::new(NoAuthz),
             clients: Arc::new(NoAuthz),
         };
-        LoreAdmin::new(pool, access, None, None, None)
+        LorehubAdmin::new(pool, access, None, None, None)
     };
     let call = InvokeCall {
         module: "lore".to_string(),
@@ -510,14 +510,14 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
 /// Runs `op` on a service with no loreserver; true iff it answers `Invalid`.
 fn rejected<T, F, Fut>(op: F) -> bool
 where
-    F: FnOnce(LoreRevisions) -> Fut,
+    F: FnOnce(LorehubRevisions) -> Fut,
     Fut: Future<Output = Result<T, Error>>,
 {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("current-thread runtime");
-    matches!(rt.block_on(op(LoreRevisions::default())), Err(e) if e.status == opsapi::Status::Invalid)
+    matches!(rt.block_on(op(LorehubRevisions::default())), Err(e) if e.status == opsapi::Status::Invalid)
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use crate::ancestry::{self, Budget, MAX_CALLS, MAX_WALK};
 use crate::bridge::Bridge;
 use crate::client::{LoreClient, Revision};
 use crate::reconcile::{Branch, READ_DEADLINE};
-use crate::revisions::LoreRevisions;
+use crate::revisions::LorehubRevisions;
 use crate::token::TokenCache;
 use lore_wire::lore::model::v1::RevisionItem;
 use lore_wire::lore::revision::v1::revision_list_request::Start;
@@ -50,8 +50,8 @@ async fn serve_fake() -> (FakeLore, std::net::SocketAddr) {
     (fake, addr)
 }
 
-fn revisions_over(addr: Option<std::net::SocketAddr>) -> LoreRevisions {
-    let revisions = LoreRevisions::default();
+fn revisions_over(addr: Option<std::net::SocketAddr>) -> LorehubRevisions {
+    let revisions = LorehubRevisions::default();
     let bridge = addr.map(|addr| Arc::new(Bridge::new(http_config(addr), Mint::answering(vec![token("t1")]))));
     revisions.wire(bridge).unwrap();
     revisions
@@ -159,7 +159,7 @@ async fn default_branch_answers_the_repositorys_default_and_none_without_one() {
 #[tokio::test]
 async fn a_refused_token_is_unavailable() {
     let (_fake, addr) = serve_fake().await;
-    let revisions = LoreRevisions::default();
+    let revisions = LorehubRevisions::default();
     let bridge = Bridge::new(http_config(addr), Mint::answering(vec![token("t2"), token("t3")]));
     revisions.wire(Some(Arc::new(bridge))).unwrap();
     let e = revisions.branch_head(crate::service::to_hex(&REPO), crate::service::to_hex(&MAIN)).await.unwrap_err();
@@ -203,7 +203,7 @@ fn sig(item: &RevisionItem) -> [u8; 32] {
 }
 
 /// `Revisions` over a fake whose `RevisionList` knows `known` and puts `newer` on every page.
-async fn history(known: Vec<RevisionItem>, newer: Vec<RevisionItem>) -> (FakeLore, LoreRevisions) {
+async fn history(known: Vec<RevisionItem>, newer: Vec<RevisionItem>) -> (FakeLore, LorehubRevisions) {
     let (fake, addr) = serve_fake().await;
     {
         let mut state = fake.state.lock().unwrap();
@@ -214,7 +214,7 @@ async fn history(known: Vec<RevisionItem>, newer: Vec<RevisionItem>) -> (FakeLor
 }
 
 async fn merged_heads(
-    revisions: &LoreRevisions,
+    revisions: &LorehubRevisions,
     head: &RevisionItem,
     stop_at: String,
     candidates: &[&RevisionItem],

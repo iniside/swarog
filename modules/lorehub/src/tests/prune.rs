@@ -8,12 +8,12 @@ use crate::store::CREATE_INTENT;
 
 /// A migrated pool and a context over a real durable plane on which `init` ran, with every
 /// earlier `scheduler.fired` already delivered; `None` without a local Postgres.
-async fn wired_for_delivery() -> Option<(PgPool, Context, asyncevents::testing::TestTransport, Lore)> {
+async fn wired_for_delivery() -> Option<(PgPool, Context, asyncevents::testing::TestTransport, Lorehub)> {
     let pool = test_pool().await?;
     let dsn = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
     asyncevents::Plane::new(pool.clone(), dsn).unwrap().migrate().await.unwrap();
-    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let module = init_on(&ctx, FakeCatalog::new([]), login_env(), Arc::new(Unused), Arc::new(Unused)).unwrap();
@@ -108,7 +108,7 @@ async fn a_prune_fire_deletes_only_rows_older_than_ninety_days() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statement() {
     let Some(pool) = test_pool().await else { return };
-    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let seeded = PRUNE_BATCH * 2 + 7;
     let repository: RepositoryId = rand::random();
 
@@ -175,7 +175,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_prune_fire_keeps_live_intents_and_those_of_pending_rows() {
     let Some(pool) = test_pool().await else { return };
-    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let [lone, pending, granted, live]: [RepositoryId; 4] = rand::random();
 
     let mut tx = pool.begin().await.unwrap();

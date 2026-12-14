@@ -9,12 +9,12 @@ use lorehubapi::{UserProfile, UserProfiles, MAX_USER_ID_BYTES, MAX_USER_IDS};
 use opsapi::Error;
 
 use crate::catalog::KIND;
-use crate::user::LoreUser;
+use crate::user::LorehubUser;
 use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPOSITORY};
 
 const _: () = assert!(MAX_USER_IDS <= accountsapi::MAX_LOOKUP_IDS);
 
-impl LoreUser {
+impl LorehubUser {
     /// `lore.users`: checks every field, then that the caller reads the granted repository (else
     /// NotFound, as the other user ops), then asks accounts once for the distinct ids.
     pub(crate) async fn repository_users(

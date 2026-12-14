@@ -280,7 +280,7 @@ fn env(vars: &[(&str, &str)]) -> Env {
 
 /// Runs `register` + `init` with `catalog` under authz's catalog key and `vars` as the
 /// process environment.
-fn try_wired(catalog: Arc<dyn AuthzCatalog>, vars: Env) -> anyhow::Result<(Context, Lore)> {
+fn try_wired(catalog: Arc<dyn AuthzCatalog>, vars: Env) -> anyhow::Result<(Context, Lorehub)> {
     try_wired_with(catalog, vars, Arc::new(Unused), Arc::new(Unused))
 }
 
@@ -290,7 +290,7 @@ fn try_wired_with(
     vars: Env,
     verifier: Arc<dyn TokenVerifier>,
     directory: Arc<dyn Directory>,
-) -> anyhow::Result<(Context, Lore)> {
+) -> anyhow::Result<(Context, Lorehub)> {
     let ctx = Context::with_db_and_transport(lazy_pool(), asyncevents::testing::transport(lazy_pool()).handle());
     let module = init_on(&ctx, catalog, vars, verifier, directory)?;
     Ok((ctx, module))
@@ -303,7 +303,7 @@ fn init_on(
     vars: Env,
     verifier: Arc<dyn TokenVerifier>,
     directory: Arc<dyn Directory>,
-) -> anyhow::Result<Lore> {
+) -> anyhow::Result<Lorehub> {
     let registry = ctx.registry();
     registry.provide::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY, catalog);
     registry.provide::<dyn AuthzWrite>(authzapi::authz_write_rpc::REGISTRY_KEY, Arc::new(Unused));
@@ -311,7 +311,7 @@ fn init_on(
     registry.provide::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY, verifier);
     registry.provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, directory);
     registry.provide::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY, Arc::new(Unused));
-    let module = Lore::with_env(vars);
+    let module = Lorehub::with_env(vars);
     module.register(ctx)?;
     module.init(ctx)?;
     Ok(module)
@@ -328,7 +328,7 @@ fn ready_checks(ctx: &Context, name: &str) -> Vec<httpmw::ReadyCheck> {
 }
 
 /// `try_wired` with no LORE_* variable, answering the one kind readiness check.
-fn wired(catalog: Arc<dyn AuthzCatalog>) -> (Context, Lore, httpmw::ReadyCheck) {
+fn wired(catalog: Arc<dyn AuthzCatalog>) -> (Context, Lorehub, httpmw::ReadyCheck) {
     let (ctx, module) = try_wired(catalog, env(&[])).unwrap();
     let mut checks = ready_checks(&ctx, READY_CHECK);
     assert_eq!(checks.len(), 1, "init contributes one {READY_CHECK} check");
@@ -688,7 +688,7 @@ fn the_declaration_lore_builds_passes_validate() {
 async fn the_schema_runs_twice_and_holds_16_byte_ids() {
     let Some(pool) = test_pool().await else { return };
     let ctx = Context::with_db(pool.clone());
-    let module = Lore::with_env(login_env());
+    let module = Lorehub::with_env(login_env());
     module.migrate(&ctx).await.unwrap();
     module.migrate(&ctx).await.unwrap();
 
@@ -1039,7 +1039,7 @@ async fn registry(gate: Option<(Arc<Notify>, Arc<Notify>)>) -> Option<(PgPool, A
     let dsn = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
     asyncevents::Plane::new(pool.clone(), dsn).unwrap().migrate().await.unwrap();
-    Lore::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let mut fake = FakeAuthz::new(&pool);
