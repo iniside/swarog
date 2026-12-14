@@ -53,7 +53,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Header => write!(f, "not a metadata blob: bad header"),
-            Error::Version(version) => write!(f, "metadata of version {version}, lore reads version {VERSION}"),
+            Error::Version(version) => write!(f, "metadata of version {version}, lorehub reads version {VERSION}"),
             Error::Truncated { offset } => write!(f, "the metadata entry at byte {offset} reaches past the blob"),
             Error::MessageType(tag) => write!(f, "the message is stored under type {tag}, not a string"),
             Error::MessageUtf8 => write!(f, "the message is not UTF-8"),
@@ -115,7 +115,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Option<Meta>, Error> {
     let timestamp = timestamp.and_then(|(tag, value)| match (tag, <[u8; 8]>::try_from(value)) {
         (NUMERIC, Ok(bytes)) => Some(u64::from_le_bytes(bytes)),
         _ => {
-            tracing::warn!(tag, len = value.len(), "lore: revision metadata timestamp is not a u64; left out");
+            tracing::warn!(tag, len = value.len(), "lorehub: revision metadata timestamp is not a u64; left out");
             None
         }
     });
@@ -128,7 +128,7 @@ fn string(key: &str, entry: Option<(u32, &[u8])>) -> Option<String> {
     match (tag, std::str::from_utf8(value)) {
         (STRING, Ok(value)) => Some(value.to_owned()),
         _ => {
-            tracing::warn!(key, tag, "lore: revision metadata {key} is not a UTF-8 string; left out");
+            tracing::warn!(key, tag, "lorehub: revision metadata {key} is not a UTF-8 string; left out");
             None
         }
     }

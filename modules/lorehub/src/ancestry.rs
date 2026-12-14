@@ -83,7 +83,7 @@ impl Budget {
 /// The parents of `signature` from its `state`, accepted only when the state is Lore's size,
 /// carries its magic and a known format, and hashes to `signature`.
 pub(crate) fn parents(signature: &Signature, state: &[u8]) -> Result<[Signature; 2], Error> {
-    let refuse = |why: String| Error::internal(format!("lore: revision {}: {why}", to_hex(signature)));
+    let refuse = |why: String| Error::internal(format!("lorehub: revision {}: {why}", to_hex(signature)));
     if state.len() != STATE_SIZE {
         return Err(refuse(format!("its state is {} bytes, not {STATE_SIZE}", state.len())));
     }
@@ -194,7 +194,7 @@ pub(crate) async fn first_parent_line(
             }
             Ok(None) => break true,
             Err(e) => {
-                tracing::warn!(repository = %to_hex(repository), "lore: a first-parent line stops short: {}", e.msg);
+                tracing::warn!(repository = %to_hex(repository), "lorehub: a first-parent line stops short: {}", e.msg);
                 break true;
             }
         }
@@ -256,11 +256,11 @@ impl<'a> Pages<'a> {
             self.calls += 1;
             let read = self.lore.revision_list(self.repository, signature);
             let Ok(page) = tokio::time::timeout_at(self.budget.deadline, read).await else {
-                return Err(Error::unavailable("lore: the ancestry walk ran past its deadline"));
+                return Err(Error::unavailable("lorehub: the ancestry walk ran past its deadline"));
             };
             let page = page
                 .map_err(|e| Error::unavailable(format!("{e:#}")))?
-                .ok_or_else(|| Error::internal(format!("lore: loreserver knows no revision {}", to_hex(signature))))?;
+                .ok_or_else(|| Error::internal(format!("lorehub: loreserver knows no revision {}", to_hex(signature))))?;
             for revision in page {
                 let Ok(listed) = Signature::try_from(revision.signature.as_slice()) else { continue };
                 if !self.verified.contains_key(&listed) {
@@ -270,7 +270,7 @@ impl<'a> Pages<'a> {
         }
         let revision = self.states.remove(signature).ok_or_else(|| {
             Error::internal(format!(
-                "lore: loreserver's RevisionList page anchored at {} lacks that revision",
+                "lorehub: loreserver's RevisionList page anchored at {} lacks that revision",
                 to_hex(signature)
             ))
         })?;

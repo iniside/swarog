@@ -250,7 +250,7 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
         Box::new(move |var| vars.get(var).cloned())
     };
     let (ctx, _) = try_wired(Arc::new(Silent), pairs(&[])).unwrap();
-    assert!(ready_checks(&ctx, crate::leader::READY_CHECK).is_empty(), "no bridge, no lore-bridge check");
+    assert!(ready_checks(&ctx, crate::leader::READY_CHECK).is_empty(), "no bridge, no lorehub-bridge check");
     let e = try_wired(Arc::new(Silent), pairs(&[(GRPC_URL_VAR, "http://lore.internal:41337".into())]))
         .err()
         .expect("a bridge without LORE_AUDIENCE fails init");
@@ -272,7 +272,7 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     assert_eq!(bridge.config.audience, AUDIENCE);
     assert_eq!(Arc::strong_count(&bridge.tokens), 1);
     assert_eq!(Arc::strong_count(bridge), 4, "the bridge's session, the admin provider, Revisions and the user ops share it");
-    assert_eq!(ready_checks(&ctx, crate::leader::READY_CHECK).len(), 1, "a configured bridge contributes lore-bridge");
+    assert_eq!(ready_checks(&ctx, crate::leader::READY_CHECK).len(), 1, "a configured bridge contributes lorehub-bridge");
     let streams = super::admin::provider(&ctx)
         .panel(super::admin::server_query(crate::admin::SERVER_STREAMS))
         .await

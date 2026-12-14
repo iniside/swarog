@@ -57,16 +57,16 @@ pub(crate) use lorehubapi::reasons::{
     ZERO_LIMIT,
 };
 /// Forbidden: the caller lacks [`OWNER_ACTION`] on the repository it went to rename.
-pub(crate) const MAY_NOT_RENAME: &str = "lore: may not rename the repository";
+pub(crate) const MAY_NOT_RENAME: &str = "lorehub: may not rename the repository";
 /// Conflict: the id is registered under another name.
-pub(crate) const REGISTERED_ELSEWHERE: &str = "lore: repository id registered under another name";
+pub(crate) const REGISTERED_ELSEWHERE: &str = "lorehub: repository id registered under another name";
 /// Unavailable: the id's row changed under the call: it was unregistered between the insert and
 /// the read each time, or was gone when the call went to mark it granted.
-pub(crate) const REGISTER_RACED: &str = "lore: repository id changed during register";
+pub(crate) const REGISTER_RACED: &str = "lorehub: repository id changed during register";
 /// Unavailable: the id is registered but its creator grant is not settled yet.
-pub(crate) const REGISTRATION_PENDING: &str = "lore: repository registration pending";
+pub(crate) const REGISTRATION_PENDING: &str = "lorehub: repository registration pending";
 /// Unavailable: the pending row a global owner went to remove was granted or gone by then.
-pub(crate) const UNREGISTER_RACED: &str = "lore: repository id changed during unregister";
+pub(crate) const UNREGISTER_RACED: &str = "lorehub: repository id changed during unregister";
 
 /// One listed repository and the actions the caller holds on it, in catalog order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -372,7 +372,7 @@ async fn insert_and_grant(
 /// [`mark_granted`] or the prune removes it.
 async fn undo_insert(store: &Store, id: &RepositoryId, caller: &Principal, resource: &str) {
     if let Err(undo) = store.delete_pending(id, &registrant(caller)).await {
-        tracing::error!(%resource, error = %undo, "lore: a repository whose creator grant failed stays registered without an owner");
+        tracing::error!(%resource, error = %undo, "lorehub: a repository whose creator grant failed stays registered without an owner");
     }
 }
 
@@ -457,7 +457,7 @@ async fn emit_changed(
 }
 
 pub(crate) fn internal(e: impl Display) -> Error {
-    Error::internal(format!("lore: {e}"))
+    Error::internal(format!("lorehub: {e}"))
 }
 
 /// How `registered_by` names `caller`: a user by its id, a client by its id after `client:`. A

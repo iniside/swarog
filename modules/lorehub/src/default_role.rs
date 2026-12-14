@@ -6,7 +6,7 @@
 //! no existing account is backfilled. Unset, they still run and grant nothing.
 //!
 //! A configured role the kind lacks is checked in `start` (the `/readyz` check
-//! `lore-default-role`, red while it is missing); a delivery meeting it is logged and acknowledged,
+//! `lorehub-default-role`, red while it is missing); a delivery meeting it is logged and acknowledged,
 //! so one missing role never stalls the subscriptions. An unreachable authz fails the delivery and
 //! the plane retries it.
 
@@ -23,9 +23,9 @@ use crate::catalog::{CatalogState, FIRST_BACKOFF, KIND, MAX_BACKOFF};
 
 /// The global role every non-guest user receives on kind `lore`; optional, blank = unset.
 pub(crate) const ROLE_VAR: &str = "LORE_DEFAULT_GLOBAL_ROLE";
-/// The `/readyz` check that is red while the configured role is not declared on kind `lore`;
+/// The `/readyz` check that is red while the configured role is not declared on kind `lorehub`;
 /// absent when none is configured.
-pub(crate) const READY_CHECK: &str = "lore-default-role";
+pub(crate) const READY_CHECK: &str = "lorehub-default-role";
 
 /// The subscription on `user.registered`. The id and start position are a durable contract:
 /// changing either is a new subscription.
@@ -58,7 +58,7 @@ pub(crate) fn configured(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Resu
 pub(crate) struct DefaultRole {
     role: Option<String>,
     write: Arc<dyn AuthzWrite>,
-    /// lore's own kind and roles declaration (`lore-catalog`): until it lands, an unknown role may
+    /// lorehub's own kind and roles declaration (`lorehub-catalog`): until it lands, an unknown role may
     /// be one lore has not declared yet, so the delivery fails and is retried instead.
     catalog: Arc<CatalogState>,
 }
@@ -90,7 +90,7 @@ impl DefaultRole {
         };
         let principal = Principal { kind: PrincipalKind::User, id: user_id.to_string() };
         let Err(e) = self.write.grant_global_checked(KIND.into(), principal, None, role.clone()).await else {
-            tracing::info!(user = %user_id, role = %role, "lore: granted the default global role");
+            tracing::info!(user = %user_id, role = %role, "lorehub: granted the default global role");
             return Ok(());
         };
         let is = |status: Status, code: &str| e.status == status && e.msg == code;
@@ -98,14 +98,14 @@ impl DefaultRole {
             return Ok(());
         }
         if is(Status::Conflict, authzapi::USER_DELETED) || is(Status::NotFound, authzapi::UNKNOWN_USER) {
-            tracing::info!(user = %user_id, error = %e, "lore: no default global role for a deleted user");
+            tracing::info!(user = %user_id, error = %e, "lorehub: no default global role for a deleted user");
             return Ok(());
         }
         if is(Status::NotFound, authzapi::UNKNOWN_ROLE) && self.catalog.get().is_ok() {
             tracing::error!(
                 user = %user_id,
                 role = %role,
-                "lore: {ROLE_VAR} names a role kind lore does not declare; the user gets none"
+                "lorehub: {ROLE_VAR} names a role kind lorehub does not declare; the user gets none"
             );
             return Ok(());
         }
@@ -128,15 +128,15 @@ where
         match roles().await {
             Ok(declared) if declared.iter().any(|declared| declared.name == role) => {
                 state.set(Ok(()));
-                tracing::info!(role = %role, "lore: the default global role is declared");
+                tracing::info!(role = %role, "lorehub: the default global role is declared");
                 return;
             }
             Ok(_) => {
-                tracing::error!(role = %role, retry_in = ?backoff, "lore: {ROLE_VAR} names a role kind lore does not declare");
+                tracing::error!(role = %role, retry_in = ?backoff, "lorehub: {ROLE_VAR} names a role kind lorehub does not declare");
                 state.set(Err(format!("{ROLE_VAR} role {role:?} is not declared on kind {KIND}")));
             }
             Err(e) => {
-                tracing::warn!(error = %e, retry_in = ?backoff, "lore: reading kind lore's roles failed");
+                tracing::warn!(error = %e, retry_in = ?backoff, "lorehub: reading kind lorehub's roles failed");
                 state.set(Err(format!("{ROLE_VAR} role {role:?} not checked yet: {e}")));
             }
         }

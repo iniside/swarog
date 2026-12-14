@@ -70,7 +70,7 @@ fn user(identity: &Identity) -> Result<Principal, Error> {
 /// `BranchUnprotect` refuse as invalid only a repository id they cannot read, so it is Invalid
 /// [`MALFORMED_ID`] and loreserver's text is logged.
 pub(crate) fn protect_invalid_for_user(e: anyhow::Error) -> Error {
-    tracing::info!(error = %format!("{e:#}"), "lore: loreserver refused the protect as invalid");
+    tracing::info!(error = %format!("{e:#}"), "lorehub: loreserver refused the protect as invalid");
     Error::invalid(MALFORMED_ID)
 }
 
@@ -87,7 +87,7 @@ fn loreserver_error(e: anyhow::Error, forbidden: &str, invalid: &str) -> Error {
         // Our own check passed, so this is lore's register or unregister callback refusing.
         Some(Code::PermissionDenied) => Error::forbidden(forbidden),
         Some(Code::InvalidArgument) => {
-            tracing::info!(error = %format!("{e:#}"), "lore: loreserver refused the request as invalid");
+            tracing::info!(error = %format!("{e:#}"), "lorehub: loreserver refused the request as invalid");
             Error::invalid(invalid)
         }
         _ => Error::unavailable(format!("{e:#}")),
@@ -153,7 +153,7 @@ impl LorehubUser {
         } else {
             self.handles(pushers)
                 .await
-                .inspect_err(|e| tracing::warn!(error = ?e, "lore: list without the pushers' handles"))
+                .inspect_err(|e| tracing::warn!(error = ?e, "lorehub: list without the pushers' handles"))
                 .ok()
         };
         let bridged = self.bridge.is_some();
@@ -261,11 +261,11 @@ impl lorehubapi::User for LorehubUser {
         let visibility = match self.make_public(&caller, &new.id, client).await {
             Ok(()) => Visibility::Public,
             Err(NotPublic::Private(reason)) => {
-                tracing::warn!(repository = %id, reason = %reason, "lore: a created repository stays private");
+                tracing::warn!(repository = %id, reason = %reason, "lorehub: a created repository stays private");
                 Visibility::Private
             }
             Err(NotPublic::Unknown(reason)) => {
-                tracing::warn!(repository = %id, reason = %reason, "lore: a created repository's visibility unknown");
+                tracing::warn!(repository = %id, reason = %reason, "lorehub: a created repository's visibility unknown");
                 Visibility::Unknown
             }
         };
@@ -352,7 +352,7 @@ impl lorehubapi::User for LorehubUser {
         lore.protect(&id, &target, protected)
             .await
             .map_err(|e| protect_error(e, self.bridge.as_deref(), protect_invalid_for_user))?;
-        tracing::info!(repository = %repository, by = %caller.id, branch = %branch, protected, "lore: branch protection set");
+        tracing::info!(repository = %repository, by = %caller.id, branch = %branch, protected, "lorehub: branch protection set");
         Ok(())
     }
 
@@ -382,7 +382,7 @@ impl lorehubapi::User for LorehubUser {
         let anonymous = Principal { kind: PrincipalKind::Client, id: client.clone() };
         let (query, write) = (self.query.as_ref(), self.write.as_ref());
         write_visibility(query, write, &repository, anonymous, public, PublicRefusal::user_error).await?;
-        tracing::info!(repository = %repository, by = %caller.id, public, "lore: repository visibility set");
+        tracing::info!(repository = %repository, by = %caller.id, public, "lorehub: repository visibility set");
         Ok(())
     }
 

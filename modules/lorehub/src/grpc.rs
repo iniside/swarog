@@ -31,11 +31,11 @@ use tonic::{Request, Response};
 use crate::service::{Listed, Service, MAX_PAGE_LIMIT};
 
 /// The answer to a request without a usable bearer token.
-pub(crate) const NO_TOKEN: &str = "lore: no bearer token";
+pub(crate) const NO_TOKEN: &str = "lorehub: no bearer token";
 /// The answer to a token the verifier refused.
-pub(crate) const REFUSED_TOKEN: &str = "lore: token refused";
+pub(crate) const REFUSED_TOKEN: &str = "lorehub: token refused";
 /// The answer to a `UserFind` naming no query.
-pub(crate) const NO_QUERY: &str = "lore: no user query";
+pub(crate) const NO_QUERY: &str = "lorehub: no user query";
 
 /// The `RepositoryList` response stream.
 type ListStream = Pin<Box<dyn Stream<Item = Result<RepositoryListResponse, tonic::Status>> + Send>>;
@@ -244,6 +244,6 @@ fn verifier_status(e: Error) -> tonic::Status {
     if e.status == Status::Unavailable {
         return tonic::Status::unavailable(e.msg);
     }
-    tracing::warn!(status = ?e.status, err = %e.msg, "lore: the token verifier failed");
-    tonic::Status::internal("lore: token verification failed")
+    tracing::warn!(status = ?e.status, err = %e.msg, "lorehub: the token verifier failed");
+    tonic::Status::internal("lorehub: token verification failed")
 }

@@ -5,78 +5,78 @@
 /// Invalid: the caller is not a user.
 pub const MISSING_USER: &str = "missing user identity";
 /// Invalid: the repository id is not 32 lowercase hex characters, or is one loreserver refuses.
-pub const MALFORMED_ID: &str = "lore: malformed repository id";
+pub const MALFORMED_ID: &str = "lorehub: malformed repository id";
 /// Invalid: the name is over [`crate::MAX_NAME_BYTES`], breaks Lore's name rule (`/`-separated
 /// segments, none empty or starting with `.`, of ASCII alphanumerics, `-`, `_` and `.`), or is a
 /// name loreserver refuses.
-pub const MALFORMED_NAME: &str = "lore: malformed repository name";
+pub const MALFORMED_NAME: &str = "lorehub: malformed repository name";
 /// Invalid: a `limit` of 0.
-pub const ZERO_LIMIT: &str = "lore: zero limit";
+pub const ZERO_LIMIT: &str = "lorehub: zero limit";
 /// Invalid: a cursor that is malformed or does not match the current answer.
-pub const MALFORMED_CURSOR: &str = "lore: malformed cursor";
+pub const MALFORMED_CURSOR: &str = "lorehub: malformed cursor";
 /// Invalid: the description is over [`crate::MAX_DESCRIPTION_BYTES`] or holds a NUL.
-pub const MALFORMED_DESCRIPTION: &str = "lore: malformed repository description";
-/// Forbidden: the caller's global role on lore lacks `create-repo`.
-pub const MAY_NOT_REGISTER: &str = "lore: may not register a repository";
+pub const MALFORMED_DESCRIPTION: &str = "lorehub: malformed repository description";
+/// Forbidden: the caller's global role on lorehub lacks `create-repo`.
+pub const MAY_NOT_REGISTER: &str = "lorehub: may not register a repository";
 /// Forbidden: the caller lacks `owner` on the repository.
-pub const MAY_NOT_UNREGISTER: &str = "lore: may not unregister the repository";
+pub const MAY_NOT_UNREGISTER: &str = "lorehub: may not unregister the repository";
 /// NotFound: no repository the caller can read has the id.
-pub const UNKNOWN_REPOSITORY: &str = "lore: unknown repository";
+pub const UNKNOWN_REPOSITORY: &str = "lorehub: unknown repository";
 /// Invalid: `confirm_name` is not the repository's name.
-pub const NAME_MISMATCH: &str = "lore: confirm_name does not match the repository name";
+pub const NAME_MISMATCH: &str = "lorehub: confirm_name does not match the repository name";
 /// Conflict: loreserver already holds a repository of that name.
-pub const NAME_TAKEN: &str = "lore: a repository of that name already exists";
-/// Invalid: making a repository public, while lore has no anonymous client
+pub const NAME_TAKEN: &str = "lorehub: a repository of that name already exists";
+/// Invalid: making a repository public, while lorehub has no anonymous client
 /// (`LORE_PUBLIC_CLIENT_ID` unset).
 pub const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LORE_PUBLIC_CLIENT_ID is unset \
-     on the lore module, so every repository stays private.";
-/// Invalid: Make public while lore's `public-viewer` role is missing from authz.
-pub const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lore's public-viewer role is missing (deleted \
-     on the Access control page). Lore declares it again when the lore module next starts.";
-/// Invalid: Make public while lore's `public-viewer` role holds an action beyond read and presign.
-pub const PUBLIC_ROLE_TOO_BROAD: &str = "Make public is refused: lore's public-viewer role holds more than read and \
-     presign. An operator removes the other actions from the role on the Access control page.";
+     on the lorehub module, so every repository stays private.";
+/// Invalid: Make public while lorehub's `public-viewer` role is missing from authz.
+pub const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lorehub's public-viewer role is missing (deleted \
+     on the Access control page). Lorehub declares it again when the lorehub module next starts.";
+/// Invalid: Make public while lorehub's `public-viewer` role holds an action beyond read and presign.
+pub const PUBLIC_ROLE_TOO_BROAD: &str = "Make public is refused: lorehub's public-viewer role holds more than \
+     read and presign. An operator removes the other actions from the role on the Access control page.";
 /// Conflict: the anonymous client's role on the repository is not the one the caller was shown.
 pub const VISIBILITY_CHANGED: &str = "This repository's visibility changed since the tab was shown; \
      reload the tab and try again.";
 /// Invalid: the visibility asked for is the one the caller saw, so nothing would change.
-pub const VISIBILITY_UNCHANGED: &str = "lore: the visibility asked for is the one shown";
+pub const VISIBILITY_UNCHANGED: &str = "lorehub: the visibility asked for is the one shown";
 /// Forbidden: the caller does not hold `owner` on the repository.
-pub const MAY_NOT_SET_VISIBILITY: &str = "lore: setting a repository's visibility needs owner on the repository";
+pub const MAY_NOT_SET_VISIBILITY: &str = "lorehub: setting a repository's visibility needs owner on the repository";
 /// Invalid: the branch name is empty, over [`crate::MAX_BRANCH_NAME_BYTES`] or holds a NUL.
-pub const MALFORMED_BRANCH: &str = "lore: malformed branch name";
+pub const MALFORMED_BRANCH: &str = "lorehub: malformed branch name";
 /// Forbidden: the caller does not hold `set-protected` on the repository.
-pub const MAY_NOT_PROTECT: &str = "lore: protecting a branch needs set-protected on the repository";
+pub const MAY_NOT_PROTECT: &str = "lorehub: protecting a branch needs set-protected on the repository";
 /// Invalid: no branch of the repository has the name.
 pub const NO_SUCH_BRANCH: &str = "No branch of this repository has this name.";
 /// Invalid: several branches of the repository have the name.
 pub const SEVERAL_BRANCHES: &str = "Several branches of this repository have this name.";
 /// Forbidden: the caller holds neither `admin` nor `owner` on the repository.
-pub const MAY_NOT_MANAGE: &str = "lore: managing members needs admin or owner on the repository";
+pub const MAY_NOT_MANAGE: &str = "lorehub: managing members needs admin or owner on the repository";
 /// Forbidden: the role holds an action the caller does not hold on the repository.
-pub const ROLE_NOT_HELD: &str = "lore: the role has actions you do not hold on the repository";
+pub const ROLE_NOT_HELD: &str = "lorehub: the role has actions you do not hold on the repository";
 /// Invalid: no role of that name can be given on a repository.
-pub const NOT_A_ROLE: &str = "lore: not a role a member can be given";
+pub const NOT_A_ROLE: &str = "lorehub: not a role a member can be given";
 /// Invalid: the handle is over [`crate::MAX_HANDLE_BYTES`].
-pub const MALFORMED_HANDLE: &str = "lore: malformed handle";
+pub const MALFORMED_HANDLE: &str = "lorehub: malformed handle";
 /// Invalid: the role is over [`crate::MAX_ROLE_BYTES`].
-pub const MALFORMED_ROLE: &str = "lore: malformed role";
+pub const MALFORMED_ROLE: &str = "lorehub: malformed role";
 /// Invalid: no user has the handle.
-pub const UNKNOWN_HANDLE: &str = "lore: no user has that handle";
+pub const UNKNOWN_HANDLE: &str = "lorehub: no user has that handle";
 /// Conflict: the user already holds a role on the repository.
 pub const ALREADY_MEMBER: &str =
-    "lore: that user already holds a role on this repository; reload the members to change it";
+    "lorehub: that user already holds a role on this repository; reload the members to change it";
 /// Invalid: the user id is empty or over [`crate::MAX_USER_ID_BYTES`].
-pub const MALFORMED_USER: &str = "lore: malformed user id";
+pub const MALFORMED_USER: &str = "lorehub: malformed user id";
 /// Invalid: more than [`crate::MAX_USER_IDS`] user ids.
-pub const TOO_MANY_IDS: &str = "lore: too many user ids";
+pub const TOO_MANY_IDS: &str = "lorehub: too many user ids";
 /// Forbidden: the member's current role holds an action the caller does not hold on the repository.
-pub const MEMBER_ROLE_NOT_HELD: &str = "lore: that member's role has actions you do not hold on the repository";
+pub const MEMBER_ROLE_NOT_HELD: &str = "lorehub: that member's role has actions you do not hold on the repository";
 /// Conflict: the member's role is not the one the caller was shown, or the user holds none.
 pub const MEMBER_CHANGED: &str =
-    "lore: that member's role changed since the members were shown; reload the members and try again";
+    "lorehub: that member's role changed since the members were shown; reload the members and try again";
 /// Conflict: the change or remove would leave the repository with no user holding owner.
-pub const LAST_OWNER: &str = "lore: that member is the repository's last owner; give another member a role \
+pub const LAST_OWNER: &str = "lorehub: that member is the repository's last owner; give another member a role \
      holding owner first, or delete the repository";
 
 // The portal may depend on no workspace crate (archcheck rule 24), so it keeps copies of the

@@ -61,7 +61,7 @@ use crate::token::{SetupError, TokenCache};
 pub(crate) const MAX_BLOB_SIZE: u64 = 1 << 20;
 
 /// The Unavailable answer of a loreserver-backed call when no bridge is configured.
-pub(crate) const NO_LORESERVER: &str = "LORE_GRPC_URL is not set: lore has no loreserver to call";
+pub(crate) const NO_LORESERVER: &str = "LORE_GRPC_URL is not set: lorehub has no loreserver to call";
 
 /// The request metadata loreserver reads a call's repository from.
 pub(crate) const PARTITION_KEY: &str = "lore-partition-bin";
@@ -124,7 +124,7 @@ impl LazyClient {
         }
         let bridge = bridge.ok_or_else(|| opsapi::Error::unavailable(NO_LORESERVER))?;
         let client = LoreClient::new(&bridge.config, bridge.tokens.clone())
-            .map_err(|e| opsapi::Error::unavailable(format!("lore: no loreserver client: {e:#}")))?;
+            .map_err(|e| opsapi::Error::unavailable(format!("lorehub: no loreserver client: {e:#}")))?;
         // A concurrent first call may have set it; either client is equivalent.
         let _ = self.0.set(client);
         Ok(self.0.get().expect("set above"))
@@ -222,7 +222,7 @@ impl LoreClient {
 
     /// Creates `new` on loreserver, which registers it with lore's `RepositoryRegister` under the
     /// caller's bearer: the creator is the service client, which needs lore's global `create-repo`
-    /// and receives the creator grant (D7, `docs/reference/lore.md`). No partition: the repository
+    /// and receives the creator grant (D7, `docs/reference/lorehub.md`). No partition: the repository
     /// does not exist yet. A name clash is `ALREADY_EXISTS` in [`Answered`].
     pub(crate) async fn create_repository(&self, new: &NewRepository) -> anyhow::Result<()> {
         self.authorized("RepositoryCreate", |token| async move {
@@ -344,7 +344,7 @@ impl LoreClient {
         let mut blobs = match self.fetch_blobs(repository, &stored).await {
             Ok(blobs) => blobs.into_iter(),
             Err(e) => {
-                tracing::warn!(repository = %to_hex(repository), "lore: revision metadata not fetched: {e:#}");
+                tracing::warn!(repository = %to_hex(repository), "lorehub: revision metadata not fetched: {e:#}");
                 return vec![None; hashes.len()];
             }
         };
@@ -358,7 +358,7 @@ impl LoreClient {
                 match metadata::decode(&blob) {
                     Ok(meta) => Some(meta.unwrap_or_default()),
                     Err(e) => {
-                        tracing::warn!(hash = %to_hex(hash), "lore: revision metadata lore cannot read: {e}");
+                        tracing::warn!(hash = %to_hex(hash), "lorehub: revision metadata Lore cannot read: {e}");
                         None
                     }
                 }
@@ -401,7 +401,7 @@ impl LoreClient {
                         Err(status) if answers.is_empty() => return Err(status),
                         Err(status) => {
                             let code = status.code();
-                            tracing::warn!(answered = answers.len(), ?code, "lore: Get: the stream broke after an answer: {}", status.message());
+                            tracing::warn!(answered = answers.len(), ?code, "lorehub: Get: the stream broke after an answer: {}", status.message());
                             break;
                         }
                     };
@@ -417,11 +417,11 @@ impl LoreClient {
             .iter()
             .map(|hash| {
                 let Some(answer) = answers.get(hash.as_slice()) else {
-                    tracing::warn!(hash = %to_hex(hash), "lore: Get: the stream ended before this blob was answered");
+                    tracing::warn!(hash = %to_hex(hash), "lorehub: Get: the stream ended before this blob was answered");
                     return None;
                 };
                 blob_of(hash, answer).unwrap_or_else(|e| {
-                    tracing::warn!(hash = %to_hex(hash), "lore: a blob lore cannot read: {e:#}");
+                    tracing::warn!(hash = %to_hex(hash), "lorehub: a blob Lore cannot read: {e:#}");
                     None
                 })
             })
@@ -437,7 +437,7 @@ impl LoreClient {
             AdminServiceClient::new(self.channel.clone()).server_info(request).await
         };
         match tokio::time::timeout(self.deadline, call).await {
-            Err(_) => anyhow::bail!("lore: ServerInfo past its deadline"),
+            Err(_) => anyhow::bail!("lorehub: ServerInfo past its deadline"),
             Ok(Ok(answer)) => Ok(answer.into_inner()),
             Ok(Err(status)) => Err(answered("ServerInfo", &status).into()),
         }
@@ -484,7 +484,7 @@ impl LoreClient {
                     }
                     Err(status) if status.code() == Code::Unauthenticated => {
                         self.tokens.refuse(&token).await;
-                        let refused = format!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status));
+                        let refused = format!("lorehub: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status));
                         return Err(SetupError(refused).into());
                     }
                     Err(status) => return Err(answered(what, &status).into()),
@@ -493,7 +493,7 @@ impl LoreClient {
         };
         tokio::time::timeout(self.deadline, attempts)
             .await
-            .map_err(|_| anyhow::anyhow!("lore: {what} past its deadline"))?
+            .map_err(|_| anyhow::anyhow!("lorehub: {what} past its deadline"))?
     }
 }
 
@@ -553,15 +553,15 @@ fn blob_of(hash: &[u8], answer: &GetResponse) -> anyhow::Result<Option<Vec<u8>>>
             return Ok(None);
         }
         let code = Code::from(status.code as i32);
-        anyhow::bail!("lore: Get {}: {code:?}: {}", to_hex(hash), status.message);
+        anyhow::bail!("lorehub: Get {}: {code:?}: {}", to_hex(hash), status.message);
     }
     let fragment = answer
         .fragment
-        .ok_or_else(|| anyhow::anyhow!("lore: Get {}: an answer without its fragment", to_hex(hash)))?;
+        .ok_or_else(|| anyhow::anyhow!("lorehub: Get {}: an answer without its fragment", to_hex(hash)))?;
     let blob = lorefragment::decode(fragment.flags, fragment.size_content, &answer.payload, MAX_BLOB_SIZE)
-        .with_context(|| format!("lore: Get {}", to_hex(hash)))?;
+        .with_context(|| format!("lorehub: Get {}", to_hex(hash)))?;
     if blob.is_none() {
-        tracing::warn!(hash = %to_hex(hash), flags = fragment.flags, "lore: a blob stored in a form lore does not read");
+        tracing::warn!(hash = %to_hex(hash), flags = fragment.flags, "lorehub: a blob stored in a form Lore does not read");
     }
     Ok(blob)
 }
@@ -570,7 +570,7 @@ fn blob_of(hash: &[u8], answer: &GetResponse) -> anyhow::Result<Option<Vec<u8>>>
 pub(crate) fn answered(what: &str, status: &tonic::Status) -> Answered {
     Answered {
         code: status.code(),
-        shown: format!("lore: {what}: {:?}: {}{}", status.code(), status.message(), causes(status)),
+        shown: format!("lorehub: {what}: {:?}: {}{}", status.code(), status.message(), causes(status)),
     }
 }
 
@@ -589,14 +589,14 @@ fn causes(status: &tonic::Status) -> String {
 /// A listed branch, or `None` (logged) when it has no branch or its id is not 16 bytes.
 fn branch_of(repository: &RepositoryId, item: BranchListResponse) -> Option<Branch> {
     let Some(branch) = item.branch else {
-        tracing::warn!(repository = %to_hex(repository), "lore: skipped a BranchList answer with no branch");
+        tracing::warn!(repository = %to_hex(repository), "lorehub: skipped a BranchList answer with no branch");
         return None;
     };
     if branch.id.len() != 16 {
         tracing::warn!(
             repository = %to_hex(repository),
             id = %to_hex(&branch.id),
-            "lore: skipped a branch whose id is not 16 bytes"
+            "lorehub: skipped a branch whose id is not 16 bytes"
         );
         return None;
     }
@@ -612,21 +612,21 @@ fn fork_point(branch: &lore_wire::lore::model::v1::Branch) -> Option<Vec<u8>> {
 /// A held lock, or `None` (logged) when it has no resource or its branch id is not 16 bytes.
 fn lock_of(repository: &RepositoryId, lock: lore_wire::urc::lock::Lock) -> Option<Lock> {
     let Some(resource) = lock.resource else {
-        tracing::warn!(repository = %to_hex(repository), "lore: skipped a lock with no resource");
+        tracing::warn!(repository = %to_hex(repository), "lorehub: skipped a lock with no resource");
         return None;
     };
     if resource.branch.len() != 16 {
         tracing::warn!(
             repository = %to_hex(repository),
             branch = %to_hex(&resource.branch),
-            "lore: skipped a lock whose branch id is not 16 bytes"
+            "lorehub: skipped a lock whose branch id is not 16 bytes"
         );
         return None;
     }
     let locked_at = lock.locked_at.and_then(|at| {
         let micros = micros(at.seconds, at.nanos);
         if micros.is_none() {
-            tracing::warn!(repository = %to_hex(repository), seconds = at.seconds, "lore: kept a lock without its locked_at, out of range");
+            tracing::warn!(repository = %to_hex(repository), seconds = at.seconds, "lorehub: kept a lock without its locked_at, out of range");
         }
         micros
     });
@@ -679,8 +679,8 @@ pub(crate) async fn health(target: &HealthTarget) -> anyhow::Result<u16> {
     };
     tokio::time::timeout(HEALTH_DEADLINE, probe)
         .await
-        .map_err(|_| anyhow::anyhow!("lore: {HEALTH_PATH} past its deadline"))?
-        .map_err(|e| anyhow::anyhow!("lore: {HEALTH_PATH} at {}: {e:#}", target.url))
+        .map_err(|_| anyhow::anyhow!("lorehub: {HEALTH_PATH} past its deadline"))?
+        .map_err(|e| anyhow::anyhow!("lorehub: {HEALTH_PATH} at {}: {e:#}", target.url))
 }
 
 trait Io: AsyncRead + AsyncWrite + Send + Unpin {}

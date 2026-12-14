@@ -115,7 +115,7 @@ impl LorehubUser {
                     repositories.extend(resources.iter().filter_map(|resource| from_hex(resource)));
                     match next {
                         Some(next) if cursor.as_ref() == Some(&next) => {
-                            return Err(Error::unavailable("lore: an authz resources page repeated its cursor"));
+                            return Err(Error::unavailable("lorehub: an authz resources page repeated its cursor"));
                         }
                         Some(next) => cursor = Some(next),
                         None => return Ok(Some(repositories)),
@@ -143,7 +143,7 @@ impl LorehubUser {
         let handles = self
             .handles(owners)
             .await
-            .inspect_err(|e| tracing::warn!(error = ?e, "lore: locks without the owners' handles"))
+            .inspect_err(|e| tracing::warn!(error = ?e, "lorehub: locks without the owners' handles"))
             .unwrap_or_default();
         let locks = rows
             .into_iter()

@@ -74,7 +74,7 @@ pub(crate) async fn prune(conn: &mut PgConnection) -> sqlx::Result<i64> {
             tracing::warn!(
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 deleted = total,
-                "lore: events prune hit its budget, resuming next fire"
+                "lorehub: events prune hit its budget, resuming next fire"
             );
             return Ok(total);
         }
@@ -99,7 +99,7 @@ impl TxHandler for PruneHandler {
             }
             let deleted = prune(conn).await.map_err(BusError::transport)?;
             let intents = sqlx::query(PRUNE_INTENTS_SQL).execute(&mut *conn).await.map_err(BusError::transport)?;
-            tracing::debug!(deleted, intents = intents.rows_affected(), "lore: pruned lorehub.events and expired intents");
+            tracing::debug!(deleted, intents = intents.rows_affected(), "lorehub: pruned lorehub.events and expired intents");
             Ok(())
         })
     }

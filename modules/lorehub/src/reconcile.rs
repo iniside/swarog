@@ -176,7 +176,7 @@ pub(crate) async fn reconcile_listing(
     hints: &[Hint],
     deadline: Duration,
 ) -> anyhow::Result<(Reconciled, Option<Heads>)> {
-    let _permit = bound.acquire().await.map_err(|_| anyhow::anyhow!("lore: the reconcile bound is closed"))?;
+    let _permit = bound.acquire().await.map_err(|_| anyhow::anyhow!("lorehub: the reconcile bound is closed"))?;
     let read: Option<i64> = sqlx::query_scalar(GENERATION).bind(&repository[..]).fetch_optional(pool).await?;
     let Some(mut generation) = read else {
         return Ok((Reconciled::Absent, None));
@@ -191,10 +191,10 @@ pub(crate) async fn reconcile_listing(
     for _ in 0..TRIES {
         let branches = tokio::time::timeout(deadline, reads.branches(repository))
             .await
-            .map_err(|_| anyhow::anyhow!("lore: BranchList past its deadline"))??;
+            .map_err(|_| anyhow::anyhow!("lorehub: BranchList past its deadline"))??;
         let locks = tokio::time::timeout(deadline, reads.locks(repository))
             .await
-            .map_err(|_| anyhow::anyhow!("lore: lock Query past its deadline"))??;
+            .map_err(|_| anyhow::anyhow!("lorehub: lock Query past its deadline"))??;
         let known = known_heads(pool, repository).await?;
         let changed = branches.iter().any(|branch| known.heads.get(&branch.id) != Some(&branch.head));
         if changed && default_branch.is_none() {
@@ -230,7 +230,7 @@ pub(crate) async fn reconcile_listing(
         tx.commit().await?;
         return Ok((Reconciled::Applied(emitted), Some(heads)));
     }
-    anyhow::bail!("lore: another reconcile moved the repository's generation under {TRIES} reads of Lore")
+    anyhow::bail!("lorehub: another reconcile moved the repository's generation under {TRIES} reads of Lore")
 }
 
 /// What lore held of a repository before a try's transaction: each branch's head, and whether no
@@ -258,11 +258,11 @@ async fn read_default_branch(reads: &dyn LoreReads, repository: &RepositoryId, d
     match tokio::time::timeout(deadline, reads.default_branch_id(repository)).await {
         Ok(Ok(found)) => found.filter(|id| !id.is_empty()),
         Ok(Err(e)) => {
-            tracing::warn!(repository = %to_hex(repository), "lore: the default branch not read: {e:#}");
+            tracing::warn!(repository = %to_hex(repository), "lorehub: the default branch not read: {e:#}");
             None
         }
         Err(_) => {
-            tracing::warn!(repository = %to_hex(repository), "lore: the default branch read past its deadline");
+            tracing::warn!(repository = %to_hex(repository), "lorehub: the default branch read past its deadline");
             None
         }
     }
@@ -320,7 +320,7 @@ async fn walk(
         match tokio::time::timeout_at(budget.deadline, reads.revision_metadata(repository, &hashes)).await {
             Ok(metadata) => metadata,
             Err(_) => {
-                tracing::warn!(repository = %to_hex(repository), "lore: revision metadata read past the reconcile's deadline");
+                tracing::warn!(repository = %to_hex(repository), "lorehub: revision metadata read past the reconcile's deadline");
                 vec![None; hashes.len()]
             }
         }
@@ -358,7 +358,7 @@ async fn walk(
 pub(crate) fn committed_at(ms: u64) -> Option<i64> {
     let at = i64::try_from(ms).ok().and_then(|ms| ms.checked_mul(1000));
     if at.is_none() {
-        tracing::warn!(timestamp = ms, "lore: revision metadata timestamp is out of range; left out");
+        tracing::warn!(timestamp = ms, "lorehub: revision metadata timestamp is out of range; left out");
     }
     at
 }

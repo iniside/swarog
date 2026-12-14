@@ -350,7 +350,7 @@ pub(crate) struct EmptyPage {
     user: Option<User>,
     repo: RepoView,
     /// `lore login` takes the server URL as its one positional argument; the CLI dials loreserver
-    /// by the clone host and refuses an `https://` URL (docs/reference/lore.md, Install and login).
+    /// by the clone host and refuses an `https://` URL (docs/reference/lorehub.md, Install and login).
     login: String,
     /// The folder `lore clone` with no path clones into: the URL's last segment. Neither it nor the
     /// clone command is quoted: Swarog's `check_name` (modules/lorehub/src/service.rs), which every

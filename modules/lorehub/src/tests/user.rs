@@ -1027,7 +1027,7 @@ fn a_protect_failure_maps_as_the_admin_form_and_the_user_op_share_it() {
     assert_eq!(setup.status, Status::Unavailable, "{setup:?}");
     let denied = protect_error(status(Code::PermissionDenied), None, operator);
     assert_eq!(denied.status, Status::Unavailable, "{denied:?}");
-    assert!(denied.msg.contains("global admin role") && denied.msg.contains("docs/reference/lore.md"), "{denied:?}");
+    assert!(denied.msg.contains("global admin role") && denied.msg.contains("docs/reference/lorehub.md"), "{denied:?}");
     let detailed = protect_error(status(Code::InvalidArgument), None, operator);
     assert!(detailed.status == Status::Invalid && detailed.msg.contains("BranchProtect"), "{detailed:?}");
     let user = protect_error(status(Code::InvalidArgument), None, protect_invalid_for_user);

@@ -219,7 +219,7 @@ async fn every_rpc_without_an_accepted_token_is_unauthenticated() {
     let expected = vec![(Code::Unavailable, "accounts unreachable".to_string()); 6];
     assert_eq!(codes(&router, Some("Bearer login-p1")).await, expected);
     *verifier.fails.lock().unwrap() = Some(Error::invalid("audiences must name 1 to MAX_VERIFY_AUDIENCES resource servers"));
-    let expected = vec![(Code::Internal, "lore: token verification failed".to_string()); 6];
+    let expected = vec![(Code::Internal, "lorehub: token verification failed".to_string()); 6];
     assert_eq!(codes(&router, Some("Bearer login-p1")).await, expected, "lore's request gone wrong is not the caller's");
 }
 

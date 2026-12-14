@@ -639,7 +639,7 @@ async fn the_board_shows_opens_and_the_last_error_and_empties_when_the_streams_d
 
     rig.fake.fail_streams();
     until("the stream reopened", || activity.opens() == 2 && activity.is_open()).await;
-    assert_eq!(activity.last_error().as_deref(), Some("lore: Subscribe: Unavailable: the fake ends this stream"));
+    assert_eq!(activity.last_error().as_deref(), Some("lorehub: Subscribe: Unavailable: the fake ends this stream"));
     drop(streams);
     assert!(board.snapshot().is_empty(), "a dropped lead leaves no rows");
 }

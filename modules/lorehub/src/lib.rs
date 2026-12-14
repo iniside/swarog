@@ -3,7 +3,7 @@
 //! `lore` resource kind with authz, whose grants say who may do what on a repository.
 //!
 //! `start` declares the kind in the background and retries until authz accepts it; the
-//! `/readyz` check `lore-catalog` is red until then. `start` never waits for it.
+//! `/readyz` check `lorehub-catalog` is red until then. `start` never waits for it.
 //!
 //! `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`, read at `init`, both or neither, configure the
 //! kind's resource server, the token audience and repository URL accounts' token exchange
@@ -13,7 +13,7 @@
 //! carries; unset, it has none. Set without the pair, or with domains `validate` refuses, it fails
 //! startup.
 //! Set, the same background task declares the server after the kind, with the same retry, and
-//! the `/readyz` check `lore-resource-server` is red until it lands. Unset, lore declares no
+//! the `/readyz` check `lorehub-resource-server` is red until it lands. Unset, lorehub declares no
 //! server and has no such check.
 //!
 //! `LORE_LOGIN_AUDIENCE` is the audience of the Lore CLI login client's tokens, which the Lore
@@ -33,7 +33,7 @@
 //! With the event bridge configured (`bridge.rs`), `start` runs it under a Postgres leader lock
 //! with supervision (`leader.rs`): while this process leads, one loreserver stream per granted
 //! repository asks for reconciles and a periodic sweep reconciles them all (`streams.rs`). The
-//! `/readyz` check `lore-bridge` is red when its loop died or this process leads with a stalled sweep.
+//! `/readyz` check `lorehub-bridge` is red when its loop died or this process leads with a stalled sweep.
 //!
 //! `register` provides `lorehubapi::Revisions` (`revisions.rs`), which `init` serves on the internal
 //! edge in both topologies: a branch's head, and which revisions a branch's history holds, read from
@@ -58,7 +58,7 @@
 //! `LORE_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
 //! on kind `lore` a non-guest user receives at registration or at a guest's promotion
 //! (`default_role.rs`); a user who holds a global role there keeps it. Set, `start` checks the kind
-//! declares it and the `/readyz` check `lore-default-role` is red while it does not.
+//! declares it and the `/readyz` check `lorehub-default-role` is red while it does not.
 //!
 //! Every `lore.*` event is also a `lorehub.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
@@ -241,13 +241,13 @@ impl Lorehub {
             env,
             catalog: OnceLock::new(),
             server: OnceLock::new(),
-            catalog_state: Arc::new(CatalogState::new("lore resource kind and roles not declared yet".into())),
-            server_state: Arc::new(CatalogState::new("lore resource server not declared yet".into())),
+            catalog_state: Arc::new(CatalogState::new("lorehub resource kind and roles not declared yet".into())),
+            server_state: Arc::new(CatalogState::new("lorehub resource server not declared yet".into())),
             declaring: Mutex::new(None),
             bridge: OnceLock::new(),
             revisions: Arc::default(),
             default_role: OnceLock::new(),
-            default_role_state: Arc::new(CatalogState::new("lore default global role not checked yet".into())),
+            default_role_state: Arc::new(CatalogState::new("lorehub default global role not checked yet".into())),
         }
     }
 
@@ -255,7 +255,7 @@ impl Lorehub {
         self.catalog
             .get()
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("lore.init must run before start"))
+            .ok_or_else(|| anyhow::anyhow!("lorehub.init must run before start"))
     }
 }
 
@@ -281,11 +281,11 @@ impl Module for Lorehub {
         // Checked here, not in `init`: the tools that run `register` + `init` alone boot without
         // it. Before the pool is touched, so it fails even where no pool is wired.
         if login_audience(&*self.env)?.is_none() {
-            anyhow::bail!("{LOGIN_AUDIENCE_VAR} is not set: lore needs the audience of the Lore CLI login client");
+            anyhow::bail!("{LOGIN_AUDIENCE_VAR} is not set: lorehub needs the audience of the Lore CLI login client");
         }
         let pool = ctx
             .db()
-            .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?;
+            .ok_or_else(|| anyhow::anyhow!("lorehub requires a DB pool"))?;
         refuse_stale_tables(pool, "lorehub").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
@@ -305,7 +305,7 @@ impl Module for Lorehub {
         // Resolved in `init`, never lazily: `requirecheck` observes `register` + `init` only.
         let pool = ctx
             .db()
-            .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?
+            .ok_or_else(|| anyhow::anyhow!("lorehub requires a DB pool"))?
             .clone();
         let server = catalog::resource_server(&*self.env)?;
         let login_audience = login_audience(&*self.env)?;
@@ -316,20 +316,20 @@ impl Module for Lorehub {
         let public_client = public_client(&*self.env)?;
         let default_role = default_role::configured(&*self.env)?;
         match &default_role {
-            Some(role) => tracing::info!(role = %role, "lore: non-guest users receive a default global role"),
-            None => tracing::info!("lore: LORE_DEFAULT_GLOBAL_ROLE unset, so users receive no global role"),
+            Some(role) => tracing::info!(role = %role, "lorehub: non-guest users receive a default global role"),
+            None => tracing::info!("lorehub: LORE_DEFAULT_GLOBAL_ROLE unset, so users receive no global role"),
         }
         match &public_client {
-            Some(id) => tracing::info!(client = %id, "lore: the anonymous client makes repositories public"),
-            None => tracing::info!("lore: LORE_PUBLIC_CLIENT_ID unset, so no repository can be made public"),
+            Some(id) => tracing::info!(client = %id, "lorehub: the anonymous client makes repositories public"),
+            None => tracing::info!("lorehub: LORE_PUBLIC_CLIENT_ID unset, so no repository can be made public"),
         }
         match &server {
             Some(server) => tracing::info!(
                 audience = %server.audience,
                 root_domains = ?server.root_domains,
-                "lore: declares its resource server to authz"
+                "lorehub: declares its resource server to authz"
             ),
-            None => tracing::info!("lore: LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE unset, so no resource server"),
+            None => tracing::info!("lorehub: LORE_AUDIENCE and LORE_RESOURCE_TEMPLATE unset, so no resource server"),
         }
         let registry = ctx.registry();
         let catalog = registry.require::<dyn AuthzCatalog>(authzapi::authz_catalog_rpc::REGISTRY_KEY);
@@ -341,7 +341,7 @@ impl Module for Lorehub {
         // The config, token cache and lead state are shared with the admin provider; nothing else is.
         let bridge = match bridge {
             Some(config) => {
-                tracing::info!(url = %config.url, "lore: the event bridge is configured");
+                tracing::info!(url = %config.url, "lorehub: the event bridge is configured");
                 let mint = registry.require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY);
                 let sweep = config.sweep;
                 let bridge = Arc::new(bridge::Bridge::new(config, mint));
@@ -355,17 +355,17 @@ impl Module for Lorehub {
                 ctx.contribute(httpmw::READINESS_SLOT, leader::readiness_check(lead.clone()));
                 self.bridge
                     .set(supervisor)
-                    .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
+                    .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))?;
                 Some((bridge, lead))
             }
             None => {
-                tracing::info!("lore: LORE_GRPC_URL unset, so no event bridge");
+                tracing::info!("lorehub: LORE_GRPC_URL unset, so no event bridge");
                 None
             }
         };
         self.catalog
             .set(catalog)
-            .map_err(|_| anyhow::anyhow!("lore.init ran twice"))?;
+            .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))?;
         self.revisions.wire(bridge.as_ref().map(|(bridge, _)| bridge.clone()))?;
         // Contributed unconditionally: `app::run` applies it iff this process serves an internal edge.
         let revisions = self.revisions.clone();
@@ -595,7 +595,7 @@ async fn refuse_stale_tables(pool: &sqlx::PgPool, schema: &str) -> anyhow::Resul
         .await?;
         if stale {
             anyhow::bail!(
-                "lore: {schema}.{table} has no {column} column. \
+                "lorehub: {schema}.{table} has no {column} column. \
                  Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
             );
         }

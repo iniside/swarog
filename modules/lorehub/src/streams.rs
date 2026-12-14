@@ -450,8 +450,8 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
                 loop {
                     match stream.message().await {
                         Ok(Some(event)) => activity.heard(&event),
-                        Ok(None) => break anyhow::anyhow!("lore: the Subscribe stream ended"),
-                        Err(status) => break anyhow::anyhow!("lore: Subscribe: {:?}: {}", status.code(), status.message()),
+                        Ok(None) => break anyhow::anyhow!("lorehub: the Subscribe stream ended"),
+                        Err(status) => break anyhow::anyhow!("lorehub: Subscribe: {:?}: {}", status.code(), status.message()),
                     }
                 }
             }

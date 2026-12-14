@@ -59,10 +59,10 @@ use crate::service::{from_hex, to_hex, CREATE_REPO};
 use crate::store::RepositoryId;
 use crate::token::is_setup_error;
 
-const MODULE: &str = "lore";
+const MODULE: &str = "lorehub";
 
 /// The sidebar section the pages sit in, between Users and Economy as the mockup orders it.
-pub(crate) const SECTION: &str = "lore";
+pub(crate) const SECTION: &str = "lorehub";
 const SECTION_ORDER: i32 = 20;
 
 pub(crate) const REPOS: &str = "repos";
@@ -181,9 +181,9 @@ pub(crate) const FIELD_CAN_CREATE: &str = "can_create";
 pub(crate) const HIDDEN_SHOWN: &str = "shown";
 /// The switch on a user whose global role on lore is another than [`REPO_CREATOR_ROLE`].
 pub(crate) const GLOBAL_ROLE_MANAGED: &str =
-    "This user's global role on lore is managed on the Access control page; change it there.";
+    "This user's global role on lorehub is managed on the Access control page; change it there.";
 /// The switch after the user's global role on lore changed since the form was shown.
-pub(crate) const GLOBAL_ROLE_CHANGED: &str = "This user's global role on lore changed since the tab was shown; \
+pub(crate) const GLOBAL_ROLE_CHANGED: &str = "This user's global role on lorehub changed since the tab was shown; \
      reload the tab and try again.";
 /// The Access tab's Visibility panel, a one-row table whose row offers the one action that
 /// applies: [`VISIBILITY_PUBLIC`] grants the anonymous client [`PUBLIC_ROLE`] on the repository
@@ -231,7 +231,7 @@ pub(crate) const EVENT_TIMELINE: &str = "events.timeline";
 pub(crate) const EVENT_COUNTS: &str = "events.counts";
 pub(crate) const TAB_EVENTS: &str = "events";
 pub(crate) const REPO_EVENTS: &str = "repo.events";
-pub(crate) const EVENT_META: &str = "durable lore.* topics";
+pub(crate) const EVENT_META: &str = "durable lorehub.* topics";
 /// The timeline's type filter: its page URL key and options, each a link tool on the timeline
 /// after its All tool.
 pub(crate) const PARAM_TYPE: &str = "type";
@@ -253,11 +253,11 @@ pub(crate) const SERVER_HEALTH: &str = "server.health";
 pub(crate) const SERVER_DEADLINE_MS: u32 = 7000;
 pub(crate) const SERVER_INFO_BOUND: Duration = Duration::from_secs(4);
 pub(crate) const STREAMS_META: &str = "NotificationService.Subscribe, one per repository";
-pub(crate) const STREAMS_FOOT: &str = "Stream events are hints: a reconcile copies what changed onto the durable lore.* topics.";
+pub(crate) const STREAMS_FOOT: &str = "Stream events are hints: a reconcile copies what changed onto the durable lorehub.* topics.";
 pub(crate) const NOT_LEADER: &str = "Not the bridge leader";
 pub(crate) const NO_STREAMS: &str = "No repository streams";
 /// The Unavailable answer of the health check when no HTTP URL is configured.
-pub(crate) const NO_HEALTH_URL: &str = "LORE_HTTP_URL is not set: lore has no health endpoint to probe";
+pub(crate) const NO_HEALTH_URL: &str = "LORE_HTTP_URL is not set: lorehub has no health endpoint to probe";
 
 /// The search palette's hits per query.
 pub(crate) const SEARCH_LIMIT: u32 = 4;
@@ -452,8 +452,8 @@ impl LorehubAdmin {
             Some(Code::PermissionDenied) => {
                 let client = self.bridge.as_ref().map_or("", |b| b.config.client_id.as_str());
                 Err(Error::unavailable(format!(
-                    "lore: the service client {client} needs lore's global create-repo role to create a \
-                     repository (docs/reference/lore.md): {e:#}"
+                    "lorehub: the service client {client} needs lorehub's global create-repo role to create a \
+                     repository (docs/reference/lorehub.md): {e:#}"
                 )))
             }
             Some(Code::InvalidArgument) => Err(Error::invalid(format!("{e:#}"))),
@@ -696,7 +696,7 @@ impl LorehubAdmin {
                 removed.await.map_err(access_changed)?;
                 tracing::info!(
                     operator = %req.operator, repository = %resource, principal = ?principal,
-                    "lore admin: repository access removed"
+                    "lorehub admin: repository access removed"
                 );
                 return Ok(done(format!("Access to {} removed.", repo.name)));
             }
@@ -719,7 +719,7 @@ impl LorehubAdmin {
         };
         tracing::info!(
             operator = %req.operator, repository = %resource, principal = ?principal, role = %role,
-            "lore admin: repository access granted"
+            "lorehub admin: repository access granted"
         );
         let what = if req.action == ACCESS_ADD { "User added" } else { "Role changed" };
         Ok(done(format!("{what}: {} on {}.", role_label(&role), repo.name)))
@@ -857,7 +857,7 @@ impl LorehubAdmin {
                 removed.await.map_err(access_changed)?;
                 tracing::info!(
                     operator = %req.operator, repository = %resource, principal = ?principal,
-                    "lore admin: repository access removed"
+                    "lorehub admin: repository access removed"
                 );
                 return Ok(done(format!("Access to {repo} removed.")));
             }
@@ -884,7 +884,7 @@ impl LorehubAdmin {
         };
         tracing::info!(
             operator = %req.operator, repository = %resource, principal = ?principal, role = %role,
-            "lore admin: repository access granted"
+            "lorehub admin: repository access granted"
         );
         let what = if req.action == USER_REPO_ADD { "Repository added" } else { "Role changed" };
         Ok(done(format!("{what}: {} on {repo}.", role_label(&role))))
@@ -947,7 +947,7 @@ impl LorehubAdmin {
         written.map_err(global_role_changed)?;
         tracing::info!(
             operator = %req.operator, principal = ?principal, on,
-            "lore admin: global repo-creator set"
+            "lorehub admin: global repo-creator set"
         );
         let what = if on { "can now create repositories" } else { "can no longer create repositories" };
         Ok(done(format!("{name} {what}.")))
@@ -1017,7 +1017,7 @@ impl LorehubAdmin {
         write_visibility(query, write, &resource, anonymous, public, PublicRefusal::operator_error).await?;
         tracing::info!(
             operator = %req.operator, repository = %resource, public,
-            "lore admin: repository visibility set"
+            "lorehub admin: repository visibility set"
         );
         let what = if public { "public" } else { "private" };
         Ok(done(format!("{} is now {what}.", repo.name)))
@@ -1134,8 +1134,8 @@ impl LorehubAdmin {
             Some(Code::PermissionDenied) => {
                 let client = self.bridge.as_ref().map_or("", |b| b.config.client_id.as_str());
                 Some(Error::unavailable(format!(
-                    "lore: the service client {client} needs lore's global admin role to force unlock a file \
-                     (docs/reference/lore.md): {e:#}"
+                    "lorehub: the service client {client} needs lorehub's global admin role to force unlock a file \
+                     (docs/reference/lorehub.md): {e:#}"
                 )))
             }
             Some(Code::InvalidArgument) => Some(Error::invalid(format!("{e:#}"))),
@@ -1651,8 +1651,8 @@ pub(crate) fn protect_error(e: anyhow::Error, bridge: Option<&Bridge>, invalid: 
         Some(Code::PermissionDenied) => {
             let client = bridge.map_or("", |b| b.config.client_id.as_str());
             Error::unavailable(format!(
-                "lore: the service client {client} needs lore's global admin role to protect a branch \
-                 (docs/reference/lore.md): {e:#}"
+                "lorehub: the service client {client} needs lorehub's global admin role to protect a branch \
+                 (docs/reference/lorehub.md): {e:#}"
             ))
         }
         Some(Code::InvalidArgument) => invalid(e),
@@ -1700,7 +1700,7 @@ pub(crate) fn search_hit(hit: &RepoHit) -> SearchHit {
 pub(crate) fn manifest() -> Manifest {
     Manifest {
         module: MODULE.to_string(),
-        sections: vec![NavSection { id: SECTION.to_string(), label: "Lore".to_string(), order: SECTION_ORDER }],
+        sections: vec![NavSection { id: SECTION.to_string(), label: "LoreHub".to_string(), order: SECTION_ORDER }],
         entries: PAGES
             .iter()
             .map(|(id, label, icon, order, _, _, _)| NavEntry {
@@ -2177,7 +2177,7 @@ pub(crate) fn can_create_form(shown: Option<&str>, user: &str) -> FormSpec {
     let switch = Field {
         required: false,
         default: Some(on.to_string()),
-        help: Some(format!("The global {REPO_CREATOR_ROLE} role on lore: the user may register repositories.")),
+        help: Some(format!("The global {REPO_CREATOR_ROLE} role on lorehub: the user may register repositories.")),
         ..access_field(FIELD_CAN_CREATE, CAN_CREATE, FieldKind::Bool)
     };
     let mut form = access_form(vec![switch], "Save", format!("Can {user} create repositories?"));
@@ -2483,7 +2483,7 @@ impl PublicRefusal {
         match self {
             Self::Missing => PUBLIC_ROLE_MISSING.to_string(),
             Self::TooBroad(extra) => format!(
-                "Make public is refused: lore's {PUBLIC_ROLE} role also holds {}, and anonymous visitors may only \
+                "Make public is refused: lorehub's {PUBLIC_ROLE} role also holds {}, and anonymous visitors may only \
                  read and presign. Remove those actions from the role on the Access control page.",
                 extra.join(", ")
             ),
@@ -2502,7 +2502,7 @@ impl PublicRefusal {
             Self::Missing => Error::invalid(PUBLIC_ROLE_MISSING),
             Self::TooBroad(extra) => {
                 let extra = extra.join(", ");
-                tracing::warn!(extra = %extra, "lore: make public refused, {PUBLIC_ROLE} holds more than read and presign");
+                tracing::warn!(extra = %extra, "lorehub: make public refused, {PUBLIC_ROLE} holds more than read and presign");
                 Error::invalid(PUBLIC_ROLE_TOO_BROAD)
             }
         }

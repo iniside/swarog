@@ -32,10 +32,10 @@ pub const ADMIN_ACTION: &str = "admin";
 pub const MAX_CANDIDATES: usize = 100;
 
 /// loreserver knows no live branch of that id in that repository.
-pub const UNKNOWN_BRANCH: &str = "lore: unknown branch";
+pub const UNKNOWN_BRANCH: &str = "lorehub: unknown branch";
 
 /// The branch is live but holds no revision yet, so it has no head.
-pub const NO_HEAD: &str = "lore: the branch has no revision";
+pub const NO_HEAD: &str = "lorehub: the branch has no revision";
 
 /// Bytes of a repository name, and of a delete's `confirm_name`.
 pub const MAX_NAME_BYTES: usize = 255;
@@ -412,8 +412,8 @@ mod tests {
     // Callers match on these exact values; a change is a contract break.
     #[test]
     fn contract_constants_are_pinned() {
-        assert_eq!(NO_HEAD, "lore: the branch has no revision");
-        assert_eq!(UNKNOWN_BRANCH, "lore: unknown branch");
+        assert_eq!(NO_HEAD, "lorehub: the branch has no revision");
+        assert_eq!(UNKNOWN_BRANCH, "lorehub: unknown branch");
         assert_eq!(MAX_CANDIDATES, 100);
         assert_eq!(AUTHZ_KIND, "lorehub");
         assert_eq!(READ_ACTION, "read");

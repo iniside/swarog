@@ -30,7 +30,7 @@ pub(crate) async fn record<T: Serialize>(
     event: &T,
     row: Row<'_>,
 ) -> anyhow::Result<()> {
-    let summary = serde_json::to_string(event).map_err(|e| anyhow::anyhow!("lore: {e}"))?;
+    let summary = serde_json::to_string(event).map_err(|e| anyhow::anyhow!("lorehub: {e}"))?;
     sqlx::query(
         "INSERT INTO lorehub.events (repository, topic, branch, actor, summary) VALUES ($1, $2, $3, $4, $5::jsonb)",
     )
@@ -41,8 +41,8 @@ pub(crate) async fn record<T: Serialize>(
     .bind(summary)
     .execute(&mut *conn)
     .await
-    .map_err(|e| anyhow::anyhow!("lore: lorehub.events: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("lorehub: lorehub.events: {e}"))?;
     bus.emit_tx(AnyTx::new(&mut *conn), topic, event)
         .await
-        .map_err(|e| anyhow::anyhow!("lore: {e}"))
+        .map_err(|e| anyhow::anyhow!("lorehub: {e}"))
 }

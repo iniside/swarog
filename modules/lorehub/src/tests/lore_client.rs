@@ -185,7 +185,7 @@ async fn a_mint_past_the_deadline_fails_the_call() {
     let tokens = Arc::new(TokenCache::new(mint.clone(), &config));
     let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(200), Duration::from_millis(200)).unwrap();
     let e = ends(lore.branches(&REPO)).await.expect_err("a stalled mint fails the call");
-    assert_eq!(e.to_string(), "lore: BranchList past its deadline");
+    assert_eq!(e.to_string(), "lorehub: BranchList past its deadline");
     assert_eq!(mint.calls(), 1);
 }
 
@@ -200,7 +200,7 @@ async fn a_subscribe_past_the_deadline_fails() {
     let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(500), Duration::from_secs(10)).unwrap();
     // The fake never answers, so the deadline is the only way the call ends.
     let e = ends(lore.subscribe(&REPO)).await.expect_err("a stalled Subscribe fails");
-    assert_eq!(e.to_string(), "lore: Subscribe past its deadline");
+    assert_eq!(e.to_string(), "lorehub: Subscribe past its deadline");
 }
 
 #[tokio::test]
@@ -391,7 +391,7 @@ async fn a_name_clash_keeps_its_code() {
     let e = lore.create_repository(&new_repository("games/taken")).await.expect_err("the name is taken");
     let answered = e.downcast_ref::<Answered>().unwrap_or_else(|| panic!("an Answered error: {e:#}"));
     assert_eq!(answered.code, Code::AlreadyExists);
-    assert!(e.to_string().starts_with("lore: RepositoryCreate: AlreadyExists"), "{e}");
+    assert!(e.to_string().starts_with("lorehub: RepositoryCreate: AlreadyExists"), "{e}");
     assert!(fake.state.lock().unwrap().created.is_empty());
 }
 
@@ -526,7 +526,7 @@ async fn a_health_check_that_never_answers_fails_at_its_deadline() {
     let (addr, _heads) = http_listener(None).await;
     let started = tokio::time::Instant::now();
     let e = ends(health(&health_target(addr))).await.expect_err("no answer");
-    assert_eq!(e.to_string(), "lore: /health_check past its deadline");
+    assert_eq!(e.to_string(), "lorehub: /health_check past its deadline");
     assert!(started.elapsed() >= HEALTH_DEADLINE);
 }
 
@@ -536,5 +536,5 @@ async fn a_health_check_with_nothing_listening_fails() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     let e = ends(health(&health_target(addr))).await.expect_err("nothing listens");
-    assert!(e.to_string().starts_with(&format!("lore: /health_check at http://{addr}")), "{e}");
+    assert!(e.to_string().starts_with(&format!("lorehub: /health_check at http://{addr}")), "{e}");
 }

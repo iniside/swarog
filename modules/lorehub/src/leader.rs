@@ -51,7 +51,7 @@ const _: () = assert!(STOP_GRACE.as_millis() > RELEASE_DEADLINE.as_millis());
 /// The lock connection's `idle_session_timeout`; the probes every [`PROBE_PERIOD`] keep a live
 /// leader's session far from it.
 pub(crate) const IDLE_SESSION_TIMEOUT: &str = "30s";
-pub(crate) const READY_CHECK: &str = "lore-bridge";
+pub(crate) const READY_CHECK: &str = "lorehub-bridge";
 pub(crate) const STALL_SWEEPS: u32 = 3;
 
 /// Tries for the leader lock.

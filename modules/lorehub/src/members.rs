@@ -120,7 +120,7 @@ impl LorehubUser {
             Err(e) if is_conflict(&e, authzapi::ALREADY_GRANTED) => return Err(Error::conflict(ALREADY_MEMBER)),
             Err(e) => return Err(member_write(e)),
         }
-        tracing::info!(repository = %repository, by = %caller.id, user = %found.user_id, role = %role, "lore: member added");
+        tracing::info!(repository = %repository, by = %caller.id, user = %found.user_id, role = %role, "lorehub: member added");
         Ok(Member { user: found.user_id, handle: found.handle, role })
     }
 
@@ -180,7 +180,7 @@ impl LorehubUser {
                 Some(OWNER_ACTION.to_string()),
             );
             granted.await.map_err(member_write)?;
-            tracing::info!(repository = %repository, by = %caller.id, user = %user, role = %role, "lore: member role changed");
+            tracing::info!(repository = %repository, by = %caller.id, user = %user, role = %role, "lorehub: member role changed");
         }
         let handle = self.handles(vec![user.clone()]).await?.remove(&user);
         Ok(Member { user, handle: handle.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()), role })
@@ -191,7 +191,7 @@ impl LorehubUser {
         let keep = Some(OWNER_ACTION.to_string());
         let removed = self.write.revoke_checked(KIND.to_string(), repository.clone(), target.principal, shown_role, keep);
         removed.await.map_err(member_write)?;
-        tracing::info!(repository = %repository, by = %caller.id, user = %user, "lore: member removed");
+        tracing::info!(repository = %repository, by = %caller.id, user = %user, "lorehub: member removed");
         Ok(())
     }
 }

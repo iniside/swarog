@@ -272,12 +272,12 @@ async fn a_public_create_left_private_or_unknown_is_the_warning_naming_the_new_r
 #[tokio::test]
 async fn a_create_refused_for_a_reason_that_only_resembles_a_known_one_is_the_failure_page() {
     // The reasons are compared exactly: a refusal naming the name or the description in other
-    // words is no banner of theirs, and a 403 that is not lore's create refusal (the gateway's api
+    // words is no banner of theirs, and a 403 that is not lorehub's create refusal (the gateway's api
     // key policy) is not the not-allowed banner.
     for (status, reason) in [
         (StatusCode::BAD_REQUEST, "Invalid repository name"),
-        (StatusCode::BAD_REQUEST, "lore: malformed repository description, and more"),
-        (StatusCode::CONFLICT, "lore: repository id registered under another name"),
+        (StatusCode::BAD_REQUEST, "lorehub: malformed repository description, and more"),
+        (StatusCode::CONFLICT, "lorehub: repository id registered under another name"),
         (StatusCode::FORBIDDEN, "api key policy forbids this operation"),
     ] {
         let f = fixture(&["read"]).await;
@@ -293,7 +293,7 @@ async fn a_create_refused_for_a_reason_that_only_resembles_a_known_one_is_the_fa
 async fn a_private_create_lore_refuses_for_no_known_reason_is_the_failure_page() {
     let f = fixture(&["read"]).await;
     f.gateway.state.lock().unwrap().write_status =
-        Some((StatusCode::BAD_REQUEST, "lore: something else is wrong".to_string()));
+        Some((StatusCode::BAD_REQUEST, "lorehub: something else is wrong".to_string()));
     let response = f.post("/new", &f.signed("name=game2&visibility=private")).await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let page = body(response).await;
@@ -382,7 +382,7 @@ async fn a_delete_refused_for_the_name_is_its_banner_on_the_settings_tab() {
 async fn a_delete_refused_as_invalid_for_another_reason_is_the_failure_page() {
     // Only the name reasons are the name banner: another Invalid, or one that only resembles
     // them, is the failure page.
-    for reason in ["lore: malformed repository id", "lore: confirm_name does not match the repository name!"] {
+    for reason in ["lorehub: malformed repository id", "lorehub: confirm_name does not match the repository name!"] {
         let f = fixture(&["read", "owner"]).await;
         f.gateway.state.lock().unwrap().write_status = Some((StatusCode::BAD_REQUEST, reason.to_string()));
         let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=game")).await;
@@ -396,7 +396,7 @@ async fn a_delete_refused_as_invalid_for_another_reason_is_the_failure_page() {
 #[tokio::test]
 async fn a_delete_lore_forbids_is_the_failure_page() {
     let f = fixture(&["read", "owner"]).await;
-    let reason = "lore: may not unregister the repository";
+    let reason = "lorehub: may not unregister the repository";
     f.gateway.state.lock().unwrap().write_status = Some((StatusCode::FORBIDDEN, reason.to_string()));
     let response = f.post(&format!("/r/{REPO}/delete"), &f.signed("confirm_name=game")).await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -574,11 +574,11 @@ async fn a_member_write_refused_for_another_reason_is_the_failure_page() {
     // The reasons are compared exactly, and each with its own op and status: a refusal for
     // another reason, or one that only resembles a known one, is no banner.
     let cases = [
-        ("members", StatusCode::BAD_REQUEST, "lore: not a role a member can be given"),
-        ("members", StatusCode::FORBIDDEN, "lore: managing members needs admin or owner on the repository"),
-        ("members", StatusCode::BAD_REQUEST, "lore: no user has that handle!"),
+        ("members", StatusCode::BAD_REQUEST, "lorehub: not a role a member can be given"),
+        ("members", StatusCode::FORBIDDEN, "lorehub: managing members needs admin or owner on the repository"),
+        ("members", StatusCode::BAD_REQUEST, "lorehub: no user has that handle!"),
         ("members", StatusCode::CONFLICT, UNKNOWN_HANDLE),
-        ("members/change", StatusCode::FORBIDDEN, "lore: that member's role has actions you do not hold on the repository"),
+        ("members/change", StatusCode::FORBIDDEN, "lorehub: that member's role has actions you do not hold on the repository"),
         ("members/change", StatusCode::BAD_REQUEST, LAST_OWNER),
         ("members/remove", StatusCode::FORBIDDEN, ROLE_NOT_HELD),
         ("members/remove", StatusCode::CONFLICT, ALREADY_MEMBER),
@@ -804,7 +804,7 @@ async fn each_protect_refusal_is_its_banner_on_the_branch_protection_panel_with_
         (StatusCode::BAD_REQUEST, SEVERAL_BRANCHES, r#"Several branches of this repository are named <span class="mono">release-1</span>."#),
         (StatusCode::BAD_REQUEST, MALFORMED_BRANCH, "Type a branch name."),
         // Without a loreserver lore answers Unavailable (I8): the mockup's banner.
-        (StatusCode::SERVICE_UNAVAILABLE, "lore: no loreserver is configured", "Protection is unavailable right now. Try again later."),
+        (StatusCode::SERVICE_UNAVAILABLE, "lorehub: no loreserver is configured", "Protection is unavailable right now. Try again later."),
     ];
     for (status, reason, text) in cases {
         let f = fixture(&["read", "admin", "set-protected"]).await;
@@ -846,18 +846,18 @@ async fn a_protect_or_visibility_write_refused_for_another_reason_is_the_failure
     // The reasons are compared exactly, and each with its own op and status: a refusal for
     // another reason, or one that only resembles a known one, is no banner.
     let cases = [
-        ("protect", StatusCode::BAD_REQUEST, "lore: malformed repository id", StatusCode::INTERNAL_SERVER_ERROR),
+        ("protect", StatusCode::BAD_REQUEST, "lorehub: malformed repository id", StatusCode::INTERNAL_SERVER_ERROR),
         ("protect", StatusCode::BAD_REQUEST, "No branch of this repository has this name", StatusCode::INTERNAL_SERVER_ERROR),
         ("protect", StatusCode::CONFLICT, NO_SUCH_BRANCH, StatusCode::INTERNAL_SERVER_ERROR),
         ("protect", StatusCode::BAD_REQUEST, VISIBILITY_UNCHANGED, StatusCode::INTERNAL_SERVER_ERROR),
-        ("protect", StatusCode::FORBIDDEN, "lore: protecting a branch needs set-protected on the repository",
+        ("protect", StatusCode::FORBIDDEN, "lorehub: protecting a branch needs set-protected on the repository",
          StatusCode::INTERNAL_SERVER_ERROR),
         ("visibility", StatusCode::BAD_REQUEST, VISIBILITY_CHANGED, StatusCode::INTERNAL_SERVER_ERROR),
         ("visibility", StatusCode::CONFLICT, VISIBILITY_UNCHANGED, StatusCode::INTERNAL_SERVER_ERROR),
-        ("visibility", StatusCode::BAD_REQUEST, "Make public is refused: lore's public-viewer role is missing.",
+        ("visibility", StatusCode::BAD_REQUEST, "Make public is refused: lorehub's public-viewer role is missing.",
          StatusCode::INTERNAL_SERVER_ERROR),
         ("visibility", StatusCode::BAD_REQUEST, NO_SUCH_BRANCH, StatusCode::INTERNAL_SERVER_ERROR),
-        ("visibility", StatusCode::FORBIDDEN, "lore: setting a repository's visibility needs owner on the repository",
+        ("visibility", StatusCode::FORBIDDEN, "lorehub: setting a repository's visibility needs owner on the repository",
          StatusCode::INTERNAL_SERVER_ERROR),
         // Only a protect has a banner for Unavailable; a visibility change is the retry page.
         ("visibility", StatusCode::SERVICE_UNAVAILABLE, "down", StatusCode::SERVICE_UNAVAILABLE),

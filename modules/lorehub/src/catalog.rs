@@ -61,10 +61,10 @@ pub(crate) fn role_decls() -> Vec<RoleDecl> {
 }
 
 /// The `/readyz` check that is red until the kind and its roles are declared.
-pub(crate) const READY_CHECK: &str = "lore-catalog";
-/// The `/readyz` check that is red until the resource server is declared; absent when lore
+pub(crate) const READY_CHECK: &str = "lorehub-catalog";
+/// The `/readyz` check that is red until the resource server is declared; absent when lorehub
 /// declares none.
-pub(crate) const SERVER_READY_CHECK: &str = "lore-resource-server";
+pub(crate) const SERVER_READY_CHECK: &str = "lorehub-resource-server";
 pub(crate) const FIRST_BACKOFF: Duration = Duration::from_secs(1);
 pub(crate) const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
@@ -199,16 +199,16 @@ where
         match declare().await {
             Ok(()) => {
                 state.set(Ok(()));
-                tracing::info!(kind = KIND, "lore: {what} declared with authz");
+                tracing::info!(kind = KIND, "lorehub: {what} declared with authz");
                 return;
             }
             Err(e) => {
                 if e.status == Status::Conflict {
-                    tracing::error!(kind = KIND, error = %e, retry_in = ?backoff, "lore: authz refuses the {what}");
+                    tracing::error!(kind = KIND, error = %e, retry_in = ?backoff, "lorehub: authz refuses the {what}");
                 } else {
-                    tracing::warn!(kind = KIND, error = %e, retry_in = ?backoff, "lore: declaring the {what} failed");
+                    tracing::warn!(kind = KIND, error = %e, retry_in = ?backoff, "lorehub: declaring the {what} failed");
                 }
-                state.set(Err(format!("lore {what} not declared: {e}")));
+                state.set(Err(format!("lorehub {what} not declared: {e}")));
             }
         }
         sleep(backoff).await;

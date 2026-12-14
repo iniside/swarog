@@ -467,7 +467,7 @@ async fn readiness_stays_red_while_the_roles_are_undeclared() {
     // one loop for both (not a kind loop that turns it green, then a roles loop) is pinned.
     let during = fake.role_ready.lock().unwrap().clone();
     assert_eq!(during.len(), 2, "one failed call, one retry");
-    assert_eq!(during[0], Err("lore resource kind and roles not declared yet".into()), "red while the roles call is pending, kind already accepted");
+    assert_eq!(during[0], Err("lorehub resource kind and roles not declared yet".into()), "red while the roles call is pending, kind already accepted");
 }
 
 const AUDIENCE: &str = "https://lore.example.com";

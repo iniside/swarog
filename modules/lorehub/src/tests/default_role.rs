@@ -227,7 +227,7 @@ fn role_info(name: &str) -> RoleInfo {
 
 #[tokio::test]
 async fn the_check_stays_red_while_the_role_is_missing() {
-    let state = CatalogState::new("lore default global role not checked yet".into());
+    let state = CatalogState::new("lorehub default global role not checked yet".into());
     let answers = Mutex::new(VecDeque::from([
         Err(Error::unavailable("authz unreachable")),
         Ok(vec![role_info("viewer")]),

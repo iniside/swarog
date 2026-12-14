@@ -208,7 +208,7 @@ pub(crate) fn config_trusting(
         }
         tracing::warn!(
             url = %url,
-            "lore: the bridge dials loreserver over plain http, so its service token crosses the network in clear"
+            "lorehub: the bridge dials loreserver over plain http, so its service token crosses the network in clear"
         );
         None
     };

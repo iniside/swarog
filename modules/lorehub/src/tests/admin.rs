@@ -71,7 +71,7 @@ use std::collections::BTreeMap;
 /// The one provider `init` contributed.
 pub(super) fn provider(ctx: &Context) -> Arc<dyn Provider> {
     let mut providers = ctx.contributions(PROVIDER_SLOT);
-    assert_eq!(providers.len(), 1, "lore contributes one provider");
+    assert_eq!(providers.len(), 1, "lorehub contributes one provider");
     providers.remove(0)
 }
 
@@ -87,7 +87,7 @@ fn unused_access() -> AccessDeps {
 
 fn call(action: &str, input: &[(&str, &str)]) -> InvokeCall {
     InvokeCall {
-        module: "lore".into(),
+        module: "lorehub".into(),
         action: action.into(),
         entity: None,
         input: input.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
@@ -102,7 +102,7 @@ fn call(action: &str, input: &[(&str, &str)]) -> InvokeCall {
 
 fn panel_query(contribution: &str) -> PanelQuery {
     PanelQuery {
-        module: "lore".into(),
+        module: "lorehub".into(),
         contribution: contribution.into(),
         entity: None,
         search: None,
@@ -118,7 +118,7 @@ fn panel_query(contribution: &str) -> PanelQuery {
 #[test]
 fn manifest_lists_the_five_lore_pages() {
     let m = manifest();
-    assert_eq!(m.module, "lore");
+    assert_eq!(m.module, "lorehub");
     assert!(m.writes, "force unlock, protect and create are writes");
     assert_eq!(m.sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [SECTION]);
     let pages: Vec<&str> = m.pages.iter().map(|p| p.id.as_str()).collect();
@@ -312,7 +312,7 @@ async fn new_repository_with_a_refused_token_answers_the_setup_error() {
         .await
         .expect_err("loreserver refuses both tokens");
     assert_eq!(e.status, Status::Unavailable, "{e:?}");
-    assert!(e.msg.starts_with("lore: RepositoryCreate: Unauthenticated"), "{e:?}");
+    assert!(e.msg.starts_with("lorehub: RepositoryCreate: Unauthenticated"), "{e:?}");
     assert!(fake.state.lock().unwrap().created.is_empty());
 }
 
@@ -429,7 +429,7 @@ fn the_tiles_carry_deltas_link_and_spark() {
     assert_eq!((created.value.as_str(), created.period.as_str(), created.tone), ("1 created", "this month", None));
     let stale = tiles[1].delta.as_ref().unwrap();
     assert_eq!((stale.value.as_str(), stale.tone), ("2 stale (> 14 d)", Some(Tone::Warn)));
-    assert_eq!(tiles[1].link, Some(Link::Page { module: "lore".into(), page: LOCKS.into(), params: Default::default() }));
+    assert_eq!(tiles[1].link, Some(Link::Page { module: "lorehub".into(), page: LOCKS.into(), params: Default::default() }));
     assert_eq!(tiles[2].series, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0]);
     assert_eq!(tiles[2].delta, None, "no byte count exists");
     let none = Tiles { stale_locks: 0, ..t };
@@ -1002,7 +1002,7 @@ async fn the_repository_page_reads_a_granted_repository_through_the_provider() {
     let shown: Vec<_> = cells.iter().map(|(k, c)| (k.clone(), c.value.clone())).collect();
     assert_eq!(shown, [(to_hex(&g), name.clone())], "granted repositories only");
 
-    let search = |kind: &str, q: &str| SearchQuery { module: "lore".into(), kind: kind.into(), q: q.into(), limit: 10 };
+    let search = |kind: &str, q: &str| SearchQuery { module: "lorehub".into(), kind: kind.into(), q: q.into(), limit: 10 };
     let hits = hosted.search(search(KIND, &prefix.to_uppercase())).await.unwrap();
     assert_eq!(hits.len(), 1, "the pending repository is no hit: {hits:?}");
     assert_eq!((hits[0].title.as_str(), &hits[0].link), (name.as_str(), &Link::Entity(repo_ref(&g))));
@@ -1070,7 +1070,7 @@ async fn save_protects_or_unprotects_the_named_branch_and_names_the_missing_role
 
 fn prep(action: &str, entity: Option<EntityRef>, item: Option<&str>) -> PrepareCall {
     PrepareCall {
-        module: "lore".into(),
+        module: "lorehub".into(),
         action: action.into(),
         entity,
         item: item.map(Into::into),
@@ -1396,8 +1396,8 @@ async fn force_unlock_of_a_selection_sends_the_held_locks_and_counts_the_rest() 
         fake.state.lock().unwrap().unlocked.clear();
         let out = admin.invoke(invoke_set(action, entity, set.clone())).await.unwrap();
         let InvokeOutcome::Ok { message, reveal: None, redirect: None } = out else { panic!("{action}: {out:?}") };
-        let head = "Unlock confirmed for 1 of 4; 2 already released; 1 failed: Maps/c.umap (lore: the service client \
-                    lore-bridge needs lore's global admin role to force unlock a file";
+        let head = "Unlock confirmed for 1 of 4; 2 already released; 1 failed: Maps/c.umap (lorehub: the service client \
+                    lore-bridge needs lorehub's global admin role to force unlock a file";
         assert!(message.starts_with(head), "{action}: the refusal keeps its role hint: {message}");
         let tail = "). The table updates when the bridge next reconciles.";
         assert!(message.ends_with(tail), "{action}: {message}");
@@ -1473,7 +1473,7 @@ async fn a_selection_unlocks_eight_at_a_time_and_tells_unanswered_from_never_sta
     assert_eq!(kinds, [[true; 8].as_slice(), &[false; 2]].concat(), "the started ones are unknown: {results:?}");
     assert!(results[8..].iter().all(|(_, r)| matches!(r, UnlockResult::NotSent)), "{results:?}");
     let e = bulk_unlock_outcome(11, 1, results).expect_err("nothing answered");
-    let message = "lore: no Unlock confirmed for 11; 1 already released; \
+    let message = "lorehub: no Unlock confirmed for 11; 1 already released; \
                    8 no answer within 8 s, outcome unknown: f0, f1, f2, f3, f4, f5, f6, f7; 2 not sent: f8, f9.";
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, message));
 
@@ -1497,7 +1497,7 @@ async fn a_selection_unlocks_eight_at_a_time_and_tells_unanswered_from_never_sta
 
     let e = bulk_unlock_outcome(2, 0, vec![("a".into(), UnlockResult::NotSent), ("b".into(), UnlockResult::NotSent)])
         .expect_err("nothing sent");
-    let not_sent = "lore: no Unlock confirmed for 2; 2 not sent: a, b.";
+    let not_sent = "lorehub: no Unlock confirmed for 2; 2 not sent: a, b.";
     assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, not_sent));
     let refused = vec![("a".into(), UnlockResult::Released), ("b".into(), UnlockResult::Refused(Error::invalid("bad")))];
     assert_eq!(bulk_unlock_outcome(3, 1, refused).expect_err("refused").msg, "bad", "the first refusal");
@@ -1507,14 +1507,14 @@ async fn a_selection_unlocks_eight_at_a_time_and_tells_unanswered_from_never_sta
         ("c".into(), UnlockResult::NotSent),
     ];
     let e = bulk_unlock_outcome(4, 1, refused_late).expect_err("refused and not sent");
-    assert_eq!(e.msg, "lore: no Unlock confirmed for 4; 2 already released; 1 failed: b (bad); 1 not sent: c.");
+    assert_eq!(e.msg, "lorehub: no Unlock confirmed for 4; 2 already released; 1 failed: b (bad); 1 not sent: c.");
     let refused_twice = vec![
         ("b".into(), UnlockResult::Refused(Error::invalid("bad"))),
         ("c".into(), UnlockResult::Refused(Error::invalid("worse"))),
         ("d".into(), UnlockResult::NotSent),
     ];
     let e = bulk_unlock_outcome(3, 0, refused_twice).expect_err("two refused and not sent");
-    assert_eq!(e.msg, "lore: no Unlock confirmed for 3; 2 failed: b, c (first: bad); 1 not sent: d.");
+    assert_eq!(e.msg, "lorehub: no Unlock confirmed for 3; 2 failed: b, c (first: bad); 1 not sent: d.");
     let released = bulk_unlock_outcome(2, 1, vec![("a".into(), UnlockResult::Released)]).unwrap();
     assert_eq!(released, InvokeOutcome::NoOp { message: ALL_RELEASED.into() });
 }
@@ -2820,7 +2820,7 @@ fn the_events_page_lays_out_its_timeline_and_counts_with_type_links_and_the_even
     assert_eq!(tools[0].then, Then::Link(events_link(None)));
     for (tool, kind) in tools[1..].iter().zip(EVENT_TYPES) {
         let Then::Link(Link::Page { module, page, params }) = &tool.then else { panic!("{:?}", tool.then) };
-        assert_eq!((module.as_str(), page.as_str()), ("lore", EVENTS));
+        assert_eq!((module.as_str(), page.as_str()), ("lorehub", EVENTS));
         assert_eq!(params.get(PARAM_TYPE).map(String::as_str), Some(kind), "{} narrows to its type", tool.id);
     }
     for tool in &tools {
@@ -3146,10 +3146,10 @@ async fn a_health_check_past_its_deadline_draws_a_timeout_row() {
 
 #[test]
 fn a_failed_health_check_names_its_error() {
-    let probe = Probe { answer: Err("lore: /health_check at http://x: refused".into()), took: Duration::from_millis(3) };
+    let probe = Probe { answer: Err("lorehub: /health_check at http://x: refused".into()), took: Duration::from_millis(3) };
     let body = health_body("x", &probe);
     let cells = &table(&body).rows[0].cells;
-    assert_eq!(cells[2].more[0].value, "lore: /health_check at http://x: refused");
+    assert_eq!(cells[2].more[0].value, "lorehub: /health_check at http://x: refused");
     assert_eq!(cells[3].value, "3 ms");
 }
 
@@ -3241,9 +3241,9 @@ fn stream(name: &str, open: bool, opens: usize, last_error: Option<&str>, hints:
 #[test]
 fn the_streams_panel_draws_running_degraded_and_down_rows_by_name() {
     let body = streams_body(vec![
-        stream("b-reopened", true, 3, Some("lore: Subscribe: Unavailable: gone"), 1),
+        stream("b-reopened", true, 3, Some("lorehub: Subscribe: Unavailable: gone"), 1),
         stream("a-open", true, 1, None, 12),
-        stream("c-reopening", false, 1, Some("lore: the Subscribe stream ended"), 0),
+        stream("c-reopening", false, 1, Some("lorehub: the Subscribe stream ended"), 0),
         stream("d-never", false, 0, None, 0),
     ]);
     assert_eq!((body.meta.as_deref(), body.foot.as_deref()), (Some(STREAMS_META), Some(STREAMS_FOOT)));
@@ -3259,9 +3259,9 @@ fn the_streams_panel_draws_running_degraded_and_down_rows_by_name() {
                 "b-reopened",
                 ServiceState::Running,
                 Some("1 event"),
-                Some("reopened 2× since this replica took the lead; last error: lore: Subscribe: Unavailable: gone"),
+                Some("reopened 2× since this replica took the lead; last error: lorehub: Subscribe: Unavailable: gone"),
             ),
-            ("c-reopening", ServiceState::Degraded, Some("0 events"), Some("last error: lore: the Subscribe stream ended")),
+            ("c-reopening", ServiceState::Degraded, Some("0 events"), Some("last error: lorehub: the Subscribe stream ended")),
             ("d-never", ServiceState::Down, Some("0 events"), Some("waiting for its first open")),
         ]
     );

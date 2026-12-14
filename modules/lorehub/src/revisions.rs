@@ -26,7 +26,7 @@ impl LorehubRevisions {
     pub(crate) fn wire(&self, bridge: Option<Arc<Bridge>>) -> anyhow::Result<()> {
         self.bridge
             .set(bridge)
-            .map_err(|_| anyhow::anyhow!("lore.init ran twice"))
+            .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))
     }
 
     fn lore(&self) -> Result<&LoreClient, Error> {
@@ -36,19 +36,19 @@ impl LorehubRevisions {
 
 /// The repository `hex` names, Invalid unless it is 32 lowercase hex characters.
 fn repository_id(hex: &str) -> Result<RepositoryId, Error> {
-    from_hex(hex).ok_or_else(|| Error::invalid("lore: a repository id is 32 lowercase hex characters"))
+    from_hex(hex).ok_or_else(|| Error::invalid("lorehub: a repository id is 32 lowercase hex characters"))
 }
 
 /// The revision `hex` names, Invalid unless it is 64 lowercase hex characters.
 fn revision(what: &str, hex: &str) -> Result<Signature, Error> {
-    hex_array(hex).ok_or_else(|| Error::invalid(format!("lore: {what} is not 64 lowercase hex characters")))
+    hex_array(hex).ok_or_else(|| Error::invalid(format!("lorehub: {what} is not 64 lowercase hex characters")))
 }
 
 #[async_trait]
 impl Revisions for LorehubRevisions {
     async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
         let repository = repository_id(&repository)?;
-        let branch = from_hex(&branch).ok_or_else(|| Error::invalid("lore: a branch id is 32 lowercase hex characters"))?;
+        let branch = from_hex(&branch).ok_or_else(|| Error::invalid("lorehub: a branch id is 32 lowercase hex characters"))?;
         let found = match self.lore()?.branch_get(&repository, &branch).await {
             Ok(Some(found)) => found,
             Ok(None) => return Err(Error::not_found(UNKNOWN_BRANCH)),
@@ -60,7 +60,7 @@ impl Revisions for LorehubRevisions {
             Ok(NONE) => Err(Error::not_found(NO_HEAD)),
             Ok(head) => Ok(BranchHead { name: found.name, head: to_hex(&head) }),
             Err(_) => Err(Error::internal(format!(
-                "lore: loreserver answered a {}-byte head for branch {}",
+                "lorehub: loreserver answered a {}-byte head for branch {}",
                 found.head.len(),
                 to_hex(&branch)
             ))),
@@ -78,7 +78,7 @@ impl Revisions for LorehubRevisions {
         let head = revision("head", &head)?;
         let stop_at = revision("stop_at", &stop_at)?;
         if candidates.len() > MAX_CANDIDATES {
-            return Err(Error::invalid(format!("lore: at most {MAX_CANDIDATES} candidates")));
+            return Err(Error::invalid(format!("lorehub: at most {MAX_CANDIDATES} candidates")));
         }
         let wanted = candidates
             .iter()
@@ -107,7 +107,7 @@ impl Revisions for LorehubRevisions {
         match <[u8; 16]>::try_from(id.as_slice()) {
             Ok(branch) => Ok(Some(DefaultBranch { branch: to_hex(&branch), name })),
             Err(_) => Err(Error::internal(format!(
-                "lore: loreserver answered a {}-byte default branch id for repository {}",
+                "lorehub: loreserver answered a {}-byte default branch id for repository {}",
                 id.len(),
                 to_hex(&repository)
             ))),

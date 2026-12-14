@@ -493,7 +493,7 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
         LorehubAdmin::new(pool, access, None, None, None)
     };
     let call = InvokeCall {
-        module: "lore".to_string(),
+        module: "lorehub".to_string(),
         action: REPOS_CREATE.to_string(),
         entity: None,
         input: BTreeMap::from([("value".to_string(), "a".repeat(len))]),
