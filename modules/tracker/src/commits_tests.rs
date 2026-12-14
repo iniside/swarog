@@ -301,3 +301,25 @@ async fn a_project_whose_registration_is_pending_is_unavailable() {
     sqlx::query("UPDATE tracker.projects SET granted = false WHERE id = $1::uuid").bind(&id).execute(&pool().await).await.unwrap();
     assert_refused(commits(&f, ALICE, &id, Q::default()).await, Status::Unavailable, REGISTRATION_PENDING);
 }
+
+#[tokio::test]
+async fn commits_hydrates_pushed_by_handle_including_none_and_deleted_users() {
+    let f = fixture().await;
+    let (id, _) = setup(&f).await;
+    let pool = pool().await;
+    let missing_user = "00000000-0000-4000-8000-000000000999";
+    // SIG3 -> BOB, SIG2 -> NULL pushed_by, SIG1 -> missing_user.
+    sqlx::query("UPDATE tracker.commits SET pushed_by = NULL WHERE signature = $1").bind(SIG2).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.commits SET pushed_by = $2::uuid WHERE signature = $1")
+        .bind(SIG1)
+        .bind(missing_user)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let page = commits(&f, ALICE, &id, Q::default()).await.unwrap();
+    assert_eq!(sigs(&page), [SIG3, SIG2, SIG1]);
+    assert_eq!(page.commits[0].pushed_by_handle, "Bob#0002");
+    assert_eq!(page.commits[1].pushed_by_handle, "");
+    assert_eq!(page.commits[2].pushed_by_handle, crate::members::UNKNOWN_USER_NAME);
+}

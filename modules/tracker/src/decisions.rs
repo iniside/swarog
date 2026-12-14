@@ -48,7 +48,7 @@ pub(crate) struct DocumentDecision {
 
 pub(crate) const NOT_AN_ITEM: &str = "item: not an item key";
 pub(crate) const FOREIGN_ITEM: &str = "item: not an item of the project";
-pub(crate) const UNKNOWN_TOKEN: &str = "query: only item:KEY-n and decided_by:handle";
+pub(crate) const UNKNOWN_TOKEN: &str = "query: only item:KEY-n, doc:slug and decided_by:handle";
 
 /// The arguments of [`trackerapi::Items::decisions`] after the identity.
 pub(crate) struct ListDecisions {
@@ -58,10 +58,11 @@ pub(crate) struct ListDecisions {
     pub(crate) limit: i64,
 }
 
-/// A parsed `decisions` query: item keys as project keys and numbers, deciders as handles.
+/// A parsed `decisions` query: item keys as project keys and numbers, document slugs, deciders as handles.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct DecisionQuery {
     items: Vec<(String, i64)>,
+    docs: Vec<String>,
     deciders: Vec<String>,
 }
 
@@ -72,6 +73,12 @@ fn parse_query(query: &str) -> Result<DecisionQuery, Error> {
             Some(("item", value)) => {
                 let (project, n) = parse_key(value).ok_or_else(|| Error::invalid(NOT_AN_ITEM))?;
                 parsed.items.push((project.to_string(), n));
+            }
+            Some(("doc", value)) => {
+                if !is_slug(value) {
+                    return Err(Error::invalid(MALFORMED_SLUG));
+                }
+                parsed.docs.push(value.to_string());
             }
             Some(("decided_by", "")) => return Err(Error::invalid("decided_by: a value is needed")),
             Some(("decided_by", value)) if value.len() > MAX_HANDLE_BYTES => {
@@ -226,7 +233,7 @@ impl Projects {
             }
             items.push(n);
         }
-        let filter = DecisionFilter { items, deciders: self.user_ids("decided_by", parsed.deciders).await? };
+        let filter = DecisionFilter { items, docs: parsed.docs, deciders: self.user_ids("decided_by", parsed.deciders).await? };
         let mut rows =
             decision_store::of_project(&self.pipe, &row.id, &filter, before, limit + 1).await.map_err(internal)?;
         let next = if rows.len() as i64 > limit {
@@ -253,7 +260,7 @@ impl Projects {
         if !is_slug(&write.slug) {
             return Err(Error::invalid(MALFORMED_SLUG));
         }
-        let (project, held) = self.project_by_id_or_key(&caller, &write.project).await?;
+        let (project, held) = self.visible(&caller, &write.project).await?;
         if !project.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }

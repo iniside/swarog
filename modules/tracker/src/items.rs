@@ -13,8 +13,10 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Claim, Comment, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail, DocumentPage, DocumentSynced, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
-    MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, RevisionPage, STATE_OPEN, WRITE,
+    check_key, Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail,
+    DocumentPage, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Items, Link, LinkPage, AUTHZ_KIND,
+    MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES, MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES,
+    RevisionPage, STATE_OPEN, WRITE,
 };
 
 use crate::claims::check_token;
@@ -29,8 +31,12 @@ use crate::item_writes::{SetFields, SetState};
 use crate::link_store;
 use crate::links::{comment_of, link_of, LinkWrite};
 use crate::members::UNKNOWN_USER_NAME;
+use crate::query::{check_cursor_cap, decode_ts_cursor, encode_ts_cursor, page_limit};
 use crate::service::{authz, holds, internal, is_project_action, is_uuid, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED};
 use crate::store::ProjectRow;
+
+const COMMENTS_CURSOR_TAG: &str = "comments";
+const LINKS_CURSOR_TAG: &str = "links";
 
 pub(crate) const UNKNOWN_ITEM: &str = "tracker: unknown item";
 pub(crate) const MAY_NOT_WRITE: &str = "tracker: this needs write on the project";
@@ -377,6 +383,22 @@ impl Projects {
         ids.sort();
         ids.dedup();
         let handles = self.handles(ids).await?;
+        let next_comments = if more_comments {
+            comments
+                .first()
+                .map(|c| encode_ts_cursor(&item.id, COMMENTS_CURSOR_TAG, c.created_at_us, &c.id))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let next_links = if more_links {
+            links
+                .last()
+                .map(|l| encode_ts_cursor(&item.id, LINKS_CURSOR_TAG, l.created_at_us, &l.id))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         Ok(ItemDetail {
             item: item_of(item, &handles),
             comments: comments.into_iter().map(|c| comment_of(c, &handles)).collect(),
@@ -385,7 +407,91 @@ impl Projects {
             more_links,
             decisions: decisions.into_iter().map(|d| decision_of(d, &project.key, &handles)).collect(),
             more_decisions,
+            next_comments,
+            next_links,
         })
+    }
+
+    /// One page of `key`'s comments, oldest first within each page while paging from newest to older.
+    pub(crate) async fn item_comments_page(
+        &self,
+        caller: Option<&Principal>,
+        key: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CommentPage, Error> {
+        check_cursor_cap(&cursor)?;
+        let limit = page_limit(limit)?;
+        let (_, _, item) = self.readable_item_to(caller, &key).await?;
+        let before = decode_ts_cursor(&cursor, &item.id, COMMENTS_CURSOR_TAG)?;
+        let mut rows = link_store::comments_page(
+            &self.pipe,
+            &item.id,
+            before.as_ref().map(|(us, id)| (*us, id.as_str())),
+            limit + 1,
+        )
+        .await
+        .map_err(internal)?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next = if has_more {
+            rows.last()
+                .map(|r| encode_ts_cursor(&item.id, COMMENTS_CURSOR_TAG, r.created_at_us, &r.id))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        rows.reverse();
+        let mut ids: Vec<String> = rows.iter().flat_map(|c| [c.author.clone(), c.on_behalf_of.clone()]).flatten().collect();
+        ids.sort();
+        ids.dedup();
+        let handles = self.handles(ids).await?;
+        let comments = rows.into_iter().map(|c| comment_of(c, &handles)).collect();
+        Ok(CommentPage { comments, next })
+    }
+
+    /// One page of `key`'s links (both ways, readable ends only), oldest first.
+    pub(crate) async fn item_links_page(
+        &self,
+        caller: Option<&Principal>,
+        key: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<LinkPage, Error> {
+        check_cursor_cap(&cursor)?;
+        let limit = page_limit(limit)?;
+        let (project, held, item) = self.readable_item_to(caller, &key).await?;
+        let after = decode_ts_cursor(&cursor, &item.id, LINKS_CURSOR_TAG)?;
+        let scope = self.read_scope_to(caller, &held, &project.id).await?;
+        let mut rows = link_store::links_page(
+            &self.pipe,
+            &item.id,
+            &item.key,
+            &scope,
+            after.as_ref().map(|(us, id)| (*us, id.as_str())),
+            limit + 1,
+        )
+        .await
+        .map_err(internal)?;
+        let has_more = rows.len() as i64 > limit;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next = if has_more {
+            rows.last()
+                .map(|r| encode_ts_cursor(&item.id, LINKS_CURSOR_TAG, r.created_at_us, &r.id))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut ids: Vec<String> = rows.iter().flat_map(|l| [l.created_by.clone(), l.on_behalf_of.clone()]).flatten().collect();
+        ids.sort();
+        ids.dedup();
+        let handles = self.handles(ids).await?;
+        let links = rows.into_iter().map(|l| link_of(l, &handles)).collect();
+        Ok(LinkPage { links, next })
     }
 }
 
@@ -467,6 +573,18 @@ impl Items for Projects {
 
     async fn public_item(&self, key: String) -> Result<ItemDetail, Error> {
         self.item_get(None, key).await
+    }
+
+    async fn item_history(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error> {
+        self.item_history_page(Some(&user(&identity)?), key, cursor, limit).await
+    }
+
+    async fn item_comments(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error> {
+        self.item_comments_page(Some(&user(&identity)?), key, cursor, limit).await
+    }
+
+    async fn item_links(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error> {
+        self.item_links_page(Some(&user(&identity)?), key, cursor, limit).await
     }
 
     async fn list_items(

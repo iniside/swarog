@@ -159,10 +159,12 @@ async fn a_documents_commits_join_by_subject_slug_and_task_each_once() {
     assert_eq!(d.model, "m");
     assert!(!d.created_by.is_empty() && d.created_by == d.updated_by, "{d:?}");
     assert_eq!(d.on_behalf_of, "");
-    // The commit read's plan filter: by subject only.
+    // The commit read's plan filter matches both subject slug and step tasks (like getDocument).
     let page = by_plan(&f, &id, "a-plan").await.unwrap();
     let sigs: Vec<char> = page.commits.iter().map(|c| c.signature.chars().next().unwrap()).collect();
-    assert_eq!(sigs, ['3', '2']);
+    assert_eq!(sigs, ['4', '3', '2']);
+    assert_eq!(page.commits[0].pushed_by_handle, "Alice#0001");
+    assert_eq!(detail.commits[0].pushed_by_handle, "Alice#0001");
     assert_refused(by_plan(&f, &id, "A-plan").await, Status::Invalid, MALFORMED_PLAN_FILTER);
 }
 
@@ -249,4 +251,71 @@ async fn a_revisions_limit_over_the_cap_is_the_cap() {
         assert_eq!(page.revisions.len() as i64, MAX_REVISION_PAGE, "limit {limit}");
         assert!(!page.next.is_empty(), "limit {limit}");
     }
+}
+
+#[tokio::test]
+async fn document_summary_aggregates_steps_done_and_total_and_vocabulary_lists_doc_types() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    let empty_doc = ("# Empty\n".to_string(), Vec::new());
+    sync(&f, &id, "no-steps", "research", "Empty", 0, empty_doc).await;
+    let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2", "3"], &[])).await;
+    let k1 = synced.steps[0].key.clone();
+    let k2 = synced.steps[1].key.clone();
+    let items_cap: &dyn Items = &f.projects;
+    let none = String::new;
+    // Mark step 1 done, step 2 in-progress (claim), step 3 stays open.
+    items_cap.set_state(who(ALICE), k1, 1, trackerapi::STATE_DONE.into(), none(), none(), none(), none(), none(), none()).await.unwrap();
+    items_cap.claim(who(ALICE), k2, none(), none(), 0).await.unwrap();
+
+    let page = list(&f, ALICE, "SWG", "", "", String::new(), 0).await.unwrap();
+    let by_slug: std::collections::HashMap<_, _> = page.documents.iter().map(|d| (d.slug.as_str(), d)).collect();
+    assert_eq!((by_slug["a-plan"].steps_total, by_slug["a-plan"].steps_done), (3, 1));
+    assert_eq!((by_slug["no-steps"].steps_total, by_slug["no-steps"].steps_done), (0, 0));
+
+    let voc = trackerapi::User::vocabulary(&f.projects, who(ALICE)).await.unwrap();
+    let dt_names: Vec<&str> = voc.doc_types.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(dt_names, ["plan", "research", "reference"]);
+}
+
+#[tokio::test]
+async fn document_detail_includes_readable_addresses_and_paged_decisions() {
+    let f = fixture().await;
+    let public = f.create(ALICE, "PUB", true).await.unwrap().id;
+    let private = f.create(ALICE, "PRV", false).await.unwrap().id;
+    f.authz.grants(BOB, &public, trackerapi::CONTRIBUTOR_ROLE);
+
+    let mut new_pub = crate::test_support::new_item(&public, "Public addressed");
+    new_pub.distinct_because = "pub addr".into();
+    let pub_item = f.create_item(ALICE, new_pub).await.unwrap();
+    let mut new_priv = crate::test_support::new_item(&private, "Private addressed");
+    new_priv.distinct_because = "priv addr".into();
+    let priv_item = f.create_item(ALICE, new_priv).await.unwrap();
+
+    // Sync document in `public` mentioning both `pub_item` and `priv_item`.
+    let body = format!("# Plan\n\nAddresses {} and {}.\n", pub_item.key, priv_item.key);
+    sync(&f, &public, "a-plan", "plan", "A plan", 0, (body, Vec::new())).await;
+
+    // Record MAX_SHOWN + 1 decisions on the document.
+    let items_cap: &dyn Items = &f.projects;
+    for i in 0..=trackerapi::MAX_SHOWN {
+        items_cap
+            .document_decision(who(ALICE), "PUB".into(), "a-plan".into(), String::new(), format!("d{i}"), String::new(), String::new(), String::new())
+            .await
+            .unwrap();
+    }
+
+    // ALICE sees both addresses; BOB sees only `pub_item`.
+    let alice_doc = get(&f, ALICE, "PUB", "a-plan").await.unwrap();
+    assert_eq!(alice_doc.addresses.len(), 2);
+    let bob_doc = get(&f, BOB, "PUB", "a-plan").await.unwrap();
+    assert_eq!(bob_doc.addresses.len(), 1);
+    assert_eq!(
+        (bob_doc.addresses[0].key.as_str(), bob_doc.addresses[0].title.as_str(), bob_doc.addresses[0].state.as_str()),
+        (pub_item.key.as_str(), "Public addressed", "open")
+    );
+    assert_eq!(bob_doc.decisions.len(), trackerapi::MAX_SHOWN);
+    assert!(bob_doc.more_decisions);
+    assert_eq!(bob_doc.decisions[0].what, "d1");
+    assert_eq!(bob_doc.decisions[trackerapi::MAX_SHOWN - 1].what, format!("d{}", trackerapi::MAX_SHOWN));
 }

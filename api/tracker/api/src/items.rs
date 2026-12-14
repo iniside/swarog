@@ -6,6 +6,8 @@
 // A create names every field of an item, each one a body argument of the op.
 #![allow(clippy::too_many_arguments)]
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
@@ -340,6 +342,9 @@ pub struct CommitSummary {
     pub metadata_read: bool,
     /// When the tracker first stored the commit.
     pub seen_at: String,
+    /// The handle of [`Self::pushed_by`]; empty when none, `"a deleted user"` when deleted.
+    #[serde(default)]
+    pub pushed_by_handle: String,
 }
 
 /// One page of [`Items::commits`].
@@ -423,6 +428,44 @@ pub struct Link {
     pub created_at: String,
 }
 
+/// One page of [`Items::item_comments`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentPage {
+    pub comments: Vec<Comment>,
+    /// The cursor of the next (older) page; empty on the last.
+    pub next: String,
+}
+
+/// One page of [`Items::item_links`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPage {
+    pub links: Vec<Link>,
+    /// The cursor of the next (newer) page; empty on the last.
+    pub next: String,
+}
+
+/// One history row of an item ([`Items::item_history`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemHistoryEntry {
+    pub version: i64,
+    pub actor: String,
+    pub on_behalf_of: String,
+    pub model: String,
+    /// RFC 3339, UTC.
+    pub at: String,
+    pub reason: String,
+    /// Field changes as `[old, new]`, with user, area and readable link targets hydrated.
+    pub changes: BTreeMap<String, Vec<serde_json::Value>>,
+}
+
+/// One page of [`Items::item_history`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemHistoryPage {
+    pub entries: Vec<ItemHistoryEntry>,
+    /// The cursor of the next (older) page; empty on the last.
+    pub next: String,
+}
+
 /// What [`Items::get_item`] answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemDetail {
@@ -440,6 +483,14 @@ pub struct ItemDetail {
     pub decisions: Vec<Decision>,
     /// Older decisions exist.
     pub more_decisions: bool,
+    /// Cursor for the next (older) page of comments via [`Items::item_comments`]; empty when
+    /// [`Self::more_comments`] is false.
+    #[serde(default)]
+    pub next_comments: String,
+    /// Cursor for the next (newer) page of links via [`Items::item_links`]; empty when
+    /// [`Self::more_links`] is false.
+    #[serde(default)]
+    pub next_links: String,
 }
 
 /// An open item (not in [`CLOSED_STATES`]) of the project whose title is close to a new item's title
@@ -526,6 +577,29 @@ pub trait Items: Send + Sync {
            path_args(key = "key"))]
     #[retry_safe]
     async fn public_item(&self, key: String) -> Result<ItemDetail, Error>;
+
+    /// The history entries of item `key`, newest version first; one the caller cannot read is NotFound.
+    /// Paged as at [`Self::list_items`].
+    #[http(verb = "POST", path = "/tracker/items/{key}/history", auth = "user", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn item_history(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error>;
+
+    /// Comments on item `key`, oldest first within each page while paging from newest to older
+    /// (matching [`ItemDetail::comments`] and [`ItemDetail::next_comments`]). One the caller cannot
+    /// read is NotFound. Paged as at [`Self::list_items`].
+    #[http(verb = "POST", path = "/tracker/items/{key}/comments/list", auth = "user", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn item_comments(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error>;
+
+    /// Links of item `key` both ways whose other end the caller can read, oldest first (matching
+    /// [`ItemDetail::links`] and [`ItemDetail::next_links`]); one the caller cannot read is NotFound.
+    /// Paged as at [`Self::list_items`].
+    #[http(verb = "POST", path = "/tracker/items/{key}/links/list", auth = "user", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn item_links(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error>;
 
     /// The items of `project` matching `query`, newest first; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
@@ -620,9 +694,10 @@ pub trait Items: Send + Sync {
         model: String,
     ) -> Result<Decision, Error>;
 
-    /// The decisions on the items and documents of `project`, newest first; a project the caller cannot read is
+    /// The decisions on the items and documents of `project` (its id or its key), newest first; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
-    /// tokens) holds `item:KEY-n` for an item of the project and `decided_by:` a user's handle; every
+    /// tokens) holds `item:KEY-n` for an item of the project, `doc:slug` for a document of the project,
+    /// and `decided_by:` a user's handle; every
     /// token must hold. Any other token, a key of another project or a handle no user has is Invalid
     /// naming it. `limit` is as at [`Self::list_items`] and `cursor` (at most [`MAX_CURSOR_BYTES`]) is
     /// the `next` of the page before; one malformed, of another op or of another project is Invalid.
@@ -782,7 +857,8 @@ pub trait Items: Send + Sync {
     /// [`MAX_TRAILER_VALUE_BYTES`]) and `repository` (32 lowercase hex digits) equal the column;
     /// `task` (an item key) is the item the commit's `Task:` names, and `item` (an item key) an item
     /// whose [`LINK_IMPLEMENTED_BY`] links name the commit; `plan` (a document slug, at most
-    /// [`crate::MAX_SLUG_BYTES`]) is the plan slug of the subject's `(<plan> step <id>)` suffix. A key of another
+    /// [`crate::MAX_SLUG_BYTES`]) matches commits whose subject names `plan` or whose `Task:` is one of
+    /// that document's steps' tasks. A key of another
     /// project, or of no item, matches nothing; a value over its cap or malformed is Invalid. Paged as at
     /// [`Self::list_items`].
     #[http(verb = "POST", path = "/tracker/commits", auth = "user", success = 200)]
@@ -841,7 +917,7 @@ pub trait Items: Send + Sync {
     /// is NotFound): its current body, version, type, status and provenance, every step with its task's key,
     /// title, state and `claimed_for`, and the commits of the project whose subject names the slug as its plan
     /// or whose `Task:` is one of the steps' tasks, each once, newest first, at most [`crate::MAX_DOC_COMMITS`]
-    /// (`more_commits` when there are more; [`Self::commits`] with `plan` reads the rest by subject). A `slug`
+    /// (`more_commits` when there are more; [`Self::commits`] with `plan` reads the rest). A `slug`
     /// outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid before any I/O.
     #[http(verb = "POST", path = "/tracker/projects/{id}/documents/get", auth = "user", success = 200,
            path_args(project = "id"))]

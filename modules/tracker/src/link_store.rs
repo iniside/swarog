@@ -163,11 +163,13 @@ pub(crate) struct CommentRow {
     pub(crate) model: String,
     pub(crate) body: String,
     pub(crate) created_at: String,
+    pub(crate) created_at_us: i64,
 }
 
 /// A link row as `get` shows it: both ends as keys or values, its users as ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LinkRow {
+    pub(crate) id: String,
     pub(crate) from: String,
     pub(crate) kind: String,
     pub(crate) to_kind: String,
@@ -179,18 +181,41 @@ pub(crate) struct LinkRow {
     pub(crate) on_behalf_of_deleted: bool,
     pub(crate) model: String,
     pub(crate) created_at: String,
+    pub(crate) created_at_us: i64,
 }
 
 /// [`MAX_SHOWN`] and one more, to tell whether more exist.
 const SHOWN_LIMIT: i64 = MAX_SHOWN as i64 + 1;
 
-/// The newest [`MAX_SHOWN`] comments of `item`, oldest first, and whether older ones exist.
-pub(crate) async fn comments(pipe: &Pipe, item: &str) -> Result<(Vec<CommentRow>, bool), Error> {
+/// Up to `limit` comments of `item` strictly older than `before`, newest first (caller reverses if needed).
+pub(crate) async fn comments_page(
+    pipe: &Pipe,
+    item: &str,
+    before: Option<(i64, &str)>,
+    limit: i64,
+) -> Result<Vec<CommentRow>, Error> {
+    let (has_cursor, before_us, before_id) = match before {
+        Some((us, id)) => (true, us, id),
+        None => (false, 0, ""),
+    };
     let sql = "SELECT id::text, author::text, on_behalf_of::text, on_behalf_of_deleted, model, body, \
-               tracker.utc_text(created_at) FROM tracker.comments WHERE item_id = $1::uuid \
-               ORDER BY created_at DESC, id DESC LIMIT $2";
-    let rows = pipe.query(sql, &[(&item, Type::TEXT), (&SHOWN_LIMIT, Type::INT8)]).await?;
-    let mut comments: Vec<CommentRow> = rows
+               tracker.utc_text(created_at), (extract(epoch from created_at) * 1000000)::bigint \
+               FROM tracker.comments WHERE item_id = $1::uuid \
+                 AND ($2 = false OR (created_at, id) < ('1970-01-01T00:00:00Z'::timestamptz + ($3::bigint * interval '1 microsecond'), NULLIF($4, '')::uuid)) \
+               ORDER BY created_at DESC, id DESC LIMIT $5";
+    let rows = pipe
+        .query(
+            sql,
+            &[
+                (&item, Type::TEXT),
+                (&has_cursor, Type::BOOL),
+                (&before_us, Type::INT8),
+                (&before_id, Type::TEXT),
+                (&limit, Type::INT8),
+            ],
+        )
+        .await?;
+    Ok(rows
         .iter()
         .map(|row| CommentRow {
             id: row.get(0),
@@ -200,20 +225,36 @@ pub(crate) async fn comments(pipe: &Pipe, item: &str) -> Result<(Vec<CommentRow>
             model: row.get(4),
             body: row.get(5),
             created_at: row.get(6),
+            created_at_us: row.get(7),
         })
-        .collect();
+        .collect())
+}
+
+/// The newest [`MAX_SHOWN`] comments of `item`, oldest first, and whether older ones exist.
+pub(crate) async fn comments(pipe: &Pipe, item: &str) -> Result<(Vec<CommentRow>, bool), Error> {
+    let mut comments = comments_page(pipe, item, None, SHOWN_LIMIT).await?;
     let more = comments.len() > MAX_SHOWN;
     comments.truncate(MAX_SHOWN);
     comments.reverse();
     Ok((comments, more))
 }
 
-/// The links of the item `item` keyed `key`, both ways, whose other end `scope` reads, oldest first, at
-/// most [`MAX_SHOWN`], and whether more such exist. A link to an external value is always shown; an item end
-/// shows as its key, a document end as its slug, read through its project as an item end is.
-pub(crate) async fn links(pipe: &Pipe, item: &str, key: &str, scope: &Scope) -> Result<(Vec<LinkRow>, bool), Error> {
-    let sql = "SELECT from_key, kind, to_kind, to_key, source, coalesce(source_ref, ''), created_by::text, \
-               on_behalf_of::text, on_behalf_of_deleted, model, tracker.utc_text(created_at) FROM ( \
+/// Up to `limit` links of `item` keyed `key`, both ways, whose other end `scope` reads, strictly after `after`, oldest first.
+pub(crate) async fn links_page(
+    pipe: &Pipe,
+    item: &str,
+    key: &str,
+    scope: &Scope,
+    after: Option<(i64, &str)>,
+    limit: i64,
+) -> Result<Vec<LinkRow>, Error> {
+    let (has_cursor, after_us, after_id) = match after {
+        Some((us, id)) => (true, us, id),
+        None => (false, 0, ""),
+    };
+    let sql = "SELECT id::text, from_key, kind, to_kind, to_key, source, coalesce(source_ref, ''), created_by::text, \
+               on_behalf_of::text, on_behalf_of_deleted, model, tracker.utc_text(created_at), \
+               (extract(epoch from created_at) * 1000000)::bigint FROM ( \
                  SELECT l.id, $2::text AS from_key, l.kind, l.to_kind, \
                         CASE l.to_kind WHEN 'item' THEN tp.key || '-' || ti.n WHEN 'document' THEN td.slug \
                              ELSE l.to_id END AS to_key, \
@@ -235,7 +276,9 @@ pub(crate) async fn links(pipe: &Pipe, item: &str, key: &str, scope: &Scope) -> 
                  JOIN tracker.projects fp ON fp.id = coalesce(fi.project_id, fd.project_id) \
                  WHERE l.to_kind = 'item' AND l.to_id = $1 AND l.from_kind IN ('item', 'document') \
                    AND tracker.project_readable(fp.granted, fp.public, fp.id, $3, $4::text[]::uuid[]) \
-               ) shown ORDER BY created_at, id LIMIT $5";
+               ) shown \
+               WHERE ($6 = false OR (created_at, id) > ('1970-01-01T00:00:00Z'::timestamptz + ($7::bigint * interval '1 microsecond'), NULLIF($8, '')::uuid)) \
+               ORDER BY created_at, id LIMIT $5";
     let rows = pipe
         .query(
             sql,
@@ -244,26 +287,38 @@ pub(crate) async fn links(pipe: &Pipe, item: &str, key: &str, scope: &Scope) -> 
                 (&key, Type::TEXT),
                 (&scope.all, Type::BOOL),
                 (&scope.readable, Type::TEXT_ARRAY),
-                (&SHOWN_LIMIT, Type::INT8),
+                (&limit, Type::INT8),
+                (&has_cursor, Type::BOOL),
+                (&after_us, Type::INT8),
+                (&after_id, Type::TEXT),
             ],
         )
         .await?;
-    let mut links: Vec<LinkRow> = rows
+    Ok(rows
         .iter()
         .map(|row| LinkRow {
-            from: row.get(0),
-            kind: row.get(1),
-            to_kind: row.get(2),
-            to: row.get(3),
-            source: row.get(4),
-            source_ref: row.get(5),
-            created_by: row.get(6),
-            on_behalf_of: row.get(7),
-            on_behalf_of_deleted: row.get(8),
-            model: row.get(9),
-            created_at: row.get(10),
+            id: row.get(0),
+            from: row.get(1),
+            kind: row.get(2),
+            to_kind: row.get(3),
+            to: row.get(4),
+            source: row.get(5),
+            source_ref: row.get(6),
+            created_by: row.get(7),
+            on_behalf_of: row.get(8),
+            on_behalf_of_deleted: row.get(9),
+            model: row.get(10),
+            created_at: row.get(11),
+            created_at_us: row.get(12),
         })
-        .collect();
+        .collect())
+}
+
+/// The links of the item `item` keyed `key`, both ways, whose other end `scope` reads, oldest first, at
+/// most [`MAX_SHOWN`], and whether more such exist. A link to an external value is always shown; an item end
+/// shows as its key, a document end as its slug, read through its project as an item end is.
+pub(crate) async fn links(pipe: &Pipe, item: &str, key: &str, scope: &Scope) -> Result<(Vec<LinkRow>, bool), Error> {
+    let mut links = links_page(pipe, item, key, scope, None, SHOWN_LIMIT).await?;
     let more = links.len() > MAX_SHOWN;
     links.truncate(MAX_SHOWN);
     Ok((links, more))

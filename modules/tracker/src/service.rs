@@ -29,6 +29,7 @@ pub(crate) const CONFIRM_MISMATCH: &str = "confirm_key: not the project's key";
 pub(crate) const VISIBILITY_UNCHANGED: &str = "public: equal to shown_public";
 pub(crate) const VISIBILITY_CHANGED: &str = "tracker: the project's visibility changed since it was shown";
 pub(crate) const MALFORMED_REPOSITORY: &str = "repository: 32 lowercase hex digits, or empty";
+pub(crate) const MALFORMED_REPOSITORY_ID: &str = "repository: 32 lowercase hex digits";
 pub(crate) const MALFORMED_SHOWN_REPOSITORY: &str = "shown_repository: 32 lowercase hex digits, or empty";
 pub(crate) const REPOSITORY_UNCHANGED: &str = "repository: equal to shown_repository";
 pub(crate) const REPOSITORY_CHANGED: &str = "tracker: the project's repository changed since it was shown";
@@ -74,9 +75,14 @@ pub(crate) fn authz(e: Error) -> Error {
     e
 }
 
+/// A Lore repository id as its authz resource names it: 32 lowercase hex digits.
+pub(crate) fn is_repository(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// A Lore repository id as its authz resource names it, or empty (no repository).
 pub(crate) fn is_repository_or_empty(id: &str) -> bool {
-    id.is_empty() || (id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    id.is_empty() || is_repository(id)
 }
 
 /// A canonical (lowercase, hyphenated) uuid, the only form a project or area id takes.
@@ -151,16 +157,26 @@ impl Projects {
         self.visible_to(Some(caller), project).await
     }
 
-    /// The row of `project` and what `caller` holds on it, when the caller can read it; NotFound
-    /// otherwise, whether or not the row exists. `None` is the anonymous caller.
-    pub(crate) async fn visible_to(&self, caller: Option<&Principal>, project: &str) -> Result<(ProjectRow, Actions), Error> {
-        if !is_uuid(project) {
+    /// The row of `project` (by id or key) and what `caller` holds on it, when the caller can read it;
+    /// NotFound otherwise, whether or not the row exists. `None` is the anonymous caller.
+    pub(crate) async fn project_by_id_or_key(&self, caller: Option<&Principal>, project: &str) -> Result<(ProjectRow, Actions), Error> {
+        let row = if is_uuid(project) {
+            store::by_id(&self.pipe, project).await.map_err(internal)?
+        } else if check_key(project).is_ok() {
+            store::by_key(&self.pipe, project).await.map_err(internal)?
+        } else {
             return Err(Error::not_found(UNKNOWN_PROJECT));
-        }
-        let Some(row) = store::by_id(&self.pipe, project).await.map_err(internal)? else {
+        };
+        let Some(row) = row else {
             return Err(Error::not_found(UNKNOWN_PROJECT));
         };
         self.readable_to(caller, row).await
+    }
+
+    /// The row of `project` and what `caller` holds on it, when the caller can read it; NotFound
+    /// otherwise, whether or not the row exists. `None` is the anonymous caller.
+    pub(crate) async fn visible_to(&self, caller: Option<&Principal>, project: &str) -> Result<(ProjectRow, Actions), Error> {
+        self.project_by_id_or_key(caller, project).await
     }
 
     /// `row` and what `caller` holds on it, when the caller can read it; NotFound otherwise.
@@ -220,6 +236,18 @@ impl Projects {
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }
+        Ok(project_for(caller, row, &held))
+    }
+
+    /// The granted project linked to `repository` as `caller` reads it; NotFound if unlinked or unreadable.
+    pub(crate) async fn project_by_repo(&self, caller: Option<&Principal>, repository: &str) -> Result<Project, Error> {
+        if !is_repository(repository) {
+            return Err(Error::invalid(MALFORMED_REPOSITORY_ID));
+        }
+        let Some(row) = store::by_repository(&self.pipe, repository).await.map_err(internal)? else {
+            return Err(Error::not_found(UNKNOWN_PROJECT));
+        };
+        let (row, held) = self.readable_to(caller, row).await?;
         Ok(project_for(caller, row, &held))
     }
 
@@ -388,6 +416,11 @@ impl trackerapi::User for Projects {
 
     async fn get(&self, identity: Identity, project_id: String) -> Result<Project, Error> {
         self.one(Some(&user(&identity)?), &project_id).await
+    }
+
+    async fn project_by_repository(&self, identity: Identity, repository: String) -> Result<Project, Error> {
+        let caller = user(&identity)?;
+        self.project_by_repo(Some(&caller), &repository).await
     }
 
     async fn public_projects(&self, cursor: String, limit: i64) -> Result<ProjectPage, Error> {

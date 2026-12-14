@@ -30,6 +30,8 @@ pub(crate) struct DecisionRow {
 pub(crate) struct DecisionFilter {
     /// Item numbers in the project.
     pub(crate) items: Vec<i64>,
+    /// Document slugs in the project.
+    pub(crate) docs: Vec<String>,
     /// User ids.
     pub(crate) deciders: Vec<String>,
 }
@@ -70,6 +72,17 @@ pub(crate) async fn of_item(pipe: &Pipe, item: &str) -> Result<(Vec<DecisionRow>
     Ok((decisions, more))
 }
 
+/// The newest [`MAX_SHOWN`] decisions of `document`, oldest first, and whether older ones exist.
+pub(crate) async fn of_document(pipe: &Pipe, document: &str) -> Result<(Vec<DecisionRow>, bool), Error> {
+    let sql = format!("SELECT {COLUMNS} WHERE d.document_id = $1::uuid ORDER BY d.n DESC LIMIT $2");
+    let rows = pipe.query(&sql, &[(&document, Type::TEXT), (&SHOWN_LIMIT, Type::INT8)]).await?;
+    let mut decisions: Vec<DecisionRow> = rows.iter().map(row_of).collect();
+    let more = decisions.len() > MAX_SHOWN;
+    decisions.truncate(MAX_SHOWN);
+    decisions.reverse();
+    Ok((decisions, more))
+}
+
 /// The decisions of `project` that `filter` keeps below `before`, newest first, at most `limit`.
 pub(crate) async fn of_project(
     pipe: &Pipe,
@@ -80,7 +93,7 @@ pub(crate) async fn of_project(
 ) -> Result<Vec<DecisionRow>, Error> {
     let sql = format!(
         "SELECT {COLUMNS} WHERE d.project_id = $1::uuid AND d.n < $2 AND i.n = ALL($3::int8[]) \
-         AND d.decided_by = ALL($4::text[]::uuid[]) ORDER BY d.n DESC LIMIT $5"
+         AND doc.slug = ALL($4::text[]) AND d.decided_by = ALL($5::text[]::uuid[]) ORDER BY d.n DESC LIMIT $6"
     );
     let rows = pipe
         .query(
@@ -89,6 +102,7 @@ pub(crate) async fn of_project(
                 (&project, Type::TEXT),
                 (&before, Type::INT8),
                 (&filter.items, Type::INT8_ARRAY),
+                (&filter.docs, Type::TEXT_ARRAY),
                 (&filter.deciders, Type::TEXT_ARRAY),
                 (&limit, Type::INT8),
             ],

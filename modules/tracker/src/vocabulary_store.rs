@@ -94,14 +94,23 @@ impl ValueRow {
     }
 }
 
-/// Every value of `kind`, archived ones included, ordered by position, then name.
-pub(crate) async fn values(pipe: &Pipe, kind: Kind) -> Result<Vec<ValueRow>, Error> {
+/// Every value of `table`, archived ones included, ordered by position, then name.
+async fn values_from(pipe: &Pipe, table: &str) -> Result<Vec<ValueRow>, Error> {
     let sql = format!(
-        "SELECT name, description, position, archived, version FROM {} ORDER BY position, name COLLATE \"C\"",
-        kind.table()
+        "SELECT name, description, position, archived, version FROM {table} ORDER BY position, name COLLATE \"C\""
     );
     let rows = pipe.query(&sql, &[]).await?;
     Ok(rows.iter().map(ValueRow::from_row).collect())
+}
+
+/// Every value of `kind`, archived ones included, ordered by position, then name.
+pub(crate) async fn values(pipe: &Pipe, kind: Kind) -> Result<Vec<ValueRow>, Error> {
+    values_from(pipe, kind.table()).await
+}
+
+/// Every document type in `tracker.doc_types`, archived ones included, ordered by position, then name.
+pub(crate) async fn doc_types(pipe: &Pipe) -> Result<Vec<ValueRow>, Error> {
+    values_from(pipe, "tracker.doc_types").await
 }
 
 /// How many items hold each value of `kind`, by value name; a value no item holds is absent. An exact

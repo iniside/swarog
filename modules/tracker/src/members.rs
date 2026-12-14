@@ -17,6 +17,7 @@ use trackerapi::{
 };
 
 use crate::service::{authz, holds, is_project_action, Projects, UNKNOWN_PROJECT};
+use crate::store::ProjectRow;
 
 pub(crate) const MALFORMED_HANDLE: &str = "handle: at most 133 bytes";
 pub(crate) const MALFORMED_USER: &str = "user: 1 to 64 bytes";
@@ -82,6 +83,7 @@ fn member_write(e: Error) -> Error {
 
 /// A member a change or remove acts on, as [`Projects::target`] checked it.
 struct Target {
+    project: String,
     /// The caller's actions on the project.
     held: Actions,
     /// Every role of the kind, as authz stores it.
@@ -90,12 +92,12 @@ struct Target {
 }
 
 impl Projects {
-    /// The caller's actions on a project it administers ([`Projects::administered`]) and every role
+    /// The project row, the caller's actions on it ([`Projects::administered`]) and every role
     /// of the kind as authz stores it.
-    async fn managed(&self, caller: &Principal, project: &str) -> Result<(Actions, Vec<RoleInfo>), Error> {
-        let (_, held) = self.administered(caller, project).await?;
+    async fn managed(&self, caller: &Principal, project: &str) -> Result<(ProjectRow, Actions, Vec<RoleInfo>), Error> {
+        let (row, held) = self.administered(caller, project).await?;
         let roles = self.query.roles(AUTHZ_KIND.into()).await.map_err(authz)?;
-        Ok((held, roles))
+        Ok((row, held, roles))
     }
 
     /// The users holding a role on `project` itself, read across authz's pages.
@@ -127,8 +129,8 @@ impl Projects {
     }
 
     pub(crate) async fn member_list(&self, caller: Principal, project: String) -> Result<Members, Error> {
-        let (held, roles) = self.managed(&caller, &project).await?;
-        let holders = self.user_holders(&project).await?;
+        let (row, held, roles) = self.managed(&caller, &project).await?;
+        let holders = self.user_holders(&row.id).await?;
         let handles = self.handles(holders.iter().map(|h| h.principal.id.clone()).collect()).await?;
         let mut members: Vec<Member> = holders
             .into_iter()
@@ -150,7 +152,7 @@ impl Projects {
         if role.len() > MAX_ROLE_BYTES {
             return Err(Error::invalid(MALFORMED_ROLE));
         }
-        let (held, roles) = self.managed(&caller, &project).await?;
+        let (row, held, roles) = self.managed(&caller, &project).await?;
         let info = offered_role(offered(roles), &role)?;
         if !covers(&held, &info) {
             return Err(Error::forbidden(ROLE_NOT_HELD));
@@ -159,7 +161,7 @@ impl Projects {
             return Err(Error::invalid(UNKNOWN_HANDLE));
         };
         let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
-        let granted = self.write.grant_checked(AUTHZ_KIND.into(), project.clone(), principal, None, role.clone(), None);
+        let granted = self.write.grant_checked(AUTHZ_KIND.into(), row.id.clone(), principal, None, role.clone(), None);
         match granted.await {
             Ok(()) => {}
             Err(e) if e.status == Status::Conflict && e.msg == authzapi::ALREADY_GRANTED => {
@@ -167,7 +169,7 @@ impl Projects {
             }
             Err(e) => return Err(member_write(e)),
         }
-        tracing::info!(project = %project, by = %caller.id, user = %found.user_id, role = %role, "tracker: member added");
+        tracing::info!(project = %row.id, by = %caller.id, user = %found.user_id, role = %role, "tracker: member added");
         Ok(Member { user: found.user_id, handle: found.handle, role })
     }
 
@@ -182,8 +184,8 @@ impl Projects {
         if shown_role.len() > MAX_ROLE_BYTES {
             return Err(Error::invalid(MALFORMED_ROLE));
         }
-        let (held, roles) = self.managed(caller, project).await?;
-        let current = self.user_holders(project).await?.into_iter().find(|h| h.principal.id == user).map(|h| h.role);
+        let (row, held, roles) = self.managed(caller, project).await?;
+        let current = self.user_holders(&row.id).await?.into_iter().find(|h| h.principal.id == user).map(|h| h.role);
         let Some(current) = current.filter(|role| role == shown_role) else {
             return Err(Error::conflict(MEMBER_CHANGED));
         };
@@ -191,7 +193,7 @@ impl Projects {
             return Err(Error::forbidden(MEMBER_ROLE_NOT_HELD));
         }
         let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
-        Ok(Target { held, roles, principal })
+        Ok(Target { project: row.id, held, roles, principal })
     }
 
     pub(crate) async fn member_change(
@@ -213,9 +215,9 @@ impl Projects {
         if role != shown_role {
             let keep = Some(ADMIN.to_string());
             let granted =
-                self.write.grant_checked(AUTHZ_KIND.into(), project.clone(), target.principal, Some(shown_role), role.clone(), keep);
+                self.write.grant_checked(AUTHZ_KIND.into(), target.project.clone(), target.principal, Some(shown_role), role.clone(), keep);
             granted.await.map_err(member_write)?;
-            tracing::info!(project = %project, by = %caller.id, user = %user, role = %role, "tracker: member role changed");
+            tracing::info!(project = %target.project, by = %caller.id, user = %user, role = %role, "tracker: member role changed");
         }
         let handle = self.handles(vec![user.clone()]).await?.remove(&user);
         Ok(Member { user, handle: handle.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()), role })
@@ -224,9 +226,9 @@ impl Projects {
     pub(crate) async fn member_remove(&self, caller: Principal, project: String, user: String, shown_role: String) -> Result<(), Error> {
         let target = self.target(&caller, &project, &user, &shown_role).await?;
         let keep = Some(ADMIN.to_string());
-        let removed = self.write.revoke_checked(AUTHZ_KIND.into(), project.clone(), target.principal, shown_role, keep);
+        let removed = self.write.revoke_checked(AUTHZ_KIND.into(), target.project.clone(), target.principal, shown_role, keep);
         removed.await.map_err(member_write)?;
-        tracing::info!(project = %project, by = %caller.id, user = %user, "tracker: member removed");
+        tracing::info!(project = %target.project, by = %caller.id, user = %user, "tracker: member removed");
         Ok(())
     }
 }

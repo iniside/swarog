@@ -1,0 +1,345 @@
+//! Conformance probes for tracker read, document, decision, and commit ops (split from `conformance.rs`).
+
+use trackerapi::{Items as _, User as _};
+
+use crate::decisions::{DocumentDecision, RecordDecision};
+use crate::documents::SyncDocument;
+use crate::item_writes::SetState;
+
+use super::{filler, invalid, set_state_rejected, NO_ITEM, NO_PROJECT};
+
+/// `Items::commits` of `NO_PROJECT` with the `model`, `agent_type`, `kind` and `cursor` given; every
+/// other filter is empty. Past its guards the op answers NotFound for the project.
+fn commits_rejected(model: String, agent_type: String, kind: String, cursor: String) -> bool {
+    commits_plan_rejected(model, agent_type, kind, String::new(), cursor)
+}
+
+fn commits_plan_rejected(model: String, agent_type: String, kind: String, plan: String, cursor: String) -> bool {
+    invalid(|svc, id| async move {
+        svc.commits(id, NO_PROJECT.into(), String::new(), model, agent_type, kind, String::new(), String::new(), String::new(), plan, cursor, 0)
+            .await
+    })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES` on `plan`, through `Items::commits`.
+#[doc(hidden)]
+pub fn conformance_commits_plan_rejected(len: usize) -> bool {
+    commits_plan_rejected(String::new(), String::new(), String::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `Items::get_document`.
+#[doc(hidden)]
+pub fn conformance_get_document_slug_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.get_document(id, NO_PROJECT.into(), filler(len)).await })
+}
+
+/// `Items::list_documents` of `NO_PROJECT` with the `doc_type`, `query` and `cursor` given.
+fn list_documents_rejected(doc_type: String, query: String, cursor: String) -> bool {
+    invalid(|svc, id| async move { svc.list_documents(id, NO_PROJECT.into(), doc_type, query, cursor, 0).await })
+}
+
+/// `trackerapi::MAX_DOC_TYPE_BYTES`, through `Items::list_documents`.
+#[doc(hidden)]
+pub fn conformance_list_documents_doc_type_rejected(len: usize) -> bool {
+    list_documents_rejected(filler(len), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_QUERY_BYTES`, through `Items::list_documents` (one word).
+#[doc(hidden)]
+pub fn conformance_list_documents_query_rejected(len: usize) -> bool {
+    list_documents_rejected(String::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::list_documents`: only the cap is checked before the
+/// project is read.
+#[doc(hidden)]
+pub fn conformance_list_documents_cursor_rejected(len: usize) -> bool {
+    list_documents_rejected(String::new(), String::new(), filler(len))
+}
+
+/// `Items::document_revisions` of `NO_PROJECT` with the `slug` and `cursor` given.
+fn document_revisions_rejected(slug: String, cursor: String) -> bool {
+    invalid(|svc, id| async move { svc.document_revisions(id, NO_PROJECT.into(), slug, cursor, 0).await })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `Items::document_revisions`.
+#[doc(hidden)]
+pub fn conformance_document_revisions_slug_rejected(len: usize) -> bool {
+    document_revisions_rejected(filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::document_revisions`: only the cap is checked before the
+/// project is read.
+#[doc(hidden)]
+pub fn conformance_document_revisions_cursor_rejected(len: usize) -> bool {
+    document_revisions_rejected("a-plan".into(), filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::commits`.
+#[doc(hidden)]
+pub fn conformance_commits_model_rejected(len: usize) -> bool {
+    commits_rejected(filler(len), String::new(), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_TRAILER_VALUE_BYTES` on `agent_type`, through `Items::commits`.
+#[doc(hidden)]
+pub fn conformance_commits_agent_type_rejected(len: usize) -> bool {
+    commits_rejected(String::new(), filler(len), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_TRAILER_VALUE_BYTES` on `kind`, through `Items::commits`.
+#[doc(hidden)]
+pub fn conformance_commits_kind_rejected(len: usize) -> bool {
+    commits_rejected(String::new(), String::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::commits`: only the cap is checked before the
+/// project is read, so an at-cap filler reaches the project read and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_commits_cursor_rejected(len: usize) -> bool {
+    commits_rejected(String::new(), String::new(), String::new(), filler(len))
+}
+
+/// `Items::sync_document` in `NO_PROJECT` with one field set by `set`; every other field passes its check.
+fn sync_document_rejected(set: impl FnOnce(&mut SyncDocument)) -> bool {
+    let mut d = SyncDocument {
+        project: NO_PROJECT.into(),
+        slug: "a-plan".into(),
+        doc_type: "plan".into(),
+        status: "draft".into(),
+        title: "title".into(),
+        body: String::new(),
+        steps: Vec::new(),
+        expected_version: 0,
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut d);
+    invalid(|svc, id| async move {
+        let SyncDocument { project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model } = d;
+        svc.sync_document(id, project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `Items::sync_document`.
+#[doc(hidden)]
+pub fn conformance_sync_document_slug_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.slug = filler(len))
+}
+
+/// `trackerapi::MAX_TITLE_BYTES`, through `Items::sync_document`.
+#[doc(hidden)]
+pub fn conformance_sync_document_title_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.title = filler(len))
+}
+
+/// `trackerapi::MAX_DOC_BODY_BYTES`, through `Items::sync_document` with no steps.
+#[doc(hidden)]
+pub fn conformance_sync_document_body_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.body = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::sync_document`.
+#[doc(hidden)]
+pub fn conformance_sync_document_model_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.model = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES`, through `Items::sync_document`'s `on_behalf_of`.
+#[doc(hidden)]
+pub fn conformance_sync_document_on_behalf_of_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_TITLE_BYTES` less the `1: ` prefix, through `Items::sync_document` with one step `1`, an
+/// empty text at the start of the body.
+#[doc(hidden)]
+pub fn conformance_sync_document_step_title_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| {
+        d.steps = vec![trackerapi::DocStep { id: "1".into(), key: String::new(), title: filler(len), start: 0, end: 0 }]
+    })
+}
+
+/// `trackerapi::MAX_DOC_STEPS`, through `Items::sync_document` with `len` steps `1`, `2`…, each an empty text at the
+/// start of the body.
+#[doc(hidden)]
+pub fn conformance_sync_document_steps_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| {
+        d.steps = (1..=len)
+            .map(|n| trackerapi::DocStep { id: n.to_string(), key: String::new(), title: "t".into(), start: 0, end: 0 })
+            .collect()
+    })
+}
+
+/// `Items::document_decision` on `NO_PROJECT` with one field set by `set`; every other field passes its cap.
+fn document_decision_rejected(set: impl FnOnce(&mut DocumentDecision)) -> bool {
+    let mut write = DocumentDecision {
+        project: NO_PROJECT.into(),
+        slug: "a-plan".into(),
+        decided_by: String::new(),
+        what: "what".into(),
+        quote: String::new(),
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut write);
+    invalid(|svc, id| async move {
+        let DocumentDecision { project, slug, decided_by, what, quote, on_behalf_of, model } = write;
+        svc.document_decision(id, project, slug, decided_by, what, quote, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_DECISION_BYTES` on `what`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_what_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.what = filler(len))
+}
+
+/// `trackerapi::MAX_DECISION_BYTES` on `quote`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_quote_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.quote = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `decided_by`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_decided_by_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.decided_by = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_on_behalf_of_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES` on `model`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_model_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.model = filler(len))
+}
+
+/// `trackerapi::MAX_SLUG_BYTES` on `slug`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_slug_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.slug = filler(len))
+}
+
+/// `Items::record_decision` on `NO_ITEM` with one field set by `set`; every other field passes its cap.
+fn record_decision_rejected(set: impl FnOnce(&mut RecordDecision)) -> bool {
+    let mut write = RecordDecision {
+        key: NO_ITEM.into(),
+        decided_by: String::new(),
+        what: "what".into(),
+        quote: String::new(),
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut write);
+    invalid(|svc, id| async move {
+        let RecordDecision { key, decided_by, what, quote, on_behalf_of, model } = write;
+        svc.record_decision(id, key, decided_by, what, quote, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_DECISION_BYTES` on `what`, through `Items::record_decision`.
+#[doc(hidden)]
+pub fn conformance_record_decision_what_rejected(len: usize) -> bool {
+    record_decision_rejected(|write| write.what = filler(len))
+}
+
+/// `trackerapi::MAX_DECISION_BYTES` on `quote`, through `Items::record_decision`.
+#[doc(hidden)]
+pub fn conformance_record_decision_quote_rejected(len: usize) -> bool {
+    record_decision_rejected(|write| write.quote = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `decided_by`, through `Items::record_decision`.
+#[doc(hidden)]
+pub fn conformance_record_decision_decided_by_rejected(len: usize) -> bool {
+    record_decision_rejected(|write| write.decided_by = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::record_decision`.
+#[doc(hidden)]
+pub fn conformance_record_decision_on_behalf_of_rejected(len: usize) -> bool {
+    record_decision_rejected(|write| write.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::record_decision`.
+#[doc(hidden)]
+pub fn conformance_record_decision_model_rejected(len: usize) -> bool {
+    record_decision_rejected(|write| write.model = filler(len))
+}
+
+/// `Items::set_state` to open on `NO_ITEM` with a decision and one field set by `set`: whether the
+/// item is leaving needs-decision is known only after the read, so every cap passes the guard.
+fn set_state_decision_rejected(set: impl FnOnce(&mut SetState)) -> bool {
+    set_state_rejected(|write| {
+        write.state = trackerapi::STATE_OPEN.into();
+        write.subject = String::new();
+        write.what = "what".into();
+        set(write);
+    })
+}
+
+/// `trackerapi::MAX_DECISION_BYTES` on `what`, through `Items::set_state`.
+#[doc(hidden)]
+pub fn conformance_set_state_what_rejected(len: usize) -> bool {
+    set_state_decision_rejected(|write| write.what = filler(len))
+}
+
+/// `trackerapi::MAX_DECISION_BYTES` on `quote`, through `Items::set_state`.
+#[doc(hidden)]
+pub fn conformance_set_state_quote_rejected(len: usize) -> bool {
+    set_state_decision_rejected(|write| write.quote = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `decided_by`, through `Items::set_state`.
+#[doc(hidden)]
+pub fn conformance_set_state_decided_by_rejected(len: usize) -> bool {
+    set_state_decision_rejected(|write| write.decided_by = filler(len))
+}
+
+/// `trackerapi::MAX_QUERY_BYTES`, through `Items::decisions`: a word is no decisions token, so the
+/// query is one item key padded with spaces.
+#[doc(hidden)]
+pub fn conformance_decisions_query_rejected(len: usize) -> bool {
+    let query = format!("{:<len$}", "item:AB-1");
+    invalid(|svc, id| async move { svc.decisions(id, NO_PROJECT.into(), query, String::new(), 0).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::decisions`: only the cap is checked before the
+/// project is read, so an at-cap filler reaches `visible` and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_decisions_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.decisions(id, NO_PROJECT.into(), String::new(), filler(len), 0).await })
+}
+
+/// `ID_HEX_BYTES`, through `User::project_by_repository` (the filler is lowercase hex): at the one
+/// admitted length it passes the format check and fails on the dead pool, at any other length Invalid.
+#[doc(hidden)]
+pub fn conformance_project_by_repository_repository_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.project_by_repository(id, filler(len)).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::item_history`: only the cap is checked before the
+/// item is read, so an at-cap filler reaches `readable_item_to` and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_item_history_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.item_history(id, NO_ITEM.into(), filler(len), 0).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::item_comments`: only the cap is checked before the
+/// item is read, so an at-cap filler reaches `readable_item_to` and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_item_comments_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.item_comments(id, NO_ITEM.into(), filler(len), 0).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::item_links`: only the cap is checked before the
+/// item is read, so an at-cap filler reaches `readable_item_to` and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_item_links_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.item_links(id, NO_ITEM.into(), filler(len), 0).await })
+}

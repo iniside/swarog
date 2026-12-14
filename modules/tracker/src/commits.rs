@@ -3,21 +3,19 @@
 //! filter is checked before any I/O, the project is read as `list_items` reads it, and one statement
 //! reads the page. `commit_columns` and [`commit_of`] are shared with the document read (`document_reads.rs`). The cursor carries the project and the last commit's `seq`.
 
-use authzapi::{Actions, Principal};
+use std::collections::HashMap;
+
+use authzapi::Principal;
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
-use trackerapi::{
-    check_key, CommitPage, CommitSummary, LINK_IMPLEMENTED_BY, MAX_TRAILER_VALUE_BYTES, OBJECT_LORE_REVISION,
-};
+use trackerapi::{CommitPage, CommitSummary, LINK_IMPLEMENTED_BY, MAX_TRAILER_VALUE_BYTES, OBJECT_LORE_REVISION};
 
 use crate::documents::is_slug;
-use crate::items::{check_model, parse_key};
+use crate::items::{check_model, parse_key, shown};
 use crate::query::{check_cursor_cap, decode_cursor, encode_cursor, page_limit};
-use crate::service::{
-    internal, is_repository_or_empty, is_uuid, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT,
-};
-use crate::store::{self, ProjectRow};
+use crate::service::{internal, is_repository_or_empty, is_uuid, Projects, REGISTRATION_PENDING};
+use crate::store::ProjectRow;
 
 pub(crate) const MALFORMED_PUSHED_BY: &str = "pushed_by: a canonical lowercase uuid, or empty";
 pub(crate) const MALFORMED_REPOSITORY_FILTER: &str = "repository: 32 lowercase hex digits, or empty";
@@ -85,10 +83,13 @@ const PAGE_SQL: &str = concat!(commit_columns!(), "\
                WHERE i.project_id = $1::uuid AND i.n = $7)) \
          AND ($8 = '' OR c.repository = $8) \
          AND ($9 = 0 OR c.seq < $9) \
-         AND ($13 = '' OR c.plan = $13) \
+         AND ($13 = '' OR c.plan = $13 OR c.task_item IN ( \
+               SELECT s.item_id FROM tracker.documents d \
+               JOIN tracker.document_steps s ON s.document_id = d.id \
+               WHERE d.project_id = $1::uuid AND d.slug = $13)) \
        ORDER BY c.seq DESC LIMIT $10");
 
-/// A row of [`commit_columns`] and its `seq`.
+/// A row of [`commit_columns`] and its `seq` (`pushed_by_handle` stays empty until hydrated).
 pub(crate) fn commit_of(r: &Row) -> Result<(CommitSummary, i64), Error> {
     let trailers: String = r.get(16);
     let trailers: Vec<(String, String)> = serde_json::from_str(&trailers)
@@ -113,25 +114,19 @@ pub(crate) fn commit_of(r: &Row) -> Result<(CommitSummary, i64), Error> {
         trailers,
         metadata_read: r.get(17),
         seen_at: r.get(18),
+        pushed_by_handle: String::new(),
     };
     Ok((commit, r.get(19)))
 }
 
-impl Projects {
-    /// `project` by its id or its key and what the caller holds on it, when the caller reads it; NotFound otherwise.
-    pub(crate) async fn project_by_id_or_key(&self, caller: &Principal, project: &str) -> Result<(ProjectRow, Actions), Error> {
-        if is_uuid(project) {
-            return self.visible(caller, project).await;
-        }
-        if check_key(project).is_err() {
-            return Err(Error::not_found(UNKNOWN_PROJECT));
-        }
-        let Some(row) = store::by_key(&self.pipe, project).await.map_err(internal)? else {
-            return Err(Error::not_found(UNKNOWN_PROJECT));
-        };
-        self.readable_to(Some(caller), row).await
+/// Fills [`CommitSummary::pushed_by_handle`] from `handles`.
+pub(crate) fn hydrate_commit_handles(commits: &mut [CommitSummary], handles: &HashMap<String, String>) {
+    for c in commits {
+        c.pushed_by_handle = shown(handles, &c.pushed_by);
     }
+}
 
+impl Projects {
     pub(crate) async fn commit_page(
         &self,
         caller: Principal,
@@ -157,7 +152,7 @@ impl Projects {
         // Only the cursor's cap is checked before I/O, as at list_items.
         check_cursor_cap(&cursor)?;
         let limit = page_limit(limit)?;
-        let (row, _) = self.project_by_id_or_key(&caller, &project).await?;
+        let (row, _) = self.visible(&caller, &project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }
@@ -195,6 +190,11 @@ impl Projects {
             last = Some(seq);
             commits.push(commit);
         }
+        let mut ids: Vec<String> = commits.iter().filter_map(|c| c.pushed_by.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        let handles = self.handles(ids).await?;
+        hydrate_commit_handles(&mut commits, &handles);
         let next = match last {
             Some(seq) if rows.len() as i64 > limit => encode_cursor(&row.id, seq),
             _ => String::new(),

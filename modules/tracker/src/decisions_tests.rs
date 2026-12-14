@@ -563,3 +563,46 @@ async fn a_document_decision_is_scoped_to_its_project_and_refuses_a_non_member_a
     let total: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.decisions WHERE document_id IS NOT NULL").fetch_one(&pool).await.unwrap();
     assert_eq!(total, 1);
 }
+
+#[tokio::test]
+async fn decisions_doc_filter_and_project_key_lookup() {
+    let f = fixture().await;
+    let swg = project(&f).await;
+    f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
+    document(&f, &swg).await;
+    let other_doc = "# Other\n";
+    items(&f)
+        .sync_document(who(ALICE), "SWG".into(), "b-plan".into(), "plan".into(), "draft".into(), "B".into(), other_doc.into(), Vec::new(), 0, String::new(), String::new())
+        .await
+        .unwrap();
+    let item = waiting(&f, &swg, "t").await;
+    record(&f, BOB, &item, "", "item dec").await.unwrap();
+    document_record(&f, BOB, "SWG", "a-plan", "", "doc a bob").await.unwrap();
+    document_record(&f, CAROL, "SWG", "a-plan", "", "doc a carol").await.unwrap();
+    document_record(&f, BOB, "SWG", "b-plan", "", "doc b bob").await.unwrap();
+
+    // Filter by doc:a-plan using project key "SWG".
+    let a_only = items(&f).decisions(who(BOB), "SWG".into(), "doc:a-plan".into(), String::new(), 0).await.unwrap();
+    let whats: Vec<&str> = a_only.decisions.iter().map(|d| d.what.as_str()).collect();
+    assert_eq!(whats, ["doc a carol", "doc a bob"]);
+
+    // Combine doc:a-plan and decided_by:Bob#0002.
+    let combined = items(&f)
+        .decisions(who(BOB), "SWG".into(), "doc:a-plan decided_by:Bob#0002".into(), String::new(), 0)
+        .await
+        .unwrap();
+    assert_eq!(combined.decisions.len(), 1);
+    assert_eq!(combined.decisions[0].what, "doc a bob");
+
+    // Malformed doc: slug refused pre-I/O even by non-member.
+    assert_refused(
+        items(&f).decisions(who(CAROL), "NOPE".into(), "doc:BadSlug".into(), String::new(), 0).await,
+        Status::Invalid,
+        crate::documents::MALFORMED_SLUG,
+    );
+    assert_refused(
+        items(&f).decisions(who(CAROL), "NOPE".into(), "doc:".into(), String::new(), 0).await,
+        Status::Invalid,
+        crate::documents::MALFORMED_SLUG,
+    );
+}

@@ -41,6 +41,7 @@ mod document_schema;
 mod document_reads;
 mod document_store;
 mod documents;
+mod history_store;
 mod decision_store;
 mod decisions;
 mod item_schema;
@@ -88,6 +89,10 @@ mod areas_tests;
 mod decisions_tests;
 #[cfg(test)]
 mod duplicates_tests;
+#[cfg(test)]
+mod history_tests;
+#[cfg(test)]
+mod item_paging_tests;
 #[cfg(test)]
 mod item_purge_tests;
 #[cfg(test)]

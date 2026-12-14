@@ -133,7 +133,7 @@ fn mention_text(body: &str) -> String {
 impl Projects {
     pub(crate) async fn document_sync(&self, caller: Principal, sync: SyncDocument) -> Result<DocumentSynced, Error> {
         check_sync(&sync)?;
-        let (row, held) = self.project_by_id_or_key(&caller, &sync.project).await?;
+        let (row, held) = self.visible(&caller, &sync.project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }

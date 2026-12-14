@@ -76,6 +76,14 @@ pub struct DocumentStep {
     pub claimed_for: Option<String>,
 }
 
+/// An item addressed by a document (`addresses` link), as [`crate::Items::get_document`] answers it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentAddress {
+    pub key: String,
+    pub title: String,
+    pub state: String,
+}
+
 /// What [`crate::Items::get_document`] answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentDetail {
@@ -86,6 +94,15 @@ pub struct DocumentDetail {
     pub commits: Vec<crate::CommitSummary>,
     /// Older commits exist.
     pub more_commits: bool,
+    /// Readable items this document links to with `addresses`.
+    #[serde(default)]
+    pub addresses: Vec<DocumentAddress>,
+    /// The newest [`crate::MAX_SHOWN`] decisions recorded on this document, oldest first.
+    #[serde(default)]
+    pub decisions: Vec<crate::Decision>,
+    /// Older decisions exist.
+    #[serde(default)]
+    pub more_decisions: bool,
 }
 
 /// A document as [`crate::Items::list_documents`] lists it.
@@ -97,6 +114,10 @@ pub struct DocumentSummary {
     pub title: String,
     pub version: i64,
     pub updated_at: String,
+    #[serde(default)]
+    pub steps_total: i64,
+    #[serde(default)]
+    pub steps_done: i64,
 }
 
 /// One page of [`crate::Items::list_documents`].

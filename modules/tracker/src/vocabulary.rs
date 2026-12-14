@@ -12,14 +12,19 @@ fn value(row: ValueRow) -> VocabularyValue {
 }
 
 impl Projects {
-    /// One statement per kind, so the three lists are not one snapshot: an edit between them
+    /// One statement per kind, so the lists are not one snapshot: an edit between them
     /// shows in the later lists only.
     pub(crate) async fn vocabulary_read(&self) -> Result<Vocabulary, Error> {
         let read = |kind| async move {
             let rows = vocabulary_store::values(&self.pipe, kind).await.map_err(internal)?;
             Ok::<_, Error>(rows.into_iter().map(value).collect::<Vec<_>>())
         };
-        let (types, flags, priorities) = tokio::try_join!(read(Kind::Type), read(Kind::Flag), read(Kind::Priority))?;
-        Ok(Vocabulary { types, flags, priorities })
+        let read_doc_types = async {
+            let rows = vocabulary_store::doc_types(&self.pipe).await.map_err(internal)?;
+            Ok::<_, Error>(rows.into_iter().map(value).collect::<Vec<_>>())
+        };
+        let (types, flags, priorities, doc_types) =
+            tokio::try_join!(read(Kind::Type), read(Kind::Flag), read(Kind::Priority), read_doc_types)?;
+        Ok(Vocabulary { types, flags, priorities, doc_types })
     }
 }

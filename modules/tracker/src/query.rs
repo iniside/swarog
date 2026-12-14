@@ -11,7 +11,10 @@ use trackerapi::{
 };
 
 use crate::items::parse_key;
-use crate::service::{MALFORMED_CURSOR, NEGATIVE_LIMIT};
+use crate::service::{is_uuid, MALFORMED_CURSOR, NEGATIVE_LIMIT};
+
+/// Latest timestamp accepted in a microsecond timestamp cursor (9999-12-31T23:59:59.999999Z).
+const MAX_CURSOR_MICROS: i64 = 253_402_300_799_999_999;
 
 const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
@@ -208,4 +211,49 @@ pub(crate) fn decode_cursor(cursor: &str, project: &str) -> Result<Option<i64>, 
         return Err(Error::invalid(FOREIGN_CURSOR));
     }
     Ok(Some(n))
+}
+
+/// Decodes a cursor encoded as `encode_cursor(&format!("{owner}|{tag}"), n)`.
+pub(crate) fn decode_tagged_cursor(cursor: &str, owner: &str, tag: &str) -> Result<Option<i64>, Error> {
+    let Some((scope, n)) = decode_scoped(cursor)? else {
+        return Ok(None);
+    };
+    if scope == format!("{owner}|{tag}") {
+        return Ok(Some(n));
+    }
+    match scope.strip_suffix(&format!("|{tag}")) {
+        Some(_) => Err(Error::invalid(FOREIGN_CURSOR)),
+        None => Err(Error::invalid(MALFORMED_CURSOR)),
+    }
+}
+
+/// Cursor carrying a microsecond epoch timestamp and row uuid: base64url-no-pad over `"{owner}|{tag}|{ts_us}|{id}"`.
+pub(crate) fn encode_ts_cursor(owner: &str, tag: &str, ts_us: i64, id: &str) -> String {
+    B64.encode(format!("{owner}|{tag}|{ts_us}|{id}"))
+}
+
+/// Decodes a cursor from [`encode_ts_cursor`]; `None` for an empty cursor.
+pub(crate) fn decode_ts_cursor(cursor: &str, owner: &str, tag: &str) -> Result<Option<(i64, String)>, Error> {
+    if cursor.is_empty() {
+        return Ok(None);
+    }
+    check_cursor_cap(cursor)?;
+    let malformed = || Error::invalid(MALFORMED_CURSOR);
+    let raw = B64.decode(cursor).map_err(|_| malformed())?;
+    let text = String::from_utf8(raw).map_err(|_| malformed())?;
+    let mut parts = text.splitn(4, '|');
+    let (Some(got_owner), Some(got_tag), Some(ts_str), Some(id)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return Err(malformed());
+    };
+    if got_tag != tag || !is_uuid(id) {
+        return Err(malformed());
+    }
+    let ts_us: i64 = match ts_str.parse::<i64>() {
+        Ok(us) if (0..=MAX_CURSOR_MICROS).contains(&us) && us.to_string() == ts_str => us,
+        _ => return Err(malformed()),
+    };
+    if got_owner != owner {
+        return Err(Error::invalid(FOREIGN_CURSOR));
+    }
+    Ok(Some((ts_us, id.to_string())))
 }

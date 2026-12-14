@@ -315,3 +315,48 @@ async fn the_sql_readability_rule_agrees_with_the_rust_one() {
         assert_eq!(sql, readable(&row, &held), "granted {granted} public {public} global {global} on it {on_it}");
     }
 }
+
+#[tokio::test]
+async fn projects_accept_key_or_uuid_and_project_by_repository_checks_format_and_visibility() {
+    let f = fixture().await;
+    let swg = f.create(ALICE, "SWG", false).await.unwrap();
+    let pub_proj = f.create(ALICE, "PUB", true).await.unwrap();
+    let pending = f.pending("PND", false).await;
+
+    // Lookup by key and by UUID across User ops.
+    assert_eq!(f.projects.get(who(ALICE), "SWG".into()).await.unwrap(), swg);
+    assert_eq!(f.projects.get(who(ALICE), swg.id.clone()).await.unwrap(), swg);
+    assert_refused(f.projects.get(who(BOB), "SWG".into()).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(f.projects.get(who(BOB), "NOPE".into()).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(f.projects.get(who(BOB), "not-a-key".into()).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_eq!(f.projects.public_project("PUB".into()).await.unwrap().id, pub_proj.id);
+    assert_refused(f.projects.public_project("SWG".into()).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(f.projects.public_project("PND".into()).await, Status::NotFound, UNKNOWN_PROJECT);
+
+    f.projects.set_visibility(who(ALICE), "SWG".into(), true, false).await.unwrap();
+    assert!(f.projects.get(who(BOB), "SWG".into()).await.unwrap().public);
+    f.projects.set_visibility(who(ALICE), "SWG".into(), false, true).await.unwrap();
+
+    // project_by_repository: pre-I/O format refusal even with authz down.
+    *f.authz.down.lock().unwrap() = Some(Error::unavailable("authz down"));
+    for bad in ["", "abc", &"a".repeat(31), &"a".repeat(33), &"A".repeat(32), &"g".repeat(32)] {
+        let err = f.projects.project_by_repository(who(BOB), bad.into()).await.unwrap_err();
+        assert_eq!(err.status, Status::Invalid, "{bad:?}");
+    }
+    *f.authz.down.lock().unwrap() = None;
+
+    let repo_priv = "0123456789abcdef0123456789abcdef";
+    let repo_pub = "fedcba9876543210fedcba9876543210";
+    let repo_unlinked = "11111111111111111111111111111111";
+    f.authz.holds_lore_on(ALICE, repo_priv, &[lorehubapi::OWNER_ACTION]);
+    f.authz.holds_lore_on(ALICE, repo_pub, &[lorehubapi::OWNER_ACTION]);
+    f.projects.set_repository(who(ALICE), "SWG".into(), repo_priv.into(), String::new()).await.unwrap();
+    f.projects.set_repository(who(ALICE), "PUB".into(), repo_pub.into(), String::new()).await.unwrap();
+
+    let found_priv = f.projects.project_by_repository(who(ALICE), repo_priv.into()).await.unwrap();
+    assert_eq!((found_priv.key.as_str(), found_priv.repository.as_str()), ("SWG", repo_priv));
+    assert_refused(f.projects.project_by_repository(who(BOB), repo_priv.into()).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_eq!(f.projects.project_by_repository(who(BOB), repo_pub.into()).await.unwrap().key, "PUB");
+    assert_refused(f.projects.project_by_repository(who(ALICE), repo_unlinked.into()).await, Status::NotFound, UNKNOWN_PROJECT);
+    let _ = pending;
+}

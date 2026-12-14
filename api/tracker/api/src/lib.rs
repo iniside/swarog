@@ -162,13 +162,15 @@ pub struct VocabularyValue {
     pub archived: bool,
 }
 
-/// The answer of [`User::vocabulary`]: every type, flag and priority, archived ones included,
-/// each list ordered by position, then name.
+/// The answer of [`User::vocabulary`]: every type, flag, priority and document type, archived ones
+/// included, each list ordered by position, then name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vocabulary {
     pub types: Vec<VocabularyValue>,
     pub flags: Vec<VocabularyValue>,
     pub priorities: Vec<VocabularyValue>,
+    #[serde(default)]
+    pub doc_types: Vec<VocabularyValue>,
 }
 
 /// The client-facing project capability. Every op is `POST` with its arguments in the body
@@ -195,7 +197,7 @@ pub trait User: Send + Sync {
         public: bool,
     ) -> Result<Project, Error>;
 
-    /// Deletes `project` and drops its authz resource; the caller needs [`ADMIN`] there (else
+    /// Deletes `project` (its id or its key) and drops its authz resource; the caller needs [`ADMIN`] there (else
     /// Forbidden) and `confirm_key` must be its key (else Invalid). A project the caller
     /// cannot read is NotFound.
     #[http(verb = "POST", path = "/tracker/projects/{id}/delete", auth = "user", success = 204,
@@ -211,11 +213,18 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProjectPage, Error>;
 
-    /// `project` as the caller sees it; one the caller cannot read is NotFound.
+    /// `project` (its id or its key) as the caller sees it; one the caller cannot read is NotFound.
     #[http(verb = "POST", path = "/tracker/projects/{id}/get", auth = "user", success = 200,
            path_args(project = "id"))]
     #[retry_safe]
     async fn get(&self, identity: Identity, project: String) -> Result<Project, Error>;
+
+    /// The granted project linked to the Lore repository `repository` (32 lowercase hex digits,
+    /// else Invalid before any I/O), as [`User::get`] answers it; NotFound when no granted project
+    /// links it or the caller cannot read it.
+    #[http(verb = "POST", path = "/tracker/projects/by-repository", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn project_by_repository(&self, identity: Identity, repository: String) -> Result<Project, Error>;
 
     /// One page of the public projects, paged as [`User::list`] pages them for a caller holding
     /// no grant: `actions` and `repository` are empty in every row. A pending project is never listed.
@@ -223,7 +232,7 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn public_projects(&self, cursor: String, limit: i64) -> Result<ProjectPage, Error>;
 
-    /// `project` as [`User::get`] answers it to a caller holding no grant, `actions` and
+    /// `project` (its id or its key) as [`User::get`] answers it to a caller holding no grant, `actions` and
     /// `repository` empty; a private or pending project is NotFound.
     #[http(verb = "POST", path = "/tracker/public/projects/{id}/get", auth = "none", success = 200,
            path_args(project = "id"))]

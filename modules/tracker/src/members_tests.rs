@@ -172,3 +172,18 @@ async fn only_project_actions_of_a_role_are_asked_of_the_granter() {
     assert_eq!(added.role, "lead");
     assert_eq!(f.authz.role_on(CAROL, &id).as_deref(), Some("lead"));
 }
+
+#[tokio::test]
+async fn member_ops_accept_a_project_key() {
+    let f = fixture().await;
+    let id = f.project().await;
+    let added = f.add(ALICE, "SWG", "Bob#0002", VIEWER_ROLE).await.unwrap();
+    assert_eq!(added.role, VIEWER_ROLE);
+    assert_eq!(f.authz.role_on(BOB, &id).as_deref(), Some(VIEWER_ROLE));
+    let listed = f.projects.members(who(ALICE), "SWG".into()).await.unwrap();
+    assert!(listed.members.iter().any(|m| m.user == BOB));
+    let changed = f.change(ALICE, "SWG", BOB, MAINTAINER_ROLE, VIEWER_ROLE).await.unwrap();
+    assert_eq!(changed.role, MAINTAINER_ROLE);
+    f.remove(ALICE, "SWG", BOB, MAINTAINER_ROLE).await.unwrap();
+    assert_eq!(f.authz.role_on(BOB, &id), None);
+}

@@ -91,6 +91,13 @@ pub(crate) async fn by_id(pipe: &Pipe, id: &str) -> Result<Option<ProjectRow>, E
     Ok(row.as_ref().map(ProjectRow::from_row))
 }
 
+/// The granted project linked to `repository` (32 lowercase hex digits); `None` when unlinked or pending.
+pub(crate) async fn by_repository(pipe: &Pipe, repository: &str) -> Result<Option<ProjectRow>, Error> {
+    let sql = format!("SELECT {COLUMNS} FROM tracker.projects WHERE repository = $1 AND granted");
+    let row = pipe.query_opt(&sql, &[(&repository, Type::TEXT)]).await?;
+    Ok(row.as_ref().map(ProjectRow::from_row))
+}
+
 /// Marks the row granted; `None` when it is gone or its registering user is deleted, which
 /// leaves a pending row for the purge sweep.
 pub(crate) async fn mark_granted(pipe: &Pipe, id: &str) -> Result<Option<ProjectRow>, Error> {
