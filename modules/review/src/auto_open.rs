@@ -112,7 +112,7 @@ async fn renew(svc: &Service, row: &AutoOpen) -> Result<bool, Error> {
 async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
     let repository = &row.repository;
     let generation = svc.store.registration_generation(&svc.store.pool, repository).await.map_err(internal)?;
-    let default = match bounded("lore: default_branch", svc.revisions().default_branch(repository.clone())).await {
+    let default = match bounded("lorehub: default_branch", svc.revisions().default_branch(repository.clone())).await {
         Ok(Some(default)) if default.branch != row.source_branch => default,
         Ok(_) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
@@ -122,7 +122,7 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
         return Ok(Outcome::Lost);
     }
     let source = svc.revisions().branch_head(repository.clone(), row.source_branch.clone());
-    let source = match bounded("lore: branch_head", source).await {
+    let source = match bounded("lorehub: branch_head", source).await {
         Ok(source) => source,
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) => return retry(svc, row, e).await,
@@ -130,7 +130,7 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
     if !renew(svc, row).await? {
         return Ok(Outcome::Lost);
     }
-    let target = match bounded("lore: branch_head", svc.revisions().branch_head(repository.clone(), default.branch.clone())).await {
+    let target = match bounded("lorehub: branch_head", svc.revisions().branch_head(repository.clone(), default.branch.clone())).await {
         Ok(target) => target,
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) => return retry(svc, row, e).await,

@@ -7,12 +7,12 @@
 //! directory for handles and lorehub-svc's `lorehubapi::Revisions` for branch heads, each over its
 //! edge; lorehub-svc reads the [`FakeLore`] loreserver with the bridge's service token. Merged
 //! detection is four processes: lorehub-svc's bridge sees the target move in the fake and emits
-//! `lore.branch_pushed` on the durable plane, review-svc's delivery queues a merge check, its
+//! `lorehub.branch_pushed` on the durable plane, review-svc's delivery queues a merge check, its
 //! worker asks lorehub-svc's `merged_heads`, whose ancestry walk reads the fake's `RevisionList`
 //! and decodes the blake3-checked state headers, and review-svc marks the request merged with
 //! `review.merged`. The monolith runs the same pass in-process.
 //!
-//! - [RV1] two users with lore's creator role on a repository the bridge has reconciled: the
+//! - [RV1] two users with lorehub's creator role on a repository the bridge has reconciled: the
 //!   author opens MR1 (feature -> main, the other user its reviewer) and MR2 (other -> main)
 //!   -> 201 each; the rows hold the heads the fake answers over `BranchGet` (source head S1 or
 //!   S2, base head T0), MR1's reviewer is requested, two `review.opened`, and the fake saw
@@ -25,7 +25,7 @@
 //! - [RV4] the author closes and reopens MR2 -> 200 `closed`, then 200 `open`, the row open
 //!   again, one `review.closed` and one `review.reopened` naming MR2.
 //! - [RV5] once the merge checks RV1's creates queued are done (each read main at T0), the fake's
-//!   main moves T0 -> M, a merge revision with parents [T0, S1] -> one `lore.branch_pushed`,
+//!   main moves T0 -> M, a merge revision with parents [T0, S1] -> one `lorehub.branch_pushed`,
 //!   review-svc's `review.branch-pushed.v1` cursor at or past it, then exactly one
 //!   `review.merged` naming MR1 (source head S1, target head M), MR1 merged with `merged_at` set, MR2 still open, the fake saw
 //!   `RevisionList` with a bearer, and the author's `get` through the front door answers MR1 merged. MR2's source
@@ -35,7 +35,7 @@
 //!   T0 has no parents; `modules/lorehub/src/tests/revisions.rs` `the_walk_stops_at_stop_at` covers
 //!   that. The drain before the move makes the delivery the only route to a merge: without it a
 //!   create-queued source re-check still pending at the move would read main at M, walk and mark
-//!   MR1 merged with no `lore.branch_pushed` delivery at all. The cursor only records which leg
+//!   MR1 merged with no `lorehub.branch_pushed` delivery at all. The cursor only records which leg
 //!   failed (no delivery vs. a handler that did nothing); `merged` already implies it.
 //! - [RV6] notifications' `notifications.review-opened.v1` cursor at or past MR1's `review.opened`
 //!   (in the split notifications-svc pulls review-svc's event off the shared log), then the
@@ -49,7 +49,7 @@
 //!   their inbox clean; their `review.commented` row for RV2's comment on MR1 shows the list read
 //!   is the inbox the deliveries write. Both checks wait on the cursor, not on a row appearing: a
 //!   delivery commits its rows in the transaction that moves it, so the counts are final.
-//! - [RV8] a second repository only B reads (never registered with lore, its grant and one open
+//! - [RV8] a second repository only B reads (never registered with lorehub, its grant and one open
 //!   merge request by B seeded by SQL): `review.list` with no repository answers A MR1 and MR2 with
 //!   counts open 1, merged 1 and nothing of that repository, B all three with open 2, merged 1. B's
 //!   answer shows the seeded row is live, so A's is the readability filter and not a fixture no read
@@ -74,7 +74,7 @@
 //! [RV] and [DL16] check green, 442 passed, 36 failed, all expected, no new or stale red):
 //! - the `review.merged` `bus.emit_tx` in `mark_merged` (`modules/review/src/merge_checks.rs`)
 //!   made a no-op: RV5 and RV5m red (`merged=[]` with MR1's row `merged` and MR2 open, one
-//!   `lore.branch_pushed`); RV1-RV4 and DL16 in both topologies green; 440 passed, 38 failed: 36
+//!   `lorehub.branch_pushed`); RV1-RV4 and DL16 in both topologies green; 440 passed, 38 failed: 36
 //!   expected, 2 new, 0 stale.
 //! - (2026-12-03, after the drain and the delivery cursor were added; its green run 442 passed, 36
 //!   failed, all expected) the push delivery `on_branch_pushed` made a no-op, so `track_push_tx`
@@ -114,7 +114,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
-use crate::lore_bridge_checks::{events, hex, id, poll_events, wire_branch, FakeLore, Repo};
+use crate::lorehub_bridge_checks::{events, hex, id, poll_events, wire_branch, FakeLore, Repo};
 use crate::{cursor_at_or_past, friends_call, friends_user, inbox_page, pass_nonce, Ctx, FriendUser, Proof};
 
 /// The authz kind of a Lore repository, whose `read` every review op needs.
@@ -156,7 +156,7 @@ fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
     v.pointer(pointer).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// `[RV1{tag}]`-`[RV11{tag}]` through `front`, the fake answering lore's reads. A fault is ONE
+/// `[RV1{tag}]`-`[RV11{tag}]` through `front`, the fake answering lorehub's reads. A fault is ONE
 /// named failing check, `[RV0{tag}]`.
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front: &str, tag: &str) {
     let nonce = pass_nonce(tag);
@@ -172,7 +172,7 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &F
     }
 }
 
-/// Deletes the repository's review rows and lore grants ([`cleanup_review`]), then the repository;
+/// Deletes the repository's review rows and lorehub grants ([`cleanup_review`]), then the repository;
 /// nothing is emitted.
 async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
     cleanup_review(pool, &hex(repository)).await?;
@@ -185,7 +185,7 @@ async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
 }
 
 /// Deletes repository `repo`'s merge requests (their reviewers, comments and viewed files by
-/// cascade), merge checks and lore grants; nothing is emitted.
+/// cascade), merge checks and lorehub grants; nothing is emitted.
 async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
     for sql in [
         "DELETE FROM review.merge_requests WHERE repository = $1",
@@ -197,7 +197,7 @@ async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
     Ok(())
 }
 
-/// The `[RV8]`-`[RV9]` repository only B reads: never registered with lore (the bridge leaves it
+/// The `[RV8]`-`[RV9]` repository only B reads: never registered with lorehub (the bridge leaves it
 /// alone), its one merge request seeded by SQL under [`UNREAD_TITLE`].
 fn unread_repository(nonce: &str) -> Vec<u8> {
     id(&format!("rv-unread-{nonce}"))
@@ -284,7 +284,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         .bind(CREATOR_ROLE)
         .execute(pool)
         .await
-        .context("grant a user lore's creator role on the repository")?;
+        .context("grant a user lorehub's creator role on the repository")?;
     }
     // The bridge's first reconcile, so main's later move is a push and not a first sighting.
     let created = poll_events(pool, "lorehub.branch_created", &repo, 3).await?;
@@ -292,7 +292,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         bail!("the bridge reconciled {} of the repository's 3 branches", created.len());
     }
 
-    // ---- [RV1] create, both heads read from the fake through lore ---------------------------
+    // ---- [RV1] create, both heads read from the fake through lorehub ------------------------
     let create = |source: &[u8], title: &str, reviewers: Vec<String>| {
         json!({
             "repository": repo, "source_branch": hex(source), "target_branch": hex(&main), "title": title,
@@ -312,7 +312,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let branch_gets = calls(fake, repository, "BranchGet");
     let row = |source: &[u8]| Some((STATE_OPEN.to_string(), hex(source), hex(&t0.0), a.user_id.clone(), false));
     p.check(
-        &format!("[RV1{tag}] the author opens two merge requests into main -> 201 each, rows with the source heads and base head the fake answers over BranchGet, the named reviewer requested, two review.opened, and lore read the heads with a bearer"),
+        &format!("[RV1{tag}] the author opens two merge requests into main -> 201 each, rows with the source heads and base head the fake answers over BranchGet, the named reviewer requested, two review.opened, and lorehub read the heads with a bearer"),
         mr1_code == 201
             && mr2_code == 201
             && mr1_row == row(&s1.0)
@@ -443,7 +443,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let (merged_get_code, merged_view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr1}/get"),
         Some(json!({ "cursor": "", "limit": 0 }))).await?;
     p.check(
-        &format!("[RV5{tag}] the fake's main moves T0 -> M (parents T0, S1) -> one lore.branch_pushed delivered to review.branch-pushed.v1, exactly one review.merged naming MR1 (source S1, target head M), MR1 merged with merged_at, the decoy MR2 (S2) still open, lore walked RevisionList with a bearer, and get through the front door answers merged"),
+        &format!("[RV5{tag}] the fake's main moves T0 -> M (parents T0, S1) -> one lorehub.branch_pushed delivered to review.branch-pushed.v1, exactly one review.merged naming MR1 (source S1, target head M), MR1 merged with merged_at, the decoy MR2 (S2) still open, lorehub walked RevisionList with a bearer, and get through the front door answers merged"),
         pushed.len() == 1
             && text(&pushed[0].1, "/head") == hex(&m.0)
             && delivered == 1
@@ -530,7 +530,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     .bind(CREATOR_ROLE)
     .execute(pool)
     .await
-    .context("grant B lore's creator role on the unreadable repository")?;
+    .context("grant B lorehub's creator role on the unreadable repository")?;
     let hidden: String = sqlx::query_scalar(
         "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, base_head, \
                  title, description, author_id, author_handle, state, draft, labels) \

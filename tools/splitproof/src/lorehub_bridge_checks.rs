@@ -1,28 +1,28 @@
-//! `[LB1]`-`[LB3]` (tag `m` in the monolith): the lore event bridge (lore-event-bridge step 5).
+//! `[LB1]`-`[LB3]` (tag `m` in the monolith): the lorehub event bridge (lore-event-bridge step 5).
 //!
 //! The harness is the loreserver: [`FakeLore`] serves lore-wire's `RevisionService`,
 //! `LockService` and `NotificationService` on loopback h2c at `processctl::PROOF_LORE_GRPC_URL`,
-//! where the `Proof` fleet points lore's bridge, and records every call's partition and bearer. The
+//! where the `Proof` fleet points lorehub's bridge, and records every call's partition and bearer. The
 //! bridge mints its service token as `PROOF_LOREHUB_BRIDGE_CLIENT_ID`, which [`seed_client`] writes
-//! by SQL with lore's creator role as its global role (the [CC4] survivor's pattern; the portal
+//! by SQL with lorehub's creator role as its global role (the [CC4] survivor's pattern; the portal
 //! path is [CC1]'s proof).
 //!
 //! The at-risk path is the split's three crossings: lorehub-svc mints the token from accounts-svc
-//! over its edge (`accounts.service_tokens`), reconciles the fake's state into `lore.*` and emits
+//! over its edge (`accounts.service_tokens`), reconciles the fake's state into `lorehub.*` and emits
 //! on the durable plane in the same transaction, and audit-svc's sinks record the events. The
 //! monolith runs the same pass, every call in-process.
 //!
 //! - [LB1] a granted repository the harness registers by SQL, the fake holding one branch at head
 //!   H1 and no lock: the bridge's sweep picks it up and its first reconcile emits exactly one
-//!   `lore.branch_created` at H1 and no `lore.branch_pushed`; the fake saw `BranchList`, lock
+//!   `lorehub.branch_created` at H1 and no `lorehub.branch_pushed`; the fake saw `BranchList`, lock
 //!   `Query` and `Subscribe` for the repository, each bearer a service token accounts minted for
 //!   the bridge client: `iss` this topology's issuer, `sub` and `client_id` the client, `aud`
 //!   `PROOF_LORE_AUDIENCE`, `is_service_account` true.
 //! - [LB2] the fake's head moves H1 -> H2 (a push the bridge learns from its sweep) -> exactly one
-//!   `lore.branch_pushed` with `previous_head` H1 and `head` H2 (no hint, so no `pushed_by`),
+//!   `lorehub.branch_pushed` with `previous_head` H1 and `head` H2 (no hint, so no `pushed_by`),
 //!   `lorehub.branch_heads` at H2, and audit's sink holds that event: an `audit.log` row of topic
-//!   `lore.branch_pushed` with the event's id and payload.
-//! - [LB3] the same reconcile sees a lock taken -> exactly one `lore.lock_changed` `locked=true`
+//!   `lorehub.branch_pushed` with the event's id and payload.
+//! - [LB3] the same reconcile sees a lock taken -> exactly one `lorehub.lock_changed` `locked=true`
 //!   naming the branch, path, hash and owner, the `lorehub.locks` row, and the `audit.log` row.
 //! - [LB0] / [LB0m] report a fault no check records: a failed database read or write.
 //!
@@ -289,8 +289,8 @@ impl NotificationService for FakeLore {
 }
 
 /// Writes the bridge's client (`client_credentials` only, the secret's digest as accounts stores
-/// it) and its global role on kind `lore`, lore's creator role, in one transaction; a repeat
-/// rewrites both. Fails while kind `lore` has no creator role row, which lore's declaration writes.
+/// it) and its global role on kind `lorehub`, lorehub's creator role, in one transaction; a repeat
+/// rewrites both. Fails while kind `lorehub` has no creator role row, which lorehub's declaration writes.
 pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
     let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(PROOF_LOREHUB_BRIDGE_CLIENT_SECRET.as_bytes()));
     let mut tx = pool.begin().await?;
@@ -306,7 +306,7 @@ pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
     .bind(&digest)
     .execute(&mut *tx)
     .await
-    .context("seed the lore bridge's client")?;
+    .context("seed the lorehub bridge's client")?;
     sqlx::query(
         "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) VALUES ('lorehub', 'client', $1, $2) \
          ON CONFLICT ON CONSTRAINT global_roles_pkey DO UPDATE SET role = EXCLUDED.role",
@@ -315,14 +315,14 @@ pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
     .bind(authzapi::CREATOR_ROLE)
     .execute(&mut *tx)
     .await
-    .context("seed the lore bridge client's global role")?;
+    .context("seed the lorehub bridge client's global role")?;
     tx.commit().await?;
     Ok(())
 }
 
-/// Deletes what [`seed_client`] wrote, the client's global role on kind `lore` and the client
+/// Deletes what [`seed_client`] wrote, the client's global role on kind `lorehub` and the client
 /// (its codes and tokens go with it, by cascade), so a run leaves no client with a known secret
-/// holding lore's creator role on the shared database. Called once after the proof phase, the
+/// holding lorehub's creator role on the shared database. Called once after the proof phase, the
 /// monolith phase needing both rows; best-effort and never fatal, like the wallet knobs' clear:
 /// it runs on the failure path too, and each delete runs whether or not the other failed. An
 /// early return while the fleet starts, before the proof phase, skips it and leaves both rows.
@@ -334,14 +334,14 @@ pub(super) async fn clear_client(pool: &PgPool) {
     .execute(pool)
     .await;
     if let Err(e) = role {
-        println!("[splitproof] WARN: could not delete the lore bridge client's global role: {e}");
+        println!("[splitproof] WARN: could not delete the lorehub bridge client's global role: {e}");
     }
     let client = sqlx::query("DELETE FROM accounts.oidc_clients WHERE client_id = $1")
         .bind(PROOF_LOREHUB_BRIDGE_CLIENT_ID)
         .execute(pool)
         .await;
     if let Err(e) = client {
-        println!("[splitproof] WARN: could not delete the lore bridge's client: {e}");
+        println!("[splitproof] WARN: could not delete the lorehub bridge's client: {e}");
     }
 }
 
@@ -359,7 +359,7 @@ pub(super) async fn assertions(pool: &PgPool, p: &mut Proof, fake: &FakeLore, is
         .map(|_| ())
         .context("delete the pass's repository");
     if let Err(e) = outcome.and(cleanup) {
-        p.check(&format!("[LB0{tag}] the lore bridge pass ran to completion"), false, format!("{e:#}"));
+        p.check(&format!("[LB0{tag}] the lorehub bridge pass ran to completion"), false, format!("{e:#}"));
     }
 }
 
@@ -405,7 +405,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     let tokens: Vec<(bool, String)> = bearers.iter().map(|b| service_token(b, issuer)).collect();
     let want_created = json!({"repository": repo, "branch": hex(&branch), "branch_name": "main", "head": hex(&h1), "pushed_by": null, "seeded": true});
     p.check(
-        &format!("[LB1{tag}] a granted repository registered by SQL, the fake holding branch main at H1 and no lock -> the bridge's first reconcile emits exactly one lore.branch_created at H1 and no lore.branch_pushed; the fake saw BranchList, Query and Subscribe for the repository, every bearer a service token accounts minted for {PROOF_LOREHUB_BRIDGE_CLIENT_ID} (iss {issuer}, aud {PROOF_LORE_AUDIENCE}, is_service_account)"),
+        &format!("[LB1{tag}] a granted repository registered by SQL, the fake holding branch main at H1 and no lock -> the bridge's first reconcile emits exactly one lorehub.branch_created at H1 and no lorehub.branch_pushed; the fake saw BranchList, Query and Subscribe for the repository, every bearer a service token accounts minted for {PROOF_LOREHUB_BRIDGE_CLIENT_ID} (iss {issuer}, aud {PROOF_LORE_AUDIENCE}, is_service_account)"),
         created.len() == 1
             && created[0].1 == want_created
             && pushed_early.is_empty()
@@ -452,7 +452,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     });
     let audit_pushed = audited(pool, "lorehub.branch_pushed", pushed.first()).await?;
     p.check(
-        &format!("[LB2{tag}] the fake's head of main moves H1 -> H2 -> exactly one lore.branch_pushed (previous_head H1, head H2, no pushed_by), lorehub.branch_heads at H2, and audit's sink records it: an audit.log row of topic lore.branch_pushed with the event's id and payload"),
+        &format!("[LB2{tag}] the fake's head of main moves H1 -> H2 -> exactly one lorehub.branch_pushed (previous_head H1, head H2, no pushed_by), lorehub.branch_heads at H2, and audit's sink records it: an audit.log row of topic lorehub.branch_pushed with the event's id and payload"),
         pushed.len() == 1
             && pushed[0].1 == want_pushed
             && head.as_deref() == Some(&h2[..])
@@ -465,7 +465,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     });
     let audit_locked = audited(pool, "lorehub.lock_changed", locked.first()).await?;
     p.check(
-        &format!("[LB3{tag}] the fake holds a lock on {path} -> exactly one lore.lock_changed locked=true naming the branch, path, hash and owner, the lorehub.locks row, and audit's sink records it: an audit.log row of topic lore.lock_changed with the event's id and payload"),
+        &format!("[LB3{tag}] the fake holds a lock on {path} -> exactly one lorehub.lock_changed locked=true naming the branch, path, hash and owner, the lorehub.locks row, and audit's sink records it: an audit.log row of topic lorehub.lock_changed with the event's id and payload"),
         locked.len() == 1
             && locked[0].1 == want_locked
             && lock_row == Some((path.to_string(), owner.clone()))

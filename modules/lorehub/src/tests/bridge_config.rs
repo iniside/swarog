@@ -180,8 +180,8 @@ fn a_partial_bridge_is_refused() {
 fn a_ca_file_or_sweep_without_a_bridge_is_refused() {
     let ca = test_ca("alone");
     let file = TempFile::new("alone-ca.pem", ca.cert.pem().as_bytes());
-    refused(&[(CA_FILE_VAR, file.path().into())], "LORE_GRPC_CA_FILE is set but the lore bridge is not");
-    refused(&[(SWEEP_SECS_VAR, "60".into())], "LOREHUB_BRIDGE_SWEEP_SECS is set but the lore bridge is not");
+    refused(&[(CA_FILE_VAR, file.path().into())], "LORE_GRPC_CA_FILE is set but the lorehub bridge is not");
+    refused(&[(SWEEP_SECS_VAR, "60".into())], "LOREHUB_BRIDGE_SWEEP_SECS is set but the lorehub bridge is not");
 }
 
 #[test]
@@ -290,7 +290,7 @@ pub(super) struct TestCa {
 pub(super) fn test_ca(name: &str) -> TestCa {
     let key = rcgen::KeyPair::generate().unwrap();
     let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-    params.distinguished_name.push(rcgen::DnType::CommonName, format!("lore bridge test CA {name}"));
+    params.distinguished_name.push(rcgen::DnType::CommonName, format!("lorehub bridge test CA {name}"));
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign, rcgen::KeyUsagePurpose::CrlSign];
     let cert = params.self_signed(&key).unwrap();

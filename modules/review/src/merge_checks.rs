@@ -157,7 +157,7 @@ async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: i
             return finish(svc, check, Outcome::Dropped).await;
         }
         Ok(Err(e)) => return retry(svc, check, e).await,
-        Err(_) => return retry(svc, check, Error::unavailable("lore: branch_head timed out")).await,
+        Err(_) => return retry(svc, check, Error::unavailable("lorehub: branch_head timed out")).await,
     };
     if !renew(svc, check).await? {
         return Ok(Outcome::Lost);
@@ -200,7 +200,7 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
                 return finish(svc, check, Outcome::Dropped).await;
             }
             Ok(Err(e)) => return retry(svc, check, e).await,
-            Err(_) => return retry(svc, check, Error::unavailable("lore: branch_head timed out")).await,
+            Err(_) => return retry(svc, check, Error::unavailable("lorehub: branch_head timed out")).await,
         }
     } else {
         check.head.clone()
@@ -225,7 +225,7 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
                 return finish(svc, check, Outcome::Dropped).await;
             }
             Ok(Err(e)) => return retry(svc, check, e).await,
-            Err(_) => return retry(svc, check, Error::unavailable("lore: merged_heads timed out")).await,
+            Err(_) => return retry(svc, check, Error::unavailable("lorehub: merged_heads timed out")).await,
         };
         if !renew(svc, check).await? {
             return Ok(Outcome::Lost);

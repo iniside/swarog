@@ -300,7 +300,7 @@ pub(crate) fn mentioned_handles(body: &str) -> Vec<&str> {
         .collect()
 }
 
-/// An undeclared kind (lore has not declared `lore` with authz yet) is Unavailable like an
+/// An undeclared kind (lorehub has not declared `lorehub` with authz yet) is Unavailable like an
 /// unreachable authz; every other error passes through.
 pub(crate) fn authz_error(e: Error) -> Error {
     if e.status == Status::NotFound {

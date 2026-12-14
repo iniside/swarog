@@ -1,21 +1,21 @@
-//! `[LO1]`-`[LO3e]`: the `lore` resource kind's declaration (lore-skeleton step 3).
+//! `[LO1]`-`[LO3e]`: the `lorehub` resource kind's declaration (lore-skeleton step 3).
 //!
-//! `lore` declares kind `lore` from `start`, retrying until authz accepts it; its `/readyz`
-//! check `lore-catalog` is red until then. In the split the declaration is lorehub-svc's only call
+//! `lorehub` declares kind `lorehub` from `start`, retrying until authz accepts it; its `/readyz`
+//! check `lorehub-catalog` is red until then. In the split the declaration is lorehub-svc's only call
 //! through its authz stub, so lorehub-svc's `/readyz` 200 is the proof that `declare_kind` crossed
 //! lorehub-svc -> authz-svc. A 200 body names no check, so `[LO1]` also reads what the declaration
 //! wrote: the kind's owner, its ten actions and its creator role. The owner and actions are
 //! restated here, not imported from `modules/lorehub`, so a declaration that drifts fails.
 //!
 //! Which red catches a wrong declaration depends on the database. A kind already held by the
-//! right owner answers a wrong owner Conflict: `lore-catalog` stays red and the harness's boot
+//! right owner answers a wrong owner Conflict: `lorehub-catalog` stays red and the harness's boot
 //! gate (`Ctx::wait_healthy`, and the monolith's own `/readyz` wait) fails the run before any
 //! named check. An undeclared kind is created as declared, and a wrong action set from the right
 //! owner is stored over the old one, so the boot is green and `[LO1]` fails on the owner or the
 //! actions.
 //!
 //! `[LO2e]`/`[LO3e]` dial authz-svc's internal edge, the `[AZ1e]` convention, and are
-//! split-only: the monolith hosts no internal edge. They prove authz-svc answers for kind `lore`
+//! split-only: the monolith hosts no internal edge. They prove authz-svc answers for kind `lorehub`
 //! and that its creator role carries the whole catalog. `grant_creator`, `actions`,
 //! `resources_for` and `drop_resource` THROUGH lorehub-svc's stub are not exercised here; Step 6's
 //! split proof drives them.
@@ -30,7 +30,7 @@ use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 const KIND: &str = "lorehub";
 const OWNER: &str = "lorehub";
-/// The catalog `lore` declares (plan decision L2), sorted.
+/// The catalog `lorehub` declares (plan decision L2), sorted.
 pub(super) const ACTIONS: [&str; 10] = [
     "admin",
     "create-repo",
@@ -59,7 +59,7 @@ fn catalog() -> Vec<String> {
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str,
     edge: Option<std::net::SocketAddr>, tag: &str) {
     if let Err(e) = checks(ctx, pool, p, base, front, edge, tag).await {
-        p.check(&format!("[LO0{tag}] the lore catalog pass ran to completion"), false, format!("{e:#}"));
+        p.check(&format!("[LO0{tag}] the lorehub catalog pass ran to completion"), false, format!("{e:#}"));
     }
 }
 
@@ -85,7 +85,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str
             owner == OWNER && sorted(actions.clone()) == catalog() && creator.as_deref() == Some(CREATOR_ROLE)
         });
     p.check(
-        &format!("[LO1{tag}] {base} /readyz 200 (lore-catalog green: declare_kind answered Ok) AND authz.kinds holds kind lore, owner lore, the ten actions, creator role {CREATOR_ROLE} (full_catalog)"),
+        &format!("[LO1{tag}] {base} /readyz 200 (lorehub-catalog green: declare_kind answered Ok) AND authz.kinds holds kind lorehub, owner lorehub, the ten actions, creator role {CREATOR_ROLE} (full_catalog)"),
         status.is_success() && declared && role == Some(true),
         format!("readyz={status} body={body:?} kind={row:?} creator_full_catalog={role:?}"),
     );
@@ -124,12 +124,12 @@ fn lists(value: &Value) -> Option<(Vec<String>, Vec<String>)> {
 async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, user: &str, resource: &str) -> Result<()> {
     let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
 
-    // ---- [LO2e] authz-svc knows kind lore; a fresh user holds nothing on the resource ---
+    // ---- [LO2e] authz-svc knows kind lorehub; a fresh user holds nothing on the resource ---
     // An undeclared kind is NotFound UNKNOWN_KIND; the empty lists are the baseline [LO3e]'s
     // ten are measured against.
     let before = call(client, "authz.actions", json!({"principal": principal, "kind": KIND, "resource": resource})).await?;
     p.check(
-        "[LO2e] authz.actions for kind lore over authz-svc's internal edge, before any grant -> Ok + nothing held",
+        "[LO2e] authz.actions for kind lorehub over authz-svc's internal edge, before any grant -> Ok + nothing held",
         before.0 == "Ok" && lists(&before.2) == Some((vec![], vec![])),
         format!("answer={before:?} resource={resource}"),
     );
@@ -146,7 +146,7 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, user: &st
     .await?;
     let after = call(client, "authz.actions", json!({"principal": principal, "kind": KIND, "resource": resource})).await?;
     p.check(
-        "[LO3e] authz.grantCreator on kind lore then authz.actions over authz-svc's internal edge -> Ok, a creator grant row, and the resource answer is all ten catalog actions",
+        "[LO3e] authz.grantCreator on kind lorehub then authz.actions over authz-svc's internal edge -> Ok, a creator grant row, and the resource answer is all ten catalog actions",
         granted.0 == "Ok" && row.as_deref() == Some(CREATOR_ROLE) && after.0 == "Ok" && lists(&after.2) == Some((vec![], catalog())),
         format!("grant={granted:?} row={row:?} actions={after:?} resource={resource}"),
     );

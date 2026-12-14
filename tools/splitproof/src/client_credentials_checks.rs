@@ -12,7 +12,7 @@
 //! every call in-process.
 //!
 //! - [CC1] a confidential client created through the portal with only `client_credentials` (its
-//!   secret read off the one-shot reveal) is given lore's creator role as its global role from the
+//!   secret read off the one-shot reveal) is given lorehub's creator role as its global role from the
 //!   authz page's Global tab, by its client id -> 303 `Global role set for <display name>` and the
 //!   `authz.global_roles` row (`principal_kind` `client`). Its grant naming `audience`
 //!   `PROOF_LORE_AUDIENCE` -> 200, a Bearer `at+jwt` living 15 minutes and no refresh token, whose
@@ -64,7 +64,7 @@ use sqlx::PgPool;
 use crate::accounts_admin_checks::toast;
 use crate::apikeys_admin_checks::{fetch, patient};
 use crate::characters_admin_checks::{attr_values, cut, text};
-use crate::lore_checks::ACTIONS;
+use crate::lorehub_checks::ACTIONS;
 use crate::oidc_code_checks::{count, create_client, jwt_parts, post_form, s, Auth, TOKEN};
 use crate::{cursor_at_or_past, extract_form_fields, first_purge_fire_after, pass_nonce, poll_count, poll_swept, Ctx, Proof};
 
@@ -77,7 +77,7 @@ const RESOURCE_WILDCARD: &str = "urc-*";
 const CREATE_REPO: &str = "create-repo";
 /// The accounts clients page, the delete's `_return`.
 const CLIENTS_PAGE: &str = "/admin/p/accounts/clients";
-/// lore's Global tab as the entity page slots it, and the tab the set returns to.
+/// lorehub's Global tab as the entity page slots it, and the tab the set returns to.
 const GLOBAL_PANEL: &str = "/admin/_panel/authz/authzkind.global?entity=authzkind%3Alorehub";
 const GLOBAL_TAB: &str = "/admin/e/authzkind/lorehub?tab=global";
 /// Every claim of a service token, sorted: no `sid`, no `preferred_username`.
@@ -93,7 +93,7 @@ struct ServiceClient {
 
 /// `[CC1{tag}]`-`[CC4{tag}]` through `front` (gateway-svc in the split, the monolith in parity),
 /// the portal through `admin`'s session. A transport or setup error is ONE named failing check,
-/// `[CC0{tag}]`. The pass's client global roles on lore (the survivor's, and the service client's
+/// `[CC0{tag}]`. The pass's client global roles on lorehub (the survivor's, and the service client's
 /// when [CC4] never swept it) are deleted whether or not it completed.
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) {
     let nonce = pass_nonce(tag);
@@ -135,7 +135,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let want = json!([{ "resource_id": RESOURCE_WILDCARD, "permission": token_actions() }]);
     let (minted, detail) = service_token(code, &body, &service.id, &want);
     p.check(
-        &format!("[CC1{tag}] a confidential client given lore's creator role on the authz Global tab by its client id -> 303 and the client's authz.global_roles row; its client_credentials grant for audience {PROOF_LORE_AUDIENCE} -> 200, a 15-minute Bearer at+jwt, no refresh token, claims exactly iss sub aud iat exp client_id is_service_account resources root_domains: sub and client_id the client, is_service_account true, root_domains [{PROOF_LORE_ROOT_DOMAINS}], resources [{RESOURCE_WILDCARD}: the eight actions, no {CREATE_REPO}]"),
+        &format!("[CC1{tag}] a confidential client given lorehub's creator role on the authz Global tab by its client id -> 303 and the client's authz.global_roles row; its client_credentials grant for audience {PROOF_LORE_AUDIENCE} -> 200, a 15-minute Bearer at+jwt, no refresh token, claims exactly iss sub aud iat exp client_id is_service_account resources root_domains: sub and client_id the client, is_service_account true, root_domains [{PROOF_LORE_ROOT_DOMAINS}], resources [{RESOURCE_WILDCARD}: the eight actions, no {CREATE_REPO}]"),
         set == (303, format!("Global role set for {}", service.display)) && role.as_deref() == Some(CREATOR_ROLE) && minted,
         format!("set={set:?} role={role:?} {detail}"),
     );
@@ -155,7 +155,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // ---- [CC3] a client holding no role --------------------------------------------------------
     let (code, body) = grant(ctx, front, &roleless, ("audience", PROOF_LORE_AUDIENCE)).await?;
     p.check(
-        &format!("[CC3{tag}] a confidential client with client_credentials holding no role on lore -> 400 access_denied and no token"),
+        &format!("[CC3{tag}] a confidential client with client_credentials holding no role on lorehub -> 400 access_denied and no token"),
         code == 400 && s(&body, "error") == "access_denied" && s(&body, "access_token").is_empty(),
         format!("token={code} error={:?} token_minted={} client={}", s(&body, "error"), !s(&body, "access_token").is_empty(), roleless.id),
     );
@@ -241,7 +241,7 @@ async fn service_client(admin: &reqwest::Client, front: &str, pool: &PgPool, dis
     }
 }
 
-/// Sets lore's creator role as `client_id`'s global role from the Global tab's tool, as the
+/// Sets lorehub's creator role as `client_id`'s global role from the Global tab's tool, as the
 /// browser does; answers (status, toast).
 async fn set_global_creator(admin: &reqwest::Client, front: &str, client_id: &str) -> Result<(u16, String)> {
     let (code, global) = fetch(admin, &format!("{front}{GLOBAL_PANEL}")).await?;
@@ -249,7 +249,7 @@ async fn set_global_creator(admin: &reqwest::Client, front: &str, client_id: &st
         .into_iter()
         .find(|u| u.starts_with("/admin/_action/authz/global.set?") && u.contains("entity=authzkind%3Alorehub"))
     else {
-        bail!("no authz/global.set tool on lore's Global tab: status {code}: {}", cut(&text(&global)));
+        bail!("no authz/global.set tool on lorehub's Global tab: status {code}: {}", cut(&text(&global)));
     };
     invoke(admin, front, &opener, "authz/global.set", GLOBAL_TAB, &[("client", client_id), ("role", CREATOR_ROLE)]).await
 }
@@ -338,7 +338,7 @@ async fn client_rows(pool: &PgPool, client_id: &str) -> Result<i64> {
     .await
 }
 
-/// The eight actions a Lore token may carry, sorted: lore's catalog without `create-repo`.
+/// The eight actions a Lore token may carry, sorted: lorehub's catalog without `create-repo`.
 fn token_actions() -> Vec<String> {
     let mut actions: Vec<String> = ACTIONS.iter().filter(|a| **a != CREATE_REPO).map(|a| a.to_string()).collect();
     actions.sort();

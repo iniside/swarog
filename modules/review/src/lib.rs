@@ -1,6 +1,6 @@
 //! `review` — merge requests between two branches of a Lore repository: their reviewers,
 //! comments and viewed files. Every op asks `authzapi::AuthzQuery` for `read` on the
-//! repository (authz kind `lore`), and `list` without one for every repository the caller reads; a
+//! repository (authz kind `lorehub`), and `list` without one for every repository the caller reads; a
 //! merge request in a repository the caller cannot read is NotFound and absent from every list.
 //! `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source

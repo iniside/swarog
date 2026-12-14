@@ -236,8 +236,8 @@ impl Projects {
         Ok((row, held))
     }
 
-    /// `caller` itself (an agent by its own grants) holds lore's admin or owner on `repository`,
-    /// global or on it, else Forbidden. authz without the lore kind (lore never booted against it)
+    /// `caller` itself (an agent by its own grants) holds lorehub's admin or owner on `repository`,
+    /// global or on it, else Forbidden. authz without the lorehub kind (lorehub never booted against it)
     /// is Unavailable; every other authz error passes through.
     async fn may_link(&self, caller: Principal, repository: &str) -> Result<(), Error> {
         let held = self

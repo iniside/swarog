@@ -1,6 +1,6 @@
 //! The default global role: with `LOREHUB_DEFAULT_GLOBAL_ROLE` set, a user who registers with a
 //! non-guest identity (`user.registered`) and a guest who gains one (`user.promoted`) each
-//! receive that global role on kind `lore`, written by two durable subscriptions through authz's
+//! receive that global role on kind `lorehub`, written by two durable subscriptions through authz's
 //! checked global grant expecting no global role. A user who already holds a global role there,
 //! any one, keeps it, so a redelivery writes nothing. Both subscriptions start `AfterRegistration`:
 //! no existing account is backfilled. Unset, they still run and grant nothing.
@@ -21,7 +21,7 @@ use opsapi::{Error, Status};
 
 use crate::catalog::{CatalogState, FIRST_BACKOFF, KIND, MAX_BACKOFF};
 
-/// The global role every non-guest user receives on kind `lore`; optional, blank = unset.
+/// The global role every non-guest user receives on kind `lorehub`; optional, blank = unset.
 pub(crate) const ROLE_VAR: &str = "LOREHUB_DEFAULT_GLOBAL_ROLE";
 /// The `/readyz` check that is red while the configured role is not declared on kind `lorehub`;
 /// absent when none is configured.
@@ -41,7 +41,7 @@ pub(crate) const PROMOTED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
 
 /// The role read from [`ROLE_VAR`] through `env`: `None` when it is unset or blank, an error when
 /// it is not UTF-8 or not a role name authz accepts (`authzapi::check_name`). Only its format is
-/// checked here; whether kind `lore` declares it is [`check_until_declared`]'s.
+/// checked here; whether kind `lorehub` declares it is [`check_until_declared`]'s.
 pub(crate) fn configured(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<String>> {
     let Some(raw) = env(ROLE_VAR) else {
         return Ok(None);
@@ -113,7 +113,7 @@ impl DefaultRole {
     }
 }
 
-/// Asks `roles` (kind `lore`'s roles) until they hold `role`, keeping `state` red until then and
+/// Asks `roles` (kind `lorehub`'s roles) until they hold `role`, keeping `state` red until then and
 /// waiting `sleep(backoff)` after each miss or failure; the backoff doubles from
 /// [`FIRST_BACKOFF`] up to [`MAX_BACKOFF`]. An operator who adds the role turns it green.
 pub(crate) async fn check_until_declared<R, RF, S, F>(role: &str, state: &CatalogState, mut roles: R, mut sleep: S)

@@ -11,7 +11,7 @@ const ROLE: &str = "developer";
 /// One `grant_global_checked` call: kind, principal, expected, role.
 type GlobalCall = (String, Principal, Option<String>, String);
 
-/// An `AuthzWrite` keeping global roles on kind `lore` by user id, as authz's checked global
+/// An `AuthzWrite` keeping global roles on kind `lorehub` by user id, as authz's checked global
 /// grant does, over the declared role names `declared`. `fails`, when set, answers every call.
 struct FakeGlobal {
     declared: Vec<String>,

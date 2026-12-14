@@ -129,7 +129,7 @@
         // Visibility panel first (state via ?vis=public|not-configured|missing|managed; default private), then the holders table. The anonymous client never shows as a holder.
         const vq = P.vis || q.get("vis") || "private";
         const visMeta = vq === "public" ? "public" : vq === "private" ? "private" : "";
-        const visNote = { "not-configured": `${icon("info")} Anonymous browsing is not configured: <span class="mono">LORE_PUBLIC_CLIENT_ID</span> is unset on the lore module, so every repository stays private.`, missing: `${icon("alert")} Anonymous client missing: the configured client no longer exists in accounts. Deleting the anonymous client makes every public repository private. Recreate the client, set <span class="mono">LORE_PUBLIC_CLIENT_ID</span> and make repositories public again.` };
+        const visNote = { "not-configured": `${icon("info")} Anonymous browsing is not configured: <span class="mono">LOREHUB_PUBLIC_CLIENT_ID</span> is unset on the lorehub module, so every repository stays private.`, missing: `${icon("alert")} Anonymous client missing: the configured client no longer exists in accounts. Deleting the anonymous client makes every public repository private. Recreate the client, set <span class="mono">LOREHUB_PUBLIC_CLIENT_ID</span> and make repositories public again.` };
         const visPanel = visNote[vq]
           ? panel({ c: { module: "lorehub", point: "entity.repository.tab", prim: "Form" }, title: "Visibility", banner: `<div class="banner ${vq === "missing" ? "warn" : "info"}">${visNote[vq]}</div>`, body: "" , flush: true })
           : panel({ c: { module: "lorehub", point: "entity.repository.tab", prim: "Form" }, title: "Visibility", meta: visMeta, state: vq === "managed" ? "readonly" : "ok",

@@ -182,7 +182,7 @@ pub(crate) fn config_trusting(
         for (name, set) in [(CA_FILE_VAR, anchor.is_some()), (SWEEP_SECS_VAR, sweep.is_some())] {
             if set {
                 anyhow::bail!(
-                    "{name} is set but the lore bridge is not: it needs {GRPC_URL_VAR}, {CLIENT_ID_VAR} and {CLIENT_SECRET_VAR}"
+                    "{name} is set but the lorehub bridge is not: it needs {GRPC_URL_VAR}, {CLIENT_ID_VAR} and {CLIENT_SECRET_VAR}"
                 );
             }
         }
@@ -190,7 +190,7 @@ pub(crate) fn config_trusting(
     };
     let Some(server) = server else {
         anyhow::bail!(
-            "{first_set} is set but {AUDIENCE_VAR} is not: the lore bridge's service token is minted for lore's audience"
+            "{first_set} is set but {AUDIENCE_VAR} is not: the lorehub bridge's service token is minted for lore's audience"
         );
     };
     let missing: Vec<&str> = trio.iter().filter(|(_, set)| !*set).map(|(name, _)| *name).collect();

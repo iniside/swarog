@@ -1,4 +1,4 @@
-//! `[LU1]`-`[LU8]` (tag `m` in the monolith): Lore's `user_url`, the `lore.user.v1` gRPC services lore
+//! `[LU1]`-`[LU8]` (tag `m` in the monolith): Lore's `user_url`, the `lore.user.v1` gRPC services lorehub
 //! serves (lore-user-service step 7), called with the vendored `lore-wire` client over h2c through
 //! the front: gateway-svc in the split, the monolith's own router in parity.
 //!
@@ -12,7 +12,7 @@
 //! - [LU1] Register with the login token while the user holds no global `create-repo` ->
 //!   PERMISSION_DENIED and no `lorehub.repositories` row. The same user is granted the creator role
 //!   only after this, so the refusal is the missing action, not another fault.
-//! - [LU2] with lore's creator role as the user's global role: Register -> OK, the row granted and
+//! - [LU2] with lorehub's creator role as the user's global role: Register -> OK, the row granted and
 //!   registered by the user, authz holding the user's creator grant on the repository; the
 //!   repeat under the same name -> OK; another name -> ALREADY_EXISTS, the stored name unchanged.
 //! - [LU3] List with the login token streams the repository exactly once, with `read` and `owner`.
@@ -26,10 +26,10 @@
 //!   (`docs/todo/splitproof.md`).
 //! - [LU5] the row LU2 registered present, then Unregister with the exchanged token -> OK, the row and
 //!   the repository's grants gone. The
-//!   exchanged token's audience is lore's resource server's, so this is the check that fails when
-//!   lore stops accepting `LORE_AUDIENCE`.
+//!   exchanged token's audience is lorehub's resource server's, so this is the check that fails when
+//!   lorehub stops accepting `LORE_AUDIENCE`.
 //! - [LU6] with the exchanged token: UserGet for the user and a uuid naming nobody -> exactly the
-//!   user (`id` its uuid, `username` its handle, `display_name` the handle too: lore names a user
+//!   user (`id` its uuid, `username` its handle, `display_name` the handle too: lorehub names a user
 //!   by its handle, decision D1 of the lore-portal-review plan); UserFind by that handle -> the same
 //!   user; UserFind by the plain display name -> nobody.
 //! - [LU7] Register of a fresh id with an empty `authorization` (what a Lore server forwards for a
@@ -61,8 +61,8 @@
 //!   (`Unknown "protocol error: missing grpc-status trailer"`); LU1 and LU7 stay green, their
 //!   refusals being trailers-only answers whose status rides the one HEADERS frame; every [LU*m]
 //!   green; 5 new reds.
-//! - lore's accepted audiences cut to `LORE_LOGIN_AUDIENCE` (`modules/lorehub/src/lib.rs`, the resource
-//!   server's audience filtered out): LU5, LU6, LU8 and their twins red (`Unauthenticated "lore: token
+//! - lorehub's accepted audiences cut to `LORE_LOGIN_AUDIENCE` (`modules/lorehub/src/lib.rs`, the resource
+//!   server's audience filtered out): LU5, LU6, LU8 and their twins red (`Unauthenticated "lorehub: token
 //!   refused"`, the row still there); LU1-LU4 and LU7 green in both; 6 new reds.
 
 use std::time::Duration;
@@ -101,7 +101,7 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &
     let outcome = checks(ctx, pool, p, front, admin, &nonce, &mut made, tag).await;
     let cleanup = made.delete(pool).await;
     if let Err(e) = outcome.and(cleanup) {
-        p.check(&format!("[LU0{tag}] the lore user service pass ran to completion"), false, format!("{e:#}"));
+        p.check(&format!("[LU0{tag}] the lorehub user service pass ran to completion"), false, format!("{e:#}"));
     }
 }
 
@@ -203,7 +203,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let row = registration(pool, &repo).await?;
     let grant = creator_grant(pool, &repo, "user", &user.user_id).await?;
     p.check(
-        &format!("[LU2{tag}] with lore's creator role as the user's global role: RepositoryRegister -> OK, the row granted and registered by the user, authz holding its creator grant on the repository; the repeat under the same name -> OK; another name -> ALREADY_EXISTS, the stored name unchanged"),
+        &format!("[LU2{tag}] with lorehub's creator role as the user's global role: RepositoryRegister -> OK, the row granted and registered by the user, authz holding its creator grant on the repository; the repeat under the same name -> OK; another name -> ALREADY_EXISTS, the stored name unchanged"),
         code(&first) == Code::Ok
             && code(&repeat) == Code::Ok
             && code(&other) == Code::AlreadyExists
@@ -296,7 +296,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         ),
     );
 
-    // ---- [LU7] the tokens lore refuses ------------------------------------------------------------------
+    // ---- [LU7] the tokens lorehub refuses ---------------------------------------------------------------
     let refused = repository(nonce, "refused");
     made.repositories.push(refused.clone());
     let empty = lore.registry.repository_register(bearing(register(&refused, &format!("{name}-empty")), "")?).await;
@@ -428,7 +428,7 @@ async fn registration(pool: &PgPool, id: &[u8]) -> Result<Option<(String, String
         .context("read a lorehub.repositories row")
 }
 
-/// Whether `principal` holds lore's creator role on the repository.
+/// Whether `principal` holds lorehub's creator role on the repository.
 async fn creator_grant(pool: &PgPool, id: &[u8], kind: &str, principal: &str) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM authz.grants WHERE kind = $1 AND resource = $2 \
@@ -453,7 +453,7 @@ async fn grants(pool: &PgPool, id: &[u8]) -> Result<i64> {
         .context("count a repository's grants")
 }
 
-/// Gives `principal` lore's creator role, the whole catalog `create-repo` included, as its global role.
+/// Gives `principal` lorehub's creator role, the whole catalog `create-repo` included, as its global role.
 async fn global_creator(pool: &PgPool, kind: &str, principal: &str) -> Result<()> {
     sqlx::query("INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) VALUES ($1, $2, $3, $4)")
         .bind(KIND)

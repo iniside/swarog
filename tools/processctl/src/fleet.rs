@@ -196,8 +196,8 @@ pub const PROOF_LORE_LOGIN_AUDIENCE: &str = "lore-cli";
 /// `tools/splitproof` serves on loopback h2c, so the event bridge runs in the proof fleet. Plain
 /// http: the bridge's TLS dial is proven by lore's unit tests, not here.
 pub const PROOF_LORE_GRPC_URL: &str = "http://127.0.0.1:8102";
-/// The confidential client the `Proof` lore bridge mints its service token as
-/// (`LOREHUB_BRIDGE_CLIENT_ID`). `tools/splitproof` seeds it and its global role on kind `lore`
+/// The confidential client the `Proof` lorehub bridge mints its service token as
+/// (`LOREHUB_BRIDGE_CLIENT_ID`). `tools/splitproof` seeds it and its global role on kind `lorehub`
 /// by SQL; nothing else creates it, and the `Development` flavor runs no bridge.
 pub const PROOF_LOREHUB_BRIDGE_CLIENT_ID: &str = "splitproof-lore-bridge";
 /// The secret of [`PROOF_LOREHUB_BRIDGE_CLIENT_ID`] (`LOREHUB_BRIDGE_CLIENT_SECRET`), seeded as its

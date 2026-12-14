@@ -294,7 +294,7 @@ async fn a_panicking_loop_turns_readiness_red() {
     while supervisor.health.check().is_ok() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(supervisor.health.check(), Err("lore bridge task died".to_string()));
+    assert_eq!(supervisor.health.check(), Err("lorehub bridge task died".to_string()));
     supervisor.stop().await;
 }
 

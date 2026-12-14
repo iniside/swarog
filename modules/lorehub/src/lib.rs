@@ -56,7 +56,7 @@
 //! one repository that client reads; unset, every repository is NotFound. The user op `lorehub.users`
 //! names, for a reader of a repository, the users behind at most 256 ids in one accounts lookup.
 //! `LOREHUB_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
-//! on kind `lore` a non-guest user receives at registration or at a guest's promotion
+//! on kind `lorehub` a non-guest user receives at registration or at a guest's promotion
 //! (`default_role.rs`); a user who holds a global role there keeps it. Set, `start` checks the kind
 //! declares it and the `/readyz` check `lorehub-default-role` is red while it does not.
 //!
@@ -389,7 +389,7 @@ impl Module for Lorehub {
                 catalog::readiness_check(catalog::SERVER_READY_CHECK, self.server_state.clone()),
             );
         }
-        // No topology condition: the `cp.*` face serves it wherever lore runs.
+        // No topology condition: the `cp.*` face serves it wherever lorehub runs.
         let (bridge, lead) = bridge.unzip();
         let user = Arc::new(user::LorehubUser {
             svc,

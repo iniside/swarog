@@ -6,7 +6,7 @@
 //!
 //! While leading, the session runs and restarts after each failure with the catalog's backoff (1 s
 //! doubling to 30 s; a session that ran at least 30 s restarts after 1 s). A panic or an exit of the
-//! loop while lore runs marks the bridge dead. `stop` signals the loop, waits [`STOP_GRACE`], then
+//! loop while lorehub runs marks the bridge dead. `stop` signals the loop, waits [`STOP_GRACE`], then
 //! aborts it.
 //!
 //! The `/readyz` check [`READY_CHECK`], contributed only with a bridge, is red when the loop died,
@@ -156,9 +156,9 @@ impl Lead for PgLead {
         .await;
         match released {
             Ok(Ok(true)) => {}
-            Ok(Ok(false)) => tracing::warn!("lore bridge: the leader lock was not held at its release"),
-            Ok(Err(e)) => tracing::warn!(error = %e, "lore bridge: releasing the leader lock failed"),
-            Err(_) => tracing::warn!("lore bridge: releasing the leader lock timed out"),
+            Ok(Ok(false)) => tracing::warn!("lorehub bridge: the leader lock was not held at its release"),
+            Ok(Err(e)) => tracing::warn!(error = %e, "lorehub bridge: releasing the leader lock failed"),
+            Err(_) => tracing::warn!("lorehub bridge: releasing the leader lock timed out"),
         }
     }
 }
@@ -166,15 +166,15 @@ impl Lead for PgLead {
 async fn close(conn: PgConnection) {
     match tokio::time::timeout(DB_DEADLINE, conn.close()).await {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => tracing::warn!(error = %e, "lore bridge: closing the leader connection failed"),
-        Err(_) => tracing::warn!("lore bridge: closing the leader connection timed out"),
+        Ok(Err(e)) => tracing::warn!(error = %e, "lorehub bridge: closing the leader connection failed"),
+        Err(_) => tracing::warn!("lorehub bridge: closing the leader connection timed out"),
     }
 }
 
 async fn within<T>(what: &str, work: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
     tokio::time::timeout(DB_DEADLINE, work)
         .await
-        .map_err(|_| anyhow::anyhow!("lore bridge: {what} took over {}s", DB_DEADLINE.as_secs()))?
+        .map_err(|_| anyhow::anyhow!("lorehub bridge: {what} took over {}s", DB_DEADLINE.as_secs()))?
 }
 
 /// The configured bridge's session: the repositories' streams and the sweep, over the state's pool
@@ -281,7 +281,7 @@ impl Health {
 
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.dead.load(Ordering::SeqCst) {
-            return Err("lore bridge task died".into());
+            return Err("lorehub bridge task died".into());
         }
         let since = {
             let state = self.state();
@@ -293,7 +293,7 @@ impl Health {
         let max = self.sweep * STALL_SWEEPS;
         let age = since.elapsed();
         if age > max && !self.stopping.load(Ordering::SeqCst) {
-            return Err(format!("lore bridge leads with no complete sweep in {}s (over {}s)", age.as_secs(), max.as_secs()));
+            return Err(format!("lorehub bridge leads with no complete sweep in {}s (over {}s)", age.as_secs(), max.as_secs()));
         }
         Ok(())
     }
@@ -336,7 +336,7 @@ pub(crate) async fn supervise(
             Err(e) => {
                 // Keeps the stall clock: a lock out of reach is no sign that another process leads.
                 health.unlead();
-                tracing::warn!(error = %format!("{e:#}"), retry_in = ?retry, "lore bridge: taking the leader lock failed");
+                tracing::warn!(error = %format!("{e:#}"), retry_in = ?retry, "lorehub bridge: taking the leader lock failed");
                 if pause(&mut stop, retry).await {
                     return;
                 }
@@ -345,7 +345,7 @@ pub(crate) async fn supervise(
             }
         };
         health.lead();
-        tracing::info!("lore bridge: this process leads");
+        tracing::info!("lorehub bridge: this process leads");
         let lost = tokio::select! {
             biased;
             () = stopped(&mut stop) => None,
@@ -360,7 +360,7 @@ pub(crate) async fn supervise(
             }
             Some(e) => {
                 health.unlead();
-                tracing::warn!(error = %format!("{e:#}"), "lore bridge: lost the leader connection, back to candidacy");
+                tracing::warn!(error = %format!("{e:#}"), "lorehub bridge: lost the leader connection, back to candidacy");
             }
         }
     }
@@ -396,7 +396,7 @@ async fn restarting(session: &dyn Session, health: &Health) -> Infallible {
         if started.elapsed() >= MAX_BACKOFF {
             backoff = FIRST_BACKOFF;
         }
-        tracing::warn!(error = %format!("{e:#}"), retry_in = ?backoff, "lore bridge: the bridge failed, restarting it");
+        tracing::warn!(error = %format!("{e:#}"), retry_in = ?backoff, "lorehub bridge: the bridge failed, restarting it");
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(MAX_BACKOFF);
     }
@@ -426,7 +426,7 @@ impl<C: Candidacy + 'static, S: Session + 'static> Supervisor<C, S> {
     }
 
     /// Spawns the loop under a wrapper that marks the bridge dead when the loop panics or exits
-    /// while lore runs.
+    /// while lorehub runs.
     pub(crate) fn start(&self) {
         let (stop, stopping) = watch::channel(false);
         let (candidacy, session, health) = (self.candidacy.clone(), self.session.clone(), self.health.clone());
@@ -434,8 +434,8 @@ impl<C: Candidacy + 'static, S: Session + 'static> Supervisor<C, S> {
             let ended = AssertUnwindSafe(supervise(&*candidacy, &*session, &health, stopping)).catch_unwind().await;
             if !health.stopping.load(Ordering::SeqCst) {
                 match ended {
-                    Ok(()) => tracing::error!("lore bridge: the bridge loop exited while lore runs"),
-                    Err(_) => tracing::error!("lore bridge: the bridge loop panicked"),
+                    Ok(()) => tracing::error!("lorehub bridge: the bridge loop exited while lorehub runs"),
+                    Err(_) => tracing::error!("lorehub bridge: the bridge loop panicked"),
                 }
                 health.dead.store(true, Ordering::SeqCst);
             }
@@ -455,15 +455,15 @@ impl<C: Candidacy + 'static, S: Session + 'static> Supervisor<C, S> {
         match tokio::time::timeout(STOP_GRACE, &mut task).await {
             Ok(Ok(())) => true,
             Ok(Err(e)) => {
-                tracing::error!(error = %e, "lore bridge: the bridge task ended abnormally");
+                tracing::error!(error = %e, "lorehub bridge: the bridge task ended abnormally");
                 false
             }
             Err(_) => {
-                tracing::error!(grace_secs = STOP_GRACE.as_secs(), "lore bridge: the bridge loop outlived the stop grace; aborting it");
+                tracing::error!(grace_secs = STOP_GRACE.as_secs(), "lorehub bridge: the bridge loop outlived the stop grace; aborting it");
                 task.abort();
                 if let Err(e) = task.await {
                     if !e.is_cancelled() {
-                        tracing::error!(error = %e, "lore bridge: the aborted bridge task ended abnormally");
+                        tracing::error!(error = %e, "lorehub bridge: the aborted bridge task ended abnormally");
                     }
                 }
                 false

@@ -4,7 +4,7 @@
 //! edge-dependent glue lives in the sibling `reviewrpc`.
 //!
 //! Every op takes its caller `Identity` as the leading param and needs `read` on the
-//! repository (authz kind `lore`). A merge request in a repository the caller cannot read
+//! repository (authz kind `lorehub`). A merge request in a repository the caller cannot read
 //! is [`opsapi::Status::NotFound`], never `Forbidden`; authz unreachable is
 //! [`opsapi::Status::Unavailable`].
 //!

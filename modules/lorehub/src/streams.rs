@@ -327,7 +327,7 @@ impl Streams {
                 }
                 Err(e) => {
                     let wait = if is_setup_error(&e) { sweep } else { retry.min(sweep) };
-                    tracing::warn!(error = %format!("{e:#}"), retry_in = ?wait, "lore bridge: the sweep failed");
+                    tracing::warn!(error = %format!("{e:#}"), retry_in = ?wait, "lorehub bridge: the sweep failed");
                     tokio::time::sleep(wait).await;
                     retry = (retry * 2).min(MAX_BACKOFF);
                 }
@@ -345,7 +345,7 @@ impl Streams {
         let board = self.board.clone();
         self.followers.retain(|repository, follower| {
             if follower.task.is_finished() {
-                tracing::error!(repository = %to_hex(repository), "lore bridge: a repository's stream task ended; reopening it");
+                tracing::error!(repository = %to_hex(repository), "lorehub bridge: a repository's stream task ended; reopening it");
                 board.map().remove(repository);
                 return false;
             }
@@ -357,7 +357,7 @@ impl Streams {
                 repository = %to_hex(repository),
                 hints = follower.activity.hints(),
                 reconciles = follower.activity.reconciles(),
-                "lore bridge: the repository is gone; closing its stream"
+                "lorehub bridge: the repository is gone; closing its stream"
             );
             follower.task.abort();
             false
@@ -385,12 +385,12 @@ impl Streams {
                 tracing::warn!(
                     repository = %to_hex(repository),
                     error = %format!("{e:#}"),
-                    "lore bridge: the sweep's reconcile failed"
+                    "lorehub bridge: the sweep's reconcile failed"
                 );
             }
         }
         if failed > 0 {
-            anyhow::bail!("lore bridge: {failed} of {} repositories failed to reconcile", listed.len());
+            anyhow::bail!("lorehub bridge: {failed} of {} repositories failed to reconcile", listed.len());
         }
         Ok(())
     }
@@ -465,7 +465,7 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
             repository = %to_hex(repository),
             error = %format!("{ended:#}"),
             retry_in = ?retry,
-            "lore bridge: reopening the repository's stream"
+            "lorehub bridge: reopening the repository's stream"
         );
         tokio::time::sleep(retry).await;
         retry = (retry * 2).min(MAX_BACKOFF);
@@ -487,7 +487,7 @@ async fn write_last_push(pool: &PgPool, repository: &RepositoryId, by: &str) {
         tracing::warn!(
             repository = %to_hex(repository),
             error = %format!("{e:#}"),
-            "lore bridge: writing the repository's last push failed"
+            "lorehub bridge: writing the repository's last push failed"
         );
     }
 }
@@ -528,7 +528,7 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
                     repository = %to_hex(repository),
                     error = %format!("{e:#}"),
                     retry_in = ?retry,
-                    "lore bridge: a hinted reconcile failed"
+                    "lorehub bridge: a hinted reconcile failed"
                 );
                 tokio::time::sleep(retry).await;
                 retry = (retry * 2).min(MAX_BACKOFF);

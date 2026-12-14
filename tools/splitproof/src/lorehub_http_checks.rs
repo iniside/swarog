@@ -1,21 +1,21 @@
-//! `[LP1]`-`[LP8]` (tag `m` in the monolith): lore's user ops (`lorehubapi::User`,
+//! `[LP1]`-`[LP8]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
 //! lore-my-repositories step 11; the lock reads, lore-portal-review step 14).
 //!
-//! The at-risk path is the split's crossing: gateway-svc learns lore's `#[http]` routes from
+//! The at-risk path is the split's crossing: gateway-svc learns lorehub's `#[http]` routes from
 //! lorehub-svc's `describe()` manifest over `LOREHUB_EDGE_ADDR` and dispatches each op Remote to
 //! lorehub-svc, which asks authz-svc for the caller's actions and accounts-svc's directory for
 //! handles over its stubs. Every call below goes through `front`: gateway-svc in the split, the
-//! monolith's own router in parity. Each answer is one only lore's handler gives (its reason
+//! monolith's own router in parity. Each answer is one only lorehub's handler gives (its reason
 //! string, a grant row it wrote), so a gateway that answers for itself (a 404 for an unknown
 //! route, a 503 for a dead peer) fails the check. An op error's body is the plain-text reason
 //! (`modules/gateway/src/reply.rs` `error_response`), compared whole.
 //!
-//! Fixtures, by SQL: lore's anonymous client `PROOF_LOREHUB_PUBLIC_CLIENT_ID` (the `Proof` fleet's
+//! Fixtures, by SQL: lorehub's anonymous client `PROOF_LOREHUB_PUBLIC_CLIENT_ID` (the `Proof` fleet's
 //! `LOREHUB_PUBLIC_CLIENT_ID` in both topologies), seeded so authz's client check accepts it; a
-//! granted repository R on which user A holds lore's creator role; a granted repository Q on
+//! granted repository R on which user A holds lorehub's creator role; a granted repository Q on
 //! which A holds the creator role too; and on each a decoy grant of `public-viewer` to a client
 //! the fleet does not configure as the anonymous one. B holds nothing on R; C is the member A
-//! adds. The fleet runs lore with the bridge (the fake loreserver), which holds, before R and Q are
+//! adds. The fleet runs lorehub with the bridge (the fake loreserver), which holds, before R and Q are
 //! registered, R's locks by A and by B and Q's locks by A and by C; the bridge's reconcile copies
 //! them into `lorehub.locks`, which the lock ops read, and the pass waits for the four rows.
 //!
@@ -29,14 +29,14 @@
 //!   `public-viewer` row on R beside the decoy's; private again -> 204, the anonymous client's
 //!   row gone and the decoy's kept: the op writes the configured client's grant, no other.
 //! - [LP5] `lorehub.create` as A, who holds no global `create-repo` -> 403
-//!   [`MAY_NOT_REGISTER`] and no create intent for A: the op ran lore's authz check before it
+//!   [`MAY_NOT_REGISTER`] and no create intent for A: the op ran lorehub's authz check before it
 //!   wrote anything. I8 (create Unavailable without a bridge) is not reachable here: the
-//!   `Proof` fleet always runs the bridge; lore's unit tests prove it.
+//!   `Proof` fleet always runs the bridge; lorehub's unit tests prove it.
 //! - [LP6] R made public again; `lorehub.publicList` (`auth = "none"`) with the API key and NO
 //!   bearer -> 200 listing R under its name with no actions and no `last_push_by`, and not Q,
 //!   which only the decoy client and A can read: the list reads the configured client's grants,
 //!   not any client's `public-viewer`, nor a user's. Limit 0 -> 400 [`ZERO_LIMIT`], which
-//!   only lore's handler answers; no API key -> 401.
+//!   only lorehub's handler answers; no API key -> 401.
 //! - [LP7] `lorehub.locks` on R as A and as C (a viewer since [LP3]) -> 200 with exactly R's two
 //!   locks, each naming R, its owner's id and handle; as B, who cannot read R -> 404
 //!   [`UNKNOWN_REPOSITORY`] (a lock read that skipped the read check answers B's page).
@@ -62,16 +62,16 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio::time::Instant;
 
-use crate::lore_bridge_checks::{hex, id, wire_lock, FakeLore, Repo};
+use crate::lorehub_bridge_checks::{hex, id, wire_lock, FakeLore, Repo};
 use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 /// The authz kind of a Lore repository.
 const KIND: &str = "lorehub";
 /// The name prefix of the pass's repositories, which the next run deletes when one is left over.
 const NAME_PREFIX: &str = "splitproof-lore-user-";
-/// lore's role for the anonymous client.
+/// lorehub's role for the anonymous client.
 const PUBLIC_ROLE: &str = "public-viewer";
-/// A client holding `public-viewer` on R and Q that no fleet configures as lore's anonymous
+/// A client holding `public-viewer` on R and Q that no fleet configures as lorehub's anonymous
 /// client: [LP4] must leave its grant alone and [LP6] must not list Q for it.
 const DECOY_CLIENT: &str = "splitproof-lore-public-decoy";
 /// The client API key every call carries but [LP6]'s keyless one.
@@ -96,7 +96,7 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &F
     lore.forget(&repository);
     lore.forget(&private);
     if let Err(e) = outcome.and(cleanup) {
-        p.check(&format!("[LP0{tag}] the lore user-op pass ran to completion"), false, format!("{e:#}"));
+        p.check(&format!("[LP0{tag}] the lorehub user-op pass ran to completion"), false, format!("{e:#}"));
     }
 }
 
@@ -123,7 +123,7 @@ async fn cleanup(pool: &PgPool, repository: &[u8], user: Option<&str>) -> Result
     Ok(())
 }
 
-/// Writes lore's anonymous client, a public client (no secret) as accounts stores one; a repeat
+/// Writes lorehub's anonymous client, a public client (no secret) as accounts stores one; a repeat
 /// rewrites it. authz checks a client principal against accounts before it grants it a role.
 async fn seed_public_client(pool: &PgPool) -> Result<()> {
     sqlx::query(
@@ -137,7 +137,7 @@ async fn seed_public_client(pool: &PgPool) -> Result<()> {
     .bind(accountsapi::SWAROG_AUDIENCE)
     .execute(pool)
     .await
-    .context("seed lore's anonymous client")?;
+    .context("seed lorehub's anonymous client")?;
     Ok(())
 }
 

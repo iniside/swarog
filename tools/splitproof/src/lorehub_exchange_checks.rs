@@ -1,19 +1,19 @@
 //! `[LX1]`-`[LX4]`: the Lore token exchange (lore-token-exchange step 7), RFC 8693 at accounts'
 //! `/token`: a user's login access token traded for a token of one Lore repository.
 //!
-//! The at-risk paths are the split's two dials to authz-svc. lorehub-svc's authz stub carries lore's
+//! The at-risk paths are the split's two dials to authz-svc. lorehub-svc's authz stub carries lorehub's
 //! `declare_resource_server`, built from the fleet's `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`
 //! (the exported `processctl::PROOF_LORE_*`, asserted here, never copied), and accounts-svc's
 //! optional authz stub carries the exchange's `resource_access`. The monolith runs the same pass on
 //! its own router, both calls in-process.
 //!
-//! - [LX1] lore's `/readyz` is 200 (its `lore-resource-server` check is green) and
-//!   `authz.resource_servers` holds lore's row: the fleet's audience and template, `urc-{id}`,
+//! - [LX1] lorehub's `/readyz` is 200 (its `lorehub-resource-server` check is green) and
+//!   `authz.resource_servers` holds lorehub's row: the fleet's audience and template, `urc-{id}`,
 //!   wildcard `urc-*`, required action `read` and the eight Lore actions (the catalog without `create-repo`).
 //!   The split boots on a wiped database and [`forget_declaration`] deletes that row before the
-//!   monolith boots, so the row exists only if that boot's lore declared it.
+//!   monolith boots, so the row exists only if that boot's lorehub declared it.
 //! - [LX2] a public client created through the portal with `authorization_code` and the exchange
-//!   grant gets a login access token by the code flow; the user is granted lore's creator role on a
+//!   grant gets a login access token by the code flow; the user is granted lorehub's creator role on a
 //!   fresh 32-hex repository (split: `authz.grantCreator` over authz-svc's internal edge, as [LO3e]
 //!   does; monolith: SQL, since it hosts no internal edge). The exchange answers 200 with the
 //!   access-token URN as `issued_token_type` and no refresh token, and the minted token has `aud`
@@ -34,7 +34,7 @@
 //!
 //! Break runs (each a full splitproof run, then reverted; 2026-11-29, step 7; the green run had
 //! every [LX] check and [SK5]/[SK5m] green and no new or stale red):
-//! - Four breaks in one run: the fleet's two `LORE_*` inserts for lorehub-svc dropped
+//! - Four breaks in one run: the fleet's two `LOREHUB_*` inserts for lorehub-svc dropped
 //!   (`tools/processctl/src/fleet.rs`), accounts-svc's optional authz stub removed
 //!   (`cmd/accounts-svc/src/lib.rs`), and in authz's `resource_access`
 //!   (`modules/authz/src/service.rs`) the `server.actions` filter and the `required_action`
@@ -58,7 +58,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 use crate::authz_checks::call;
-use crate::lore_checks::ACTIONS;
+use crate::lorehub_checks::ACTIONS;
 use crate::oidc_code_checks::{create_client, jwt_parts, login_access_token, post_form, s, Auth, REDIRECT_URI, TOKEN};
 use crate::{pass_nonce, post_json, Ctx, Proof};
 
@@ -74,15 +74,15 @@ const CREATE_REPO: &str = "create-repo";
 /// other check, so no sign-in bucket another check drained can refuse it.
 const SIGN_IN_CLIENT: &str = "203.0.113.82";
 
-/// Where the pass runs, and so how it reaches lore and grants the creator role.
+/// Where the pass runs, and so how it reaches lorehub and grants the creator role.
 pub(super) enum Topology {
     /// lorehub-svc's own front, and authz-svc's internal edge at this address.
     Split { authz_edge: SocketAddr },
-    /// The monolith's router, which hosts lore and has no internal edge.
+    /// The monolith's router, which hosts lorehub and has no internal edge.
     Monolith,
 }
 
-/// The eight actions a Lore token may carry, sorted: lore's catalog without `create-repo`.
+/// The eight actions a Lore token may carry, sorted: lorehub's catalog without `create-repo`.
 fn token_actions() -> Vec<String> {
     ACTIONS.iter().filter(|a| **a != CREATE_REPO).map(|a| a.to_string()).collect()
 }
@@ -92,8 +92,8 @@ fn sorted(mut actions: Vec<String>) -> Vec<String> {
     actions
 }
 
-/// Deletes lore's `authz.resource_servers` row the split's lorehub-svc wrote ahead of the monolith's
-/// boot, so [LX1m] sees only a row the monolith's lore declared. A database authz never migrated
+/// Deletes lorehub's `authz.resource_servers` row the split's lorehub-svc wrote ahead of the monolith's
+/// boot, so [LX1m] sees only a row the monolith's lorehub declared. A database authz never migrated
 /// has no table and nothing to forget.
 pub(super) async fn forget_declaration(pool: &PgPool) -> Result<()> {
     let table: Option<String> = sqlx::query_scalar("SELECT to_regclass('authz.resource_servers')::text")
@@ -105,7 +105,7 @@ pub(super) async fn forget_declaration(pool: &PgPool) -> Result<()> {
             .bind(KIND)
             .execute(pool)
             .await
-            .context("forget lore's resource server")?;
+            .context("forget lorehub's resource server")?;
     }
     Ok(())
 }
@@ -129,12 +129,12 @@ struct Subject {
 
 async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client,
     topology: &Topology, tag: &str) -> Result<()> {
-    // ---- [LX1] lore's readiness and the row its declaration wrote ---------------------------
+    // ---- [LX1] lorehub's readiness and the row its declaration wrote ------------------------
     let base = match topology {
         Topology::Split { .. } => format!("http://127.0.0.1:{}", ctx.http_port("lorehub-svc")),
         Topology::Monolith => front.to_string(),
     };
-    let rdy = ctx.http.get(format!("{base}/readyz")).send().await.context("GET lore /readyz")?;
+    let rdy = ctx.http.get(format!("{base}/readyz")).send().await.context("GET lorehub /readyz")?;
     let status = rdy.status();
     let body = rdy.text().await.unwrap_or_default();
     let row: Option<(String, String, String, String, String, Vec<String>)> = sqlx::query_as(
@@ -144,7 +144,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     .bind(KIND)
     .fetch_optional(pool)
     .await
-    .context("read lore's resource server")?;
+    .context("read lorehub's resource server")?;
     let declared = row.as_ref().is_some_and(|(audience, template, id_template, wildcard, required, actions)| {
         audience == PROOF_LORE_AUDIENCE
             && template == PROOF_LORE_RESOURCE_TEMPLATE
@@ -154,7 +154,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && sorted(actions.clone()) == token_actions()
     });
     p.check(
-        &format!("[LX1{tag}] {base} /readyz 200 AND this boot's lore declared authz.resource_servers kind lore: audience {PROOF_LORE_AUDIENCE}, template {PROOF_LORE_RESOURCE_TEMPLATE}, {RESOURCE_ID_TEMPLATE}, wildcard {RESOURCE_WILDCARD}, required action {REQUIRED_ACTION}, the eight actions without {CREATE_REPO}"),
+        &format!("[LX1{tag}] {base} /readyz 200 AND this boot's lorehub declared authz.resource_servers kind lorehub: audience {PROOF_LORE_AUDIENCE}, template {PROOF_LORE_RESOURCE_TEMPLATE}, {RESOURCE_ID_TEMPLATE}, wildcard {RESOURCE_WILDCARD}, required action {REQUIRED_ACTION}, the eight actions without {CREATE_REPO}"),
         status.is_success() && declared,
         format!("readyz={status} body={body:?} row={row:?}"),
     );
@@ -214,7 +214,7 @@ async fn exchanges(ctx: &Ctx, p: &mut Proof, front: &str, subject: &Subject, gra
     let lifetime = matches!((iat, exp, subject_exp), (Some(iat), Some(exp), Some(cap)) if iat < exp && exp <= cap);
     let sid = s(&claims, "sid");
     p.check(
-        &format!("[LX2{tag}] the exchange for a repository the user holds lore's creator role on -> 200, a Bearer at+jwt with aud {PROOF_LORE_AUDIENCE}, the subject's sub, sid and client_id, resources [urc-<id>: the eight actions, no {CREATE_REPO}], exp after iat and not past the subject's, no refresh token"),
+        &format!("[LX2{tag}] the exchange for a repository the user holds lorehub's creator role on -> 200, a Bearer at+jwt with aud {PROOF_LORE_AUDIENCE}, the subject's sub, sid and client_id, resources [urc-<id>: the eight actions, no {CREATE_REPO}], exp after iat and not past the subject's, no refresh token"),
         code == 200
             && s(&body, "token_type") == "Bearer"
             && s(&body, "issued_token_type") == TOKEN_TYPE_ACCESS
@@ -262,7 +262,7 @@ async fn exchange(ctx: &Ctx, front: &str, subject: &Subject, repository: &str) -
     post_form(ctx, &format!("{front}{TOKEN}"), &Auth::Public(&subject.client_id), &form).await
 }
 
-/// Grants `user` lore's creator role on `repository`: over authz-svc's internal edge in the
+/// Grants `user` lorehub's creator role on `repository`: over authz-svc's internal edge in the
 /// split, by SQL in the monolith.
 async fn grant_creator(ctx: &Ctx, pool: &PgPool, topology: &Topology, user: &str, repository: &str) -> Result<()> {
     let Topology::Split { authz_edge } = topology else {

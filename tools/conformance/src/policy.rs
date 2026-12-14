@@ -282,42 +282,42 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("groups.roleOf", "user_id", Wire), Opaque { rationale: "opaque user UUID passed between domain capabilities, bound as $1::uuid alongside the caller's own user_id in the statements groups::store runs for the roster predicate; every one of those helpers folds the 22P02 a non-uuid raises into the ABSENT-row answer (Ok(None)/empty rows), so a malformed id gets the same NotFound an unknown id gets and is never persisted, interpolated or echoed" }),
         (key("inventory.grant", "item_id", External), Opaque { rationale: "opaque catalog identifier accepted only when it exactly resolves to an existing inventory item" }),
         (key("inventory.listCharacter", "character_id", External), Opaque { rationale: "opaque character UUID authorized through characters::Ownership" }),
-        (key("lorehub.branchHead", "branch", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's Revisions::branch_head refuses this branch with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore branch head branch\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.branchHead", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's Revisions::branch_head refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore branch head repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.defaultBranch", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's Revisions::default_branch refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore default branch repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.addMember", "handle", External), Validated { cap: lorehub::conformance::MAX_HANDLE_BYTES, basis: "lore's User::add_member refuses a handle over lorehubapi::MAX_HANDLE_BYTES (pinned at compile time to accountsapi::MAX_HANDLE_BYTES) with Invalid as its first check after the user identity, before the id check, any statement, authz or the accounts lookup; the handle goes to accounts' find_by_handle only, bound and never interpolated. The \"lore add member handle\" CapCase drives the op itself as a user with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
-        (key("lorehub.addMember", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::add_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the handle and role caps and before any statement or authz call. The \"lore add member repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.addMember", "role", External), Validated { cap: lorehub::conformance::MAX_ROLE_BYTES, basis: "lore's User::add_member refuses a role over lorehubapi::MAX_ROLE_BYTES (pinned at compile time to authzapi::MAX_NAME_BYTES) with Invalid after the handle cap and before the id check, any statement or authz; a role is then only matched against the kind's offered roles, never written unless it is one. The \"lore add member role\" CapCase drives the op itself as a user with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
-        (key("lorehub.changeMember", "user", External), Validated { cap: lorehub::conformance::MAX_USER_ID_BYTES, basis: "lore's User::change_member refuses an empty user id or one over lorehubapi::MAX_USER_ID_BYTES (pinned at compile time to authzapi::MAX_PRINCIPAL_ID_BYTES) with Invalid after the role cap and before the shown-role cap, the id check, any statement or authz; the id is only compared with the repository's holders and passed to authz's checked grant as the principal. The \"lore change member user\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
-        (key("lorehub.changeMember", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::change_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the role, user and shown-role caps and before any statement or authz call. The \"lore change member repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.changeMember", "role", External), Validated { cap: lorehub::conformance::MAX_ROLE_BYTES, basis: "lore's User::change_member refuses a role over lorehubapi::MAX_ROLE_BYTES (pinned at compile time to authzapi::MAX_NAME_BYTES) with Invalid as its first check after the user identity, before any statement or authz; a role is then only matched against the kind's offered roles, never written unless it is one. The \"lore change member role\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
-        (key("lorehub.changeMember", "shown_role", External), Validated { cap: lorehub::conformance::MAX_ROLE_BYTES, basis: "lore's User::change_member refuses a shown role over lorehubapi::MAX_ROLE_BYTES with Invalid after the role and user caps and before the id check, any statement or authz; it is only compared with the member's role and passed to authz's checked grant as the expected role. The \"lore change member shown role\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
-        (key("lorehub.create", "description", External), Validated { cap: lorehub::conformance::MAX_DESCRIPTION_BYTES, basis: "lore's User::create refuses a description over lorehubapi::MAX_DESCRIPTION_BYTES or holding a NUL with Invalid, after the name check and before the loreserver client, authz or the intent write; the description goes to loreserver only. The \"lore create description\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
-        (key("lorehub.create", "name", External), Validated { cap: lorehub::conformance::MAX_NAME_BYTES, basis: "lore's User::create runs service::check_name first, the same check register uses: a name outside loreserver's is_valid_name rule (only ASCII alphanumerics, '/', '-', '_' and '.', no empty or dot-leading segment) or one over lorehubapi::MAX_NAME_BYTES is Invalid before the loreserver client, authz or the intent write; the name is bound, never interpolated. The \"lore create name\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
-        (key("lorehub.delete", "confirm_name", External), Validated { cap: lorehub::conformance::MAX_NAME_BYTES, basis: "lore's User::delete refuses a confirm name over lorehubapi::MAX_NAME_BYTES with Invalid after the id check and before the loreserver client or any statement; it is only compared with the stored name, never written. The \"lore delete confirm name\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
-        (key("lorehub.delete", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::delete refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before the loreserver client or any statement. The \"lore delete repository\" CapCase drives the op itself as a user with no bridge, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.list", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lore's User::list refuses a cursor over lorehubapi::MAX_CURSOR_BYTES with Invalid before Service::list parses it, asks authz or reads a row; a parsed cursor is an authz page cursor or a repository id, bound and never interpolated. The \"lore list cursor\" CapCase drives the op itself as a user with a well-formed cursor and an authz that answers Unavailable: at the cap it answers Unavailable, over it Invalid" }),
-        (key("lorehub.publicList", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lore's User::public_list refuses a cursor over lorehubapi::MAX_CURSOR_BYTES with Invalid (the list_cursor check lorehub.list runs) before Service::readable parses it, asks authz or reads a row; a parsed cursor is an authz page cursor or a repository id, bound and never interpolated. The \"lore public list cursor\" CapCase drives the op itself with no identity, an anonymous client configured, a well-formed cursor and an authz that answers Unavailable: at the cap it answers Unavailable, over it Invalid" }),
-        (key("lorehub.members", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::members refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before any statement or authz call. The \"lore members repository\" CapCase drives the op itself as a user with no reachable database, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.mergedHeads", "candidates", Wire), Validated { cap: lorehub::conformance::REVISION_HEX_BYTES, basis: "lore's Revisions::merged_heads refuses more than lorehubapi::MAX_CANDIDATES candidates with Invalid, and each candidate unless it is exactly 64 lowercase hex characters, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore merged heads candidate\" CapCase drives the op itself with one candidate of the probed length, every other field valid, so at 64 bytes it is not Invalid and over it, and one byte under it, Invalid; the \"lore merged heads candidate count\" CapCase drives it with MAX_CANDIDATES valid candidates (not Invalid) and one more (Invalid)" }),
-        (key("lorehub.mergedHeads", "head", Wire), Validated { cap: lorehub::conformance::REVISION_HEX_BYTES, basis: "lore's Revisions::merged_heads refuses this head with Invalid unless it is exactly 64 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore merged heads head\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.mergedHeads", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's Revisions::merged_heads refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore merged heads repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.mergedHeads", "stop_at", Wire), Validated { cap: lorehub::conformance::REVISION_HEX_BYTES, basis: "lore's Revisions::merged_heads refuses this stop at with Invalid unless it is exactly 64 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lore merged heads stop at\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.protect", "branch", External), Validated { cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES, basis: "lore's User::protect refuses an empty branch name, one over lorehubapi::MAX_BRANCH_NAME_BYTES (loreserver's own branch name cap) or one holding a NUL with Invalid after the id check and before the loreserver client, any statement or authz; the name is only looked up in lore.branch_heads, bound and never interpolated, and never sent to loreserver (the branch id is). The \"lore protect branch\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
-        (key("lorehub.protect", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::protect refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before the loreserver client, any statement or authz. The \"lore protect repository\" CapCase drives the op itself as a user with no bridge, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.removeMember", "user", External), Validated { cap: lorehub::conformance::MAX_USER_ID_BYTES, basis: "lore's User::remove_member refuses an empty user id or one over lorehubapi::MAX_USER_ID_BYTES (pinned at compile time to authzapi::MAX_PRINCIPAL_ID_BYTES) with Invalid as its first check after the user identity, before the shown-role cap, the id check, any statement or authz; the id is only compared with the repository's holders and passed to authz's checked revoke as the principal. The \"lore remove member user\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
-        (key("lorehub.removeMember", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::remove_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the user and shown-role caps and before any statement or authz call. The \"lore remove member repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
-        (key("lorehub.removeMember", "shown_role", External), Validated { cap: lorehub::conformance::MAX_ROLE_BYTES, basis: "lore's User::remove_member refuses a shown role over lorehubapi::MAX_ROLE_BYTES with Invalid after the user cap and before the id check, any statement or authz; it is only compared with the member's role and passed to authz's checked revoke as the expected role. The \"lore remove member shown role\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
-        (key("lorehub.locks", "branch", External), Validated { cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES, basis: "lore's User::locks refuses a branch name over lorehubapi::MAX_BRANCH_NAME_BYTES or one holding a NUL with Invalid after the id check and before the cursor, the bridge check, any statement or authz (an empty one is every branch); the name is only compared with lore.branch_heads.name, bound and never interpolated. The \"lore locks branch\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
-        (key("lorehub.locks", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lore's User::locks refuses a cursor over lorehubapi::MAX_CURSOR_BYTES with Invalid after the id and branch checks before it parses the cursor as the admin Locks table's (admin::parse_lock_cursor, a microsecond count and three hex keys), asks authz or reads a row; the parsed keys are bound and never interpolated. The \"lore locks cursor\" CapCase drives the op itself as a user with no bridge and a well-formed cursor: at the cap it answers Unavailable from the missing bridge, over it Invalid" }),
-        (key("lorehub.locks", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::locks refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before the bridge check, any statement or authz call; the repository is then only read from lore.repositories and lore.locks, bound, and passed to authz as the resource. The \"lore locks repository\" CapCase drives the op itself as a user with no bridge, every other field valid, so at the cap it answers Unavailable from the missing bridge and over it, and one byte under it, Invalid" }),
-        (key("lorehub.publicLocks", "branch", External), Validated { cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES, basis: "lore's User::public_locks runs lorehub.locks' checks (LorehubUser::repository_locks) as the anonymous client: a branch name over lorehubapi::MAX_BRANCH_NAME_BYTES or one holding a NUL is Invalid after the id check and before the cursor, the bridge check, any statement or authz; the name is only compared with lore.branch_heads.name, bound and never interpolated. The \"lore public locks branch\" CapCase drives the op itself with no identity, an anonymous client configured and no bridge: at the cap it answers Unavailable, over it Invalid" }),
-        (key("lorehub.publicLocks", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lore's User::public_locks runs lorehub.locks' checks (LorehubUser::repository_locks): a cursor over lorehubapi::MAX_CURSOR_BYTES is Invalid after the id and branch checks, before it is parsed as the admin Locks table's (admin::parse_lock_cursor), authz is asked or a row read; the parsed keys are bound and never interpolated. The \"lore public locks cursor\" CapCase drives the op itself with no identity, an anonymous client configured, no bridge and a well-formed cursor: at the cap it answers Unavailable from the missing bridge, over it Invalid" }),
-        (key("lorehub.publicLocks", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::public_locks runs lorehub.locks' checks (LorehubUser::repository_locks): the repository is Invalid unless it is exactly 32 lowercase hex characters, its first check, before the bridge check, any statement or authz call; it is then only read from lore.repositories and lore.locks, bound, and passed to authz as the resource. The \"lore public locks repository\" CapCase drives the op itself with no identity, an anonymous client configured and no bridge, every other field valid, so at the cap it answers Unavailable from the missing bridge and over it, and one byte under it, Invalid" }),
-        (key("lorehub.myLocks", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lore's User::my_locks refuses a cursor over lorehubapi::MAX_CURSOR_BYTES with Invalid as its first check after the user identity, before it parses the cursor as the admin Locks table's (admin::parse_lock_cursor, a microsecond count and three hex keys), asks authz or reads a row; the parsed keys are bound and never interpolated. The \"lore my locks cursor\" CapCase drives the op itself as a user with no bridge and a well-formed cursor: at the cap it answers Unavailable from the missing bridge, over it Invalid" }),
-        (key("lorehub.users", "ids", External), Validated { cap: lorehub::conformance::MAX_USER_ID_BYTES, basis: "lore's User::users refuses more than lorehubapi::MAX_USER_IDS ids with Invalid, and an empty id or one over lorehubapi::MAX_USER_ID_BYTES, after the id check and before any statement or authz call; the ids then go only to accounts' Directory::users_by_id, which leaves out an id naming no user. The \"lore users id\" CapCase drives the op itself as a user with no reachable database, one id of the probed length, so at the cap it is not Invalid and one byte over it Invalid; the \"lore users id count\" CapCase drives it with MAX_USER_IDS valid ids (not Invalid) and one more (Invalid)" }),
-        (key("lorehub.users", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::users refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before any statement or authz call; the repository is then only read from lore.repositories, bound, and passed to authz. The \"lore users repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at 32 characters it is not Invalid and either side of it Invalid" }),
-        (key("lorehub.setVisibility", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lore's User::set_visibility refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before any statement or authz call; the repository is then only read from lore.repositories, bound, and passed to authz as the resource. The \"lore set visibility repository\" CapCase drives the op itself as a user with no reachable database and an anonymous client configured, every other field valid, so at the cap it answers Internal from the registration read and over it, and one byte under it, Invalid" }),
+        (key("lorehub.branchHead", "branch", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::branch_head refuses this branch with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub branch head branch\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.branchHead", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::branch_head refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub branch head repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.defaultBranch", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::default_branch refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub default branch repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.addMember", "handle", External), Validated { cap: lorehub::conformance::MAX_HANDLE_BYTES, basis: "lorehub's User::add_member refuses a handle over lorehubapi::MAX_HANDLE_BYTES (pinned at compile time to accountsapi::MAX_HANDLE_BYTES) with Invalid as its first check after the user identity, before the id check, any statement, authz or the accounts lookup; the handle goes to accounts' find_by_handle only, bound and never interpolated. The \"lorehub add member handle\" CapCase drives the op itself as a user with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lorehub.addMember", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::add_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the handle and role caps and before any statement or authz call. The \"lorehub add member repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.addMember", "role", External), Validated { cap: lorehub::conformance::MAX_ROLE_BYTES, basis: "lorehub's User::add_member refuses a role over lorehubapi::MAX_ROLE_BYTES (pinned at compile time to authzapi::MAX_NAME_BYTES) with Invalid after the handle cap and before the id check, any statement or authz; a role is then only matched against the kind's offered roles, never written unless it is one. The \"lorehub add member role\" CapCase drives the op itself as a user with no reachable database: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lorehub.changeMember", "user", External), Validated { cap: lorehub::conformance::MAX_USER_ID_BYTES, basis: "lorehub's User::change_member refuses an empty user id or one over lorehubapi::MAX_USER_ID_BYTES (pinned at compile time to authzapi::MAX_PRINCIPAL_ID_BYTES) with Invalid after the role cap and before the shown-role cap, the id check, any statement or authz; the id is only compared with the repository's holders and passed to authz's checked grant as the principal. The \"lorehub change member user\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lorehub.changeMember", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::change_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the role, user and shown-role caps and before any statement or authz call. The \"lorehub change member repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.changeMember", "role", External), Validated { cap: lorehub::conformance::MAX_ROLE_BYTES, basis: "lorehub's User::change_member refuses a role over lorehubapi::MAX_ROLE_BYTES (pinned at compile time to authzapi::MAX_NAME_BYTES) with Invalid as its first check after the user identity, before any statement or authz; a role is then only matched against the kind's offered roles, never written unless it is one. The \"lorehub change member role\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lorehub.changeMember", "shown_role", External), Validated { cap: lorehub::conformance::MAX_ROLE_BYTES, basis: "lorehub's User::change_member refuses a shown role over lorehubapi::MAX_ROLE_BYTES with Invalid after the role and user caps and before the id check, any statement or authz; it is only compared with the member's role and passed to authz's checked grant as the expected role. The \"lorehub change member shown role\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lorehub.create", "description", External), Validated { cap: lorehub::conformance::MAX_DESCRIPTION_BYTES, basis: "lorehub's User::create refuses a description over lorehubapi::MAX_DESCRIPTION_BYTES or holding a NUL with Invalid, after the name check and before the loreserver client, authz or the intent write; the description goes to loreserver only. The \"lorehub create description\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lorehub.create", "name", External), Validated { cap: lorehub::conformance::MAX_NAME_BYTES, basis: "lorehub's User::create runs service::check_name first, the same check register uses: a name outside loreserver's is_valid_name rule (only ASCII alphanumerics, '/', '-', '_' and '.', no empty or dot-leading segment) or one over lorehubapi::MAX_NAME_BYTES is Invalid before the loreserver client, authz or the intent write; the name is bound, never interpolated. The \"lorehub create name\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lorehub.delete", "confirm_name", External), Validated { cap: lorehub::conformance::MAX_NAME_BYTES, basis: "lorehub's User::delete refuses a confirm name over lorehubapi::MAX_NAME_BYTES with Invalid after the id check and before the loreserver client or any statement; it is only compared with the stored name, never written. The \"lorehub delete confirm name\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lorehub.delete", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::delete refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before the loreserver client or any statement. The \"lorehub delete repository\" CapCase drives the op itself as a user with no bridge, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.list", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lorehub's User::list refuses a cursor over lorehubapi::MAX_CURSOR_BYTES with Invalid before Service::list parses it, asks authz or reads a row; a parsed cursor is an authz page cursor or a repository id, bound and never interpolated. The \"lorehub list cursor\" CapCase drives the op itself as a user with a well-formed cursor and an authz that answers Unavailable: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lorehub.publicList", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lorehub's User::public_list refuses a cursor over lorehubapi::MAX_CURSOR_BYTES with Invalid (the list_cursor check lorehub.list runs) before Service::readable parses it, asks authz or reads a row; a parsed cursor is an authz page cursor or a repository id, bound and never interpolated. The \"lorehub public list cursor\" CapCase drives the op itself with no identity, an anonymous client configured, a well-formed cursor and an authz that answers Unavailable: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lorehub.members", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::members refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before any statement or authz call. The \"lorehub members repository\" CapCase drives the op itself as a user with no reachable database, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.mergedHeads", "candidates", Wire), Validated { cap: lorehub::conformance::REVISION_HEX_BYTES, basis: "lorehub's Revisions::merged_heads refuses more than lorehubapi::MAX_CANDIDATES candidates with Invalid, and each candidate unless it is exactly 64 lowercase hex characters, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub merged heads candidate\" CapCase drives the op itself with one candidate of the probed length, every other field valid, so at 64 bytes it is not Invalid and over it, and one byte under it, Invalid; the \"lorehub merged heads candidate count\" CapCase drives it with MAX_CANDIDATES valid candidates (not Invalid) and one more (Invalid)" }),
+        (key("lorehub.mergedHeads", "head", Wire), Validated { cap: lorehub::conformance::REVISION_HEX_BYTES, basis: "lorehub's Revisions::merged_heads refuses this head with Invalid unless it is exactly 64 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub merged heads head\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.mergedHeads", "repository", Wire), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's Revisions::merged_heads refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub merged heads repository\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.mergedHeads", "stop_at", Wire), Validated { cap: lorehub::conformance::REVISION_HEX_BYTES, basis: "lorehub's Revisions::merged_heads refuses this stop at with Invalid unless it is exactly 64 lowercase hex characters, as one of its first checks, before it reads the loreserver client; with no loreserver configured it then answers Unavailable. The \"lorehub merged heads stop at\" CapCase drives the op itself on the lorehubapi::Revisions impl with no loreserver, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.protect", "branch", External), Validated { cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES, basis: "lorehub's User::protect refuses an empty branch name, one over lorehubapi::MAX_BRANCH_NAME_BYTES (loreserver's own branch name cap) or one holding a NUL with Invalid after the id check and before the loreserver client, any statement or authz; the name is only looked up in lorehub.branch_heads, bound and never interpolated, and never sent to loreserver (the branch id is). The \"lorehub protect branch\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lorehub.protect", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::protect refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before the loreserver client, any statement or authz. The \"lorehub protect repository\" CapCase drives the op itself as a user with no bridge, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.removeMember", "user", External), Validated { cap: lorehub::conformance::MAX_USER_ID_BYTES, basis: "lorehub's User::remove_member refuses an empty user id or one over lorehubapi::MAX_USER_ID_BYTES (pinned at compile time to authzapi::MAX_PRINCIPAL_ID_BYTES) with Invalid as its first check after the user identity, before the shown-role cap, the id check, any statement or authz; the id is only compared with the repository's holders and passed to authz's checked revoke as the principal. The \"lorehub remove member user\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lorehub.removeMember", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::remove_member refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, after the user and shown-role caps and before any statement or authz call. The \"lorehub remove member repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at the cap it is not Invalid and over it, and one byte under it, Invalid" }),
+        (key("lorehub.removeMember", "shown_role", External), Validated { cap: lorehub::conformance::MAX_ROLE_BYTES, basis: "lorehub's User::remove_member refuses a shown role over lorehubapi::MAX_ROLE_BYTES with Invalid after the user cap and before the id check, any statement or authz; it is only compared with the member's role and passed to authz's checked revoke as the expected role. The \"lorehub remove member shown role\" CapCase drives the op itself as a user with no reachable database, every other field valid: at the cap it answers Internal from the registration read, over it Invalid" }),
+        (key("lorehub.locks", "branch", External), Validated { cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES, basis: "lorehub's User::locks refuses a branch name over lorehubapi::MAX_BRANCH_NAME_BYTES or one holding a NUL with Invalid after the id check and before the cursor, the bridge check, any statement or authz (an empty one is every branch); the name is only compared with lorehub.branch_heads.name, bound and never interpolated. The \"lorehub locks branch\" CapCase drives the op itself as a user with no bridge: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lorehub.locks", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lorehub's User::locks refuses a cursor over lorehubapi::MAX_CURSOR_BYTES with Invalid after the id and branch checks before it parses the cursor as the admin Locks table's (admin::parse_lock_cursor, a microsecond count and three hex keys), asks authz or reads a row; the parsed keys are bound and never interpolated. The \"lorehub locks cursor\" CapCase drives the op itself as a user with no bridge and a well-formed cursor: at the cap it answers Unavailable from the missing bridge, over it Invalid" }),
+        (key("lorehub.locks", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::locks refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before the bridge check, any statement or authz call; the repository is then only read from lorehub.repositories and lorehub.locks, bound, and passed to authz as the resource. The \"lorehub locks repository\" CapCase drives the op itself as a user with no bridge, every other field valid, so at the cap it answers Unavailable from the missing bridge and over it, and one byte under it, Invalid" }),
+        (key("lorehub.publicLocks", "branch", External), Validated { cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES, basis: "lorehub's User::public_locks runs lorehub.locks' checks (LorehubUser::repository_locks) as the anonymous client: a branch name over lorehubapi::MAX_BRANCH_NAME_BYTES or one holding a NUL is Invalid after the id check and before the cursor, the bridge check, any statement or authz; the name is only compared with lorehub.branch_heads.name, bound and never interpolated. The \"lorehub public locks branch\" CapCase drives the op itself with no identity, an anonymous client configured and no bridge: at the cap it answers Unavailable, over it Invalid" }),
+        (key("lorehub.publicLocks", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lorehub's User::public_locks runs lorehub.locks' checks (LorehubUser::repository_locks): a cursor over lorehubapi::MAX_CURSOR_BYTES is Invalid after the id and branch checks, before it is parsed as the admin Locks table's (admin::parse_lock_cursor), authz is asked or a row read; the parsed keys are bound and never interpolated. The \"lorehub public locks cursor\" CapCase drives the op itself with no identity, an anonymous client configured, no bridge and a well-formed cursor: at the cap it answers Unavailable from the missing bridge, over it Invalid" }),
+        (key("lorehub.publicLocks", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::public_locks runs lorehub.locks' checks (LorehubUser::repository_locks): the repository is Invalid unless it is exactly 32 lowercase hex characters, its first check, before the bridge check, any statement or authz call; it is then only read from lorehub.repositories and lorehub.locks, bound, and passed to authz as the resource. The \"lorehub public locks repository\" CapCase drives the op itself with no identity, an anonymous client configured and no bridge, every other field valid, so at the cap it answers Unavailable from the missing bridge and over it, and one byte under it, Invalid" }),
+        (key("lorehub.myLocks", "cursor", External), Validated { cap: lorehub::conformance::MAX_CURSOR_BYTES, basis: "lorehub's User::my_locks refuses a cursor over lorehubapi::MAX_CURSOR_BYTES with Invalid as its first check after the user identity, before it parses the cursor as the admin Locks table's (admin::parse_lock_cursor, a microsecond count and three hex keys), asks authz or reads a row; the parsed keys are bound and never interpolated. The \"lorehub my locks cursor\" CapCase drives the op itself as a user with no bridge and a well-formed cursor: at the cap it answers Unavailable from the missing bridge, over it Invalid" }),
+        (key("lorehub.users", "ids", External), Validated { cap: lorehub::conformance::MAX_USER_ID_BYTES, basis: "lorehub's User::users refuses more than lorehubapi::MAX_USER_IDS ids with Invalid, and an empty id or one over lorehubapi::MAX_USER_ID_BYTES, after the id check and before any statement or authz call; the ids then go only to accounts' Directory::users_by_id, which leaves out an id naming no user. The \"lorehub users id\" CapCase drives the op itself as a user with no reachable database, one id of the probed length, so at the cap it is not Invalid and one byte over it Invalid; the \"lorehub users id count\" CapCase drives it with MAX_USER_IDS valid ids (not Invalid) and one more (Invalid)" }),
+        (key("lorehub.users", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::users refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before any statement or authz call; the repository is then only read from lorehub.repositories, bound, and passed to authz. The \"lorehub users repository\" CapCase drives the op itself as a user with no reachable database, every other field valid, so at 32 characters it is not Invalid and either side of it Invalid" }),
+        (key("lorehub.setVisibility", "repository", External), Validated { cap: lorehub::conformance::ID_HEX_BYTES, basis: "lorehub's User::set_visibility refuses this repository with Invalid unless it is exactly 32 lowercase hex characters, as its first check after the user identity, before any statement or authz call; the repository is then only read from lorehub.repositories, bound, and passed to authz as the resource. The \"lorehub set visibility repository\" CapCase drives the op itself as a user with no reachable database and an anonymous client configured, every other field valid, so at the cap it answers Internal from the registration read and over it, and one byte under it, Invalid" }),
         (key("match.report", "Loser", External), Validated { cap: 128, basis: "match_module::validate_participant is called by Match::report for every new loser before rating or the insert, but AFTER the replay lookup reads the store, so a zero-I/O probe of the op cannot reach it: the \"match loser\" CapCase calls validate_participant directly and does not prove report calls it" }),
         (key("match.report", "ReportId", External), Validated { cap: 128, basis: "match_module::validate_report_id is the first statement of Match::report, before the replay lookup. The \"match report id\" CapCase drives Match::report ITSELF against a pool that cannot connect, so at the cap the id reaches the lookup and answers Internal and over it the guard answers Invalid first" }),
         (key("match.report", "Winner", External), Validated { cap: 128, basis: "match_module::validate_participant is called by Match::report for every new winner before rating or the insert, but AFTER the replay lookup reads the store, so a zero-I/O probe of the op cannot reach it: the \"match winner\" CapCase calls validate_participant directly and does not prove report calls it" }),
@@ -551,7 +551,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("cp.invoke", "req.entity.id", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
         (key("cp.invoke", "req.entity.kind", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
         (key("cp.invoke", "req.input.<key>", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
-        (key("cp.invoke", "req.input.<value>", Wire), Validated { cap: admin::conformance::CORE_EVENTS_INPUT_VALUE_BYTES, basis: "core.events refuses an InvokeCall whose input carries a value over this many bytes as the first statement of EventsProvider::invoke, before any statement runs; it declares no form fields, so a value within the cap is never read, persisted or echoed. The CapCase whose writer field is core.events executes that check (events_provider::input_within_cap). mail applies the same controlplane::MAX_INPUT_VALUE_BYTES as the first statement of admin::MailAdmin::invoke; its one declared form value, the test-send recipient, then runs address::parse_address and service::validate_new before any statement carries it, and its CapCase, linked by CapCase.writer = mail, executes admin::input_within_cap. wallet applies it as the first statement of admin::WalletAdmin::invoke; its declared form values then run parse_amount, parse_reason and, inside Service::credit/debit, validate_movement before any statement carries them, and its CapCase, linked by CapCase.writer = wallet, executes admin::input_within_cap through WalletAdmin::invoke. groups applies it as the first statement of admin::GroupsAdmin::invoke; its one action, membership.promote, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = groups, executes admin::input_within_cap through GroupsAdmin::invoke. notifications applies it as the first statement of admin::NotificationsAdmin::invoke; its declared form values, title and body, then run admin::send_fields against the message column caps and, inside Service::send_operator_mail, validate_new before any statement carries them, and its CapCase, linked by CapCase.writer = notifications, executes admin::input_within_cap through NotificationsAdmin::invoke. apikeys applies it as the first statement of admin::ApiKeysAdmin::invoke; its declared form values, the key name and role, then run store::validate_name before any statement carries them and the expiry must equal \"Never\", and its CapCase, linked by CapCase.writer = apikeys, executes that check through ApiKeysAdmin::invoke. config applies it as the first statement of admin::ConfigAdmin::invoke; its declared form values, the key, the type and the value, then run valid_ident on both halves of the key, the type's decode_field and the read-back type check (admin::stored_value) before any statement carries them, and its CapCase, linked by CapCase.writer = config, executes that check through ConfigAdmin::invoke. accounts applies it as the first statement of admin::AccountsAdmin::invoke; its two actions, revoke-session and revoke-all, declare no form fields and read no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = accounts, executes admin::input_within_cap through AccountsAdmin::invoke. inventory applies it as the first statement of admin::InventoryAdmin::invoke; its declared grant form values, the character, the item and the quantity, then run admin::grant_fields (a uuid-shaped character, a non-empty item, validate_quantity) and, inside the grant transaction, the character_owners and item catalog checks before grant_exec carries them, and its CapCase, linked by CapCase.writer = inventory, executes admin::input_within_cap through InventoryAdmin::invoke. scheduler applies it as the first statement of admin::SchedulerAdmin::invoke; its one action, schedule.fire, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = scheduler, executes admin::input_within_cap through SchedulerAdmin::invoke. friends applies it as the first statement of admin::FriendsAdmin::invoke; its one action, friendship.remove, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = friends, executes admin::input_within_cap through FriendsAdmin::invoke. lore applies it as the first statement of admin::LorehubAdmin::invoke, before its loreserver check; its declared form values, the new repository's name, description and default branch (new_repository requires the name and branch) and the protection form's branch and flag (protection_input requires the branch and a true or false flag), go to loreserver and to a lore.branch_heads read, never into a lore statement that writes, and its CapCase, linked by CapCase.writer = lore, executes admin::input_within_cap through LoreAdmin::invoke. tracker applies it as the first statement of admin::TrackerAdmin::invoke, before parse_action; its declared form values, a value's name, description and position and the rename and remap targets, then run name_input (vocabulary_store::valid_name), edit_input (vocabulary_store::valid_description and an i16 position) and remap_target before any statement carries them, and its two CapCases, linked by CapCase.writer = tracker, execute that check through TrackerAdmin::invoke, one through New value and one through an unknown action, so a cap moved after parse_action or into add fails. Each writer's case is linked to it by its CapCase.writer field, never by the case name; a writer added later carries its own CapCase so marked, at this same cap, which control_plane_cap_findings enforces" }),
+        (key("cp.invoke", "req.input.<value>", Wire), Validated { cap: admin::conformance::CORE_EVENTS_INPUT_VALUE_BYTES, basis: "core.events refuses an InvokeCall whose input carries a value over this many bytes as the first statement of EventsProvider::invoke, before any statement runs; it declares no form fields, so a value within the cap is never read, persisted or echoed. The CapCase whose writer field is core.events executes that check (events_provider::input_within_cap). mail applies the same controlplane::MAX_INPUT_VALUE_BYTES as the first statement of admin::MailAdmin::invoke; its one declared form value, the test-send recipient, then runs address::parse_address and service::validate_new before any statement carries it, and its CapCase, linked by CapCase.writer = mail, executes admin::input_within_cap. wallet applies it as the first statement of admin::WalletAdmin::invoke; its declared form values then run parse_amount, parse_reason and, inside Service::credit/debit, validate_movement before any statement carries them, and its CapCase, linked by CapCase.writer = wallet, executes admin::input_within_cap through WalletAdmin::invoke. groups applies it as the first statement of admin::GroupsAdmin::invoke; its one action, membership.promote, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = groups, executes admin::input_within_cap through GroupsAdmin::invoke. notifications applies it as the first statement of admin::NotificationsAdmin::invoke; its declared form values, title and body, then run admin::send_fields against the message column caps and, inside Service::send_operator_mail, validate_new before any statement carries them, and its CapCase, linked by CapCase.writer = notifications, executes admin::input_within_cap through NotificationsAdmin::invoke. apikeys applies it as the first statement of admin::ApiKeysAdmin::invoke; its declared form values, the key name and role, then run store::validate_name before any statement carries them and the expiry must equal \"Never\", and its CapCase, linked by CapCase.writer = apikeys, executes that check through ApiKeysAdmin::invoke. config applies it as the first statement of admin::ConfigAdmin::invoke; its declared form values, the key, the type and the value, then run valid_ident on both halves of the key, the type's decode_field and the read-back type check (admin::stored_value) before any statement carries them, and its CapCase, linked by CapCase.writer = config, executes that check through ConfigAdmin::invoke. accounts applies it as the first statement of admin::AccountsAdmin::invoke; its two actions, revoke-session and revoke-all, declare no form fields and read no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = accounts, executes admin::input_within_cap through AccountsAdmin::invoke. inventory applies it as the first statement of admin::InventoryAdmin::invoke; its declared grant form values, the character, the item and the quantity, then run admin::grant_fields (a uuid-shaped character, a non-empty item, validate_quantity) and, inside the grant transaction, the character_owners and item catalog checks before grant_exec carries them, and its CapCase, linked by CapCase.writer = inventory, executes admin::input_within_cap through InventoryAdmin::invoke. scheduler applies it as the first statement of admin::SchedulerAdmin::invoke; its one action, schedule.fire, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = scheduler, executes admin::input_within_cap through SchedulerAdmin::invoke. friends applies it as the first statement of admin::FriendsAdmin::invoke; its one action, friendship.remove, declares no form fields and reads no input, so a value within the cap is never read, persisted or echoed, and its CapCase, linked by CapCase.writer = friends, executes admin::input_within_cap through FriendsAdmin::invoke. lorehub applies it as the first statement of admin::LorehubAdmin::invoke, before its loreserver check; its declared form values, the new repository's name, description and default branch (new_repository requires the name and branch) and the protection form's branch and flag (protection_input requires the branch and a true or false flag), go to loreserver and to a lorehub.branch_heads read, never into a lorehub statement that writes, and its CapCase, linked by CapCase.writer = lorehub, executes admin::input_within_cap through LorehubAdmin::invoke. tracker applies it as the first statement of admin::TrackerAdmin::invoke, before parse_action; its declared form values, a value's name, description and position and the rename and remap targets, then run name_input (vocabulary_store::valid_name), edit_input (vocabulary_store::valid_description and an i16 position) and remap_target before any statement carries them, and its two CapCases, linked by CapCase.writer = tracker, execute that check through TrackerAdmin::invoke, one through New value and one through an unknown action, so a cap moved after parse_action or into add fails. Each writer's case is linked to it by its CapCase.writer field, never by the case name; a writer added later carries its own CapCase so marked, at this same cap, which control_plane_cap_findings enforces" }),
         (key("cp.invoke", "req.item", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_ITEM_RATIONALE }),
         (key("cp.invoke", "req.items", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_ITEMS_RATIONALE }),
         (key("cp.invoke", "req.module", Wire), Opaque { rationale: CONTROL_PLANE_INVOKE_RATIONALE }),
@@ -2293,7 +2293,7 @@ fn lorehub() -> Entry {
                 // neither. The harness sets one variable alone, so each case carries a VALID
                 // value and executes the pair refusal, naming its own variable. A pair that
                 // authzapi's ResourceServer::validate refuses (is_web_audience included) needs
-                // both set, which no EnvCase can express: lore's init tests pin that branch
+                // both set, which no EnvCase can express: lorehub's init tests pin that branch
                 // (modules/lorehub/src/tests.rs, a_pair_validate_refuses_fails_init).
                 Stance::Applies(Fixture::EnvValidation(vec![
                     EnvCase {
@@ -2307,7 +2307,7 @@ fn lorehub() -> Entry {
                         expect: "LORE_RESOURCE_TEMPLATE is set but LORE_AUDIENCE is not",
                     },
                     // Valid root domains set alone execute the refusal of domains without the
-                    // pair; malformed domains need the pair, pinned by lore's init tests
+                    // pair; malformed domains need the pair, pinned by lorehub's init tests
                     // (root_domains_validate_refuses_fail_init).
                     EnvCase {
                         var: "LORE_ROOT_DOMAINS",
@@ -2316,7 +2316,7 @@ fn lorehub() -> Entry {
                     },
                     // LORE_LOGIN_AUDIENCE alone: init parses it on its own. Blank rather than
                     // empty because std::env::set_var("") REMOVES the variable on Windows. Unset
-                    // fails migrate, which this boot never reaches: lore's tests pin that branch
+                    // fails migrate, which this boot never reaches: lorehub's tests pin that branch
                     // (an_unset_login_audience_fails_migrate).
                     EnvCase {
                         var: "LORE_LOGIN_AUDIENCE",
@@ -2336,7 +2336,7 @@ fn lorehub() -> Entry {
                     // The bridge: each variable's own value is checked first, then the combination.
                     // One valid bridge variable alone executes the missing-LORE_AUDIENCE refusal; a
                     // partial trio and a CA file with an http URL need several variables, pinned by
-                    // lore's bridge_config tests, as is a CA file that holds no certificate.
+                    // lorehub's bridge_config tests, as is a CA file that holds no certificate.
                     EnvCase {
                         var: "LORE_GRPC_URL",
                         bad_value: "http://lore.example.com:41337",
@@ -2389,7 +2389,7 @@ fn lorehub() -> Entry {
                 // answers Invalid.
                 Stance::Applies(Fixture::InputByteCaps(vec![
                     CapCase {
-                        name: "lore branch head repository",
+                        name: "lorehub branch head repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2398,7 +2398,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_branch_head_repository_rejected),
                     },
                     CapCase {
-                        name: "lore branch head branch",
+                        name: "lorehub branch head branch",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2407,7 +2407,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_branch_head_branch_rejected),
                     },
                     CapCase {
-                        name: "lore default branch repository",
+                        name: "lorehub default branch repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2416,7 +2416,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_default_branch_repository_rejected),
                     },
                     CapCase {
-                        name: "lore merged heads repository",
+                        name: "lorehub merged heads repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2425,7 +2425,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_merged_heads_repository_rejected),
                     },
                     CapCase {
-                        name: "lore merged heads head",
+                        name: "lorehub merged heads head",
                         cap: lorehub::conformance::REVISION_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2434,7 +2434,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_merged_heads_head_rejected),
                     },
                     CapCase {
-                        name: "lore merged heads stop at",
+                        name: "lorehub merged heads stop at",
                         cap: lorehub::conformance::REVISION_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2443,7 +2443,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_merged_heads_stop_at_rejected),
                     },
                     CapCase {
-                        name: "lore merged heads candidate",
+                        name: "lorehub merged heads candidate",
                         cap: lorehub::conformance::REVISION_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2452,7 +2452,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_merged_heads_candidate_rejected),
                     },
                     CapCase {
-                        name: "lore merged heads candidate count",
+                        name: "lorehub merged heads candidate count",
                         cap: lorehub::conformance::MAX_CANDIDATES,
                         exact: false,
                         writer: None,
@@ -2461,7 +2461,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_merged_heads_candidate_count_rejected),
                     },
                     CapCase {
-                        name: "lore create name",
+                        name: "lorehub create name",
                         cap: lorehub::conformance::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
@@ -2470,7 +2470,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_create_name_rejected),
                     },
                     CapCase {
-                        name: "lore create description",
+                        name: "lorehub create description",
                         cap: lorehub::conformance::MAX_DESCRIPTION_BYTES,
                         exact: false,
                         writer: None,
@@ -2479,7 +2479,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_create_description_rejected),
                     },
                     CapCase {
-                        name: "lore delete repository",
+                        name: "lorehub delete repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2488,7 +2488,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_delete_repository_rejected),
                     },
                     CapCase {
-                        name: "lore delete confirm name",
+                        name: "lorehub delete confirm name",
                         cap: lorehub::conformance::MAX_NAME_BYTES,
                         exact: false,
                         writer: None,
@@ -2497,7 +2497,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_delete_confirm_name_rejected),
                     },
                     CapCase {
-                        name: "lore list cursor",
+                        name: "lorehub list cursor",
                         cap: lorehub::conformance::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
@@ -2506,7 +2506,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_list_cursor_rejected),
                     },
                     CapCase {
-                        name: "lore public list cursor",
+                        name: "lorehub public list cursor",
                         cap: lorehub::conformance::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
@@ -2515,7 +2515,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_public_list_cursor_rejected),
                     },
                     CapCase {
-                        name: "lore members repository",
+                        name: "lorehub members repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2524,7 +2524,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_members_repository_rejected),
                     },
                     CapCase {
-                        name: "lore add member repository",
+                        name: "lorehub add member repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2533,7 +2533,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_add_member_repository_rejected),
                     },
                     CapCase {
-                        name: "lore add member handle",
+                        name: "lorehub add member handle",
                         cap: lorehub::conformance::MAX_HANDLE_BYTES,
                         exact: false,
                         writer: None,
@@ -2542,7 +2542,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_add_member_handle_rejected),
                     },
                     CapCase {
-                        name: "lore add member role",
+                        name: "lorehub add member role",
                         cap: lorehub::conformance::MAX_ROLE_BYTES,
                         exact: false,
                         writer: None,
@@ -2551,7 +2551,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_add_member_role_rejected),
                     },
                     CapCase {
-                        name: "lore change member repository",
+                        name: "lorehub change member repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2560,7 +2560,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_change_member_repository_rejected),
                     },
                     CapCase {
-                        name: "lore change member user",
+                        name: "lorehub change member user",
                         cap: lorehub::conformance::MAX_USER_ID_BYTES,
                         exact: false,
                         writer: None,
@@ -2569,7 +2569,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_change_member_user_rejected),
                     },
                     CapCase {
-                        name: "lore change member role",
+                        name: "lorehub change member role",
                         cap: lorehub::conformance::MAX_ROLE_BYTES,
                         exact: false,
                         writer: None,
@@ -2578,7 +2578,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_change_member_role_rejected),
                     },
                     CapCase {
-                        name: "lore change member shown role",
+                        name: "lorehub change member shown role",
                         cap: lorehub::conformance::MAX_ROLE_BYTES,
                         exact: false,
                         writer: None,
@@ -2587,7 +2587,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_change_member_shown_role_rejected),
                     },
                     CapCase {
-                        name: "lore remove member repository",
+                        name: "lorehub remove member repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2596,7 +2596,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_remove_member_repository_rejected),
                     },
                     CapCase {
-                        name: "lore remove member user",
+                        name: "lorehub remove member user",
                         cap: lorehub::conformance::MAX_USER_ID_BYTES,
                         exact: false,
                         writer: None,
@@ -2605,7 +2605,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_remove_member_user_rejected),
                     },
                     CapCase {
-                        name: "lore remove member shown role",
+                        name: "lorehub remove member shown role",
                         cap: lorehub::conformance::MAX_ROLE_BYTES,
                         exact: false,
                         writer: None,
@@ -2614,7 +2614,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_remove_member_shown_role_rejected),
                     },
                     CapCase {
-                        name: "lore protect repository",
+                        name: "lorehub protect repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2623,7 +2623,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_protect_repository_rejected),
                     },
                     CapCase {
-                        name: "lore protect branch",
+                        name: "lorehub protect branch",
                         cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES,
                         exact: false,
                         writer: None,
@@ -2632,7 +2632,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_protect_branch_rejected),
                     },
                     CapCase {
-                        name: "lore set visibility repository",
+                        name: "lorehub set visibility repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2641,7 +2641,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_set_visibility_repository_rejected),
                     },
                     CapCase {
-                        name: "lore locks repository",
+                        name: "lorehub locks repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2650,7 +2650,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_locks_repository_rejected),
                     },
                     CapCase {
-                        name: "lore locks branch",
+                        name: "lorehub locks branch",
                         cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES,
                         exact: false,
                         writer: None,
@@ -2659,7 +2659,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_locks_branch_rejected),
                     },
                     CapCase {
-                        name: "lore locks cursor",
+                        name: "lorehub locks cursor",
                         cap: lorehub::conformance::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
@@ -2668,7 +2668,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_locks_cursor_rejected),
                     },
                     CapCase {
-                        name: "lore my locks cursor",
+                        name: "lorehub my locks cursor",
                         cap: lorehub::conformance::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
@@ -2677,7 +2677,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_my_locks_cursor_rejected),
                     },
                     CapCase {
-                        name: "lore public locks repository",
+                        name: "lorehub public locks repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2686,7 +2686,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_public_locks_repository_rejected),
                     },
                     CapCase {
-                        name: "lore public locks branch",
+                        name: "lorehub public locks branch",
                         cap: lorehub::conformance::MAX_BRANCH_NAME_BYTES,
                         exact: false,
                         writer: None,
@@ -2695,7 +2695,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_public_locks_branch_rejected),
                     },
                     CapCase {
-                        name: "lore public locks cursor",
+                        name: "lorehub public locks cursor",
                         cap: lorehub::conformance::MAX_CURSOR_BYTES,
                         exact: false,
                         writer: None,
@@ -2704,7 +2704,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_public_locks_cursor_rejected),
                     },
                     CapCase {
-                        name: "lore users repository",
+                        name: "lorehub users repository",
                         cap: lorehub::conformance::ID_HEX_BYTES,
                         exact: true,
                         writer: None,
@@ -2713,7 +2713,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_users_repository_rejected),
                     },
                     CapCase {
-                        name: "lore users id",
+                        name: "lorehub users id",
                         cap: lorehub::conformance::MAX_USER_ID_BYTES,
                         exact: false,
                         writer: None,
@@ -2722,7 +2722,7 @@ fn lorehub() -> Entry {
                         probe: Arc::new(lorehub::conformance::conformance_users_id_rejected),
                     },
                     CapCase {
-                        name: "lore users id count",
+                        name: "lorehub users id count",
                         cap: lorehub::conformance::MAX_USER_IDS,
                         exact: false,
                         writer: None,

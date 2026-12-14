@@ -104,17 +104,17 @@ impl TokenCache {
             Err(e) if matches!(e.status, Status::Forbidden | Status::Unauthorized) => {
                 let reason = if e.status == Status::Forbidden {
                     format!(
-                        "lore bridge: client {} has no access to {}: grant it a global lore role holding read",
+                        "lorehub bridge: client {} has no access to {}: grant it a global lorehub role holding read",
                         self.client_id, self.audience
                     )
                 } else {
-                    format!("lore bridge: accounts refused client {}: check {CLIENT_ID_VAR} and {CLIENT_SECRET_VAR}", self.client_id)
+                    format!("lorehub bridge: accounts refused client {}: check {CLIENT_ID_VAR} and {CLIENT_SECRET_VAR}", self.client_id)
                 };
                 tracing::error!("{reason}");
                 *state = State::Refused { reason: reason.clone(), until: now + self.setup_retry };
                 Err(SetupError(reason).into())
             }
-            Err(e) => Err(anyhow::anyhow!("lore bridge: minting the service token failed: {e}")),
+            Err(e) => Err(anyhow::anyhow!("lorehub bridge: minting the service token failed: {e}")),
         }
     }
 
@@ -125,7 +125,7 @@ impl TokenCache {
         let mut state = self.state.lock().await;
         if matches!(&*state, State::Cached { token: cached, .. } if cached == token) {
             let reason = format!(
-                "lore bridge: loreserver refused a fresh service token of client {} for {}: check that it takes that audience",
+                "lorehub bridge: loreserver refused a fresh service token of client {} for {}: check that it takes that audience",
                 self.client_id, self.audience
             );
             tracing::error!("{reason}");
