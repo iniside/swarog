@@ -12,10 +12,10 @@ trigger: always_on
 ## Turn & token discipline
 - **Batch independent tool calls in ONE turn:** emit all independent `read_file`, `rg`, `git show`, `rust_analyzer_*`, and `edit_file` calls together in a single message. Never burn sequential turns on one grep or one file read per turn.
 - **Never poll `manage_task(Action="status")` in a loop:** background tasks notify you reactively when they finish. End your turn and wait.
-- **Keep raw logs out of context:** filter verbose `cargo`/`git`/test output (`| Select-Object -Last 60`, `rg -n "error|FAILED|panicked"`) or run heavy builds/tests through `build-runner` (`flash`) instead of reading whole `output.txt` files.
+- **Always run builds, tests, clippy, and verify via `build-runner` (`flash`):** never run `cargo build`/`check`/`clippy`/`test`, `verifyctl`, or `devctl` directly in the main session or an implementer — delegate to `build-runner` so raw logs never bloat context or create `output.txt` dumps.
 - **Delegate broad search:** offload where-is / who-calls lookups to `code-scout` (`flash_lite`) or `run_workflow`.
 
 ## Non-negotiable boundaries
 - **One test rollout at a time:** check for live `cargo`/`rustc` and active fleet before any `cargo test`, `devctl up`, or `verifyctl` (`safe-verification` skill).
 - **Architecture:** no module→module imports, topology-blind modules (`EDGE_SLOT` + registry swap + durable bus), wipe is the migration strategy (no dual-writes/bridges), never run `cargo fmt`, max 1000 lines per file.
-- **Commits:** Conventional Commits (`<type>(<scope>): <imperative> (<plan-slug> step <id>)`), stage by explicit path (`git add <paths>`), never `--no-verify`. Coordinators must **never** pre-fill a concrete `Co-Authored-By:` model name in a subagent prompt — the executing model always signs with its own full runtime identity (never bare `Gemini`).
+- **Commits:** Conventional Commits (`<type>(<scope>): <imperative> (<plan-slug> step <id>)`), stage by explicit path (`git add <paths>`), never `--no-verify`. Subagents commit their own work (coordinators do not take over commits), running `git add <paths>` and `git commit -m ... -m ...` as **two separate plain commands** (no `;` or `$LASTEXITCODE`, so `Always Allow` prefix matching works). Coordinators must **never** pre-fill a concrete `Co-Authored-By:` model name in a subagent prompt — the executing model always signs with its own full runtime identity (never bare `Gemini`).
