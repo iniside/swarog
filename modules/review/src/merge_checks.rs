@@ -10,6 +10,7 @@
 //! claim another one took deletes and delays nothing. A row `create` queued re-checks the request's
 //! source head instead.
 
+use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use tokio::task::JoinHandle;
 
 use crate::internal;
 use crate::service::Service;
-use crate::store::MergeCheck;
+use crate::store_merge_checks::MergeCheck;
 
 /// `AfterRegistration`: a push from before this module's first boot moves no merge request.
 pub(crate) const BRANCH_PUSHED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -265,7 +266,7 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
                 into
             }
         };
-        merged += mark_merged(svc, check, &head, &answer.merged, &handle, into_default_branch).await?;
+        merged += mark_merged(svc, check, &head, &answer.merged, &answer.matches, &handle, into_default_branch).await?;
     }
     finish(svc, check, Outcome::Done { merged, truncated }).await
 }
@@ -288,20 +289,35 @@ async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, E
     }
 }
 
-/// Marks merged the open merge requests whose source head is in `heads` and emits `review.merged`
+/// Marks merged the open merge requests whose source head is in `merged` and emits `review.merged`
 /// for each, in one transaction under the repository's lock, so a purged repository is never marked.
 /// The check's pusher is credited with `merged_by_handle` unless purged, checked under their lock.
 async fn mark_merged(
     svc: &Service,
     check: &MergeCheck,
     head: &str,
-    heads: &[String],
+    merged: &[String],
+    matches: &[lorehubapi::MergedMatch],
     merged_by_handle: &str,
     into_default_branch: bool,
 ) -> Result<usize, Error> {
-    if heads.is_empty() {
+    if merged.is_empty() {
         return Ok(0);
     }
+    let by_source: HashMap<&str, &str> = matches
+        .iter()
+        .filter(|m| !m.merge_revision.is_empty())
+        .map(|m| (m.source_head.as_str(), m.merge_revision.as_str()))
+        .collect();
+    let mut seen = HashSet::new();
+    let head_revisions: Vec<(&str, &str)> = merged
+        .iter()
+        .filter(|source_head| seen.insert(source_head.as_str()))
+        .map(|source_head| {
+            let merge_revision = by_source.get(source_head.as_str()).copied().unwrap_or(head);
+            (source_head.as_str(), merge_revision)
+        })
+        .collect();
     let mut tx = svc.store.pool.begin().await.map_err(internal)?;
     let (merged_by_id, merged_by_handle) = match check.pushed_by.as_deref() {
         Some(pusher) if svc.store.lock_users_tx(&mut tx, &[pusher]).await.map_err(internal)?.is_empty() => {
@@ -319,7 +335,7 @@ async fn mark_merged(
             &mut tx,
             &check.repository,
             &check.target_branch,
-            heads,
+            &head_revisions,
             merged_by_id.as_deref(),
             &merged_by_handle,
         )
@@ -340,6 +356,7 @@ async fn mark_merged(
             merged_by_id: merged_by_id.clone(),
             merged_by_handle: merged_by_handle.clone(),
             into_default_branch,
+            merge_revision: merge_request.merge_revision.clone(),
         };
         svc.bus
             .emit_tx(AnyTx::new(&mut *tx), &reviewevents::MERGED, &event)

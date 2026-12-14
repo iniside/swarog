@@ -7,7 +7,8 @@ use base64::Engine;
 use opsapi::{Error, Status};
 use reviewapi::{
     DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS,
-    MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN,
+    MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES,
+    REVISION_LEN,
 };
 
 use crate::store::Position;
@@ -112,6 +113,13 @@ pub(crate) fn check_revision(value: &str) -> Result<(), Error> {
     } else {
         Err(Error::invalid(format!("revision must be {REVISION_LEN} lowercase hex characters")))
     }
+}
+
+pub(crate) fn check_merge_revisions(revisions: &[String]) -> Result<(), Error> {
+    if revisions.len() > MAX_MERGE_REVISIONS {
+        return Err(Error::invalid(format!("at most {MAX_MERGE_REVISIONS} revisions")));
+    }
+    revisions.iter().try_for_each(|r| check_revision(r))
 }
 
 /// PostgreSQL text cannot hold a NUL, so one would come back Internal from the write.

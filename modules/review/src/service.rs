@@ -3,29 +3,28 @@ use std::sync::{Arc, OnceLock};
 
 use accountsapi::Directory;
 use async_trait::async_trait;
-use authzapi::{AuthzQuery, Principal, PrincipalKind, Resources};
+use authzapi::AuthzQuery;
 use bus::{AnyTx, Bus};
-use lorehubapi::{Revisions, AUTHZ_KIND, READ_ACTION};
+use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, MergeRequestView, User, RepositoryCount, RepositoryRules, ReviewComment, Reviewer,
-    ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_OVERRIDE_REASON_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
-    REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN, VERDICT_APPROVE,
-    VERDICT_REQUEST_CHANGES,
+    MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, RepositoryCount, RepositoryRules,
+    ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES,
+    MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_OVERRIDE_REASON_BYTES, MAX_VIEWED_FILES,
+    REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_DRAFT, STATE_MERGED,
+    STATE_OPEN, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
 };
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 
 use crate::checks::{
-    authz_error, check_create_bounds, check_lore_id, check_reviewer_handles, check_revision, check_text,
-    check_title_description, comment_id, decode_cursor, decode_file_cursor, directory_unavailable, encode_file_cursor,
-    mentioned_handles, merge_request_id, page, resolve_limit, HEAD_MOVED, OVERRIDE_COMMENT_PREFIX, OVERRIDE_HEAD_MOVED,
-    OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED,
-    NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS, REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING,
-    UNKNOWN_REVIEWER, VIEWED_FULL,
+    check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles, check_revision, check_text,
+    check_title_description, comment_id, decode_cursor, decode_file_cursor, encode_file_cursor, merge_request_id, page,
+    resolve_limit, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
+    OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
 };
 use crate::internal;
 use crate::rules::{approvals_at_head, merge_blockers};
-use crate::store::{is_open_pair_violation, ListFilter, NewComment, NewMergeRequest, Store};
+use crate::store::{is_open_pair_violation, ListFilter, NewComment, NewMergeRequest, ReviewerVerdict, Store};
 
 pub struct Service {
     pub(crate) store: Store,
@@ -47,7 +46,7 @@ impl Service {
         }
     }
 
-    fn query(&self) -> &Arc<dyn AuthzQuery> {
+    pub(crate) fn query(&self) -> &Arc<dyn AuthzQuery> {
         self.query.get().expect("review.init must resolve authz before any op")
     }
 
@@ -57,277 +56,6 @@ impl Service {
 
     pub(crate) fn directory(&self) -> &Arc<dyn Directory> {
         self.directory.get().expect("review.init must resolve the accounts directory before any op")
-    }
-
-    fn caller(identity: &Identity) -> Result<String, Error> {
-        identity
-            .user_id()
-            .map(str::to_string)
-            .ok_or_else(|| Error::invalid("missing user identity"))
-    }
-
-    /// The lorehub actions `caller` holds on `repository`, globally or on the repository.
-    pub(crate) async fn held_actions(&self, caller: &str, repository: &str) -> Result<Vec<String>, Error> {
-        let principal = Principal { kind: PrincipalKind::User, id: caller.to_string() };
-        let held = self
-            .query()
-            .actions(principal, AUTHZ_KIND.into(), Some(repository.to_string()))
-            .await
-            .map_err(authz_error)?;
-        Ok(held.global.into_iter().chain(held.resource).collect())
-    }
-
-    /// Whether `caller` holds `read` on `repository`, globally or on the repository.
-    pub(crate) async fn may_read(&self, caller: &str, repository: &str) -> Result<bool, Error> {
-        Ok(self.held_actions(caller, repository).await?.iter().any(|action| action == READ_ACTION))
-    }
-
-    /// The repositories `caller` may read: `None` when its global role holds `read`, else every one
-    /// it holds `read` on, paged to the end.
-    async fn readable_repositories(&self, caller: &str) -> Result<Option<Vec<String>>, Error> {
-        let principal = Principal { kind: PrincipalKind::User, id: caller.to_string() };
-        let mut repositories = Vec::new();
-        let mut cursor = None;
-        loop {
-            let page = self
-                .query()
-                .resources_for(
-                    principal.clone(),
-                    AUTHZ_KIND.into(),
-                    READ_ACTION.into(),
-                    cursor.clone(),
-                    authzapi::MAX_PAGE_LIMIT,
-                )
-                .await
-                .map_err(authz_error)?;
-            match page {
-                Resources::All => return Ok(None),
-                Resources::Only { resources, next } => {
-                    repositories.extend(resources);
-                    match next {
-                        Some(next) if cursor.as_ref() == Some(&next) => {
-                            return Err(Error::unavailable("authz: a resources page repeated its cursor"));
-                        }
-                        Some(next) => cursor = Some(next),
-                        None => return Ok(Some(repositories)),
-                    }
-                }
-            }
-        }
-    }
-
-    /// The reviewers' `(user_id, handle)` in the order named. An unknown handle, a user who
-    /// may not read `repository`, the author's own, or one user named twice is Invalid.
-    async fn resolve_reviewers(&self, author: &str, repository: &str, handles: &[String])
-        -> Result<Vec<(String, String)>, Error> {
-        let lookups = handles.iter().map(|h| self.directory().find_by_handle(h.clone()));
-        let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
-        let mut seen = HashSet::new();
-        let mut reviewers = Vec::with_capacity(found.len());
-        for summary in found {
-            let summary = summary.ok_or_else(|| Error::invalid(UNKNOWN_REVIEWER))?;
-            if summary.user_id.eq_ignore_ascii_case(author) {
-                return Err(Error::invalid("the author cannot be a reviewer"));
-            }
-            if !seen.insert(summary.user_id.to_ascii_lowercase()) {
-                return Err(Error::invalid("a reviewer is named twice"));
-            }
-            reviewers.push((summary.user_id, summary.handle));
-        }
-        let reads = futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_read(id, repository))).await?;
-        if reads.contains(&false) {
-            return Err(Error::invalid(UNKNOWN_REVIEWER));
-        }
-        Ok(reviewers)
-    }
-
-    /// The users `body` mentions who may read `repository`, in mention order; an unknown handle,
-    /// the actor's own and a repeated user are left out. A body without a mention calls nobody.
-    /// The user-id dedup is the authority for "once": the directory folds handle case its own way
-    /// (Postgres `lower`), not like `str::to_lowercase`, so two distinct handles can name one user.
-    async fn resolve_mentions(&self, actor: &str, repository: &str, body: &str) -> Result<Vec<String>, Error> {
-        let handles = mentioned_handles(body);
-        if handles.is_empty() {
-            return Ok(Vec::new());
-        }
-        let lookups = handles.into_iter().map(|h| self.directory().find_by_handle(h.to_string()));
-        let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
-        let mut seen = HashSet::new();
-        let users: Vec<String> = found
-            .into_iter()
-            .flatten()
-            .map(|summary| summary.user_id)
-            .filter(|id| !id.eq_ignore_ascii_case(actor) && seen.insert(id.to_ascii_lowercase()))
-            .collect();
-        let reads = futures::future::try_join_all(users.iter().map(|id| self.may_read(id, repository))).await?;
-        Ok(users.into_iter().zip(reads).filter_map(|(id, read)| read.then_some(id)).collect())
-    }
-
-    /// The merge request when it exists and `caller` may read its repository; the same NotFound
-    /// otherwise.
-    async fn readable(&self, caller: &str, id: &str) -> Result<MergeRequest, Error> {
-        let Some(merge_request) = self.store.merge_request(id).await.map_err(internal)? else {
-            return Err(Error::not_found(NO_MERGE_REQUEST));
-        };
-        if !self.may_read(caller, &merge_request.repository).await? {
-            return Err(Error::not_found(NO_MERGE_REQUEST));
-        }
-        Ok(merge_request)
-    }
-
-    /// Takes the locks of `writer`, the user a row is stored for, and of the `named` reviewers,
-    /// before any repository lock. A purged writer is NotFound `gone`; a purged named user is
-    /// Invalid like an unknown handle.
-    async fn lock_users(
-        &self,
-        tx: &mut Transaction<'static, Postgres>,
-        writer: Option<&str>,
-        named: &[&str],
-        gone: &'static str,
-    ) -> Result<(), Error> {
-        let users: Vec<&str> = writer.into_iter().chain(named.iter().copied()).collect();
-        if users.is_empty() {
-            return Ok(());
-        }
-        let purged = self.store.lock_users_tx(tx, &users).await.map_err(internal)?;
-        if writer.is_some_and(|writer| purged.iter().any(|p| p == writer)) {
-            return Err(Error::not_found(gone));
-        }
-        if !purged.is_empty() {
-            return Err(Error::invalid(UNKNOWN_REVIEWER));
-        }
-        Ok(())
-    }
-
-    /// A write on an open merge request; see [`Service::begin_in`].
-    async fn begin_write(
-        &self,
-        merge_request: &MergeRequest,
-        writer: Option<&str>,
-        named: &[&str],
-    ) -> Result<Transaction<'static, Postgres>, Error> {
-        self.begin_in(merge_request, STATE_OPEN, writer, named).await
-    }
-
-    /// A write on a merge request in state `required`: the users' locks (see
-    /// [`Service::lock_users`]), the repository's lock and tombstone, then the merge request's row
-    /// lock, so its state cannot change before the commit. Every write, `close` and `reopen`
-    /// included, locks the same row. Any other state is Conflict.
-    async fn begin_in(
-        &self,
-        merge_request: &MergeRequest,
-        required: &str,
-        writer: Option<&str>,
-        named: &[&str],
-    ) -> Result<Transaction<'static, Postgres>, Error> {
-        let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.lock_users(&mut tx, writer, named, NO_MERGE_REQUEST).await?;
-        self.store.lock_repository_tx(&mut tx, &merge_request.repository).await.map_err(internal)?;
-        if self.store.repository_purged_tx(&mut tx, &merge_request.repository).await.map_err(internal)? {
-            return Err(Error::not_found(NO_MERGE_REQUEST));
-        }
-        match self.store.lock_state_tx(&mut tx, &merge_request.id).await.map_err(internal)? {
-            None => Err(Error::not_found(NO_MERGE_REQUEST)),
-            Some(state) if state == required => Ok(tx),
-            Some(_) if required == STATE_OPEN => Err(Error::conflict(NOT_OPEN)),
-            Some(state) if state == STATE_MERGED => Err(Error::conflict(MERGED_IS_FINAL)),
-            Some(_) => Err(Error::conflict(NOT_CLOSED)),
-        }
-    }
-
-    /// Answers [`NO_THREAD`] unless `comment_id` is a top-level comment of `merge_request_id`.
-    async fn check_thread_root(
-        &self,
-        tx: &mut Transaction<'static, Postgres>,
-        merge_request_id: &str,
-        comment_id: &str,
-    ) -> Result<(), Error> {
-        match self.store.is_reply_tx(tx, merge_request_id, comment_id).await.map_err(internal)? {
-            None => Err(Error::invalid(NO_THREAD)),
-            Some(true) => Err(Error::invalid(REPLY_IS_NOT_A_THREAD)),
-            Some(false) => Ok(()),
-        }
-    }
-
-    /// Opens the transaction of a new merge request by `author` naming the `named` reviewers: the
-    /// users' locks, the repository's lock and tombstone, and the registration `generation` read
-    /// before access was checked. A swept tombstone or a purged author is NotFound; a pending
-    /// tombstone, one marked to clear, or a moved generation is Unavailable.
-    pub(crate) async fn begin_open(
-        &self,
-        repository: &str,
-        author: &str,
-        named: &[&str],
-        generation: i64,
-    ) -> Result<Transaction<'static, Postgres>, Error> {
-        let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.lock_users(&mut tx, Some(author), named, NO_REPOSITORY).await?;
-        self.store.lock_repository_tx(&mut tx, repository).await.map_err(internal)?;
-        match self.store.repository_tombstone_tx(&mut tx, repository).await.map_err(internal)? {
-            Some((true, false)) => return Err(Error::not_found(NO_REPOSITORY)),
-            Some(_) => return Err(Error::unavailable(REPOSITORY_PURGING)),
-            None => {}
-        }
-        if self.store.registration_generation(&mut *tx, repository).await.map_err(internal)? != generation {
-            return Err(Error::unavailable(REPOSITORY_PURGING));
-        }
-        Ok(tx)
-    }
-
-    /// Inserts `new` with its `reviewers` in a transaction [`Service::begin_open`] opened, queues its
-    /// source re-check and emits `review.opened`. An open merge request between the same branches
-    /// is Conflict [`OPEN_EXISTS`].
-    pub(crate) async fn insert_opened(
-        &self,
-        tx: &mut Transaction<'static, Postgres>,
-        new: &NewMergeRequest<'_>,
-        reviewers: Vec<(String, String)>,
-    ) -> Result<MergeRequest, Error> {
-        let merge_request = match self.store.insert_merge_request_tx(tx, new).await {
-            Ok(mr) => mr,
-            Err(e) if is_open_pair_violation(&e) => return Err(Error::conflict(OPEN_EXISTS)),
-            Err(e) => return Err(internal(e)),
-        };
-        self.store
-            .insert_reviewers_tx(tx, &merge_request.id, &reviewers)
-            .await
-            .map_err(internal)?;
-        // A push delivered between the caller's head read and this insert moved no merge request.
-        self.store
-            .queue_source_recheck_tx(tx, &merge_request)
-            .await
-            .map_err(internal)?;
-        let event = reviewevents::Opened {
-            merge_request_id: merge_request.id.clone(),
-            repository: merge_request.repository.clone(),
-            number: merge_request.number,
-            source_branch: merge_request.source_branch.clone(),
-            target_branch: merge_request.target_branch.clone(),
-            title: merge_request.title.clone(),
-            description: merge_request.description.clone(),
-            author_id: new.author_id.to_string(),
-            author_handle: new.author_handle.to_string(),
-            draft: merge_request.draft,
-            reviewer_ids: reviewers.into_iter().map(|(id, _)| id).collect(),
-        };
-        self.bus
-            .emit_tx(AnyTx::new(&mut **tx), &reviewevents::OPENED, &event)
-            .await
-            .map_err(internal)?;
-        Ok(merge_request)
-    }
-
-    pub(crate) async fn handle_of(&self, user_id: &str) -> Result<String, Error> {
-        let summaries = self
-            .directory()
-            .users_by_id(vec![user_id.to_string()])
-            .await
-            .map_err(directory_unavailable)?;
-        Ok(summaries
-            .into_iter()
-            .find(|s| s.user_id.eq_ignore_ascii_case(user_id))
-            .map(|s| s.handle)
-            .unwrap_or_default())
     }
 }
 
@@ -703,9 +431,10 @@ impl User for Service {
         let id = self::merge_request_id(&merge_request_id)?;
         let comment_id = self::comment_id("comment_id", &comment_id)?;
         let merge_request = self.readable(&caller, &id).await?;
+        let actor_handle = self.handle_of(&caller).await?;
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         self.check_thread_root(&mut tx, &id, &comment_id).await?;
-        self.store.resolve_tx(&mut tx, &comment_id).await.map_err(internal)?;
+        let _changed = self.store.resolve_tx(&mut tx, &comment_id, &caller, &actor_handle).await.map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         Ok(())
     }
@@ -731,9 +460,17 @@ impl User for Service {
         let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
+        let verdict_entry = ReviewerVerdict {
+            merge_request_id: &id,
+            user_id: &caller,
+            handle: &actor_handle,
+            state,
+            head: &head,
+            verdict_comment: &body,
+        };
         let reviewer = self
             .store
-            .set_reviewer_state_tx(&mut tx, &id, &caller, &actor_handle, state, &head)
+            .set_reviewer_state_tx(&mut tx, &verdict_entry)
             .await
             .map_err(internal)?
             .ok_or_else(|| Error::conflict(HEAD_MOVED))?;
@@ -958,5 +695,58 @@ impl User for Service {
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         Ok(comment)
+    }
+
+    async fn by_merge_revisions(
+        &self,
+        identity: Identity,
+        repository: String,
+        revisions: Vec<String>,
+    ) -> Result<Vec<MergeRevisionRef>, Error> {
+        let caller = Self::caller(&identity)?;
+        check_lore_id("repository", &repository)?;
+        check_merge_revisions(&revisions)?;
+        if !self.may_read(&caller, &repository).await? {
+            return Err(Error::not_found(NO_REPOSITORY));
+        }
+        if revisions.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.store.by_merge_revisions(&repository, &revisions).await.map_err(internal)
+    }
+
+    async fn timeline(
+        &self,
+        _identity: Identity,
+        _merge_request_id: String,
+        _cursor: String,
+        _limit: i64,
+    ) -> Result<TimelinePage, Error> {
+        Err(Error::internal("not implemented yet"))
+    }
+
+    async fn revision_comments(
+        &self,
+        _identity: Identity,
+        _repository: String,
+        _revision: String,
+        _cursor: String,
+        _limit: i64,
+    ) -> Result<RevisionCommentPage, Error> {
+        Err(Error::internal("not implemented yet"))
+    }
+
+    async fn comment_revision(
+        &self,
+        _identity: Identity,
+        _repository: String,
+        _revision: String,
+        _body: String,
+        _file: String,
+        _line: i64,
+        _side: String,
+        _thread_root: String,
+    ) -> Result<RevisionComment, Error> {
+        Err(Error::internal("not implemented yet"))
     }
 }

@@ -73,7 +73,8 @@ async fn handle_repositories(pool: &PgPool, user_id: &str) -> i64 {
     count(
         pool,
         "SELECT count(DISTINCT repository) FROM review.merge_requests WHERE id IN \
-           (SELECT merge_request_id FROM review.comments WHERE author_id = $1 AND author_handle <> '' \
+           (SELECT merge_request_id FROM review.comments \
+            WHERE (author_id = $1 AND author_handle <> '') OR resolved_by_id = $1 \
             UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
             OR closed_by_id = $1 OR merged_by_id = $1",
         user_id,
@@ -577,7 +578,9 @@ async fn sweep_waits_without_a_cycle(holder: Holder) {
         wait_blocked_by(&p, blocker, &sweeping, "the sweep").await;
         match holder {
             Holder::SetReviewers => f.svc.store.replace_reviewers_tx(&mut holding, &reviewed.id, &[]).await.unwrap(),
-            Holder::Resolve => f.svc.store.resolve_tx(&mut holding, &said.id).await.unwrap(),
+            Holder::Resolve => {
+                f.svc.store.resolve_tx(&mut holding, &said.id, &author, "Ann#0001").await.unwrap();
+            }
         }
         holding.commit().await.unwrap();
 
@@ -766,6 +769,58 @@ async fn a_re_registered_repository_works_after_its_sweep() {
         assert_eq!(tombstone(&p, &late).await, None);
         create_plain(&f, &author, &late, &lore_id(), &target).await.unwrap();
         assert_eq!(rows_in(&p, &late).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_user_purge_clears_them_as_comment_resolver() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let p = pool.clone();
+    let (gone, kept) = (user(), user());
+    with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
+        let _purges = PURGES.lock().await;
+        f.authz.grant_read(&gone, &repository);
+        f.directory.insert(&gone, "Gus#0003");
+        f.authz.grant_read(&kept, &repository);
+        f.directory.insert(&kept, "Kim#0005");
+        let author = reader(&f, &repository, "Ann#0001");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let resolved_by_gone = comment_on(&f, &author, &mr.id, "one", "").await.unwrap();
+        let resolved_by_kept = comment_on(&f, &author, &mr.id, "two", "").await.unwrap();
+        f.svc.resolve(Identity::user(&gone), mr.id.clone(), resolved_by_gone.id.clone()).await.unwrap();
+        f.svc.resolve(Identity::user(&kept), mr.id.clone(), resolved_by_kept.id.clone()).await.unwrap();
+        assert_eq!(handle_repositories(&p, &gone).await, 1);
+
+        user_deleted(&f, &p, &gone).await;
+        assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
+        assert!(user_swept(&p, &gone).await);
+        assert_eq!(handle_repositories(&p, &gone).await, 0);
+
+        let cleared: (bool, Option<String>, String) = sqlx::query_as(
+            "SELECT resolved, resolved_by_id, resolved_by_handle FROM review.comments WHERE id = $1::uuid",
+        )
+        .bind(&resolved_by_gone.id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert_eq!(cleared, (true, None, String::new()));
+
+        let preserved: (bool, Option<String>, String) = sqlx::query_as(
+            "SELECT resolved, resolved_by_id, resolved_by_handle FROM review.comments WHERE id = $1::uuid",
+        )
+        .bind(&resolved_by_kept.id)
+        .fetch_one(&p)
+        .await
+        .unwrap();
+        assert_eq!(preserved, (true, Some(kept), "Kim#0005".to_string()));
+
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.comments[0].resolved, 1);
+        assert_eq!(view.comments[0].resolved_by_handle, "");
+        assert_eq!(view.comments[1].resolved_by_handle, "Kim#0005");
     })
     .await;
 }

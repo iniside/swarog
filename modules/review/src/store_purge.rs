@@ -116,7 +116,8 @@ impl Store {
     }
 
     /// Up to `limit` repositories, in order, holding a comment or reviewer row of `user_id` that
-    /// still carries a handle, or a merge request `user_id` closed or merged.
+    /// still carries a handle, a comment `user_id` resolved, or a merge request `user_id` closed or
+    /// merged.
     pub(crate) async fn handle_repositories_tx(
         &self,
         conn: &mut PgConnection,
@@ -125,7 +126,8 @@ impl Store {
     ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT DISTINCT repository FROM review.merge_requests WHERE id IN \
-               (SELECT merge_request_id FROM review.comments WHERE author_id = $1 AND author_handle <> '' \
+               (SELECT merge_request_id FROM review.comments \
+                WHERE (author_id = $1 AND author_handle <> '') OR resolved_by_id = $1 \
                 UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
                 OR closed_by_id = $1 OR merged_by_id = $1 \
              ORDER BY repository LIMIT $2",
@@ -137,8 +139,8 @@ impl Store {
     }
 
     /// Clears `user_id`'s handle on their comments and reviewer rows in `repositories` (the ids
-    /// stay), and their id and handle as the closer or merger of a merge request there. The caller
-    /// holds those repositories' locks.
+    /// stay), and their id and handle as the resolver of a comment or closer or merger of a merge
+    /// request there. The caller holds those repositories' locks.
     pub(crate) async fn clear_handles_tx(
         &self,
         conn: &mut PgConnection,
@@ -148,6 +150,15 @@ impl Store {
         sqlx::query(
             "UPDATE review.comments c SET author_handle = '' FROM review.merge_requests m \
              WHERE c.merge_request_id = m.id AND m.repository = ANY($2) AND c.author_id = $1 AND c.author_handle <> ''",
+        )
+        .bind(user_id)
+        .bind(repositories)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE review.comments c SET resolved_by_id = NULL, resolved_by_handle = '' \
+             FROM review.merge_requests m \
+             WHERE c.merge_request_id = m.id AND m.repository = ANY($2) AND c.resolved_by_id = $1",
         )
         .bind(user_id)
         .bind(repositories)

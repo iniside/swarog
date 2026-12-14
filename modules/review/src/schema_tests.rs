@@ -2,6 +2,18 @@
 
 use super::*;
 
+#[test]
+fn added_columns_pins_schema_wave_columns() {
+    for required in [
+        ("merge_requests", "merge_revision"),
+        ("reviewers", "verdict_comment"),
+        ("comments", "resolved_by_id"),
+        ("comments", "resolved_by_handle"),
+    ] {
+        assert!(crate::ADDED_COLUMNS.contains(&required), "ADDED_COLUMNS missing {required:?}");
+    }
+}
+
 #[tokio::test]
 async fn stale_table_guard_names_every_added_column() {
     let Some(pool) = test_pool().await else { return };

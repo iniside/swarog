@@ -34,6 +34,8 @@ use crate::{Review, Service};
 mod auto_open;
 #[path = "merge_checks_tests.rs"]
 mod merge_checks;
+#[path = "merge_revisions_tests.rs"]
+mod merge_revisions;
 #[path = "list_tests.rs"]
 mod list;
 #[path = "open_counts_tests.rs"]
@@ -267,6 +269,8 @@ struct FakeLore {
     repositories: Mutex<Vec<String>>,
     /// The heads every target's history holds.
     merged: Mutex<Vec<String>>,
+    /// Exact `(source_head -> merge_revision)` entries returned in `MergedHeads.matches`.
+    matches: Mutex<HashMap<String, String>>,
     /// Every call answers Unavailable.
     unavailable: Mutex<bool>,
     /// What `merged_heads` answers instead of its walk.
@@ -342,9 +346,20 @@ impl Revisions for FakeLore {
             return Err(failure());
         }
         let merged = self.merged.lock().unwrap();
+        let merged_list: Vec<String> = candidates.into_iter().filter(|c| merged.contains(c)).collect();
+        let match_map = self.matches.lock().unwrap();
+        let matches = merged_list
+            .iter()
+            .filter_map(|h| {
+                match_map.get(h).map(|mr| lorehubapi::MergedMatch {
+                    source_head: h.clone(),
+                    merge_revision: mr.clone(),
+                })
+            })
+            .collect();
         Ok(MergedHeads {
-            merged: candidates.into_iter().filter(|c| merged.contains(c)).collect(),
-            matches: vec![],
+            merged: merged_list,
+            matches,
             truncated: *self.truncated.lock().unwrap(),
         })
     }

@@ -467,3 +467,85 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn verdict_comment_persists_overwrites_and_clears_only_when_removed() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, rex, max) = (user(), user(), user());
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for who in [&author, &rex, &max] {
+            f.authz.grant_read(who, &repository);
+        }
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&rex, "Rex#0002");
+        f.directory.insert(&max, "Max#0003");
+        let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002", "Max#0003"]).await;
+
+        let first = f
+            .svc
+            .review(Identity::user(&rex), mr.id.clone(), "request_changes".into(), "Needs tests".into(), String::new())
+            .await
+            .unwrap();
+        assert_eq!(first.verdict_comment, "Needs tests");
+
+        // Kept reviewer preserves verdict_comment; removed-then-re-added reviewer starts with "".
+        let kept = set_list(&f, &author, &mr.id, &["Rex#0002"]).await.unwrap();
+        assert_eq!(kept[0].verdict_comment, "Needs tests");
+        let re_added = set_list(&f, &author, &mr.id, &["Max#0003"]).await.unwrap();
+        assert_eq!(re_added[0].verdict_comment, "");
+        let re_added_rex = set_list(&f, &author, &mr.id, &["Rex#0002", "Max#0003"]).await.unwrap();
+        assert_eq!(re_added_rex[0].verdict_comment, "", "removed and re-added reviewer clears verdict_comment");
+
+        // Overwrite with non-empty, then overwrite with empty on re-review.
+        let second = f
+            .svc
+            .review(Identity::user(&rex), mr.id.clone(), "request_changes".into(), "Still needs tests".into(), String::new())
+            .await
+            .unwrap();
+        assert_eq!(second.verdict_comment, "Still needs tests");
+        let cleared = f
+            .svc
+            .review(Identity::user(&rex), mr.id.clone(), "approve".into(), String::new(), String::new())
+            .await
+            .unwrap();
+        assert_eq!(cleared.verdict_comment, "");
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.reviewers[0].verdict_comment, "");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resolve_sets_resolver_handle_once_and_preserves_it_on_idempotent_calls() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, rex) = (user(), user());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_read(&author, &repository);
+        f.authz.grant_read(&rex, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&rex, "Rex#0002");
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let root = comment_on(&f, &author, &mr.id, "root", "").await.unwrap();
+        assert_eq!(root.resolved_by_handle, "");
+
+        f.svc.resolve(Identity::user(&rex), mr.id.clone(), root.id.clone()).await.unwrap();
+        f.svc.resolve(Identity::user(&author), mr.id.clone(), root.id.clone()).await.unwrap();
+
+        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(view.comments[0].resolved, 1);
+        assert_eq!(view.comments[0].resolved_by_handle, "Rex#0002");
+        let stored: (Option<String>, String) =
+            sqlx::query_as("SELECT resolved_by_id, resolved_by_handle FROM review.comments WHERE id = $1::uuid")
+                .bind(&root.id)
+                .fetch_one(&p)
+                .await
+                .unwrap();
+        assert_eq!(stored, (Some(rex), "Rex#0002".to_string()));
+    })
+    .await;
+}

@@ -28,8 +28,10 @@ mod merge_checks;
 mod purge;
 mod rules;
 mod service;
+mod service_helpers;
 mod store;
 mod store_auto_open;
+mod store_merge_checks;
 mod store_purge;
 mod store_rules;
 #[cfg(test)]
@@ -95,6 +97,7 @@ CREATE TABLE IF NOT EXISTS review.merge_requests (
     closed_at     timestamptz,
     merged_by_id  text,
     merged_by_handle text NOT NULL DEFAULT '',
+    merge_revision text NOT NULL DEFAULT '',
     override_head text NOT NULL DEFAULT '',
     override_by   text NOT NULL DEFAULT '',
     override_reason text NOT NULL DEFAULT '',
@@ -112,6 +115,7 @@ CREATE TABLE IF NOT EXISTS review.reviewers (
     reviewed_head    text NOT NULL DEFAULT '',
     reviewed_at      timestamptz,
     rounds           bigint NOT NULL DEFAULT 0,
+    verdict_comment  text NOT NULL DEFAULT '',
     PRIMARY KEY (merge_request_id, user_id),
     CONSTRAINT reviewers_state_check CHECK (state IN ('requested','approved','changes_requested'))
 );
@@ -127,6 +131,8 @@ CREATE TABLE IF NOT EXISTS review.comments (
     revision         text NOT NULL,
     thread_root      uuid REFERENCES review.comments (id) ON DELETE CASCADE,
     resolved         boolean NOT NULL DEFAULT false,
+    resolved_by_id   text,
+    resolved_by_handle text NOT NULL DEFAULT '',
     created_at       timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE TABLE IF NOT EXISTS review.viewed_files (
@@ -194,18 +200,22 @@ pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
 
 /// The columns added to a table after its first release, which `CREATE TABLE IF NOT EXISTS`
 /// never adds to an older table.
-const ADDED_COLUMNS: [(&str, &str); 15] = [
+const ADDED_COLUMNS: [(&str, &str); 19] = [
     ("merge_requests", "number"),
     ("merge_requests", "closed_by_id"),
     ("merge_requests", "closed_by_handle"),
     ("merge_requests", "closed_at"),
     ("merge_requests", "merged_by_id"),
     ("merge_requests", "merged_by_handle"),
+    ("merge_requests", "merge_revision"),
     ("merge_checks", "pushed_by"),
     ("comments", "side"),
+    ("comments", "resolved_by_id"),
+    ("comments", "resolved_by_handle"),
     ("reviewers", "reviewed_head"),
     ("reviewers", "reviewed_at"),
     ("reviewers", "rounds"),
+    ("reviewers", "verdict_comment"),
     ("merge_requests", "override_head"),
     ("merge_requests", "override_by"),
     ("merge_requests", "override_reason"),
@@ -339,6 +349,11 @@ impl Module for Review {
                 "review.merge_requests_merged_by_idx",
                 "CREATE INDEX merge_requests_merged_by_idx \
                  ON review.merge_requests (merged_by_id) WHERE merged_by_id IS NOT NULL",
+            )
+            .index(
+                "review.merge_requests_repo_merge_rev_idx",
+                "CREATE INDEX merge_requests_repo_merge_rev_idx \
+                 ON review.merge_requests (repository, merge_revision) WHERE merge_revision <> ''",
             )
             .index(
                 "review.merge_checks_due_idx",
