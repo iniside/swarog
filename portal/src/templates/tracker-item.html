@@ -1,0 +1,286 @@
+{% extends "tracker-project.html" %}
+{% block project_crumb %}<a href="{{ project.href }}">Items</a><span class="sep">/</span><span class="cur mono">{{ item.key }}</span>{% endblock %}
+{% block project_body %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>{{ item.title }} <span class="mr-id mono dim" style="font-size: 16px">{{ item.key }}</span></h1>
+          <div class="row" style="margin-top: 6px; gap: 10px; font-size: 12.5px; color: var(--text-2); flex-wrap: wrap"><span class="badge {{ item.state_tone }}">{{ item.state }}</span><span class="badge plain">{{ item.item_type }}</span>{% if item.priority %}<span class="badge plain">{{ item.priority }}</span>{% endif %}{% for flag in item.flags %}<span class="badge plain">{{ flag }}</span>{% endfor %}<span class="dim">· version {{ item.version }} · opened {{ item.created_ago }} · updated {{ item.updated_ago }}</span></div>
+        </div>
+        {%- if user and project.can_write %}
+        <a class="btn" href="#edit">Edit</a>
+        <a class="btn" href="#state">Change state</a>
+        <a class="btn primary" href="#decide">Decide</a>
+        {%- endif %}
+      </div>
+      {%- if item.state == "needs-decision" and item.decision_subject %}
+      <div class="banner warn" style="margin-bottom: 12px"><div class="grow"><b>Needs decision:</b> {{ item.decision_subject }}</div></div>
+      {%- endif %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Description</div></div>
+            <div class="panel-body md">{% if item.body_html %}{{ item.body_html | safe }}{% else %}<span class="dim">No description.</span>{% endif %}</div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Decisions</div><div class="panel-meta">{{ decisions | length }}</div></div>
+            <div class="panel-body stack" style="gap: 12px">
+              {%- for d in decisions %}
+              <div>
+                <div><b>{{ d.what }}</b></div>
+                {%- if d.quote %}
+                <div class="quote">{{ d.quote }}</div>
+                {%- endif %}
+                <div class="dim small">Decided by <span class="mono">{{ d.decided_by }}</span> · recorded by <span class="mono">{{ d.recorded_by }}</span>{% if d.on_behalf_of %} on behalf of <span class="mono">{{ d.on_behalf_of }}</span>{% endif %}{% if d.model %} with model <span class="mono">{{ d.model }}</span>{% endif %} · {{ d.decided_ago }}</div>
+              </div>
+              {%- else %}
+              <div class="dim small">No decisions recorded yet.</div>
+              {%- endfor %}
+            </div>
+            {%- if decisions_all_href or decisions_pager.prev or decisions_pager.next %}
+            <div class="panel-foot row" style="gap: 8px">
+              {%- if decisions_all_href %}<a class="btn sm" href="{{ decisions_all_href }}">Show all decisions</a>{% endif %}
+              {%- if decisions_pager.latest %}<a class="btn sm" href="{{ decisions_pager.latest }}">Latest</a>{% endif %}
+              {%- if decisions_pager.prev %}<a class="btn sm" href="{{ decisions_pager.prev }}">Newer decisions</a>{% endif %}
+              {%- if decisions_pager.next %}<a class="btn sm" href="{{ decisions_pager.next }}">Older decisions</a>{% endif %}
+            </div>
+            {%- endif %}
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Links</div></div>
+            <div class="panel-body flush">
+              {%- if link_groups %}
+              <table class="tbl">
+                <thead><tr><th>Kind</th><th>Target</th>{% if user and project.can_write %}<th></th>{% endif %}</tr></thead>
+                <tbody>
+                  {%- for group in link_groups %}
+                  <tr><th colspan="{% if user and project.can_write %}3{% else %}2{% endif %}" class="dim small" style="background: var(--bg-sunken); text-align: left">{{ group.title }}</th></tr>
+                  {%- for row in group.rows %}
+                  <tr>
+                    <td>{{ row.display_kind }}</td>
+                    <td>{% if row.mr_badge %}<span class="badge plain">MR</span> {% endif %}{% if row.href %}<a class="{% if row.external %}mono{% else %}key{% endif %}" href="{{ row.href }}">{{ row.target_label }}</a>{% else %}<span class="mono">{{ row.target_label }}</span>{% endif %}{% if row.external %} <span class="dim small">external ref</span>{% endif %}{% if row.source %} <span class="dim small">({{ row.source }})</span>{% endif %}</td>
+                    {%- if user and project.can_write %}
+                    <td style="text-align: right">{% if row.removable %}<form method="post" action="{{ item.href }}/unlink" style="display: inline; margin: 0"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="kind" value="{{ row.raw_kind }}"><input type="hidden" name="to_kind" value="{{ row.to_kind }}"><input type="hidden" name="to" value="{{ row.raw_to }}"><button class="btn sm ghost" type="submit">Unlink</button></form>{% endif %}</td>
+                    {%- endif %}
+                  </tr>
+                  {%- endfor %}
+                  {%- endfor %}
+                </tbody>
+              </table>
+              {%- else %}
+              <div class="panel-body"><div class="dim small">No links.</div></div>
+              {%- endif %}
+            </div>
+            {%- if links_pager.prev or links_pager.next %}
+            <div class="panel-foot row" style="gap: 8px">
+              {%- if links_pager.latest %}<a class="btn sm" href="{{ links_pager.latest }}">First links</a>{% endif %}
+              {%- if links_pager.prev %}<a class="btn sm" href="{{ links_pager.prev }}">Previous links</a>{% endif %}
+              {%- if links_pager.next %}<a class="btn sm" href="{{ links_pager.next }}">More links</a>{% endif %}
+            </div>
+            {%- endif %}
+            {%- if user and project.can_write %}
+            <div class="panel-foot">
+              <form class="row" style="gap: 6px; flex-wrap: wrap" method="post" action="{{ item.href }}/link">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <select class="select" name="kind" aria-label="Link kind">{% for k in link_kinds %}<option value="{{ k.value }}"{% if k.selected %} selected{% endif %}>{{ k.label }}</option>{% endfor %}</select>
+                <select class="select" name="to_kind" aria-label="Target kind">{% for tk in link_to_kinds %}<option value="{{ tk.value }}"{% if tk.selected %} selected{% endif %}>{{ tk.label }}</option>{% endfor %}</select>
+                <input class="input mono" name="to" style="width: 220px" placeholder="ASH-12 or external ref" aria-label="Link target" value="{{ link_form.to }}">
+                <button class="btn sm" type="submit">Add link</button>
+              </form>
+            </div>
+            {%- endif %}
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Comments</div><div class="panel-meta">{{ comments | length }}</div></div>
+            <div class="panel-body stack">
+              {%- for c in comments %}
+              <div class="thread" style="max-width: none"><div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ c.initials }}</span><div><div class="h">{% if c.model and c.on_behalf_of %}<b class="mono">{{ c.model }}</b> <span class="badge plain">agent</span> <span class="dim small">on behalf of <span class="mono">{{ c.on_behalf_of }}</span></span>{% else %}<b class="mono">{{ c.author }}</b>{% if c.on_behalf_of %} <span class="dim small">on behalf of <span class="mono">{{ c.on_behalf_of }}</span></span>{% endif %}{% if c.model %} <span class="dim small">with <span class="mono">{{ c.model }}</span></span>{% endif %}{% endif %} <span class="dim">· {{ c.created_ago }}</span></div><div class="md">{{ c.body_html | safe }}</div></div></div></div>
+              {%- else %}
+              <div class="dim small">No comments yet.</div>
+              {%- endfor %}
+              {%- if comments_pager.prev or comments_pager.next %}
+              <div class="row" style="gap: 8px">
+                {%- if comments_pager.latest %}<a class="btn sm" href="{{ comments_pager.latest }}">Latest comments</a>{% endif %}
+                {%- if comments_pager.prev %}<a class="btn sm" href="{{ comments_pager.prev }}">Newer comments</a>{% endif %}
+                {%- if comments_pager.next %}<a class="btn sm" href="{{ comments_pager.next }}">Older comments</a>{% endif %}
+              </div>
+              {%- endif %}
+              {%- if user and project.can_write %}
+              <form class="thread" style="max-width: none" method="post" action="{{ item.href }}/comment">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <div style="padding: 10px 12px" class="stack">
+                  <textarea class="textarea" name="body" style="min-height: 70px" placeholder="Leave a comment" aria-label="Leave a comment">{{ comment_form.body }}</textarea>
+                  <div class="row" style="gap: 6px; flex-wrap: wrap">
+                    <span class="dim small">On behalf of and model are optional</span>
+                    <span class="grow"></span>
+                    <input class="input" name="on_behalf_of" style="width: 150px" placeholder="on behalf of" aria-label="On behalf of" value="{{ comment_form.on_behalf_of }}">
+                    <input class="input mono" name="model" style="width: 150px" placeholder="model" aria-label="Model" value="{{ comment_form.model }}">
+                    <button class="btn primary" type="submit">Comment</button>
+                  </div>
+                </div>
+              </form>
+              {%- endif %}
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">History</div></div>
+            <div class="panel-body">
+              {%- for h in history %}
+              <div class="ev"><span>v{{ h.version }} · <b class="mono">{{ h.actor }}</b>{% if h.on_behalf_of %} on behalf of <span class="mono">{{ h.on_behalf_of }}</span>{% endif %}{% if h.model %} <span class="dim small">({{ h.model }})</span>{% endif %} {{ h.summary }} · {{ h.when }}</span></div>
+              {%- else %}
+              <div class="dim small">No history entries.</div>
+              {%- endfor %}
+            </div>
+            {%- if history_pager.prev or history_pager.next %}
+            <div class="panel-foot row" style="gap: 8px">
+              {%- if history_pager.latest %}<a class="btn sm" href="{{ history_pager.latest }}">Latest history</a>{% endif %}
+              {%- if history_pager.prev %}<a class="btn sm" href="{{ history_pager.prev }}">Newer history</a>{% endif %}
+              {%- if history_pager.next %}<a class="btn sm" href="{{ history_pager.next }}">Older history</a>{% endif %}
+            </div>
+            {%- endif %}
+          </div>
+
+          {%- if user and project.can_write %}
+          <div class="panel" id="edit">
+            <div class="panel-head"><div class="panel-title">Edit</div><div class="panel-meta">expected version {{ edit_form.expected_version }}</div></div>
+            <div class="panel-body">
+              <form class="form" method="post" action="{{ item.href }}/fields">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="expected_version" value="{{ edit_form.expected_version }}">
+                <label class="fl" for="et">Title</label>
+                <div><input id="et" name="title" class="input" style="width: 100%" value="{{ edit_form.title }}"></div>
+                <label class="fl" for="eb">Body</label>
+                <div><textarea id="eb" name="body" class="textarea" style="min-height: 80px">{{ edit_form.body }}</textarea></div>
+                <label class="fl" for="ety">Type</label>
+                <div><select id="ety" name="item_type" class="select">{% for t in types %}<option value="{{ t.value }}"{% if t.selected %} selected{% endif %}>{{ t.label }}</option>{% endfor %}</select></div>
+                <label class="fl" for="epr">Priority</label>
+                <div><select id="epr" name="priority" class="select"><option value="">none</option>{% for p in priorities %}<option value="{{ p.value }}"{% if p.selected %} selected{% endif %}>{{ p.label }}</option>{% endfor %}</select></div>
+                <label class="fl" for="efl">Flags</label>
+                <div><input id="efl" name="flags" class="input" style="width: 280px" value="{{ edit_form.flags }}">{% if live_flags %}<div class="help">Live flags: {{ live_flags }}.</div>{% endif %}</div>
+                <label class="fl" for="ear">Area</label>
+                <div><select id="ear" name="area" class="select"><option value="">none</option>{% for a in areas %}<option value="{{ a.value }}"{% if a.selected %} selected{% endif %}>{{ a.label }}</option>{% endfor %}</select><div class="help">Archived areas are not offered.</div></div>
+                <label class="fl" for="eow">Owner</label>
+                <div><input id="eow" name="owner" class="input mono" value="{{ edit_form.owner }}"></div>
+                <label class="fl" for="ede">Delegate</label>
+                <div><input id="ede" name="delegate" class="input mono" value="{{ edit_form.delegate }}"></div>
+                <label class="fl" for="eob">On behalf of</label>
+                <div><input id="eob" name="on_behalf_of" class="input mono" placeholder="handle, optional" value="{{ edit_form.on_behalf_of }}"></div>
+                <label class="fl" for="emo">Model</label>
+                <div><input id="emo" name="model" class="input mono" placeholder="optional, at most 64 bytes" value="{{ edit_form.model }}"></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save changes</button></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel" id="state">
+            <div class="panel-head"><div class="panel-title">Change state</div><div class="panel-meta">expected version {{ state_form.expected_version }}</div></div>
+            <div class="panel-body">
+              <form class="form" method="post" action="{{ item.href }}/state">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="expected_version" value="{{ state_form.expected_version }}">
+                <label class="fl" for="ns">State</label>
+                <div><select id="ns" name="state" class="select">{% for st in states %}<option value="{{ st.value }}"{% if st.selected %} selected{% endif %}>{{ st.label }}</option>{% endfor %}</select></div>
+                <label class="fl" for="nsub">Decision question</label>
+                <div><input id="nsub" name="subject" class="input" style="width: 100%" placeholder="required when moving to needs-decision" value="{{ state_form.subject }}"><div class="help">Only for <span class="mono">needs-decision</span>.</div></div>
+                {%- if item.state == "needs-decision" or state_form.what or state_form.decided_by or state_form.quote %}
+                <label class="fl" for="sdby">Decided by</label>
+                <div><input id="sdby" name="decided_by" class="input mono" placeholder="handle, default you" value="{{ state_form.decided_by }}"></div>
+                <label class="fl" for="sdwh">Decision</label>
+                <div><textarea id="sdwh" name="what" class="textarea" style="min-height: 60px" placeholder="required when leaving needs-decision">{{ state_form.what }}</textarea></div>
+                <label class="fl" for="sdqu">Verbatim quote</label>
+                <div><textarea id="sdqu" name="quote" class="textarea" style="min-height: 50px">{{ state_form.quote }}</textarea></div>
+                {%- endif %}
+                <label class="fl" for="sob">On behalf of</label>
+                <div><input id="sob" name="on_behalf_of" class="input mono" placeholder="handle, optional" value="{{ state_form.on_behalf_of }}"></div>
+                <label class="fl" for="smo">Model</label>
+                <div><input id="smo" name="model" class="input mono" placeholder="optional, at most 64 bytes" value="{{ state_form.model }}"></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Change state</button></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel" id="decide">
+            <div class="panel-head"><div class="panel-title">Record a decision</div><div class="panel-meta">keeps state unchanged</div></div>
+            <div class="panel-body">
+              <form class="form" method="post" action="{{ item.href }}/decision">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <label class="fl" for="dby">Decided by</label>
+                <div><input id="dby" name="decided_by" class="input mono" placeholder="handle, default you" value="{{ decision_form.decided_by }}"></div>
+                <label class="fl" for="dwh">What was decided</label>
+                <div><textarea id="dwh" name="what" class="textarea" style="min-height: 60px">{{ decision_form.what }}</textarea></div>
+                <label class="fl" for="dqu">Verbatim quote</label>
+                <div><textarea id="dqu" name="quote" class="textarea" style="min-height: 60px">{{ decision_form.quote }}</textarea><div class="help">The decider's own words. Recorded by you, with your model if you name one.</div></div>
+                <label class="fl" for="dob">On behalf of</label>
+                <div><input id="dob" name="on_behalf_of" class="input mono" placeholder="handle, optional" value="{{ decision_form.on_behalf_of }}"></div>
+                <label class="fl" for="dmo">Model</label>
+                <div><input id="dmo" name="model" class="input mono" placeholder="optional, at most 64 bytes" value="{{ decision_form.model }}"></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Record decision</button></div>
+              </form>
+            </div>
+          </div>
+          {%- endif %}
+        </div>
+
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Fields</div></div>
+            <div class="panel-body flush">
+              <table class="tbl"><tbody>
+                <tr><th style="width: 140px; text-align: left" class="dim">Key</th><td><span class="mono">{{ item.key }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">State</th><td><span class="badge {{ item.state_tone }}">{{ item.state }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Type</th><td>{{ item.item_type }}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Priority</th><td>{{ item.priority or "—" }}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Flags</th><td>{% for flag in item.flags %}<span class="badge plain">{{ flag }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Area</th><td>{{ item.area or "—" }}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Owner</th><td><span class="mono">{{ item.owner or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Delegate</th><td><span class="mono">{{ item.delegate or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Version</th><td>{{ item.version }}</td></tr>
+              </tbody></table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Provenance</div></div>
+            <div class="panel-body flush">
+              <table class="tbl"><tbody>
+                <tr><th style="width: 140px; text-align: left" class="dim">Created by</th><td><span class="mono">{{ item.created_by }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">On behalf of</th><td><span class="mono">{{ item.on_behalf_of or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">{{ item.model or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Created</th><td>{{ item.created_at }}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Updated</th><td>{{ item.updated_at }}</td></tr>
+              </tbody></table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Claim</div>{% if claim %}<div class="panel-meta"><span class="badge accent">claimed</span></div>{% endif %}</div>
+            {%- if claim %}
+            <div class="panel-body flush">
+              <table class="tbl"><tbody>
+                <tr><th style="width: 140px; text-align: left" class="dim">Claimed by</th><td><span class="mono">{{ claim.claimed_by }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Claimed for</th><td><span class="mono">{{ claim.claimed_for or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">{{ claim.claim_model or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Lease expires</th><td>{{ claim.expires_at }}{% if claim.lapsed %} <span class="badge warn">lapsed</span>{% elif claim.expiring_soon %} <span class="badge warn">{{ claim.expires_in }}</span>{% elif claim.expires_in %} <span class="dim small">({{ claim.expires_in }})</span>{% endif %}</td></tr>
+              </tbody></table>
+            </div>
+            {%- if user %}
+            <div class="panel-foot">
+              <form class="row" style="gap: 6px" method="post" action="{{ item.href }}/unclaim">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <button class="btn sm danger-ghost" type="submit">Release</button>
+              </form>
+            </div>
+            {%- endif %}
+            {%- else %}
+            <div class="panel-body"><div class="dim small">Unclaimed. Agents claim and renew leases from the CLI.</div></div>
+            {%- endif %}
+          </div>
+        </div>
+      </div>
+{%- endblock %}
