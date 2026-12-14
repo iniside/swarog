@@ -68,15 +68,17 @@ async fn count(pool: &PgPool, sql: &'static str, key: &str) -> i64 {
 }
 
 /// How many repositories hold a comment or reviewer row of `user_id` that still carries a handle,
-/// or a merge request `user_id` closed or merged.
+/// a comment `user_id` resolved, a timeline event of `user_id`, or a merge request `user_id`
+/// closed or merged, on merge requests not authored by `user_id`.
 async fn handle_repositories(pool: &PgPool, user_id: &str) -> i64 {
     count(
         pool,
-        "SELECT count(DISTINCT repository) FROM review.merge_requests WHERE id IN \
+        "SELECT count(DISTINCT m.repository) FROM review.merge_requests m WHERE m.author_id <> $1 AND (m.id IN \
            (SELECT merge_request_id FROM review.comments \
             WHERE (author_id = $1 AND author_handle <> '') OR resolved_by_id = $1 \
             UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
-            OR closed_by_id = $1 OR merged_by_id = $1",
+            OR m.closed_by_id = $1 OR m.merged_by_id = $1 \
+            OR EXISTS (SELECT 1 FROM review.timeline_events t WHERE t.merge_request_id = m.id AND t.actor_id = $1))",
         user_id,
     )
     .await

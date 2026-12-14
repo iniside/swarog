@@ -60,6 +60,8 @@ mod schema;
 mod rules;
 #[path = "override_tests.rs"]
 mod override_review;
+#[path = "timeline_tests.rs"]
+mod timeline;
 
 /// Held by every test that plants a repository or user tombstone, since a sweep drains every
 /// pending one. A test that also holds `PASSES` takes it first.

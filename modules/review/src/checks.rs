@@ -7,8 +7,8 @@ use base64::Engine;
 use opsapi::{Error, Status};
 use reviewapi::{
     DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS,
-    MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES,
-    REVISION_LEN,
+    MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES,
+    MAX_VIEWED_CURSOR_BYTES, REVISION_LEN,
 };
 
 use crate::store::Position;
@@ -169,15 +169,23 @@ pub(crate) fn comment_id(field: &str, id: &str) -> Result<String, Error> {
     Ok(id.to_ascii_lowercase())
 }
 
-/// `0` is the default and an over-ask is clamped; a negative limit is Invalid.
-pub(crate) fn resolve_limit(limit: i64) -> Result<i64, Error> {
+fn resolve_limit_capped(limit: i64, max: i64) -> Result<i64, Error> {
     if limit < 0 {
         return Err(Error::invalid("limit must not be negative"));
     }
     if limit == 0 {
-        return Ok(DEFAULT_PAGE_LIMIT);
+        return Ok(DEFAULT_PAGE_LIMIT.min(max));
     }
-    Ok(limit.min(MAX_PAGE_LIMIT))
+    Ok(limit.min(max))
+}
+
+/// `0` is the default and an over-ask is clamped; a negative limit is Invalid.
+pub(crate) fn resolve_limit(limit: i64) -> Result<i64, Error> {
+    resolve_limit_capped(limit, MAX_PAGE_LIMIT)
+}
+
+pub(crate) fn check_timeline_limit(limit: i64) -> Result<i64, Error> {
+    resolve_limit_capped(limit, MAX_TIMELINE_LIMIT)
 }
 
 /// base64url-no-pad over `"{micros}|{id}"`.

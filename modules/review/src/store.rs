@@ -16,18 +16,18 @@ const REPOSITORY_LOCK_NS: i32 = 0x7265_7669;
 const USER_LOCK_NS: i32 = 0x7265_7670;
 
 /// RFC3339 in UTC with microseconds; the workspace's `sqlx` carries no date/time feature.
-fn rfc3339(column: &str) -> String {
+pub(crate) fn rfc3339(column: &str) -> String {
     format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#)
 }
 
 /// A row's keyset position: `created_at` in microseconds since the epoch, exact
 /// (`extract` answers `numeric` on PostgreSQL 14+).
-const MICROS: &str = "(extract(epoch FROM created_at) * 1000000)::int8 AS micros";
+pub(crate) const MICROS: &str = "(extract(epoch FROM created_at) * 1000000)::int8 AS micros";
 
 /// The keyset bound `$n` micros back as a `timestamptz`. `decode_cursor` caps `$n` at
 /// `MAX_CURSOR_MICROS`, so it never leaves PostgreSQL's range; the product goes through
 /// `float8`, exact below 2^53 microseconds (about the year 2255), a few microseconds off above.
-fn at_micros(param: usize) -> String {
+pub(crate) fn at_micros(param: usize) -> String {
     format!("('epoch'::timestamptz + ${param}::int8 * interval '1 microsecond')")
 }
 
@@ -345,17 +345,16 @@ impl Store {
         comment_id: &str,
         resolved_by_id: &str,
         resolved_by_handle: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let updated = sqlx::query(
+    ) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(
             "UPDATE review.comments SET resolved = true, resolved_by_id = $2, resolved_by_handle = $3 \
-             WHERE id = $1::uuid AND NOT resolved",
+             WHERE id = $1::uuid AND NOT resolved RETURNING file",
         )
         .bind(comment_id)
         .bind(resolved_by_id)
         .bind(resolved_by_handle)
-        .execute(conn)
-        .await?;
-        Ok(updated.rows_affected() == 1)
+        .fetch_optional(conn)
+        .await
     }
 
     /// Records a verdict at the merge request's `source_head`, one more round, adding the user

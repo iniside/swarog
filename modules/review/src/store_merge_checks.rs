@@ -110,14 +110,19 @@ impl Store {
         head: &str,
         pushed_by: Option<&str>,
     ) -> Result<(), sqlx::Error> {
+        let actor_id = match pushed_by.filter(|p| !p.is_empty()) {
+            Some(pusher) if self.lock_users_tx(conn, &[pusher]).await?.is_empty() => Some(pusher),
+            _ => None,
+        };
         self.lock_repository_tx(conn, repository).await?;
         if self.repository_purged_tx(conn, repository).await? {
             return Ok(());
         }
-        let moved: Vec<(String, String, String)> = sqlx::query_as(
+        let moved: Vec<(String, String, String, String)> = sqlx::query_as(
             "UPDATE review.merge_requests SET source_head = $3, source_pushes = source_pushes + 1, \
              updated_at = clock_timestamp() \
-             WHERE repository = $1 AND source_branch = $2 AND state <> $4 RETURNING state, target_branch, base_head",
+             WHERE repository = $1 AND source_branch = $2 AND state <> $4 \
+             RETURNING id::text, state, target_branch, base_head",
         )
         .bind(repository)
         .bind(branch)
@@ -125,8 +130,15 @@ impl Store {
         .bind(STATE_MERGED)
         .fetch_all(&mut *conn)
         .await?;
-        for (_, target_branch, base_head) in moved.iter().filter(|(state, _, _)| state == STATE_OPEN) {
-            self.queue_merge_check_tx(conn, repository, target_branch, base_head, "", None).await?;
+        let mut open_ids = Vec::new();
+        for (mr_id, state, target_branch, base_head) in &moved {
+            if state == STATE_OPEN {
+                self.queue_merge_check_tx(conn, repository, target_branch, base_head, "", None).await?;
+                open_ids.push(mr_id.as_str());
+            }
+        }
+        if !open_ids.is_empty() {
+            self.insert_timeline_pushed_tx(conn, &open_ids, actor_id, head).await?;
         }
         let targeted: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM review.merge_requests \
@@ -248,8 +260,12 @@ impl Store {
             .bind(STATE_OPEN)
             .bind(merged_by_id)
             .bind(merged_by_handle)
-            .fetch_all(conn)
+            .fetch_all(&mut *conn)
             .await?;
-        rows.iter().map(merge_request).collect()
+        let marked: Vec<MergeRequest> = rows.iter().map(merge_request).collect::<Result<Vec<_>, _>>()?;
+        if !marked.is_empty() {
+            self.insert_timeline_merged_tx(conn, &marked, merged_by_id, merged_by_handle).await?;
+        }
+        Ok(marked)
     }
 }

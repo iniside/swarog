@@ -4,7 +4,7 @@ use authzapi::{Principal, PrincipalKind, Resources};
 use bus::AnyTx;
 use lorehubapi::{AUTHZ_KIND, READ_ACTION};
 use opsapi::{Error, Identity};
-use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN};
+use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN, TIMELINE_OPENED};
 use sqlx::{Postgres, Transaction};
 
 use crate::checks::{
@@ -256,6 +256,17 @@ impl Service {
         // A push delivered between the caller's head read and this insert moved no merge request.
         self.store
             .queue_source_recheck_tx(tx, &merge_request)
+            .await
+            .map_err(internal)?;
+        self.store
+            .insert_timeline_tx(
+                tx,
+                &merge_request.id,
+                TIMELINE_OPENED,
+                Some(new.author_id),
+                new.author_handle,
+                "",
+            )
             .await
             .map_err(internal)?;
         let event = reviewevents::Opened {

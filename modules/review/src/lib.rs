@@ -36,6 +36,7 @@ mod store_purge;
 mod store_rules;
 #[cfg(test)]
 mod tests;
+mod timeline_store;
 
 pub use service::Service;
 
@@ -192,6 +193,15 @@ CREATE TABLE IF NOT EXISTS review.auto_opens (
     not_before    timestamptz NOT NULL DEFAULT now(),
     created_at    timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT auto_opens_source_key UNIQUE (repository, source_branch)
+);
+CREATE TABLE IF NOT EXISTS review.timeline_events (
+    id               uuid PRIMARY KEY,
+    merge_request_id uuid NOT NULL REFERENCES review.merge_requests (id) ON DELETE CASCADE,
+    kind             text NOT NULL,
+    actor_id         text,
+    actor_handle     text NOT NULL DEFAULT '',
+    detail           text NOT NULL DEFAULT '',
+    created_at       timestamptz NOT NULL DEFAULT clock_timestamp()
 );"#;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
@@ -370,6 +380,10 @@ impl Module for Review {
             .index(
                 "review.comments_page_idx",
                 "CREATE INDEX comments_page_idx ON review.comments (merge_request_id, created_at, id)",
+            )
+            .index(
+                "review.timeline_events_mr_idx",
+                "CREATE INDEX timeline_events_mr_idx ON review.timeline_events (merge_request_id, created_at, id)",
             )
             .run()
             .await?;

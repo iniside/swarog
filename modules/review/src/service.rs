@@ -12,15 +12,16 @@ use reviewapi::{
     ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES,
     MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_OVERRIDE_REASON_BYTES, MAX_VIEWED_FILES,
     REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_DRAFT, STATE_MERGED,
-    STATE_OPEN, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
+    STATE_OPEN, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_OVERRIDDEN, TIMELINE_READY, TIMELINE_REOPENED,
+    TIMELINE_RESOLVED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
 };
 use sqlx::PgPool;
 
 use crate::checks::{
     check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles, check_revision, check_text,
-    check_title_description, comment_id, decode_cursor, decode_file_cursor, encode_file_cursor, merge_request_id, page,
-    resolve_limit, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
-    OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
+    check_timeline_limit, check_title_description, comment_id, decode_cursor, decode_file_cursor, encode_file_cursor,
+    merge_request_id, page, resolve_limit, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NO_REPOSITORY, OPEN_EXISTS,
+    OVERRIDE_COMMENT_PREFIX, OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
 };
 use crate::internal;
 use crate::rules::{approvals_at_head, merge_blockers};
@@ -235,6 +236,10 @@ impl User for Service {
         let Some(ready) = self.store.clear_draft_tx(&mut tx, &id).await.map_err(internal)? else {
             return Err(Error::invalid(NOT_A_DRAFT));
         };
+        self.store
+            .insert_timeline_tx(&mut tx, &id, TIMELINE_READY, Some(&caller), &actor_handle, "")
+            .await
+            .map_err(internal)?;
         let reviewers = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         let event = reviewevents::Updated {
             merge_request_id: id,
@@ -274,6 +279,10 @@ impl User for Service {
         if !changed {
             return Ok(edited);
         }
+        self.store
+            .insert_timeline_tx(&mut tx, &id, TIMELINE_EDITED, Some(&caller), &actor_handle, "")
+            .await
+            .map_err(internal)?;
         let reviewers = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         let event = reviewevents::Updated {
             merge_request_id: id,
@@ -322,9 +331,25 @@ impl User for Service {
             .filter(|(user_id, _)| !before_ids.contains(user_id.as_str()))
             .map(|(user_id, _)| user_id.clone())
             .collect();
+        let mut detail_parts: Vec<String> = named
+            .iter()
+            .filter(|(user_id, _)| !before_ids.contains(user_id.as_str()))
+            .map(|(_, handle)| format!("+{handle}"))
+            .collect();
+        for r in &before {
+            if !named_ids.contains(r.user_id.as_str()) {
+                let label = if r.handle.is_empty() { r.user_id.as_str() } else { r.handle.as_str() };
+                detail_parts.push(format!("-{label}"));
+            }
+        }
+        let detail = detail_parts.join(",");
         self.store.replace_reviewers_tx(&mut tx, &id, &named).await.map_err(internal)?;
         let updated = self.store.touch_tx(&mut tx, &id).await.map_err(internal)?;
         let after = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
+        self.store
+            .insert_timeline_tx(&mut tx, &id, TIMELINE_REVIEWERS, Some(&caller), &actor_handle, &detail)
+            .await
+            .map_err(internal)?;
         let event = reviewevents::Updated {
             merge_request_id: id,
             change: reviewevents::Change::Reviewers,
@@ -434,7 +459,13 @@ impl User for Service {
         let actor_handle = self.handle_of(&caller).await?;
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         self.check_thread_root(&mut tx, &id, &comment_id).await?;
-        let _changed = self.store.resolve_tx(&mut tx, &comment_id, &caller, &actor_handle).await.map_err(internal)?;
+        if let Some(file) = self.store.resolve_tx(&mut tx, &comment_id, &caller, &actor_handle).await.map_err(internal)? {
+            let detail = if file.is_empty() { comment_id.as_str() } else { file.as_str() };
+            self.store
+                .insert_timeline_tx(&mut tx, &id, TIMELINE_RESOLVED, Some(&caller), &actor_handle, detail)
+                .await
+                .map_err(internal)?;
+        }
         tx.commit().await.map_err(internal)?;
         Ok(())
     }
@@ -474,6 +505,10 @@ impl User for Service {
             .await
             .map_err(internal)?
             .ok_or_else(|| Error::conflict(HEAD_MOVED))?;
+        self.store
+            .insert_timeline_tx(&mut tx, &id, TIMELINE_REVIEWED, Some(&caller), &actor_handle, &verdict)
+            .await
+            .map_err(internal)?;
         let comment_id = if body.is_empty() {
             String::new()
         } else {
@@ -570,6 +605,10 @@ impl User for Service {
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         let closed = self.store.close_tx(&mut tx, &id, &caller, &actor_handle).await.map_err(internal)?;
+        self.store
+            .insert_timeline_tx(&mut tx, &id, TIMELINE_CLOSED, Some(&caller), &actor_handle, "")
+            .await
+            .map_err(internal)?;
         let event = reviewevents::Closed {
             merge_request_id: id,
             repository: closed.repository.clone(),
@@ -602,6 +641,10 @@ impl User for Service {
         // Target pushes while the request was closed were not checked.
         self.store
             .queue_merge_check_tx(&mut tx, &reopened.repository, &reopened.target_branch, &reopened.base_head, "", None)
+            .await
+            .map_err(internal)?;
+        self.store
+            .insert_timeline_tx(&mut tx, &id, TIMELINE_REOPENED, Some(&caller), &actor_handle, "")
             .await
             .map_err(internal)?;
         let event = reviewevents::Reopened {
@@ -657,6 +700,10 @@ impl User for Service {
         if !self.store.set_override_tx(&mut tx, &id, &head, &caller, &reason).await.map_err(internal)? {
             return Err(Error::conflict(OVERRIDE_HEAD_MOVED));
         }
+        self.store
+            .insert_timeline_tx(&mut tx, &id, TIMELINE_OVERRIDDEN, Some(&caller), &actor_handle, &head)
+            .await
+            .map_err(internal)?;
         let body = format!("{OVERRIDE_COMMENT_PREFIX}{reason}");
         let new = NewComment {
             merge_request_id: &id,
@@ -717,12 +764,19 @@ impl User for Service {
 
     async fn timeline(
         &self,
-        _identity: Identity,
-        _merge_request_id: String,
-        _cursor: String,
-        _limit: i64,
+        identity: Identity,
+        merge_request_id: String,
+        cursor: String,
+        limit: i64,
     ) -> Result<TimelinePage, Error> {
-        Err(Error::internal("not implemented yet"))
+        let caller = Self::caller(&identity)?;
+        let id = self::merge_request_id(&merge_request_id)?;
+        let after = decode_cursor(&cursor)?;
+        let limit = check_timeline_limit(limit)?;
+        self.readable(&caller, &id).await?;
+        let rows = self.store.list_timeline(&id, after.as_ref(), limit + 1).await.map_err(internal)?;
+        let (items, next_cursor) = page(rows, limit);
+        Ok(TimelinePage { items, next_cursor })
     }
 
     async fn revision_comments(

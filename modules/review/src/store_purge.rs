@@ -116,8 +116,8 @@ impl Store {
     }
 
     /// Up to `limit` repositories, in order, holding a comment or reviewer row of `user_id` that
-    /// still carries a handle, a comment `user_id` resolved, or a merge request `user_id` closed or
-    /// merged.
+    /// still carries a handle, a comment `user_id` resolved, a timeline event of `user_id`, or a
+    /// merge request `user_id` closed or merged, on merge requests not authored by `user_id`.
     pub(crate) async fn handle_repositories_tx(
         &self,
         conn: &mut PgConnection,
@@ -125,12 +125,13 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT DISTINCT repository FROM review.merge_requests WHERE id IN \
+            "SELECT DISTINCT m.repository FROM review.merge_requests m WHERE m.author_id <> $1 AND (m.id IN \
                (SELECT merge_request_id FROM review.comments \
                 WHERE (author_id = $1 AND author_handle <> '') OR resolved_by_id = $1 \
                 UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
-                OR closed_by_id = $1 OR merged_by_id = $1 \
-             ORDER BY repository LIMIT $2",
+                OR m.closed_by_id = $1 OR m.merged_by_id = $1 \
+                OR EXISTS (SELECT 1 FROM review.timeline_events t WHERE t.merge_request_id = m.id AND t.actor_id = $1)) \
+             ORDER BY m.repository LIMIT $2",
         )
         .bind(user_id)
         .bind(limit)
@@ -183,6 +184,15 @@ impl Store {
         sqlx::query(
             "UPDATE review.merge_requests SET merged_by_id = NULL, merged_by_handle = '' \
              WHERE repository = ANY($2) AND merged_by_id = $1",
+        )
+        .bind(user_id)
+        .bind(repositories)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE review.timeline_events t SET actor_id = NULL, actor_handle = '' \
+             FROM review.merge_requests m \
+             WHERE t.merge_request_id = m.id AND m.repository = ANY($2) AND t.actor_id = $1",
         )
         .bind(user_id)
         .bind(repositories)
