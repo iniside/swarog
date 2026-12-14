@@ -643,10 +643,68 @@ pub fn conformance_my_claims_cursor_rejected(len: usize) -> bool {
 /// `Items::commits` of `NO_PROJECT` with the `model`, `agent_type`, `kind` and `cursor` given; every
 /// other filter is empty. Past its guards the op answers NotFound for the project.
 fn commits_rejected(model: String, agent_type: String, kind: String, cursor: String) -> bool {
+    commits_plan_rejected(model, agent_type, kind, String::new(), cursor)
+}
+
+fn commits_plan_rejected(model: String, agent_type: String, kind: String, plan: String, cursor: String) -> bool {
     invalid(|svc, id| async move {
-        svc.commits(id, NO_PROJECT.into(), String::new(), model, agent_type, kind, String::new(), String::new(), String::new(), cursor, 0)
+        svc.commits(id, NO_PROJECT.into(), String::new(), model, agent_type, kind, String::new(), String::new(), String::new(), plan, cursor, 0)
             .await
     })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES` on `plan`, through `Items::commits`.
+#[doc(hidden)]
+pub fn conformance_commits_plan_rejected(len: usize) -> bool {
+    commits_plan_rejected(String::new(), String::new(), String::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `Items::get_document`.
+#[doc(hidden)]
+pub fn conformance_get_document_slug_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.get_document(id, NO_PROJECT.into(), filler(len)).await })
+}
+
+/// `Items::list_documents` of `NO_PROJECT` with the `doc_type`, `query` and `cursor` given.
+fn list_documents_rejected(doc_type: String, query: String, cursor: String) -> bool {
+    invalid(|svc, id| async move { svc.list_documents(id, NO_PROJECT.into(), doc_type, query, cursor, 0).await })
+}
+
+/// `trackerapi::MAX_DOC_TYPE_BYTES`, through `Items::list_documents`.
+#[doc(hidden)]
+pub fn conformance_list_documents_doc_type_rejected(len: usize) -> bool {
+    list_documents_rejected(filler(len), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_QUERY_BYTES`, through `Items::list_documents` (one word).
+#[doc(hidden)]
+pub fn conformance_list_documents_query_rejected(len: usize) -> bool {
+    list_documents_rejected(String::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::list_documents`: only the cap is checked before the
+/// project is read.
+#[doc(hidden)]
+pub fn conformance_list_documents_cursor_rejected(len: usize) -> bool {
+    list_documents_rejected(String::new(), String::new(), filler(len))
+}
+
+/// `Items::document_revisions` of `NO_PROJECT` with the `slug` and `cursor` given.
+fn document_revisions_rejected(slug: String, cursor: String) -> bool {
+    invalid(|svc, id| async move { svc.document_revisions(id, NO_PROJECT.into(), slug, cursor, 0).await })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `Items::document_revisions`.
+#[doc(hidden)]
+pub fn conformance_document_revisions_slug_rejected(len: usize) -> bool {
+    document_revisions_rejected(filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::document_revisions`: only the cap is checked before the
+/// project is read.
+#[doc(hidden)]
+pub fn conformance_document_revisions_cursor_rejected(len: usize) -> bool {
+    document_revisions_rejected("a-plan".into(), filler(len))
 }
 
 /// `trackerapi::MAX_MODEL_BYTES`, through `Items::commits`.

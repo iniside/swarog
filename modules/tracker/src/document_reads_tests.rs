@@ -1,0 +1,212 @@
+//! The document reads (`document_reads.rs`) and the commit read's `plan` filter against the local Postgres: a
+//! private project's document refused to a non-member, a document's commits joined by subject slug and by
+//! `Task:` each listed once, the list filters and paging, and the revision paging.
+
+use std::sync::Arc;
+
+use bus::{AnyTx, Delivery};
+use loreevents::PushedRevision;
+use opsapi::{Error, Status};
+use sqlx::PgPool;
+use trackerapi::{CommitPage, DocStep, DocumentDetail, DocumentPage, DocumentSynced, Items, RevisionPage};
+
+use crate::commit_links::on_branch_pushed;
+use crate::commits::MALFORMED_PLAN_FILTER;
+use crate::document_reads::UNKNOWN_DOCUMENT;
+use crate::documents::MALFORMED_SLUG;
+use crate::query::FOREIGN_CURSOR;
+use crate::service::{MALFORMED_CURSOR, UNKNOWN_PROJECT};
+use crate::test_support::{assert_refused, fixture, who, FakeAuthz, Fixture, ALICE, BOB};
+
+const REPO: &str = "abcdef0123456789abcdef0123456789";
+const BRANCH: &str = "22222222222222222222222222222222";
+
+async fn pool() -> PgPool {
+    testdb::test_pool().await.expect("live Postgres required")
+}
+
+fn rev(signature: char, message: &str) -> PushedRevision {
+    PushedRevision {
+        signature: signature.to_string().repeat(64),
+        message: message.into(),
+        committed_at: Some(1_700_000_000_000_000),
+        committed_by: None,
+        created_by: None,
+        metadata_read: true,
+    }
+}
+
+/// Delivers one push of ALICE to `REPO` carrying `revisions`, the head first, as the bus does.
+async fn push(revisions: Vec<PushedRevision>) {
+    let pool = pool().await;
+    let event = loreevents::BranchPushed {
+        repository: REPO.into(),
+        branch: BRANCH.into(),
+        branch_name: "main".into(),
+        previous_head: "9".repeat(64),
+        head: revisions[0].signature.clone(),
+        pushed_by: Some(ALICE.into()),
+        revision_number: None,
+        first_push: false,
+        revisions,
+        revisions_truncated: false,
+        on_default_branch: true,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    on_branch_pushed(Arc::new(FakeAuthz::default()), Delivery { event_id: "tracker-doc-read-test", tx: AnyTx::new(&mut *tx) }, event)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// A body of one heading and text per step id, and the steps as the sync takes them.
+fn plan(ids: &[&str], keys: &[&str]) -> (String, Vec<DocStep>) {
+    let mut body = "# A plan\n\nA marmot plan.\n\n".to_string();
+    let mut steps = Vec::new();
+    for (n, id) in ids.iter().enumerate() {
+        let key = keys.get(n).copied().unwrap_or_default();
+        body.push_str(&format!("### Step {id}: Step {id} [t]\n\n"));
+        let start = body.len() as i64;
+        body.push_str("do it");
+        steps.push(DocStep { id: (*id).into(), key: key.into(), title: format!("Step {id}"), start, end: body.len() as i64 });
+        body.push_str("\n\n");
+    }
+    (body, steps)
+}
+
+async fn sync(f: &Fixture, project: &str, slug: &str, doc_type: &str, title: &str, version: i64, steps: (String, Vec<DocStep>)) -> DocumentSynced {
+    let items: &dyn Items = &f.projects;
+    let (body, steps) = steps;
+    items
+        .sync_document(who(ALICE), project.into(), slug.into(), doc_type.into(), "draft".into(), title.into(), body, steps, version, String::new(), "m".into())
+        .await
+        .unwrap()
+}
+
+async fn get(f: &Fixture, user: &str, project: &str, slug: &str) -> Result<DocumentDetail, Error> {
+    let items: &dyn Items = &f.projects;
+    items.get_document(who(user), project.into(), slug.into()).await
+}
+
+async fn list(f: &Fixture, user: &str, project: &str, doc_type: &str, query: &str, cursor: String, limit: i64) -> Result<DocumentPage, Error> {
+    let items: &dyn Items = &f.projects;
+    items.list_documents(who(user), project.into(), doc_type.into(), query.into(), cursor, limit).await
+}
+
+async fn revisions(f: &Fixture, user: &str, project: &str, slug: &str, cursor: String, limit: i64) -> Result<RevisionPage, Error> {
+    let items: &dyn Items = &f.projects;
+    items.document_revisions(who(user), project.into(), slug.into(), cursor, limit).await
+}
+
+async fn by_plan(f: &Fixture, project: &str, plan: &str) -> Result<CommitPage, Error> {
+    let items: &dyn Items = &f.projects;
+    let e = String::new;
+    items.commits(who(ALICE), project.into(), e(), e(), e(), e(), e(), e(), e(), plan.into(), e(), 0).await
+}
+
+/// Private project SWG of ALICE linked to `REPO`.
+async fn project(f: &Fixture) -> String {
+    let id = f.create(ALICE, "SWG", false).await.unwrap().id;
+    sqlx::query("UPDATE tracker.projects SET repository = $1 WHERE id = $2::uuid").bind(REPO).bind(&id).execute(&pool().await).await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_private_projects_document_is_refused_to_a_non_member() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1"], &[])).await;
+    assert_eq!(get(&f, ALICE, "SWG", "a-plan").await.unwrap().document.title, "A plan");
+    assert_refused(get(&f, BOB, &id, "a-plan").await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(get(&f, BOB, "SWG", "a-plan").await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(list(&f, BOB, &id, "", "", String::new(), 0).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(revisions(&f, BOB, &id, "a-plan", String::new(), 0).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(get(&f, ALICE, &id, "no-plan").await, Status::NotFound, UNKNOWN_DOCUMENT);
+    assert_refused(revisions(&f, ALICE, &id, "no-plan", String::new(), 0).await, Status::NotFound, UNKNOWN_DOCUMENT);
+    assert_refused(get(&f, ALICE, &id, "A-plan").await, Status::Invalid, MALFORMED_SLUG);
+    assert_refused(revisions(&f, ALICE, &id, "-plan", String::new(), 0).await, Status::Invalid, MALFORMED_SLUG);
+}
+
+#[tokio::test]
+async fn a_documents_commits_join_by_subject_slug_and_task_each_once() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2", "2a", "10"], &[])).await;
+    let keys: Vec<String> = synced.steps.iter().map(|s| s.key.clone()).collect();
+    let (one, two) = (&keys[0], &keys[1]);
+    push(vec![
+        rev('5', "chore: another plan (b-plan step 1)"),
+        rev('4', &format!("chore: tasked only\n\nTask: {two}")),
+        rev('3', "fix: by subject only (a-plan step 2)"),
+        rev('2', &format!("feat: both (a-plan step 1)\n\nTask: {one}")),
+        rev('1', "chore: unrelated"),
+    ])
+    .await;
+    let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    let sigs: Vec<char> = detail.commits.iter().map(|c| c.signature.chars().next().unwrap()).collect();
+    assert_eq!(sigs, ['4', '3', '2'], "newest first, the commit matching both ways once");
+    assert!(!detail.more_commits);
+    let steps: Vec<(&str, &str)> = detail.steps.iter().map(|s| (s.id.as_str(), s.key.as_str())).collect();
+    assert_eq!(steps, [("1", one.as_str()), ("2", two.as_str()), ("2a", keys[2].as_str()), ("10", keys[3].as_str())], "number order, not text order");
+    assert_eq!(detail.steps[0].title, "1: Step 1");
+    assert_eq!(detail.steps[0].state, "open");
+    assert_eq!(detail.steps[0].claimed_for, None);
+    let d = &detail.document;
+    assert_eq!((d.slug.as_str(), d.doc_type.as_str(), d.status.as_str(), d.version), ("a-plan", "plan", "draft", 1));
+    assert!(d.body.starts_with("# A plan"));
+    assert_eq!(d.model, "m");
+    assert!(!d.created_by.is_empty() && d.created_by == d.updated_by, "{d:?}");
+    assert_eq!(d.on_behalf_of, "");
+    // The commit read's plan filter: by subject only.
+    let page = by_plan(&f, &id, "a-plan").await.unwrap();
+    let sigs: Vec<char> = page.commits.iter().map(|c| c.signature.chars().next().unwrap()).collect();
+    assert_eq!(sigs, ['3', '2']);
+    assert_refused(by_plan(&f, &id, "A-plan").await, Status::Invalid, MALFORMED_PLAN_FILTER);
+}
+
+#[tokio::test]
+async fn documents_list_by_slug_filtered_and_paged() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    sync(&f, &id, "b-plan", "plan", "Beaver plan", 0, plan(&["1"], &[])).await;
+    sync(&f, &id, "a-research", "research", "Otter research", 0, plan(&[], &[])).await;
+    sync(&f, &id, "c-plan", "plan", "Otter plan", 0, plan(&[], &[])).await;
+    let slugs = |p: &DocumentPage| p.documents.iter().map(|d| d.slug.clone()).collect::<Vec<_>>();
+    let all = list(&f, ALICE, "SWG", "", "", String::new(), 0).await.unwrap();
+    assert_eq!(slugs(&all), ["a-research", "b-plan", "c-plan"]);
+    assert!(all.next.is_empty());
+    assert_eq!(slugs(&list(&f, ALICE, &id, "plan", "", String::new(), 0).await.unwrap()), ["b-plan", "c-plan"]);
+    assert_eq!(slugs(&list(&f, ALICE, &id, "", "otter", String::new(), 0).await.unwrap()), ["a-research", "c-plan"]);
+    assert_eq!(slugs(&list(&f, ALICE, &id, "plan", "otter", String::new(), 0).await.unwrap()), ["c-plan"]);
+    let first = list(&f, ALICE, &id, "", "", String::new(), 2).await.unwrap();
+    assert_eq!(slugs(&first), ["a-research", "b-plan"]);
+    let second = list(&f, ALICE, &id, "", "", first.next.clone(), 2).await.unwrap();
+    assert_eq!(slugs(&second), ["c-plan"]);
+    assert!(second.next.is_empty());
+    let other = f.create(ALICE, "OTH", false).await.unwrap().id;
+    assert_refused(list(&f, ALICE, &other, "", "", first.next, 2).await, Status::Invalid, FOREIGN_CURSOR);
+    assert_refused(list(&f, ALICE, &id, "", "", "!".into(), 2).await, Status::Invalid, MALFORMED_CURSOR);
+    assert_refused(list(&f, ALICE, &id, &"t".repeat(65), "", String::new(), 0).await, Status::Invalid, "doc_type: at most 64 bytes");
+}
+
+#[tokio::test]
+async fn revisions_page_newest_version_first() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    sync(&f, &id, "a-plan", "plan", "Title one", 0, plan(&[], &[])).await;
+    sync(&f, &id, "a-plan", "plan", "Title two", 1, plan(&[], &[])).await;
+    sync(&f, &id, "a-plan", "plan", "Title three", 2, plan(&[], &[])).await;
+    sync(&f, &id, "b-plan", "plan", "Other", 0, plan(&[], &[])).await;
+    let first = revisions(&f, ALICE, &id, "a-plan", String::new(), 2).await.unwrap();
+    let versions = |p: &RevisionPage| p.revisions.iter().map(|r| (r.version, r.title.clone())).collect::<Vec<_>>();
+    assert_eq!(versions(&first), [(3, "Title three".to_string()), (2, "Title two".to_string())]);
+    assert!(!first.next.is_empty());
+    assert!(first.revisions[0].body.starts_with("# A plan"));
+    assert_eq!(first.revisions[0].model, "m");
+    assert!(!first.revisions[0].author.is_empty());
+    let second = revisions(&f, ALICE, "SWG", "a-plan", first.next.clone(), 2).await.unwrap();
+    assert_eq!(versions(&second), [(1, "Title one".to_string())]);
+    assert!(second.next.is_empty());
+    assert_refused(revisions(&f, ALICE, &id, "b-plan", first.next, 2).await, Status::Invalid, FOREIGN_CURSOR);
+    assert_refused(revisions(&f, ALICE, &id, "a-plan", String::new(), -1).await, Status::Invalid, crate::service::NEGATIVE_LIMIT);
+}

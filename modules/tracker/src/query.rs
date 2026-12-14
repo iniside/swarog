@@ -142,6 +142,31 @@ pub(crate) fn encode_cursor(project: &str, n: i64) -> String {
     B64.encode(format!("{project}|{n}"))
 }
 
+/// The cursor after the text `last` (a document slug) of `project`: base64url-no-pad over `"{project}|{last}"`.
+pub(crate) fn encode_text_cursor(project: &str, last: &str) -> String {
+    B64.encode(format!("{project}|{last}"))
+}
+
+/// The text the page after `cursor` starts after; `None` for the first page. A cursor that is not one
+/// [`encode_text_cursor`] wrote, or one of a project other than `project`, is Invalid; the caller checks the text.
+pub(crate) fn decode_text_cursor(cursor: &str, project: &str) -> Result<Option<String>, Error> {
+    if cursor.is_empty() {
+        return Ok(None);
+    }
+    check_cursor_cap(cursor)?;
+    let malformed = || Error::invalid(MALFORMED_CURSOR);
+    let raw = B64.decode(cursor).map_err(|_| malformed())?;
+    let text = String::from_utf8(raw).map_err(|_| malformed())?;
+    let (owner, last) = text.split_once('|').ok_or_else(malformed)?;
+    if last.is_empty() {
+        return Err(malformed());
+    }
+    if owner != project {
+        return Err(Error::invalid(FOREIGN_CURSOR));
+    }
+    Ok(Some(last.to_string()))
+}
+
 /// Over the cap is Invalid before any I/O; the rest waits for [`decode_cursor`].
 pub(crate) fn check_cursor_cap(cursor: &str) -> Result<(), Error> {
     if cursor.len() > MAX_CURSOR_BYTES {

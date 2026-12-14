@@ -33,6 +33,7 @@ pub fn commits(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         "task": filter("task")?,
         "item": filter("item")?,
         "repository": "",
+        "plan": "",
         "cursor": filter("cursor")?,
         "limit": args::int(args, "limit")?.unwrap_or(0),
     });

@@ -11,7 +11,7 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
-use crate::{DocStep, DocumentSynced};
+use crate::{DocStep, DocumentDetail, DocumentPage, DocumentSynced, RevisionPage};
 
 pub const STATE_OPEN: &str = "open";
 pub const STATE_IN_PROGRESS: &str = "in-progress";
@@ -760,8 +760,10 @@ pub trait Items: Send + Sync {
     /// `model` (at most [`MAX_MODEL_BYTES`]), `agent_type` and `kind` (at most
     /// [`MAX_TRAILER_VALUE_BYTES`]) and `repository` (32 lowercase hex digits) equal the column;
     /// `task` (an item key) is the item the commit's `Task:` names, and `item` (an item key) an item
-    /// whose [`LINK_IMPLEMENTED_BY`] links name the commit. A key of another project, or of no item,
-    /// matches nothing; a value over its cap or malformed is Invalid. Paged as at [`Self::list_items`].
+    /// whose [`LINK_IMPLEMENTED_BY`] links name the commit; `plan` (a document slug, at most
+    /// [`crate::MAX_SLUG_BYTES`]) is the plan slug of the subject's `(<plan> step <id>)` suffix. A key of another
+    /// project, or of no item, matches nothing; a value over its cap or malformed is Invalid. Paged as at
+    /// [`Self::list_items`].
     #[http(verb = "POST", path = "/tracker/commits", auth = "user", success = 200)]
     #[retry_safe]
     async fn commits(
@@ -775,6 +777,7 @@ pub trait Items: Send + Sync {
         task: String,
         item: String,
         repository: String,
+        plan: String,
         cursor: String,
         limit: i64,
     ) -> Result<CommitPage, Error>;
@@ -812,4 +815,49 @@ pub trait Items: Send + Sync {
         on_behalf_of: String,
         model: String,
     ) -> Result<DocumentSynced, Error>;
+
+    /// The document `slug` of `project` (its id or its key; one the caller cannot read, or no such document,
+    /// is NotFound): its current body, version, type, status and provenance, every step with its task's key,
+    /// title, state and `claimed_for`, and the commits of the project whose subject names the slug as its plan
+    /// or whose `Task:` is one of the steps' tasks, each once, newest first, at most [`crate::MAX_DOC_COMMITS`]
+    /// (`more_commits` when there are more; [`Self::commits`] with `plan` reads the rest by subject). A `slug`
+    /// outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid before any I/O.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/get", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn get_document(&self, identity: Identity, project: String, slug: String) -> Result<DocumentDetail, Error>;
+
+    /// The documents of `project` (its id or its key; one the caller cannot read is NotFound) by slug. A
+    /// non-empty `doc_type` (at most [`crate::MAX_DOC_TYPE_BYTES`]) keeps that type; `query` (at most
+    /// [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated words) keeps the documents whose title
+    /// and body hold every word. Paged as at [`Self::list_items`]; a cursor malformed or of another project is
+    /// Invalid.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/list", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn list_documents(
+        &self,
+        identity: Identity,
+        project: String,
+        doc_type: String,
+        query: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DocumentPage, Error>;
+
+    /// The stored revisions of the document `slug` of `project`, newest version first, each with its whole
+    /// title and body; NotFound and Invalid as at [`Self::get_document`]. A page holds `limit` revisions (0
+    /// or over [`crate::MAX_REVISION_PAGE`] is that cap, negative Invalid); a cursor malformed or of another
+    /// document is Invalid.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/revisions", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn document_revisions(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<RevisionPage, Error>;
 }

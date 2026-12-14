@@ -38,7 +38,7 @@ fn commits_sends_every_filter_and_prints_a_table_with_the_next_page_command() {
     let body: Value = serde_json::from_str(&seen_one.body).unwrap();
     let expected = json!({
         "project": "TRK", "pushed_by": "u-1", "model": "opus", "agent_type": "core", "kind": "feat", "task": "TRK-7",
-        "item": "TRK-8", "repository": "", "cursor": "", "limit": 2,
+        "item": "TRK-8", "repository": "", "plan": "", "cursor": "", "limit": 2,
     });
     assert_eq!(body, expected);
     let (code, out, _) = run(&dir.env(), &["--json", "commits", "--project", "OTH", "--cursor", "c2"]);

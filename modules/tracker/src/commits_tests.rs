@@ -71,6 +71,7 @@ async fn commits(f: &Fixture, user: &str, project: &str, q: Q) -> Result<CommitP
             q.task.into(),
             q.item.into(),
             q.repository.into(),
+            String::new(),
             q.cursor,
             q.limit,
         )

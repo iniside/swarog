@@ -33,7 +33,7 @@ pub(crate) struct SyncDocument {
     pub(crate) model: String,
 }
 
-fn is_slug(slug: &str) -> bool {
+pub(crate) fn is_slug(slug: &str) -> bool {
     let bytes = slug.as_bytes();
     let allowed = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     bytes.len() <= MAX_SLUG_BYTES

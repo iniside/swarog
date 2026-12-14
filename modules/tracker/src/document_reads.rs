@@ -1,0 +1,253 @@
+//! The document reads (`trackerapi::Items::get_document`, `list_documents`, `document_revisions`): every
+//! input is checked before any I/O, the project is read by its id or key as the commit read reads it
+//! (`Projects::project_by_id_or_key`, `commits.rs`), and each part of an answer is one statement. A
+//! document's commits are the project's `tracker.commits` rows naming its slug as their plan or whose
+//! `Task:` item is one of its steps' tasks, read with the commit read's columns.
+
+use std::collections::HashMap;
+
+use authzapi::Principal;
+use opsapi::Error;
+use pgpipe::tokio_postgres::types::Type;
+use trackerapi::{
+    Document, DocumentDetail, DocumentPage, DocumentRevision, DocumentStep, DocumentSummary, RevisionPage, MAX_DOC_COMMITS,
+    MAX_DOC_TYPE_BYTES, MAX_REVISION_PAGE,
+};
+
+use crate::commits::{commit_columns, commit_of};
+use crate::documents::{is_slug, MALFORMED_SLUG};
+use crate::items::shown;
+use crate::members::UNKNOWN_USER_NAME;
+use crate::query::{check_cursor_cap, decode_cursor, decode_text_cursor, encode_cursor, encode_text_cursor, page_limit, tokens};
+use crate::service::{internal, Projects, MALFORMED_CURSOR, REGISTRATION_PENDING};
+use crate::store::ProjectRow;
+
+pub(crate) const UNKNOWN_DOCUMENT: &str = "tracker: unknown document";
+
+/// The arguments of [`trackerapi::Items::list_documents`] after the identity.
+pub(crate) struct ListDocuments {
+    pub(crate) project: String,
+    pub(crate) doc_type: String,
+    pub(crate) query: String,
+    pub(crate) cursor: String,
+    pub(crate) limit: i64,
+}
+
+const DOCUMENT_SQL: &str = "SELECT d.id::text, d.slug, d.doc_type, d.status, d.title, d.body, d.version, \
+         d.created_by::text, d.updated_by::text, d.on_behalf_of::text, d.on_behalf_of_deleted, d.model, \
+         tracker.utc_text(d.created_at), tracker.utc_text(d.updated_at) \
+       FROM tracker.documents d WHERE d.project_id = $1::uuid AND d.slug = $2";
+
+/// The steps in step order: the number, then the letter (none first).
+const STEPS_SQL: &str = "SELECT s.step_id, p.key || '-' || i.n, i.title, i.state, i.claimed_for::text \
+       FROM tracker.document_steps s \
+       JOIN tracker.items i ON i.id = s.item_id \
+       JOIN tracker.projects p ON p.id = i.project_id \
+       WHERE s.document_id = $1::uuid \
+       ORDER BY substring(s.step_id FROM '^[0-9]+')::bigint, s.step_id";
+
+const DOCUMENT_COMMITS_SQL: &str = concat!(commit_columns!(), "\
+       FROM tracker.commits c \
+       WHERE c.project_id = $1::uuid \
+         AND (c.plan = $2 OR c.task_item IN (SELECT s.item_id FROM tracker.document_steps s WHERE s.document_id = $3::uuid)) \
+       ORDER BY c.seq DESC LIMIT $4");
+
+const LIST_SQL: &str = "SELECT d.slug, d.doc_type, d.status, d.title, d.version, tracker.utc_text(d.updated_at) \
+       FROM tracker.documents d \
+       WHERE d.project_id = $1::uuid \
+         AND ($2 = '' OR d.doc_type = $2) \
+         AND ($3 = '' OR d.search @@ plainto_tsquery('simple'::regconfig, $3)) \
+         AND d.slug > $4 \
+       ORDER BY d.slug LIMIT $5";
+
+const REVISIONS_SQL: &str = "SELECT r.version, r.title, r.body, r.author::text, r.on_behalf_of::text, r.on_behalf_of_deleted, \
+         r.model, tracker.utc_text(r.at) \
+       FROM tracker.document_revisions r \
+       WHERE r.document_id = $1::uuid AND ($2 = 0 OR r.version < $2) \
+       ORDER BY r.version DESC LIMIT $3";
+
+/// A user column: a NULL author is a purged user.
+fn author(handles: &HashMap<String, String>, id: &Option<String>) -> String {
+    match id {
+        None => UNKNOWN_USER_NAME.to_string(),
+        some => shown(handles, some),
+    }
+}
+
+/// An `on_behalf_of` column: empty for none, the purged name once its user is deleted.
+fn for_whom(handles: &HashMap<String, String>, id: &Option<String>, deleted: bool) -> String {
+    if deleted {
+        return UNKNOWN_USER_NAME.to_string();
+    }
+    shown(handles, id)
+}
+
+/// The users of `ids`, each once.
+fn distinct(ids: impl IntoIterator<Item = Option<String>>) -> Vec<String> {
+    let mut ids: Vec<String> = ids.into_iter().flatten().collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+impl Projects {
+    /// The project the caller reads, by its id or key, once its grant landed.
+    async fn granted_project(&self, caller: &Principal, project: &str) -> Result<ProjectRow, Error> {
+        let (row, _) = self.project_by_id_or_key(caller, project).await?;
+        if !row.granted {
+            return Err(Error::unavailable(REGISTRATION_PENDING));
+        }
+        Ok(row)
+    }
+
+    /// The id of the document `slug` of `project`; NotFound for none.
+    async fn document_id(&self, project: &str, slug: &str) -> Result<String, Error> {
+        let row = self
+            .pipe
+            .query_opt("SELECT id::text FROM tracker.documents WHERE project_id = $1::uuid AND slug = $2", &[(&project, Type::TEXT), (&slug, Type::TEXT)])
+            .await
+            .map_err(internal)?;
+        row.map(|r| r.get(0)).ok_or_else(|| Error::not_found(UNKNOWN_DOCUMENT))
+    }
+
+    pub(crate) async fn document_get(&self, caller: Principal, project: String, slug: String) -> Result<DocumentDetail, Error> {
+        if !is_slug(&slug) {
+            return Err(Error::invalid(MALFORMED_SLUG));
+        }
+        let row = self.granted_project(&caller, &project).await?;
+        let Some(d) = self
+            .pipe
+            .query_opt(DOCUMENT_SQL, &[(&row.id, Type::TEXT), (&slug, Type::TEXT)])
+            .await
+            .map_err(internal)?
+        else {
+            return Err(Error::not_found(UNKNOWN_DOCUMENT));
+        };
+        let id: String = d.get(0);
+        let fetch = MAX_DOC_COMMITS as i64 + 1;
+        let step_args = [(&id as &(dyn pgpipe::tokio_postgres::types::ToSql + Sync), Type::TEXT)];
+        let commit_args = [(&row.id as &(dyn pgpipe::tokio_postgres::types::ToSql + Sync), Type::TEXT), (&slug, Type::TEXT), (&id, Type::TEXT), (&fetch, Type::INT8)];
+        let (steps, commits) = tokio::try_join!(
+            self.pipe.query(STEPS_SQL, &step_args),
+            self.pipe.query(DOCUMENT_COMMITS_SQL, &commit_args),
+        )
+        .map_err(internal)?;
+        let users = [d.get::<_, Option<String>>(7), d.get(8), d.get(9)].into_iter().chain(steps.iter().map(|s| s.get(4)));
+        let handles = self.handles(distinct(users)).await?;
+        let document = Document {
+            id,
+            slug: d.get(1),
+            doc_type: d.get(2),
+            status: d.get(3),
+            title: d.get(4),
+            body: d.get(5),
+            version: d.get(6),
+            created_by: author(&handles, &d.get(7)),
+            updated_by: author(&handles, &d.get(8)),
+            on_behalf_of: for_whom(&handles, &d.get(9), d.get(10)),
+            model: d.get(11),
+            created_at: d.get(12),
+            updated_at: d.get(13),
+        };
+        let steps = steps
+            .iter()
+            .map(|s| {
+                let claimed_for: Option<String> = s.get(4);
+                DocumentStep {
+                    id: s.get(0),
+                    key: s.get(1),
+                    title: s.get(2),
+                    state: s.get(3),
+                    claimed_for: claimed_for.is_some().then(|| shown(&handles, &claimed_for)),
+                }
+            })
+            .collect();
+        let more_commits = commits.len() > MAX_DOC_COMMITS;
+        let commits = commits.iter().take(MAX_DOC_COMMITS).map(|r| commit_of(r).map(|(c, _)| c)).collect::<Result<_, _>>()?;
+        Ok(DocumentDetail { document, steps, commits, more_commits })
+    }
+
+    pub(crate) async fn document_list(&self, caller: Principal, list: ListDocuments) -> Result<DocumentPage, Error> {
+        if list.doc_type.len() > MAX_DOC_TYPE_BYTES {
+            return Err(Error::invalid(format!("doc_type: at most {MAX_DOC_TYPE_BYTES} bytes")));
+        }
+        let words = tokens(&list.query)?.join(" ");
+        check_cursor_cap(&list.cursor)?;
+        let limit = page_limit(list.limit)?;
+        let row = self.granted_project(&caller, &list.project).await?;
+        let after = match decode_text_cursor(&list.cursor, &row.id)? {
+            Some(slug) if is_slug(&slug) => slug,
+            Some(_) => return Err(Error::invalid(MALFORMED_CURSOR)),
+            None => String::new(),
+        };
+        let fetch = limit + 1;
+        let rows = self
+            .pipe
+            .query(
+                LIST_SQL,
+                &[(&row.id, Type::TEXT), (&list.doc_type, Type::TEXT), (&words, Type::TEXT), (&after, Type::TEXT), (&fetch, Type::INT8)],
+            )
+            .await
+            .map_err(internal)?;
+        let documents: Vec<DocumentSummary> = rows
+            .iter()
+            .take(limit as usize)
+            .map(|r| DocumentSummary {
+                slug: r.get(0),
+                doc_type: r.get(1),
+                status: r.get(2),
+                title: r.get(3),
+                version: r.get(4),
+                updated_at: r.get(5),
+            })
+            .collect();
+        let next = match documents.last() {
+            Some(last) if rows.len() as i64 > limit => encode_text_cursor(&row.id, &last.slug),
+            _ => String::new(),
+        };
+        Ok(DocumentPage { documents, next })
+    }
+
+    pub(crate) async fn revision_page(
+        &self,
+        caller: Principal,
+        project: String,
+        slug: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<RevisionPage, Error> {
+        if !is_slug(&slug) {
+            return Err(Error::invalid(MALFORMED_SLUG));
+        }
+        check_cursor_cap(&cursor)?;
+        let limit = page_limit(limit)?.min(MAX_REVISION_PAGE);
+        let row = self.granted_project(&caller, &project).await?;
+        let id = self.document_id(&row.id, &slug).await?;
+        let before = decode_cursor(&cursor, &id)?.unwrap_or(0);
+        let fetch = limit + 1;
+        let rows = self
+            .pipe
+            .query(REVISIONS_SQL, &[(&id, Type::TEXT), (&before, Type::INT8), (&fetch, Type::INT8)])
+            .await
+            .map_err(internal)?;
+        let page = &rows[..rows.len().min(limit as usize)];
+        let handles = self.handles(distinct(page.iter().flat_map(|r| [r.get::<_, Option<String>>(3), r.get(4)]))).await?;
+        let revisions: Vec<DocumentRevision> = page
+            .iter()
+            .map(|r| DocumentRevision {
+                version: r.get(0),
+                title: r.get(1),
+                body: r.get(2),
+                author: author(&handles, &r.get(3)),
+                on_behalf_of: for_whom(&handles, &r.get(4), r.get(5)),
+                model: r.get(6),
+                at: r.get(7),
+            })
+            .collect();
+        let next = match revisions.last() {
+            Some(last) if rows.len() as i64 > limit => encode_cursor(&id, last.version),
+            _ => String::new(),
+        };
+        Ok(RevisionPage { revisions, next })
+    }
+}

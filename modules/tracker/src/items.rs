@@ -13,14 +13,15 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Claim, Comment, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentSynced, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
-    MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
+    check_key, Claim, Comment, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail, DocumentPage, DocumentSynced, Item, ItemDetail, ItemPage, Items, Link, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, RevisionPage, STATE_OPEN, WRITE,
 };
 
 use crate::claims::check_token;
 use crate::commits::CommitFilter;
 use crate::decision_store;
 use crate::decisions::{decision_of, decision_users, ListDecisions, RecordDecision};
+use crate::document_reads::ListDocuments;
 use crate::documents::SyncDocument;
 use crate::item_list::ListItems;
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
@@ -636,10 +637,11 @@ impl Items for Projects {
         task: String,
         item: String,
         repository: String,
+        plan: String,
         cursor: String,
         limit: i64,
     ) -> Result<CommitPage, Error> {
-        let filter = CommitFilter { pushed_by, model, agent_type, kind, task, item, repository };
+        let filter = CommitFilter { pushed_by, model, agent_type, kind, task, item, repository, plan };
         self.commit_page(user(&identity)?, project, filter, cursor, limit).await
     }
 
@@ -659,5 +661,32 @@ impl Items for Projects {
     ) -> Result<DocumentSynced, Error> {
         let sync = SyncDocument { project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model };
         self.document_sync(user(&identity)?, sync).await
+    }
+
+    async fn get_document(&self, identity: Identity, project: String, slug: String) -> Result<DocumentDetail, Error> {
+        self.document_get(user(&identity)?, project, slug).await
+    }
+
+    async fn list_documents(
+        &self,
+        identity: Identity,
+        project: String,
+        doc_type: String,
+        query: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DocumentPage, Error> {
+        self.document_list(user(&identity)?, ListDocuments { project, doc_type, query, cursor, limit }).await
+    }
+
+    async fn document_revisions(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<RevisionPage, Error> {
+        self.revision_page(user(&identity)?, project, slug, cursor, limit).await
     }
 }

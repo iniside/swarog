@@ -30,6 +30,101 @@ pub struct DocStep {
     pub end: i64,
 }
 
+/// The most commits [`crate::Items::get_document`] answers.
+pub const MAX_DOC_COMMITS: usize = 50;
+
+/// The most revisions one [`crate::Items::document_revisions`] page holds; each carries a whole body.
+pub const MAX_REVISION_PAGE: i64 = 20;
+
+/// Bytes of a [`crate::Items::list_documents`] `doc_type` filter, the `tracker.doc_types` name cap.
+pub const MAX_DOC_TYPE_BYTES: usize = 64;
+
+/// A document as [`crate::Items::get_document`] answers it. Users are handles, a purged one shown as at
+/// [`crate::Item`]. Times are UTC RFC 3339 with microseconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Document {
+    pub id: String,
+    pub slug: String,
+    pub doc_type: String,
+    pub status: String,
+    pub title: String,
+    /// The current body.
+    pub body: String,
+    pub version: i64,
+    pub created_by: String,
+    /// Who synced the current version.
+    pub updated_by: String,
+    /// Empty when the current version was synced for no one else.
+    pub on_behalf_of: String,
+    pub model: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// A step of a document and its `task` item, as [`crate::Items::get_document`] answers it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentStep {
+    pub id: String,
+    /// The key of the step's task.
+    pub key: String,
+    /// The task's title, `<id>: <title>`.
+    pub title: String,
+    pub state: String,
+    /// The handle the task is claimed for, if any.
+    pub claimed_for: Option<String>,
+}
+
+/// What [`crate::Items::get_document`] answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentDetail {
+    pub document: Document,
+    /// Every step, in step order.
+    pub steps: Vec<DocumentStep>,
+    /// The newest [`MAX_DOC_COMMITS`] commits of the document, newest first.
+    pub commits: Vec<crate::CommitSummary>,
+    /// Older commits exist.
+    pub more_commits: bool,
+}
+
+/// A document as [`crate::Items::list_documents`] lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentSummary {
+    pub slug: String,
+    pub doc_type: String,
+    pub status: String,
+    pub title: String,
+    pub version: i64,
+    pub updated_at: String,
+}
+
+/// One page of [`crate::Items::list_documents`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentPage {
+    pub documents: Vec<DocumentSummary>,
+    /// The cursor of the next page; empty on the last.
+    pub next: String,
+}
+
+/// A stored revision of a document. Users are shown as in [`Document`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentRevision {
+    pub version: i64,
+    pub title: String,
+    pub body: String,
+    pub author: String,
+    pub on_behalf_of: String,
+    pub model: String,
+    pub at: String,
+}
+
+/// One page of [`crate::Items::document_revisions`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionPage {
+    pub revisions: Vec<DocumentRevision>,
+    /// The cursor of the next page; empty on the last.
+    pub next: String,
+}
+
 /// A step and the key of its task.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepTask {
