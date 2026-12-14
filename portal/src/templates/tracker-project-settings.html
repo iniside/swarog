@@ -1,0 +1,145 @@
+{% extends "tracker-project.html" %}
+{% block project_crumb %}<span class="cur">Settings</span>{% endblock %}
+{% block project_body %}
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Members</div><div class="panel-meta">{{ members|length }}</div></div>
+            <div class="panel-body flush">
+              {%- if member_banner %}
+              <div class="banner {{ member_banner.class }}" style="margin: 12px"><div class="grow">{{ member_banner.lead }}{% if member_banner.name %}<span class="mono">{{ member_banner.name }}</span>{% endif %}{{ member_banner.tail }}</div></div>
+              {%- endif %}
+              <table class="tbl">
+                <thead><tr><th>Handle</th><th>Role</th><th class="act"></th></tr></thead>
+                <tbody>
+                  {%- for member in members %}
+                  <tr>
+                    <td><b class="mono">{{ member.handle }}</b>{% if member.you %} <span class="badge plain">you</span>{% endif %}</td>
+                    <td><span class="badge {{ member.badge }}">{{ member.role }}</span></td>
+                    <td class="act">{% if member.changeable %}<form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{{ project.settings_href }}/members/change"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="user" value="{{ member.user }}"><input type="hidden" name="shown_role" value="{{ member.role }}"><select class="select" name="role" aria-label="New role for {{ member.handle }}">{% for role in member.choices %}<option value="{{ role }}"{% if role == member.role %} selected{% endif %}>{{ role }}</option>{% endfor %}</select><button class="btn sm" type="submit">Change role</button><button class="btn sm danger-ghost" type="submit" formaction="{{ project.settings_href }}/members/remove">Remove</button></form>{% endif %}</td>
+                  </tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="panel-foot"><span class="dim small">Only roles you may grant are listed in Change role: you need every action the role holds. The last admin cannot be removed or demoted.</span></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Add member</div></div>
+            <div class="panel-body">
+              {%- if add_banner %}
+              <div class="banner {{ add_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ add_banner.lead }}{% if add_banner.name %}<span class="mono">{{ add_banner.name }}</span>{% endif %}{{ add_banner.tail }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ project.settings_href }}/members">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <label class="fl" for="mh">Handle</label>
+                <div><input id="mh" name="handle" class="input mono" style="width: 280px" placeholder="for example Elena#3307" value="{{ add_handle }}"></div>
+                <label class="fl" for="mr">Role</label>
+                <div><select id="mr" name="role" class="select">{% for role in grantable %}<option value="{{ role }}"{% if role == add_role %} selected{% endif %}>{{ role }}</option>{% endfor %}</select><div class="help">Only roles you may grant are listed.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Add member</button></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Areas</div><div class="panel-meta">{{ active_areas }}</div></div>
+            <div class="panel-body flush">
+              {%- if area_banner %}
+              <div class="banner {{ area_banner.class }}" style="margin: 12px"><div class="grow">{{ area_banner.lead }}{% if area_banner.name %}<span class="mono">{{ area_banner.name }}</span>{% endif %}{{ area_banner.tail }}</div></div>
+              {%- endif %}
+              <table class="tbl">
+                <thead><tr><th>Name</th><th>Status</th><th class="act"></th></tr></thead>
+                <tbody>
+                  {%- for area in areas %}
+                  <tr>
+                    <td>{% if area.archived %}<span class="dim">{{ area.name }}</span>{% else %}{{ area.name }}{% endif %}</td>
+                    <td>{% if area.archived %}<span class="badge plain">archived</span>{% else %}<span class="badge ok">active</span>{% endif %}</td>
+                    <td class="act">{% if not area.archived %}<form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{{ project.settings_href }}/areas/rename"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="area" value="{{ area.id }}"><input class="input" name="name" style="width: 140px" placeholder="New name" aria-label="New name for {{ area.name }}" value="{{ area.draft_name }}"><button class="btn sm" type="submit">Rename</button><button class="btn sm danger-ghost" type="submit" formaction="{{ project.settings_href }}/areas/archive">Archive</button></form>{% endif %}</td>
+                  </tr>
+                  {%- else %}
+                  <tr><td colspan="3" class="dim small">No areas yet.</td></tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="panel-foot">
+              <form class="row" style="gap: 6px" method="post" action="{{ project.settings_href }}/areas">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input class="input" name="name" style="width: 220px" placeholder="New area name" aria-label="New area name" value="{{ add_area_name }}">
+                <button class="btn sm" type="submit">Add area</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Visibility</div><div class="panel-meta">{% if public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</div></div>
+            <div class="panel-body">
+              {%- if visibility_banner %}
+              <div class="banner {{ visibility_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ visibility_banner.lead }}{% if visibility_banner.name %}<span class="mono">{{ visibility_banner.name }}</span>{% endif %}{{ visibility_banner.tail }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ project.settings_href }}/visibility">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_public" value="{{ "true" if public else "false" }}">
+                <div class="stack" style="gap: 8px">
+                  <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="private"{% if not vis_selected_public %} checked{% endif %}><span class="badge plain">Private</span><span class="dim small">Only members can read it.</span></label>
+                  <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="public"{% if vis_selected_public %} checked{% endif %}><span class="badge info">Public</span><span class="dim small">Anyone can read it, signed in or not. Only members write.</span></label>
+                </div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save visibility</button></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Repository</div><div class="panel-meta">{% if linked_repo %}<span class="badge info">Linked</span>{% else %}<span class="badge plain">Unlinked</span>{% endif %}</div></div>
+            <div class="panel-body">
+              {%- if repository_banner %}
+              <div class="banner {{ repository_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ repository_banner.lead }}{% if repository_banner.name %}<span class="mono">{{ repository_banner.name }}</span>{% endif %}{{ repository_banner.tail }}</div></div>
+              {%- endif %}
+              {%- if linked_repo %}
+              <div class="row" style="gap: 8px; flex-wrap: wrap; margin-bottom: 10px"><span class="dim small">Current:</span><a href="{{ linked_repo.href }}">{{ linked_repo.label }}</a></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ project.settings_href }}/repository">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_repository" value="{{ shown_repository }}">
+                <label class="fl" for="rp">Lore repository</label>
+                <div>
+                  <input id="rp" name="repository" list="repo-choices" class="input mono" style="width: 100%" placeholder="32-hex repository id" value="{{ repo_input }}">
+                  {%- if repo_choices %}
+                  <datalist id="repo-choices">{% for r in repo_choices %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</datalist>
+                  {%- endif %}
+                  <div class="help">You must hold admin or owner on the Lore repository to link it.</div>
+                </div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save repository</button></div>
+              </form>
+              {%- if linked_repo %}
+              <form method="post" action="{{ project.settings_href }}/repository" style="margin-top: 8px">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="shown_repository" value="{{ shown_repository }}">
+                <input type="hidden" name="repository" value="">
+                <button class="btn sm danger-ghost" type="submit">Unlink repository</button>
+              </form>
+              {%- endif %}
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div>
+            <div class="panel-body">
+              {%- if delete_banner %}
+              <div class="banner {{ delete_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ delete_banner.lead }}{% if delete_banner.name %}<span class="mono">{{ delete_banner.name }}</span>{% endif %}{{ delete_banner.tail }}</div></div>
+              {%- endif %}
+              <form class="form" method="post" action="{{ project.settings_href }}/delete">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <div class="muted">Deleting a project removes its items, members and areas for everyone. This cannot be undone.</div>
+                <label class="fl" for="dn">Type <span class="mono">{{ project.key }}</span> to confirm</label>
+                <div><input id="dn" name="confirm_key" class="input mono" style="width: 100%" placeholder="{{ project.key }}" value="{{ confirm_key }}"></div>
+                <div class="form-actions"><button class="btn danger" type="submit">Delete project</button></div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+{%- endblock %}

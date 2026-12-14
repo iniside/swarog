@@ -44,6 +44,7 @@ mod shell;
 mod tracker_item_detail;
 mod tracker_items_pages;
 mod tracker_pages;
+mod tracker_settings_pages;
 mod views;
 
 use std::net::SocketAddr;
@@ -163,6 +164,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             counted(tracker_item_detail::routes(), &portal)
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            counted(tracker_settings_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(
