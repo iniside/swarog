@@ -209,7 +209,7 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | "18 422 revisions on main" total | 86 | "Times are UTC" instead (18) | differs |
 | Day group headings | 90, 94, 98 | 23 | ok |
 | Row time + commit/merge icon, message link, "head of main" badge, author, rev link | 91-100 | 25 | ok |
-| MR id (!37) on merge rows | 92, 95 | only "· merge" (25) | missing |
+| MR id (!37) on merge rows | 92, 95 | `history.html`, `!N` link via `review.byMergeRevisions` (signed-in) | ok (review-schema-wave step 7) |
 | "N files changed · +MB / −MB" meta | 91-100 | none | missing |
 | Copy (revision id) button per row | 91 | 25 | ok |
 | Browse files button per row | 91 | the pinned root `?rev=`, keeping the branch (lore-portal-portal-only step 8a) | ok |
@@ -227,7 +227,7 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | Crumbs ... / History / rev:id | 55 | 10 | ok (the lost branch is recorded) |
 | rev id line, h1 headline, author | 72-74 | 14-16 | ok |
 | "committed yesterday at 16:04" | 74 | 16 | ok |
-| "merge of !38 into main" | 75 | only "merge" (16) | differs |
+| "merge of !38 into main" | 75 | `revision.html`, `merge of !N into <branch>` link via `review.byMergeRevisions` (signed-in) | ok (review-schema-wave step 7) |
 | "Browse files at this revision" button | 77 | an `a.btn` to the pinned root on the default branch (lore-portal-portal-only step 8a) | ok |
 | "Copy id" button | 78 | 18 | ok |
 | Body paragraph | 82 | 23 | ok |
@@ -238,11 +238,11 @@ Header: [Repository header](#repository-header) (the access badge there reads "a
 | Selected-file marker (`fl-row on`) in Changed files | 93 | `file-row.html:4` anchors, `:target` rule (7) | ok |
 | "35 more files" note | 94 | all files listed, with cut/undiffed banners | ok |
 | Text diff table | 97-117 | `file-diff.html:34-49` | ok |
-| Line comment threads on the revision page | 105, 114 | none | missing |
+| Line comment threads on the revision page | 105, 114 | `revision.html` / `file-diff.html`, `review.revisionComments` + `POST /r/{id}/rev/{sig}/comment` (signed-in) | ok (review-schema-wave step 9) |
 | Asset Before/After size + hash | 118 | `file-diff.html:54-57` | ok |
 | Asset thumbnails + engine metadata | 118 | none | missing (recorded) |
 | Size delta in the asset file head (+4.1 MB) | 118 | none | missing |
-| File comment thread | 119 | none | missing |
+| File comment thread | 119 | `revision.html` / `file-diff.html`, `review.revisionComments` + `POST /r/{id}/rev/{sig}/comment` (signed-in) | ok (review-schema-wave step 9) |
 | Cut/late/undiffed banners, "L" link rows, first-revision text | none | 27, 31-38, 46 | extra |
 
 ## Branches
@@ -355,8 +355,8 @@ template `portal/src/templates/merge-request-new.html`.
 | Conversation tab count | 114 | `merge-request-tabs.html:1` | ok |
 | Files changed (9) and Revisions (18) tab counts | 114 | `merge-request-tabs.html`, on every merge request page (lore-portal-portal-only steps 6a, 6b) | ok |
 | Description comment | 130-136 | 82-85 | ok |
-| Timeline rows (review requests, pushes, approved) | 138-141 | none | missing (recorded) |
-| Resolved thread header "Resolved by jonas.l · file" | 140 | 91, no "by" | differs |
+| Timeline rows (review requests, pushes, approved) | 138-141 | `merge-request.html`, `review.timeline` rows | ok (review-schema-wave step 8) |
+| Resolved thread header "Resolved by jonas.l · file" | 140 | `merge-request.html` / `merge-request-files.html`, `Resolved by <handle>` when set | ok (review-schema-wave step 7) |
 | Thread header with file and line, reply box and Resolve thread | 140-143 | 93-102 | ok |
 | First / later comments paging | none | 86-88, 106-108 | extra |
 | Comment box, "Markdown supported", Close, Comment | 144-149 | 109-117 | ok |
@@ -415,7 +415,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Ready: title, checks, commands | 105-108 | 135 | ok |
 | "No files locked by others" | 105 | `merge_box.rs:467` in the whole-branch case; "No changed files locked by others" otherwise (469) | differs (wording, on purpose) |
 | Changes requested: title, no commands | 108 | 128-129 | ok |
-| Changes detail quoting the reviewer's comment | 108 | 129, names only | differs |
+| Changes detail quoting the reviewer's comment | 108 | `merge-request.html`, quotes `verdict_comment` when non-empty | ok (review-schema-wave step 7) |
 | Pending reviewer chips in the approvals row | 108 | 141 | ok |
 | Foot "Push a fix and ask jonas.l to review again." | 108 | 165 | ok |
 | Conflicts: title, file list, commands | 108-112 | 126-127, `mergeability.html` | ok |

@@ -8,7 +8,7 @@ Buckets A (visual) and B (portal-only) are closed. This note groups the remainin
 
 ## 1. Changes to existing tables (DROP + boot fresh)
 
-### A. `review` (`modules/review/src/lib.rs`)
+### A. `review` (`modules/review/src/lib.rs`) — Done (2026-12-14)
 - `review.merge_requests`: add `merge_revision` column so History and Revision can link a merge commit to its MR (`!38`, `merge of !38 into main`).
 - `review.reviewers`: store the verdict comment (or link to it) so the merge box can quote the reviewer's comment on *Changes requested*.
 - `review.comments`: add `resolved_by_id` / `resolved_by_handle` for *Resolved by `<handle>`*.
@@ -27,9 +27,9 @@ Buckets A (visual) and B (portal-only) are closed. This note groups the remainin
 
 ## 2. New tables (additive DDL)
 
-- **`review`**:
+- **`review`** — **Done (2026-12-14)**:
   - MR timeline events table (pushes, reviewer changes, verdicts, close/reopen).
-  - Revision comments table (line and file comments on a revision outside an MR; owner decision 2026-12-12; module ownership confirmed in the plan).
+  - Revision comments table (line and file comments on a revision outside an MR; `@mention` notifications deferred to Wave C).
   - *(Deferred)*: MR unsubscriptions.
 - **`accounts` (+ `authz`)**:
   - Personal Access Tokens (PAT) — roadmap Step 5d, for the Profile page.
@@ -47,6 +47,6 @@ Buckets A (visual) and B (portal-only) are closed. This note groups the remainin
 
 ## Planned rollout order
 
-1. **A. `review`** — existing table changes + additive `review` tables.
+1. **A. `review`** — **Done (2026-12-14)** ([2026-12-14-1700-review-schema-wave-plan.md](../plans/2026-12-14-1700-review-schema-wave-plan.md)): existing table changes + additive `review` tables + portal wiring. Live `splitproof` execution is held per owner instruction until Waves A–D finish (`conformance`, `contract-golden`, `public-api`, and unit/portal tests pass; `@mention` notifications for revision comments remain for Wave C).
 2. **B. `accounts`** — `users` display name + `token_families` device/session metadata + own-sessions ops (+ PAT if scoped in).
 3. **C. `notifications` + `lorehub` new tables** — `messages` merged details, ask-to-release, pins.

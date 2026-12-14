@@ -1,7 +1,27 @@
 # Review TODO (done)
 
-Last updated: 2026-12-12
+Last updated: 2026-12-14
 
+- [x] **Revision comments storage and portal threads** (2026-12-14, a532841d)
+  `review.revision_comments` table, `review.revisionComments` / `review.commentRevision` ops with purge
+  (`669b8f81`, `dc1c30e6`), and Revision page line/file threads (`POST /r/{id}/rev/{sig}/comment`, `a532841d`;
+  conformance and splitproof code in `42b0c5f2`). No durable `review.revision_commented` event yet; `@mention`
+  notifications remain for Wave C.
+- [x] **Timeline events on the merge request page** (2026-12-14, e16423ad)
+  `review.timeline_events` table, in-tx lifecycle writes (`opened`, `ready`, `edited`, `reviewers`, `pushed`,
+  `reviewed`, `resolved`, `closed`, `reopened`, `overridden`, `merged`), `review.timeline` op with purge
+  (`669b8f81`, `36750679`), and Conversation timeline rows (`e16423ad`; conformance and splitproof code in
+  `42b0c5f2`).
+- [x] **History and Revision merge request links (`merge_revision`)** (2026-12-14, 0ef7bec4)
+  Exact `merge_revision` in `lorehub::Revisions::merged_heads` (`0ef12a33`), `review.merge_requests.merge_revision`
+  with `reviewevents::Merged.merge_revision` and `review.byMergeRevisions` (`669b8f81`, `d28553a7`), `!N` links on
+  History merge rows, and `merge of !N into <branch>` on Revision (`0ef7bec4`).
+- [x] **Merge box: changes-requested verdict comment quote** (2026-12-14, 0ef7bec4)
+  `review.reviewers.verdict_comment` stored on `review.review` (`669b8f81`, `d28553a7`) and quoted in the merge box
+  *Changes requested* detail (`0ef7bec4`). Protected-target state remains open in `docs/todo/review.md` (`[D]`).
+- [x] **Resolved thread header (`Resolved by <handle>`)** (2026-12-14, 0ef7bec4)
+  `review.comments.resolved_by_id` / `resolved_by_handle` stored on `review.resolve` and cleared on user purge
+  (`669b8f81`, `d28553a7`), rendered as `Resolved by <handle>` on Conversation and Files (`0ef7bec4`).
 - [x] **Merge request lists: Previous and the filtered footer** (2026-12-12, lore-portal-portal-only step 7a)
   Previous walks a cursor trail; Repository, Author and Reviewer filters; with a Repository filter the footer
   counts the merge requests in other repositories.

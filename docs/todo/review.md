@@ -144,8 +144,6 @@ _None._
 - [ ] **The portal fake's refusal reasons are not pinned to review**
   `portal/src/fake_gateway/review.rs` copies the review service's reason texts and check order by hand. A pin test in
   `api/review/api` needs the reasons made public in `reviewapi`; until then a changed reason drifts silently.
-- [ ] **No timeline events on the merge request page**
-  The mockup's pushes, reviewer changes, close and reopen rows are not drawn: review has no read op for its events.
 - [ ] **A write through a mismatched repository URL still runs**
   The conversation forms post to `/r/{repo}/mr/{mr}/<op>`; a write whose `{repo}` is not the
   merge request's repository reaches the op, and only the page it redirects to answers 404. Nothing leaks (the op checks
@@ -197,21 +195,13 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
   Mockup `merge-requests.html:132` names them ("The other 2 are in `ashfall-art` and `tools-pipeline`"); the portal
   says "other repositories". Needs per-repository counts under the state and author/reviewer filters;
   `review.openCounts` takes no filter. [Merge request lists](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-lists).
-- [ ] **Merge request page details**
-  "Resolved by": mockup `merge-request.html:107-171`;
-  portal `merge-request.html:37-195`.
-  [Merge request](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request).
 - [ ] **Merge request files: filter box, viewed tick and lock icon in the tree**
   Header, summary and folder tree done (lore-portal-portal-only step 6b). Open: the "Filter changed files" box
   and the per-file viewed tick and lock icon in the tree. Mockup `merge-request-files.html:119-130`; portal `merge-request-files.html:37-89`.
   [Merge request files](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-request-files).
-- [ ] **Merge box states**
+- [ ] **Merge box states** [D]
   Mockup `merge-box-states.html:105-115`; portal `merge-request.html:118-167`. The protected-target state needs
-  protection read back. Open: the changes detail quoting the verdict comment. [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
-- [ ] **Revision comments** [C]
-  Owner, 2026-12-12: line and file comments on a revision outside a merge request (mockup `revision.html`). Review
-  comments belong to a merge request today; which module stores revision comments is decided in the plan.
-  [Revision](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#revision).
+  protection read back from Lore (`verdict_comment` quote landed in `0ef7bec4`). [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
 - [ ] **New merge request needs write** [C: review]
   Owner, 2026-12-12: `review.create` requires `write` on the repository (every op asks for `read` today), and the
   portal disables New merge request with "Needs write access" (portal `repo.html:29-31`).

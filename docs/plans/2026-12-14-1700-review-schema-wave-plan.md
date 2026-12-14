@@ -1,6 +1,6 @@
 # Review schema wave: merge revisions, verdict quotes, resolved_by, MR timeline and revision comments
 
-Status: in progress
+Status: done
 
 Parent: [2026-12-14-1652-lore-portal-schema-wave-summary.md](../design/2026-12-14-1652-lore-portal-schema-wave-summary.md) (Wave A: `review`) and [2026-12-12-0000-lore-portal-mockup-inventory.md](../design/2026-12-12-0000-lore-portal-mockup-inventory.md).
 
@@ -136,6 +136,7 @@ Parent: [2026-12-14-1652-lore-portal-schema-wave-summary.md](../design/2026-12-1
   - Re-bless baselines (`verifyctl -- --bless-public-api`, `--bless-contract-golden`) and verify `git diff` contains only the planned additive changes.
 - **Tests:** Conformance `CapCase`s + splitproof assertions (audited by `proof-auditor`).
 - **Verification:** `cargo run -p verifyctl -- --stage fortress --stage public-api --stage contract-golden --stage conformance --stage splitproof` (following `safe-verification`, after checking no other cargo/fleet is running).
+- **Note:** Conformance policies/CapCases, baselines (`conformance`, `contract-golden`, `public-api` PASS), and splitproof `[RV12]`–`[RV16]` code landed in `42b0c5f2`; live `splitproof` execution is held per owner instruction until Waves A–D finish.
 
 ### Step 7: Wire `merge_revision`, `verdict_comment` and `resolved_by` in `portal/` [core-implementer, flash, mechanical]
 

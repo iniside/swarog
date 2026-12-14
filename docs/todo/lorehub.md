@@ -500,14 +500,16 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   Mockup `file-asset.html:82-167`; portal `file-asset.html:8-43`. `lorehubapi::Lock` has no lock id and no machine
   (`api/lorehub/api/src/lib.rs:159-175`); file history needs a revision list filtered by path, which Lore's list
   cannot do. [File asset](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#file-asset).
-- [ ] **History: filters, totals, row details and paging** [B, C: review for MR id, D]
+- [ ] **History: filters, totals, row details and paging** [B, D]
   BranchRevisionList takes no path, author or merge filter and Lore returns no revision count.
   Mockup `history.html:82-86,91-100,103`; portal `history.html:12-32`. Rows lack "N files changed"
-  (Browse files done, lore-portal-portal-only step 8a); the merge request id needs a link
-  from the merge revision, but review records only the source head. [History](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#history).
-- [ ] **Revision page details** [B, C: lorehub for "contained in", C for revision comments, D]
-  Lore has no preview RPC for asset thumbnails. Revision comments: "Revision comments" in `docs/todo/review.md`.  Mockup `revision.html:75-86,105-119`; portal `revision.html:16-27`. The portal's review calls offer no
-  revision comments. [Revision](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#revision).
+  (Browse files done, lore-portal-portal-only step 8a); `!N` merge request links on merge rows landed (`0ef7bec4`).
+  [History](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#history).
+- [ ] **Revision page details** [B, C: lorehub for "contained in", D]
+  Lore has no preview RPC for asset thumbnails. Merge MR link (`merge of !N into <branch>`, `0ef7bec4`) and revision
+  comments (`a532841d`; `@mention` notifications remain for Wave C) landed (`docs/todo/review-done.md`). Open:
+  `"Contained in"`, parents with branch names / binary size deltas, and asset previews. Mockup
+  `revision.html:84-86,118`; portal `revision.html:26-27`. [Revision](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#revision).
 - [ ] **Branches: Protected segment, badge and foot sentence** [D]
   Filter, segments, foot count and pager done (lore-portal-portal-only step 7c). Lore has no branch protection read (only BranchProtect/BranchUnprotect), so the foot's protected-branches
   sentence is left out: it may be false. Mockup `branches.html:87-88,96`; portal `branches.html:26-50`. [Branches](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#branches).
