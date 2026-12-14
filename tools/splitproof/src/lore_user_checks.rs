@@ -2,7 +2,7 @@
 //! serves (lore-user-service step 7), called with the vendored `lore-wire` client over h2c through
 //! the front: gateway-svc in the split, the monolith's own router in parity.
 //!
-//! The at-risk path is the split's: the gateway's gRPC passthrough (`LORE_HTTP_ADDR`, HTTP/2 with
+//! The at-risk path is the split's: the gateway's gRPC passthrough (`LOREHUB_HTTP_ADDR`, HTTP/2 with
 //! trailers) to lorehub-svc, lorehub-svc's `TokenVerifier` call over accounts-svc's edge for every RPC, and
 //! the registry's authz calls over lorehub-svc's authz stub. A Lore server sends the caller's token as
 //! it got it, so each check names the token it carries: the Lore CLI login token (a public client
@@ -52,7 +52,7 @@
 //! Break runs (each a full splitproof run, then reverted; 2026-12-01, step 7; the green run had
 //! every [LU] check green in both topologies, its only new reds [CC1]/[CC2] and their twins, whose
 //! exact claim list predated the service token's `root_domains` and is fixed in the same commit):
-//! - the gateway's `LORE_HTTP_ADDR` insert dropped from processctl's fleet
+//! - the gateway's `LOREHUB_HTTP_ADDR` insert dropped from processctl's fleet
 //!   (`tools/processctl/src/fleet.rs`): LU1-LU3 and LU5-LU8 red (`Internal "protocol error: received
 //!   message with invalid compression flag ... status: 404 Not Found"`), LU4 green (no gRPC), every
 //!   [LU*m] green; 7 new reds, nothing else changed.

@@ -32,7 +32,7 @@ async fn main() -> anyhow::Result<()> {
 
     let wiring = ProcessWiring::new()
         .with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"))
-        .with_peer("lore", env_addr("LORE_EDGE_ADDR", "127.0.0.1:9019"))
+        .with_peer("lorehub", env_addr("LOREHUB_EDGE_ADDR", "127.0.0.1:9019"))
         .with_peer("accounts", env_addr("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"));
     let mods = review_svc::modules(&wiring);
 

@@ -295,15 +295,15 @@ fn split_gateway_grpc_origin_is_lore_svc_http_port() {
         let lore = fleet.service("lorehub-svc").unwrap();
         let gateway = fleet.service("gateway-svc").unwrap();
         assert_eq!(
-            gateway.env.get("LORE_HTTP_ADDR").map(String::as_str),
+            gateway.env.get("LOREHUB_HTTP_ADDR").map(String::as_str),
             Some(format!("127.0.0.1:{}", lore.http_port).as_str()),
-            "{flavor:?}: gateway-svc's LORE_HTTP_ADDR"
+            "{flavor:?}: gateway-svc's LOREHUB_HTTP_ADDR"
         );
     }
 }
 
 /// gateway-svc reaches lore's user ops at lorehub-svc's own edge port in every flavor, so a
-/// dropped or moved `LORE_EDGE_ADDR` goes red here rather than as a gateway-svc that dials
+/// dropped or moved `LOREHUB_EDGE_ADDR` goes red here rather than as a gateway-svc that dials
 /// nothing (or another svc) in a split proof.
 #[test]
 fn split_gateway_lore_edge_is_lore_svc_edge_port() {
@@ -313,9 +313,9 @@ fn split_gateway_lore_edge_is_lore_svc_edge_port() {
         let gateway = fleet.service("gateway-svc").unwrap();
         let edge_port = lore.edge_port.expect("lorehub-svc serves an internal edge");
         assert_eq!(
-            gateway.env.get("LORE_EDGE_ADDR").map(String::as_str),
+            gateway.env.get("LOREHUB_EDGE_ADDR").map(String::as_str),
             Some(format!("127.0.0.1:{edge_port}").as_str()),
-            "{flavor:?}: gateway-svc's LORE_EDGE_ADDR"
+            "{flavor:?}: gateway-svc's LOREHUB_EDGE_ADDR"
         );
     }
 }

@@ -46,11 +46,11 @@ const FLEET: &[(&str, &str)] = &[
     ("STORAGE_EDGE_ADDR", "127.0.0.1:9016"),
     ("PARTY_EDGE_ADDR", "127.0.0.1:9017"),
     ("REVIEW_EDGE_ADDR", "127.0.0.1:9020"),
-    ("LORE_EDGE_ADDR", "127.0.0.1:9019"),
+    ("LOREHUB_EDGE_ADDR", "127.0.0.1:9019"),
     ("TRACKER_EDGE_ADDR", "127.0.0.1:9021"),
     ("ADMIN_HTTP_ADDR", "127.0.0.1:8085"),
     ("ACCOUNTS_HTTP_ADDR", "127.0.0.1:8084"),
-    ("LORE_HTTP_ADDR", "127.0.0.1:8101"),
+    ("LOREHUB_HTTP_ADDR", "127.0.0.1:8101"),
 ];
 
 fn addr(env_key: &str) -> String {
@@ -119,11 +119,11 @@ impl FakeAgent {
             (("storage", AddrKind::Edge), Ok(vec![addr("STORAGE_EDGE_ADDR")])),
             (("party", AddrKind::Edge), Ok(vec![addr("PARTY_EDGE_ADDR")])),
             (("review", AddrKind::Edge), Ok(vec![addr("REVIEW_EDGE_ADDR")])),
-            (("lore", AddrKind::Edge), Ok(vec![addr("LORE_EDGE_ADDR")])),
+            (("lorehub", AddrKind::Edge), Ok(vec![addr("LOREHUB_EDGE_ADDR")])),
             (("tracker", AddrKind::Edge), Ok(vec![addr("TRACKER_EDGE_ADDR")])),
             (("admin", AddrKind::Http), Ok(vec![addr("ADMIN_HTTP_ADDR")])),
             (("accounts", AddrKind::Http), Ok(vec![addr("ACCOUNTS_HTTP_ADDR")])),
-            (("lore", AddrKind::Http), Ok(vec![addr("LORE_HTTP_ADDR")])),
+            (("lorehub", AddrKind::Http), Ok(vec![addr("LOREHUB_HTTP_ADDR")])),
         ];
         Self { answers, asked: RefCell::new(Vec::new()) }
     }
@@ -254,7 +254,7 @@ async fn standalone_unset_env_is_todays_defaults() {
     assert_eq!(wiring.peer_set_or("leaderboard", &["unset"]), vec!["127.0.0.1:9008"]);
     assert_eq!(wiring.peer_set_or("wallet", &["unset"]), vec!["127.0.0.1:9010"]);
     assert_eq!(wiring.peer_set_or("review", &["unset"]), vec!["127.0.0.1:9020"]);
-    assert_eq!(wiring.peer_set_or("lore", &["unset"]), vec!["127.0.0.1:9019"]);
+    assert_eq!(wiring.peer_set_or("lorehub", &["unset"]), vec!["127.0.0.1:9019"]);
     assert_eq!(wiring.peer_set_or("tracker", &["unset"]), vec!["127.0.0.1:9021"]);
     assert_eq!(
         passthroughs(&addrs),
@@ -271,7 +271,7 @@ async fn standalone_unset_env_is_todays_defaults() {
             ("/lore.user.v1.UserService".to_string(), String::new()),
             ("/lore.user.v1.RepositoryRegistryService".to_string(), String::new()),
         ],
-        "an unset LORE_HTTP_ADDR stays BLANK — both gRPC service paths 404",
+        "an unset LOREHUB_HTTP_ADDR stays BLANK — both gRPC service paths 404",
     );
 }
 
@@ -342,11 +342,11 @@ async fn managed_resolves_the_same_pairs_as_env() {
             ("storage", AddrKind::Edge),
             ("party", AddrKind::Edge),
             ("review", AddrKind::Edge),
-            ("lore", AddrKind::Edge),
+            ("lorehub", AddrKind::Edge),
             ("tracker", AddrKind::Edge),
             ("admin", AddrKind::Http),
             ("accounts", AddrKind::Http),
-            ("lore", AddrKind::Http),
+            ("lorehub", AddrKind::Http),
         ],
     );
 }
@@ -355,7 +355,7 @@ async fn managed_resolves_the_same_pairs_as_env() {
 /// passthroughs (the HTTP client carries no trailers): both modes hand the gateway one
 /// gRPC pair per service path on that one origin, and an `unknown_peer` blanks both.
 #[tokio::test]
-async fn the_lore_origin_serves_both_user_url_services_as_grpc_routes() {
+async fn the_lorehub_origin_serves_both_user_url_services_as_grpc_routes() {
     let expected = vec![
         ("/lore.user.v1.UserService".to_string(), "127.0.0.1:8101".to_string()),
         ("/lore.user.v1.RepositoryRegistryService".to_string(), "127.0.0.1:8101".to_string()),
@@ -371,7 +371,7 @@ async fn the_lore_origin_serves_both_user_url_services_as_grpc_routes() {
     );
 
     let refusing =
-        FakeAgent::healthy().with("lore", AddrKind::Http, refused(ErrorCode::UnknownPeer));
+        FakeAgent::healthy().with("lorehub", AddrKind::Http, refused(ErrorCode::UnknownPeer));
     let blanked = resolve_managed(&refusing).await.expect("a missing origin is not fatal");
     assert_eq!(
         grpc_passthroughs(&blanked),
@@ -486,7 +486,7 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
 #[tokio::test]
 async fn unknown_route_is_fatal_even_for_a_passthrough() {
     for (provider, kind) in
-        [("admin", AddrKind::Http), ("accounts", AddrKind::Http), ("lore", AddrKind::Http)]
+        [("admin", AddrKind::Http), ("accounts", AddrKind::Http), ("lorehub", AddrKind::Http)]
     {
         let agent = FakeAgent::healthy().with(provider, kind, refused(ErrorCode::UnknownRoute));
         let error = resolve_managed(&agent)
@@ -514,7 +514,7 @@ async fn every_other_failure_is_fatal_for_both_classes() {
         ]
     };
     for (provider, kind) in
-        [("characters", AddrKind::Edge), ("admin", AddrKind::Http), ("lore", AddrKind::Http)]
+        [("characters", AddrKind::Edge), ("admin", AddrKind::Http), ("lorehub", AddrKind::Http)]
     {
         for answer in cases() {
             let agent = FakeAgent::healthy().with(provider, kind, answer);

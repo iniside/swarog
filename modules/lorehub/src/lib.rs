@@ -262,7 +262,7 @@ impl Lorehub {
 #[async_trait]
 impl Module for Lorehub {
     fn name(&self) -> &str {
-        "lore"
+        "lorehub"
     }
 
     /// `authz`: the catalog the kind and its resource server are declared in, and the grants on a

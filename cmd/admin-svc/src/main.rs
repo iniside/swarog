@@ -42,7 +42,7 @@ async fn main() -> anyhow::Result<()> {
         .with_peer("groups", env_addr("GROUPS_EDGE_ADDR", "127.0.0.1:9015"))
         .with_peer("storage", env_addr("STORAGE_EDGE_ADDR", "127.0.0.1:9016"))
         .with_peer("authz", env_addr("AUTHZ_EDGE_ADDR", "127.0.0.1:9018"))
-        .with_peer("lore", env_addr("LORE_EDGE_ADDR", "127.0.0.1:9019"))
+        .with_peer("lorehub", env_addr("LOREHUB_EDGE_ADDR", "127.0.0.1:9019"))
         .with_peer("tracker", env_addr("TRACKER_EDGE_ADDR", "127.0.0.1:9021"));
     let mods = admin_svc::modules(&wiring);
 

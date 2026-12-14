@@ -930,7 +930,7 @@ pub fn game_backend_fleet_with_environment(
     let mut review =
         service("review-svc", 8103, Some(9020), vec!["authz-svc", "lorehub-svc", "accounts-svc"]);
     peer(&mut review.env, "AUTHZ", 9018);
-    peer(&mut review.env, "LORE", 9019);
+    peer(&mut review.env, "LOREHUB", 9019);
     peer(&mut review.env, "ACCOUNTS", 9003);
     // tracker asks authz-svc for its project grants and accounts-svc's directory for members.
     let mut tracker =
@@ -1005,7 +1005,7 @@ pub fn game_backend_fleet_with_environment(
         ("STORAGE", 9016),
         ("PARTY", 9017),
         ("REVIEW", 9020),
-        ("LORE", 9019),
+        ("LOREHUB", 9019),
         ("TRACKER", 9021),
     ] {
         peer(&mut gateway_env, name, port);
@@ -1013,7 +1013,7 @@ pub fn game_backend_fleet_with_environment(
     gateway_env.insert("ADMIN_HTTP_ADDR".into(), "127.0.0.1:8085".into());
     gateway_env.insert("ACCOUNTS_HTTP_ADDR".into(), "127.0.0.1:8084".into());
     // lorehub-svc's HTTP origin, reached as the gateway's gRPC passthrough for Lore's `user_url`.
-    gateway_env.insert("LORE_HTTP_ADDR".into(), "127.0.0.1:8101".into());
+    gateway_env.insert("LOREHUB_HTTP_ADDR".into(), "127.0.0.1:8101".into());
     let mut gateway = ServiceSpec {
         name: "gateway-svc",
         executable_package: "gateway-svc",
@@ -1059,7 +1059,7 @@ pub fn game_backend_fleet_with_environment(
         ("GROUPS", 9015),
         ("STORAGE", 9016),
         ("AUTHZ", 9018),
-        ("LORE", 9019),
+        ("LOREHUB", 9019),
         ("TRACKER", 9021),
     ] {
         peer(&mut admin.env, name, port);

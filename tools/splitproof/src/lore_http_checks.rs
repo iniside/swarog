@@ -2,7 +2,7 @@
 //! lore-my-repositories step 11; the lock reads, lore-portal-review step 14).
 //!
 //! The at-risk path is the split's crossing: gateway-svc learns lore's `#[http]` routes from
-//! lorehub-svc's `describe()` manifest over `LORE_EDGE_ADDR` and dispatches each op Remote to
+//! lorehub-svc's `describe()` manifest over `LOREHUB_EDGE_ADDR` and dispatches each op Remote to
 //! lorehub-svc, which asks authz-svc for the caller's actions and accounts-svc's directory for
 //! handles over its stubs. Every call below goes through `front`: gateway-svc in the split, the
 //! monolith's own router in parity. Each answer is one only lore's handler gives (its reason

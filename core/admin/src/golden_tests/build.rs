@@ -328,7 +328,7 @@ pub(super) fn services(count: usize, columns: u8, value_label: Option<&str>) -> 
         service("billing-svc", ServiceState::Degraded, Some("lag 4 s"), Some("replica lagging")),
         service("chat-svc", ServiceState::Restarting, None, None),
         service("mail-svc", ServiceState::Crashed, Some("—"), Some("exit 137")),
-        service("lore-svc", ServiceState::Down, None, None),
+        service("lorehub-svc", ServiceState::Down, None, None),
     ];
     Primitive::ServiceStatus(ServiceStatus {
         items: all.into_iter().take(count).collect(),

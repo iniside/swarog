@@ -99,7 +99,7 @@ fn spawn_server(dir: &Path, port: u16) -> ServerProcess {
         .env("ACCOUNTS_DEV_SEED", "1")
         .env("APIKEYS_DEV_SEED", "1")
         .env("ACCOUNTS_OPEN_REGISTRATION", "1")
-        // lore's migrate requires it; the value is processctl::PROOF_LORE_LOGIN_AUDIENCE.
+        // lorehub's migrate requires it; the value is processctl::PROOF_LORE_LOGIN_AUDIENCE.
         .env("LORE_LOGIN_AUDIENCE", "lore-cli")
         .env("DATABASE_POOL_MAX_CONNECTIONS", "8")
         .env("MAIL_PROVIDER", "log")

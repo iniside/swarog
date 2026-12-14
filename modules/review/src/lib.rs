@@ -290,7 +290,7 @@ impl Module for Review {
     /// Sync dependencies: authz answers every op, lore the heads and merged detection, accounts the
     /// handles.
     fn requires(&self) -> Vec<String> {
-        vec!["authz".into(), "lore".into(), "accounts".into()]
+        vec!["authz".into(), "lorehub".into(), "accounts".into()]
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {

@@ -9,7 +9,7 @@
 //!
 //! It hosts NO gateway (FrontDoor). Its HTTP port serves the infra surface (`/healthz`,
 //! `/readyz`, `/metrics`) and lore's `lore.user.v1` gRPC services, which gateway-svc
-//! reaches through its gRPC passthrough (`LORE_HTTP_ADDR`).
+//! reaches through its gRPC passthrough (`LOREHUB_HTTP_ADDR`).
 
 use std::sync::{Arc, Mutex};
 

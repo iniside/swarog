@@ -23,8 +23,8 @@ pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
             authzrpc::remote_factories(),
         )),
         Box::new(remote::Stub::new(
-            "lore",
-            wiring.peer_or("lore", "127.0.0.1:9019"),
+            "lorehub",
+            wiring.peer_or("lorehub", "127.0.0.1:9019"),
             lorehubrpc::remote_factories(),
         )),
         Box::new(remote::Stub::new(
