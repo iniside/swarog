@@ -13,9 +13,9 @@ Buckets A (visual) and B (portal-only) are closed. This note groups the remainin
 - `review.reviewers`: store the verdict comment (or link to it) so the merge box can quote the reviewer's comment on *Changes requested*.
 - `review.comments`: add `resolved_by_id` / `resolved_by_handle` for *Resolved by `<handle>`*.
 
-### B. `accounts` (`modules/accounts/src/lib.rs`)
-- `accounts.users`: editable free display name + display preference beside the permanent `Name#1234` handle (*Profile fields beyond the handle*, owner decision 2026-12-12).
-- `accounts.token_families`: session/device metadata (`user_agent`, `ip`, `last_used_at` / kind) for the Profile *Devices and CLI sessions* panel and own-session revoke ops.
+### B. `accounts` (`modules/accounts/src/lib.rs`) — Done (2026-12-14)
+- `accounts.users`: editable free display name (`profile_name`) + display preference (`show_profile_name`) beside the permanent `Name#1234` handle, exposed via `accounts.updateProfile`, `MeView`, `UserSummary`, and `lorehubapi::UserProfile`.
+- `accounts.token_families` & `accounts.oidc_codes`: session/device metadata (`grant_kind`, `user_agent`, `ip`, `last_used_at`; `requested_ip`, `user_agent`; `IdClaims.sid`) for the Profile *Signed-in devices and CLI sessions* panel and `accounts.listSessions` / `accounts.revokeSession`.
 
 ### C. `notifications` (`modules/notifications/src/lib.rs`)
 - `notifications.messages`: fields for `merged` row details (*into `<branch>`*, *as `rev:...`*).
@@ -31,8 +31,8 @@ Buckets A (visual) and B (portal-only) are closed. This note groups the remainin
   - MR timeline events table (pushes, reviewer changes, verdicts, close/reopen).
   - Revision comments table (line and file comments on a revision outside an MR; `@mention` notifications deferred to Wave C).
   - *(Deferred)*: MR unsubscriptions.
-- **`accounts` (+ `authz`)**:
-  - Personal Access Tokens (PAT) — roadmap Step 5d, for the Profile page.
+- **`accounts`** — **Done (2026-12-14)**:
+  - Personal Access Tokens (`accounts.personal_access_tokens` + `createPat` / `listPats` / `revokePat` + OIDC PAT token-exchange narrowing the owning user's `authz` grants, with zero `authz` schema changes).
 - **`lorehub` / `notifications`**:
   - Pinned repositories per user (sidebar sub-items + Home *Pinned repositories*).
   - Ask-to-release lock requests (so `notifications` can pair `lorehub.lock_changed` with the requester).
@@ -48,5 +48,5 @@ Buckets A (visual) and B (portal-only) are closed. This note groups the remainin
 ## Planned rollout order
 
 1. **A. `review`** — **Done (2026-12-14)** ([2026-12-14-1700-review-schema-wave-plan.md](../plans/2026-12-14-1700-review-schema-wave-plan.md)): existing table changes + additive `review` tables + portal wiring. Live `splitproof` execution is held per owner instruction until Waves A–D finish (`conformance`, `contract-golden`, `public-api`, and unit/portal tests pass; `@mention` notifications for revision comments remain for Wave C).
-2. **B. `accounts`** — `users` display name + `token_families` device/session metadata + own-sessions ops (+ PAT if scoped in).
+2. **B. `accounts`** — **Done (2026-12-14)** ([2026-12-14-1930-accounts-schema-wave-plan.md](../plans/2026-12-14-1930-accounts-schema-wave-plan.md)): `users` display name (`profile_name` / `show_profile_name`) + `token_families` device/session metadata + own-sessions ops (`listSessions` / `revokeSession`) + `personal_access_tokens` & OIDC PAT exchange + portal `/profile` and 2-line sidebar foot. Live `splitproof` execution remains held per owner instruction until Waves A–D finish (`tools/splitproof/src/accounts_profile_checks.rs` code landed in `539ef75d`; non-schema `accounts` device-approval template polish, User-Agent OS parsing, and Profile `Groups` row remain open).
 3. **C. `notifications` + `lorehub` new tables** — `messages` merged details, ask-to-release, pins.

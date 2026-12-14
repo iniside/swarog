@@ -473,11 +473,6 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
   Lore has no search RPC (its thin-client service is ContentDiff, RevisionInfo, RevisionDiff, RevisionTree).
   Mockup `index.html:30,32-34,56`; portal `shell.html:29,53-56`. No search read is designed.
   [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
-- [ ] **Shell: display name** [C: accounts]
-  Mockup `index.html:47-50`; portal `shell.html` sidebar foot (handle only). The My locks count landed in
-  lore-portal-portal-only step 3. The display name waits for
-  "Profile fields beyond the handle" in `docs/todo/accounts.md` (owner, 2026-12-12): today's `display_name` is the
-  handle's base, not a name the user sets. [Shell frame](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#shell-frame).
 - [ ] **Home page: recent activity, pinned repositories and reviewer columns** [B, C: lorehub for recent activity, C: pins]
   Mockup `index.html:55-173`; Home (`portal/src/home_pages.rs`) landed in lore-portal-portal-only step 3 without
   Recent activity, Pinned repositories, Other reviewers, Reviewers and Merge columns. Recent activity needs a read across repositories, pinned repositories a place to keep pins. [Home](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#home).
@@ -525,12 +520,12 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
 - [ ] **State panels** [A/B, C: lorehub, review]
   Error status code and request id done (step 10b), stale banner on every partial read (steps 10c-10d3,
   lore-portal-portal-only); Denied, Loading and Read-only remain. Mockup `states.html:105`; portal `state.html`, `repo.html:29-31`. [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
-- [ ] **Profile page** [A/B, C: accounts, authz, D]
-  Lore's CLI sends no hostname or OS (its User-Agent carries only `lore/{version}` after app and product).
-  Mockup `profile.html:79-178`; the portal has no route. Step 12c of
-  `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md` (own refresh families, PAT create/list/revoke).
-  Groups row: "Teams for repository access" in `docs/todo/authz.md`.
-  [Profile](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#profile).
+- [ ] **Profile page: Groups row and device OS/hostname** [C: authz, D]
+  `/profile` (identity & display name form, signed-in devices & CLI sessions with `"this browser"` / revoke, and
+  PAT create/list/revoke with show-once banner) landed in `accounts-schema-wave` (`d02e4719`). Remaining: the
+  `Groups` row (blocked on future `authz` groups: "Teams for repository access" in `docs/todo/authz.md`) and
+  device OS/hostname (Lore's CLI sends neither; its User-Agent carries only `lore/{version}` after app and
+  product). [Profile](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#profile).
 - [ ] **Denied state for a signed-in caller without read** [C: lorehub, review]
   Owner, 2026-12-12: build the mockup's Denied panel with its Maintainers list (`states.html:105`). lorehub and review
   answer NotFound to a caller without `read`; a signed-in caller without read gets a denied answer instead, and

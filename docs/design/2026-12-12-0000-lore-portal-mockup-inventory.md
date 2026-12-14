@@ -36,7 +36,7 @@ Every signed-in page. Template `portal/src/templates/shell.html`; mockup lines f
 | Counts on Review requested / Mine | 38-39 | `shell.html`, open non-draft counts under the count budget, "100+" cap (lore-portal-portal-only step 3) | ok |
 | My locks count (warn) | 42 | `shell.html`, up to 100 locks read, "100+" cap (lore-portal-portal-only step 3) | ok |
 | Notifications unread count | 43 | 40 | ok |
-| Sidebar foot: display name + login | 47-50 | 46-49, handle only | differs |
+| Sidebar foot: display name + login | 47-50 | `shell.html`, `profile_name` + `handle` linked to `/profile` (falls back to `handle` when unset) | ok (accounts-schema-wave step 7) |
 | Breadcrumbs | 55 | 54 | ok |
 | Search trigger "Search repositories, files, merge requests, people", Ctrl K | 56 | none | missing |
 | Bell with pip | 57, a button that opens the bell menu (`notifications.html:128-140`) | `shell.html`, a popover (plain link on the notifications page) (lore-portal-portal-only step 2) | ok |
@@ -495,18 +495,19 @@ template `portal/src/templates/merge-request-new.html`.
 
 ## Profile
 
-`UILayout/portal/profile.html`. No route and no template: nothing in `portal/src` handles profile, devices or
-tokens. Roadmap Step 12c (`docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md`) plans this page.
+`UILayout/portal/profile.html`. Routes `GET`/`POST /profile`, `POST /profile/sessions/revoke`,
+`POST /profile/pats`, `POST /profile/pats/revoke` (`portal/src/profile_pages.rs`), template
+`portal/src/templates/profile.html` (`accounts-schema-wave` step 8).
 
 | Element | Mockup | Portal | Status |
 |---|---|---|---|
-| Crumbs "Profile and devices", heading and subtitle, "Open Swarog account" button | 79, 96-99 | none | missing |
-| Identity card: avatar, name, handle | 103-108 | none | missing |
-| Properties Identity (Swarog OIDC, user id), Groups, Theme switch | 110-112 | none | missing |
-| Devices and CLI sessions panel (Device, Kind, Last used), Revoke per session (disabled for this browser), panel foot | 119-132 | none | missing |
-| Personal access tokens panel (Name, Scope, Expires, Last used, Revoke), Create token | 135-146 | none | missing |
-| Create token dialog (name, repositories, read/write, expiry) | 150-162 | none | missing |
-| "Token created" dialog (shown once, Copy) and "Revoke session" confirm | 164-178 | none | missing |
+| Crumbs "Profile and devices", heading and subtitle, "Open Swarog account" button | 79, 96-99 | `profile.html` (`Open Swarog account` when issuer configured) | ok (accounts-schema-wave step 8) |
+| Identity card: avatar, name, handle | 103-108 | `profile.html` (+ inline Display name / `Show as` edit form) | ok (accounts-schema-wave step 8) |
+| Properties Identity (Swarog OIDC, user id), Groups, Theme switch | 110-112 | `profile.html` (`Identity` + `Theme` `.seg` controls; no `Groups` row, blocked on future `authz` groups) | differs (accounts-schema-wave step 8) |
+| Devices and CLI sessions panel (Device, Kind, Last used), Revoke per session (disabled for this browser), panel foot | 119-132 | `profile.html`, `accounts.listSessions` + `IdClaims.sid` (`this browser` disabled Revoke; Lore CLI sends no hostname/OS) | ok (accounts-schema-wave step 8) |
+| Personal access tokens panel (Name, Scope, Expires, Last used, Revoke), Create token | 135-146 | `profile.html`, `accounts.listPats` / `createPat` / `revokePat` | ok (accounts-schema-wave step 8) |
+| Create token dialog (name, repositories, read/write, expiry) | 150-162 | `profile.html`, `#create-pat` modal (`urc-<id>` repo selector, `read`/`write`, expiry) | ok (accounts-schema-wave step 8) |
+| "Token created" dialog (shown once, Copy) and "Revoke session" confirm | 164-178 | `profile.html`, show-once `"Token created"` banner with `Copy` + `#revoke-session-*` confirm modal | ok (accounts-schema-wave step 8) |
 
 ## Sign-in
 
@@ -575,7 +576,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Repository sub-items | C | Stored pins (module: owner's call); B fallback: first N rows of `lorehub.list` (hypothesis: meaning) | `UILayout/portal/index.html:32-34` |
 | Review requested / Mine counts | B | Two `review.list` calls with `reviewer_id` / `author_id` | `api/review/api/src/lib.rs:259-268` |
 | My locks count | B | Walk the `lorehub.myLocks` pages (C for a count op) | `portal/src/gateway.rs:381` |
-| Display name + login | C: accounts (owner, 2026-12-12) | A user-set display name and a show-as choice ("Profile fields beyond the handle", `docs/todo/accounts.md`); today's `display_name` is the handle's base | `api/accounts/api/src/lib.rs:510`; `portal/src/session.rs:50` |
+| Display name + login | done (accounts-schema-wave steps 2–3, 7) | Editable `profile_name` + `show_profile_name` (`accounts.updateProfile`), exposed on `MeView`, `UserSummary`, `lorehubapi::UserProfile`, and portal 2-line sidebar foot | `api/accounts/api/src/lib.rs`, `portal/src/templates/shell.html` |
 | Search | D | No search RPC in Lore; MR text query and people lookup would be C | `thin_client.proto:12-23` |
 | Bell menu | B | Newest `notifications.list` rows in a dropdown | `portal/src/browse_pages.rs:44-57` |
 
@@ -789,14 +790,14 @@ settings hold only rows recorded before this inventory and were not classified; 
 
 | Item | Bucket | What it takes | Evidence |
 |---|---|---|---|
-| Route, crumbs, heading, "Open Swarog account", display name, identity | B | New route; `accounts.me`; `config.issuer`; `session.user_id` | `portal/src/session.rs:49`; `portal/src/config.rs:55` |
-| Avatar, handle, theme switch | A | In context; `boot.js` | `portal/src/views.rs:26` |
+| Route, crumbs, heading, "Open Swarog account", display name, identity | done (accounts-schema-wave steps 2–3, 8) | `/profile` + `accounts.me` + `accounts.updateProfile` + `config.issuer` | `portal/src/profile_pages.rs`, `portal/src/templates/profile.html` |
+| Avatar, handle, theme switch | done (accounts-schema-wave step 8) | Rendered in `profile.html` (`boot.js` theme `.seg`) | `portal/src/templates/profile.html` |
 | Groups row | C: authz (future) | Studio teams as authz principals (decision 4) | `UILayout/portal/profile.html:111` |
-| Devices list, Revoke, Kind, Last used, revoke confirm | C: accounts | Own-sessions ops over `FamilyRow` and `kill_family_tx` | `modules/accounts/src/store.rs:361-373,1139-1148` |
-| Device name, version, IP | C: accounts | Copy User-Agent and IP from the device code onto the family | `modules/accounts/src/web/device.rs:104-105` |
+| Devices list, Revoke, Kind, Last used, revoke confirm | done (accounts-schema-wave steps 4, 8) | `accounts.listSessions` / `accounts.revokeSession` + `#revoke-session-*` | `modules/accounts/src/store/sessions.rs`, `portal/src/profile_pages.rs` |
+| Device name, version, IP | done (accounts-schema-wave step 4) | Copies `User-Agent` and `requested_ip` from `oidc_codes`/`device_codes` onto `token_families` | `modules/accounts/src/codes.rs`, `modules/accounts/src/device_codes.rs` |
 | Device hostname, OS | D | Lore's CLI sends neither | `G:/References/lore/lore-transport/src/lib.rs:88-93` |
-| "this browser" | B, once the ops exist | Know the session's family id (`sid`) (hypothesis) | `api/accounts/api/src/lib.rs:349` |
-| PAT panel and dialogs | C: accounts, authz | PATs are unbuilt (roadmap Step 5d) | `docs/plans/2026-11-24-0004-lore-integration-roadmap-plan.md:344-350` |
+| "this browser" | done (accounts-schema-wave steps 3, 7–8) | `IdClaims.sid` stored on `Session` and matched to `SessionSummary.id` | `modules/accounts/src/jwt.rs`, `portal/src/session.rs` |
+| PAT panel and dialogs | done (accounts-schema-wave steps 5, 8) | `accounts.personal_access_tokens`, `createPat`/`listPats`/`revokePat`, OIDC PAT exchange | `modules/accounts/src/service_pats.rs`, `portal/src/templates/profile.html` |
 
 ### Sign-in
 
@@ -814,7 +815,7 @@ The templates are in `modules/accounts/src/web/templates/`, so even A here chang
 | Subtitle "after `lore login`", approved copy | A (accounts) | Copy; the enter view knows no client, so "lore login" is an owner choice | `modules/accounts/src/web/device.rs:124-127` |
 | Expiry countdown, scope text, Lore version | C: accounts | View fields: age and TTL, per-client wording, `lore/{version}` parsed from the User-Agent (countdown place: hypothesis) | `modules/accounts/src/web/device.rs:105,129-139` |
 | Device OS | D | Lore sends no OS | `G:/References/lore/lore-transport/src/auth/oidc/device.rs:68-70` |
-| "revoke in Profile", View devices | C: accounts | True once the own-sessions ops and Profile exist | `device_result.html.tmpl:8` |
+| "revoke in Profile", View devices | C: accounts | Own-sessions ops and `/profile` landed (`accounts-schema-wave`); `device_result.html.tmpl` polish remains in non-schema wave | `device_result.html.tmpl:8` |
 
 ### States
 
@@ -838,8 +839,7 @@ The templates are in `modules/accounts/src/web/templates/`, so even A here chang
   revision counts and Compare's ahead/behind.
 - **One revision-aware file route (B):** Browse files on History and Revision, Raw, Download, the changed-line highlight.
 - **Existing `review.list` filters (B):** shell counts, both Home panels, the files-page panel, the Branches MR column.
-- **Accounts own-sessions ops (C: accounts):** list and revoke own refresh families, with client, User-Agent and IP on
-  the family; serve Profile devices and the device-approval Profile texts.
+- **Accounts own-sessions ops (done, accounts-schema-wave steps 4, 8):** list and revoke own refresh families (`accounts.listSessions`, `accounts.revokeSession`), with client, `grant_kind`, `user_agent`, `ip`, and `last_used_at` on `accounts.token_families`; serves Profile devices (device-approval template polish remains in the non-schema wave).
 - **Lock id from the stored hash (C: lore):** one additive `lorehubapi::Lock` field for every lock id on the pages.
 - **`lorehub.locks` parameters (C: lore):** path prefix, owner and per-filter counts.
 - **Review read-model additions (C: review):** `resolved_by`, the verdict comment on `Reviewer`, reviewers on list

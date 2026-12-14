@@ -1,6 +1,6 @@
 # Accounts schema wave: profile display name, session/device metadata, and Personal Access Tokens
 
-Status: in progress
+Status: done
 
 Parent: [2026-12-14-1652-lore-portal-schema-wave-summary.md](../design/2026-12-14-1652-lore-portal-schema-wave-summary.md) (Wave B: `accounts`) and [2026-12-12-0000-lore-portal-mockup-inventory.md](../design/2026-12-12-0000-lore-portal-mockup-inventory.md).
 

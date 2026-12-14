@@ -25,17 +25,15 @@ _None._
 - [ ] **GDPR data export**
   ACCOUNTS-08. No export exists in modules/accounts/src (Grep, lower bound).
   Source: docs/roadmap/feature-tracker.md:145 @ fd797b3a (2026-09-10).
-- [ ] **Profile fields beyond the handle**
-  ACCOUNTS-09. Avatar, language and an editable display name do not exist in
-  modules/accounts/src (Grep, lower bound); the display name is immutable.
+- [ ] **Profile fields: avatar and language**
+  ACCOUNTS-09. Avatar and language do not exist in `modules/accounts/src` (`avatar_seed` in admin UI is derived
+  from `handle`). Editable display name (`profile_name`, `show_profile_name`, `accounts.updateProfile`, exposed on
+  `accountsapi::MeView`, `accountsapi::UserSummary`, and `lorehubapi::UserProfile`, plus the portal's 2-line
+  sidebar foot) landed in `accounts-schema-wave` (`dc0daae6`, `7d019651`, `9c3a2f71`, `d02e4719`); mentions and
+  reviewer handles stay on the permanent `Name#1234` handle.
   Source: docs/roadmap/feature-tracker.md:146 @ fd797b3a (2026-09-06); see
-  docs/plans/2026-09-05-1921-friends-module-plan.md:589.
-  Owner, 2026-12-12: a user sets their own display name and chooses whether others see them under it or under
-  their handle. `accounts.users.display_name` (`modules/accounts/src/lib.rs:196`) is the base of the permanent
-  `Name#1234` handle (`accounts.handles`), so the free name is a separate, non-unique, editable field beside it,
-  with a user op to set both and `me`, `Directory` and `lorehub.users` answering the name to show; mentions and
-  reviewer handles stay on the handle. Names already copied into events (e.g. `actor_handle`) keep the old one.
-  The Lore portal's sidebar foot (display name + login) waits for it.
+  docs/plans/2026-09-05-1921-friends-module-plan.md:589 and
+  docs/plans/2026-12-14-1930-accounts-schema-wave-plan.md.
 - [ ] **`user.promoted` `from_provider` is the constant `guest`**
   ACCOUNTS-14. modules/accounts/src/lib.rs:562 sets `from_provider: GUEST`; only
   guest accounts are promotable today. Source: modules/accounts/src/lib.rs:562
@@ -388,11 +386,12 @@ _None._
 ### Portal mockup fidelity
 
 - [ ] **Device approval screens differ from the portal mockup** [A (accounts templates), C: accounts, D]
-  Lore's CLI sends no OS: its User-Agent names only app, product and `lore/{version}`, and the device request
-  carries only `client_id` and `scope`.
-  Against `UILayout/portal/device-approval.html`, in `modules/accounts/src/web/templates/`: subtitle
-  (`device_enter.html.tmpl:5`, mockup :28), scope text (`device_confirm.html.tmpl:6`, :51), device OS/version line
-  (`:11`, :55), "revoke in Profile" (:57), approved screen (`device_result.html.tmpl:7-8`, :66-71).
+  Own-sessions (`accounts.token_families` metadata + `accounts.listSessions` / `accounts.revokeSession`) and
+  `/profile` landed in `accounts-schema-wave` (`19e83f3a`, `d02e4719`). Remaining non-schema `accounts` work:
+  device approval template polish (`modules/accounts/src/web/templates/device_enter.html.tmpl:5`,
+  `device_confirm.html.tmpl:6,11`, `"revoke in Profile"`, `device_result.html.tmpl:7-8`) and User-Agent OS/version
+  parsing. Lore's CLI sends no OS: its User-Agent names only app, product and `lore/{version}`, and the device
+  request carries only `client_id` and `scope`.
   [Device approval](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#device-approval).
 
 ### Deferred
@@ -402,3 +401,14 @@ _None._
   without asking the user, because every client is made by the operator in the portal. A consent
   screen may be needed later, for example for a third-party client or one asking for more than
   `openid profile offline_access`.
+
+## Notes
+
+- **Wave B (`accounts-schema-wave`, 2026-12-14):** landed `accounts.users.profile_name` / `show_profile_name` and
+  `accounts.updateProfile` (`dc0daae6`, `7d019651`), `accounts.token_families` session metadata (`grant_kind`,
+  `user_agent`, `ip`, `last_used_at`) + `accounts.oidc_codes` (`requested_ip`, `user_agent`) + `IdClaims.sid` +
+  `accounts.listSessions` / `accounts.revokeSession` (`19e83f3a`), `accounts.personal_access_tokens` +
+  `accounts.createPat` / `listPats` / `revokePat` + OIDC PAT token-exchange (`d622e75b`, `97b31183`), conformance
+  and splitproof checks (`539ef75d`), and portal `/profile` + 2-line sidebar foot (`9c3a2f71`, `d02e4719`).
+  Non-schema `accounts` items (device approval template polish, User-Agent OS parsing) remain open above; live
+  `splitproof` execution is held until Waves A–D finish.
