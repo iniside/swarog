@@ -12,6 +12,8 @@
     .nav-item.sub { padding-left: 32px; }
     .acct form { margin: 0; }
     .acct button.menu-item { width: 100%; box-sizing: border-box; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; color: inherit; }
+    a.me { color: inherit; text-decoration: none; }
+    a.me:hover { text-decoration: none; }
     .small { font-size: 12px; }
     .bell form { margin: 0; }
     .n-ico { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--muted-soft); color: var(--text-3); flex: none; }
@@ -62,10 +64,17 @@
     </nav>
     {%- if user %}
     <div class="sidebar-foot">
-      <div class="me">
+      <a class="me" href="/profile">
         <span class="avatar">{{ user.initials }}</span>
-        <div class="grow"><div>{{ user.handle }}</div></div>
-      </div>
+        <div class="grow">
+          {%- if user.profile_name %}
+          <div><b>{{ user.profile_name }}</b></div>
+          <div class="dim mono" style="font-size: 11px">{{ user.handle }}</div>
+          {%- else %}
+          <div>{{ user.handle }}</div>
+          {%- endif %}
+        </div>
+      </a>
     </div>
     {%- endif %}
   </aside>
@@ -104,6 +113,8 @@
       <div class="menu" role="menu">
         <div class="menu-group"><span>Signed in as</span></div>
         <div class="menu-item" role="presentation"><span class="avatar">{{ user.initials }}</span><span class="mono">{{ user.handle }}</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item" role="menuitem" href="/profile">Profile and devices</a>
         <div class="menu-sep"></div>
         <form method="post" action="/logout">
           <input type="hidden" name="csrf" value="{{ user.csrf }}">

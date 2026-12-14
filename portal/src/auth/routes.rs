@@ -17,11 +17,12 @@ use serde::Deserialize;
 
 use super::refresh::{keep_fresh, Fresh};
 use super::{deadline, AuthError};
+use crate::browse_pages::COUNT_BUDGET;
 use crate::config::CALLBACK_PATH;
 use crate::limiter::client_ip;
 use crate::pages::Failure;
 use crate::request_id;
-use crate::session::{random_token, Login, PreLogin, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
+use crate::session::{random_token, Login, PreLogin, ProfileCache, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
 use crate::Portal;
 
 /// `GET /login` (the sign-in page), `POST /login` (start a sign-in), `GET /callback` and
@@ -169,7 +170,10 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
     let signed_in = Login { access_token: tokens.access_token, refresh_token: tokens.refresh_token, expires };
     let session_deadline = signed_in.session_deadline(now);
     let handle = who.handle.clone();
-    portal.sessions.insert(id.clone(), Session::new(who.user_id, who.handle, signed_in), session_deadline, now);
+    let profile = hydrate_profile(&portal, &signed_in.access_token).await;
+    let session = Session::with_sid(who.user_id, who.handle, who.sid, signed_in);
+    session.set_profile_cache(profile);
+    portal.sessions.insert(id.clone(), session, session_deadline, now);
     let cookies = AppendHeaders([
         (SET_COOKIE, cookie(&portal, LOGIN_COOKIE, "", Some(0))),
         (SET_COOKIE, cookie(&portal, SESSION_COOKIE, &id, None)),
@@ -180,6 +184,23 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
         Err(error) => {
             tracing::error!("render the finishing sign-in page: {error:#}");
             (cookies, Redirect::to(&login.return_to)).into_response()
+        }
+    }
+}
+
+async fn hydrate_profile(portal: &Portal, access_token: &str) -> Option<ProfileCache> {
+    match tokio::time::timeout(COUNT_BUDGET, portal.gateway.profile(access_token).me()).await {
+        Ok(Ok(me)) => Some(ProfileCache {
+            profile_name: me.profile_name,
+            show_profile_name: me.show_profile_name,
+        }),
+        Ok(Err(error)) => {
+            tracing::warn!("sign-in profile hydration failed: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("sign-in profile hydration timed out after {COUNT_BUDGET:?}");
+            None
         }
     }
 }

@@ -470,23 +470,28 @@ fn assert_routes_bound(client: &str, routes: &[(String, String, String)], bindin
     }
 }
 
-/// The portal's agent route table (`portal/src/gateway/accounts.rs`, read as text: the portal shares no
-/// workspace crate but `lore-wire` and `lorefragment`) names every `accountsapi::AgentAccounts` op but `issueAgentSession`, each
-/// with the method and path the contract binds, and its hand-copied `MAX_AGENTS_PER_PARENT` is the contract's.
+/// The portal's accounts route table (`portal/src/gateway/accounts.rs`, read as text: the portal shares no
+/// workspace crate but `lore-wire` and `lorefragment`) names every `accountsapi::AgentAccounts` op but
+/// `issueAgentSession`, `accounts.me`, and every `accountsapi::Profile` op, each with the method and path the contract
+/// binds, and its hand-copied `MAX_AGENTS_PER_PARENT` is the contract's.
 #[test]
 fn the_portal_agent_routes_and_limit_match_the_contract() {
     let text = repo_text("portal/src/gateway/accounts.rs");
     let routes = route_table(&text).unwrap_or_else(|e| panic!("portal/src/gateway/accounts.rs: {e}"));
     assert_eq!(routes.len(), text.matches("wire: \"").count(), "every route entry is in the table");
 
-    let bindings = accountsapi::agent_accounts_rpc::route_bindings();
+    let bindings: Vec<opsapi::RouteBinding> = accountsapi::agent_accounts_rpc::route_bindings()
+        .into_iter()
+        .chain(accountsapi::profile_rpc::route_bindings())
+        .chain(accountsapi::auth_rpc::route_bindings().into_iter().filter(|b| b.operation.method == "accounts.me"))
+        .collect();
     assert_routes_bound("the portal", &routes, &bindings);
     let mut listed: Vec<&str> = routes.iter().map(|(wire, _, _)| wire.as_str()).collect();
     let mut bound: Vec<&str> =
         bindings.iter().map(|b| b.operation.method.as_str()).filter(|op| *op != ISSUE_AGENT_SESSION).collect();
     listed.sort_unstable();
     bound.sort_unstable();
-    assert_eq!(listed, bound, "the portal calls every agent op but {ISSUE_AGENT_SESSION}");
+    assert_eq!(listed, bound, "the portal calls every agent op (but {ISSUE_AGENT_SESSION}), accounts.me, and every profile op");
 
     let marker = "const MAX_AGENTS_PER_PARENT: usize = ";
     let declared = |line: &&str| {

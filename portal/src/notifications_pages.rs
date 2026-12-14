@@ -368,7 +368,12 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
     let shows_unread = rows.iter().flatten().flat_map(|day| &day.rows).any(|row| row.unread);
     let model = NotificationsPage {
         title: "Notifications",
-        user: Some(User::new(&session.handle, &session.csrf).with_unread(unread).with_counts(counts)),
+        user: Some(
+            User::new(&session.handle, &session.csrf)
+                .with_profile_name(session.profile_name())
+                .with_unread(unread)
+                .with_counts(counts),
+        ),
         nav: "notifications",
         tab,
         tabs,

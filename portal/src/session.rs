@@ -43,11 +43,21 @@ pub(crate) struct PreLogin {
     pub(crate) return_to: String,
 }
 
+/// Cached display profile hydrated on sign-in and updated by `/profile`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProfileCache {
+    pub(crate) profile_name: Option<String>,
+    pub(crate) show_profile_name: bool,
+}
+
 /// A signed-in user; the browser holds only the cookie naming the session.
 pub(crate) struct Session {
     /// The id token's `sub`: the user id lorehub and review name the user by.
     pub(crate) user_id: String,
     pub(crate) handle: String,
+    /// The id token's `sid`: the Swarog session family id when issued.
+    #[allow(dead_code)]
+    pub(crate) sid: Option<String>,
     /// What every form this session posts carries; a cross-site page cannot read it.
     pub(crate) csrf: String,
     /// The login tokens. A refresh holds this lock, so two requests never spend one refresh
@@ -55,17 +65,46 @@ pub(crate) struct Session {
     pub(crate) login: tokio::sync::Mutex<Login>,
     /// Each repository's exchanged token, keyed by the repository id.
     pub(crate) exchanged: Mutex<HashMap<String, Exchanged>>,
+    /// Cached `accounts.me` profile display settings.
+    pub(crate) profile: Mutex<Option<ProfileCache>>,
 }
 
 impl Session {
+    #[cfg(test)]
     pub(crate) fn new(user_id: String, handle: String, login: Login) -> Arc<Session> {
+        Self::with_sid(user_id, handle, None, login)
+    }
+
+    pub(crate) fn with_sid(user_id: String, handle: String, sid: Option<String>, login: Login) -> Arc<Session> {
         Arc::new(Session {
             user_id,
             handle,
+            sid,
             csrf: random_token(),
             login: tokio::sync::Mutex::new(login),
             exchanged: Mutex::new(HashMap::new()),
+            profile: Mutex::new(None),
         })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn profile_cache(&self) -> Option<ProfileCache> {
+        self.profile.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    pub(crate) fn set_profile_cache(&self, profile: Option<ProfileCache>) {
+        *self.profile.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = profile;
+    }
+
+    pub(crate) fn profile_name(&self) -> Option<String> {
+        self.profile
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .and_then(|p| p.profile_name.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
     }
 }
 

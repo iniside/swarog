@@ -105,12 +105,15 @@ struct IdClaims {
     nonce: Option<String>,
     sub: String,
     preferred_username: String,
+    #[serde(default)]
+    sid: Option<String>,
 }
 
-/// Who an ID token names: the user id (`sub`) and the handle (`preferred_username`).
+/// Who an ID token names: the user id (`sub`), the handle (`preferred_username`), and optional session family id (`sid`).
 pub(crate) struct SignedIn {
     pub(crate) user_id: String,
     pub(crate) handle: String,
+    pub(crate) sid: Option<String>,
 }
 
 /// OAuth error codes that say "not now" rather than "no": the call may succeed later unchanged.
@@ -315,6 +318,7 @@ impl Issuer {
         if claims.preferred_username.is_empty() {
             return Err(invalid("empty preferred_username"));
         }
-        Ok(SignedIn { user_id: claims.sub, handle: claims.preferred_username })
+        let sid = claims.sid.filter(|s| !s.is_empty());
+        Ok(SignedIn { user_id: claims.sub, handle: claims.preferred_username, sid })
     }
 }

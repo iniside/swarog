@@ -31,6 +31,8 @@ pub(crate) const CLIENT_SECRET: &str = "portal-secret-value";
 pub(crate) const HANDLE: &str = "aiko.tanaka";
 /// The `sub` of every ID token: the signed-in user's id.
 pub(crate) const USER_ID: &str = "user-1";
+/// The `sid` of every ID token unless overridden or omitted by `Faults`.
+pub(crate) const SESSION_ID: &str = "00000000-0000-4000-a000-000000000001";
 /// The anonymous client: its only grant is `client_credentials`.
 pub(crate) const PUBLIC_CLIENT_ID: &str = "lore-anonymous";
 pub(crate) const PUBLIC_CLIENT_SECRET: &str = "anonymous-secret-value";
@@ -61,6 +63,10 @@ pub(crate) struct Faults {
     pub(crate) kid: Option<String>,
     /// The ID token's `sub`.
     pub(crate) sub: Option<String>,
+    /// The ID token's `sid` (defaults to [`SESSION_ID`] unless `omit_sid` is true).
+    pub(crate) sid: Option<String>,
+    /// Omit `sid` from the ID token claims.
+    pub(crate) omit_sid: bool,
     /// The ID token expired an hour ago.
     pub(crate) expired: bool,
     /// The access token's `expires_in`.
@@ -308,7 +314,8 @@ fn code_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     };
     let iat = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let faults = fake.faults.lock().unwrap();
-    let claims = json!({
+    let sid = if faults.omit_sid { None } else { Some(faults.sid.as_deref().unwrap_or(SESSION_ID)) };
+    let mut claims = json!({
         "iss": faults.issuer.as_deref().unwrap_or(&fake.issuer),
         "sub": faults.sub.as_deref().unwrap_or(USER_ID),
         "aud": faults.audience.as_deref().unwrap_or(CLIENT_ID),
@@ -318,6 +325,9 @@ fn code_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
         "nonce": faults.nonce.as_ref().or(grant.nonce.as_ref()),
         "preferred_username": HANDLE,
     });
+    if let Some(sid) = sid {
+        claims["sid"] = json!(sid);
+    }
     let mut header = Header::new(Algorithm::ES256);
     header.typ = Some(faults.typ.as_deref().unwrap_or("JWT").to_string());
     header.kid = Some(faults.kid.as_deref().unwrap_or(KID).to_string());

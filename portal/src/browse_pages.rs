@@ -77,7 +77,13 @@ pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Opt
             (None, None)
         }
     };
-    Some(User::new(&session.handle, &session.csrf).with_unread(unread).with_bell(bell).with_counts(counts))
+    Some(
+        User::new(&session.handle, &session.csrf)
+            .with_profile_name(session.profile_name())
+            .with_unread(unread)
+            .with_bell(bell)
+            .with_counts(counts),
+    )
 }
 
 pub(crate) fn now_ms() -> u64 {

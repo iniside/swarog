@@ -16,6 +16,7 @@ use crate::shell::ShellCounts;
 #[derive(Serialize)]
 pub(crate) struct User {
     pub(crate) handle: String,
+    pub(crate) profile_name: Option<String>,
     pub(crate) initials: String,
     pub(crate) csrf: String,
     /// The inbox's unread count for the shell's bell; none when it could not be read. 0 and none draw no badge.
@@ -57,7 +58,21 @@ pub(crate) struct BellRow {
 impl User {
     /// The user `handle` is, with the CSRF token their sign-out form posts.
     pub(crate) fn new(handle: &str, csrf: &str) -> Self {
-        User { handle: handle.to_string(), initials: initials(handle), csrf: csrf.to_string(), unread: None, bell: None, counts: ShellCounts::default() }
+        User {
+            handle: handle.to_string(),
+            profile_name: None,
+            initials: initials(handle),
+            csrf: csrf.to_string(),
+            unread: None,
+            bell: None,
+            counts: ShellCounts::default(),
+        }
+    }
+
+    /// The user with an optional profile display name shown above the handle in the sidebar foot.
+    pub(crate) fn with_profile_name(mut self, profile_name: Option<String>) -> Self {
+        self.profile_name = profile_name.filter(|name| !name.is_empty());
+        self
     }
 
     /// The user with the inbox's unread count `unread` (none: unknown).

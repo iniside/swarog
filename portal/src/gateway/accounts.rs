@@ -1,6 +1,6 @@
-//! The agent account ops (`api/accounts/api/src/lib.rs`, `accounts.AgentAccounts`) as the signed-in user, on
-//! [`Gateway`]'s call path: `listAgents`, `createAgent`, `disableAgent`, `enableAgent` and `deleteAgent`. There is
-//! no `issueAgentSession`: the portal never issues a session, and its policy has none. None is retried.
+//! The account ops (`api/accounts/api/src/lib.rs`, `accounts.Auth::me`, `accounts.Profile`, and
+//! `accounts.AgentAccounts`) as the signed-in user, on [`Gateway`]'s call path. There is no `issueAgentSession`: the
+//! portal never issues a session, and its policy has none. None is retried.
 
 use serde::Deserialize;
 
@@ -17,9 +17,16 @@ pub(crate) struct Route {
     pub(crate) path: &'static str,
 }
 
-/// Every agent op the portal calls; `tools/apikeysctl` reads this table as text against the contract's bindings,
+/// Every accounts op the portal calls; `tools/apikeysctl` reads this table as text against the contract's bindings,
 /// so each entry stays one `Route { .. }` literal on its own line.
 pub(crate) const ROUTES: &[Route] = &[
+    Route { wire: "accounts.me", method: Method::Get, path: "/accounts/me" },
+    Route { wire: "accounts.updateProfile", method: Method::Post, path: "/accounts/profile" },
+    Route { wire: "accounts.listSessions", method: Method::Get, path: "/accounts/sessions" },
+    Route { wire: "accounts.revokeSession", method: Method::Post, path: "/accounts/sessions/revoke" },
+    Route { wire: "accounts.createPat", method: Method::Post, path: "/accounts/pats" },
+    Route { wire: "accounts.listPats", method: Method::Get, path: "/accounts/pats" },
+    Route { wire: "accounts.revokePat", method: Method::Post, path: "/accounts/pats/revoke" },
     Route { wire: "accounts.listAgents", method: Method::Get, path: "/accounts/agents" },
     Route { wire: "accounts.createAgent", method: Method::Post, path: "/accounts/agents" },
     Route { wire: "accounts.disableAgent", method: Method::Post, path: "/accounts/agents/disable" },
@@ -114,6 +121,158 @@ impl Agents<'_> {
     async fn write(&self, wire: &str, body: &serde_json::Value) -> Result<AgentSummary, OpError> {
         let route = route(wire);
         self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(body)).await
+    }
+}
+
+/// An external identity linked to the user (`accountsapi::IdentityRef`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct IdentityRef {
+    pub(crate) provider: String,
+    pub(crate) subject: String,
+}
+
+/// The caller's own account view (`accountsapi::MeView`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct MeView {
+    pub(crate) user_id: String,
+    pub(crate) display_name: String,
+    pub(crate) handle: String,
+    #[serde(default)]
+    pub(crate) profile_name: Option<String>,
+    #[serde(default)]
+    pub(crate) show_profile_name: bool,
+    #[serde(default)]
+    pub(crate) identities: Vec<IdentityRef>,
+}
+
+/// Result of revoking a session family or Personal Access Token (`accountsapi::RevokeResult`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct RevokeResult {
+    pub(crate) revoked: bool,
+}
+
+/// One live session family of the calling user (`accountsapi::SessionSummary`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct SessionSummary {
+    pub(crate) id: String,
+    pub(crate) client_id: String,
+    pub(crate) client_name: String,
+    pub(crate) grant_kind: String,
+    pub(crate) user_agent: Option<String>,
+    pub(crate) ip: Option<String>,
+    pub(crate) created_at: String,
+    pub(crate) last_used_at: String,
+    pub(crate) access_expires_at: String,
+}
+
+/// Metadata of one Personal Access Token owned by the calling user (`accountsapi::PatSummary`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct PatSummary {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) prefix: String,
+    pub(crate) access: String,
+    pub(crate) resource: Option<String>,
+    pub(crate) created_at: String,
+    pub(crate) expires_at: String,
+    pub(crate) last_used_at: Option<String>,
+}
+
+/// A newly created Personal Access Token with its plaintext secret shown once (`accountsapi::CreatedPat`).
+#[allow(dead_code)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct CreatedPat {
+    pub(crate) token: String,
+    pub(crate) summary: PatSummary,
+}
+
+/// The profile, own-session, and PAT ops as the user whose access token is `bearer`.
+pub(crate) struct Profile<'a> {
+    gateway: &'a Gateway,
+    bearer: &'a str,
+}
+
+impl Gateway {
+    /// The profile, own-session, and PAT ops as the user whose access token is `bearer`.
+    pub(crate) fn profile<'a>(&'a self, bearer: &'a str) -> Profile<'a> {
+        Profile { gateway: self, bearer }
+    }
+}
+
+impl Profile<'_> {
+    /// The caller's own account view (`accounts.me`).
+    pub(crate) async fn me(&self) -> Result<MeView, OpError> {
+        let route = route("accounts.me");
+        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
+    }
+
+    /// Updates the caller's optional `profile_name` and `show_profile_name` preference (`accounts.updateProfile`).
+    #[allow(dead_code)]
+    pub(crate) async fn update_profile(
+        &self,
+        profile_name: Option<&str>,
+        show_profile_name: bool,
+    ) -> Result<MeView, OpError> {
+        let route = route("accounts.updateProfile");
+        let body = serde_json::json!({
+            "profile_name": profile_name,
+            "show_profile_name": show_profile_name,
+        });
+        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(&body)).await
+    }
+
+    /// Lists the caller's live session families, newest activity first (`accounts.listSessions`).
+    #[allow(dead_code)]
+    pub(crate) async fn list_sessions(&self) -> Result<Vec<SessionSummary>, OpError> {
+        let route = route("accounts.listSessions");
+        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
+    }
+
+    /// Revokes one of the caller's session families by `family_id` (`accounts.revokeSession`).
+    #[allow(dead_code)]
+    pub(crate) async fn revoke_session(&self, family_id: &str) -> Result<RevokeResult, OpError> {
+        let route = route("accounts.revokeSession");
+        let body = serde_json::json!({ "family_id": family_id });
+        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(&body)).await
+    }
+
+    /// Creates a Personal Access Token for the caller, revealing its secret once (`accounts.createPat`).
+    #[allow(dead_code)]
+    pub(crate) async fn create_pat(
+        &self,
+        name: &str,
+        access: &str,
+        resource: Option<&str>,
+        expires_in_days: u32,
+    ) -> Result<CreatedPat, OpError> {
+        let route = route("accounts.createPat");
+        let body = serde_json::json!({
+            "name": name,
+            "access": access,
+            "resource": resource,
+            "expires_in_days": expires_in_days,
+        });
+        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(&body)).await
+    }
+
+    /// Lists the caller's non-revoked Personal Access Tokens (`accounts.listPats`).
+    #[allow(dead_code)]
+    pub(crate) async fn list_pats(&self) -> Result<Vec<PatSummary>, OpError> {
+        let route = route("accounts.listPats");
+        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
+    }
+
+    /// Revokes one of the caller's Personal Access Tokens by `pat_id` (`accounts.revokePat`).
+    #[allow(dead_code)]
+    pub(crate) async fn revoke_pat(&self, pat_id: &str) -> Result<RevokeResult, OpError> {
+        let route = route("accounts.revokePat");
+        let body = serde_json::json!({ "pat_id": pat_id });
+        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(&body)).await
     }
 }
 

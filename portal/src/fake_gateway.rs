@@ -116,6 +116,9 @@ pub(crate) struct State {
     /// Every agent account write (create, disable, enable, delete) answers this status, with `body` as its text;
     /// `accounts.listAgents` still answers.
     pub(crate) agents_write_status: Option<(StatusCode, String)>,
+    /// The signed-in user's profile, login sessions, and Personal Access Tokens served by `accounts.me` and
+    /// `accountsapi::Profile` ops.
+    pub(crate) profile: accounts::Profile,
     /// The tracker projects, items, documents and injection knobs served by the tracker ops.
     pub(crate) tracker: tracker::Tracker,
     pub(crate) calls: Vec<Call>,

@@ -16,9 +16,12 @@ use url::Url;
 use super::routes::{landing, safe_return_to};
 use super::{deadline, Timeouts, MAX_TOKEN_LIFETIME};
 use crate::limiter::Limiter;
+use crate::browse_pages::COUNT_BUDGET;
 use crate::config::{self, Config};
-use crate::fake_issuer::{silent_issuer, FakeIssuer, Faults, HANDLE, USER_ID};
-use crate::session::{Capped, LOGIN_COOKIE, SESSION_COOKIE};
+use crate::fake_gateway::FakeGateway;
+use crate::fake_issuer::{silent_issuer, FakeIssuer, Faults, HANDLE, SESSION_ID, USER_ID};
+use crate::lore::fake_lore::FakeLore;
+use crate::session::{Capped, ProfileCache, LOGIN_COOKIE, SESSION_COOKIE};
 use crate::tests::{complete, load};
 use crate::{router, Portal};
 
@@ -444,4 +447,77 @@ async fn a_failed_sign_in_names_its_status_code_and_the_request_id_of_its_respon
     assert!(response.status().is_client_error(), "{}", response.status());
     let page = body(response).await;
     assert!(page.contains("Sign-in failed") && !page.contains("Request id"), "{page}");
+}
+
+async fn app_with_gateway(issuer: &FakeIssuer, gateway: &FakeGateway) -> (Router, Arc<Portal>) {
+    let mut vars = complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    vars.insert(config::GATEWAY_URL, format!("http://{}", gateway.serve().await));
+    app_with(Portal::new(load(&vars).expect("config"), Timeouts::DEFAULT).unwrap())
+}
+
+#[tokio::test]
+async fn callback_hydrates_profile_and_captures_sid_for_two_line_sidebar() {
+    let issuer = FakeIssuer::start().await;
+    let fake_gateway = FakeGateway::over(&FakeLore::default());
+    {
+        let mut state = fake_gateway.state.lock().unwrap();
+        state.profile.profile_name = Some("Aiko Tanaka".to_string());
+        state.profile.show_profile_name = true;
+    }
+    let (app, portal) = app_with_gateway(&issuer, &fake_gateway).await;
+
+    let (cookie, url) = start(&app, "/").await;
+    let (code, state) = authorize(&url).await;
+    let response = callback(&app, &cookie, &code, &state).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let session_id = set_cookie(&response, SESSION_COOKIE).expect("session cookie");
+
+    let stored = portal.sessions.get(&session_id, Instant::now()).expect("stored session");
+    assert_eq!(stored.sid.as_deref(), Some(SESSION_ID));
+    assert_eq!(
+        stored.profile_cache(),
+        Some(ProfileCache { profile_name: Some("Aiko Tanaka".to_string()), show_profile_name: true })
+    );
+
+    let home = get(&app, "/", Some(&session_id)).await;
+    assert_eq!(home.status(), StatusCode::OK);
+    let html = body(home).await;
+    assert!(html.contains(r#"<a class="me" href="/profile">"#), "{html}");
+    assert!(html.contains("<div><b>Aiko Tanaka</b></div>"), "{html}");
+    assert!(html.contains(&format!(r#"<div class="dim mono" style="font-size: 11px">{HANDLE}</div>"#)), "{html}");
+    assert!(html.contains(r#"<a class="menu-item" role="menuitem" href="/profile">Profile and devices</a>"#), "{html}");
+}
+
+#[tokio::test]
+async fn callback_falls_back_to_empty_profile_on_gateway_outage_or_timeout() {
+    let issuer = FakeIssuer::start().await;
+    issuer.set_faults(Faults { omit_sid: true, ..Faults::default() });
+    let fake_gateway = FakeGateway::over(&FakeLore::default());
+    fake_gateway.state.lock().unwrap().profile.me_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (app, portal) = app_with_gateway(&issuer, &fake_gateway).await;
+
+    let (cookie, url) = start(&app, "/").await;
+    let (code, state) = authorize(&url).await;
+    let response = callback(&app, &cookie, &code, &state).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let session_id = set_cookie(&response, SESSION_COOKIE).expect("session cookie");
+    let stored = portal.sessions.get(&session_id, Instant::now()).expect("stored session");
+    assert_eq!(stored.sid, None);
+    assert_eq!(stored.profile_cache(), None);
+
+    // Timeout fallback: a stalled accounts.me call is bounded by COUNT_BUDGET and never fails sign-in.
+    {
+        let mut state = fake_gateway.state.lock().unwrap();
+        state.profile.me_status = None;
+        state.profile.me_delay = Some(COUNT_BUDGET + Duration::from_secs(3));
+    }
+    let (cookie2, url2) = start(&app, "/").await;
+    let (code2, state2) = authorize(&url2).await;
+    let response2 = tokio::time::timeout(COUNT_BUDGET + Duration::from_secs(2), callback(&app, &cookie2, &code2, &state2))
+        .await
+        .expect("callback must bound accounts.me hydration");
+    assert_eq!(response2.status(), StatusCode::OK);
+    let session_id2 = set_cookie(&response2, SESSION_COOKIE).expect("session cookie");
+    assert_eq!(portal.sessions.get(&session_id2, Instant::now()).unwrap().profile_cache(), None);
 }

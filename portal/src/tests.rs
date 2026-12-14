@@ -171,6 +171,34 @@ fn the_shell_escapes_what_it_renders() {
 }
 
 #[test]
+fn the_shell_sidebar_renders_one_or_two_lines_and_links_to_profile() {
+    let views = Views::new(Some("prod")).unwrap();
+
+    let plain = User::new("aiko.tanaka", "csrf-1");
+    let plain_html = views
+        .render(
+            "state.html",
+            &minijinja::context! { title => "Home", user => plain, kind => "denied", heading => "h", detail => "d", retry => false },
+        )
+        .unwrap();
+    assert!(plain_html.contains(r#"<a class="me" href="/profile">"#), "{plain_html}");
+    assert!(plain_html.contains("<div>aiko.tanaka</div>"), "{plain_html}");
+    assert!(!plain_html.contains(r#"<div class="dim mono" style="font-size: 11px">"#), "{plain_html}");
+    assert!(plain_html.contains(r#"<a class="menu-item" role="menuitem" href="/profile">Profile and devices</a>"#), "{plain_html}");
+
+    let named = User::new("aiko.tanaka", "csrf-1").with_profile_name(Some("<b>Aiko</b> Tanaka".to_string()));
+    let named_html = views
+        .render(
+            "state.html",
+            &minijinja::context! { title => "Home", user => named, kind => "denied", heading => "h", detail => "d", retry => false },
+        )
+        .unwrap();
+    assert!(named_html.contains(r#"<a class="me" href="/profile">"#), "{named_html}");
+    assert!(named_html.contains("<div><b>&lt;b&gt;Aiko&lt;&#x2f;b&gt; Tanaka</b></div>"), "{named_html}");
+    assert!(named_html.contains(r#"<div class="dim mono" style="font-size: 11px">aiko.tanaka</div>"#), "{named_html}");
+}
+
+#[test]
 fn trusted_proxies_take_cidrs_and_ips_and_refuse_anything_else() {
     assert!(load(&complete()).unwrap().trusted_proxies.is_empty());
     let mut vars = complete();
