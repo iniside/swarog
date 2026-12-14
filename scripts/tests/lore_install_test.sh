@@ -162,8 +162,8 @@ CLIENT_EDGE_ADDR=127.0.0.1:9100
 TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128
 ACCOUNTS_OIDC_ISSUER=https://swarog.example/accounts/oidc
 LORE_LOGIN_AUDIENCE=lore-cli
-LORE_AUDIENCE=https://swarog.example/lorehub
-LORE_RESOURCE_TEMPLATE=https://swarog.example/lorehub/repo/{id}
+LORE_AUDIENCE=https://swarog.example/lore
+LORE_RESOURCE_TEMPLATE=https://swarog.example/lore/repo/{id}
 LORE_ROOT_DOMAINS=swarog.example,159.69.137.186
 LORE_CLONE_HOST=159.69.137.186
 ADMIN_DEPLOYMENT_NAME=swarog.example
@@ -341,7 +341,7 @@ PORTAL_OIDC_CLIENT_SECRET=cs_one
 PORTAL_OIDC_REDIRECT_URI=https://lore.example/callback
 PORTAL_LORE_GRPC_URL=https://159.69.137.186:41339
 PORTAL_LORE_GRPC_CA_FILE=/etc/swarog/lore-ca.pem
-PORTAL_LORE_RESOURCE_TEMPLATE=https://swarog.example/lorehub/repo/{id}
+PORTAL_LORE_RESOURCE_TEMPLATE=https://swarog.example/lore/repo/{id}
 PORTAL_CLONE_HOST=159.69.137.186
 PORTAL_LISTEN_ADDR=127.0.0.1:8081
 PORTAL_TRUSTED_PROXIES=127.0.0.1,::1
@@ -420,9 +420,10 @@ expect "the pinned asset name" "$SWAROG_CADDY_ASSET" caddy_2.11.9_linux_amd64.ta
 
 # The loreserver settings.
 settings="$(swarog_loreserver_settings swarog.example c_cli1)"
-if grep -qx 'client_id = "c_cli1"' <<<"$settings" && grep -qx 'jwt_audience = \["https://swarog.example/lorehub", "lore-cli"\]' <<<"$settings" \
+if grep -qx 'client_id = "c_cli1"' <<<"$settings" && grep -qx 'jwt_audience = \["https://swarog.example/lore", "lore-cli"\]' <<<"$settings" \
+  && grep -Fqx 'resource_template = "https://swarog.example/lore/repo/{id}"' <<<"$settings" \
   && grep -qx 'user_url = "https://swarog.example"' <<<"$settings"; then
-  pass "loreserver settings name the CLI client and both audiences"
+  pass "loreserver settings name the CLI client, both audiences and resource_template"
 else
   fail "loreserver settings: $settings"
 fi

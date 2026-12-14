@@ -172,7 +172,7 @@ swarog_portal_env() {
   if [ -n "$5" ]; then
     echo "PORTAL_LORE_GRPC_CA_FILE=$5"
   fi
-  echo "PORTAL_LORE_RESOURCE_TEMPLATE=https://$1/lorehub/repo/{id}"
+  echo "PORTAL_LORE_RESOURCE_TEMPLATE=https://$1/lore/repo/{id}"
   echo "PORTAL_CLONE_HOST=$4"
   echo "PORTAL_LISTEN_ADDR=127.0.0.1:8081"
   echo "PORTAL_TRUSTED_PROXIES=127.0.0.1,::1"
@@ -246,13 +246,13 @@ user_url = "https://$1"
 
 [server.auth]
 jwt_issuer = ["https://$1/accounts/oidc"]
-jwt_audience = ["https://$1/lorehub", "lore-cli"]
+jwt_audience = ["https://$1/lore", "lore-cli"]
 jwt_typ = ["at+jwt"]
 resource_claim = "resources"
 
 [server.auth.oidc]
 client_id = "$2"
 scopes = []
-resource_template = "https://$1/lorehub/repo/{id}"
+resource_template = "https://$1/lore/repo/{id}"
 TOML
 }
