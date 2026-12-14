@@ -17,7 +17,7 @@ Correct and write prose describing code that **already exists at HEAD**. Your br
 - **Historical docs are archives:** never rewrite dated plans, past reviews, or status docs to match HEAD (only add an explicit errata block if asked).
 - **Root guidance (`CLAUDE.md`, `AGENTS.md`, `.agents/shared/*`):** edit ONLY when explicitly named in your brief and only for the named claims.
 - **Bar each edit must clear:** (1) true at HEAD, verified in code; (2) shorter or equal unless load-bearing; (3) never claim a build/test/gate result you did not run; (4) hand-count enumerations and verify every cited path exists; (5) change only what is false — never reflow untouched paragraphs.
-- **Verify:** if you touched any `.rs` file (doc-comments), always delegate `cargo build --workspace` to `build-runner` (`Model: "flash"`) under `safe-verification` (one rollout at a time — never read whole `output.txt` and never poll `manage_task("status")`).
+- **Verify:** if you touched any `.rs` file (doc-comments), always delegate `cargo build --workspace` to `build-runner` (`Model: "flash_lite"`) under `safe-verification` (one rollout at a time — never read whole `output.txt` and never poll `manage_task("status")`).
 - **Batching:** delegate open lookups to `code-scout` (`Model: "flash_lite"`) or use `rust_analyzer_*` MCP; batch independent `read_file`/`rg`/`edit_file` calls in parallel in ONE turn.
 
 ## Commit & return

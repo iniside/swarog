@@ -86,6 +86,7 @@ runs on `flash` by default; complexity decides the **review** tier:
 | `core-reviewer` on `mechanical` steps | `flash` | Routine pages, mockups, renames, straightforward wiring |
 | `researcher` | `flash` default (`inherit` for seam/design judgments) | Area research vs top-tier architectural calls |
 | `code-scout` | `flash_lite` for single lookups; `flash` for multi-hop / diagnosis | Cheap search lane |
+| `build-runner` | `flash_lite` | Runs one cargo/verifyctl/devctl command and returns compact summary |
 
 ## Planning & step tags
 

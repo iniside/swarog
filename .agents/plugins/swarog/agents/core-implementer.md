@@ -22,7 +22,7 @@ Implement ONE fully-specified unit (a plan step or a diagnosed fix).
 - **Navigation & batching:** use `swarog_rust-analyzer` MCP (`call_mcp_tool`) for Rust symbols or delegate open lookups to `code-scout` (`Model: "flash_lite"`). Batch all independent `read_file`, `rg`, `rust_analyzer_*`, and `edit_file` calls in parallel in ONE turn.
 - **No `cargo fmt`:** hand-format to surrounding style; keep source/test files ≤ 1000 lines (split by topic if crossed); comments default NONE.
 - **Tests:** unit tests for your change are part of your step (separate file `tests.rs` / `<file>_tests.rs`, never inline in impl files). Bar: revert the fix and the test must fail. (Verify gates / splitproof / new harnesses are a separate `test-author` step.)
-- **Verification:** always delegate `cargo build`/`check`/`clippy`/`test`, `verifyctl`, and `devctl` to `build-runner` (`Model: "flash"`) under `safe-verification` (one rollout at a time on shared Postgres) — never run cargo directly in your own context, never read whole `output.txt` files, and never poll `manage_task(Action="status")`.
+- **Verification:** always delegate `cargo build`/`check`/`clippy`/`test`, `verifyctl`, and `devctl` to `build-runner` (`Model: "flash_lite"`) under `safe-verification` (one rollout at a time on shared Postgres) — never run cargo directly in your own context, never read whole `output.txt` files, and never poll `manage_task(Action="status")`.
 - **Long steps:** if the step grows large (~80–100 tool calls) while unfinished, stop at a coherent point, commit what is done as `<subject>, part <k> (<plan-slug> step <id>)`, and return a part hand-off (`Done:` shas/build state + `Remaining:` `path:line` anchors and `Change:` lines).
 
 ## Commit & return

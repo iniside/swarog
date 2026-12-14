@@ -5,14 +5,14 @@ trigger: always_on
 # Swarog Antigravity Routing & Dispatch
 
 ## Model routing
-- **`flash` (default for execution):** `core-implementer`, `test-author`, `mockup-implementer`, `docs-writer`, `build-runner`, `researcher` (area mapping), and `core-reviewer` on `mechanical` steps.
-- **`flash_lite` (cheap search):** `code-scout` for single lookups (`flash` for multi-hop wiring / symptom diagnosis).
+- **`flash` (default for execution):** `core-implementer`, `test-author`, `mockup-implementer`, `docs-writer`, `researcher` (area mapping), and `core-reviewer` on `mechanical` steps.
+- **`flash_lite` (cheap search & build runner):** `code-scout` for single lookups (`flash` for multi-hop wiring / symptom diagnosis) and `build-runner`.
 - **`inherit` (top tier):** `core-reviewer` and `proof-auditor` on `independent` steps, plan reviews, and verify gates; `researcher` for seam/design judgments.
 
 ## Turn & token discipline
 - **Batch independent tool calls in ONE turn:** emit all independent `read_file`, `rg`, `git show`, `rust_analyzer_*`, and `edit_file` calls together in a single message. Never burn sequential turns on one grep or one file read per turn.
 - **Never poll `manage_task(Action="status")` in a loop:** background tasks notify you reactively when they finish. End your turn and wait.
-- **Always run builds, tests, clippy, and verify via `build-runner` (`flash`):** never run `cargo build`/`check`/`clippy`/`test`, `verifyctl`, or `devctl` directly in the main session or an implementer — delegate to `build-runner` so raw logs never bloat context or create `output.txt` dumps.
+- **Always run builds, tests, clippy, and verify via `build-runner` (`flash_lite`):** never run `cargo build`/`check`/`clippy`/`test`, `verifyctl`, or `devctl` directly in the main session or an implementer — delegate to `build-runner` so raw logs never bloat context or create `output.txt` dumps.
 - **Delegate broad search:** offload where-is / who-calls lookups to `code-scout` (`flash_lite`) or `run_workflow`.
 
 ## Non-negotiable boundaries
