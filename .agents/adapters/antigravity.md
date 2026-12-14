@@ -129,21 +129,12 @@ Claude Code tool names in `.claude/agents/*.md` correspond to Antigravity tools:
 ## Commit trailers
 
 Follow `.agents/shared/core-rules.md` **Commit Message Format** and
-`docs/reference/commit-format.md`. Set `Co-Authored-By:` to the executing
-model's exact identity in the session (family + version/variant, never bare
-`Gemini` and never unreplaced placeholders):
+`docs/reference/commit-format.md`. Add a `Co-Authored-By:` trailer with your
+own executing model slug (or full model name) and email — no fixed template,
+just your real runtime model (never bare `Gemini`).
 
-```text
-Co-Authored-By: Gemini <Version> <Variant> <noreply@google.com>
-```
-
-Fill `<Version> <Variant>` from the executing session's own model identity
-(or the non-Google model's own `<Family> <Version>` and email when running a
-different provider). Never copy a bare family name.
-
-Coordinators must **never** pre-fill a concrete `Co-Authored-By:` model name in
-a subagent prompt — leave the model identity to the executing subagent so it
-signs with its real runtime model.
+Coordinators must **never** pre-fill a `Co-Authored-By:` model in a subagent
+prompt — leave it to the executing subagent so it signs with its real model.
 
 ## What does not carry over from Claude Code
 
