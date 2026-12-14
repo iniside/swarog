@@ -135,11 +135,11 @@ const STATE_MAGIC: u32 = 0xD37A_208E;
 const STATE_FORMAT: u32 = 1;
 const PARENTS_AT: usize = 32;
 /// No revision: a first revision's parents, the `parent[1]` of one that merged nothing.
-const NONE: [u8; 32] = [0; 32];
+pub(super) const NONE: [u8; 32] = [0; 32];
 
 /// A revision `(signature, state)` with `parents`, its signature the blake3 of its state as Lore
 /// signs it; `salt` fills the state past the parents, so two revisions with one parent differ.
-fn revision(parents: [&[u8]; 2], salt: &str) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn revision(parents: [&[u8]; 2], salt: &str) -> (Vec<u8>, Vec<u8>) {
     let mut state = vec![0u8; STATE_SIZE];
     state[..4].copy_from_slice(&STATE_MAGIC.to_le_bytes());
     state[4..8].copy_from_slice(&STATE_FORMAT.to_le_bytes());

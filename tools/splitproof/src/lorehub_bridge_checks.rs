@@ -1,11 +1,11 @@
 //! `[LB1]`-`[LB3]` (tag `m` in the monolith): the lorehub event bridge (lore-event-bridge step 5).
 //!
 //! The harness is the loreserver: [`FakeLore`] serves lore-wire's `RevisionService`,
-//! `LockService` and `NotificationService` on loopback h2c at `processctl::PROOF_LORE_GRPC_URL`,
-//! where the `Proof` fleet points lorehub's bridge, and records every call's partition and bearer. The
-//! bridge mints its service token as `PROOF_LOREHUB_BRIDGE_CLIENT_ID`, which [`seed_client`] writes
-//! by SQL with lorehub's creator role as its global role (the [CC4] survivor's pattern; the portal
-//! path is [CC1]'s proof).
+//! `LockService`, `NotificationService`, `RepositoryService` and `StorageService` on loopback h2c
+//! at `processctl::PROOF_LORE_GRPC_URL`, where the `Proof` fleet points lorehub's bridge, and
+//! records every call's partition and bearer. The bridge mints its service token as
+//! `PROOF_LOREHUB_BRIDGE_CLIENT_ID`, which [`seed_client`] writes by SQL with lorehub's creator
+//! role as its global role (the [CC4] survivor's pattern; the portal path is [CC1]'s proof).
 //!
 //! The at-risk path is the split's three crossings: lorehub-svc mints the token from accounts-svc
 //! over its edge (`accounts.service_tokens`), reconciles the fake's state into `lorehub.*` and emits
@@ -15,9 +15,9 @@
 //! - [LB1] a granted repository the harness registers by SQL, the fake holding one branch at head
 //!   H1 and no lock: the bridge's sweep picks it up and its first reconcile emits exactly one
 //!   `lorehub.branch_created` at H1 and no `lorehub.branch_pushed`; the fake saw `BranchList`, lock
-//!   `Query` and `Subscribe` for the repository, each bearer a service token accounts minted for
-//!   the bridge client: `iss` this topology's issuer, `sub` and `client_id` the client, `aud`
-//!   `PROOF_LORE_AUDIENCE`, `is_service_account` true.
+//!   `Query`, `RepositoryGet` and `Subscribe` for the repository, each bearer a service token
+//!   accounts minted for the bridge client: `iss` this topology's issuer, `sub` and `client_id`
+//!   the client, `aud` `PROOF_LORE_AUDIENCE`, `is_service_account` true.
 //! - [LB2] the fake's head moves H1 -> H2 (a push the bridge learns from its sweep) -> exactly one
 //!   `lorehub.branch_pushed` with `previous_head` H1 and `head` H2 (no hint, so no `pushed_by`),
 //!   `lorehub.branch_heads` at H2, and audit's sink holds that event: an `audit.log` row of topic
@@ -47,11 +47,29 @@ use anyhow::{Context as _, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use futures::Stream;
-use lore_wire::lore::model::v1::{Branch as WireBranch, RevisionItem};
+use lore_wire::lore::model::v1::{
+    Address, Branch as WireBranch, Fragment, ItemStatus, Repository as WireRepository, RevisionItem,
+};
 use lore_wire::lore::notification::notification_service_server::{NotificationService, NotificationServiceServer};
-use lore_wire::lore::notification::{Event, PublishRequest, SubscribeRequest};
+use lore_wire::lore::notification::{event, BranchPushed as WireBranchPushed, Event, PublishRequest, SubscribeRequest};
+use lore_wire::lore::repository::v1::repository_service_server::{RepositoryService, RepositoryServiceServer};
+use lore_wire::lore::repository::v1::{
+    repository_get_request, RepositoryCreateRequest, RepositoryCreateResponse, RepositoryDeleteRequest,
+    RepositoryDeleteResponse, RepositoryGetRequest, RepositoryGetResponse, RepositoryListRequest,
+    RepositoryListResponse, RepositoryMetadataGetRequest, RepositoryMetadataGetResponse,
+    RepositoryMetadataSetRequest, RepositoryMetadataSetResponse, RepositoryRenameRequest, RepositoryRenameResponse,
+    ScopeArchiveRequest, ScopeArchiveResponse, ScopeCreateRequest, ScopeCreateResponse, ScopeGetRequest,
+    ScopeGetResponse, ScopeRenameRequest, ScopeRenameResponse,
+};
 use lore_wire::lore::revision::v1::revision_service_server::{RevisionService, RevisionServiceServer};
 use lore_wire::lore::revision::v1::*;
+use lore_wire::lore::storage::v1::storage_service_server::{StorageService, StorageServiceServer};
+use lore_wire::lore::storage::v1::{
+    CopyRequest, CopyResponse, GetResolvedRequest, GetResolvedResponse, GetResponse, MutableCompareAndSwapRequest,
+    MutableCompareAndSwapResponse, MutableLoadRequest, MutableLoadResponse, MutableStoreRequest,
+    MutableStoreResponse, PutRequest, PutResolvedRequest, PutResolvedResponse, PutResponse,
+    QueryRequest as StorageQueryRequest, QueryResponse as StorageQueryResponse, VerifyRequest, VerifyResponse,
+};
 use lore_wire::urc::lock::lock_service_server::{LockService, LockServiceServer};
 use lore_wire::urc::lock::{
     AdminLockRequest, AdminLockResponse, Lock as WireLock, LockRequest, LockResponse, QueryRequest, QueryResponse,
@@ -63,8 +81,9 @@ use processctl::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use tokio::sync::broadcast;
 use tonic::codegen::Bytes;
-use tonic::{Request, Response, Status as GrpcStatus};
+use tonic::{Code, Request, Response, Status as GrpcStatus};
 
 use crate::oidc_code_checks::{jwt_parts, s};
 use crate::{pass_nonce, Proof};
@@ -89,19 +108,27 @@ pub(super) struct Seen {
     pub(super) bearer: Option<String>,
 }
 
-/// What `BranchList`, `BranchGet`, `RevisionList` and lock `Query` answer for one repository.
+/// What `BranchList`, `BranchGet`, `RevisionList`, `RepositoryGet`, `StorageService::Get` and
+/// lock `Query` answer for one repository.
 #[derive(Clone, Default)]
 pub(super) struct Repo {
     pub(super) branches: Vec<BranchListResponse>,
     pub(super) locks: Vec<WireLock>,
     /// `(signature, state)` of every revision, oldest first; `RevisionList` answers them all.
     pub(super) revisions: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Optional metadata blob hash per revision signature, served in `RevisionItem.metadata`.
+    pub(super) revision_metadata: HashMap<Vec<u8>, [u8; 32]>,
+    /// Raw metadata blobs keyed by their SHA-256 hash, served by `StorageService::get`.
+    pub(super) metadata_blobs: HashMap<[u8; 32], Vec<u8>>,
+    /// Optional default branch id answered by `RepositoryService::repository_get`.
+    pub(super) default_branch: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
 struct State {
     repos: HashMap<Vec<u8>, Repo>,
     seen: Vec<Seen>,
+    notifiers: HashMap<Vec<u8>, broadcast::Sender<Event>>,
 }
 
 /// The loopback loreserver the `Proof` fleet's bridge dials. A repository it holds no state for
@@ -124,17 +151,26 @@ impl Drop for FakeLoreServer {
 }
 
 impl FakeLore {
+    /// The gRPC router serving all mocked Lore services.
+    pub(super) fn router(&self) -> axum::Router {
+        use lore_wire::lore::notification::notification_service_server::SERVICE_NAME as NOTIFICATION;
+        use lore_wire::lore::repository::v1::repository_service_server::SERVICE_NAME as REPOSITORY;
+        use lore_wire::lore::revision::v1::revision_service_server::SERVICE_NAME as REVISION;
+        use lore_wire::lore::storage::v1::storage_service_server::SERVICE_NAME as STORAGE;
+        use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
+        axum::Router::new()
+            .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
+            .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(self.clone()))
+            .route_service(&format!("/{NOTIFICATION}/{{*method}}"), NotificationServiceServer::new(self.clone()))
+            .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
+            .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()))
+    }
+
     /// Binds `PROOF_LORE_GRPC_URL`'s port before the fleet starts. Not best-effort, like the
     /// OIDC fixture: a taken port means another process would answer the bridge.
     pub(super) async fn start() -> Result<FakeLoreServer> {
-        use lore_wire::lore::notification::notification_service_server::SERVICE_NAME as NOTIFICATION;
-        use lore_wire::lore::revision::v1::revision_service_server::SERVICE_NAME as REVISION;
-        use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
         let fake = FakeLore::default();
-        let router = axum::Router::new()
-            .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(fake.clone()))
-            .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(fake.clone()))
-            .route_service(&format!("/{NOTIFICATION}/{{*method}}"), NotificationServiceServer::new(fake.clone()));
+        let router = fake.router();
         let port = proof_lore_grpc_port();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
             .await
@@ -151,6 +187,34 @@ impl FakeLore {
 
     pub(super) fn forget(&self, repository: &[u8]) {
         self.state.lock().unwrap().repos.remove(repository);
+    }
+
+    fn notifier(&self, repository: &[u8]) -> broadcast::Sender<Event> {
+        let mut state = self.state.lock().unwrap();
+        state.notifiers.entry(repository.to_vec()).or_insert_with(|| broadcast::channel(32).0).clone()
+    }
+
+    /// Emits a `BranchPushed` notification on `repository`'s `Subscribe` stream.
+    #[allow(dead_code)] // Used by [TR7] in tracker_checks.
+    pub(super) fn notify_push(&self, repository: &[u8], branch: &[u8], revision: &[u8], user_id: &str) {
+        let sender = self.notifier(repository);
+        let _ = sender.send(Event {
+            id: String::new(),
+            time: None,
+            repository: Bytes::copy_from_slice(repository),
+            event: Some(event::Event::BranchPushed(WireBranchPushed {
+                revision: Bytes::copy_from_slice(revision),
+                revision_number: 1,
+                branch: Bytes::copy_from_slice(branch),
+                user_id: user_id.to_owned(),
+            })),
+        });
+    }
+
+    /// Whether at least one `Subscribe` stream is currently listening on `repository`.
+    #[allow(dead_code)] // Used by [TR7] in tracker_checks.
+    pub(super) fn has_subscriber(&self, repository: &[u8]) -> bool {
+        self.state.lock().unwrap().notifiers.get(repository).is_some_and(|tx| tx.receiver_count() > 0)
     }
 
     fn repo(&self, request_partition: Option<&[u8]>) -> Repo {
@@ -231,17 +295,23 @@ impl RevisionService for FakeLore {
         let Some(revision_list_request::Start::Signature(anchor)) = request.into_inner().start else {
             return Err(GrpcStatus::unimplemented("fake: RevisionList by signature only"));
         };
-        let revisions = self.repo(partition.as_deref()).revisions;
-        if !revisions.iter().any(|(signature, _)| signature[..] == anchor[..]) {
+        let repo = self.repo(partition.as_deref());
+        if !repo.revisions.iter().any(|(signature, _)| signature[..] == anchor[..]) {
             return Err(GrpcStatus::not_found("fake: no such revision"));
         }
-        let items = revisions
+        let revision_metadata = repo.revision_metadata;
+        let items = repo
+            .revisions
             .into_iter()
             .rev()
-            .map(|(signature, state)| RevisionItem {
-                signature: Bytes::from(signature),
-                state: Bytes::from(state),
-                ..Default::default()
+            .map(|(signature, state)| {
+                let metadata = revision_metadata.get(&signature).map(|h| Bytes::copy_from_slice(h)).unwrap_or_default();
+                RevisionItem {
+                    signature: Bytes::from(signature),
+                    metadata,
+                    state: Bytes::from(state),
+                    ..Default::default()
+                }
             })
             .collect();
         Ok(Response::new(RevisionListResponse { items, ..Default::default() }))
@@ -276,16 +346,229 @@ impl LockService for FakeLore {
 impl NotificationService for FakeLore {
     type SubscribeStream = Boxed<Event>;
 
-    /// Answers its headers and then holds the stream open with no event: the pass's changes reach
-    /// the bridge through its sweep, which is the catch for every event a stream misses.
+    /// Answers its headers and yields events sent via [`FakeLore::notify_push`] for the
+    /// requested repository, staying idle by default when nothing is pushed.
     async fn subscribe(&self, request: Request<SubscribeRequest>) -> Answer<Self::SubscribeStream> {
         self.record("Subscribe", &request);
-        Ok(Response::new(Box::pin(futures::stream::pending())))
+        let repository = request.into_inner().repository.to_vec();
+        let rx = self.notifier(&repository).subscribe();
+        let stream = futures::stream::unfold(rx, |mut rx| async move {
+            loop {
+                match rx.recv().await {
+                    Ok(event) => return Some((Ok(event), rx)),
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        });
+        Ok(Response::new(Box::pin(stream)))
     }
 
     async fn publish(&self, _: Request<PublishRequest>) -> Answer<()> {
         Err(GrpcStatus::unimplemented("fake"))
     }
+}
+
+#[tonic::async_trait]
+impl RepositoryService for FakeLore {
+    async fn repository_create(&self, _: Request<RepositoryCreateRequest>) -> Answer<RepositoryCreateResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_delete(&self, _: Request<RepositoryDeleteRequest>) -> Answer<RepositoryDeleteResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_get(&self, request: Request<RepositoryGetRequest>) -> Answer<RepositoryGetResponse> {
+        let partition = self.record("RepositoryGet", &request);
+        let Some(repository_get_request::Query::Id(id)) = request.into_inner().query else {
+            return Err(GrpcStatus::invalid_argument("fake: RepositoryGet by id only"));
+        };
+        let repo = self.repo(partition.as_deref());
+        match repo.default_branch {
+            Some(default_branch_id) => {
+                let default_branch_name = repo
+                    .branches
+                    .iter()
+                    .filter_map(|listed| listed.branch.as_ref())
+                    .find(|branch| branch.id == default_branch_id)
+                    .map(|branch| branch.name.clone())
+                    .unwrap_or_default();
+                Ok(Response::new(RepositoryGetResponse {
+                    repository: Some(WireRepository {
+                        id,
+                        default_branch_id: Bytes::from(default_branch_id),
+                        default_branch_name,
+                        ..Default::default()
+                    }),
+                }))
+            }
+            None => Err(GrpcStatus::not_found("fake: no default branch")),
+        }
+    }
+
+    type RepositoryListStream = Boxed<RepositoryListResponse>;
+
+    async fn repository_list(&self, _: Request<RepositoryListRequest>) -> Answer<Self::RepositoryListStream> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_metadata_get(
+        &self,
+        _: Request<RepositoryMetadataGetRequest>,
+    ) -> Answer<RepositoryMetadataGetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_metadata_set(
+        &self,
+        _: Request<RepositoryMetadataSetRequest>,
+    ) -> Answer<RepositoryMetadataSetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn repository_rename(&self, _: Request<RepositoryRenameRequest>) -> Answer<RepositoryRenameResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn scope_create(&self, _: Request<ScopeCreateRequest>) -> Answer<ScopeCreateResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn scope_get(&self, _: Request<ScopeGetRequest>) -> Answer<ScopeGetResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn scope_rename(&self, _: Request<ScopeRenameRequest>) -> Answer<ScopeRenameResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn scope_archive(&self, _: Request<ScopeArchiveRequest>) -> Answer<ScopeArchiveResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+}
+
+#[tonic::async_trait]
+impl StorageService for FakeLore {
+    type GetStream = Boxed<GetResponse>;
+
+    async fn get(&self, request: Request<tonic::Streaming<Address>>) -> Answer<Self::GetStream> {
+        let partition = self.record("Get", &request);
+        let mut addresses = request.into_inner();
+        let mut asked = Vec::new();
+        while let Some(address) = addresses.message().await? {
+            asked.push(address);
+        }
+        let repo = self.repo(partition.as_deref());
+        let answers: Vec<Result<GetResponse, GrpcStatus>> = asked
+            .into_iter()
+            .map(|address| {
+                let mut answer = GetResponse { address: Some(address.clone()), ..Default::default() };
+                if let Some(payload) =
+                    <[u8; 32]>::try_from(address.hash.as_ref()).ok().and_then(|hash| repo.metadata_blobs.get(&hash))
+                {
+                    answer.fragment = Some(Fragment {
+                        flags: 0,
+                        size_payload: payload.len() as u32,
+                        size_content: payload.len() as u64,
+                    });
+                    answer.payload = Bytes::copy_from_slice(payload);
+                    answer.status = Some(ItemStatus { code: Code::Ok as u32, message: String::new() });
+                } else {
+                    answer.status = Some(ItemStatus { code: Code::NotFound as u32, message: "fake: no such blob".into() });
+                }
+                Ok(answer)
+            })
+            .collect();
+        Ok(Response::new(Box::pin(futures::stream::iter(answers))))
+    }
+
+    type GetMetadataStream = Boxed<GetResponse>;
+
+    async fn get_metadata(&self, _: Request<tonic::Streaming<Address>>) -> Answer<Self::GetMetadataStream> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    type GetResolvedStream = Boxed<GetResolvedResponse>;
+
+    async fn get_resolved(&self, _: Request<tonic::Streaming<GetResolvedRequest>>) -> Answer<Self::GetResolvedStream> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    type PutResolvedStream = Boxed<PutResolvedResponse>;
+
+    async fn put_resolved(&self, _: Request<tonic::Streaming<PutResolvedRequest>>) -> Answer<Self::PutResolvedStream> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    type PutStream = Boxed<PutResponse>;
+
+    async fn put(&self, _: Request<tonic::Streaming<PutRequest>>) -> Answer<Self::PutStream> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn query(&self, _: Request<StorageQueryRequest>) -> Answer<StorageQueryResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn verify(&self, _: Request<VerifyRequest>) -> Answer<VerifyResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    type CopyStream = Boxed<CopyResponse>;
+
+    async fn copy(&self, _: Request<tonic::Streaming<CopyRequest>>) -> Answer<Self::CopyStream> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn mutable_load(&self, _: Request<MutableLoadRequest>) -> Answer<MutableLoadResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn mutable_store(&self, _: Request<MutableStoreRequest>) -> Answer<MutableStoreResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+
+    async fn mutable_compare_and_swap(
+        &self,
+        _: Request<MutableCompareAndSwapRequest>,
+    ) -> Answer<MutableCompareAndSwapResponse> {
+        Err(GrpcStatus::unimplemented("fake"))
+    }
+}
+
+/// Encodes commit metadata in Lore's v1 binary format (`modules/lorehub/src/metadata.rs`),
+/// returning `(sha256_hash, raw_payload)` suitable for `Fragment { flags: 0, size_payload, size_content }`.
+#[allow(dead_code)] // Used by [TR7] in tracker_checks.
+pub(super) fn encode_lore_metadata_v1(
+    message: &str,
+    committed_by: &str,
+    created_by: &str,
+    timestamp_ms: u64,
+) -> ([u8; 32], Vec<u8>) {
+    const MAGIC: u32 = 0x6D65_7461;
+    const VERSION: u32 = 1;
+    const NUMERIC: u32 = 5;
+    const STRING: u32 = 6;
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&MAGIC.to_le_bytes());
+    payload.extend_from_slice(&VERSION.to_le_bytes());
+    let ts = timestamp_ms.to_le_bytes();
+    let entries: [(&[u8], u32, &[u8]); 4] = [
+        (b"message", STRING, message.as_bytes()),
+        (b"committed-by", STRING, committed_by.as_bytes()),
+        (b"created-by", STRING, created_by.as_bytes()),
+        (b"timestamp", NUMERIC, &ts),
+    ];
+    for (key, tag, value) in entries {
+        payload.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&tag.to_le_bytes());
+        payload.extend_from_slice(key);
+        payload.extend_from_slice(value);
+    }
+    let hash: [u8; 32] = Sha256::digest(&payload).into();
+    (hash, payload)
 }
 
 /// Writes the bridge's client (`client_credentials` only, the secret's digest as accounts stores
@@ -394,7 +677,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
         let mut methods: Vec<&'static str> = seen.iter().map(|s| s.method).collect();
         methods.sort_unstable();
         methods.dedup();
-        if methods.len() == 3 || Instant::now() >= deadline {
+        if methods.len() == 4 || Instant::now() >= deadline {
             break (seen, methods);
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -403,13 +686,23 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     bearers.sort();
     bearers.dedup();
     let tokens: Vec<(bool, String)> = bearers.iter().map(|b| service_token(b, issuer)).collect();
-    let want_created = json!({"repository": repo, "branch": hex(&branch), "branch_name": "main", "head": hex(&h1), "pushed_by": null, "seeded": true});
+    let want_created = json!({
+        "repository": repo,
+        "branch": hex(&branch),
+        "branch_name": "main",
+        "head": hex(&h1),
+        "pushed_by": null,
+        "seeded": true,
+        "revisions": [],
+        "revisions_truncated": false,
+        "on_default_branch": false,
+    });
     p.check(
-        &format!("[LB1{tag}] a granted repository registered by SQL, the fake holding branch main at H1 and no lock -> the bridge's first reconcile emits exactly one lorehub.branch_created at H1 and no lorehub.branch_pushed; the fake saw BranchList, Query and Subscribe for the repository, every bearer a service token accounts minted for {PROOF_LOREHUB_BRIDGE_CLIENT_ID} (iss {issuer}, aud {PROOF_LORE_AUDIENCE}, is_service_account)"),
+        &format!("[LB1{tag}] a granted repository registered by SQL, the fake holding branch main at H1 and no lock -> the bridge's first reconcile emits exactly one lorehub.branch_created at H1 and no lorehub.branch_pushed; the fake saw BranchList, Query, RepositoryGet and Subscribe for the repository, every bearer a service token accounts minted for {PROOF_LOREHUB_BRIDGE_CLIENT_ID} (iss {issuer}, aud {PROOF_LORE_AUDIENCE}, is_service_account)"),
         created.len() == 1
             && created[0].1 == want_created
             && pushed_early.is_empty()
-            && methods == ["BranchList", "Query", "Subscribe"]
+            && methods == ["BranchList", "Query", "RepositoryGet", "Subscribe"]
             && !tokens.is_empty()
             && tokens.iter().all(|(ok, _)| *ok),
         format!(
@@ -447,8 +740,17 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
             .context("read the lock row")?;
 
     let want_pushed = json!({
-        "repository": repo, "branch": hex(&branch), "branch_name": "main", "previous_head": hex(&h1), "head": hex(&h2),
-        "pushed_by": null, "revision_number": null, "first_push": false,
+        "repository": repo,
+        "branch": hex(&branch),
+        "branch_name": "main",
+        "previous_head": hex(&h1),
+        "head": hex(&h2),
+        "pushed_by": null,
+        "revision_number": null,
+        "first_push": false,
+        "revisions": [],
+        "revisions_truncated": true,
+        "on_default_branch": false,
     });
     let audit_pushed = audited(pool, "lorehub.branch_pushed", pushed.first()).await?;
     p.check(
@@ -580,3 +882,7 @@ pub(super) fn id(seed: &str) -> Vec<u8> {
 pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+#[cfg(test)]
+#[path = "lorehub_bridge_checks_tests.rs"]
+mod tests;
