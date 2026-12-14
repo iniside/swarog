@@ -1,0 +1,52 @@
+# Lore portal: Swarog schema-wave breakdown
+
+Date: 2026-12-14
+
+Source inventory: [2026-12-12-0000-lore-portal-mockup-inventory.md](2026-12-12-0000-lore-portal-mockup-inventory.md) and open `Portal mockup fidelity` items in `docs/todo/{lorehub,review,notifications,accounts,authz}.md`.
+
+Buckets A (visual) and B (portal-only) are closed. This note groups the remaining **Bucket C (Swarog backend)** work by whether it modifies existing Postgres tables (requiring `DROP` + boot fresh), adds new tables, or requires no schema change.
+
+## 1. Changes to existing tables (DROP + boot fresh)
+
+### A. `review` (`modules/review/src/lib.rs`)
+- `review.merge_requests`: add `merge_revision` column so History and Revision can link a merge commit to its MR (`!38`, `merge of !38 into main`).
+- `review.reviewers`: store the verdict comment (or link to it) so the merge box can quote the reviewer's comment on *Changes requested*.
+- `review.comments`: add `resolved_by_id` / `resolved_by_handle` for *Resolved by `<handle>`*.
+
+### B. `accounts` (`modules/accounts/src/lib.rs`)
+- `accounts.users`: editable free display name + display preference beside the permanent `Name#1234` handle (*Profile fields beyond the handle*, owner decision 2026-12-12).
+- `accounts.token_families`: session/device metadata (`user_agent`, `ip`, `last_used_at` / kind) for the Profile *Devices and CLI sessions* panel and own-session revoke ops.
+
+### C. `notifications` (`modules/notifications/src/lib.rs`)
+- `notifications.messages`: fields for `merged` row details (*into `<branch>`*, *as `rev:...`*).
+- Optional cleanup in the same DROP: drop `DEFAULT now()` from `notifications.messages.created_at` (`docs/todo/notifications.md`).
+
+### D. `lorehub` (`modules/lorehub/src/lib.rs`)
+- No existing `lorehub` table needs alteration for the portal (`lorehub.locks` already has `path`, `owner`, `locked_at`; `lorehub.repositories` already has `description`, `default_branch`).
+- Optional non-portal cleanup if `lorehub` is ever dropped: `actor_kind` on `lorehub.events` (`docs/todo/lorehub.md`).
+
+## 2. New tables (additive DDL)
+
+- **`review`**:
+  - MR timeline events table (pushes, reviewer changes, verdicts, close/reopen).
+  - Revision comments table (line and file comments on a revision outside an MR; owner decision 2026-12-12; module ownership confirmed in the plan).
+  - *(Deferred)*: MR unsubscriptions.
+- **`accounts` (+ `authz`)**:
+  - Personal Access Tokens (PAT) — roadmap Step 5d, for the Profile page.
+- **`lorehub` / `notifications`**:
+  - Pinned repositories per user (sidebar sub-items + Home *Pinned repositories*).
+  - Ask-to-release lock requests (so `notifications` can pair `lorehub.lock_changed` with the requester).
+
+## 3. Bucket C items requiring NO schema change (later wave)
+
+- `review`: `review.create` requires `write`, `reviewers` on `review.list` rows, `label` / `target_branch` / text filters on `review.list`, filtered per-repo open counts, `@` mentions in MR descriptions (`create`/`edit`).
+- `lorehub` (+ `review`): `Denied` state + reader-callable maintainers/lead lookup, `lorehub.locks` path/owner filters + All/Mine/Stale counts + `STALE_LOCK_DAYS`, `lorehub.list` caller `Access` + `my_locks`, *Recent activity* over `lorehub.events`, *Contained in* over `Revisions::merged_heads`, public author names for anonymous visitors, repository description edit.
+- `notifications`: expose retention days on `Page`.
+- `accounts`: Device approval templates/User-Agent parsing, self-registration switch, Add member prefix suggestions.
+- Portal Merge (v0.15.0 worker) and Initial file on repository create.
+
+## Planned rollout order
+
+1. **A. `review`** — existing table changes + additive `review` tables.
+2. **B. `accounts`** — `users` display name + `token_families` device/session metadata + own-sessions ops (+ PAT if scoped in).
+3. **C. `notifications` + `lorehub` new tables** — `messages` merged details, ask-to-release, pins.
