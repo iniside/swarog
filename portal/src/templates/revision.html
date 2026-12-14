@@ -13,7 +13,7 @@
         <div class="grow">
           <div class="dim small mono">rev:{{ number }}</div>
           <h1>{{ headline }}</h1>
-          <div class="row muted" style="gap: 8px; font-size: 13px"><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ initials }}</span>{{ author }}</span><span>committed {{ committed }}</span>{% if merge %}<span class="dim">·</span><span>merge</span>{% endif %}</div>
+          <div class="row muted" style="gap: 8px; font-size: 13px"><span class="user-cell"><span class="avatar" style="width: 20px; height: 20px; font-size: 9px">{{ initials }}</span>{{ author }}</span><span>committed {{ committed }}</span>{% if merge_request %}<span class="dim">·</span><span>merge of <a class="mr-id" href="{{ merge_request.href }}">!{{ merge_request.number }}</a> into <span class="ref">{{ merge_request.target }}</span></span>{% elif merge %}<span class="dim">·</span><span>merge</span>{% endif %}</div>
         </div>
         <a class="btn" href="{{ browse }}">Browse files at this revision</a>
         <button class="btn" type="button" data-copy="{{ id }}">Copy id</button>

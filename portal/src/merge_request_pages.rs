@@ -160,6 +160,7 @@ pub(crate) struct Thread {
     pub(crate) root_id: String,
     replies: Vec<Comment>,
     resolved: bool,
+    resolved_by_handle: String,
     answerable: bool,
     reply: String,
 }
@@ -315,6 +316,7 @@ fn threads(comments: &[ReviewComment], open: bool, kept: &Kept, repo_href: &str,
                 root_id: comment.id.clone(),
                 replies: Vec::new(),
                 resolved: comment.resolved,
+                resolved_by_handle: if comment.resolved { comment.resolved_by_handle.clone() } else { String::new() },
                 answerable: open && !comment.resolved,
                 reply,
             });
@@ -330,6 +332,7 @@ fn threads(comments: &[ReviewComment], open: bool, kept: &Kept, repo_href: &str,
                     root_id: comment.thread_root.clone(),
                     replies: vec![shown],
                     resolved: false,
+                    resolved_by_handle: String::new(),
                     answerable: false,
                     reply: String::new(),
                 });

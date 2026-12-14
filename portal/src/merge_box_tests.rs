@@ -146,6 +146,7 @@ fn open() -> MergeRequest {
         closed_by_handle: String::new(),
         closed_at: String::new(),
         merged_by_handle: String::new(),
+        merge_revision: String::new(),
         comment_count: 0,
     }
 }
@@ -235,6 +236,7 @@ fn reviewer(handle: &str, state: &str) -> Reviewer {
         reviewed_at: String::new(),
         rounds: 1,
         current: true,
+        verdict_comment: String::new(),
     }
 }
 
@@ -350,4 +352,46 @@ fn a_closed_merge_request_says_its_source_branch_still_exists_only_when_it_was_r
     assert!(shown.source_exists);
     let gone = Ends { source: None, ..ends("feature", "main") };
     assert!(!merge_box(&closed(), &gone, &[], &Gate::default(), "", None, "/r", |at| at.to_string()).source_exists);
+}
+
+#[test]
+fn current_changes_requested_reviewers_carry_verdict_comments_and_stale_ones_do_not() {
+    let mut with_comment = reviewer("jonas.l", "changes_requested");
+    with_comment.verdict_comment = "  Alert state never times out.  ".to_string();
+    let mut stale_comment = reviewer("old.rev", "changes_requested");
+    stale_comment.current = false;
+    stale_comment.verdict_comment = "Ignored old comment".to_string();
+    let mut purged_with_comment = reviewer("", "changes_requested");
+    purged_with_comment.verdict_comment = "Purged note".to_string();
+    let reviewers = [with_comment, stale_comment, purged_with_comment];
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &reviewers, &Gate::default(), "", Some(reads), "/r", |at| at.to_string());
+    let json = serde_json::to_value(&shown).unwrap();
+    assert_eq!(json["kind"], "changes");
+    assert_eq!(json["changes_quoted"], true);
+    assert_eq!(
+        json["change_requests"],
+        serde_json::json!([
+            { "handle": "jonas.l", "comment": "Alert state never times out." },
+            { "handle": "A reviewer", "comment": "Purged note" },
+        ])
+    );
+
+    let plain = reviewer("bob", "changes_requested");
+    let reads = Reads { mergeability: Mergeability::Clean, kinds: Vec::new(), locks: None };
+    let shown = merge_box(&open(), &ends("feature", "main"), &[plain], &Gate::default(), "", Some(reads), "/r", |at| at.to_string());
+    let json = serde_json::to_value(&shown).unwrap();
+    assert_eq!(json["changes_quoted"], false);
+    assert_eq!(json["change_requests"], serde_json::json!([{ "handle": "bob", "comment": "" }]));
+}
+
+#[test]
+fn a_merged_box_prefers_merge_revision_over_source_head() {
+    let mut mr = open();
+    mr.state = "merged".to_string();
+    mr.source_head = "a".repeat(64);
+    mr.merge_revision = "b".repeat(64);
+    let shown = merge_box(&mr, &ends("feature", "main"), &[], &Gate::default(), "", None, "/r", |at| at.to_string());
+    assert_eq!(shown.revision_short, "bbbbbbb");
+    assert_eq!(shown.revision.as_deref(), Some("/r/rev/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
 }

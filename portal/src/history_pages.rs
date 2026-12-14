@@ -15,13 +15,15 @@ use axum::{Extension, Router};
 use futures::stream::{self, StreamExt as _};
 use lore_wire::lore::model::v1::{Address, Branch};
 use lore_wire::lore::thin_client::v1::Revision;
+use lore_wire::urc::model::Revision as ListedRevision;
 use serde::Deserialize;
 use tonic::codegen::Bytes;
 
+use crate::branch_names;
 use crate::branch_switch::{open_on, refused, view_at, Opening};
 use crate::browse_pages::{failed, now_ms, open, page, signed_in, COUNT_BUDGET};
 use crate::cursor_trail::trail_of;
-use crate::gateway::review::ListFilter;
+use crate::gateway::review::{ListFilter, MergeRevisionRef, MAX_MERGE_REVISIONS};
 use crate::gateway::REVIEW_PAGE;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Divergence, HistoryQuery, RevisionRef};
@@ -29,8 +31,8 @@ use crate::lore::RepositoryId;
 use crate::pages;
 use crate::read_budget;
 use crate::pages_history::{
-    self, BranchCounts, BranchInput, BranchesInput, HistoryInput, OpenSources, Read, RevisionInput, SourceOf, BRANCH_PAGE,
-    DIFF_TIME, MAX_DIFFS,
+    self, BranchCounts, BranchInput, BranchesInput, HistoryInput, MergedRequest, OpenSources, Read, RevisionInput,
+    SourceOf, BRANCH_PAGE, DIFF_TIME, MAX_DIFFS,
 };
 use crate::session::Session;
 use crate::Portal;
@@ -123,7 +125,12 @@ async fn history(
             })
             .await?;
         let authors = listed.revisions.iter().map(|r| r.created_by.as_str());
-        let names = opened.accounts(&portal, session.as_deref()).await.names(authors).await;
+        let accounts = opened.accounts(&portal, session.as_deref()).await;
+        let repository = RepositoryId::parse(&id).map(|id| id.hex()).unwrap_or_default();
+        let (names, merges) = tokio::join!(
+            accounts.names(authors),
+            merge_revisions(&portal, session.as_deref(), &repository, &listed.revisions),
+        );
         let path = params.path.as_deref().filter(|p| !p.is_empty());
         let route = path.map_or_else(|| "/history".to_string(), |p| format!("/history?path={}", pages::encode_path(p)));
         Ok::<_, Opening>(pages_history::history(HistoryInput {
@@ -135,6 +142,7 @@ async fn history(
             trail: &trail,
             path,
             names: &names,
+            merges: &merges,
             now_ms: now_ms(),
         }))
     }
@@ -195,7 +203,12 @@ async fn revision(
             })
             .collect();
         let accounts = opened.accounts(&portal, session.as_deref()).await;
-        let ((reads, late), names) = tokio::join!(gather(pairs, deadline), accounts.names([revision.created_by.as_str()]));
+        let repository = RepositoryId::parse(&id).map(|id| id.hex()).unwrap_or_default();
+        let ((reads, late), names, merge_request) = tokio::join!(
+            gather(pairs, deadline),
+            accounts.names([revision.created_by.as_str()]),
+            merge_revision_of(&portal, session.as_deref(), &opened, &repository, &revision, deadline),
+        );
         if late {
             read_budget::late("the diffs of the revision's files", READS_TIME);
         }
@@ -212,6 +225,7 @@ async fn revision(
                 deadline: std::time::Instant::now() + DIFF_TIME,
                 known: &known,
                 names: &names,
+                merge_request,
                 now_ms: now_ms(),
             })
         });
@@ -222,6 +236,70 @@ async fn revision(
         Ok(model) => page(&portal, "revision.html", &model),
         Err(error) => failed(&portal, session.as_deref(), &error).await,
     }
+}
+
+async fn merge_revisions(
+    portal: &Portal,
+    session: Option<&Session>,
+    hex: &str,
+    revisions: &[ListedRevision],
+) -> HashMap<String, MergeRevisionRef> {
+    let Some(session) = session else {
+        return HashMap::new();
+    };
+    let signatures: Vec<String> = revisions
+        .iter()
+        .filter(|r| r.parent_other.is_some())
+        .map(|r| pages_history::hex(&r.id))
+        .filter(|s| s.len() == 64)
+        .take(MAX_MERGE_REVISIONS)
+        .collect();
+    if signatures.is_empty() {
+        return HashMap::new();
+    }
+    let token = session.login.lock().await.access_token.clone();
+    let review = portal.gateway.review(&token);
+    let found = read_budget::within(
+        READS_TIME,
+        "the merge requests of the history",
+        review.by_merge_revisions(hex, &signatures),
+    )
+    .await;
+    found
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.revision.to_ascii_lowercase(), r))
+        .collect()
+}
+
+async fn merge_revision_of(
+    portal: &Portal,
+    session: Option<&Session>,
+    opened: &crate::browse_pages::Opened<'_>,
+    repo_hex: &str,
+    revision: &Revision,
+    deadline: tokio::time::Instant,
+) -> Option<MergedRequest> {
+    let session = session.filter(|_| revision.parent_other.is_some())?;
+    let sig = pages_history::hex(&revision.signature);
+    if sig.len() != 64 {
+        return None;
+    }
+    let token = session.login.lock().await.access_token.clone();
+    let review = portal.gateway.review(&token);
+    let found = read_budget::by(
+        deadline,
+        "the merge request of this revision",
+        review.by_merge_revisions(repo_hex, std::slice::from_ref(&sig)),
+    )
+    .await?;
+    let matched = found.into_iter().find(|r| r.revision.eq_ignore_ascii_case(&sig))?;
+    let mut names = branch_names::names(&opened.branches.entries);
+    if !names.contains_key(&matched.target_branch) && opened.branches.cut {
+        branch_names::name_past_the_cut(&opened.repo, &mut names, [matched.target_branch.as_str()]).await;
+    }
+    let target = branch_names::name_in(Some(&names), &matched.target_branch);
+    Some(MergedRequest { id: matched.merge_request_id, number: matched.number, target })
 }
 
 /// The open merge requests of repository `hex` by source branch ([`OpenSources`]): one `review.list` page of the open

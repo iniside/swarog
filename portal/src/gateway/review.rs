@@ -37,6 +37,8 @@ pub(crate) struct MergeRequest {
     pub(crate) closed_by_handle: String,
     pub(crate) closed_at: String,
     pub(crate) merged_by_handle: String,
+    #[serde(default)]
+    pub(crate) merge_revision: String,
     pub(crate) comment_count: i64,
 }
 
@@ -76,6 +78,8 @@ pub(crate) struct Reviewer {
     /// The latest verdict is at the merge request's current source head.
     #[serde(default)]
     pub(crate) current: bool,
+    #[serde(default)]
+    pub(crate) verdict_comment: String,
 }
 
 /// A comment (`reviewapi::ReviewComment`): `thread_root` empty on a top-level comment, `file` empty on one
@@ -93,6 +97,8 @@ pub(crate) struct ReviewComment {
     pub(crate) thread_root: String,
     #[serde(deserialize_with = "flag")]
     pub(crate) resolved: bool,
+    #[serde(default)]
+    pub(crate) resolved_by_handle: String,
     pub(crate) created_at: String,
 }
 
@@ -150,6 +156,18 @@ pub(crate) struct RepositoryCount {
     pub(crate) repository: String,
     pub(crate) open: i64,
 }
+
+/// A merge request matched to a target-branch merge revision (`reviewapi::MergeRevisionRef`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct MergeRevisionRef {
+    pub(crate) revision: String,
+    pub(crate) merge_request_id: String,
+    pub(crate) number: i64,
+    pub(crate) target_branch: String,
+}
+
+/// `reviewapi::MAX_MERGE_REVISIONS`: the most revision signatures one `review.byMergeRevisions` call names.
+pub(crate) const MAX_MERGE_REVISIONS: usize = 50;
 
 /// `reviewapi::MAX_COUNTED_REPOSITORIES`: the most repository ids one `review.openCounts` call names.
 pub(crate) const MAX_COUNTED_REPOSITORIES: usize = 1_000;
@@ -350,5 +368,11 @@ impl Review<'_> {
     /// Reopens `id` (`review.reopen`).
     pub(crate) async fn reopen(&self, id: &str) -> Result<MergeRequest, OpError> {
         self.call(&merge_request_path(id, "reopen")?, &serde_json::json!({})).await
+    }
+
+    /// Merge requests in `repository` whose `merge_revision` is in `revisions` (`review.byMergeRevisions`).
+    pub(crate) async fn by_merge_revisions(&self, repository: &str, revisions: &[String]) -> Result<Vec<MergeRevisionRef>, OpError> {
+        let path = format!("review/repositories/{}/merge-revisions", super::encode_segment(repository)?);
+        self.call(&path, &serde_json::json!({ "revisions": revisions })).await
     }
 }

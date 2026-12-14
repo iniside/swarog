@@ -8,7 +8,9 @@ use serde_json::json;
 use tonic::codegen::Bytes;
 
 use super::inbox::{InboxFilter, Notification};
-use super::review::{ListFilter, MergeRequestPage, NewComment, NewMergeRequest, StateCounts, ViewedFile};
+use super::review::{
+    ListFilter, MergeRequestPage, MergeRevisionRef, NewComment, NewMergeRequest, StateCounts, ViewedFile,
+};
 use super::{Gateway, OpError};
 use crate::auth::Timeouts;
 use crate::config;
@@ -191,7 +193,9 @@ async fn each_review_op_sends_its_path_and_body_as_the_user_and_the_next_read_sh
     assert!(!view.merge_request.draft && view.merge_request.description == "Second pass", "{view:?}");
     assert_eq!((view.approvals, view.merge_request.comment_count, view.comments.len()), (1, 3, 3));
     assert!(view.comments[0].resolved && view.comments[0].line == 3 && view.comments[0].side == "new");
+    assert_eq!(view.comments[0].resolved_by_handle, "Ann#1234");
     assert_eq!((view.comments[2].body.as_str(), view.comments[2].author_handle.as_str()), ("Ship it", "Bob#5678"));
+    assert_eq!(approval.verdict_comment, "Ship it");
     assert_eq!(view.comments[0].author_handle, "Ann#1234");
     assert_eq!(review.close(id).await.unwrap().state, "closed");
     let filter = ListFilter { repository: "r1", state: "closed", ..ListFilter::default() };
@@ -290,6 +294,7 @@ async fn every_review_op(gateway: &Gateway, id: &str) -> Vec<(&'static str, Resu
         ("viewed_files", review.viewed_files(id, "", 0).await.map(drop)),
         ("close", review.close(id).await.map(drop)),
         ("reopen", review.reopen(id).await.map(drop)),
+        ("by_merge_revisions", review.by_merge_revisions("00000000000000000000000000000000", &[]).await.map(drop)),
     ]
 }
 
@@ -308,7 +313,7 @@ async fn each_refusing_status_of_every_review_op_is_its_error_and_no_error_names
     for (status, expected) in cases {
         fake.state.lock().unwrap().status = Some((status, "REASON".to_string()));
         let answers = every_review_op(&gateway, MISSING).await;
-        assert_eq!(answers.len(), 13);
+        assert_eq!(answers.len(), 14);
         for (op, answer) in answers {
             let error = answer.unwrap_err();
             assert!(expected(&error), "{op} {status}: {error:?}");
@@ -316,7 +321,7 @@ async fn each_refusing_status_of_every_review_op_is_its_error_and_no_error_names
             assert!(!text.contains(API_KEY) && !text.contains(BEARER), "{text}");
         }
     }
-    assert_eq!(fake.calls().len(), 7 * 13, "a refused op is called once, never retried");
+    assert_eq!(fake.calls().len(), 7 * 14, "a refused op is called once, never retried");
 }
 
 #[tokio::test]
@@ -352,6 +357,34 @@ async fn the_review_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     let error = review.create(&NewMergeRequest { target_branch: &upper, ..again }).await.unwrap_err();
     assert!(matches!(&error, OpError::Invalid(text) if text == "target_branch must be 32 lowercase hex characters"), "{error:?}");
     assert!(matches!(review.reopen(&open).await, Err(OpError::Conflict(_))));
+}
+
+#[tokio::test]
+async fn by_merge_revisions_returns_matched_refs_and_enforces_validation_and_unreadable() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let review = gateway.review(BEARER);
+    let repo = "0123456789abcdef0123456789abcdef";
+    let rev1 = "1".repeat(64);
+    let rev2 = "2".repeat(64);
+    let id1 = {
+        let mut state = fake.state.lock().unwrap();
+        let mut mr = state.reviews.add(repo, A, MAIN, "merged one", "user-ann", "merged");
+        mr["merge_revision"] = json!(rev1);
+        *state.reviews.merge_requests.last_mut().unwrap() = mr.clone();
+        mr["id"].as_str().unwrap().to_string()
+    };
+
+    let found = review.by_merge_revisions(repo, &[rev2.clone(), rev1.clone()]).await.unwrap();
+    assert_eq!(
+        found,
+        [MergeRevisionRef { revision: rev1.clone(), merge_request_id: id1, number: 1, target_branch: MAIN.to_string() }]
+    );
+    assert!(matches!(review.by_merge_revisions("bad", std::slice::from_ref(&rev1)).await, Err(OpError::Invalid(_))));
+    assert!(matches!(review.by_merge_revisions(repo, &["bad".to_string()]).await, Err(OpError::Invalid(_))));
+    let over: Vec<String> = (0..51).map(|i| format!("{i:064x}")).collect();
+    assert!(matches!(review.by_merge_revisions(repo, &over).await, Err(OpError::Invalid(_))));
+    fake.state.lock().unwrap().reviews.unreadable = vec![repo.to_string()];
+    assert!(matches!(review.by_merge_revisions(repo, &[rev1]).await, Err(OpError::NotFound)));
 }
 
 #[tokio::test]

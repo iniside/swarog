@@ -19,7 +19,7 @@
 {% endblock %}
 {% macro show_thread(thread) %}
           <div class="thread{% if thread.resolved %} resolved{% endif %}" style="max-width: none">
-            {%- if thread.resolved %}<div class="thread-foot dim small" style="border-bottom: 1px solid var(--border)">Resolved</div>{% endif %}
+            {%- if thread.resolved %}<div class="thread-foot dim small" style="border-bottom: 1px solid var(--border)">Resolved{% if thread.resolved_by_handle %} by {{ thread.resolved_by_handle }}{% endif %}</div>{% endif %}
             {%- if thread.root %}
             <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ thread.root.initials }}</span><div><div class="h"><b>{{ thread.root.author }}</b> · {{ thread.root.when }}{% if thread.root.file %} · on <span class="mono">{{ thread.root.file }}</span>{% if thread.root.line %} line {{ thread.root.line }}{% endif %}{% endif %}</div><div class="md">{{ thread.root.body | safe }}</div></div></div>
             {%- endif %}

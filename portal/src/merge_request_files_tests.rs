@@ -741,3 +741,45 @@ async fn a_diff_side_that_cannot_be_read_marks_the_page_partial() {
     assert!(!body.contains("The changes could not be read right now"), "the diff itself was read: {body}");
     assert!(body.contains(crate::browse_pages::tests::STALE), "an unread side is partial: {body}");
 }
+
+#[tokio::test]
+async fn resolved_threads_on_files_show_resolver_handle_or_fall_back_to_resolved() {
+    let f = setup().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        let comments = state.reviews.comments.entry(f.mine.clone()).or_default();
+        comments.push(json!({
+            "id": "00000000-0000-4000-9000-000000000001",
+            "author_id": USER_ID,
+            "author_handle": HANDLE,
+            "body": "Named resolver",
+            "file": "src/a.txt",
+            "line": 10,
+            "side": "new",
+            "revision": sig_hex(5),
+            "thread_root": "",
+            "resolved": 1,
+            "resolved_by_handle": BOB_HANDLE,
+            "created_at": NOW,
+        }));
+        comments.push(json!({
+            "id": "00000000-0000-4000-9000-000000000002",
+            "author_id": USER_ID,
+            "author_handle": HANDLE,
+            "body": "Purged resolver",
+            "file": "src/a.txt",
+            "line": 0,
+            "side": "",
+            "revision": sig_hex(5),
+            "thread_root": "",
+            "resolved": 1,
+            "resolved_by_handle": "",
+            "created_at": NOW,
+        }));
+    }
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(after_row(&body, "L10 new").contains("Resolved by Bob#5678</div>"), "{body}");
+    let file_level = above(&body, "file-level");
+    assert!(file_level.contains("Resolved</div>") && !file_level.contains("Resolved by"), "{file_level}");
+}

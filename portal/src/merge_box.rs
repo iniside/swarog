@@ -225,6 +225,12 @@ struct Line {
     note: bool,
 }
 
+#[derive(Serialize)]
+struct ChangeRequest {
+    handle: String,
+    comment: String,
+}
+
 /// The box as the template draws it; `kind` picks its head: `merged`, `closed`, `draft`, `conflicts`,
 /// `changes`, `blocked`, `unknown`, `locked` or `ready`.
 #[derive(Serialize)]
@@ -253,6 +259,8 @@ pub(crate) struct MergeBox {
     /// "merged despite changes requested by <handle>: <reason>" while an override is active, else empty.
     overridden: String,
     changes: Vec<String>,
+    change_requests: Vec<ChangeRequest>,
+    changes_quoted: bool,
     /// The `locked` head's detail naming who holds the locks; empty when no lock shown names its holder.
     locked_detail: String,
     locks: Option<Check>,
@@ -431,6 +439,16 @@ pub(crate) fn merge_box(
             .collect()
     };
     let (approved, stale, changes) = (handles("approved", true), handles("approved", false), handles("changes_requested", true));
+    let change_requests: Vec<ChangeRequest> = reviewers
+        .iter()
+        .filter(|r| r.state == "changes_requested" && r.current)
+        .filter(|r| !r.handle.is_empty() || !r.verdict_comment.trim().is_empty())
+        .map(|r| ChangeRequest {
+            handle: if r.handle.is_empty() { "A reviewer".to_string() } else { r.handle.clone() },
+            comment: r.verdict_comment.trim().to_string(),
+        })
+        .collect();
+    let changes_quoted = change_requests.iter().any(|c| !c.comment.is_empty());
     let pending: Vec<String> = reviewers
         .iter()
         .filter(|r| !matches!(r.state.as_str(), "approved" | "changes_requested"))
@@ -460,6 +478,8 @@ pub(crate) fn merge_box(
         blockers: if gate.allowed { Vec::new() } else { gate.blockers.clone() },
         overridden: overridden.unwrap_or_default(),
         changes,
+        change_requests,
+        changes_quoted,
         locked_detail: String::new(),
         locks: None,
         held: Vec::new(),
@@ -473,9 +493,10 @@ pub(crate) fn merge_box(
             (shown.kind, shown.icon) = ("merged", "merged");
             shown.by = mr.merged_by_handle.clone();
             shown.when = when(&mr.merged_at);
-            if unhex(&mr.source_head).is_some() {
-                shown.revision = Some(format!("{repo_href}/rev/{}", encode_path(&mr.source_head)));
-                shown.revision_short = mr.source_head.chars().take(7).collect();
+            let rev = if mr.merge_revision.is_empty() { &mr.source_head } else { &mr.merge_revision };
+            if unhex(rev).is_some() {
+                shown.revision = Some(format!("{repo_href}/rev/{}", encode_path(rev)));
+                shown.revision_short = rev.chars().take(7).collect();
             }
             return shown;
         }

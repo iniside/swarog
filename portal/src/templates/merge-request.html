@@ -61,7 +61,7 @@
           {%- endif %}
           {%- for thread in threads %}
           <div class="thread{% if thread.resolved %} resolved{% endif %}" style="max-width: none">
-            {%- if thread.resolved %}<div class="thread-foot dim small" style="border-bottom: 1px solid var(--border)">Resolved{% if thread.root and thread.root.file %} · <span class="mono">{{ thread.root.file }}</span>{% endif %}</div>{% endif %}
+            {%- if thread.resolved %}<div class="thread-foot dim small" style="border-bottom: 1px solid var(--border)">Resolved{% if thread.resolved_by_handle %} by {{ thread.resolved_by_handle }}{% endif %}{% if thread.root and thread.root.file %} · <span class="mono">{{ thread.root.file }}</span>{% endif %}</div>{% endif %}
             {%- if thread.root %}
             <div class="cmt"><span class="avatar" style="width: 24px; height: 24px; font-size: 11px">{{ thread.root.initials }}</span><div><div class="h"><b>{{ thread.root.author }}</b> · {{ thread.root.when }}{% if thread.root.file %} · on <span class="mono">{{ thread.root.file }}</span>{% if thread.root.line %} line {{ thread.root.line }}{% endif %}{% endif %}</div><div class="md">{{ thread.root.body | safe }}</div></div></div>
             {%- endif %}
@@ -99,7 +99,7 @@
               {%- elif merge.kind == "conflicts" %}
               <div class="mbox-title">Conflicts with <span class="ref">{{ merge.target }}</span></div><div class="mbox-detail">{{ merge.both_sides }} Bring <span class="ref">{{ merge.target }}</span> into the source branch with the Lore client, resolve them and push again.</div>
               {%- elif merge.kind == "changes" %}
-              <div class="mbox-title">Changes requested</div><div class="mbox-detail">{% if merge.changes %}{{ merge.changes | join(", ") }} requested changes.{% else %}A reviewer requested changes.{% endif %}</div>
+              <div class="mbox-title">Changes requested</div><div class="mbox-detail">{% if merge.changes_quoted %}{% for cr in merge.change_requests %}{% if not loop.first %} {% endif %}{{ cr.handle }} requested changes{% if cr.comment %}: “{{ cr.comment }}”{% else %}.{% endif %}{% endfor %}{% elif merge.changes %}{{ merge.changes | join(", ") }} requested changes.{% else %}A reviewer requested changes.{% endif %}</div>
               {%- elif merge.kind == "blocked" %}
               <div class="mbox-title">Not ready to merge</div><div class="mbox-detail">{% if merge.stale and not merge.approved %}Not approved at this revision: {{ merge.stale | join(", ") }} approved an older revision.{% else %}{{ merge.blockers | join(" ") }}{% endif %}</div>
               {%- elif merge.kind == "unknown" %}

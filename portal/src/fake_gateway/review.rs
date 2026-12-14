@@ -156,6 +156,7 @@ impl Reviews {
             "closed_by_handle": if state == "closed" { handle.as_str() } else { "" },
             "closed_at": if state == "closed" { NOW } else { "" },
             "merged_by_handle": "",
+            "merge_revision": "",
             "comment_count": 0,
         });
         self.merge_requests.push(merge_request.clone());
@@ -223,8 +224,10 @@ impl Reviews {
             if reviewers.iter().any(|r| r["user_id"] == user_id.as_str()) {
                 return Err((INVALID, "a reviewer is named twice"));
             }
-            let state = before.iter().find(|r| r["user_id"] == user_id.as_str()).map_or("requested".into(), |r| r["state"].clone());
-            reviewers.push(json!({ "user_id": user_id, "handle": handle, "state": state }));
+            let prev = before.iter().find(|r| r["user_id"] == user_id.as_str());
+            let state = prev.map_or("requested".into(), |r| r["state"].clone());
+            let verdict_comment = prev.and_then(|r| r.get("verdict_comment")).cloned().unwrap_or_else(|| json!(""));
+            reviewers.push(json!({ "user_id": user_id, "handle": handle, "state": state, "verdict_comment": verdict_comment }));
         }
         Ok(reviewers)
     }
@@ -388,6 +391,7 @@ impl Reviews {
             "revision": text(body, "revision"),
             "thread_root": root,
             "resolved": 0,
+            "resolved_by_handle": "",
             "created_at": NOW,
         });
         let comments = self.comments.entry(id.to_string()).or_default();
@@ -406,7 +410,12 @@ impl Reviews {
         }
         let comment_id = comment_id.to_ascii_lowercase();
         self.open(id)?;
-        self.thread_root(id, &comment_id)?["resolved"] = json!(1);
+        let handle = self.handle_of(&self.caller_id);
+        let root = self.thread_root(id, &comment_id)?;
+        if root["resolved"] != 1 {
+            root["resolved"] = json!(1);
+            root["resolved_by_handle"] = json!(handle);
+        }
         Ok(StatusCode::NO_CONTENT.into_response())
     }
 
@@ -429,6 +438,7 @@ impl Reviews {
         let reviewer = json!({
             "user_id": caller, "handle": self.handle_of(&caller), "state": state,
             "reviewed_head": source_head, "reviewed_at": "", "rounds": 1, "current": true,
+            "verdict_comment": text(body, "body"),
         });
         let reviewers = self.reviewers.entry(id.to_string()).or_default();
         match reviewers.iter_mut().find(|r| r["user_id"] == caller.as_str()) {
@@ -487,6 +497,45 @@ impl Reviews {
             .collect();
         let (items, next_cursor) = page(rows, body)?;
         Ok(Json(json!({ "items": items, "next_cursor": next_cursor })).into_response())
+    }
+
+    fn by_merge_revisions(&self, repository: &str, body: &Value) -> Answer {
+        if !is_lore_id(repository) {
+            return Err((INVALID, "repository must be 32 lowercase hex characters"));
+        }
+        let revisions = texts(body, "revisions");
+        if revisions.len() > 50 {
+            return Err((INVALID, "at most 50 revisions"));
+        }
+        if revisions.iter().any(|r| !is_revision(r)) {
+            return Err((INVALID, "revision must be 64 lowercase hex characters"));
+        }
+        if self.unreadable.iter().any(|r| r == repository) {
+            return Err((StatusCode::NOT_FOUND, ""));
+        }
+        let mut matches: Vec<&Value> = self
+            .merge_requests
+            .iter()
+            .filter(|m| {
+                m["repository"] == repository
+                    && m["merge_revision"]
+                        .as_str()
+                        .is_some_and(|rev| !rev.is_empty() && revisions.iter().any(|wanted| wanted == rev))
+            })
+            .collect();
+        matches.sort_by_key(|m| m["number"].as_i64().unwrap_or(0));
+        let refs: Vec<Value> = matches
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "revision": m["merge_revision"],
+                    "merge_request_id": m["id"],
+                    "number": m["number"],
+                    "target_branch": m["target_branch"],
+                })
+            })
+            .collect();
+        Ok(Json(json!(refs)).into_response())
     }
 
     /// One of the ops on merge request `id`, by the last segment of its path.
@@ -577,6 +626,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/merge-requests/open-counts", post(open_counts))
         .route("/review/repositories/{id}/rules/get", post(rules))
         .route("/review/repositories/{id}/rules", post(set_rules))
+        .route("/review/repositories/{id}/merge-revisions", post(by_merge_revisions))
         .route("/review/merge-requests/{id}/{op}", post(on))
         .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
 }
@@ -688,4 +738,17 @@ async fn viewed_files(
         return fault;
     }
     answer(fake.state.lock().unwrap().reviews.viewed_files(&id, &body))
+}
+
+async fn by_merge_revisions(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
+        return fault;
+    }
+    answer(fake.state.lock().unwrap().reviews.by_merge_revisions(&id, &body))
 }

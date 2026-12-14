@@ -3,21 +3,30 @@
 //! page over the route: the `?q=` filter, the All, Mine, Active and Stale segments with their counts, a head not read
 //! leaving the Active and Stale counts out, and the pager with its "Showing N of M" foot.
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use axum::http::StatusCode;
+use axum::body::{to_bytes, Body};
+use axum::extract::connect_info::MockConnectInfo;
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
 use lore_wire::lore::model::v1::{Branch, BranchPoint, RevisionIdentifier};
-use tonic::codegen::Bytes;
 use lore_wire::lore::thin_client::v1::Revision;
 use lore_wire::urc::model::Revision as ListedRevision;
+use tonic::codegen::Bytes;
+use tower::ServiceExt as _;
 
-use crate::browse_pages::tests::{lore, page as get_page, portal, portal_over, sig, REPO, STALE};
+use crate::auth::Timeouts;
+use crate::browse_pages::tests::{lore, portal, portal_over, sig, REPO, STALE};
+use crate::config;
 use crate::fake_gateway::FakeGateway;
-use crate::fake_issuer::{FakeIssuer, USER_ID};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::pages_history::hex;
+use crate::session::{random_token, Login, Session, SESSION_COOKIE};
+use crate::{router, Portal};
 
 use super::*;
 
@@ -522,4 +531,146 @@ async fn the_pager_shows_a_page_of_branches_at_a_time_and_says_how_many_of_how_m
     assert_eq!(branch_rows(&filtered)[0], format!("b{BRANCH_PAGE:03}"), "{filtered}");
     assert_eq!(pager(&filtered, "Previous").as_deref(), Some(format!("{base}?q=b").as_str()), "{filtered}");
     assert_eq!(pager(&filtered, "Next").as_deref(), Some(format!("{base}?q=b&from={}", 2 * BRANCH_PAGE).as_str()), "{filtered}");
+}
+
+fn full_sig(n: u8) -> Bytes {
+    Bytes::from(vec![n; 32])
+}
+
+fn merge_history_lore() -> (FakeLore, String) {
+    let fake = lore(Vec::new());
+    let mut state = fake.state.lock().unwrap();
+    state.public = state.repositories.clone();
+    let main_id = hex(&state.branches[0].id);
+    let branch_id = state.branches[0].id.clone();
+    state.branches[0].latest = full_sig(3);
+    let specs = [
+        (3u8, 3u64, Some(2u8), Some(9u8), "Merge !1"),
+        (2u8, 2u64, Some(1u8), Some(8u8), "Unmatched merge"),
+        (1u8, 1u64, None, None, "Initial"),
+    ];
+    for (n, number, parent_self, parent_other, msg) in specs {
+        let sig = full_sig(n);
+        let listed = ListedRevision {
+            id: sig.clone(),
+            commit_message: msg.to_string(),
+            parent_self: parent_self.map(full_sig),
+            parent_other: parent_other.map(full_sig),
+            number,
+            ..Default::default()
+        };
+        state.graph.insert(sig.to_vec(), listed);
+        let revision = Revision {
+            signature: sig,
+            identifier: Some(RevisionIdentifier { branch_id: branch_id.clone(), number }),
+            commit_message: msg.to_string(),
+            number,
+            parent_self: parent_self.map(|p| lore_wire::lore::thin_client::v1::revision::Parent { signature: full_sig(p), identifier: None }),
+            parent_other: parent_other.map(|p| lore_wire::lore::thin_client::v1::revision::Parent { signature: full_sig(p), identifier: None }),
+            ..Default::default()
+        };
+        state.revisions.insert(full_sig(n).to_vec(), revision);
+    }
+    drop(state);
+    (fake, main_id)
+}
+
+async fn get_page(app: &Router, path: &str, session: &str) -> (StatusCode, String) {
+    let mut request = Request::get(path);
+    if !session.is_empty() {
+        request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={session}"));
+    }
+    let response = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+async fn portal_over_public(issuer: &FakeIssuer, fake: &FakeLore, gateway: &FakeGateway) -> (Router, String) {
+    issuer.set_public(&[REPO]);
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.public = state.repositories.clone();
+    }
+    let addr = fake.serve(None).await;
+    let gateway = gateway.serve().await;
+    let mut vars = crate::tests::complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
+    vars.insert(config::GATEWAY_URL, format!("http://{gateway}"));
+    vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
+    vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
+    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let now = Instant::now();
+    let expires = now + Duration::from_secs(900);
+    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let id = random_token();
+    portal.sessions.insert(id.clone(), Session::new(USER_ID.to_string(), HANDLE.to_string(), login), expires, now);
+    let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
+    (app, id)
+}
+
+#[tokio::test]
+async fn history_and_revision_link_matched_merge_requests_skip_anonymous_and_mark_stale_on_error() {
+    let issuer = FakeIssuer::start().await;
+    let (fake, _) = merge_history_lore();
+    let gateway = FakeGateway::over(&fake);
+    let main_hex = hex(&fake.state.lock().unwrap().branches[0].id);
+    let padded_main = if main_hex.len() < 32 { format!("{:0<32}", main_hex) } else { main_hex };
+    let mr_id = {
+        let state = gateway.state.lock().unwrap();
+        let main_branch_id = Bytes::from((0..16).map(|i| u8::from_str_radix(&padded_main[i * 2..i * 2 + 2], 16).unwrap()).collect::<Vec<_>>());
+        drop(state);
+        fake.state.lock().unwrap().branches[0].id = main_branch_id;
+        let mut state = gateway.state.lock().unwrap();
+        let src = "b".repeat(32);
+        let mut mr = state.reviews.add(REPO, &src, &padded_main, "Add fog", USER_ID, "merged");
+        mr["merge_revision"] = serde_json::json!(hex(&full_sig(3)));
+        *state.reviews.merge_requests.last_mut().unwrap() = mr.clone();
+        mr["id"].as_str().unwrap().to_string()
+    };
+    let (app, session) = portal_over_public(&issuer, &fake, &gateway).await;
+    let r = format!("/r/{REPO}");
+
+    let (status, body) = get_page(&app, &format!("{r}/history"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(STALE), "{body}");
+    let mr_link = format!(r#"<a class="mr-id" href="&#x2f;r&#x2f;{REPO}&#x2f;mr&#x2f;{mr_id}">!1</a>"#);
+    assert!(body.contains(&mr_link), "{body}");
+    assert_eq!(body.matches("· merge").count(), 1, "unmatched merge row keeps fallback: {body}");
+
+    let (status, body) = get_page(&app, &format!("{r}/rev/{}", hex(&full_sig(3))), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(STALE), "{body}");
+    assert!(body.contains(&format!(r#"<span>merge of {mr_link} into <span class="ref">main</span></span>"#)), "{body}");
+    assert!(!body.contains(&padded_main), "branch name shown, never id: {body}");
+
+    let (status, body) = get_page(&app, &format!("{r}/rev/{}", hex(&full_sig(2))), &session).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains(STALE), "unmatched merge revision is an answer: {body}");
+    assert!(body.contains("<span>merge</span>"), "{body}");
+
+    let calls_before = gateway.calls().into_iter().filter(|c| c.path.ends_with("/merge-revisions")).count();
+    let (status, anon_history) = get_page(&app, &format!("{r}/history"), "").await;
+    assert_eq!(status, StatusCode::OK, "{anon_history}");
+    assert_eq!(anon_history.matches("· merge").count(), 2, "{anon_history}");
+    let (status, anon_rev) = get_page(&app, &format!("{r}/rev/{}", hex(&full_sig(3))), "").await;
+    assert_eq!(status, StatusCode::OK, "{anon_rev}");
+    assert!(anon_rev.contains("<span>merge</span>"), "{anon_rev}");
+    let calls_after = gateway.calls().into_iter().filter(|c| c.path.ends_with("/merge-revisions")).count();
+    assert_eq!(calls_after, calls_before, "anonymous visitors skip by_merge_revisions");
+
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        state.review_status_when = Some(|body| body.get("revisions").is_some());
+    }
+    let (status, stale_history) = get_page(&app, &format!("{r}/history"), &session).await;
+    assert_eq!(status, StatusCode::OK, "{stale_history}");
+    assert!(stale_history.contains(STALE), "failed by_merge_revisions marks history stale: {stale_history}");
+    assert_eq!(stale_history.matches("· merge").count(), 2, "{stale_history}");
+    let (status, stale_rev) = get_page(&app, &format!("{r}/rev/{}", hex(&full_sig(3))), &session).await;
+    assert_eq!(status, StatusCode::OK, "{stale_rev}");
+    assert!(stale_rev.contains(STALE), "failed by_merge_revisions marks revision stale: {stale_rev}");
+    assert!(stale_rev.contains("<span>merge</span>"), "{stale_rev}");
 }

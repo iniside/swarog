@@ -11,7 +11,7 @@ use tonic::codegen::Bytes;
 
 use super::*;
 use crate::pages_history;
-use crate::lore::history::{Count, LinkChange};
+use crate::lore::history::{Count, Divergence, LinkChange};
 use crate::lore::{Listing, RepositoryId};
 use crate::views::Views;
 
@@ -109,6 +109,7 @@ fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
         trail: &[],
         path: Some("Content/<Maps>"),
         names: &AUTHORS,
+        merges: &HashMap::new(),
         now_ms: NOW,
     });
     let page = render("history.html", &page);
@@ -136,6 +137,7 @@ fn the_history_page_groups_by_day_marks_head_and_merge_and_escapes() {
         trail: &[],
         path: None,
         names: &Names::default(),
+        merges: &HashMap::new(),
         now_ms: NOW,
     });
     let page = render("history.html", &empty);
@@ -156,6 +158,7 @@ fn newer_goes_back_one_page_through_the_trail_and_older_carries_the_trail_on() {
         trail: &trail,
         path: None,
         names: &Names::default(),
+        merges: &HashMap::new(),
         now_ms: NOW,
     });
     let page = render("history.html", &page);
@@ -172,6 +175,7 @@ fn newer_goes_back_one_page_through_the_trail_and_older_carries_the_trail_on() {
         trail: &[],
         path: None,
         names: &Names::default(),
+        merges: &HashMap::new(),
         now_ms: NOW,
     });
     let page = render("history.html", &first);
@@ -195,6 +199,7 @@ fn the_pager_links_keep_the_branch_after_the_trail() {
         trail: &trail,
         path: None,
         names: &Names::default(),
+        merges: &HashMap::new(),
         now_ms: NOW,
     });
     let page = render("history.html", &page);
@@ -218,6 +223,7 @@ fn the_trail_keeps_only_its_last_cursors_and_newer_then_reaches_the_first_page()
         trail: &full,
         path: None,
         names: &Names::default(),
+        merges: &HashMap::new(),
         now_ms: NOW,
     });
     let page = render("history.html", &page);
@@ -242,6 +248,7 @@ fn the_trail_keeps_only_its_last_cursors_and_newer_then_reaches_the_first_page()
         trail: &[],
         path: None,
         names: &Names::default(),
+        merges: &HashMap::new(),
         now_ms: NOW,
     });
     let page = render("history.html", &page);
@@ -271,7 +278,7 @@ fn revision_input<'a>(
     known: &'a [ListedRepository],
 ) -> RevisionInput<'a> {
     let deadline = Instant::now() + Duration::from_secs(3600);
-    RevisionInput { user: user(), repo: view(), revision, diff, reads, late: false, deadline, known, names: &AUTHORS, now_ms: NOW }
+    RevisionInput { user: user(), repo: view(), revision, diff, reads, late: false, deadline, known, names: &AUTHORS, merge_request: None, now_ms: NOW }
 }
 
 #[test]
@@ -697,4 +704,47 @@ fn a_file_whose_line_endings_changed_shows_only_its_real_edit_and_says_the_endin
     let reads = vec![(text("a\r\nb\r\n"), text("a\r\nB\r\n"))];
     let page = render("revision.html", &pages_history::revision(revision_input(&revision, Some(&diff), reads, &[])));
     assert!(!page.contains("Line endings changed"), "same endings, no note: {page}");
+}
+
+#[test]
+fn matched_merge_revisions_link_the_merge_request_on_history_and_revision_pages() {
+    let mut matched = listed(9, 41, "marta.k", "Merge !38", NOW - 3_600_000);
+    matched.parent_other = Some(Bytes::from_static(b"other"));
+    let mut unmatched = listed(8, 40, "marta.k", "Unmatched merge", NOW - 7_200_000);
+    unmatched.parent_other = Some(Bytes::from_static(b"other"));
+    let revisions = vec![matched, unmatched];
+    let merges = HashMap::from([(
+        "09090909".to_string(),
+        MergeRevisionRef {
+            revision: "09090909".to_string(),
+            merge_request_id: "mr-38".to_string(),
+            number: 38,
+            target_branch: "main".to_string(),
+        },
+    )]);
+    let page = render(
+        "history.html",
+        &history(HistoryInput {
+            user: user(),
+            repo: view(),
+            revisions: &revisions,
+            more: false,
+            from: None,
+            trail: &[],
+            path: None,
+            names: &AUTHORS,
+            merges: &merges,
+            now_ms: NOW,
+        }),
+    );
+    let mr_link = format!(r#"<a class="mr-id" href="{}/mr/mr-38">!38</a>"#, href());
+    assert!(page.contains(&mr_link), "{page}");
+    assert_eq!(page.matches("· merge").count(), 1, "only the unmatched merge row keeps the fallback: {page}");
+
+    let revision = the_revision();
+    let mut input = revision_input(&revision, None, Vec::new(), &[]);
+    input.merge_request = Some(MergedRequest { id: "mr-38".to_string(), number: 38, target: "release/<0.9>".to_string() });
+    let page = render("revision.html", &pages_history::revision(input));
+    assert!(page.contains(&format!(r#"<span>merge of {mr_link} into <span class="ref">release/&lt;0.9&gt;</span></span>"#)), "{page}");
+    assert!(!page.contains("<span>merge</span>"), "{page}");
 }

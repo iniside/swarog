@@ -33,6 +33,7 @@ mod merge_request_new;
 mod merge_request_revisions;
 mod notifications_pages;
 mod pages;
+mod pages_branches;
 mod pages_history;
 mod read_budget;
 mod reasons;
