@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Swarog (profile-lore) and the Lore portal natively behind Caddy on a
+# Installs Swarog (profile-lorehub) and the Lore portal natively behind Caddy on a
 # Linux host, for a loreserver that runs elsewhere.
 #
 #   sudo scripts/lore-install.sh [--swarog-domain d] [--lore-domain d]
@@ -212,7 +212,7 @@ swarog_ports_free_for_caddy 80 443 || exit 1
 # Build before touching the system, so a failed build changes nothing. The server
 # is its own invocation so its fixed profile does not unify with the tools.
 swarog_pin_toolchain || exit 1
-cargo build --release --locked -p server --no-default-features --features profile-lore
+cargo build --release --locked -p server --no-default-features --features profile-lorehub
 cargo build --release --locked -p portal -p adminctl -p accountsctl -p authzctl -p apikeysctl
 
 # PostgreSQL 14+ (the lore bridge's leader lock needs it), through the built tool.
@@ -258,7 +258,7 @@ with_swarog_env() {
 # The server. bridge.env is regenerated below once the bridge client is granted,
 # so a stale one (a client from a wiped database) never holds up this boot.
 rm -f "$bridge_env"
-swarog_service_unit "Swarog game backend (monolith, profile-lore)" "$env_file" "$bridge_env" "$bin/server" \
+swarog_service_unit "Swarog game backend (monolith, profile-lorehub)" "$env_file" "$bridge_env" "$bin/server" \
   "postgresql.service" >"$unit_dir/swarog.service.new"
 chmod 644 "$unit_dir/swarog.service.new"
 mv -f "$unit_dir/swarog.service.new" "$unit_dir/swarog.service"

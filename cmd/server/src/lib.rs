@@ -87,7 +87,7 @@ pub fn modules(
         #[cfg(feature = "party")]
         Box::new(party::Party::new()), // user parties: schema "party", lease-bound memberships, consumes accounts' Directory capability
         Box::new(authz::Authz::new()), // resource authorization: schema "authz", wire-only catalog + grant writes, consumes accounts' Directory and ClientDirectory capabilities
-        #[cfg(feature = "lore")]
+        #[cfg(feature = "lorehub")]
         Box::new(lorehub::Lore::new()), // Lore repositories: schema "lore", declares the lore resource kind with authz
         #[cfg(feature = "review")]
         Box::new(review::Review::new()), // merge requests on Lore branches: schema "review", consumes authz, lore and accounts capabilities

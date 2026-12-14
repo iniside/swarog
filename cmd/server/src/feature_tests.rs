@@ -28,9 +28,9 @@ macro_rules! feature_states {
 
 fn feature_states() -> Vec<(&'static str, bool)> {
     feature_states![
-        "default", "profile-full", "profile-lore", "profile-game", "config", "characters",
+        "default", "profile-full", "profile-lorehub", "profile-game", "config", "characters",
         "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications",
-        "mail", "friends", "groups", "storage", "party", "lore", "review", "tracker", "webui",
+        "mail", "friends", "groups", "storage", "party", "lorehub", "review", "tracker", "webui",
     ]
 }
 

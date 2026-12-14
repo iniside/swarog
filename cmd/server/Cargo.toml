@@ -33,9 +33,9 @@ path = "src/main.rs"
 [features]
 default = ["profile-full"]
 # desc: every module and the dev demo SPA (the default build)
-profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lore", "review", "tracker", "webui"]
+profile-full = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party", "lorehub", "review", "tracker", "webui"]
 # desc: a Lore server: repositories, merge-request review, the project tracker, review notifications and the audit ledger
-profile-lore = ["lore", "review", "tracker", "audit", "notifications"]
+profile-lorehub = ["lorehub", "review", "tracker", "audit", "notifications"]
 # desc: a game backend: every game module, the audit ledger and mail, no Lore
 profile-game = ["config", "characters", "inventory", "audit", "rating", "match", "leaderboard", "wallet", "notifications", "mail", "friends", "groups", "storage", "party"]
 config = ["dep:config"]
@@ -52,8 +52,8 @@ friends = ["dep:friends"]
 groups = ["dep:groups"]
 storage = ["dep:storage"]
 party = ["dep:party"]
-lore = ["dep:lorehub"]
-review = ["dep:review", "lore"]
+lorehub = ["dep:lorehub"]
+review = ["dep:review", "lorehub"]
 tracker = ["dep:tracker"]
 webui = ["dep:webui"]
 

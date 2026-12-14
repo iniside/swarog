@@ -5,7 +5,7 @@
 #                             [--self-signed] [--admin <name>]
 #
 #   <host>            the public IP or DNS name clients dial (required)
-#   --profile <name>  build a profile from cmd/server/Cargo.toml (profile-lore, ...)
+#   --profile <name>  build a profile from cmd/server/Cargo.toml (profile-lorehub, ...)
 #   --modules a,b,c   build these modules (and what they require) on top of the base
 #                     (neither: the selection /etc/swarog/swarog.env records, else a
 #                     prompt on a terminal, else profile-full)

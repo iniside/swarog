@@ -57,7 +57,7 @@ fi
 if [ "$(id -u)" = 0 ]; then
   echo "skip: running as root, the non-root refusal is not testable here"
 else
-  run 203.0.113.7 --profile profile-lore
+  run 203.0.113.7 --profile profile-lorehub
   if [ "$rc" = 1 ] && grep -q 'must run as root' <<<"$out"; then
     pass "a non-root run is refused before it touches anything"
   else

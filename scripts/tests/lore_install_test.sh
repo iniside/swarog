@@ -167,7 +167,7 @@ LORE_RESOURCE_TEMPLATE=https://swarog.example/lore/repo/{id}
 LORE_ROOT_DOMAINS=swarog.example,159.69.137.186
 LORE_CLONE_HOST=159.69.137.186
 ADMIN_DEPLOYMENT_NAME=swarog.example
-SWAROG_FEATURES=profile-lore"
+SWAROG_FEATURES=profile-lorehub"
 expect "swarog.env values" "$(grep -v '^ACCOUNTS_SIGNING_KEK=' "$f")" "$want_values"
 kek=""
 swarog_env_get kek "$f" ACCOUNTS_SIGNING_KEK

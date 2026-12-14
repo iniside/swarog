@@ -27,18 +27,18 @@ base="metrics admin gateway accounts apikeys scheduler authz"
 modules_of() { sed -n 's/^modules=//p' <<<"$out"; }
 features_of() { sed -n 's/^features=//p' <<<"$out"; }
 
-run_modules --profile profile-lore
-if [ "$rc" = 0 ] && [ "$(features_of)" = profile-lore ] \
-  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lore review tracker audit notifications")" ]; then
-  pass "profile-lore resolves to base + lore, review, tracker, audit, notifications"
+run_modules --profile profile-lorehub
+if [ "$rc" = 0 ] && [ "$(features_of)" = profile-lorehub ] \
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lorehub review tracker audit notifications")" ]; then
+  pass "profile-lorehub resolves to base + lorehub, review, tracker, audit, notifications"
 else
-  fail "profile-lore: rc=$rc out=$out err=$err"
+  fail "profile-lorehub: rc=$rc out=$out err=$err"
 fi
 
 run_modules --modules review
-if [ "$rc" = 0 ] && [ "$(features_of)" = "lore,review" ] \
-  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lore review")" ]; then
-  pass "--modules review pulls in lore (and base authz)"
+if [ "$rc" = 0 ] && [ "$(features_of)" = "lorehub,review" ] \
+  && [ "$(sorted "$(modules_of)")" = "$(sorted "$base lorehub review")" ]; then
+  pass "--modules review pulls in lorehub (and base authz)"
 else
   fail "--modules review: rc=$rc out=$out err=$err"
 fi
@@ -60,13 +60,13 @@ fi
 
 run_modules --profile profile-game
 case " $(modules_of) " in
-  *" lore "*|*" review "*|*" webui "*) fail "profile-game holds lore, review or webui: $out" ;;
+  *" lorehub "*|*" review "*|*" webui "*) fail "profile-game holds lore, review or webui: $out" ;;
   *" mail "*) [ "$rc" = 0 ] && pass "profile-game: game modules and mail, no lore" || fail "profile-game rc=$rc" ;;
   *) fail "profile-game has no mail: $out" ;;
 esac
 
 run_modules --modules nope
-if [ "$rc" != 0 ] && [[ "$err" == *"unknown profile or module 'nope'"* ]] && [[ "$err" == *profile-lore* ]]; then
+if [ "$rc" != 0 ] && [[ "$err" == *"unknown profile or module 'nope'"* ]] && [[ "$err" == *profile-lorehub* ]]; then
   pass "an unknown module exits non-zero and lists the valid names"
 else
   fail "unknown module: rc=$rc err=$err"
@@ -83,10 +83,10 @@ fi
 toml="$root/cmd/server/Cargo.toml"
 sed 's/^audit = \["dep:audit"\]$/audit = ["dep:audit"] # trailing/' "$toml" >"$tmp/bad1.toml"
 sed '/^# desc: a Lore server/d' "$toml" >"$tmp/bad2.toml"
-sed 's/^review = \["dep:review", "lore"\]$/review = ["dep:review", "lorex"]/' "$toml" >"$tmp/bad3.toml"
+sed 's/^review = \["dep:review", "lorehub"\]$/review = ["dep:review", "lorex"]/' "$toml" >"$tmp/bad3.toml"
 for bad in bad1 bad2 bad3; do
   cmp -s "$toml" "$tmp/$bad.toml" && { fail "$bad: the sed did not change Cargo.toml (format drifted?)"; continue; }
-  run_modules --cargo-toml "$tmp/$bad.toml" --profile profile-lore
+  run_modules --cargo-toml "$tmp/$bad.toml" --profile profile-lorehub
   if [ "$rc" != 0 ]; then pass "$bad.toml is refused: $err"; else fail "$bad.toml accepted: $out"; fi
 done
 
@@ -125,7 +125,7 @@ else
   echo "skip: file mode (not enforced by this filesystem)"
 fi
 before="$(cat "$f")"
-log="$(swarog_env_write --target compose --file "$f" --host other --features profile-lore 2>&1)"
+log="$(swarog_env_write --target compose --file "$f" --host other --features profile-lorehub 2>&1)"
 if [ "$(cat "$f")" = "$before" ] && [[ "$log" == *"exists, left unchanged"* ]]; then
   pass "an existing env file is never overwritten"
 else
@@ -133,11 +133,11 @@ else
 fi
 
 f="$tmp/lore.env"
-swarog_env_write --target compose --file "$f" --host lore.example --features profile-lore >/dev/null 2>&1
-if grep -q '^LORE_LOGIN_AUDIENCE=' "$f" && ! grep -q '^MAIL_' "$f" && grep -qx 'SWAROG_FEATURES=profile-lore' "$f"; then
-  pass "profile-lore: LORE_LOGIN_AUDIENCE, no MAIL_*"
+swarog_env_write --target compose --file "$f" --host lore.example --features profile-lorehub >/dev/null 2>&1
+if grep -q '^LORE_LOGIN_AUDIENCE=' "$f" && ! grep -q '^MAIL_' "$f" && grep -qx 'SWAROG_FEATURES=profile-lorehub' "$f"; then
+  pass "profile-lorehub: LORE_LOGIN_AUDIENCE, no MAIL_*"
 else
-  fail "profile-lore env: $(keys_of "$f")"
+  fail "profile-lorehub env: $(keys_of "$f")"
 fi
 
 f="$tmp/game.env"
@@ -149,7 +149,7 @@ else
 fi
 
 f="$tmp/etc/swarog/swarog.env"
-swarog_env_write --target native --file "$f" --host 203.0.113.7 --features profile-lore >/dev/null 2>&1
+swarog_env_write --target native --file "$f" --host 203.0.113.7 --features profile-lorehub >/dev/null 2>&1
 native_keys="DATABASE_URL ACCOUNTS_SIGNING_KEK PORT CLIENT_EDGE_ADDR DATABASE_POOL_MAX_CONNECTIONS ACME_CACHE_DIR TLS_MODE TLS_CERT_PATH TLS_KEY_PATH ACCOUNTS_OIDC_ISSUER LORE_LOGIN_AUDIENCE SWAROG_FEATURES "
 swarog_env_db_password dbpw "$f" native
 swarog_env_get tlscert "$f" TLS_CERT_PATH
@@ -163,23 +163,23 @@ fi
 old="$tmp/old.env"
 printf 'SWAROG_DB_PASSWORD=x\nACCOUNTS_SIGNING_KEK=y\n' >"$old"
 swarog_env_check_features "$old" profile-full 2>/dev/null && pass "no SWAROG_FEATURES means profile-full" || fail "old .env refused for profile-full"
-if swarog_env_check_features "$old" profile-lore 2>"$tmp/err"; then
-  fail "old .env accepted profile-lore"
+if swarog_env_check_features "$old" profile-lorehub 2>"$tmp/err"; then
+  fail "old .env accepted profile-lorehub"
 else
   grep -q 'set SWAROG_FEATURES in' "$tmp/err" && pass "a different selection is refused with the edit instruction" || fail "refusal text: $(cat "$tmp/err")"
 fi
-swarog_env_check_features "$tmp/lore.env" "audit,lore,notifications,review,tracker" 2>/dev/null && pass "the same module set under another spelling passes" || fail "lore set spelled as modules refused"
+swarog_env_check_features "$tmp/lore.env" "audit,lorehub,notifications,review,tracker" 2>/dev/null && pass "the same module set under another spelling passes" || fail "lore set spelled as modules refused"
 swarog_env_check_features "$tmp/none.env" profile-game && pass "a missing env file passes the rule" || fail "missing file refused"
 
-swarog_select --recorded "lore,review" </dev/null
-[ "$SWAROG_FEATURES" = "lore,review" ] && pass "--recorded selects the recorded features" || fail "--recorded gave $SWAROG_FEATURES"
+swarog_select --recorded "lorehub,review" </dev/null
+[ "$SWAROG_FEATURES" = "lorehub,review" ] && pass "--recorded selects the recorded features" || fail "--recorded gave $SWAROG_FEATURES"
 
 # A file that appears between the existence check and the write (here created
 # by the url_host call that sits between them) fails the write: noclobber.
 f="$tmp/race.env"
 eval "orig_$(declare -f swarog_url_host)"
 swarog_url_host() { echo "planted" >"$f"; orig_swarog_url_host "$@"; }
-log="$(swarog_env_write --target compose --file "$f" --host r.example --features profile-lore 2>&1)"
+log="$(swarog_env_write --target compose --file "$f" --host r.example --features profile-lorehub 2>&1)"
 race_rc=$?
 eval "$(declare -f orig_swarog_url_host | sed '1s/orig_swarog_url_host/swarog_url_host/')"
 if [ "$race_rc" != 0 ] && [[ "$log" != *"wrote"* ]] && [ "$(cat "$f")" = planted ]; then
@@ -231,14 +231,14 @@ swarog_env_get recorded "$tmp/d1/.env" SWAROG_FEATURES
   && pass "docker-install: no flags, no .env, no TTY builds and records profile-full" \
   || fail "docker-install default: rc=$rc built=$built recorded=$recorded $(cat "$tmp/out")"
 
-run_install "$tmp/d2" --profile profile-lore
+run_install "$tmp/d2" --profile profile-lorehub
 swarog_env_get recorded "$tmp/d2/.env" SWAROG_FEATURES
-[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=profile-lore" ] && [ "$recorded" = profile-lore ] \
-  && pass "docker-install --profile profile-lore builds and records it" \
+[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=profile-lorehub" ] && [ "$recorded" = profile-lorehub ] \
+  && pass "docker-install --profile profile-lorehub builds and records it" \
   || fail "docker-install --profile: rc=$rc built=$built recorded=$recorded $(cat "$tmp/out")"
 
 run_install "$tmp/d2"
-[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=profile-lore" ] \
+[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=profile-lorehub" ] \
   && pass "docker-install re-run without flags builds the selection .env records" \
   || fail "docker-install re-run: rc=$rc built=$built $(cat "$tmp/out")"
 
@@ -248,7 +248,7 @@ run_install "$tmp/d2" --profile profile-game
   || fail "docker-install mismatch: rc=$rc built=$built $(cat "$tmp/out")"
 
 run_install "$tmp/d2" --modules review,tracker,audit,notifications
-[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=audit,notifications,lore,review,tracker" ] \
+[ "$rc" = 0 ] && [ "$built" = "build SWAROG_FEATURES=audit,notifications,lorehub,review,tracker" ] \
   && pass "docker-install --modules with the recorded module set builds its closure" \
   || fail "docker-install --modules: rc=$rc built=$built $(cat "$tmp/out")"
 

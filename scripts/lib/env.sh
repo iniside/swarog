@@ -89,8 +89,8 @@ swarog_env_write() {
   esac
   [ -n "$file" ] && [ -n "$host" ] && [ "$have_features" = 1 ] || { _swarog_err "swarog_env_write: --file, --host and --features are required"; return 1; }
   swarog_module_set set "$features" || return 1
-  local has_lore=0 has_mail=0
-  case " $set " in *" lore "*) has_lore=1 ;; esac
+  local has_lorehub=0 has_mail=0
+  case " $set " in *" lorehub "*) has_lorehub=1 ;; esac
   case " $set " in *" mail "*) has_mail=1 ;; esac
   if [ -e "$file" ]; then
     echo "${SWAROG_INSTALLER:-install}: $file exists, left unchanged"
@@ -128,7 +128,7 @@ swarog_env_write() {
         echo "TLS_KEY_PATH=/etc/swarog/tls/key.pem"
       fi
       echo "ACCOUNTS_OIDC_ISSUER=https://$url_host/accounts/oidc"
-      if [ "$has_lore" = 1 ]; then
+      if [ "$has_lorehub" = 1 ]; then
         echo "LORE_LOGIN_AUDIENCE=lore-cli"
       fi
       if [ "$has_mail" = 1 ]; then
@@ -219,7 +219,7 @@ swarog_proxied_lore_env() {
 
 # swarog_env_write_proxied --file <path> --swarog-domain <d> --lore-host <h>
 #   --database-url <url>
-# Writes the env file of a profile-lore monolith behind a reverse proxy on this
+# Writes the env file of a profile-lorehub monolith behind a reverse proxy on this
 # host (plain HTTP on 127.0.0.1:8080, the client edge on 127.0.0.1:9100, no TLS
 # keys) unless it exists. The signing KEK is generated here; the database URL is
 # taken as given (the database and role exist already).
@@ -262,7 +262,7 @@ swarog_env_write_proxied() {
       echo "CLIENT_EDGE_ADDR=127.0.0.1:9100"
       echo "TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128"
       swarog_proxied_lore_env "$swarog" "$lore_host"
-      echo "SWAROG_FEATURES=profile-lore"
+      echo "SWAROG_FEATURES=profile-lorehub"
     } >"$file" || exit 1
     chmod 600 "$file" || exit 1
   ) || { _swarog_err "writing $file failed"; return 1; }
