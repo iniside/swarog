@@ -96,6 +96,7 @@ pub reviewevents::Merged::author_id: alloc::string::String
 pub reviewevents::Merged::description: alloc::string::String
 pub reviewevents::Merged::into_default_branch: bool
 pub reviewevents::Merged::merge_request_id: alloc::string::String
+pub reviewevents::Merged::merge_revision: alloc::string::String
 pub reviewevents::Merged::merged_by_handle: alloc::string::String
 pub reviewevents::Merged::merged_by_id: core::option::Option<alloc::string::String>
 pub reviewevents::Merged::number: i64

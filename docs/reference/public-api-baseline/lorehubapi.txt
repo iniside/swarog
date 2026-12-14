@@ -824,6 +824,7 @@ impl core::marker::UnsafeUnpin for lorehubapi::Members
 impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::Members
 impl core::panic::unwind_safe::UnwindSafe for lorehubapi::Members
 pub struct lorehubapi::MergedHeads
+pub lorehubapi::MergedHeads::matches: alloc::vec::Vec<lorehubapi::MergedMatch>
 pub lorehubapi::MergedHeads::merged: alloc::vec::Vec<alloc::string::String>
 pub lorehubapi::MergedHeads::truncated: bool
 impl core::clone::Clone for lorehubapi::MergedHeads
@@ -846,6 +847,29 @@ impl core::marker::Unpin for lorehubapi::MergedHeads
 impl core::marker::UnsafeUnpin for lorehubapi::MergedHeads
 impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::MergedHeads
 impl core::panic::unwind_safe::UnwindSafe for lorehubapi::MergedHeads
+pub struct lorehubapi::MergedMatch
+pub lorehubapi::MergedMatch::merge_revision: alloc::string::String
+pub lorehubapi::MergedMatch::source_head: alloc::string::String
+impl core::clone::Clone for lorehubapi::MergedMatch
+pub fn lorehubapi::MergedMatch::clone(&self) -> Self
+impl core::cmp::Eq for lorehubapi::MergedMatch
+impl core::cmp::PartialEq for lorehubapi::MergedMatch
+pub fn lorehubapi::MergedMatch::eq(&self, &Self) -> bool
+impl core::fmt::Debug for lorehubapi::MergedMatch
+pub fn lorehubapi::MergedMatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubapi::MergedMatch
+impl serde_core::ser::Serialize for lorehubapi::MergedMatch
+pub fn lorehubapi::MergedMatch::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::MergedMatch
+pub fn lorehubapi::MergedMatch::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::MergedMatch
+impl core::marker::Freeze for lorehubapi::MergedMatch
+impl core::marker::Send for lorehubapi::MergedMatch
+impl core::marker::Sync for lorehubapi::MergedMatch
+impl core::marker::Unpin for lorehubapi::MergedMatch
+impl core::marker::UnsafeUnpin for lorehubapi::MergedMatch
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::MergedMatch
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::MergedMatch
 pub struct lorehubapi::Repository
 pub lorehubapi::Repository::actions: alloc::vec::Vec<alloc::string::String>
 pub lorehubapi::Repository::default_branch: core::option::Option<alloc::string::String>

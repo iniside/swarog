@@ -58,6 +58,7 @@ mod oidc_discovery_checks;
 mod party_checks;
 mod pushws;
 mod review_checks;
+mod review_schema_checks;
 mod scheduler_admin_checks;
 mod storage_admin_checks;
 mod storage_checks;

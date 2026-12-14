@@ -209,6 +209,7 @@ payload topic=review.merged version=1 payload.author_id:string
 payload topic=review.merged version=1 payload.description:string
 payload topic=review.merged version=1 payload.into_default_branch:bool
 payload topic=review.merged version=1 payload.merge_request_id:string
+payload topic=review.merged version=1 payload.merge_revision:string
 payload topic=review.merged version=1 payload.merged_by_handle:string
 payload topic=review.merged version=1 payload.merged_by_id:null
 payload topic=review.merged version=1 payload.merged_by_id:string
@@ -342,8 +343,10 @@ rpc module=partyapi::user_rpc method=party.kick verb=POST path=/party/kick auth=
 rpc module=partyapi::user_rpc method=party.leave verb=POST path=/party/leave auth=User success=200 retry=Never
 rpc module=partyapi::user_rpc method=party.promote verb=POST path=/party/promote auth=User success=200 retry=Never
 rpc module=partyapi::user_rpc method=party.setReady verb=POST path=/party/set_ready auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.byMergeRevisions verb=POST path=/review/repositories/{repository}/merge-revisions auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.close verb=POST path=/review/merge-requests/{id}/close auth=User success=200 retry=Never
 rpc module=reviewapi::user_rpc method=review.comment verb=POST path=/review/merge-requests/{id}/comments auth=User success=201 retry=Never
+rpc module=reviewapi::user_rpc method=review.commentRevision verb=POST path=/review/repositories/{repository}/revisions/{revision}/comments auth=User success=201 retry=Never
 rpc module=reviewapi::user_rpc method=review.create verb=POST path=/review/merge-requests auth=User success=201 retry=Never
 rpc module=reviewapi::user_rpc method=review.edit verb=POST path=/review/merge-requests/{id}/edit auth=User success=200 retry=Never
 rpc module=reviewapi::user_rpc method=review.get verb=POST path=/review/merge-requests/{id}/get auth=User success=200 retry=OnceAfterReconnect
@@ -354,9 +357,11 @@ rpc module=reviewapi::user_rpc method=review.ready verb=POST path=/review/merge-
 rpc module=reviewapi::user_rpc method=review.reopen verb=POST path=/review/merge-requests/{id}/reopen auth=User success=200 retry=Never
 rpc module=reviewapi::user_rpc method=review.resolve verb=POST path=/review/merge-requests/{id}/resolve auth=User success=204 retry=Never
 rpc module=reviewapi::user_rpc method=review.review verb=POST path=/review/merge-requests/{id}/review auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.revisionComments verb=POST path=/review/repositories/{repository}/revisions/{revision}/comments/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.rules verb=POST path=/review/repositories/{id}/rules/get auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.setReviewers verb=POST path=/review/merge-requests/{id}/reviewers auth=User success=200 retry=Never
 rpc module=reviewapi::user_rpc method=review.setRules verb=POST path=/review/repositories/{id}/rules auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.timeline verb=POST path=/review/merge-requests/{merge_request_id}/timeline auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.viewed verb=POST path=/review/merge-requests/{id}/viewed auth=User success=204 retry=Never
 rpc module=reviewapi::user_rpc method=review.viewedFiles verb=POST path=/review/merge-requests/{id}/viewed/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=storageapi::user_rpc method=storage.delete verb=DELETE path=/storage/{collection}/{key} auth=User success=204 retry=Never
@@ -372,11 +377,22 @@ rpc module=trackerapi::items_rpc method=tracker.documentDecision verb=POST path=
 rpc module=trackerapi::items_rpc method=tracker.documentRevisions verb=POST path=/tracker/projects/{id}/documents/revisions auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.getDocument verb=POST path=/tracker/projects/{id}/documents/get auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.getItem verb=POST path=/tracker/items/{key}/get auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.itemComments verb=POST path=/tracker/items/{key}/comments/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.itemHistory verb=POST path=/tracker/items/{key}/history auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.itemLinks verb=POST path=/tracker/items/{key}/links/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.link verb=POST path=/tracker/items/{key}/link auth=User success=200 retry=Never
 rpc module=trackerapi::items_rpc method=tracker.listDocuments verb=POST path=/tracker/projects/{id}/documents/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.listItems verb=POST path=/tracker/projects/{id}/items/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.myClaims verb=POST path=/tracker/my-claims auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicCommits verb=POST path=/tracker/public/commits auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicDecisions verb=POST path=/tracker/public/projects/{id}/decisions auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicDocument verb=POST path=/tracker/public/projects/{id}/documents/get auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicDocumentRevisions verb=POST path=/tracker/public/projects/{id}/documents/revisions auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicDocuments verb=POST path=/tracker/public/projects/{id}/documents/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.publicItem verb=POST path=/tracker/public/items/{key}/get auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicItemComments verb=POST path=/tracker/public/items/{key}/comments/list auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicItemHistory verb=POST path=/tracker/public/items/{key}/history auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicItemLinks verb=POST path=/tracker/public/items/{key}/links/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.publicItems verb=POST path=/tracker/public/projects/{id}/items/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.ready verb=POST path=/tracker/projects/{id}/items/ready auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.recordDecision verb=POST path=/tracker/items/{key}/decision auth=User success=200 retry=Never
@@ -396,8 +412,12 @@ rpc module=trackerapi::user_rpc method=tracker.delete verb=POST path=/tracker/pr
 rpc module=trackerapi::user_rpc method=tracker.get verb=POST path=/tracker/projects/{id}/get auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.list verb=POST path=/tracker/projects/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.members verb=POST path=/tracker/projects/{id}/members/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.projectByRepository verb=POST path=/tracker/projects/by-repository auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.publicAreas verb=POST path=/tracker/public/projects/{id}/areas/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.publicProject verb=POST path=/tracker/public/projects/{id}/get auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.publicProjectByRepository verb=POST path=/tracker/public/projects/by-repository auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.publicProjects verb=POST path=/tracker/public/projects/list auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::user_rpc method=tracker.publicVocabulary verb=POST path=/tracker/public/vocabulary auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.removeMember verb=POST path=/tracker/projects/{id}/members/remove auth=User success=204 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.renameArea verb=POST path=/tracker/projects/{id}/areas/rename auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.setRepository verb=POST path=/tracker/projects/{id}/repository auth=User success=204 retry=Never
@@ -516,6 +536,8 @@ rpc-arg module=partyapi::user_rpc method=party.invite param=target_handle wire_k
 rpc-arg module=partyapi::user_rpc method=party.kick param=user_id wire_key=user_id source=body
 rpc-arg module=partyapi::user_rpc method=party.promote param=user_id wire_key=user_id source=body
 rpc-arg module=partyapi::user_rpc method=party.setReady param=state wire_key=state source=body
+rpc-arg module=reviewapi::user_rpc method=review.byMergeRevisions param=repository wire_key=repository source=path:repository
+rpc-arg module=reviewapi::user_rpc method=review.byMergeRevisions param=revisions wire_key=revisions source=body
 rpc-arg module=reviewapi::user_rpc method=review.close param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.comment param=body wire_key=body source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=file wire_key=file source=body
@@ -524,6 +546,13 @@ rpc-arg module=reviewapi::user_rpc method=review.comment param=merge_request_id 
 rpc-arg module=reviewapi::user_rpc method=review.comment param=revision wire_key=revision source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=side wire_key=side source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=thread_root wire_key=thread_root source=body
+rpc-arg module=reviewapi::user_rpc method=review.commentRevision param=body wire_key=body source=body
+rpc-arg module=reviewapi::user_rpc method=review.commentRevision param=file wire_key=file source=body
+rpc-arg module=reviewapi::user_rpc method=review.commentRevision param=line wire_key=line source=body
+rpc-arg module=reviewapi::user_rpc method=review.commentRevision param=repository wire_key=repository source=path:repository
+rpc-arg module=reviewapi::user_rpc method=review.commentRevision param=revision wire_key=revision source=path:revision
+rpc-arg module=reviewapi::user_rpc method=review.commentRevision param=side wire_key=side source=body
+rpc-arg module=reviewapi::user_rpc method=review.commentRevision param=thread_root wire_key=thread_root source=body
 rpc-arg module=reviewapi::user_rpc method=review.create param=description wire_key=description source=body
 rpc-arg module=reviewapi::user_rpc method=review.create param=draft wire_key=draft source=body
 rpc-arg module=reviewapi::user_rpc method=review.create param=labels wire_key=labels source=body
@@ -556,12 +585,19 @@ rpc-arg module=reviewapi::user_rpc method=review.review param=body wire_key=body
 rpc-arg module=reviewapi::user_rpc method=review.review param=head wire_key=head source=body
 rpc-arg module=reviewapi::user_rpc method=review.review param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.review param=verdict wire_key=verdict source=body
+rpc-arg module=reviewapi::user_rpc method=review.revisionComments param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.revisionComments param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::user_rpc method=review.revisionComments param=repository wire_key=repository source=path:repository
+rpc-arg module=reviewapi::user_rpc method=review.revisionComments param=revision wire_key=revision source=path:revision
 rpc-arg module=reviewapi::user_rpc method=review.rules param=repository wire_key=repository source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.setReviewers param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.setReviewers param=reviewers wire_key=reviewers source=body
 rpc-arg module=reviewapi::user_rpc method=review.setRules param=repository wire_key=repository source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.setRules param=revision wire_key=revision source=body
 rpc-arg module=reviewapi::user_rpc method=review.setRules param=rules wire_key=rules source=body
+rpc-arg module=reviewapi::user_rpc method=review.timeline param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.timeline param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::user_rpc method=review.timeline param=merge_request_id wire_key=merge_request_id source=path:merge_request_id
 rpc-arg module=reviewapi::user_rpc method=review.viewed param=file wire_key=file source=body
 rpc-arg module=reviewapi::user_rpc method=review.viewed param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.viewed param=revision wire_key=revision source=body
@@ -632,6 +668,15 @@ rpc-arg module=trackerapi::items_rpc method=tracker.documentRevisions param=slug
 rpc-arg module=trackerapi::items_rpc method=tracker.getDocument param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::items_rpc method=tracker.getDocument param=slug wire_key=slug source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.getItem param=key wire_key=key source=path:key
+rpc-arg module=trackerapi::items_rpc method=tracker.itemComments param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.itemComments param=key wire_key=key source=path:key
+rpc-arg module=trackerapi::items_rpc method=tracker.itemComments param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.itemHistory param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.itemHistory param=key wire_key=key source=path:key
+rpc-arg module=trackerapi::items_rpc method=tracker.itemHistory param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.itemLinks param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.itemLinks param=key wire_key=key source=path:key
+rpc-arg module=trackerapi::items_rpc method=tracker.itemLinks param=limit wire_key=limit source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.link param=key wire_key=key source=path:key
 rpc-arg module=trackerapi::items_rpc method=tracker.link param=kind wire_key=kind source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.link param=model wire_key=model source=body
@@ -650,7 +695,42 @@ rpc-arg module=trackerapi::items_rpc method=tracker.listItems param=project wire
 rpc-arg module=trackerapi::items_rpc method=tracker.listItems param=query wire_key=query source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.myClaims param=cursor wire_key=cursor source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.myClaims param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=agent_type wire_key=agent_type source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=item wire_key=item source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=kind wire_key=kind source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=model wire_key=model source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=plan wire_key=plan source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=project wire_key=project source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=pushed_by wire_key=pushed_by source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=repository wire_key=repository source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicCommits param=task wire_key=task source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDecisions param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDecisions param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDecisions param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDecisions param=query wire_key=query source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocument param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocument param=slug wire_key=slug source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocumentRevisions param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocumentRevisions param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocumentRevisions param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocumentRevisions param=slug wire_key=slug source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocuments param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocuments param=doc_type wire_key=doc_type source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocuments param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocuments param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::items_rpc method=tracker.publicDocuments param=query wire_key=query source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.publicItem param=key wire_key=key source=path:key
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemComments param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemComments param=key wire_key=key source=path:key
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemComments param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemHistory param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemHistory param=key wire_key=key source=path:key
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemHistory param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemLinks param=cursor wire_key=cursor source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemLinks param=key wire_key=key source=path:key
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemLinks param=limit wire_key=limit source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.publicItems param=cursor wire_key=cursor source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.publicItems param=fields wire_key=fields source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.publicItems param=limit wire_key=limit source=body
@@ -729,7 +809,10 @@ rpc-arg module=trackerapi::user_rpc method=tracker.get param=project wire_key=pr
 rpc-arg module=trackerapi::user_rpc method=tracker.list param=cursor wire_key=cursor source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.list param=limit wire_key=limit source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.members param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.projectByRepository param=repository wire_key=repository source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.publicAreas param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.publicProject param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.publicProjectByRepository param=repository wire_key=repository source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.publicProjects param=cursor wire_key=cursor source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.publicProjects param=limit wire_key=limit source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.removeMember param=project wire_key=project source=path:id
@@ -852,6 +935,7 @@ rpc-body module=partyapi::user_rpc method=party.kick body.user_id:string
 rpc-body module=partyapi::user_rpc method=party.leave body:object{}
 rpc-body module=partyapi::user_rpc method=party.promote body.user_id:string
 rpc-body module=partyapi::user_rpc method=party.setReady body.state:string
+rpc-body module=reviewapi::user_rpc method=review.byMergeRevisions body.revisions:array[]
 rpc-body module=reviewapi::user_rpc method=review.close body:object{}
 rpc-body module=reviewapi::user_rpc method=review.comment body.body:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.file:string
@@ -859,6 +943,11 @@ rpc-body module=reviewapi::user_rpc method=review.comment body.line:number
 rpc-body module=reviewapi::user_rpc method=review.comment body.revision:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.side:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.thread_root:string
+rpc-body module=reviewapi::user_rpc method=review.commentRevision body.body:string
+rpc-body module=reviewapi::user_rpc method=review.commentRevision body.file:string
+rpc-body module=reviewapi::user_rpc method=review.commentRevision body.line:number
+rpc-body module=reviewapi::user_rpc method=review.commentRevision body.side:string
+rpc-body module=reviewapi::user_rpc method=review.commentRevision body.thread_root:string
 rpc-body module=reviewapi::user_rpc method=review.create body.description:string
 rpc-body module=reviewapi::user_rpc method=review.create body.draft:number
 rpc-body module=reviewapi::user_rpc method=review.create body.labels:array[]
@@ -886,6 +975,8 @@ rpc-body module=reviewapi::user_rpc method=review.resolve body.comment_id:string
 rpc-body module=reviewapi::user_rpc method=review.review body.body:string
 rpc-body module=reviewapi::user_rpc method=review.review body.head:string
 rpc-body module=reviewapi::user_rpc method=review.review body.verdict:string
+rpc-body module=reviewapi::user_rpc method=review.revisionComments body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.revisionComments body.limit:number
 rpc-body module=reviewapi::user_rpc method=review.rules body:object{}
 rpc-body module=reviewapi::user_rpc method=review.setReviewers body.reviewers:array[]
 rpc-body module=reviewapi::user_rpc method=review.setRules body.revision:number
@@ -894,6 +985,8 @@ rpc-body module=reviewapi::user_rpc method=review.setRules body.rules.override_a
 rpc-body module=reviewapi::user_rpc method=review.setRules body.rules.review_required:bool
 rpc-body module=reviewapi::user_rpc method=review.setRules body.rules.revision:number
 rpc-body module=reviewapi::user_rpc method=review.setRules body.rules.round_limit:number
+rpc-body module=reviewapi::user_rpc method=review.timeline body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.timeline body.limit:number
 rpc-body module=reviewapi::user_rpc method=review.viewed body.file:string
 rpc-body module=reviewapi::user_rpc method=review.viewed body.revision:string
 rpc-body module=reviewapi::user_rpc method=review.viewed body.viewed:number
@@ -950,6 +1043,12 @@ rpc-body module=trackerapi::items_rpc method=tracker.documentRevisions body.limi
 rpc-body module=trackerapi::items_rpc method=tracker.documentRevisions body.slug:string
 rpc-body module=trackerapi::items_rpc method=tracker.getDocument body.slug:string
 rpc-body module=trackerapi::items_rpc method=tracker.getItem body:object{}
+rpc-body module=trackerapi::items_rpc method=tracker.itemComments body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.itemComments body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.itemHistory body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.itemHistory body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.itemLinks body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.itemLinks body.limit:number
 rpc-body module=trackerapi::items_rpc method=tracker.link body.kind:string
 rpc-body module=trackerapi::items_rpc method=tracker.link body.model:string
 rpc-body module=trackerapi::items_rpc method=tracker.link body.on_behalf_of:string
@@ -965,7 +1064,35 @@ rpc-body module=trackerapi::items_rpc method=tracker.listItems body.limit:number
 rpc-body module=trackerapi::items_rpc method=tracker.listItems body.query:string
 rpc-body module=trackerapi::items_rpc method=tracker.myClaims body.cursor:string
 rpc-body module=trackerapi::items_rpc method=tracker.myClaims body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.agent_type:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.item:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.kind:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.model:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.plan:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.project:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.pushed_by:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.repository:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicCommits body.task:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicDecisions body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicDecisions body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.publicDecisions body.query:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicDocument body.slug:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicDocumentRevisions body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicDocumentRevisions body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.publicDocumentRevisions body.slug:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicDocuments body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicDocuments body.doc_type:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicDocuments body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.publicDocuments body.query:string
 rpc-body module=trackerapi::items_rpc method=tracker.publicItem body:object{}
+rpc-body module=trackerapi::items_rpc method=tracker.publicItemComments body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicItemComments body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.publicItemHistory body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicItemHistory body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.publicItemLinks body.cursor:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicItemLinks body.limit:number
 rpc-body module=trackerapi::items_rpc method=tracker.publicItems body.cursor:string
 rpc-body module=trackerapi::items_rpc method=tracker.publicItems body.fields:array[]
 rpc-body module=trackerapi::items_rpc method=tracker.publicItems body.limit:number
@@ -1030,9 +1157,13 @@ rpc-body module=trackerapi::user_rpc method=tracker.get body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.list body.cursor:string
 rpc-body module=trackerapi::user_rpc method=tracker.list body.limit:number
 rpc-body module=trackerapi::user_rpc method=tracker.members body:object{}
+rpc-body module=trackerapi::user_rpc method=tracker.projectByRepository body.repository:string
+rpc-body module=trackerapi::user_rpc method=tracker.publicAreas body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.publicProject body:object{}
+rpc-body module=trackerapi::user_rpc method=tracker.publicProjectByRepository body.repository:string
 rpc-body module=trackerapi::user_rpc method=tracker.publicProjects body.cursor:string
 rpc-body module=trackerapi::user_rpc method=tracker.publicProjects body.limit:number
+rpc-body module=trackerapi::user_rpc method=tracker.publicVocabulary body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.removeMember body.shown_role:string
 rpc-body module=trackerapi::user_rpc method=tracker.removeMember body.user:string
 rpc-body module=trackerapi::user_rpc method=tracker.renameArea body.area:string
@@ -1151,8 +1282,10 @@ wire module=partyapi::user_rpc method=party.leave retry=Never
 wire module=partyapi::user_rpc method=party.promote retry=Never
 wire module=partyapi::user_rpc method=party.setReady retry=Never
 wire module=ratingapi::mmr_reader_rpc method=rating.mmr retry=OnceAfterReconnect
+wire module=reviewapi::user_rpc method=review.byMergeRevisions retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.close retry=Never
 wire module=reviewapi::user_rpc method=review.comment retry=Never
+wire module=reviewapi::user_rpc method=review.commentRevision retry=Never
 wire module=reviewapi::user_rpc method=review.create retry=Never
 wire module=reviewapi::user_rpc method=review.edit retry=Never
 wire module=reviewapi::user_rpc method=review.get retry=OnceAfterReconnect
@@ -1163,9 +1296,11 @@ wire module=reviewapi::user_rpc method=review.ready retry=Never
 wire module=reviewapi::user_rpc method=review.reopen retry=Never
 wire module=reviewapi::user_rpc method=review.resolve retry=Never
 wire module=reviewapi::user_rpc method=review.review retry=Never
+wire module=reviewapi::user_rpc method=review.revisionComments retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.rules retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.setReviewers retry=Never
 wire module=reviewapi::user_rpc method=review.setRules retry=Never
+wire module=reviewapi::user_rpc method=review.timeline retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.viewed retry=Never
 wire module=reviewapi::user_rpc method=review.viewedFiles retry=OnceAfterReconnect
 wire module=storageapi::user_rpc method=storage.delete retry=Never
@@ -1181,11 +1316,22 @@ wire module=trackerapi::items_rpc method=tracker.documentDecision retry=Never
 wire module=trackerapi::items_rpc method=tracker.documentRevisions retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.getDocument retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.getItem retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.itemComments retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.itemHistory retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.itemLinks retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.link retry=Never
 wire module=trackerapi::items_rpc method=tracker.listDocuments retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.listItems retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.myClaims retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicCommits retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicDecisions retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicDocument retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicDocumentRevisions retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicDocuments retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.publicItem retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicItemComments retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicItemHistory retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicItemLinks retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.publicItems retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.ready retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.recordDecision retry=Never
@@ -1205,8 +1351,12 @@ wire module=trackerapi::user_rpc method=tracker.delete retry=Never
 wire module=trackerapi::user_rpc method=tracker.get retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.list retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.members retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.projectByRepository retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.publicAreas retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.publicProject retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.publicProjectByRepository retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.publicProjects retry=OnceAfterReconnect
+wire module=trackerapi::user_rpc method=tracker.publicVocabulary retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.removeMember retry=Never
 wire module=trackerapi::user_rpc method=tracker.renameArea retry=Never
 wire module=trackerapi::user_rpc method=tracker.setRepository retry=Never

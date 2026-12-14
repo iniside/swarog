@@ -184,11 +184,12 @@ async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Deletes repository `repo`'s merge requests (their reviewers, comments and viewed files by
-/// cascade), merge checks and lorehub grants; nothing is emitted.
+/// Deletes repository `repo`'s merge requests (their reviewers, comments, timeline events and
+/// viewed files by cascade), revision comments, merge checks and lorehub grants; nothing is emitted.
 async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
     for sql in [
         "DELETE FROM review.merge_requests WHERE repository = $1",
+        "DELETE FROM review.revision_comments WHERE repository = $1",
         "DELETE FROM review.merge_checks WHERE repository = $1",
         "DELETE FROM authz.grants WHERE kind = 'lorehub' AND resource = $1",
     ] {
@@ -656,6 +657,28 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
             && old_read.as_deref() == Some("old"),
         format!("code={old_code} body={old_body} stored={new_side:?}/{old_side:?} read={new_read:?}/{old_read:?} gets={mr1_get_code}/{mr2_get_code}"),
     );
+    crate::review_schema_checks::assertions(
+        ctx,
+        p,
+        front,
+        tag,
+        crate::review_schema_checks::ReviewContext {
+            a: &a,
+            b: &b,
+            repo: &repo,
+            unread: &unread,
+            main_branch: &main,
+            s1: &s1.0,
+            s2: &s2.0,
+            m: &m.0,
+            mr1: &mr1,
+            mr1_number: mr1_body["number"].as_i64().unwrap_or(0),
+            mr2: &mr2,
+            hidden_mr: &hidden,
+            old_comment: &old_comment,
+        },
+    )
+    .await?;
     Ok(())
 }
 

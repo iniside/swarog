@@ -467,6 +467,114 @@ pub fn conformance_override_reason_rejected(len: usize) -> bool {
     outcome(|svc| async move { svc.override_review(user(), MERGE_REQUEST_ID.into(), revision(), "r".repeat(len)).await }, invalid)
 }
 
+#[doc(hidden)]
+pub fn conformance_by_merge_revisions_repository_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.by_merge_revisions(user(), hex(len), Vec::new()).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_by_merge_revisions_revision_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.by_merge_revisions(user(), id(), vec![hex(len)]).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_by_merge_revisions_revision_count_rejected(count: usize) -> bool {
+    let revisions: Vec<String> = (0..count).map(|i| format!("{i:0width$x}", width = reviewapi::REVISION_LEN)).collect();
+    outcome(|svc| async move { svc.by_merge_revisions(user(), id(), revisions).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_timeline_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.timeline(user(), hex(len), String::new(), 0).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_timeline_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.timeline(user(), MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_revision_comments_repository_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.revision_comments(user(), hex(len), revision(), String::new(), 0).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_revision_comments_revision_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.revision_comments(user(), id(), hex(len), String::new(), 0).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_revision_comments_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.revision_comments(user(), id(), revision(), hex(len), 0).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
+    })
+}
+
+struct CommentRevision {
+    repository: String,
+    revision: String,
+    body: String,
+    file: String,
+    thread_root: String,
+}
+
+impl Default for CommentRevision {
+    fn default() -> CommentRevision {
+        CommentRevision {
+            repository: id(),
+            revision: revision(),
+            body: "conformance".into(),
+            file: String::new(),
+            thread_root: String::new(),
+        }
+    }
+}
+
+fn comment_revision_refused(input: CommentRevision, refused: impl Fn(&Error) -> bool) -> bool {
+    outcome(|svc| async move {
+        svc.comment_revision(
+            user(),
+            input.repository,
+            input.revision,
+            input.body,
+            input.file,
+            0,
+            String::new(),
+            input.thread_root,
+        )
+        .await
+    }, refused)
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_revision_repository_rejected(len: usize) -> bool {
+    comment_revision_refused(CommentRevision { repository: hex(len), ..CommentRevision::default() }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_revision_revision_rejected(len: usize) -> bool {
+    comment_revision_refused(CommentRevision { revision: hex(len), ..CommentRevision::default() }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_revision_body_rejected(len: usize) -> bool {
+    comment_revision_refused(CommentRevision { body: "b".repeat(len), ..CommentRevision::default() }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_revision_file_rejected(len: usize) -> bool {
+    comment_revision_refused(CommentRevision { file: "f".repeat(len), ..CommentRevision::default() }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_revision_thread_root_rejected(len: usize) -> bool {
+    comment_revision_refused(CommentRevision { thread_root: hex(len), ..CommentRevision::default() }, |e| {
+        cap_verdict(e, id_over_cap("thread_root"))
+    })
+}
+
 /// `list` of a valid repository with authz unreachable; the conformance tool expects
 /// Unavailable.
 #[doc(hidden)]

@@ -1,6 +1,39 @@
 # cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
 pub mod reviewapi
 pub mod reviewapi::user_rpc
+pub struct reviewapi::user_rpc::ByMergeRevisionsRequest
+pub reviewapi::user_rpc::ByMergeRevisionsRequest::repository: alloc::string::String
+pub reviewapi::user_rpc::ByMergeRevisionsRequest::revisions: alloc::vec::Vec<alloc::string::String>
+impl core::default::Default for reviewapi::user_rpc::ByMergeRevisionsRequest
+pub fn reviewapi::user_rpc::ByMergeRevisionsRequest::default() -> Self
+impl serde_core::ser::Serialize for reviewapi::user_rpc::ByMergeRevisionsRequest
+pub fn reviewapi::user_rpc::ByMergeRevisionsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::user_rpc::ByMergeRevisionsRequest where reviewapi::user_rpc::ByMergeRevisionsRequest: core::default::Default
+pub fn reviewapi::user_rpc::ByMergeRevisionsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::user_rpc::ByMergeRevisionsRequest
+impl core::marker::Freeze for reviewapi::user_rpc::ByMergeRevisionsRequest
+impl core::marker::Send for reviewapi::user_rpc::ByMergeRevisionsRequest
+impl core::marker::Sync for reviewapi::user_rpc::ByMergeRevisionsRequest
+impl core::marker::Unpin for reviewapi::user_rpc::ByMergeRevisionsRequest
+impl core::marker::UnsafeUnpin for reviewapi::user_rpc::ByMergeRevisionsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::ByMergeRevisionsRequest
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::ByMergeRevisionsRequest
+pub struct reviewapi::user_rpc::ByMergeRevisionsResponse
+pub reviewapi::user_rpc::ByMergeRevisionsResponse::err: alloc::string::String
+pub reviewapi::user_rpc::ByMergeRevisionsResponse::status: opsapi::Status
+pub reviewapi::user_rpc::ByMergeRevisionsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for reviewapi::user_rpc::ByMergeRevisionsResponse
+pub fn reviewapi::user_rpc::ByMergeRevisionsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::user_rpc::ByMergeRevisionsResponse
+pub fn reviewapi::user_rpc::ByMergeRevisionsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::user_rpc::ByMergeRevisionsResponse
+impl core::marker::Freeze for reviewapi::user_rpc::ByMergeRevisionsResponse
+impl core::marker::Send for reviewapi::user_rpc::ByMergeRevisionsResponse
+impl core::marker::Sync for reviewapi::user_rpc::ByMergeRevisionsResponse
+impl core::marker::Unpin for reviewapi::user_rpc::ByMergeRevisionsResponse
+impl core::marker::UnsafeUnpin for reviewapi::user_rpc::ByMergeRevisionsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::ByMergeRevisionsResponse
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::ByMergeRevisionsResponse
 pub struct reviewapi::user_rpc::CloseRequest
 pub reviewapi::user_rpc::CloseRequest::merge_request_id: alloc::string::String
 impl core::default::Default for reviewapi::user_rpc::CloseRequest
@@ -71,6 +104,44 @@ impl core::marker::Unpin for reviewapi::user_rpc::CommentResponse
 impl core::marker::UnsafeUnpin for reviewapi::user_rpc::CommentResponse
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::CommentResponse
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::CommentResponse
+pub struct reviewapi::user_rpc::CommentRevisionRequest
+pub reviewapi::user_rpc::CommentRevisionRequest::body: alloc::string::String
+pub reviewapi::user_rpc::CommentRevisionRequest::file: alloc::string::String
+pub reviewapi::user_rpc::CommentRevisionRequest::line: i64
+pub reviewapi::user_rpc::CommentRevisionRequest::repository: alloc::string::String
+pub reviewapi::user_rpc::CommentRevisionRequest::revision: alloc::string::String
+pub reviewapi::user_rpc::CommentRevisionRequest::side: alloc::string::String
+pub reviewapi::user_rpc::CommentRevisionRequest::thread_root: alloc::string::String
+impl core::default::Default for reviewapi::user_rpc::CommentRevisionRequest
+pub fn reviewapi::user_rpc::CommentRevisionRequest::default() -> Self
+impl serde_core::ser::Serialize for reviewapi::user_rpc::CommentRevisionRequest
+pub fn reviewapi::user_rpc::CommentRevisionRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::user_rpc::CommentRevisionRequest where reviewapi::user_rpc::CommentRevisionRequest: core::default::Default
+pub fn reviewapi::user_rpc::CommentRevisionRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::user_rpc::CommentRevisionRequest
+impl core::marker::Freeze for reviewapi::user_rpc::CommentRevisionRequest
+impl core::marker::Send for reviewapi::user_rpc::CommentRevisionRequest
+impl core::marker::Sync for reviewapi::user_rpc::CommentRevisionRequest
+impl core::marker::Unpin for reviewapi::user_rpc::CommentRevisionRequest
+impl core::marker::UnsafeUnpin for reviewapi::user_rpc::CommentRevisionRequest
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::CommentRevisionRequest
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::CommentRevisionRequest
+pub struct reviewapi::user_rpc::CommentRevisionResponse
+pub reviewapi::user_rpc::CommentRevisionResponse::err: alloc::string::String
+pub reviewapi::user_rpc::CommentRevisionResponse::status: opsapi::Status
+pub reviewapi::user_rpc::CommentRevisionResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for reviewapi::user_rpc::CommentRevisionResponse
+pub fn reviewapi::user_rpc::CommentRevisionResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::user_rpc::CommentRevisionResponse
+pub fn reviewapi::user_rpc::CommentRevisionResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::user_rpc::CommentRevisionResponse
+impl core::marker::Freeze for reviewapi::user_rpc::CommentRevisionResponse
+impl core::marker::Send for reviewapi::user_rpc::CommentRevisionResponse
+impl core::marker::Sync for reviewapi::user_rpc::CommentRevisionResponse
+impl core::marker::Unpin for reviewapi::user_rpc::CommentRevisionResponse
+impl core::marker::UnsafeUnpin for reviewapi::user_rpc::CommentRevisionResponse
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::CommentRevisionResponse
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::CommentRevisionResponse
 pub struct reviewapi::user_rpc::CreateRequest
 pub reviewapi::user_rpc::CreateRequest::description: alloc::string::String
 pub reviewapi::user_rpc::CreateRequest::draft: i64
@@ -412,6 +483,41 @@ impl core::marker::Unpin for reviewapi::user_rpc::ReviewResponse
 impl core::marker::UnsafeUnpin for reviewapi::user_rpc::ReviewResponse
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::ReviewResponse
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::ReviewResponse
+pub struct reviewapi::user_rpc::RevisionCommentsRequest
+pub reviewapi::user_rpc::RevisionCommentsRequest::cursor: alloc::string::String
+pub reviewapi::user_rpc::RevisionCommentsRequest::limit: i64
+pub reviewapi::user_rpc::RevisionCommentsRequest::repository: alloc::string::String
+pub reviewapi::user_rpc::RevisionCommentsRequest::revision: alloc::string::String
+impl core::default::Default for reviewapi::user_rpc::RevisionCommentsRequest
+pub fn reviewapi::user_rpc::RevisionCommentsRequest::default() -> Self
+impl serde_core::ser::Serialize for reviewapi::user_rpc::RevisionCommentsRequest
+pub fn reviewapi::user_rpc::RevisionCommentsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::user_rpc::RevisionCommentsRequest where reviewapi::user_rpc::RevisionCommentsRequest: core::default::Default
+pub fn reviewapi::user_rpc::RevisionCommentsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::user_rpc::RevisionCommentsRequest
+impl core::marker::Freeze for reviewapi::user_rpc::RevisionCommentsRequest
+impl core::marker::Send for reviewapi::user_rpc::RevisionCommentsRequest
+impl core::marker::Sync for reviewapi::user_rpc::RevisionCommentsRequest
+impl core::marker::Unpin for reviewapi::user_rpc::RevisionCommentsRequest
+impl core::marker::UnsafeUnpin for reviewapi::user_rpc::RevisionCommentsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::RevisionCommentsRequest
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::RevisionCommentsRequest
+pub struct reviewapi::user_rpc::RevisionCommentsResponse
+pub reviewapi::user_rpc::RevisionCommentsResponse::err: alloc::string::String
+pub reviewapi::user_rpc::RevisionCommentsResponse::status: opsapi::Status
+pub reviewapi::user_rpc::RevisionCommentsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for reviewapi::user_rpc::RevisionCommentsResponse
+pub fn reviewapi::user_rpc::RevisionCommentsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::user_rpc::RevisionCommentsResponse
+pub fn reviewapi::user_rpc::RevisionCommentsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::user_rpc::RevisionCommentsResponse
+impl core::marker::Freeze for reviewapi::user_rpc::RevisionCommentsResponse
+impl core::marker::Send for reviewapi::user_rpc::RevisionCommentsResponse
+impl core::marker::Sync for reviewapi::user_rpc::RevisionCommentsResponse
+impl core::marker::Unpin for reviewapi::user_rpc::RevisionCommentsResponse
+impl core::marker::UnsafeUnpin for reviewapi::user_rpc::RevisionCommentsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::RevisionCommentsResponse
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::RevisionCommentsResponse
 pub struct reviewapi::user_rpc::RulesRequest
 pub reviewapi::user_rpc::RulesRequest::repository: alloc::string::String
 impl core::default::Default for reviewapi::user_rpc::RulesRequest
@@ -511,6 +617,40 @@ impl core::marker::Unpin for reviewapi::user_rpc::SetRulesResponse
 impl core::marker::UnsafeUnpin for reviewapi::user_rpc::SetRulesResponse
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::SetRulesResponse
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::SetRulesResponse
+pub struct reviewapi::user_rpc::TimelineRequest
+pub reviewapi::user_rpc::TimelineRequest::cursor: alloc::string::String
+pub reviewapi::user_rpc::TimelineRequest::limit: i64
+pub reviewapi::user_rpc::TimelineRequest::merge_request_id: alloc::string::String
+impl core::default::Default for reviewapi::user_rpc::TimelineRequest
+pub fn reviewapi::user_rpc::TimelineRequest::default() -> Self
+impl serde_core::ser::Serialize for reviewapi::user_rpc::TimelineRequest
+pub fn reviewapi::user_rpc::TimelineRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::user_rpc::TimelineRequest where reviewapi::user_rpc::TimelineRequest: core::default::Default
+pub fn reviewapi::user_rpc::TimelineRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::user_rpc::TimelineRequest
+impl core::marker::Freeze for reviewapi::user_rpc::TimelineRequest
+impl core::marker::Send for reviewapi::user_rpc::TimelineRequest
+impl core::marker::Sync for reviewapi::user_rpc::TimelineRequest
+impl core::marker::Unpin for reviewapi::user_rpc::TimelineRequest
+impl core::marker::UnsafeUnpin for reviewapi::user_rpc::TimelineRequest
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::TimelineRequest
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::TimelineRequest
+pub struct reviewapi::user_rpc::TimelineResponse
+pub reviewapi::user_rpc::TimelineResponse::err: alloc::string::String
+pub reviewapi::user_rpc::TimelineResponse::status: opsapi::Status
+pub reviewapi::user_rpc::TimelineResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for reviewapi::user_rpc::TimelineResponse
+pub fn reviewapi::user_rpc::TimelineResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::user_rpc::TimelineResponse
+pub fn reviewapi::user_rpc::TimelineResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::user_rpc::TimelineResponse
+impl core::marker::Freeze for reviewapi::user_rpc::TimelineResponse
+impl core::marker::Send for reviewapi::user_rpc::TimelineResponse
+impl core::marker::Sync for reviewapi::user_rpc::TimelineResponse
+impl core::marker::Unpin for reviewapi::user_rpc::TimelineResponse
+impl core::marker::UnsafeUnpin for reviewapi::user_rpc::TimelineResponse
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::TimelineResponse
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::TimelineResponse
 pub struct reviewapi::user_rpc::ViewedFilesRequest
 pub reviewapi::user_rpc::ViewedFilesRequest::cursor: alloc::string::String
 pub reviewapi::user_rpc::ViewedFilesRequest::limit: i64
@@ -579,8 +719,10 @@ impl core::marker::Unpin for reviewapi::user_rpc::ViewedResponse
 impl core::marker::UnsafeUnpin for reviewapi::user_rpc::ViewedResponse
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::user_rpc::ViewedResponse
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::user_rpc::ViewedResponse
+pub const reviewapi::user_rpc::METHOD_BY_MERGE_REVISIONS: &str
 pub const reviewapi::user_rpc::METHOD_CLOSE: &str
 pub const reviewapi::user_rpc::METHOD_COMMENT: &str
+pub const reviewapi::user_rpc::METHOD_COMMENT_REVISION: &str
 pub const reviewapi::user_rpc::METHOD_CREATE: &str
 pub const reviewapi::user_rpc::METHOD_EDIT: &str
 pub const reviewapi::user_rpc::METHOD_GET: &str
@@ -591,9 +733,11 @@ pub const reviewapi::user_rpc::METHOD_READY: &str
 pub const reviewapi::user_rpc::METHOD_REOPEN: &str
 pub const reviewapi::user_rpc::METHOD_RESOLVE: &str
 pub const reviewapi::user_rpc::METHOD_REVIEW: &str
+pub const reviewapi::user_rpc::METHOD_REVISION_COMMENTS: &str
 pub const reviewapi::user_rpc::METHOD_RULES: &str
 pub const reviewapi::user_rpc::METHOD_SET_REVIEWERS: &str
 pub const reviewapi::user_rpc::METHOD_SET_RULES: &str
+pub const reviewapi::user_rpc::METHOD_TIMELINE: &str
 pub const reviewapi::user_rpc::METHOD_VIEWED: &str
 pub const reviewapi::user_rpc::METHOD_VIEWED_FILES: &str
 pub const reviewapi::user_rpc::REGISTRY_KEY: &str
@@ -613,6 +757,7 @@ pub reviewapi::MergeRequest::description: alloc::string::String
 pub reviewapi::MergeRequest::draft: i64
 pub reviewapi::MergeRequest::id: alloc::string::String
 pub reviewapi::MergeRequest::labels: alloc::vec::Vec<alloc::string::String>
+pub reviewapi::MergeRequest::merge_revision: alloc::string::String
 pub reviewapi::MergeRequest::merged_at: alloc::string::String
 pub reviewapi::MergeRequest::merged_by_handle: alloc::string::String
 pub reviewapi::MergeRequest::number: i64
@@ -704,6 +849,33 @@ impl core::marker::Unpin for reviewapi::MergeRequestView
 impl core::marker::UnsafeUnpin for reviewapi::MergeRequestView
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::MergeRequestView
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::MergeRequestView
+pub struct reviewapi::MergeRevisionRef
+pub reviewapi::MergeRevisionRef::merge_request_id: alloc::string::String
+pub reviewapi::MergeRevisionRef::number: i64
+pub reviewapi::MergeRevisionRef::revision: alloc::string::String
+pub reviewapi::MergeRevisionRef::target_branch: alloc::string::String
+impl core::clone::Clone for reviewapi::MergeRevisionRef
+pub fn reviewapi::MergeRevisionRef::clone(&self) -> Self
+impl core::cmp::Eq for reviewapi::MergeRevisionRef
+impl core::cmp::PartialEq for reviewapi::MergeRevisionRef
+pub fn reviewapi::MergeRevisionRef::eq(&self, &Self) -> bool
+impl core::default::Default for reviewapi::MergeRevisionRef
+pub fn reviewapi::MergeRevisionRef::default() -> Self
+impl core::fmt::Debug for reviewapi::MergeRevisionRef
+pub fn reviewapi::MergeRevisionRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewapi::MergeRevisionRef
+impl serde_core::ser::Serialize for reviewapi::MergeRevisionRef
+pub fn reviewapi::MergeRevisionRef::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::MergeRevisionRef
+pub fn reviewapi::MergeRevisionRef::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::MergeRevisionRef
+impl core::marker::Freeze for reviewapi::MergeRevisionRef
+impl core::marker::Send for reviewapi::MergeRevisionRef
+impl core::marker::Sync for reviewapi::MergeRevisionRef
+impl core::marker::Unpin for reviewapi::MergeRevisionRef
+impl core::marker::UnsafeUnpin for reviewapi::MergeRevisionRef
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::MergeRevisionRef
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::MergeRevisionRef
 pub struct reviewapi::RepositoryCount
 pub reviewapi::RepositoryCount::open: i64
 pub reviewapi::RepositoryCount::repository: alloc::string::String
@@ -766,6 +938,7 @@ pub reviewapi::ReviewComment::file: alloc::string::String
 pub reviewapi::ReviewComment::id: alloc::string::String
 pub reviewapi::ReviewComment::line: i64
 pub reviewapi::ReviewComment::resolved: i64
+pub reviewapi::ReviewComment::resolved_by_handle: alloc::string::String
 pub reviewapi::ReviewComment::revision: alloc::string::String
 pub reviewapi::ReviewComment::side: alloc::string::String
 pub reviewapi::ReviewComment::thread_root: alloc::string::String
@@ -799,6 +972,7 @@ pub reviewapi::Reviewer::reviewed_head: alloc::string::String
 pub reviewapi::Reviewer::rounds: i64
 pub reviewapi::Reviewer::state: alloc::string::String
 pub reviewapi::Reviewer::user_id: alloc::string::String
+pub reviewapi::Reviewer::verdict_comment: alloc::string::String
 impl core::clone::Clone for reviewapi::Reviewer
 pub fn reviewapi::Reviewer::clone(&self) -> Self
 impl core::cmp::Eq for reviewapi::Reviewer
@@ -821,6 +995,65 @@ impl core::marker::Unpin for reviewapi::Reviewer
 impl core::marker::UnsafeUnpin for reviewapi::Reviewer
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::Reviewer
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::Reviewer
+pub struct reviewapi::RevisionComment
+pub reviewapi::RevisionComment::author_handle: alloc::string::String
+pub reviewapi::RevisionComment::author_id: alloc::string::String
+pub reviewapi::RevisionComment::body: alloc::string::String
+pub reviewapi::RevisionComment::created_at: alloc::string::String
+pub reviewapi::RevisionComment::file: alloc::string::String
+pub reviewapi::RevisionComment::id: alloc::string::String
+pub reviewapi::RevisionComment::line: i64
+pub reviewapi::RevisionComment::repository: alloc::string::String
+pub reviewapi::RevisionComment::revision: alloc::string::String
+pub reviewapi::RevisionComment::side: alloc::string::String
+pub reviewapi::RevisionComment::thread_root: alloc::string::String
+impl core::clone::Clone for reviewapi::RevisionComment
+pub fn reviewapi::RevisionComment::clone(&self) -> Self
+impl core::cmp::Eq for reviewapi::RevisionComment
+impl core::cmp::PartialEq for reviewapi::RevisionComment
+pub fn reviewapi::RevisionComment::eq(&self, &Self) -> bool
+impl core::default::Default for reviewapi::RevisionComment
+pub fn reviewapi::RevisionComment::default() -> Self
+impl core::fmt::Debug for reviewapi::RevisionComment
+pub fn reviewapi::RevisionComment::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewapi::RevisionComment
+impl serde_core::ser::Serialize for reviewapi::RevisionComment
+pub fn reviewapi::RevisionComment::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::RevisionComment
+pub fn reviewapi::RevisionComment::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::RevisionComment
+impl core::marker::Freeze for reviewapi::RevisionComment
+impl core::marker::Send for reviewapi::RevisionComment
+impl core::marker::Sync for reviewapi::RevisionComment
+impl core::marker::Unpin for reviewapi::RevisionComment
+impl core::marker::UnsafeUnpin for reviewapi::RevisionComment
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::RevisionComment
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::RevisionComment
+pub struct reviewapi::RevisionCommentPage
+pub reviewapi::RevisionCommentPage::items: alloc::vec::Vec<reviewapi::RevisionComment>
+pub reviewapi::RevisionCommentPage::next_cursor: alloc::string::String
+impl core::clone::Clone for reviewapi::RevisionCommentPage
+pub fn reviewapi::RevisionCommentPage::clone(&self) -> Self
+impl core::cmp::Eq for reviewapi::RevisionCommentPage
+impl core::cmp::PartialEq for reviewapi::RevisionCommentPage
+pub fn reviewapi::RevisionCommentPage::eq(&self, &Self) -> bool
+impl core::default::Default for reviewapi::RevisionCommentPage
+pub fn reviewapi::RevisionCommentPage::default() -> Self
+impl core::fmt::Debug for reviewapi::RevisionCommentPage
+pub fn reviewapi::RevisionCommentPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewapi::RevisionCommentPage
+impl serde_core::ser::Serialize for reviewapi::RevisionCommentPage
+pub fn reviewapi::RevisionCommentPage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::RevisionCommentPage
+pub fn reviewapi::RevisionCommentPage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::RevisionCommentPage
+impl core::marker::Freeze for reviewapi::RevisionCommentPage
+impl core::marker::Send for reviewapi::RevisionCommentPage
+impl core::marker::Sync for reviewapi::RevisionCommentPage
+impl core::marker::Unpin for reviewapi::RevisionCommentPage
+impl core::marker::UnsafeUnpin for reviewapi::RevisionCommentPage
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::RevisionCommentPage
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::RevisionCommentPage
 pub struct reviewapi::StateCounts
 pub reviewapi::StateCounts::closed: i64
 pub reviewapi::StateCounts::draft: i64
@@ -848,6 +1081,60 @@ impl core::marker::Unpin for reviewapi::StateCounts
 impl core::marker::UnsafeUnpin for reviewapi::StateCounts
 impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::StateCounts
 impl core::panic::unwind_safe::UnwindSafe for reviewapi::StateCounts
+pub struct reviewapi::TimelineEvent
+pub reviewapi::TimelineEvent::actor_handle: alloc::string::String
+pub reviewapi::TimelineEvent::actor_id: alloc::string::String
+pub reviewapi::TimelineEvent::created_at: alloc::string::String
+pub reviewapi::TimelineEvent::detail: alloc::string::String
+pub reviewapi::TimelineEvent::id: alloc::string::String
+pub reviewapi::TimelineEvent::kind: alloc::string::String
+impl core::clone::Clone for reviewapi::TimelineEvent
+pub fn reviewapi::TimelineEvent::clone(&self) -> Self
+impl core::cmp::Eq for reviewapi::TimelineEvent
+impl core::cmp::PartialEq for reviewapi::TimelineEvent
+pub fn reviewapi::TimelineEvent::eq(&self, &Self) -> bool
+impl core::default::Default for reviewapi::TimelineEvent
+pub fn reviewapi::TimelineEvent::default() -> Self
+impl core::fmt::Debug for reviewapi::TimelineEvent
+pub fn reviewapi::TimelineEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewapi::TimelineEvent
+impl serde_core::ser::Serialize for reviewapi::TimelineEvent
+pub fn reviewapi::TimelineEvent::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::TimelineEvent
+pub fn reviewapi::TimelineEvent::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::TimelineEvent
+impl core::marker::Freeze for reviewapi::TimelineEvent
+impl core::marker::Send for reviewapi::TimelineEvent
+impl core::marker::Sync for reviewapi::TimelineEvent
+impl core::marker::Unpin for reviewapi::TimelineEvent
+impl core::marker::UnsafeUnpin for reviewapi::TimelineEvent
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::TimelineEvent
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::TimelineEvent
+pub struct reviewapi::TimelinePage
+pub reviewapi::TimelinePage::items: alloc::vec::Vec<reviewapi::TimelineEvent>
+pub reviewapi::TimelinePage::next_cursor: alloc::string::String
+impl core::clone::Clone for reviewapi::TimelinePage
+pub fn reviewapi::TimelinePage::clone(&self) -> Self
+impl core::cmp::Eq for reviewapi::TimelinePage
+impl core::cmp::PartialEq for reviewapi::TimelinePage
+pub fn reviewapi::TimelinePage::eq(&self, &Self) -> bool
+impl core::default::Default for reviewapi::TimelinePage
+pub fn reviewapi::TimelinePage::default() -> Self
+impl core::fmt::Debug for reviewapi::TimelinePage
+pub fn reviewapi::TimelinePage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for reviewapi::TimelinePage
+impl serde_core::ser::Serialize for reviewapi::TimelinePage
+pub fn reviewapi::TimelinePage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for reviewapi::TimelinePage
+pub fn reviewapi::TimelinePage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for reviewapi::TimelinePage
+impl core::marker::Freeze for reviewapi::TimelinePage
+impl core::marker::Send for reviewapi::TimelinePage
+impl core::marker::Sync for reviewapi::TimelinePage
+impl core::marker::Unpin for reviewapi::TimelinePage
+impl core::marker::UnsafeUnpin for reviewapi::TimelinePage
+impl core::panic::unwind_safe::RefUnwindSafe for reviewapi::TimelinePage
+impl core::panic::unwind_safe::UnwindSafe for reviewapi::TimelinePage
 pub struct reviewapi::ViewedFile
 pub reviewapi::ViewedFile::file: alloc::string::String
 pub reviewapi::ViewedFile::revision: alloc::string::String
@@ -911,10 +1198,13 @@ pub const reviewapi::MAX_FILE_BYTES: usize
 pub const reviewapi::MAX_ID_BYTES: usize
 pub const reviewapi::MAX_LABELS: usize
 pub const reviewapi::MAX_LABEL_BYTES: usize
+pub const reviewapi::MAX_MERGE_REVISIONS: usize
 pub const reviewapi::MAX_OVERRIDE_REASON_BYTES: usize
 pub const reviewapi::MAX_PAGE_LIMIT: i64
 pub const reviewapi::MAX_REVIEWERS: usize
+pub const reviewapi::MAX_REVISION_COMMENTS_LIMIT: i64
 pub const reviewapi::MAX_ROUND_LIMIT: i64
+pub const reviewapi::MAX_TIMELINE_LIMIT: i64
 pub const reviewapi::MAX_TITLE_BYTES: usize
 pub const reviewapi::MAX_VIEWED_CURSOR_BYTES: usize
 pub const reviewapi::MAX_VIEWED_FILES: usize
@@ -928,11 +1218,24 @@ pub const reviewapi::STATE_CLOSED: &str
 pub const reviewapi::STATE_DRAFT: &str
 pub const reviewapi::STATE_MERGED: &str
 pub const reviewapi::STATE_OPEN: &str
+pub const reviewapi::TIMELINE_CLOSED: &str
+pub const reviewapi::TIMELINE_EDITED: &str
+pub const reviewapi::TIMELINE_MERGED: &str
+pub const reviewapi::TIMELINE_OPENED: &str
+pub const reviewapi::TIMELINE_OVERRIDDEN: &str
+pub const reviewapi::TIMELINE_PUSHED: &str
+pub const reviewapi::TIMELINE_READY: &str
+pub const reviewapi::TIMELINE_REOPENED: &str
+pub const reviewapi::TIMELINE_RESOLVED: &str
+pub const reviewapi::TIMELINE_REVIEWED: &str
+pub const reviewapi::TIMELINE_REVIEWERS: &str
 pub const reviewapi::VERDICT_APPROVE: &str
 pub const reviewapi::VERDICT_REQUEST_CHANGES: &str
 pub trait reviewapi::User: core::marker::Send + core::marker::Sync
+pub fn reviewapi::User::by_merge_revisions<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<reviewapi::MergeRevisionRef>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::close<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::comment<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::ReviewComment, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn reviewapi::User::comment_revision<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, i64, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::RevisionComment, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, i64, alloc::vec::Vec<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::edit<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::get<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequestView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
@@ -943,8 +1246,10 @@ pub fn reviewapi::User::ready<'life0, 'async_trait>(&'life0 self, opsapi::Identi
 pub fn reviewapi::User::reopen<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::MergeRequest, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::resolve<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::review<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::Reviewer, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn reviewapi::User::revision_comments<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::RevisionCommentPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::rules<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::RepositoryRules, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::set_reviewers<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<reviewapi::Reviewer>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::set_rules<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, reviewapi::RepositoryRules, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::RepositoryRules, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn reviewapi::User::timeline<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::TimelinePage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::viewed<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn reviewapi::User::viewed_files<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<reviewapi::ViewedFilePage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
