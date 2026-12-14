@@ -1,0 +1,44 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .small { font-size: 12px; }
+  </style>
+{% endblock %}
+{% block crumbs %}<a href="/tracker">Tracker</a><span class="sep">/</span><a href="/tracker">Projects</a><span class="sep">/</span><span class="cur">New project</span>{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>New project</h1>
+          <div class="muted">You need the project-creator role to create a project. You become its creator.</div>
+        </div>
+      </div>
+      <div class="grid g-21">
+        <div class="stack">
+          {%- if banner %}
+          <div class="banner {{ banner.class }}"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+          {%- endif %}
+          <div class="panel">
+            <div class="panel-body">
+              <form class="form" method="post" action="/tracker/new">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <label class="fl" for="pk">Key</label>
+                <div><input id="pk" name="key" class="input mono" style="width: 160px" placeholder="ASH" maxlength="10" value="{{ key }}"><div class="help">2 to 10 uppercase letters. It prefixes the item keys, for example ASH-12.</div></div>
+                <label class="fl" for="pn">Name</label>
+                <div><input id="pn" name="name" class="input" style="width: 100%" placeholder="Ashfall" value="{{ name }}"></div>
+                <label class="fl" for="pd">Description</label>
+                <div><textarea id="pd" name="description" class="textarea" style="min-height: 80px">{{ description }}</textarea></div>
+                <label class="fl">Visibility</label>
+                <div class="stack" style="gap: 8px">
+                  <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="private"{% if not public %} checked{% endif %}><span class="badge plain">Private</span><span class="dim small">Only members can read it.</span></label>
+                  <label class="row" style="gap: 8px"><input type="radio" name="visibility" value="public"{% if public %} checked{% endif %}><span class="badge info">Public</span><span class="dim small">Anyone can read it, signed in or not. Only members write.</span></label>
+                </div>
+                <div class="form-actions">
+                  <button class="btn primary" type="submit">Create project</button>
+                  <a class="btn" href="/tracker">Cancel</a>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+{%- endblock %}

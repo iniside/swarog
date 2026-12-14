@@ -1,0 +1,39 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .small { font-size: 12px; }
+  </style>
+{% endblock %}
+{% block crumbs %}<a href="/tracker">Tracker</a><span class="sep">/</span><span class="cur">Projects</span>{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>Projects</h1>
+          <div class="muted">{% if user %}{% if prev or next %}Showing {{ rows | length }} {{ "project" if rows | length == 1 else "projects" }} on this page in {{ deployment or "—" }}.{% else %}{{ rows | length }} {{ "project" if rows | length == 1 else "projects" }} you can read in {{ deployment or "—" }}. A project you cannot read is not listed.{% endif %}{% else %}{% if prev or next %}Showing {{ rows | length }} public {{ "project" if rows | length == 1 else "projects" }} on this page in {{ deployment or "—" }}.{% else %}{{ rows | length }} public {{ "project" if rows | length == 1 else "projects" }} in {{ deployment or "—" }}.{% endif %} <a href="/login">Sign in</a> to see the private ones you have access to.{% endif %}</div>
+        </div>
+        {%- if user %}
+        <a class="btn primary" href="/tracker/new">New project</a>
+        {%- endif %}
+      </div>
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <div class="panel">
+        <div class="panel-body flush">
+          {%- if rows %}
+          <table class="tbl">
+            <thead><tr><th>Key</th><th>Name</th><th>Description</th><th>Visibility</th>{% if user %}<th>Your actions</th>{% endif %}</tr></thead>
+            <tbody>
+              {%- for row in rows %}
+              <tr><td><a class="key" href="{{ row.href }}">{{ row.key }}</a></td><td>{{ row.name }}</td><td class="wrap muted">{{ row.description or "—" }}</td><td>{% if row.public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</td>{% if user %}<td>{% for action in row.actions %}<span class="badge plain">{{ action }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td>{% endif %}</tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">{% if user %}No projects{% else %}No public projects{% endif %}</div><div class="state-detail">{% if user %}You cannot read any project yet, or none has been created.{% else %}There is no public project yet. Sign in to see the ones you have access to.{% endif %}</div></div>
+          {%- endif %}
+        </div>
+        <div class="tbl-foot"><span class="dim small">{% if prev or next %}Showing {{ rows | length }} {{ "project" if rows | length == 1 else "projects" }} on this page.{% elif next is none and rows %}Cursor paging: this is the last page, so there is no Next.{% else %}{{ rows | length }} {{ "project" if rows | length == 1 else "projects" }}.{% endif %}</span><div class="pager">{% if prev %}<a class="btn sm" href="{{ prev }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
+      </div>
+{%- endblock %}

@@ -1,0 +1,50 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .small { font-size: 12px; }
+    .tbl td.act { text-align: right; }
+    .tbl td.act form { display: inline; margin: 0; }
+  </style>
+{% endblock %}
+{% block crumbs %}<a href="/tracker">Tracker</a><span class="sep">/</span><span class="cur">My active agents</span>{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>My active agents</h1>
+          <div class="muted">Items claimed for {{ user.handle }}. Agents are shown by model.</div>
+        </div>
+        <a class="btn" href="/agents">My agents</a>
+      </div>
+      {%- if released %}
+      <div class="banner info" style="margin-bottom: 12px"><div class="grow">Released claim on <span class="mono">{{ released }}</span>.</div></div>
+      {%- endif %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <div class="panel">
+        <div class="panel-body flush">
+          {%- if rows %}
+          <table class="tbl">
+            <thead><tr><th>Model</th><th>Project</th><th>Item</th><th>Agent</th><th>Claimed for</th><th>Lease expires</th><th class="act"></th></tr></thead>
+            <tbody>
+              {%- for row in rows %}
+              <tr>
+                <td><span class="mono">{{ row.claim_model or "—" }}</span></td>
+                <td>{% if row.project_href %}<a class="key" href="{{ row.project_href }}">{{ row.project_key }}</a>{% else %}<span class="dim">—</span>{% endif %}</td>
+                <td><a class="key" href="{{ row.item_href }}">{{ row.key }}</a>{% if row.title %} <span class="dim">{{ row.title }}</span>{% endif %}</td>
+                <td class="mono">{{ row.claimed_by or "—" }}</td>
+                <td class="mono">{{ row.claimed_for or "—" }}</td>
+                <td>{% if row.expires_at %}{{ row.expires_at }}{% if row.lapsed %} <span class="badge warn">lapsed</span>{% elif row.expiring_soon %} <span class="badge warn">{{ row.expires_in }}</span>{% elif row.expires_in %} <span class="dim small">({{ row.expires_in }})</span>{% endif %}{% else %}<span class="dim">—</span>{% endif %}</td>
+                <td class="act"><form method="post" action="/tracker/my-agents/release"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="key" value="{{ row.key }}"><input type="hidden" name="back" value="{{ back }}"><button class="btn sm danger-ghost" type="submit">Release</button></form></td>
+              </tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">No active agent claims</div><div class="state-detail">None of your agents hold a claim.</div></div>
+          {%- endif %}
+        </div>
+        <div class="tbl-foot"><span class="dim small">A lease that is not renewed lapses and the item is free to claim again. Releasing hands the item back at once.</span><div class="pager">{% if prev %}<a class="btn sm" href="{{ prev }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
+      </div>
+{%- endblock %}

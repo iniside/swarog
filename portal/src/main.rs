@@ -41,6 +41,7 @@ mod request_id;
 mod review_pages;
 mod session;
 mod shell;
+mod tracker_pages;
 mod views;
 
 use std::net::SocketAddr;
@@ -138,6 +139,14 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .merge(browse)
+        .merge(
+            counted(tracker_pages::public_routes(), &portal)
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::optional_session)),
+        )
+        .merge(
+            counted(tracker_pages::routes(), &portal)
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
         .merge(
             counted(manage_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),

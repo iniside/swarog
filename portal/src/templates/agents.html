@@ -15,7 +15,7 @@
       <div class="page-head">
         <div class="grow">
           <h1>My agents</h1>
-          <div class="muted">Agents you own.{% if rows is not none %} {{ count }} of {{ limit }}.{% endif %}</div>
+          <div class="muted">Agents you own.{% if rows is not none %} {{ count }} of {{ limit }}.{% endif %} <a href="/tracker/my-agents">Active claims</a></div>
         </div>
         {%- if rows is not none %}
         <form class="create" method="post" action="/agents/create"><input type="hidden" name="csrf" value="{{ user.csrf }}"><label class="sr-only" for="display-name">Display name</label><input id="display-name" class="input" name="display_name" style="width: 240px" placeholder="Display name, for example Build helper" value="{{ kept.display_name }}"{% if full %} disabled{% endif %}><button class="btn primary" type="submit"{% if full %} disabled{% endif %}>Create</button></form>

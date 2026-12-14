@@ -40,6 +40,13 @@
         <a class="nav-item{% if nav is not defined or nav == "repositories" %} active{% endif %}" href="/repositories"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
         {%- endblock %}
       </div>
+      <div class="nav-section">
+        <div class="nav-title">Tracker</div>
+        <a class="nav-item{% if nav is defined and nav == "tracker" %} active{% endif %}" href="/tracker"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path></svg>Projects</a>
+        {%- if user %}
+        <a class="nav-item{% if nav is defined and nav == "my-active-agents" %} active{% endif %}" href="/tracker/my-agents"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>My active agents</a>
+        {%- endif %}
+      </div>
       {%- if user %}
       <div class="nav-section">
         <div class="nav-title">Merge requests</div>
