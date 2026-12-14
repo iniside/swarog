@@ -205,11 +205,23 @@ pub struct DefaultBranch {
     pub name: String,
 }
 
+/// A reached candidate and the revision on `head`'s first-parent line that merged it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedMatch {
+    /// The candidate revision signature, 64 lowercase hex characters.
+    pub source_head: String,
+    /// The merge commit on `head`'s first-parent line, or `source_head` itself when fast-forwarded.
+    pub merge_revision: String,
+}
+
 /// The answer of [`Revisions::merged_heads`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergedHeads {
     /// The candidates the walk reached.
     pub merged: Vec<String>,
+    /// Each reached candidate with the revision on `head`'s first-parent line that merged it.
+    #[serde(default)]
+    pub matches: Vec<MergedMatch>,
     /// The walk spent its revisions or loreserver calls before it reached `stop_at` or the
     /// branch's first revision; `merged` holds what it found until then. Time is not a size
     /// limit: a walk past its deadline is Unavailable.

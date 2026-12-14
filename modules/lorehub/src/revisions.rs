@@ -5,7 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
+use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::Error;
 
 use crate::ancestry::{self, Budget, Signature, NONE};
@@ -86,12 +86,18 @@ impl Revisions for LorehubRevisions {
             .collect::<Result<Vec<_>, _>>()?;
         let budget = Budget::per_request();
         let (reached, truncated) = ancestry::merged(self.lore()?, &repository, head, stop_at, &wanted, budget).await?;
-        let merged = candidates
-            .into_iter()
-            .zip(reached)
-            .filter_map(|(candidate, reached)| reached.then_some(candidate))
-            .collect();
-        Ok(MergedHeads { merged, truncated })
+        let mut merged = Vec::new();
+        let mut matches = Vec::new();
+        for (candidate, merge_revision) in candidates.into_iter().zip(reached) {
+            if let Some(merge_revision) = merge_revision {
+                matches.push(MergedMatch {
+                    source_head: candidate.clone(),
+                    merge_revision: to_hex(&merge_revision),
+                });
+                merged.push(candidate);
+            }
+        }
+        Ok(MergedHeads { merged, matches, truncated })
     }
 
     async fn default_branch(&self, repository: String) -> Result<Option<DefaultBranch>, Error> {

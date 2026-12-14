@@ -344,6 +344,7 @@ impl Revisions for FakeLore {
         let merged = self.merged.lock().unwrap();
         Ok(MergedHeads {
             merged: candidates.into_iter().filter(|c| merged.contains(c)).collect(),
+            matches: vec![],
             truncated: *self.truncated.lock().unwrap(),
         })
     }

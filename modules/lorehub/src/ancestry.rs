@@ -1,11 +1,13 @@
 //! The ancestry walk behind `lorehubapi::Revisions::merged_heads`, over loreserver's `RevisionList`.
 //!
 //! Lore has no ancestry call: `RevisionList` anchored at a revision answers a page holding that
-//! revision and its first-parent history, and may hold newer revisions too. The walk goes
-//! breadth-first over BOTH parents from `head` with a visited set, so a source merged into another
-//! branch that was merged later (any depth) is reached. A revision is reached only through parent
-//! links from `head`; a page's other items are kept by signature and used only once a link reaches
-//! them, each state hash-checked first. A candidate is reached when the walk reaches it.
+//! revision and its first-parent history, and may hold newer revisions too. The walk runs in two
+//! phases under the same [`Budget`]: first along `head`'s `parent[0]` line down to `below`
+//! (recording fast-forward candidates as their own merge revision and collecting merge edges), then
+//! breadth-first over each collected `parent[1]` side-branch in oldest-merge-first order while
+//! skipping commits already seen. A revision is reached only through parent links from `head`; a
+//! page's other items are kept by signature and used only once a link reaches them, each state
+//! hash-checked first.
 //!
 //! `stop_at` and its first-parent history as far as the walk's pages hold it are reached but not
 //! walked: they were in the branch before, and without this a side branch forked below `stop_at`
@@ -105,7 +107,8 @@ pub(crate) fn parents(signature: &Signature, state: &[u8]) -> Result<[Signature;
     Ok(parents)
 }
 
-/// Which `candidates` the history from `head` holds, by index, and whether `budget`'s revisions
+/// Which `candidates` the history from `head` holds, by index (holding the merge commit on `head`'s
+/// first-parent line, or the candidate itself when on that line), and whether `budget`'s revisions
 /// or calls ran out first; past its deadline the walk is Unavailable. `stop_at` [`NONE`] walks to
 /// the first revision; `head` [`NONE`] holds nothing.
 pub(crate) async fn merged(
@@ -115,8 +118,8 @@ pub(crate) async fn merged(
     stop_at: Signature,
     candidates: &[Signature],
     budget: Budget,
-) -> Result<(Vec<bool>, bool), Error> {
-    let mut reached = vec![false; candidates.len()];
+) -> Result<(Vec<Option<Signature>>, bool), Error> {
+    let mut reached = vec![None; candidates.len()];
     if head == NONE {
         return Ok((reached, false));
     }
@@ -126,31 +129,64 @@ pub(crate) async fn merged(
         below.insert(stop_at);
         // `head`'s page first: it usually holds `stop_at` too, which then costs no call.
         if head != stop_at && (pages.parents(&head).await?.is_none() || !pages.history(stop_at, &mut below).await?) {
-            mark(&mut reached, candidates, head);
+            mark(&mut reached, candidates, head, head);
             return Ok((reached, true));
         }
     }
-    let mut queue = VecDeque::from([head]);
-    let mut seen = HashSet::from([head]);
-    let mut walked = 0;
-    while let Some(revision) = queue.pop_front() {
-        mark(&mut reached, candidates, revision);
-        if reached.iter().all(|reached| *reached) {
+    let mut seen = HashMap::from([(head, None)]);
+    let mut merges = Vec::new();
+    let mut walked = 0usize;
+    let mut current = head;
+    loop {
+        mark(&mut reached, candidates, current, current);
+        if reached.iter().all(Option::is_some) {
             return Ok((reached, false));
         }
-        if below.contains(&revision) {
-            continue;
+        if below.contains(&current) {
+            break;
         }
         if walked == pages.budget.revisions {
             return Ok((reached, true));
         }
         walked += 1;
-        let Some(parents) = pages.parents(&revision).await? else {
+        let Some([first, second]) = pages.parents(&current).await? else {
             return Ok((reached, true));
         };
-        for parent in parents {
-            if parent != NONE && seen.insert(parent) {
-                queue.push_back(parent);
+        if second != NONE {
+            merges.push((current, second));
+        }
+        if first == NONE || seen.contains_key(&first) {
+            break;
+        }
+        seen.insert(first, None);
+        current = first;
+    }
+    for (merge_commit, branch_head) in merges.into_iter().rev() {
+        if seen.contains_key(&branch_head) {
+            continue;
+        }
+        seen.insert(branch_head, Some(merge_commit));
+        let mut queue = VecDeque::from([branch_head]);
+        while let Some(revision) = queue.pop_front() {
+            mark(&mut reached, candidates, revision, merge_commit);
+            if reached.iter().all(Option::is_some) {
+                return Ok((reached, false));
+            }
+            if below.contains(&revision) {
+                continue;
+            }
+            if walked == pages.budget.revisions {
+                return Ok((reached, true));
+            }
+            walked += 1;
+            let Some(parents) = pages.parents(&revision).await? else {
+                return Ok((reached, true));
+            };
+            for parent in parents {
+                if parent != NONE && !seen.contains_key(&parent) {
+                    seen.insert(parent, Some(merge_commit));
+                    queue.push_back(parent);
+                }
             }
         }
     }
@@ -205,10 +241,15 @@ pub(crate) async fn first_parent_line(
 }
 
 /// Marks `revision` if it is a candidate; [`NONE`] is never one.
-fn mark(reached: &mut [bool], candidates: &[Signature], revision: Signature) {
+fn mark(
+    reached: &mut [Option<Signature>],
+    candidates: &[Signature],
+    revision: Signature,
+    merge_revision: Signature,
+) {
     for (reached, candidate) in reached.iter_mut().zip(candidates) {
-        if *candidate != NONE && *candidate == revision {
-            *reached = true;
+        if *candidate != NONE && *candidate == revision && reached.is_none() {
+            *reached = Some(merge_revision);
         }
     }
 }

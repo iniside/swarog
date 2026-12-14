@@ -12,7 +12,7 @@ use crate::token::TokenCache;
 use lore_wire::lore::model::v1::RevisionItem;
 use lore_wire::lore::revision::v1::revision_list_request::Start;
 use lore_wire::lore::model::v1::Repository as WireRepository;
-use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
+use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::Status;
 use tokio::time::Instant;
 
@@ -223,8 +223,15 @@ async fn merged_heads(
     revisions.merged_heads(crate::service::to_hex(&REPO), hex(head), stop_at, candidates).await
 }
 
-fn found(merged: &[&RevisionItem], truncated: bool) -> MergedHeads {
-    MergedHeads { merged: merged.iter().map(|item| hex(item)).collect(), truncated }
+fn found(expected: &[(&RevisionItem, &RevisionItem)], truncated: bool) -> MergedHeads {
+    MergedHeads {
+        merged: expected.iter().map(|(source, _)| hex(source)).collect(),
+        matches: expected
+            .iter()
+            .map(|(source, merge)| MergedMatch { source_head: hex(source), merge_revision: hex(merge) })
+            .collect(),
+        truncated,
+    }
 }
 
 #[tokio::test]
@@ -235,7 +242,7 @@ async fn a_client_merge_reaches_the_source_head_as_parent_one() {
     let other = revision_item(3, [sig(&t0), ZERO]);
     let (_fake, revisions) = history(vec![t0.clone(), s1.clone(), m.clone(), other.clone()], vec![]).await;
     let answer = merged_heads(&revisions, &m, hex(&t0), &[&s1, &other]).await.unwrap();
-    assert_eq!(answer, found(&[&s1], false));
+    assert_eq!(answer, found(&[(&s1, &m)], false));
 }
 
 #[tokio::test]
@@ -248,7 +255,7 @@ async fn a_server_fast_forward_merge_reaches_the_source_head_one_hop_away() {
     let wrapper = revision_item(4, [sig(&t1), sig(&pushed)]);
     let (_fake, revisions) = history(vec![t0, t1.clone(), s1.clone(), pushed, wrapper.clone()], vec![]).await;
     let answer = merged_heads(&revisions, &wrapper, hex(&t1), &[&s1]).await.unwrap();
-    assert_eq!(answer, found(&[&s1], false));
+    assert_eq!(answer, found(&[(&s1, &wrapper)], false));
 }
 
 #[tokio::test]
@@ -263,7 +270,7 @@ async fn reversed_parents_walk_the_source_and_stop_at_stop_at_as_a_parent() {
     let (_fake, revisions) = history(known, vec![]).await;
     // `s0` is merged with `s1`; `before` is `stop_at`'s parent, reached only past it.
     let answer = merged_heads(&revisions, &m, hex(&t0), &[&s1, &s0, &before]).await.unwrap();
-    assert_eq!(answer, found(&[&s1, &s0], false));
+    assert_eq!(answer, found(&[(&s1, &s1), (&s0, &s0)], false));
 }
 
 #[tokio::test]
@@ -278,10 +285,10 @@ async fn a_source_merged_into_a_branch_merged_later_is_reached() {
     let m = revision_item(6, [sig(&t0), sig(&x3)]);
     let t1 = revision_item(7, [sig(&m), ZERO]);
     let other = revision_item(8, [sig(&t0), ZERO]);
-    let known = vec![t0.clone(), s1.clone(), x0, x1, x2, x3.clone(), m, t1.clone(), other.clone()];
+    let known = vec![t0.clone(), s1.clone(), x0, x1, x2, x3.clone(), m.clone(), t1.clone(), other.clone()];
     let (_fake, revisions) = history(known, vec![]).await;
     let answer = merged_heads(&revisions, &t1, hex(&t0), &[&s1, &other, &x3]).await.unwrap();
-    assert_eq!(answer, found(&[&s1, &x3], false));
+    assert_eq!(answer, found(&[(&s1, &m), (&x3, &m)], false));
 }
 
 #[tokio::test]
@@ -297,7 +304,7 @@ async fn a_side_branch_forked_below_stop_at_ends_at_stop_at_history() {
     let (fake, revisions) = history(known, vec![]).await;
     // `r0` is reached through `f` only if the walk goes on below `stop_at`'s history.
     let answer = merged_heads(&revisions, &m, hex(&base), &[&f, &r0]).await.unwrap();
-    assert_eq!(answer, found(&[&f], false));
+    assert_eq!(answer, found(&[(&f, &m)], false));
     let starts = fake.state.lock().unwrap().revision_starts.len();
     assert_eq!(starts, 2, "head's page holds stop_at's history; f's side costs one call");
 }
@@ -308,7 +315,7 @@ async fn a_plain_push_of_the_source_revision_is_reached_as_the_head() {
     let s1 = revision_item(1, [sig(&t0), ZERO]);
     let (_fake, revisions) = history(vec![t0.clone(), s1.clone()], vec![]).await;
     let answer = merged_heads(&revisions, &s1, hex(&t0), &[&s1]).await.unwrap();
-    assert_eq!(answer, found(&[&s1], false));
+    assert_eq!(answer, found(&[(&s1, &s1)], false));
 }
 
 #[tokio::test]
@@ -349,9 +356,9 @@ async fn the_walk_stops_at_stop_at() {
     let c = chain(4);
     let (_fake, revisions) = history(c.clone(), vec![]).await;
     let answer = merged_heads(&revisions, &c[3], hex(&c[2]), &[&c[1], &c[0], &c[2]]).await.unwrap();
-    assert_eq!(answer, found(&[&c[2]], false), "nothing below stop_at is tested");
+    assert_eq!(answer, found(&[(&c[2], &c[2])], false), "nothing below stop_at is tested");
     let answer = merged_heads(&revisions, &c[3], "0".repeat(64), &[&c[0]]).await.unwrap();
-    assert_eq!(answer, found(&[&c[0]], false), "an all-zero stop_at walks to the first revision");
+    assert_eq!(answer, found(&[(&c[0], &c[0])], false), "an all-zero stop_at walks to the first revision");
 }
 
 #[tokio::test]
@@ -361,7 +368,7 @@ async fn the_walk_answers_truncated_after_max_walk_revisions() {
     let (fake, revisions) = history(long.clone(), vec![]).await;
     let head = long.last().unwrap();
     let answer = merged_heads(&revisions, head, "0".repeat(64), &[&long[0], &long[1]]).await.unwrap();
-    assert_eq!(answer, found(&[&long[1]], true), "the {walk}th revision's parent is tested, the first is past it");
+    assert_eq!(answer, found(&[(&long[1], &long[1])], true), "the {walk}th revision's parent is tested, the first is past it");
     assert!(fake.state.lock().unwrap().revision_starts.len() > 1, "the walk reads page after page");
 
     // A candidate outside the history keeps the walk going: it spends exactly the budget and
@@ -371,7 +378,7 @@ async fn the_walk_answers_truncated_after_max_walk_revisions() {
     let (_fake, revisions) = history(exact.clone(), vec![]).await;
     let answer =
         merged_heads(&revisions, exact.last().unwrap(), "0".repeat(64), &[&exact[0], &elsewhere]).await.unwrap();
-    assert_eq!(answer, found(&[&exact[0]], false), "a history of exactly {walk} revisions is whole");
+    assert_eq!(answer, found(&[(&exact[0], &exact[0])], false), "a history of exactly {walk} revisions is whole");
 }
 
 #[tokio::test]
@@ -440,35 +447,42 @@ fn budget(revisions: usize, calls: usize) -> Budget {
 }
 
 /// `count` branches off `t0`, each merged in turn into the target: the target's own page holds
-/// none of them, so each costs a call. Returns every revision, the head and the branches.
-fn merges(count: u64) -> (Vec<RevisionItem>, RevisionItem, Vec<RevisionItem>) {
+/// none of them, so each costs a call. Returns every revision, the merge commits and the branches.
+fn merges(count: u64) -> (Vec<RevisionItem>, Vec<RevisionItem>, Vec<RevisionItem>) {
     let t0 = revision_item(0, [ZERO, ZERO]);
     let mut known = vec![t0.clone()];
     let mut branches = Vec::new();
+    let mut merge_commits = Vec::new();
     let mut head = t0.clone();
     for i in 0..count {
         let branch = revision_item(100 + i, [sig(&t0), ZERO]);
         head = revision_item(200 + i, [sig(&head), sig(&branch)]);
         known.extend([branch.clone(), head.clone()]);
         branches.push(branch);
+        merge_commits.push(head.clone());
     }
-    (known, head, branches)
+    (known, merge_commits, branches)
 }
 
 #[tokio::test]
 async fn the_walk_answers_truncated_when_its_calls_are_spent() {
-    let (known, head, branches) = merges(3);
+    let (known, merge_commits, branches) = merges(3);
+    let head = merge_commits.last().unwrap();
     let (fake, lore) = history_client(known).await;
     let wanted: Vec<[u8; 32]> = branches.iter().map(sig).collect();
-    // Breadth-first from the last merge: its branch first, then the one before. Two calls read the
-    // head's page and the last branch's; the next branch needs a third.
-    let answer = ancestry::merged(&lore, &REPO, sig(&head), ZERO, &wanted, budget(MAX_WALK, 2)).await.unwrap();
-    assert_eq!(answer, (vec![false, true, true], true), "the second branch is reached, not read");
+    // Phase 1 reads head's page; Phase 2 walks oldest-merge-first, so two calls read head's page
+    // and the first branch's, leaving the second reached and the third unvisited.
+    let answer = ancestry::merged(&lore, &REPO, sig(head), ZERO, &wanted, budget(MAX_WALK, 2)).await.unwrap();
+    assert_eq!(
+        answer,
+        (vec![Some(sig(&merge_commits[0])), Some(sig(&merge_commits[1])), None], true),
+        "the second branch is reached, not read"
+    );
     assert_eq!(fake.state.lock().unwrap().revision_starts.len(), 2);
 
-    // The third call reads the first branch's page; the last branch is reached, not read.
-    let answer = ancestry::merged(&lore, &REPO, sig(&head), ZERO, &wanted, budget(MAX_WALK, 4)).await.unwrap();
-    assert_eq!(answer, (vec![true; 3], false), "three calls reach every branch");
+    let answer = ancestry::merged(&lore, &REPO, sig(head), ZERO, &wanted, budget(MAX_WALK, 4)).await.unwrap();
+    let expected: Vec<Option<[u8; 32]>> = merge_commits.iter().map(|m| Some(sig(m))).collect();
+    assert_eq!(answer, (expected, false), "three calls reach every branch");
     assert_eq!(fake.state.lock().unwrap().revision_starts.len(), 2 + 3);
 }
 
@@ -478,9 +492,9 @@ async fn the_walk_answers_truncated_when_its_revisions_are_spent() {
     let (_fake, lore) = history_client(c.clone()).await;
     let wanted = [sig(&c[0]), sig(&c[1])];
     let answer = ancestry::merged(&lore, &REPO, sig(&c[3]), ZERO, &wanted, budget(2, MAX_CALLS)).await.unwrap();
-    assert_eq!(answer, (vec![false, true], true), "c[1] is reached as the parent of the second walked");
+    assert_eq!(answer, (vec![None, Some(sig(&c[1]))], true), "c[1] is reached as the parent of the second walked");
     let answer = ancestry::merged(&lore, &REPO, sig(&c[3]), ZERO, &wanted, budget(4, MAX_CALLS)).await.unwrap();
-    assert_eq!(answer, (vec![true, true], false));
+    assert_eq!(answer, (vec![Some(sig(&c[0])), Some(sig(&c[1]))], false));
 }
 
 #[tokio::test]
@@ -493,7 +507,52 @@ async fn the_walk_is_unavailable_past_its_deadline() {
     assert_eq!(e.status, Status::Unavailable, "a slow loreserver is retried, not a size limit: {e:?}");
     assert!(e.msg.contains("ancestry walk ran past its"), "the walk's own deadline, not a call error: {e:?}");
     let answer = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], Budget::per_request()).await.unwrap();
-    assert_eq!(answer, (vec![true], false));
+    assert_eq!(answer, (vec![Some(sig(&c[0]))], false));
+}
+
+#[tokio::test]
+async fn merged_heads_reports_exact_merge_revisions_across_topologies() {
+    // (a) fast-forward: commits on first-parent line record themselves as merge_revision
+    let t0 = revision_item(0, [ZERO, ZERO]);
+    let ff1 = revision_item(1, [sig(&t0), ZERO]);
+    let ff2 = revision_item(2, [sig(&ff1), ZERO]);
+    let (_fake, revisions) = history(vec![t0.clone(), ff1.clone(), ff2.clone()], vec![]).await;
+    let answer = merged_heads(&revisions, &ff2, hex(&t0), &[&ff1, &ff2]).await.unwrap();
+    assert_eq!(answer, found(&[(&ff1, &ff1), (&ff2, &ff2)], false));
+
+    // (c) multi-commit push where head is above the merge commit
+    let s1 = revision_item(3, [sig(&t0), ZERO]);
+    let m_push = revision_item(4, [sig(&t0), sig(&s1)]);
+    let above1 = revision_item(5, [sig(&m_push), ZERO]);
+    let head = revision_item(6, [sig(&above1), ZERO]);
+    let (_fake, revisions) = history(vec![t0.clone(), s1.clone(), m_push.clone(), above1, head.clone()], vec![]).await;
+    let answer = merged_heads(&revisions, &head, hex(&t0), &[&s1]).await.unwrap();
+    assert_eq!(answer, found(&[(&s1, &m_push)], false));
+
+    // (d) M2 -> B -> A -> C0 with M2's parent[1] = F2 -> C0 and earlier merge M0 below C0
+    let base = revision_item(10, [ZERO, ZERO]);
+    let f0 = revision_item(11, [sig(&base), ZERO]);
+    let m0 = revision_item(12, [sig(&base), sig(&f0)]);
+    let c0 = revision_item(13, [sig(&m0), ZERO]);
+    let a = revision_item(14, [sig(&c0), ZERO]);
+    let b = revision_item(15, [sig(&a), ZERO]);
+    let f2 = revision_item(16, [sig(&c0), ZERO]);
+    let m2 = revision_item(17, [sig(&b), sig(&f2)]);
+    let known = vec![base.clone(), f0.clone(), m0.clone(), c0.clone(), a, b, f2.clone(), m2.clone()];
+    let (_fake, revisions) = history(known, vec![]).await;
+    let answer = merged_heads(&revisions, &m2, hex(&base), &[&c0, &f2, &f0]).await.unwrap();
+    assert_eq!(answer, found(&[(&c0, &c0), (&f2, &m2), (&f0, &m0)], false));
+
+    // (e) F2 branching from an earlier feature F1 merged at M1 before M2
+    let c0 = revision_item(20, [ZERO, ZERO]);
+    let f1 = revision_item(21, [sig(&c0), ZERO]);
+    let m1 = revision_item(22, [sig(&c0), sig(&f1)]);
+    let f2 = revision_item(23, [sig(&f1), ZERO]);
+    let m2 = revision_item(24, [sig(&m1), sig(&f2)]);
+    let known = vec![c0.clone(), f1.clone(), m1.clone(), f2.clone(), m2.clone()];
+    let (_fake, revisions) = history(known, vec![]).await;
+    let answer = merged_heads(&revisions, &m2, hex(&c0), &[&f1, &f2]).await.unwrap();
+    assert_eq!(answer, found(&[(&f1, &m1), (&f2, &m2)], false));
 }
 
 /// `ancestry::first_parent_line` over [`history_client`]'s fake, with `budget` spent as it goes.
