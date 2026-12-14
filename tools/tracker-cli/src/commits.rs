@@ -13,13 +13,13 @@ use crate::{emit, projects, Ctx, Fail};
 /// `--by` is the pusher's user id, `--agent` the `Agent:` trailer, `--task` the `Task:` key and
 /// `--item` an item the commit implements.
 pub fn commits(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["project", "model", "agent", "kind", "task", "item", "by", "cursor", "limit"])?;
+    args.only(&["project", "model", "agent", "kind", "task", "item", "plan", "by", "cursor", "limit"])?;
     args::no_words(rest)?;
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
     let filter = |name: &str| -> Result<String, Fail> { Ok(args.value(name)?.unwrap_or_default().to_string()) };
     let mut again = String::from("tracker commits");
-    for name in ["project", "model", "agent", "kind", "task", "item", "by", "limit"] {
+    for name in ["project", "model", "agent", "kind", "task", "item", "plan", "by", "limit"] {
         if let Some(value) = args.value(name)? {
             again.push_str(&format!(" --{name} {}", shell_word(value)));
         }
@@ -33,7 +33,7 @@ pub fn commits(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         "task": filter("task")?,
         "item": filter("item")?,
         "repository": "",
-        "plan": "",
+        "plan": filter("plan")?,
         "cursor": filter("cursor")?,
         "limit": args::int(args, "limit")?.unwrap_or(0),
     });
@@ -50,7 +50,7 @@ pub fn commits(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
 }
 
 /// `<signature:12>  <seen_at>  <model>  <kind>  <task>  <subject>`, a missing field as `-`.
-fn row(commit: &Value) -> String {
+pub(crate) fn row(commit: &Value) -> String {
     let field = |name: &str| {
         let text = text_of(commit, name);
         if text.is_empty() { "-".to_string() } else { text }

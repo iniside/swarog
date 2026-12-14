@@ -8,6 +8,7 @@ mod claims;
 mod commits;
 mod config;
 mod doc;
+mod doc_read;
 mod http;
 mod items;
 mod login;
@@ -97,12 +98,17 @@ commands:
   create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
          [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
   doc check <plan-file> [--project <key>]   (the plan file's format, then its step keys against the server)
+  doc sync <plan-file> [--project <key>] [--expected-version <n>]   (writes new step keys into the file's headings only)
+  doc show <slug> [--project <key>]
+  doc list [--project <key>] [--type <t>] [--query <q>] [--cursor <c>] [--limit <n>]
+  doc history <slug> [--project <key>] [--cursor <c>] [--limit <n>]
+  doc decide <slug> --what <text> --quote <text> [--by <handle>] [--project <key>]
   show <item>
   list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
   comment <item> (--body <text> | --body-file <path|->)
   decide <item> --what <text> --quote <text> [--by <handle>]
   decisions [--project <key>] [--item <item>] [--by <handle>] [--cursor <c>] [--limit <n>]
-  commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item>] [--item <item>] [--by <user-id>]
+  commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item>] [--item <item>] [--plan <slug>] [--by <user-id>]
          [--limit <n>] [--cursor <c>]   (pushed commits, newest push first)
   state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
   set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
@@ -205,6 +211,11 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["link", rest @ ..] => items::link(ctx, args, rest, out),
         ["unlink", rest @ ..] => items::unlink(ctx, args, rest, out),
         ["doc", "check", rest @ ..] => doc::check(ctx, args, rest, out),
+        ["doc", "sync", rest @ ..] => doc::sync(ctx, args, rest, out),
+        ["doc", "show", rest @ ..] => doc_read::show(ctx, args, rest, out),
+        ["doc", "list", rest @ ..] => doc_read::list(ctx, args, rest, out),
+        ["doc", "history", rest @ ..] => doc_read::history(ctx, args, rest, out),
+        ["doc", "decide", rest @ ..] => doc_read::decide(ctx, args, rest, out),
         ["commits", rest @ ..] => commits::commits(ctx, args, rest, out),
         ["ready", rest @ ..] => claims::ready(ctx, args, rest, out),
         ["claim", rest @ ..] => claims::claim(ctx, args, rest, out),

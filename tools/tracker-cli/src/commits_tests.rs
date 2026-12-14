@@ -24,21 +24,21 @@ fn caller(base: &str) -> TempDir {
 fn commits_sends_every_filter_and_prints_a_table_with_the_next_page_command() {
     let (base, seen) = stub(vec![(200, PAGE), (200, r#"{"commits":[],"next":""}"#)]);
     let dir = caller(&base);
-    let argv = ["commits", "--model", "opus", "--agent", "core", "--kind", "feat", "--task", "TRK-7", "--item", "TRK-8", "--by", "u-1", "--limit", "2"];
+    let argv = ["commits", "--model", "opus", "--agent", "core", "--kind", "feat", "--task", "TRK-7", "--item", "TRK-8", "--plan", "demo", "--by", "u-1", "--limit", "2"];
     let (code, out, err) = run(&dir.env(), &argv);
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         out.trim(),
         "0123456789ab  2026-12-13T10:00:00.000001Z  opus  feat  TRK-7  ship it\n\
          fedcba987654  2026-12-13T09:00:00Z  -  -  -  -\n\
-         more: tracker commits --model opus --agent core --kind feat --task TRK-7 --item TRK-8 --by u-1 --limit 2 --cursor c2"
+         more: tracker commits --model opus --agent core --kind feat --task TRK-7 --item TRK-8 --plan demo --by u-1 --limit 2 --cursor c2"
     );
     let seen_one = seen.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(seen_one.line, "POST /tracker/commits HTTP/1.1");
     let body: Value = serde_json::from_str(&seen_one.body).unwrap();
     let expected = json!({
         "project": "TRK", "pushed_by": "u-1", "model": "opus", "agent_type": "core", "kind": "feat", "task": "TRK-7",
-        "item": "TRK-8", "repository": "", "plan": "", "cursor": "", "limit": 2,
+        "item": "TRK-8", "repository": "", "plan": "demo", "cursor": "", "limit": 2,
     });
     assert_eq!(body, expected);
     let (code, out, _) = run(&dir.env(), &["--json", "commits", "--project", "OTH", "--cursor", "c2"]);

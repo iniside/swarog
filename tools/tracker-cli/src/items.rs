@@ -21,7 +21,7 @@ use crate::{emit, projects, session, Ctx, Fail};
 
 const IN_PROGRESS: &str = "in-progress";
 
-fn on_behalf_of(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail> {
+pub(crate) fn on_behalf_of(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail> {
     let named = match args.value("on-behalf-of")? {
         Some(user) => Some(user.to_string()),
         None => ctx.env.get("TRACKER_ON_BEHALF_OF").map(str::to_string),
@@ -29,7 +29,7 @@ fn on_behalf_of(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fai
     Ok(named.or_else(|| session.profile().on_behalf_of.clone()).unwrap_or_default())
 }
 
-fn model(ctx: &Ctx, args: &Args) -> Result<String, Fail> {
+pub(crate) fn model(ctx: &Ctx, args: &Args) -> Result<String, Fail> {
     let named = match args.value("model")? {
         Some(model) => Some(model),
         None => ctx.env.get("TRACKER_MODEL"),
@@ -353,7 +353,7 @@ pub fn decisions(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
     let decisions = answer["decisions"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut lines: Vec<String> = decisions
         .iter()
-        .map(|d| format!("{}  {}  {}: {}", text_of(d, "decided_at"), text_of(d, "item"), text_of(d, "decided_by"), text_of(d, "what")))
+        .map(|d| format!("{}  {}  {}: {}", text_of(d, "decided_at"), decision_subject(d), text_of(d, "decided_by"), text_of(d, "what")))
         .collect();
     if lines.is_empty() {
         lines.push(format!("no decisions in {project}"));
@@ -362,6 +362,12 @@ pub fn decisions(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
         lines.push(format!("more: {again} --cursor {}", shell_word(next)));
     }
     emit(ctx, out, &lines.join("\n"), &answer)
+}
+
+/// The item key a decision is on, else the slug of the document it is on.
+fn decision_subject(decision: &Value) -> String {
+    let item = text_of(decision, "item");
+    if item.is_empty() { text_of(decision, "document") } else { item }
 }
 
 #[cfg(test)]

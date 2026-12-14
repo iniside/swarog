@@ -81,3 +81,64 @@ fn a_file_without_keys_makes_no_call() {
     assert_eq!(out.trim(), format!("{file}: ok (2 steps, 0 with a key)"));
     assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
 }
+
+const PLAIN: &str = "# Demo\r\n\r\nStatus: draft\r\n\r\n## Steps\r\n\r\n### Step 1: a [x]\r\n\r\ntext\r\n\r\n### Step 2 (TRK-9): b [x]\r\n";
+const LISTED: &str = r#"{"projects":[{"id":"0b0b0b0b-0000-4000-8000-000000000001","key":"TRK"}],"next":""}"#;
+const GOT: &str = r#"{"document":{"slug":"demo","version":4}}"#;
+const SYNCED: &str = r#"{"version":5,"steps":[{"id":"1","key":"TRK-7"},{"id":"2","key":"TRK-9"}],"obsoleted":[],"kept":[]}"#;
+
+#[test]
+fn first_sync_writes_keys_into_headings_only() {
+    let (base, seen) = stub(vec![(404, "not found"), (200, LISTED), (200, SYNCED)]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, PLAIN);
+    let (code, out, err) = run(&dir.env(), &["doc", "sync", &file]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("version 5, 1 keys written"), "{out}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), PLAIN.replace("Step 1:", "Step 1 (TRK-7):"));
+    seen.recv().unwrap();
+    seen.recv().unwrap();
+    let sync = seen.recv().unwrap();
+    assert_eq!(sync.line, format!("POST /tracker/projects/{PROJECT_ID}/documents HTTP/1.1"));
+    let body: Value = serde_json::from_str(&sync.body).unwrap();
+    assert_eq!(body["expected_version"], 0);
+    assert_eq!(body["status"], "draft");
+    assert_eq!(body["steps"][0]["key"], "");
+    assert_eq!(body["steps"][1]["key"], "TRK-9");
+}
+
+#[test]
+fn a_resync_sends_the_keys_and_rewrites_nothing() {
+    let (base, seen) = stub(vec![(200, GOT), (200, SYNCED)]);
+    let dir = caller(&base);
+    let keyed = PLAIN.replace("Step 1:", "Step 1 (TRK-7):");
+    let file = plan_file(&dir, &keyed);
+    let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), keyed);
+    seen.recv().unwrap();
+    let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!(body["expected_version"], 4);
+    assert_eq!(body["steps"][0]["key"], "TRK-7");
+}
+
+#[test]
+fn a_parse_error_sends_nothing() {
+    let (base, seen) = stub(vec![(200, GOT)]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, "# T\n\n## Steps\n\n### Krok 1\n");
+    let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
+    assert_eq!(code, crate::EXIT_USAGE, "{err}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn a_conflict_leaves_the_file_untouched() {
+    let (base, _seen) = stub(vec![(200, GOT), (409, "expected_version: the document is at version 6")]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, PLAIN);
+    let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert!(err.contains("version 6"), "{err}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), PLAIN);
+}
