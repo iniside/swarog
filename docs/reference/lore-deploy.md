@@ -23,8 +23,9 @@ and closes them, or when another process holds either port.
 |---|---|
 | `--swarog-domain` | Swarog's public name: API, `/admin`, the OIDC issuer, `lore.user.v1` gRPC. |
 | `--lore-domain` | The portal's public name. Must differ from the first. |
-| `--lore-grpc-url` | loreserver's gRPC URL, `http://<host>:41337`. Stock loreserver's gRPC listener is plaintext on TCP 41337 (41339 is its HTTP health port), so there is no TLS to configure. Its host becomes the clone host and a root domain. |
+| `--lore-grpc-url` | loreserver's gRPC URL, `http://<host>:41337`. Stock loreserver's gRPC listener is plaintext on TCP 41337 (41339 is its HTTP health port), so there is no TLS to configure. Its host becomes the default clone host when `--lore-clone-host` is omitted. |
 | `--lore-grpc-ca` | A PEM file replacing the system roots; only for an `https://` URL, refused otherwise. |
+| `--lore-clone-host <h>` | The host users clone from (`LOREHUB_CLONE_HOST`, `PORTAL_CLONE_HOST`, and included in `LORE_ROOT_DOMAINS`). Optional; defaults to `--lore-grpc-url`'s host. |
 | `--database-url` | The existing database's DSN. |
 | `--acme-email` | The account email Caddy gives Let's Encrypt. Optional. |
 | `--admin <name>` | Creates one admin login; the password is prompted before the build (needs a terminal) and never echoed. |
@@ -43,7 +44,7 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    `ACCOUNTS_SIGNING_KEK` it holds the behind-a-proxy layout: `PORT=127.0.0.1:8080`, `CLIENT_EDGE_ADDR=127.0.0.1:9100`,
    `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`, no `TLS_*`, and the Lore keys `ACCOUNTS_OIDC_ISSUER`,
    `LORE_LOGIN_AUDIENCE=lore-cli`, `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE`, `LORE_ROOT_DOMAINS` (the Swarog domain and
-   the gRPC host), `LOREHUB_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lorehub`. The answer for
+   the clone host, when they differ), `LOREHUB_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lorehub`. The answer for
    `LOREHUB_DEFAULT_GLOBAL_ROLE` is appended when the file holds none (a file from an older run gets it on a re-run);
    no key it holds is rewritten.
 4. Starts `swarog.service`, then creates five OIDC clients with `accountsctl create-client` and records them in
@@ -97,7 +98,7 @@ A re-run rebuilds, replaces the binaries, rewrites the units and the Caddyfile, 
 `portal.env` (carrying its `PORTAL_API_KEY` over, so no second key is created) and `bridge.env`, and creates a client
 only when its stored id is gone. `tracker-cli.key` is kept the same way; a lost one makes a new `tracker-*` key. A lost `portal.env` makes a new key; revoke the old `lore-portal-*` one on the API
 keys page. To replace the portal's key, revoke it on the API keys page, delete `portal.env` and re-run: a kept
-`PORTAL_API_KEY` is not checked against the database. The domains and the gRPC URL cannot change: a run that gives
+`PORTAL_API_KEY` is not checked against the database. The domains, the clone host and the gRPC URL cannot change: a run that gives
 other ones than `install.conf` or `swarog.env` records is refused. To change them, stop swarog, delete `swarog.env`, `install.conf`, `clients.conf` and
 `portal.env`, drop and recreate the database, and re-run. A
 `--database-url` that differs from the one in `swarog.env` is refused.
@@ -107,7 +108,7 @@ other ones than `install.conf` or `swarog.env` records is refused. To change the
 At the end the installer prints the settings that make Swarog loreserver's identity provider: `user_url`,
 `jwt_issuer`, `jwt_audience`, `jwt_typ`, `resource_claim`, and `[server.auth.oidc]` with the Lore CLI client's id and
 `resource_template` (the shape of [lorehub](lorehub.md) "loreserver settings", with the Swarog domain). Apply it to
-loreserver's config and restart it, then `lore login lore://<host>` with the gRPC URL's host. Until loreserver runs
+loreserver's config and restart it, then `lore login lore://<host>` with the clone host. Until loreserver runs
 with those settings Swarog's `/readyz` check `lorehub-bridge` is red. loreserver also calls
 `https://<swarog-domain>`, so its trust bundle must hold Let's Encrypt's root.
 

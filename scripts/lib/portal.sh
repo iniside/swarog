@@ -49,21 +49,25 @@ swarog_resolve_answer() {
   printf -v "$1" '%s' "$_swarog_ra_value"
 }
 
-# swarog_install_conf swarog_domain lore_domain grpc_url ca_file acme_email: the
-# answers file text. It holds no secret (the database URL lives in swarog.env).
+# swarog_install_conf swarog_domain lore_domain grpc_url ca_file acme_email [lore_clone_host]:
+# the answers file text. It holds no secret (the database URL lives in swarog.env).
 swarog_install_conf() {
   echo "SWAROG_DOMAIN=$1"
   echo "LORE_DOMAIN=$2"
   echo "LORE_GRPC_URL=$3"
   echo "LORE_GRPC_CA=$4"
   echo "ACME_EMAIL=$5"
+  if [ -n "${6:-}" ]; then
+    echo "LORE_CLONE_HOST=$6"
+  fi
 }
 
-# swarog_check_answers conf swarog_domain lore_domain grpc_url: a missing conf
-# passes; otherwise the domains and the loreserver URL must be the recorded ones
-# (the clients' redirect URI and root domains were made from them).
+# swarog_check_answers conf swarog_domain lore_domain grpc_url [lore_host]: a
+# missing conf passes; otherwise the domains, the loreserver URL and (when
+# given) the clone host must match the recorded ones (the clients' redirect URI
+# and root domains were made from them).
 swarog_check_answers() {
-  local conf="$1" key want got differs=0 i=0
+  local conf="$1" want_host="${5:-}" key want got differs=0 i=0 recorded_url=""
   local keys=(SWAROG_DOMAIN LORE_DOMAIN LORE_GRPC_URL)
   [ -e "$conf" ] || return 0
   shift
@@ -76,8 +80,21 @@ swarog_check_answers() {
       differs=1
     fi
   done
+  if [ -n "$want_host" ]; then
+    if swarog_env_get got "$conf" LORE_CLONE_HOST && [ -n "$got" ]; then
+      if [ "$got" != "$want_host" ]; then
+        _swarog_err "$conf records LORE_CLONE_HOST=$got; this run gives $want_host"
+        differs=1
+      fi
+    elif swarog_env_get recorded_url "$conf" LORE_GRPC_URL && [ -n "$recorded_url" ]; then
+      if ! swarog_grpc_url_host got "$recorded_url" 2>/dev/null || [ "$got" != "$want_host" ]; then
+        _swarog_err "$conf records LORE_GRPC_URL=$recorded_url (host ${got:-invalid}); this run gives clone host $want_host"
+        differs=1
+      fi
+    fi
+  fi
   [ "$differs" = 0 ] && return 0
-  _swarog_err "the domains and the loreserver URL are fixed at the first install: to change them, stop swarog,"
+  _swarog_err "the domains, the clone host and the loreserver URL are fixed at the first install: to change them, stop swarog,"
   _swarog_err "delete swarog.env, install.conf, clients.conf and portal.env in $(dirname "$conf"), drop and recreate the database, and re-run"
   return 1
 }
@@ -241,7 +258,7 @@ UNIT
 }
 
 # swarog_loreserver_settings swarog_domain cli_client_id: the loreserver settings
-# that make Swarog its issuer (docs/reference/lore.md).
+# that make Swarog its issuer (docs/reference/lorehub.md).
 swarog_loreserver_settings() {
   cat <<TOML
 [environment.endpoint]

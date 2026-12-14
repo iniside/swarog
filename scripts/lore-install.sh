@@ -4,6 +4,7 @@
 #
 #   sudo scripts/lore-install.sh [--swarog-domain d] [--lore-domain d]
 #                                [--lore-grpc-url u] [--lore-grpc-ca f]
+#                                [--lore-clone-host h]
 #                                [--database-url u] [--acme-email e] [--admin <name>]
 #                                [--default-global-role r]
 #
@@ -11,6 +12,9 @@
 #   --lore-domain d     the portal's public name
 #   --lore-grpc-url u   loreserver's gRPC URL, e.g. http://203.0.113.7:41337
 #   --lore-grpc-ca f    a PEM file that replaces the system roots for that URL
+#   --lore-clone-host h the host users clone from (LOREHUB_CLONE_HOST,
+#                       PORTAL_CLONE_HOST, and in LORE_ROOT_DOMAINS); defaults
+#                       to --lore-grpc-url's host
 #   --database-url u    the DSN of an existing PostgreSQL 14+ database (the role and
 #                       database exist); asked silently when omitted, which keeps
 #                       its password off argv; unused once swarog.env exists
@@ -32,7 +36,7 @@
 # tracker-cli.key (the tracker CLI's) holds none. It never edits a client: one
 # that differs is reported. The API key roles lore-portal and tracker are set to
 # their policies when they hold others.
-# The domains and the gRPC URL cannot change without a wipe. Needs systemd,
+# The domains, the clone host and the gRPC URL cannot change without a wipe. Needs systemd,
 # rustup + cargo, a C linker, curl, tar, sha512sum and ss; installs Caddy
 # v2.11.9 (x86_64). Secrets are never put on argv or printed.
 set -euo pipefail
@@ -43,7 +47,7 @@ usage() {
 }
 die() { echo "lore-install: $*" >&2; exit 1; }
 
-swarog_domain="" lore_domain="" grpc_url="" grpc_ca="" database_url="" acme_email="" admin=""
+swarog_domain="" lore_domain="" grpc_url="" grpc_ca="" lore_clone_host="" database_url="" acme_email="" admin=""
 default_role="" default_role_given=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,13 +56,14 @@ while [ $# -gt 0 ]; do
       default_role="$2"
       default_role_given=1
       shift ;;
-    --swarog-domain|--lore-domain|--lore-grpc-url|--lore-grpc-ca|--database-url|--acme-email|--admin)
+    --swarog-domain|--lore-domain|--lore-grpc-url|--lore-grpc-ca|--lore-clone-host|--database-url|--acme-email|--admin)
       [ $# -ge 2 ] || usage
       case "$1" in
         --swarog-domain) swarog_domain="$2" ;;
         --lore-domain) lore_domain="$2" ;;
         --lore-grpc-url) grpc_url="$2" ;;
         --lore-grpc-ca) grpc_ca="$2" ;;
+        --lore-clone-host) lore_clone_host="$2" ;;
         --database-url) database_url="$2" ;;
         --acme-email) acme_email="$2" ;;
         --admin) admin="$2" ;;
@@ -128,8 +133,14 @@ for d in "$swarog_domain" "$lore_domain"; do
   esac
 done
 [ "$swarog_domain" != "$lore_domain" ] || die "--swarog-domain and --lore-domain must differ"
-lore_host=""
-swarog_grpc_url_host lore_host "$grpc_url" || exit 1
+grpc_host=""
+swarog_grpc_url_host grpc_host "$grpc_url" || exit 1
+lore_host="$lore_clone_host"
+[ -n "$lore_host" ] || lore_host="$(recorded LORE_CLONE_HOST)"
+[ -n "$lore_host" ] || lore_host="$grpc_host"
+lore_host="${lore_host,,}"
+swarog_root_domain_ok "$lore_host" \
+  || die "--lore-clone-host '$lore_host' is not a DNS name or IPv4 address of '.'-separated labels of a-z, 0-9 and inner '-' (1-63 bytes each)"
 if [ -n "$grpc_ca" ]; then
   [ -r "$grpc_ca" ] || die "--lore-grpc-ca $grpc_ca is not a readable file"
   case "$grpc_url" in
@@ -140,7 +151,7 @@ fi
 case "$acme_email" in
   *[!A-Za-z0-9._%+@-]*) die "--acme-email '$acme_email' has characters an email address does not" ;;
 esac
-swarog_check_answers "$conf" "$swarog_domain" "$lore_domain" "$grpc_url" || exit 1
+swarog_check_answers "$conf" "$swarog_domain" "$lore_domain" "$grpc_url" "$lore_host" || exit 1
 swarog_env_check_proxied "$env_file" "$swarog_domain" "$lore_host" || exit 1
 
 # The database URL: swarog.env's once it exists, else the answer.
@@ -236,7 +247,7 @@ fi
 chown root:swarog "$env_file"
 chmod 600 "$env_file"
 unset database_url
-swarog_install_conf "$swarog_domain" "$lore_domain" "$grpc_url" "$grpc_ca" "$acme_email" \
+swarog_install_conf "$swarog_domain" "$lore_domain" "$grpc_url" "$grpc_ca" "$acme_email" "$lore_host" \
   | swarog_write_private "$conf" || die "writing $conf failed"
 ca_env=""
 if [ -n "$grpc_ca" ]; then

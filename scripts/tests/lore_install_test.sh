@@ -25,7 +25,7 @@ run() {
 }
 
 run --help
-if [ "$rc" = 2 ] && grep -q -- '--swarog-domain d' <<<"$out" && grep -q -- '--database-url u' <<<"$out"; then
+if [ "$rc" = 2 ] && grep -q -- '--swarog-domain d' <<<"$out" && grep -q -- '--lore-clone-host h' <<<"$out" && grep -q -- '--database-url u' <<<"$out"; then
   pass "--help prints the usage and exits 2"
 else
   fail "--help: rc=$rc out=$out"
@@ -38,6 +38,8 @@ else
 fi
 run --swarog-domain
 [ "$rc" = 2 ] && pass "a flag without a value exits 2" || fail "flag without value: rc=$rc out=$out"
+run --lore-clone-host
+[ "$rc" = 2 ] && pass "--lore-clone-host without a value exits 2" || fail "--lore-clone-host: rc=$rc out=$out"
 run --default-global-role
 [ "$rc" = 2 ] && pass "--default-global-role without a value exits 2" || fail "--default-global-role: rc=$rc out=$out"
 run --admin ops
@@ -146,6 +148,8 @@ expect "root domains: Swarog's name and the loreserver host" \
   "swarog.example,159.69.137.186"
 expect "root domains: one entry when the loreserver host is Swarog's name" \
   "$(swarog_proxied_lore_env swarog.example swarog.example | sed -n 's/^LORE_ROOT_DOMAINS=//p')" "swarog.example"
+expect "clone host: equals Swarog's name when lore_host == swarog_domain" \
+  "$(swarog_proxied_lore_env swarog.example swarog.example | sed -n 's/^LOREHUB_CLONE_HOST=//p')" "swarog.example"
 expect "clone host is the loreserver host" \
   "$(swarog_proxied_lore_env swarog.example 159.69.137.186 | sed -n 's/^LOREHUB_CLONE_HOST=//p')" "159.69.137.186"
 
@@ -207,16 +211,55 @@ else
   fail "changed loreserver host: $log"
 fi
 
+# swarog.env when lore_host == swarog_domain.
+fsame="$tmp/etc/swarog-same.env"
+swarog_env_write_proxied --file "$fsame" --swarog-domain swarog.example --lore-host swarog.example \
+  --database-url "$dsn" >/dev/null 2>&1 || fail "swarog_env_write_proxied (same host) failed"
+expect "same-host swarog.env LORE_ROOT_DOMAINS" \
+  "$(sed -n 's/^LORE_ROOT_DOMAINS=//p' "$fsame")" "swarog.example"
+expect "same-host swarog.env LOREHUB_CLONE_HOST" \
+  "$(sed -n 's/^LOREHUB_CLONE_HOST=//p' "$fsame")" "swarog.example"
+swarog_env_check_proxied "$fsame" swarog.example swarog.example 2>/dev/null \
+  && pass "same-host swarog.env passes check" || fail "same-host swarog.env check refused"
+log="$(swarog_env_check_proxied "$fsame" swarog.example 159.69.137.186 2>&1)"
+if [ $? = 1 ] && [[ "$log" == *"LOREHUB_CLONE_HOST=swarog.example"* ]]; then
+  pass "changed clone host against same-host swarog.env is refused"
+else
+  fail "changed clone host against same-host swarog.env: $log"
+fi
+
 # install.conf: the recorded answers.
 c="$tmp/etc/install.conf"
 swarog_install_conf swarog.example lore.example https://159.69.137.186:41339 /root/ca.pem "" | swarog_write_private "$c"
+if grep -q '^LORE_CLONE_HOST=' "$c"; then
+  fail "5-arg swarog_install_conf emitted LORE_CLONE_HOST"
+else
+  pass "5-arg swarog_install_conf omits LORE_CLONE_HOST"
+fi
 swarog_check_answers "$c" swarog.example lore.example https://159.69.137.186:41339 2>/dev/null \
   && pass "the recorded answers pass" || fail "recorded answers refused"
+swarog_check_answers "$c" swarog.example lore.example https://159.69.137.186:41339 159.69.137.186 2>/dev/null \
+  && pass "legacy install.conf without LORE_CLONE_HOST passes when lore_host matches LORE_GRPC_URL host" \
+  || fail "legacy install.conf matching lore_host refused"
+log="$(swarog_check_answers "$c" swarog.example lore.example https://159.69.137.186:41339 swarog.example 2>&1)"
+[ $? = 1 ] && [[ "$log" == *"LORE_GRPC_URL=https://159.69.137.186:41339"* ]] \
+  && pass "legacy install.conf without LORE_CLONE_HOST refuses mismatched lore_host" \
+  || fail "legacy install.conf mismatched lore_host: $log"
 log="$(swarog_check_answers "$c" swarog.example lore2.example https://159.69.137.186:41339 2>&1)"
 [ $? = 1 ] && [[ "$log" == *"LORE_DOMAIN=lore.example"* ]] \
   && pass "a changed portal domain is refused" || fail "changed portal domain: $log"
 log="$(swarog_check_answers "$c" swarog.example lore.example https://159.69.137.186:41340 2>&1)"
 [ $? = 1 ] && pass "a changed gRPC URL is refused" || fail "changed gRPC URL: $log"
+
+c2="$tmp/etc/install-clone.conf"
+swarog_install_conf swarog.example lore.example http://127.0.0.1:41337 "" "" swarog.example | swarog_write_private "$c2"
+expect "6-arg swarog_install_conf records LORE_CLONE_HOST" \
+  "$(sed -n 's/^LORE_CLONE_HOST=//p' "$c2")" "swarog.example"
+swarog_check_answers "$c2" swarog.example lore.example http://127.0.0.1:41337 swarog.example 2>/dev/null \
+  && pass "explicit LORE_CLONE_HOST passes when matching" || fail "explicit LORE_CLONE_HOST matching refused"
+log="$(swarog_check_answers "$c2" swarog.example lore.example http://127.0.0.1:41337 127.0.0.1 2>&1)"
+[ $? = 1 ] && [[ "$log" == *"LORE_CLONE_HOST=swarog.example"* ]] \
+  && pass "explicit LORE_CLONE_HOST refuses changed clone host" || fail "explicit LORE_CLONE_HOST changed: $log"
 
 # The answers: flag, else recorded, else a terminal, else refused.
 a=""
