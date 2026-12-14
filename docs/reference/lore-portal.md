@@ -25,18 +25,30 @@ modules it names). The plan it landed under:
   `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
   `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility` and `/r/{id}/delete`,
   each a lorehub user op through the gateway (`portal/src/manage_pages.rs`); `GET /agents` with `POST /agents/create`,
-  `/agents/disable`, `/agents/enable` and `/agents/delete` (My agents, below); and the review screens: `/merge-requests`,
+  `/agents/disable`, `/agents/enable` and `/agents/delete` (My agents, below); the review screens: `/merge-requests`,
   `/r/{id}/merge-requests`, `/r/{id}/compare`, `/r/{id}/mr/new`, `/r/{id}/mr/{mr}` with `/files`, `/revisions` and
-  their forms, `/r/{id}/locks`, `/locks` and `/notifications`.
+  their forms, `/r/{id}/locks`, `/locks` and `/notifications`; and the tracker screens (Tracker, below): unconditionally
+  behind `optional_session` + `anonymous_limiter`, `GET /tracker`, `/t/{key}`, `/t/{key}/items`, `/t/{key}/i/{item}`,
+  `/t/{key}/docs` and `/t/{key}/docs/{slug}`; signed in only, `GET`/`POST /tracker/new`, `GET /tracker/my-agents`,
+  `POST /tracker/my-agents/release`, `GET`/`POST /t/{key}/items/new`, `POST /t/{key}/i/{item}/fields`, `/state`,
+  `/comment`, `/decision`, `/link`, `/unlink` and `/unclaim`, `GET /t/{key}/settings` with `POST /t/{key}/settings/visibility`,
+  `/repository`, `/members`, `/members/change`, `/members/remove`, `/areas`, `/areas/rename`, `/areas/archive` and
+  `/delete`, and `POST /t/{key}/docs/{slug}/decision`. On `/r/{id}`, `repo.html` adds conditional **Issues** and
+  **Docs** tabs when a readable linked tracker project is found.
 
-**Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the browse routes above
+**Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the Lore browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
 `public-viewer` on in Swarog; the portal never decides visibility). The shell shows a Sign in button instead of the account
 menu; the repositories page lists the public repositories (`lorehub.publicList`, with the API key alone) with a Public
 badge (a signed-in list adds the Private ones the user may read); a repository that is private or unknown answers the same "Not found — sign in to see private
-repositories" page. A visitor is limited per client address; over the limit the answer is a plain-text 429. A
+repositories" page. A visitor is limited per client address (`anonymous_limiter`); over the limit the answer is a plain-text 429. A
 visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. Without
-the two variables, browsing requires a session as before.
+the two variables, Lore repository browsing requires a session as before.
+
+Public tracker browsing (`GET /tracker`, `/t/{key}`, `/t/{key}/items`, `/t/{key}/i/{item}`, `/t/{key}/docs`,
+`/t/{key}/docs/{slug}`) is mounted unconditionally behind `optional_session` + `anonymous_limiter` (`portal/src/main.rs`),
+independent of `PORTAL_PUBLIC_CLIENT_ID`: anonymous visitors call the `auth = "none"` `tracker.public*` ops with
+`PORTAL_API_KEY` alone, and private or unknown projects, items, and documents answer identical Not found pages.
 
 **My agents.** The nav entry "My agents" (`GET /agents`, `portal/src/agents_pages.rs`) lists the agent accounts the
 signed-in user owns with "n of 32" (`accounts.listAgents`), a Create form (`accounts.createAgent`), and per agent its
@@ -62,6 +74,24 @@ Review opens a draft into the default branch on the first push of a new branch, 
 authored by the pusher if they read the repository; none when the pusher is unknown, the branch ever had a merge
 request or the repository has no default branch.
 
+**Tracker.** The sidebar's Tracker section (`portal/src/templates/shell.html`) links `Projects` (`/tracker`, visible to
+all visitors) and, when signed in, `My active agents` (`/tracker/my-agents`, `tracker.myClaims` with one-click Release
+via `tracker.unclaim`; `claim` and `renew` remain CLI-only). A project page (`/t/{key}`, `portal/src/tracker_items_pages.rs`)
+shows **Items**, **Docs**, and (for project admins) **Settings** tabs; `POST /t/{key}/items/new` surfaces structured
+`DuplicatesFound` candidates inline with `distinct_because` override. Item detail (`/t/{key}/i/{item}`,
+`portal/src/tracker_item_detail.rs`) shows provenance (`model`, `on_behalf_of`), active claim + Release, decisions,
+grouped links (`item`, `document`, `lore-revision` to `/r/{repo}/rev/{sig}`, `lore-review` to `/r/{repo}/mr/{id}` when
+signed in with a linked repository, else plain text), paged comments/links/decisions/history (`"a deleted user"` for
+`on_behalf_of_deleted`, `"operator"` for `item_history.operator`, `"system"` on `purge`), markdown rendered with
+`markdown::render_plain`, and signed-in mutation forms forwarding `expected_version` and CSRF tokens. Project settings
+(`/t/{key}/settings`, `portal/src/tracker_settings_pages.rs`) manage visibility, linked Lore repository, members, areas,
+and deletion. Docs (`/t/{key}/docs` and `/t/{key}/docs/{slug}`, `portal/src/tracker_docs_pages.rs`) render read-only
+document lists (`steps_done`/`steps_total`) and details (markdown via `markdown::render_plain`, steps, addressed items,
+decisions, commits, revision history) plus signed-in `POST /t/{key}/docs/{slug}/decision` (`tracker.documentDecision`);
+document authoring stays file-first (`tracker doc sync`). On `/r/{id}`, `portal/src/browse_pages.rs` calls
+`tracker.projectByRepository` / `tracker.publicProjectByRepository` under `COUNT_BUDGET` to show conditional **Issues**
+(`/t/{key}`) and **Docs** (`/t/{key}/docs`) tabs, hiding them if the lookup returns Not found, fails, or times out.
+
 ## Configuration
 
 Read once from the environment at startup (`portal/src/config.rs`); a missing required variable or an unusable value
@@ -83,8 +113,8 @@ fails startup. A blank value counts as unset.
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_DISPLAY_NAME` | Optional. The name the sign-in heading signs in to ("Sign in to <name>"); unset uses `PORTAL_DEPLOYMENT_NAME`, then "Lore". The brand line under "Lore Portal" keeps the deployment name. |
-| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lorehub and review user ops (`POST /lorehub/...`, `api/lorehub/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`), its inbox user ops (`portal/src/gateway/inbox.rs`) and the agent account ops (`GET`/`POST /accounts/agents...`, `api/accounts/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lorehub user ops (`lorehub.list`, `lorehub.publicList`, `lorehub.create`, `lorehub.delete`, `lorehub.members`, `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`, `lorehub.protect`, `lorehub.setVisibility`, `lorehub.locks`, `lorehub.myLocks`, `lorehub.publicLocks`, `lorehub.users`), every review user op (seventeen, `review.openCounts` among them) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`) and the agent ops `accounts.listAgents`, `accounts.createAgent`, `accounts.disableAgent`, `accounts.enableAgent`, `accounts.deleteAgent` (not `accounts.issueAgentSession`). From the environment only; never logged. |
+| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lorehub and review user ops (`POST /lorehub/...`, `api/lorehub/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`), tracker user and `public*` ops (`POST /tracker/...`, `api/tracker/api/src/{lib.rs,items.rs}`), inbox user ops (`portal/src/gateway/inbox.rs`) and agent account ops (`GET`/`POST /accounts/agents...`, `api/accounts/api/src/lib.rs`) the portal calls (`portal/src/gateway/tracker.rs` holds the tracker route table). |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, pinned by `tools/apikeysctl/src/tests.rs`) names the lorehub user ops (`lorehub.list`, `lorehub.publicList`, `lorehub.create`, `lorehub.delete`, `lorehub.members`, `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`, `lorehub.protect`, `lorehub.setVisibility`, `lorehub.locks`, `lorehub.myLocks`, `lorehub.publicLocks`, `lorehub.users`), every review user op (seventeen, `review.openCounts` among them), `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`), the agent ops `accounts.listAgents`, `accounts.createAgent`, `accounts.disableAgent`, `accounts.enableAgent`, `accounts.deleteAgent` (not `accounts.issueAgentSession`), and every `trackerapi` op (both `auth = "user"` and `auth = "none"` `public*`) except the four CLI-only ops (`tracker.claim`, `tracker.renew`, `tracker.ready`, `tracker.syncDocument`). From the environment only; never logged. |
 
 ## Client registration
 
@@ -144,10 +174,12 @@ expires.
   read.
 - **Errors.** A repository the user may not read and one that does not exist answer the same "Not found" page; a
   timeout or an unreachable issuer or loreserver answers a retry page. No token or error detail reaches the browser.
-- **README.** A folder's `README.md` (any case) is rendered with pulldown-cmark, its raw HTML escaped. A relative
+- **README and tracker markdown.** A folder's `README.md` (any case) is rendered with pulldown-cmark, its raw HTML escaped. A relative
   link becomes the portal's own `/r/<id>/tree/...` or `/r/<id>/blob/...` page of its target; one that climbs above
   the repository's root becomes plain text. Absolute, scheme, fragment-only and e-mail links stay as written, except
-  `javascript:`, `vbscript:` and `data:`, which become `#` (`portal/src/markdown.rs`).
+  `javascript:`, `vbscript:` and `data:`, which become `#` (`portal/src/markdown.rs`). Tracker item bodies, comments, and
+  documents use `markdown::render_plain`, which keeps the same HTML escaping and script-scheme neutralisation while
+  leaving relative links untouched.
 - **Empty repository.** A repository whose default branch has no revision shows "This repository is empty", and no
   tree request is made.
 - **Link mounts.** The portal never shows content from a linked repository and never calls loreserver with a linked

@@ -1,6 +1,6 @@
 # Agent tracker: roadmap
 
-Status: approved (revision 6, 2026-12-14: Deploy before Swarog in Lore and open F1 phases renumbered sequentially, decision L; revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", decisions H, I, J, K; revision 1 approved 2026-12-10; revision 4 additions agreed 2026-12-11); F1.0-F1.5, agent accounts, portal My agents, F1.8, F1.9, F1.12 and F3 (backend + CLI) done
+Status: approved (revision 6, 2026-12-14: Deploy before Swarog in Lore and open F1 phases renumbered sequentially, decision L; revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", decisions H, I, J, K; revision 1 approved 2026-12-10; revision 4 additions agreed 2026-12-11); F1.0-F1.5, agent accounts, portal My agents, F1.8, F1.9, F1.12, F3 and F1.13 done
 
 Erratum (2026-12-11, before implementation): the player → user rename landed first; the body was updated to the new vocabulary (cited line ranges re-checked at dc90354b, unchanged). Every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
@@ -166,7 +166,7 @@ steps with a reason. Implementers write the tests in their own step to the bar "
 change and the test fails"; `[test-author]` appears only for splitproof.
 
 Phases are numbered in the order they run. Done phases keep their numbers (`F1.0`–`F1.5`,
-`F1.8`, `F1.9`, `F1.12`, `F3` backend/CLI); open F1 phases were renumbered in Revision 5 and
+`F1.8`, `F1.9`, `F1.12`, `F3`, `F1.13`); open F1 phases were renumbered in Revision 5 and
 Revision 6. Older plans, commits, TODOs and research use the earlier numbers:
 
 | Rev 1–4 | Rev 5 | Rev 6 (current) | Phase |
@@ -174,14 +174,14 @@ Revision 6. Older plans, commits, TODOs and research use the earlier numbers:
 | F6 | F1.8 | F1.8 (done) | Agent workflow through review |
 | F1.5 | F1.9 | F1.9 (done) | Automatic commit links |
 | — | F1.12 | F1.12 (done) | Commit provenance |
-| F1.7 | F1.10 | F1.13 | Portal views (incl. F3 Docs) |
+| F1.7 | F1.10 | F1.13 (done) | Portal views (incl. F3 Docs) |
 | F1.6 | F1.11 | F1.14 | Split proof |
 | — | F1.7 | F1.15 | Deploy |
 | — | F1.6 | F1.16 | Swarog in Lore |
 
 Order (decisions I, J, K, L):
-- **Done:** F1.0 → F1.1 → F1.2 → F1.3 → agent accounts → F1.4 → portal My agents → F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend and CLI).
-- **Remaining:** F1.13 → F1.14 → F1.15 → F1.16 → F2 → F4; F5 (import of `docs/todo`) blocks nothing and runs whenever useful (owner 2026-12-13).
+- **Done:** F1.0 → F1.1 → F1.2 → F1.3 → agent accounts → F1.4 → portal My agents → F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend and CLI) → F1.13 (incl. F3 portal).
+- **Remaining:** F1.14 → F1.15 → F1.16 → F2 → F4; F5 (import of `docs/todo`) blocks nothing and runs whenever useful (owner 2026-12-13).
 
 Done phases (kept for their decisions):
 - Agent accounts: `docs/plans/2026-12-12-1915-agent-accounts-plan.md` (done 2026-12-13).
@@ -470,7 +470,7 @@ Done phases (kept for their decisions):
   `docs/reference/tracker-cli.md`, open limits `docs/todo/tracker.md`. F3 note: a plan step heading carries the task key,
   `part-of` ties a task to exactly one plan, and `addresses` is many-to-many.
 
-### F3 Documents (backend and CLI done 2026-12-14; portal part in F1.13)
+### F3 Documents (done 2026-12-14; portal part in F1.13)
 - Plan: `docs/plans/2026-12-13-2100-tracker-f3-documents-plan.md` (steps 1–8 landed 2026-12-14, `520cf526`..`03124701`).
 - Decision K: the backend and the CLI `doc` commands ran right after F1.12, before F1.13 (formerly F1.10); agents need plans and
   steps in the tracker to follow the workflow. The portal Docs tab and the document page live in F1.13; F1.14
@@ -488,7 +488,8 @@ Done phases (kept for their decisions):
 - Invariants and tests: a re-save removes `addresses` links whose key left the text and
   keeps manual links; the link-visibility rule of F1.2 holds for documents.
 
-### F1.13 Portal views (formerly F1.10)
+### F1.13 Portal views (formerly F1.10; done 2026-12-14)
+- Done 2026-12-14 (plan `2026-12-14-1335-tracker-f1-13-portal-views-plan.md`, steps 1a–8): added signed-in read ops (`itemHistory`, `itemComments`, `itemLinks`, `projectByRepository`), key-or-UUID project lookup, 11 `public*` `auth = "none"` ops, portal tracker client/policy parity (`SWAROG_PORTAL_API_POLICY`), UI mockups and templates for `/tracker`, `/tracker/new`, `/tracker/my-agents`, `/t/{key}/*` (items, detail, settings, docs), unconditional `optional_session` + `anonymous_limiter` public browsing, `markdown::render_plain`, and conditional repository Issues/Docs tabs on `/r/{id}`. Goldens, `public-api-baseline` and split proof run in F1.14. Reference: `docs/reference/lore-portal.md`.
 - Decision K: also the F3 portal part (Docs tab, document page with its items and commits, an item page listing
   its documents).
 - The Lore review plan it waited for landed (eace8030, 183f58e8).

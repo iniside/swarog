@@ -128,7 +128,7 @@ unlink <item> <kind> <to-kind> <to>
   first (the order they were first seen), one line per commit: the first 12 characters of the signature, `seen_at`, model,
   kind, task key and subject, a missing field as `-`; `more:` prints the command with `--cursor` for the next page. It needs
   read on the project. `--by` is the pusher's user id (not a handle), `--agent` the `Agent:` trailer, `--task` the `Task:` key
-  `--item` an item the commit's `implemented-by` link names and `--plan` a document slug (the `(<plan> step <id>)` subject suffix). There is no `--repo` filter in the CLI. Every value but the
+  `--item` an item the commit's `implemented-by` link names and `--plan` a document slug (matching commits whose subject has the `(<plan> step <id>)` suffix or whose `Task:` is one of that document's steps' tasks). There is no `--repo` filter in the CLI. Every value but the
   pusher is declared in the commit message, not verified.
 - `link` and `unlink` of a `lore-revision` take `<repository-id>:<signature>` as `<to>`, 32 and 64 lowercase hex digits; any
   other shape is Invalid. Kind `implemented-by` stays refused for a manual link.

@@ -28,8 +28,6 @@ _None._
   Until the swarog repo is on Lore, a step task is closed by hand and `commits --plan` shows nothing for swarog plans.
 - [ ] **Old plans under `docs/plans` are not converted**
   `tracker doc check` refuses their headings.
-- [ ] **The portal part of F3 is in F1.10**
-  Documents have no portal page yet.
 - [ ] **The conformance input golden and the trackerapi public-api baseline need the bless at F1.11**
 
 ### Known limits (tracker-f1-12-commit-provenance step 7)
@@ -93,13 +91,6 @@ _None._
 - [ ] **A 30-day refresh needs a new `agent session`**
   An agent's refresh token family lives at most 30 days (`REFRESH_TTL_DAYS`, `modules/accounts/src/store.rs`); then its
   parent must run `tracker agent session` again.
-
-### Known limits (tracker-f1-3-vocabulary step 10)
-
-- [ ] **Nothing reads `item_history.operator`**
-  A remap or rename stores the operator's login in `item_history.operator`
-  (`modules/tracker/src/item_schema.rs:80`), but no op returns history rows. The first history read
-  op (F1.4/F1.10) must show it as the writer when `actor` is NULL.
 
 ### Known limits (tracker-f1-3-vocabulary step 8)
 
@@ -188,13 +179,6 @@ _None._
   `release_claim`, so a database not wiped keeps the older overloads of those too. Step 7
   added the decision arguments to `set_item_state`, so its older copy (which leaves
   `needs-decision` with no decision record) stays in such a database as well.
-
-### Known limits (tracker-f1-2-items step 2)
-
-- [ ] **History reads must show the deleted-user mark**
-  `item_history.on_behalf_of_deleted` is stored and tested at the database level only;
-  no op reads history yet. The first op that returns history rows must show a marked
-  `on_behalf_of` as "a deleted user", not as none.
 
 ### Known limits (tracker-f1-2-items step 1)
 
