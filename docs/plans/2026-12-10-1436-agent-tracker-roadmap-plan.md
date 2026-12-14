@@ -1,6 +1,6 @@
 # Agent tracker: roadmap
 
-Status: approved (revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", 2026-12-13: order and priorities rewritten, decision H; 2026-12-13: F1.8 → F1.9 → F1.10 first, F1.6/F1.7 later, decision I; 2026-12-13: F1.12 commit provenance after F1.9, decision J); revision 1 approved 2026-12-10 (owner: "C. ok, B. ok, A. Tak. jeszcze nie zaczynaj implementacji"), revision 4 additions agreed 2026-12-11; F1.0-F1.4, agent accounts and portal My agents done
+Status: approved (revision 6, 2026-12-14: Deploy before Swarog in Lore and open F1 phases renumbered sequentially, decision L; revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", decisions H, I, J, K; revision 1 approved 2026-12-10; revision 4 additions agreed 2026-12-11); F1.0-F1.5, agent accounts, portal My agents, F1.8, F1.9, F1.12 and F3 (backend + CLI) done
 
 Erratum (2026-12-11, before implementation): the player → user rename landed first; the body was updated to the new vocabulary (cited line ranges re-checked at dc90354b, unchanged). Every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
@@ -155,31 +155,33 @@ placement; portal UI), the two 2026-12-06 research docs.
 
 ## Roadmap
 
-Revision 5 (2026-12-13, decision H): positions and priorities rewritten for dogfooding.
+Revision 6 (2026-12-14, decision L): Deploy moves before Swarog in Lore (nothing to commit to
+before the deploy), and the four open F1 phases are renumbered sequentially after done F1.12
+(done phases keep their historical numbers). Revision 5 (2026-12-13, decision H) previously
+rewrote priorities for dogfooding.
 Each phase lists its expected steps (one mechanism per step, about 60 implementer tool
 calls or 8 files), the invariants its tests must pin, and its order. Each phase still gets
 its own plan (research, one review, approval); that plan may split or merge the listed
 steps with a reason. Implementers write the tests in their own step to the bar "revert the
 change and the test fails"; `[test-author]` appears only for splitproof.
 
-Phases are numbered in the order they run. Revision 5 renumbered the open ones; older
-plans, commits and research use the old numbers:
+Phases are numbered in the order they run. Done phases keep their numbers (`F1.0`–`F1.5`,
+`F1.8`, `F1.9`, `F1.12`, `F3` backend/CLI); open F1 phases were renumbered in Revision 5 and
+Revision 6. Older plans, commits, TODOs and research use the earlier numbers:
 
-| Old number | New number | Phase |
-| --- | --- | --- |
-| — | F1.5 | Dogfood prep (new) |
-| — | F1.6 | Swarog in Lore (new) |
-| — | F1.7 | Deploy (new) |
-| F6 | F1.8 | Agent workflow through review |
-| F1.5 | F1.9 | Automatic commit links |
-| F1.7 | F1.10 | Portal views |
-| F1.6 | F1.11 | Split proof |
-| — | F1.12 | Commit provenance (new, decision J; runs after F1.9) |
+| Rev 1–4 | Rev 5 | Rev 6 (current) | Phase |
+| --- | --- | --- | --- |
+| F6 | F1.8 | F1.8 (done) | Agent workflow through review |
+| F1.5 | F1.9 | F1.9 (done) | Automatic commit links |
+| — | F1.12 | F1.12 (done) | Commit provenance |
+| F1.7 | F1.10 | F1.13 | Portal views (incl. F3 Docs) |
+| F1.6 | F1.11 | F1.14 | Split proof |
+| — | F1.7 | F1.15 | Deploy |
+| — | F1.6 | F1.16 | Swarog in Lore |
 
-F1.0-F1.4 keep their numbers (done 2026-12-10 … 2026-12-13); agent accounts and the
-portal My agents page ran between F1.3 and F1.5 as their own plans. Order (decisions I, J, K): F1.5 → F1.8 →
-F1.9 → F1.12 → F3 → F1.10 → F1.11 → F1.6 → F1.7 → F2 → F4; F5 (import of `docs/todo`) blocks
-nothing and runs whenever useful (owner 2026-12-13).
+Order (decisions I, J, K, L):
+- **Done:** F1.0 → F1.1 → F1.2 → F1.3 → agent accounts → F1.4 → portal My agents → F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend and CLI).
+- **Remaining:** F1.13 → F1.14 → F1.15 → F1.16 → F2 → F4; F5 (import of `docs/todo`) blocks nothing and runs whenever useful (owner 2026-12-13).
 
 Done phases (kept for their decisions):
 - Agent accounts: `docs/plans/2026-12-12-1915-agent-accounts-plan.md` (done 2026-12-13).
@@ -349,30 +351,8 @@ Done phases (kept for their decisions):
   the same repository.
 - Lane: core-implementer per step; the portal step may be sonnet.
 
-### F1.6 Swarog in Lore
-- Owner 2026-12-13: swarog is copied into Lore so agents work on it where F1.8 and F1.9
-  apply. A small tool copies the git history into a Lore repository so both start at the
-  same point; after that every commit goes to both Lore and git. Git stays the fallback
-  if Lore has to be wiped.
-- Expected steps (the phase plan researches first whether the Lore client already has an
-  import path): (1) the copy tool, one-way git → Lore, re-runnable (it records the last
-  copied git commit and copies only newer ones), commit messages, authors and dates kept
-  verbatim; (2) the swarog repository in Lore on the test host and the tracker project
-  `SWG` linked to it (F1.5 step 5); (3) the dual-commit routine written into the agent
-  rules (how a commit reaches both), by owner decision.
-- Open for the phase plan: whether the tool also serves as the ongoing mirror (copy after
-  each git commit) instead of committing twice by hand.
-- Invariants and tests: a re-run copies nothing new; a copied revision carries the git
-  message byte for byte.
-
-### F1.7 Deploy
-- A redeploy of the test host with `profile-lore` and the widened `lore-portal` apikeys policy; agent accounts
-  per role (implementer, reviewer) and CLI profiles for the owner.
-- No new code expected. Goldens and verifyctl stay once at the end of F1, after F1.11
-  (decision F), not in F1.7.
-
 ### F1.8 Agent workflow through review (Lore repositories) (done 2026-12-13)
-- Decision H: the main demonstration that the system works. Decision I: it runs before F1.6, so it works on Lore repositories in general; swarog uses it once F1.6 has copied it into Lore.
+- Decision H: the main demonstration that the system works. Decision I: it runs before Swarog in Lore (F1.16, formerly F1.6), so it works on Lore repositories in general; swarog uses it once F1.16 has copied it into Lore.
 - Owner 2026-12-10: an agent pushes to a branch and opens a merge request; a reviewer
   agent reviews and leaves the review on the merge request (visible in the portal); the
   authoring agent merges after approval or when the round limit runs out ("to jest raczej
@@ -424,11 +404,11 @@ Done phases (kept for their decisions):
   the round limit runs out become tracker items linked to the merge request.
 - Invariants and tests: the CLI never merges without approval or an exhausted round
   limit; findings turned into items are idempotent per merge request.
-- Applies to Lore repositories; this repo joins once F1.6 has copied its history into Lore and new commits go to Lore, not through git support.
+- Applies to Lore repositories; this repo joins once F1.16 (formerly F1.6) has copied its history into Lore and new commits go to Lore, not through git support.
 
 ### F1.9 Automatic commit links (done 2026-12-13)
-- Erratum (2026-12-13, landed): plan `2026-12-13-1500-tracker-f1-9-commit-links-plan.md`. A closing commit applies at once only on a default-branch push by a `pushed_by` with `write`; other pushes record an intent that a merge into the default branch applies (`write` for `merged_by_id`). `needs-decision` items are skipped, not closed with `decide`. Reference: `docs/reference/tracker-cli.md` Automatic links. The new subscription ids join the topic and subscription goldens at F1.11. Not done: F1.12 commit provenance; the owner's fleet check.
-- Step 4 (project → repository link) moved to F1.5 so its column lands before dogfood data exists. Once F1.6 has copied swarog into Lore, commit links work for this repo too; the F1.6 import must keep commit messages verbatim (item keys in them become links).
+- Erratum (2026-12-13, landed): plan `2026-12-13-1500-tracker-f1-9-commit-links-plan.md`. A closing commit applies at once only on a default-branch push by a `pushed_by` with `write`; other pushes record an intent that a merge into the default branch applies (`write` for `merged_by_id`). `needs-decision` items are skipped, not closed with `decide`. Reference: `docs/reference/tracker-cli.md` Automatic links. The new subscription ids join the topic and subscription goldens at F1.14 (formerly F1.11). Not done: F1.12 commit provenance; the owner's fleet check.
+- Step 4 (project → repository link) moved to F1.5 so its column lands before dogfood data exists. Once F1.16 (formerly F1.6) has copied swarog into Lore, commit links work for this repo too; the F1.16 import must keep commit messages verbatim (item keys in them become links).
 - Expected steps:
   1. lore: keep the `RevisionItem.metadata` hash and decode the `message` key through
      `GetMetadata` (F1.0 answer 4); the phase plan proves the decode against the
@@ -490,7 +470,25 @@ Done phases (kept for their decisions):
   `docs/reference/tracker-cli.md`, open limits `docs/todo/tracker.md`. F3 note: a plan step heading carries the task key,
   `part-of` ties a task to exactly one plan, and `addresses` is many-to-many.
 
-### F1.10 Portal views
+### F3 Documents (backend and CLI done 2026-12-14; portal part in F1.13)
+- Plan: `docs/plans/2026-12-13-2100-tracker-f3-documents-plan.md` (steps 1–8 landed 2026-12-14, `520cf526`..`03124701`).
+- Decision K: the backend and the CLI `doc` commands ran right after F1.12, before F1.13 (formerly F1.10); agents need plans and
+  steps in the tracker to follow the workflow. The portal Docs tab and the document page live in F1.13; F1.14
+  covers F3 in splitproof.
+- Plans, research and reference as first-class objects (object kind `document` in the F1
+  link table, no new link mechanism) with types from the vocabulary, `version` OCC on
+  edits, provenance (`on_behalf_of`, `model`), and `decision` records linkable to
+  documents as well as items; optional, never required for an item. One document can
+  address many items. Portal Docs tab; a document page aggregates its items (state
+  counts, done/total) and their commits; an item page lists its documents. CLI `doc`
+  commands.
+- Automatic: item keys named in a document's text link the document to those items
+  (`addresses`), refreshed on every save; a commit naming a plan (`(<plan-slug> step N)`,
+  the subject format this repo already uses) links the commit to that plan.
+- Invariants and tests: a re-save removes `addresses` links whose key left the text and
+  keeps manual links; the link-visibility rule of F1.2 holds for documents.
+
+### F1.13 Portal views (formerly F1.10)
 - Decision K: also the F3 portal part (Docs tab, document page with its items and commits, an item page listing
   its documents).
 - The Lore review plan it waited for landed (eace8030, 183f58e8).
@@ -510,19 +508,44 @@ Done phases (kept for their decisions):
   (400/409 text), not a generic error.
 - Lane: core-implementer for client and handlers, mockup-implementer sonnet for templates.
 
-### F1.11 Split proof
-- Covers F1.5, F1.8, F1.9, F1.12 and F3 as well.
+### F1.14 Split proof (formerly F1.11)
+- Covers F1.5, F1.8, F1.9, F1.12, F3 and F1.13 as well.
 - Named `tools/splitproof` assertions through gateway-svc with the seeded `tracker`
   apikeys role key, DB-verified: create with structured duplicate candidates and
   override, OCC stale-version conflict, state preconditions (incl. `on_behalf_of` never
   granting `decide`), decision record write, claim lease + `claimed_for` release, member
   grant and last-admin refusal, private-project refusal, anonymous public read,
-  user-deletion purge, and a push on lore-svc that becomes a link in tracker-svc (the
+  user-deletion purge, and a push on lorehub-svc that becomes a link in tracker-svc (the
   at-risk cross-process path). The `FakeLoreServer` harness
-  (`tools/splitproof/src/lore_bridge_checks.rs:105-143`) learns to serve revision
+  (`tools/splitproof/src/lorehub_bridge_checks.rs`) learns to serve revision
   metadata with a message; the vocabulary page through admin-svc (`tools/splitproof`, as
-  `apikeys_admin_checks.rs`). Once F1.5, F1.8, F1.9 and F1.10 code is final.
+  `apikeys_admin_checks.rs`). Once F1.5, F1.8, F1.9, F1.12, F3 and F1.13 code is final.
+- Goldens and verifyctl run once here at the end of F1 (decision F).
 - Lane: test-author, top tier.
+
+### F1.15 Deploy (formerly F1.7)
+- Decision L (2026-12-14): runs before Swarog in Lore (F1.16) so the test host already has
+  tracker, the widened portal policy and agent accounts before importing swarog and committing to it.
+- A redeploy of the test host with `profile-lorehub` and the widened `lore-portal` apikeys policy; agent accounts
+  per role (implementer, reviewer) and CLI profiles for the owner.
+- No new code expected. Goldens and verifyctl already ran in F1.14 (decision F), not here.
+
+### F1.16 Swarog in Lore (formerly F1.6)
+- Draft plan: `docs/plans/2026-12-13-1245-tracker-f1-6-swarog-in-lore-plan.md` (waiting for approval; update its phase number and `profile-lorehub` references before approval).
+- Owner 2026-12-13: swarog is copied into Lore so agents work on it where F1.8 and F1.9
+  apply. A small tool copies the git history into a Lore repository so both start at the
+  same point; after that every commit goes to both Lore and git. Git stays the fallback
+  if Lore has to be wiped.
+- Expected steps (the phase plan researches first whether the Lore client already has an
+  import path): (1) the copy tool, one-way git → Lore, re-runnable (it records the last
+  copied git commit and copies only newer ones), commit messages, authors and dates kept
+  verbatim; (2) the swarog repository in Lore on the test host and the tracker project
+  `SWG` linked to it (F1.5 step 5); (3) the dual-commit routine written into the agent
+  rules (how a commit reaches both), by owner decision.
+- Open for the phase plan: whether the tool also serves as the ongoing mirror (copy after
+  each git commit) instead of committing twice by hand.
+- Invariants and tests: a re-run copies nothing new; a copied revision carries the git
+  message byte for byte.
 
 ### F2 Milestones, Roadmap view, dedupe job
 - Milestones per project (object kind `milestone`, linked through the F1 table),
@@ -531,25 +554,6 @@ Done phases (kept for their decisions):
 - Invariants and tests: a milestone's done/total counts only items the caller can read;
   the dedupe job is idempotent per week and never merges on its own; a merge moves every
   link and comment in one transaction.
-
-### F3 Documents (runs after F1.12, decision K)
-- Decision K: the backend and the CLI `doc` commands run right after F1.12, before F1.10; agents need plans and
-  steps in the tracker to follow the workflow. The portal Docs tab and the document page move into F1.10; F1.11
-  covers F3. The F3 plan settles how an agent works with a plan (recommendation: `tracker doc create` instead of a
-  markdown file, plan steps as `task` items linked `part-of` the plan, a commit signed `Task:` reaches the plan
-  through its task).
-- Plans, research and reference as first-class objects (object kind `document` in the F1
-  link table, no new link mechanism) with types from the vocabulary, `version` OCC on
-  edits, provenance (`on_behalf_of`, `model`), and `decision` records linkable to
-  documents as well as items; optional, never required for an item. One document can
-  address many items. Portal Docs tab; a document page aggregates its items (state
-  counts, done/total) and their commits; an item page lists its documents. CLI `doc`
-  commands.
-- Automatic: item keys named in a document's text link the document to those items
-  (`addresses`), refreshed on every save; a commit naming a plan (`(<plan-slug> step N)`,
-  the subject format this repo already uses) links the commit to that plan.
-- Invariants and tests: a re-save removes `addresses` links whose key left the text and
-  keeps manual links; the link-visibility rule of F1.2 holds for documents.
 
 ### F4 Discussions and notifications
 - Discussions (threads not tied to an item); `tracker.*` durable events consumed by
@@ -569,8 +573,8 @@ Done phases (kept for their decisions):
 ## Risks
 - Two writers for delegation: owner/delegate stay item fields only; authz holds only
   permissions.
-- Portal type drift: portal cannot import `api/tracker`; F1.10 adds a test comparing the
-  portal policy to `trackerapi` ops, as for lore.
+- Portal type drift: portal cannot import `api/tracker`; F1.13 (formerly F1.10) adds a test comparing the
+  portal policy to `trackerapi` ops, as for lorehub.
 - A vocabulary or schema change after release follows wipe (DROP + fresh boot).
 - `pg_trgm` lives in schema `tracker`; an extension exists once per database, so another
   module wanting it later would need its own answer (cross-schema calls are banned), and
@@ -621,6 +625,12 @@ Done phases (kept for their decisions):
 - **K. Documents before the portal (owner 2026-12-13, replaces J's order):** "punkt f3 jest za daleko bo bez
   niego agenty nie beda dzialac z naszym workflow"; "przepisz". Order: F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend
   and CLI) → F1.10 (with the F3 portal part) → F1.11 → F1.6 → F1.7 → F2 → F4; F5 unchanged.
+- **L. Deploy before Swarog in Lore and sequential open numbering (owner 2026-12-14, replaces K's tail order):**
+  "ten F1.7 to powinien byc przed Swarog w lore, bo jak nie ma deploya to nie ma na co robic commitow";
+  "ok popraw te roadmape i popraw numeracje". Done phases keep their numbers (`F1.0`–`F1.5`, `F1.8`, `F1.9`,
+  `F1.12`, `F3` backend/CLI); open F1 phases renumbered sequentially in execution order: `F1.13` Portal views
+  (was `F1.10`), `F1.14` Split proof (was `F1.11`), `F1.15` Deploy (was `F1.7`), `F1.16` Swarog in Lore
+  (was `F1.6`). Remaining order: F1.13 → F1.14 → F1.15 → F1.16 → F2 → F4; F5 unchanged.
 - **E. Red self-checks between steps (owner 2026-12-11):** a list or test that is red
   between steps of a plan (an svc without its checkmodules entry, say) is fine until the
   plan ends. It is neither a finding nor a reason to reorder steps.
