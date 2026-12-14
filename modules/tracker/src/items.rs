@@ -20,7 +20,7 @@ use trackerapi::{
 use crate::claims::check_token;
 use crate::commits::CommitFilter;
 use crate::decision_store;
-use crate::decisions::{decision_of, decision_users, ListDecisions, RecordDecision};
+use crate::decisions::{decision_of, decision_users, DocumentDecision, ListDecisions, RecordDecision};
 use crate::document_reads::ListDocuments;
 use crate::documents::SyncDocument;
 use crate::item_list::ListItems;
@@ -508,6 +508,21 @@ impl Items for Projects {
     ) -> Result<Decision, Error> {
         let write = RecordDecision { key, decided_by, what, quote, on_behalf_of, model };
         self.item_record_decision(user(&identity)?, write).await
+    }
+
+    async fn document_decision(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        decided_by: String,
+        what: String,
+        quote: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Decision, Error> {
+        let write = DocumentDecision { project, slug, decided_by, what, quote, on_behalf_of, model };
+        self.doc_record_decision(user(&identity)?, write).await
     }
 
     async fn decisions(

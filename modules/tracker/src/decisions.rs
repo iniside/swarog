@@ -11,6 +11,8 @@ use pgpipe::tokio_postgres::types::Type;
 use pgpipe::Pipe;
 use trackerapi::{Decision, DecisionPage, MAX_DECISION_BYTES, MAX_HANDLE_BYTES, WRITE};
 
+use crate::document_reads::UNKNOWN_DOCUMENT;
+use crate::documents::{is_slug, MALFORMED_SLUG};
 use crate::decision_store::{self, DecisionFilter, DecisionRow};
 use crate::items::{check_handles, check_model, id_of, parse_key, purged, MAY_NOT_WRITE, UNKNOWN_ITEM};
 use crate::link_store::{link_written, LinkWritten, Writer};
@@ -26,6 +28,17 @@ pub(crate) const DECISION_PARTS: &str = "decided_by, quote: only with what";
 /// The arguments of [`trackerapi::Items::record_decision`] after the identity.
 pub(crate) struct RecordDecision {
     pub(crate) key: String,
+    pub(crate) decided_by: String,
+    pub(crate) what: String,
+    pub(crate) quote: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+}
+
+/// The arguments of [`trackerapi::Items::document_decision`] after the identity.
+pub(crate) struct DocumentDecision {
+    pub(crate) project: String,
+    pub(crate) slug: String,
     pub(crate) decided_by: String,
     pub(crate) what: String,
     pub(crate) quote: String,
@@ -91,7 +104,8 @@ fn decode(cursor: &str, project: &str) -> Result<i64, Error> {
 
 pub(crate) fn decision_of(row: DecisionRow, project_key: &str, handles: &HashMap<String, String>) -> Decision {
     Decision {
-        item: format!("{project_key}-{}", row.item_n),
+        item: row.item_n.map(|n| format!("{project_key}-{n}")).unwrap_or_default(),
+        document: row.document.unwrap_or_default(),
         recorded_by: person(handles, &row.recorded_by, true, false),
         on_behalf_of: person(handles, &row.on_behalf_of, false, row.on_behalf_of_deleted),
         decided_by: person(handles, &row.decided_by, true, false),
@@ -124,6 +138,36 @@ pub(crate) fn check_decision(decided_by: &str, what: &str, quote: &str) -> Resul
         return Err(Error::invalid(DECISION_PARTS));
     }
     check_handles(&[("decided_by", decided_by)])
+}
+
+async fn record_document(
+    pipe: &Pipe,
+    project: &str,
+    slug: &str,
+    by: &Writer<'_>,
+    decided_by: &str,
+    what: &str,
+    quote: &str,
+) -> Result<LinkWritten, pgpipe::Error> {
+    let sql = "SELECT out_status, out_detail, out_id, out_at FROM tracker.record_document_decision($1::uuid, $2, $3::uuid, \
+               NULLIF($4, '')::uuid, $5, $6::uuid, $7, $8)";
+    let row = pipe
+        .query_one(
+            sql,
+            &[
+                (&project, Type::TEXT),
+                (&slug, Type::TEXT),
+                (&by.actor, Type::TEXT),
+                (&by.on_behalf_of, Type::TEXT),
+                (&by.model, Type::TEXT),
+                (&decided_by, Type::TEXT),
+                (&what, Type::TEXT),
+                (&quote, Type::TEXT),
+            ],
+        )
+        .await?;
+    let status: String = row.get(0);
+    Ok(link_written(&status, row.get(1), row.get(2), row.get(3)))
 }
 
 async fn record(
@@ -199,6 +243,58 @@ impl Projects {
         Ok(DecisionPage { decisions, next })
     }
 
+    pub(crate) async fn doc_record_decision(&self, caller: Principal, write: DocumentDecision) -> Result<Decision, Error> {
+        if write.what.is_empty() {
+            return Err(what_needed());
+        }
+        check_decision(&write.decided_by, &write.what, &write.quote)?;
+        check_model(&write.model)?;
+        check_handles(&[("on_behalf_of", &write.on_behalf_of)])?;
+        if !is_slug(&write.slug) {
+            return Err(Error::invalid(MALFORMED_SLUG));
+        }
+        let (project, held) = self.project_by_id_or_key(&caller, &write.project).await?;
+        if !project.granted {
+            return Err(Error::unavailable(REGISTRATION_PENDING));
+        }
+        if !holds(&held, WRITE) {
+            return Err(Error::forbidden(MAY_NOT_WRITE));
+        }
+        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
+        let decided_by = self.decider(&caller, &project.id, write.decided_by).await?;
+        let handles = self.handles(vec![caller.id.clone(), decided_by.clone()]).await?;
+        let obo = id_of(&on_behalf_of);
+        let by = Writer { actor: &caller.id, on_behalf_of: &obo, model: &write.model };
+        let written = record_document(&self.pipe, &project.id, &write.slug, &by, &decided_by, &write.what, &write.quote)
+            .await
+            .map_err(internal)?;
+        let (id, at) = match written {
+            LinkWritten::Done { id, at } => (id, at),
+            LinkWritten::Purged(user) => {
+                return Err(purged(&user, &caller, &[("on_behalf_of", &obo), ("decided_by", &decided_by)]));
+            }
+            LinkWritten::Gone => return Err(Error::not_found(UNKNOWN_DOCUMENT)),
+            other => {
+                tracing::error!(answer = ?other, "tracker: a document decision write answered an unknown status");
+                return Err(Error::internal("tracker: a document decision write answered an unknown status"));
+            }
+        };
+        tracing::info!(document = %write.slug, by = %caller.id, decision = %id, "tracker: document decision recorded");
+        let shown = |id: &str| handles.get(id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
+        Ok(Decision {
+            id,
+            item: String::new(),
+            document: write.slug,
+            recorded_by: shown(&caller.id),
+            on_behalf_of: on_behalf_of.map(|n| n.handle).unwrap_or_default(),
+            model: write.model,
+            decided_by: shown(&decided_by),
+            decided_at: at,
+            what: write.what,
+            quote: write.quote,
+        })
+    }
+
     pub(crate) async fn item_record_decision(&self, caller: Principal, write: RecordDecision) -> Result<Decision, Error> {
         if write.what.is_empty() {
             return Err(what_needed());
@@ -234,6 +330,7 @@ impl Projects {
         Ok(Decision {
             id,
             item: item.key,
+            document: String::new(),
             recorded_by: shown(&caller.id),
             on_behalf_of: on_behalf_of.map(|n| n.handle).unwrap_or_default(),
             model: write.model,

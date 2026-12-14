@@ -133,7 +133,7 @@ tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,\
 tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,\
 tracker.createItem,tracker.listItems,tracker.getItem,tracker.ready,tracker.myClaims,tracker.commits,tracker.syncDocument,tracker.getDocument,tracker.listDocuments,tracker.documentRevisions,\
 tracker.claim,tracker.renew,tracker.unclaim,tracker.setState,tracker.setFields,\
-tracker.comment,tracker.link,tracker.unlink,tracker.recordDecision,tracker.decisions,\
+tracker.comment,tracker.link,tracker.unlink,tracker.recordDecision,tracker.documentDecision,tracker.decisions,\
 tracker.vocabulary,tracker.publicProjects,tracker.publicProject,tracker.publicItems,\
 tracker.publicItem";
 

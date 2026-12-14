@@ -102,6 +102,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "tracker.createItem", verb: "POST", path: "/tracker/projects/{id}/items", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.decisions", verb: "POST", path: "/tracker/projects/{id}/decisions", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.delete", verb: "POST", path: "/tracker/projects/{id}/delete", auth: "user", success: 204, path_args: &[("project", "id")] },
+    OpInfo { method: "tracker.documentDecision", verb: "POST", path: "/tracker/projects/{id}/documents/decision", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.documentRevisions", verb: "POST", path: "/tracker/projects/{id}/documents/revisions", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.get", verb: "POST", path: "/tracker/projects/{id}/get", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.getDocument", verb: "POST", path: "/tracker/projects/{id}/documents/get", auth: "user", success: 200, path_args: &[("project", "id")] },

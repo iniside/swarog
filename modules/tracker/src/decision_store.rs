@@ -6,11 +6,14 @@ use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
 use trackerapi::MAX_SHOWN;
 
-/// A decision row with its users as ids, `None` for none or a purged user, and its item's `n`.
+/// A decision row with its users as ids, `None` for none or a purged user, and its item's `n` or its document's slug.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DecisionRow {
     pub(crate) n: i64,
-    pub(crate) item_n: i64,
+    /// `None` for a decision on a document.
+    pub(crate) item_n: Option<i64>,
+    /// `None` for a decision on an item.
+    pub(crate) document: Option<String>,
     pub(crate) id: String,
     pub(crate) recorded_by: Option<String>,
     pub(crate) on_behalf_of: Option<String>,
@@ -31,23 +34,25 @@ pub(crate) struct DecisionFilter {
     pub(crate) deciders: Vec<String>,
 }
 
-const COLUMNS: &str = "d.n, i.n, d.id::text, d.recorded_by::text, d.on_behalf_of::text, d.on_behalf_of_deleted, d.model, \
+const COLUMNS: &str = "d.n, i.n, doc.slug, d.id::text, d.recorded_by::text, d.on_behalf_of::text, d.on_behalf_of_deleted, d.model, \
                        d.decided_by::text, tracker.utc_text(d.decided_at), d.what, d.quote \
-                       FROM tracker.decisions d JOIN tracker.items i ON i.id = d.item_id";
+                       FROM tracker.decisions d LEFT JOIN tracker.items i ON i.id = d.item_id \
+                       LEFT JOIN tracker.documents doc ON doc.id = d.document_id";
 
 fn row_of(row: &Row) -> DecisionRow {
     DecisionRow {
         n: row.get(0),
         item_n: row.get(1),
-        id: row.get(2),
-        recorded_by: row.get(3),
-        on_behalf_of: row.get(4),
-        on_behalf_of_deleted: row.get(5),
-        model: row.get(6),
-        decided_by: row.get(7),
-        decided_at: row.get(8),
-        what: row.get(9),
-        quote: row.get(10),
+        document: row.get(2),
+        id: row.get(3),
+        recorded_by: row.get(4),
+        on_behalf_of: row.get(5),
+        on_behalf_of_deleted: row.get(6),
+        model: row.get(7),
+        decided_by: row.get(8),
+        decided_at: row.get(9),
+        what: row.get(10),
+        quote: row.get(11),
     }
 }
 

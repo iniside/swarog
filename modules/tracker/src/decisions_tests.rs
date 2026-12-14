@@ -463,3 +463,72 @@ async fn an_agents_decision_is_decided_by_and_on_behalf_of_its_owner() {
     let stored: Vec<_> = rows(&pool, &left).await.into_iter().map(|(by, _, _, decided_by, ..)| (by, decided_by)).collect();
     assert_eq!(stored, [(Some(AGENT.to_string()), Some(BOB.to_string()))]);
 }
+
+/// The document `a-plan` of `project`, synced by ALICE with no steps.
+async fn document(f: &Fixture, project: &str) {
+    let none = String::new;
+    items(f)
+        .sync_document(who(ALICE), project.into(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), none(), Vec::new(), 0, none(), none())
+        .await
+        .unwrap();
+}
+
+async fn document_record(f: &Fixture, user: &str, project: &str, slug: &str, decided_by: &str, what: &str) -> Result<Decision, Error> {
+    let none = String::new;
+    items(f).document_decision(who(user), project.into(), slug.into(), decided_by.into(), what.into(), "q".into(), none(), none()).await
+}
+
+#[tokio::test]
+async fn a_decision_on_a_document_is_listed_with_its_slug_and_a_reader_reads_it() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f).await;
+    f.authz.grants(CAROL, &swg, trackerapi::VIEWER_ROLE);
+    document(&f, &swg).await;
+    let item = waiting(&f, &swg, "t").await;
+    record(&f, BOB, &item, "", "on the item").await.unwrap();
+
+    let made = document_record(&f, BOB, "SWG", "a-plan", "", "on the document").await.unwrap();
+    assert_eq!((made.item.as_str(), made.document.as_str(), made.quote.as_str()), ("", "a-plan", "q"));
+    assert_eq!(made.recorded_by, "Bob#0002");
+    let stored: (i64, i64) = sqlx::query_as("SELECT count(*), count(document_id) FROM tracker.decisions WHERE project_id = $1::uuid")
+        .bind(&swg)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, (2, 1));
+    let version: i64 = sqlx::query_scalar("SELECT version FROM tracker.documents WHERE project_id = $1::uuid")
+        .bind(&swg)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(version, 1, "a decision leaves the document's version alone");
+
+    // The reader (the reviewer's access) lists both, newest first, the document's with its slug and no item key.
+    let page = items(&f).decisions(who(CAROL), swg.clone(), String::new(), String::new(), 0).await.unwrap();
+    let shown: Vec<(&str, &str, &str)> = page.decisions.iter().map(|d| (d.item.as_str(), d.document.as_str(), d.what.as_str())).collect();
+    assert_eq!(shown, vec![("", "a-plan", "on the document"), ("SWG-1", "", "on the item")]);
+    // An item filter keeps only item decisions.
+    let page = items(&f).decisions(who(CAROL), swg.clone(), "item:SWG-1".into(), String::new(), 0).await.unwrap();
+    assert_eq!(page.decisions.len(), 1);
+    assert_eq!(page.decisions[0].document, "");
+    // The item's own detail still shows its decision only.
+    assert_eq!(items(&f).get_item(who(CAROL), item.key.clone()).await.unwrap().decisions.len(), 1);
+
+    // A reader may not write; an unknown or malformed document is refused.
+    assert_refused(document_record(&f, CAROL, "SWG", "a-plan", "", "no").await, Status::Forbidden, crate::items::MAY_NOT_WRITE);
+    assert_refused(document_record(&f, BOB, "SWG", "no-plan", "", "no").await, Status::NotFound, crate::document_reads::UNKNOWN_DOCUMENT);
+    assert_refused(document_record(&f, BOB, "SWG", "A-plan", "", "no").await, Status::Invalid, crate::documents::MALFORMED_SLUG);
+    assert_refused(document_record(&f, BOB, "SWG", "a-plan", "", "").await, Status::Invalid, "what: 1 to 4096 bytes");
+}
+
+#[tokio::test]
+async fn a_document_decision_waits_for_the_projects_numbering_lock() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f).await;
+    document(&f, &swg).await;
+    let (waited, recorded) = under_project_lock(&pool, &swg, document_record(&f, BOB, &swg, "a-plan", "", "left")).await;
+    assert!(waited, "document_decision must take the project row FOR NO KEY UPDATE");
+    recorded.unwrap();
+}

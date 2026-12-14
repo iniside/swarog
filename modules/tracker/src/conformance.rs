@@ -21,7 +21,7 @@ use pgpipe::{Config, Pipe};
 use trackerapi::{Items as _, User as _};
 
 use crate::admin::{action_id, TrackerAdmin, Verb, FIELD_DESCRIPTION, FIELD_NAME, FIELD_POSITION};
-use crate::decisions::RecordDecision;
+use crate::decisions::{DocumentDecision, RecordDecision};
 use crate::documents::SyncDocument;
 use crate::item_writes::{SetFields, SetState};
 use crate::items::CreateItem;
@@ -801,6 +801,60 @@ pub fn conformance_sync_document_steps_rejected(len: usize) -> bool {
             .map(|n| trackerapi::DocStep { id: n.to_string(), key: String::new(), title: "t".into(), start: 0, end: 0 })
             .collect()
     })
+}
+
+/// `Items::document_decision` on `NO_PROJECT` with one field set by `set`; every other field passes its cap.
+fn document_decision_rejected(set: impl FnOnce(&mut DocumentDecision)) -> bool {
+    let mut write = DocumentDecision {
+        project: NO_PROJECT.into(),
+        slug: "a-plan".into(),
+        decided_by: String::new(),
+        what: "what".into(),
+        quote: String::new(),
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut write);
+    invalid(|svc, id| async move {
+        let DocumentDecision { project, slug, decided_by, what, quote, on_behalf_of, model } = write;
+        svc.document_decision(id, project, slug, decided_by, what, quote, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_DECISION_BYTES` on `what`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_what_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.what = filler(len))
+}
+
+/// `trackerapi::MAX_DECISION_BYTES` on `quote`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_quote_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.quote = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `decided_by`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_decided_by_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.decided_by = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_on_behalf_of_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES` on `model`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_model_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.model = filler(len))
+}
+
+/// `trackerapi::MAX_SLUG_BYTES` on `slug`, through `Items::document_decision`.
+#[doc(hidden)]
+pub fn conformance_document_decision_slug_rejected(len: usize) -> bool {
+    document_decision_rejected(|write| write.slug = filler(len))
 }
 
 /// `Items::record_decision` on `NO_ITEM` with one field set by `set`; every other field passes its cap.

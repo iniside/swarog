@@ -372,13 +372,15 @@ pub struct Comment {
     pub created_at: String,
 }
 
-/// A decision recorded on an item. Users are shown as in [`Item`].
+/// A decision recorded on an item or on a document. Users are shown as in [`Item`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     /// A uuid.
     pub id: String,
-    /// The key of the item decided on.
+    /// The key of the item decided on; empty for a decision on a document.
     pub item: String,
+    /// The slug of the document decided on; empty for a decision on an item.
+    pub document: String,
     pub recorded_by: String,
     pub on_behalf_of: String,
     pub model: String,
@@ -599,7 +601,26 @@ pub trait Items: Send + Sync {
         model: String,
     ) -> Result<Decision, Error>;
 
-    /// The decisions on the items of `project`, newest first; a project the caller cannot read is
+    /// Records on the document `slug` of `project` (its id or its key; one the caller cannot read, or no such
+    /// document, is NotFound) the decision `what`, with `decided_by`, `quote`, `on_behalf_of` and `model` as at
+    /// [`Self::record_decision`]; the answer carries the slug in `document` and no `item`. The document's version
+    /// and revisions are unchanged. The caller needs [`crate::WRITE`] on the project (else Forbidden). A `slug`
+    /// outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid before any I/O.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/decision", auth = "user", success = 200,
+           path_args(project = "id"))]
+    async fn document_decision(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        decided_by: String,
+        what: String,
+        quote: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Decision, Error>;
+
+    /// The decisions on the items and documents of `project`, newest first; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
     /// tokens) holds `item:KEY-n` for an item of the project and `decided_by:` a user's handle; every
     /// token must hold. Any other token, a key of another project or a handle no user has is Invalid

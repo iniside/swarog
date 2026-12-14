@@ -54,4 +54,35 @@ BEGIN
     v_id := tracker.insert_decision(p_item, p_project, p_actor, p_on_behalf_of, p_model, p_decided_by, p_what, p_quote, v_at);
     RETURN QUERY SELECT 'ok'::text, NULL::text, v_id::text, tracker.utc_text(v_at);
 END;
+$$;
+
+-- A decision on the document p_slug: the users, the project row FOR NO KEY UPDATE (the numbering, as
+-- record_decision) and the document row FOR UPDATE, in that order; 'gone' for no such document.
+CREATE OR REPLACE FUNCTION tracker.record_document_decision(
+    p_project uuid, p_slug text, p_actor uuid, p_on_behalf_of uuid, p_model text, p_decided_by uuid, p_what text,
+    p_quote text)
+RETURNS TABLE(out_status text, out_detail text, out_id text, out_at text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_user uuid;
+    v_doc uuid;
+    v_at timestamptz := now();
+    v_id uuid := gen_random_uuid();
+BEGIN
+    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of, p_decided_by]);
+    IF v_user IS NOT NULL THEN
+        RETURN QUERY SELECT 'purged'::text, v_user::text, NULL::text, NULL::text;
+        RETURN;
+    END IF;
+    PERFORM 1 FROM tracker.projects WHERE id = p_project FOR NO KEY UPDATE;
+    SELECT id INTO v_doc FROM tracker.documents WHERE project_id = p_project AND slug = p_slug FOR UPDATE;
+    IF v_doc IS NULL THEN
+        RETURN QUERY SELECT 'gone'::text, NULL::text, NULL::text, NULL::text;
+        RETURN;
+    END IF;
+    INSERT INTO tracker.decisions (id, project_id, document_id, recorded_by, on_behalf_of, model, decided_by,
+                                   decided_at, what, quote)
+    VALUES (v_id, p_project, v_doc, p_actor, p_on_behalf_of, p_model, p_decided_by, v_at, p_what, p_quote);
+    RETURN QUERY SELECT 'ok'::text, NULL::text, v_id::text, tracker.utc_text(v_at);
+END;
 $$;"#;
