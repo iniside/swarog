@@ -929,6 +929,8 @@ pub struct lorehubapi::UserProfile
 pub lorehubapi::UserProfile::display_name: alloc::string::String
 pub lorehubapi::UserProfile::handle: alloc::string::String
 pub lorehubapi::UserProfile::id: alloc::string::String
+pub lorehubapi::UserProfile::profile_name: core::option::Option<alloc::string::String>
+pub lorehubapi::UserProfile::show_profile_name: bool
 impl core::clone::Clone for lorehubapi::UserProfile
 pub fn lorehubapi::UserProfile::clone(&self) -> Self
 impl core::cmp::Eq for lorehubapi::UserProfile

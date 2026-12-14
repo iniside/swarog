@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, Directory as _, ServiceTokens as _, TokenVerifier as _};
+use accountsapi::{AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, Directory as _, Profile as _, ServiceTokens as _, TokenVerifier as _};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -743,4 +743,87 @@ pub async fn conformance_login_federated_unconfigured_provider(
             accountsapi::DEV_GAME_CLIENT_ID.into(),
         )
         .await
+}
+
+/// `accounts.updateProfile`'s `profile_name` cap, executed through `Profile::update_profile`
+/// itself over [`dead_pool`]: at the cap the trimmed name passes `validate_profile_name`
+/// and hits `refuse_agent` (`Internal`), over it `validate_profile_name` answers `Invalid`.
+#[doc(hidden)]
+pub fn conformance_update_profile_name_rejected(len: usize) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.update_profile(
+            Identity::user("00000000-0000-4000-8000-000000000000"),
+            Some("a".repeat(len)),
+            true,
+        )
+        .await
+        .map(drop)
+    });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "profile name too long")
+}
+
+/// `accounts.revokeSession`'s `family_id` exact canonical UUID check, executed through
+/// `Profile::revoke_session` itself over [`dead_pool`].
+#[doc(hidden)]
+pub fn conformance_revoke_session_family_id_rejected(len: usize) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.revoke_session(
+            Identity::user("00000000-0000-4000-8000-000000000000"),
+            uuid_shaped(len),
+        )
+        .await
+        .map(drop)
+    });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "invalid session id")
+}
+
+/// `accounts.createPat`'s `name` cap, executed through `Profile::create_pat` itself over
+/// [`dead_pool`].
+#[doc(hidden)]
+pub fn conformance_create_pat_name_rejected(len: usize) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.create_pat(
+            Identity::user("00000000-0000-4000-8000-000000000000"),
+            "a".repeat(len),
+            accountsapi::PAT_ACCESS_READ.to_string(),
+            None,
+            30,
+        )
+        .await
+        .map(drop)
+    });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "pat name too long")
+}
+
+/// `accounts.createPat`'s `resource` cap, executed through `Profile::create_pat` itself over
+/// [`dead_pool`].
+#[doc(hidden)]
+pub fn conformance_create_pat_resource_rejected(len: usize) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.create_pat(
+            Identity::user("00000000-0000-4000-8000-000000000000"),
+            "probe".to_string(),
+            accountsapi::PAT_ACCESS_READ.to_string(),
+            Some("a".repeat(len)),
+            30,
+        )
+        .await
+        .map(drop)
+    });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "pat resource too long")
+}
+
+/// `accounts.revokePat`'s `pat_id` exact canonical UUID check, executed through
+/// `Profile::revoke_pat` itself over [`dead_pool`].
+#[doc(hidden)]
+pub fn conformance_revoke_pat_id_rejected(len: usize) -> bool {
+    let outcome = on_dead_service(|svc| async move {
+        svc.revoke_pat(
+            Identity::user("00000000-0000-4000-8000-000000000000"),
+            uuid_shaped(len),
+        )
+        .await
+        .map(drop)
+    });
+    matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "invalid pat id")
 }

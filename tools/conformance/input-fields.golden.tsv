@@ -1,6 +1,9 @@
 wire_method	wire_field_name	exposure
 accounts.createAgent	displayName	external
 accounts.createGuest	clientId	external
+accounts.createPat	access	external
+accounts.createPat	name	external
+accounts.createPat	resource	external
 accounts.deleteAccount	ticket	external
 accounts.deleteAgent	agentId	external
 accounts.disableAgent	agentId	external
@@ -26,6 +29,9 @@ accounts.register	clientId	external
 accounts.register	displayName	external
 accounts.register	email	external
 accounts.register	password	external
+accounts.revokePat	pat_id	external
+accounts.revokeSession	family_id	external
+accounts.updateProfile	profile_name	external
 accounts.usersById	ids	wire
 accounts.verifyAccessToken	audiences	wire
 accounts.verifyAccessToken	token	wire

@@ -663,6 +663,212 @@ pub const accountsapi::grant_types::GUEST: &str
 pub const accountsapi::grant_types::PASSWORD: &str
 pub const accountsapi::grant_types::REFRESH_TOKEN: &str
 pub const accountsapi::grant_types::TOKEN_EXCHANGE: &str
+pub mod accountsapi::profile_rpc
+pub struct accountsapi::profile_rpc::CreatePatRequest
+pub accountsapi::profile_rpc::CreatePatRequest::access: alloc::string::String
+pub accountsapi::profile_rpc::CreatePatRequest::expires_in_days: u32
+pub accountsapi::profile_rpc::CreatePatRequest::name: alloc::string::String
+pub accountsapi::profile_rpc::CreatePatRequest::resource: core::option::Option<alloc::string::String>
+impl core::default::Default for accountsapi::profile_rpc::CreatePatRequest
+pub fn accountsapi::profile_rpc::CreatePatRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::CreatePatRequest
+pub fn accountsapi::profile_rpc::CreatePatRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::CreatePatRequest where accountsapi::profile_rpc::CreatePatRequest: core::default::Default
+pub fn accountsapi::profile_rpc::CreatePatRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::CreatePatRequest
+impl core::marker::Freeze for accountsapi::profile_rpc::CreatePatRequest
+impl core::marker::Send for accountsapi::profile_rpc::CreatePatRequest
+impl core::marker::Sync for accountsapi::profile_rpc::CreatePatRequest
+impl core::marker::Unpin for accountsapi::profile_rpc::CreatePatRequest
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::CreatePatRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::CreatePatRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::CreatePatRequest
+pub struct accountsapi::profile_rpc::CreatePatResponse
+pub accountsapi::profile_rpc::CreatePatResponse::err: alloc::string::String
+pub accountsapi::profile_rpc::CreatePatResponse::status: opsapi::Status
+pub accountsapi::profile_rpc::CreatePatResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::CreatePatResponse
+pub fn accountsapi::profile_rpc::CreatePatResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::CreatePatResponse
+pub fn accountsapi::profile_rpc::CreatePatResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::CreatePatResponse
+impl core::marker::Freeze for accountsapi::profile_rpc::CreatePatResponse
+impl core::marker::Send for accountsapi::profile_rpc::CreatePatResponse
+impl core::marker::Sync for accountsapi::profile_rpc::CreatePatResponse
+impl core::marker::Unpin for accountsapi::profile_rpc::CreatePatResponse
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::CreatePatResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::CreatePatResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::CreatePatResponse
+pub struct accountsapi::profile_rpc::ListPatsRequest
+impl core::default::Default for accountsapi::profile_rpc::ListPatsRequest
+pub fn accountsapi::profile_rpc::ListPatsRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::ListPatsRequest
+pub fn accountsapi::profile_rpc::ListPatsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::ListPatsRequest where accountsapi::profile_rpc::ListPatsRequest: core::default::Default
+pub fn accountsapi::profile_rpc::ListPatsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::ListPatsRequest
+impl core::marker::Freeze for accountsapi::profile_rpc::ListPatsRequest
+impl core::marker::Send for accountsapi::profile_rpc::ListPatsRequest
+impl core::marker::Sync for accountsapi::profile_rpc::ListPatsRequest
+impl core::marker::Unpin for accountsapi::profile_rpc::ListPatsRequest
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::ListPatsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::ListPatsRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::ListPatsRequest
+pub struct accountsapi::profile_rpc::ListPatsResponse
+pub accountsapi::profile_rpc::ListPatsResponse::err: alloc::string::String
+pub accountsapi::profile_rpc::ListPatsResponse::status: opsapi::Status
+pub accountsapi::profile_rpc::ListPatsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::ListPatsResponse
+pub fn accountsapi::profile_rpc::ListPatsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::ListPatsResponse
+pub fn accountsapi::profile_rpc::ListPatsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::ListPatsResponse
+impl core::marker::Freeze for accountsapi::profile_rpc::ListPatsResponse
+impl core::marker::Send for accountsapi::profile_rpc::ListPatsResponse
+impl core::marker::Sync for accountsapi::profile_rpc::ListPatsResponse
+impl core::marker::Unpin for accountsapi::profile_rpc::ListPatsResponse
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::ListPatsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::ListPatsResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::ListPatsResponse
+pub struct accountsapi::profile_rpc::ListSessionsRequest
+impl core::default::Default for accountsapi::profile_rpc::ListSessionsRequest
+pub fn accountsapi::profile_rpc::ListSessionsRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::ListSessionsRequest
+pub fn accountsapi::profile_rpc::ListSessionsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::ListSessionsRequest where accountsapi::profile_rpc::ListSessionsRequest: core::default::Default
+pub fn accountsapi::profile_rpc::ListSessionsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::ListSessionsRequest
+impl core::marker::Freeze for accountsapi::profile_rpc::ListSessionsRequest
+impl core::marker::Send for accountsapi::profile_rpc::ListSessionsRequest
+impl core::marker::Sync for accountsapi::profile_rpc::ListSessionsRequest
+impl core::marker::Unpin for accountsapi::profile_rpc::ListSessionsRequest
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::ListSessionsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::ListSessionsRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::ListSessionsRequest
+pub struct accountsapi::profile_rpc::ListSessionsResponse
+pub accountsapi::profile_rpc::ListSessionsResponse::err: alloc::string::String
+pub accountsapi::profile_rpc::ListSessionsResponse::status: opsapi::Status
+pub accountsapi::profile_rpc::ListSessionsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::ListSessionsResponse
+pub fn accountsapi::profile_rpc::ListSessionsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::ListSessionsResponse
+pub fn accountsapi::profile_rpc::ListSessionsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::ListSessionsResponse
+impl core::marker::Freeze for accountsapi::profile_rpc::ListSessionsResponse
+impl core::marker::Send for accountsapi::profile_rpc::ListSessionsResponse
+impl core::marker::Sync for accountsapi::profile_rpc::ListSessionsResponse
+impl core::marker::Unpin for accountsapi::profile_rpc::ListSessionsResponse
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::ListSessionsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::ListSessionsResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::ListSessionsResponse
+pub struct accountsapi::profile_rpc::RevokePatRequest
+pub accountsapi::profile_rpc::RevokePatRequest::pat_id: alloc::string::String
+impl core::default::Default for accountsapi::profile_rpc::RevokePatRequest
+pub fn accountsapi::profile_rpc::RevokePatRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::RevokePatRequest
+pub fn accountsapi::profile_rpc::RevokePatRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::RevokePatRequest where accountsapi::profile_rpc::RevokePatRequest: core::default::Default
+pub fn accountsapi::profile_rpc::RevokePatRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::RevokePatRequest
+impl core::marker::Freeze for accountsapi::profile_rpc::RevokePatRequest
+impl core::marker::Send for accountsapi::profile_rpc::RevokePatRequest
+impl core::marker::Sync for accountsapi::profile_rpc::RevokePatRequest
+impl core::marker::Unpin for accountsapi::profile_rpc::RevokePatRequest
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::RevokePatRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::RevokePatRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::RevokePatRequest
+pub struct accountsapi::profile_rpc::RevokePatResponse
+pub accountsapi::profile_rpc::RevokePatResponse::err: alloc::string::String
+pub accountsapi::profile_rpc::RevokePatResponse::status: opsapi::Status
+pub accountsapi::profile_rpc::RevokePatResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::RevokePatResponse
+pub fn accountsapi::profile_rpc::RevokePatResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::RevokePatResponse
+pub fn accountsapi::profile_rpc::RevokePatResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::RevokePatResponse
+impl core::marker::Freeze for accountsapi::profile_rpc::RevokePatResponse
+impl core::marker::Send for accountsapi::profile_rpc::RevokePatResponse
+impl core::marker::Sync for accountsapi::profile_rpc::RevokePatResponse
+impl core::marker::Unpin for accountsapi::profile_rpc::RevokePatResponse
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::RevokePatResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::RevokePatResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::RevokePatResponse
+pub struct accountsapi::profile_rpc::RevokeSessionRequest
+pub accountsapi::profile_rpc::RevokeSessionRequest::family_id: alloc::string::String
+impl core::default::Default for accountsapi::profile_rpc::RevokeSessionRequest
+pub fn accountsapi::profile_rpc::RevokeSessionRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::RevokeSessionRequest
+pub fn accountsapi::profile_rpc::RevokeSessionRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::RevokeSessionRequest where accountsapi::profile_rpc::RevokeSessionRequest: core::default::Default
+pub fn accountsapi::profile_rpc::RevokeSessionRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::RevokeSessionRequest
+impl core::marker::Freeze for accountsapi::profile_rpc::RevokeSessionRequest
+impl core::marker::Send for accountsapi::profile_rpc::RevokeSessionRequest
+impl core::marker::Sync for accountsapi::profile_rpc::RevokeSessionRequest
+impl core::marker::Unpin for accountsapi::profile_rpc::RevokeSessionRequest
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::RevokeSessionRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::RevokeSessionRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::RevokeSessionRequest
+pub struct accountsapi::profile_rpc::RevokeSessionResponse
+pub accountsapi::profile_rpc::RevokeSessionResponse::err: alloc::string::String
+pub accountsapi::profile_rpc::RevokeSessionResponse::status: opsapi::Status
+pub accountsapi::profile_rpc::RevokeSessionResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::RevokeSessionResponse
+pub fn accountsapi::profile_rpc::RevokeSessionResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::RevokeSessionResponse
+pub fn accountsapi::profile_rpc::RevokeSessionResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::RevokeSessionResponse
+impl core::marker::Freeze for accountsapi::profile_rpc::RevokeSessionResponse
+impl core::marker::Send for accountsapi::profile_rpc::RevokeSessionResponse
+impl core::marker::Sync for accountsapi::profile_rpc::RevokeSessionResponse
+impl core::marker::Unpin for accountsapi::profile_rpc::RevokeSessionResponse
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::RevokeSessionResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::RevokeSessionResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::RevokeSessionResponse
+pub struct accountsapi::profile_rpc::UpdateProfileRequest
+pub accountsapi::profile_rpc::UpdateProfileRequest::profile_name: core::option::Option<alloc::string::String>
+pub accountsapi::profile_rpc::UpdateProfileRequest::show_profile_name: bool
+impl core::default::Default for accountsapi::profile_rpc::UpdateProfileRequest
+pub fn accountsapi::profile_rpc::UpdateProfileRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::UpdateProfileRequest
+pub fn accountsapi::profile_rpc::UpdateProfileRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::UpdateProfileRequest where accountsapi::profile_rpc::UpdateProfileRequest: core::default::Default
+pub fn accountsapi::profile_rpc::UpdateProfileRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::UpdateProfileRequest
+impl core::marker::Freeze for accountsapi::profile_rpc::UpdateProfileRequest
+impl core::marker::Send for accountsapi::profile_rpc::UpdateProfileRequest
+impl core::marker::Sync for accountsapi::profile_rpc::UpdateProfileRequest
+impl core::marker::Unpin for accountsapi::profile_rpc::UpdateProfileRequest
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::UpdateProfileRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::UpdateProfileRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::UpdateProfileRequest
+pub struct accountsapi::profile_rpc::UpdateProfileResponse
+pub accountsapi::profile_rpc::UpdateProfileResponse::err: alloc::string::String
+pub accountsapi::profile_rpc::UpdateProfileResponse::status: opsapi::Status
+pub accountsapi::profile_rpc::UpdateProfileResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::profile_rpc::UpdateProfileResponse
+pub fn accountsapi::profile_rpc::UpdateProfileResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::profile_rpc::UpdateProfileResponse
+pub fn accountsapi::profile_rpc::UpdateProfileResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::profile_rpc::UpdateProfileResponse
+impl core::marker::Freeze for accountsapi::profile_rpc::UpdateProfileResponse
+impl core::marker::Send for accountsapi::profile_rpc::UpdateProfileResponse
+impl core::marker::Sync for accountsapi::profile_rpc::UpdateProfileResponse
+impl core::marker::Unpin for accountsapi::profile_rpc::UpdateProfileResponse
+impl core::marker::UnsafeUnpin for accountsapi::profile_rpc::UpdateProfileResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::profile_rpc::UpdateProfileResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::profile_rpc::UpdateProfileResponse
+pub const accountsapi::profile_rpc::METHOD_CREATE_PAT: &str
+pub const accountsapi::profile_rpc::METHOD_LIST_PATS: &str
+pub const accountsapi::profile_rpc::METHOD_LIST_SESSIONS: &str
+pub const accountsapi::profile_rpc::METHOD_REVOKE_PAT: &str
+pub const accountsapi::profile_rpc::METHOD_REVOKE_SESSION: &str
+pub const accountsapi::profile_rpc::METHOD_UPDATE_PROFILE: &str
+pub const accountsapi::profile_rpc::REGISTRY_KEY: &str
+pub fn accountsapi::profile_rpc::describe() -> opsapi::DescribeManifest
+pub fn accountsapi::profile_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::Profile + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn accountsapi::profile_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn accountsapi::profile_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub mod accountsapi::scopes
 pub const accountsapi::scopes::ALL: [&str; 3]
 pub const accountsapi::scopes::OFFLINE_ACCESS: &str
@@ -913,6 +1119,31 @@ impl core::marker::Unpin for accountsapi::ClientSummary
 impl core::marker::UnsafeUnpin for accountsapi::ClientSummary
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::ClientSummary
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::ClientSummary
+pub struct accountsapi::CreatedPat
+pub accountsapi::CreatedPat::summary: accountsapi::PatSummary
+pub accountsapi::CreatedPat::token: alloc::string::String
+impl core::clone::Clone for accountsapi::CreatedPat
+pub fn accountsapi::CreatedPat::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::CreatedPat
+impl core::cmp::PartialEq for accountsapi::CreatedPat
+pub fn accountsapi::CreatedPat::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::CreatedPat
+pub fn accountsapi::CreatedPat::default() -> Self
+impl core::fmt::Debug for accountsapi::CreatedPat
+pub fn accountsapi::CreatedPat::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for accountsapi::CreatedPat
+impl serde_core::ser::Serialize for accountsapi::CreatedPat
+pub fn accountsapi::CreatedPat::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::CreatedPat
+pub fn accountsapi::CreatedPat::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::CreatedPat
+impl core::marker::Freeze for accountsapi::CreatedPat
+impl core::marker::Send for accountsapi::CreatedPat
+impl core::marker::Sync for accountsapi::CreatedPat
+impl core::marker::Unpin for accountsapi::CreatedPat
+impl core::marker::UnsafeUnpin for accountsapi::CreatedPat
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::CreatedPat
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::CreatedPat
 pub struct accountsapi::DeleteReceipt
 pub accountsapi::DeleteReceipt::deleted_at: alloc::string::String
 pub accountsapi::DeleteReceipt::handle: alloc::string::String
@@ -1021,6 +1252,8 @@ pub struct accountsapi::MeView
 pub accountsapi::MeView::display_name: alloc::string::String
 pub accountsapi::MeView::handle: alloc::string::String
 pub accountsapi::MeView::identities: alloc::vec::Vec<accountsapi::IdentityRef>
+pub accountsapi::MeView::profile_name: core::option::Option<alloc::string::String>
+pub accountsapi::MeView::show_profile_name: bool
 pub accountsapi::MeView::user_id: alloc::string::String
 impl core::clone::Clone for accountsapi::MeView
 pub fn accountsapi::MeView::clone(&self) -> Self
@@ -1044,6 +1277,37 @@ impl core::marker::Unpin for accountsapi::MeView
 impl core::marker::UnsafeUnpin for accountsapi::MeView
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::MeView
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::MeView
+pub struct accountsapi::PatSummary
+pub accountsapi::PatSummary::access: alloc::string::String
+pub accountsapi::PatSummary::created_at: alloc::string::String
+pub accountsapi::PatSummary::expires_at: alloc::string::String
+pub accountsapi::PatSummary::id: alloc::string::String
+pub accountsapi::PatSummary::last_used_at: core::option::Option<alloc::string::String>
+pub accountsapi::PatSummary::name: alloc::string::String
+pub accountsapi::PatSummary::prefix: alloc::string::String
+pub accountsapi::PatSummary::resource: core::option::Option<alloc::string::String>
+impl core::clone::Clone for accountsapi::PatSummary
+pub fn accountsapi::PatSummary::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::PatSummary
+impl core::cmp::PartialEq for accountsapi::PatSummary
+pub fn accountsapi::PatSummary::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::PatSummary
+pub fn accountsapi::PatSummary::default() -> Self
+impl core::fmt::Debug for accountsapi::PatSummary
+pub fn accountsapi::PatSummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for accountsapi::PatSummary
+impl serde_core::ser::Serialize for accountsapi::PatSummary
+pub fn accountsapi::PatSummary::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::PatSummary
+pub fn accountsapi::PatSummary::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::PatSummary
+impl core::marker::Freeze for accountsapi::PatSummary
+impl core::marker::Send for accountsapi::PatSummary
+impl core::marker::Sync for accountsapi::PatSummary
+impl core::marker::Unpin for accountsapi::PatSummary
+impl core::marker::UnsafeUnpin for accountsapi::PatSummary
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::PatSummary
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::PatSummary
 pub struct accountsapi::PublicJwk
 pub accountsapi::PublicJwk::alg: alloc::string::String
 pub accountsapi::PublicJwk::crv: alloc::string::String
@@ -1074,6 +1338,30 @@ impl core::marker::Unpin for accountsapi::PublicJwk
 impl core::marker::UnsafeUnpin for accountsapi::PublicJwk
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::PublicJwk
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::PublicJwk
+pub struct accountsapi::RevokeResult
+pub accountsapi::RevokeResult::revoked: bool
+impl core::clone::Clone for accountsapi::RevokeResult
+pub fn accountsapi::RevokeResult::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::RevokeResult
+impl core::cmp::PartialEq for accountsapi::RevokeResult
+pub fn accountsapi::RevokeResult::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::RevokeResult
+pub fn accountsapi::RevokeResult::default() -> Self
+impl core::fmt::Debug for accountsapi::RevokeResult
+pub fn accountsapi::RevokeResult::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for accountsapi::RevokeResult
+impl serde_core::ser::Serialize for accountsapi::RevokeResult
+pub fn accountsapi::RevokeResult::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::RevokeResult
+pub fn accountsapi::RevokeResult::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::RevokeResult
+impl core::marker::Freeze for accountsapi::RevokeResult
+impl core::marker::Send for accountsapi::RevokeResult
+impl core::marker::Sync for accountsapi::RevokeResult
+impl core::marker::Unpin for accountsapi::RevokeResult
+impl core::marker::UnsafeUnpin for accountsapi::RevokeResult
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::RevokeResult
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::RevokeResult
 pub struct accountsapi::Revoked
 pub accountsapi::Revoked::id: alloc::string::String
 pub accountsapi::Revoked::revoked_at_unix: i64
@@ -1149,6 +1437,38 @@ impl core::marker::Unpin for accountsapi::Session
 impl core::marker::UnsafeUnpin for accountsapi::Session
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::Session
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::Session
+pub struct accountsapi::SessionSummary
+pub accountsapi::SessionSummary::access_expires_at: alloc::string::String
+pub accountsapi::SessionSummary::client_id: alloc::string::String
+pub accountsapi::SessionSummary::client_name: alloc::string::String
+pub accountsapi::SessionSummary::created_at: alloc::string::String
+pub accountsapi::SessionSummary::grant_kind: alloc::string::String
+pub accountsapi::SessionSummary::id: alloc::string::String
+pub accountsapi::SessionSummary::ip: core::option::Option<alloc::string::String>
+pub accountsapi::SessionSummary::last_used_at: alloc::string::String
+pub accountsapi::SessionSummary::user_agent: core::option::Option<alloc::string::String>
+impl core::clone::Clone for accountsapi::SessionSummary
+pub fn accountsapi::SessionSummary::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::SessionSummary
+impl core::cmp::PartialEq for accountsapi::SessionSummary
+pub fn accountsapi::SessionSummary::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::SessionSummary
+pub fn accountsapi::SessionSummary::default() -> Self
+impl core::fmt::Debug for accountsapi::SessionSummary
+pub fn accountsapi::SessionSummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for accountsapi::SessionSummary
+impl serde_core::ser::Serialize for accountsapi::SessionSummary
+pub fn accountsapi::SessionSummary::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::SessionSummary
+pub fn accountsapi::SessionSummary::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::SessionSummary
+impl core::marker::Freeze for accountsapi::SessionSummary
+impl core::marker::Send for accountsapi::SessionSummary
+impl core::marker::Sync for accountsapi::SessionSummary
+impl core::marker::Unpin for accountsapi::SessionSummary
+impl core::marker::UnsafeUnpin for accountsapi::SessionSummary
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::SessionSummary
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::SessionSummary
 pub struct accountsapi::TokenStateSnapshot
 pub accountsapi::TokenStateSnapshot::issuer: alloc::string::String
 pub accountsapi::TokenStateSnapshot::keys: alloc::vec::Vec<accountsapi::PublicJwk>
@@ -1181,6 +1501,8 @@ pub struct accountsapi::UserSummary
 pub accountsapi::UserSummary::display_name: alloc::string::String
 pub accountsapi::UserSummary::handle: alloc::string::String
 pub accountsapi::UserSummary::online_until: alloc::string::String
+pub accountsapi::UserSummary::profile_name: core::option::Option<alloc::string::String>
+pub accountsapi::UserSummary::show_profile_name: bool
 pub accountsapi::UserSummary::user_id: alloc::string::String
 impl core::clone::Clone for accountsapi::UserSummary
 pub fn accountsapi::UserSummary::clone(&self) -> Self
@@ -1245,7 +1567,16 @@ pub const accountsapi::MAX_DISPLAY_NAME_BYTES: usize
 pub const accountsapi::MAX_HANDLE_BYTES: usize
 pub const accountsapi::MAX_LOOKUP_IDS: usize
 pub const accountsapi::MAX_OPAQUE_TOKEN_BYTES: usize
+pub const accountsapi::MAX_PATS_PER_USER: usize
+pub const accountsapi::MAX_PAT_NAME_BYTES: usize
+pub const accountsapi::MAX_PAT_RESOURCE_BYTES: usize
+pub const accountsapi::MAX_PAT_TTL_DAYS: u32
+pub const accountsapi::MAX_PROFILE_NAME_BYTES: usize
 pub const accountsapi::MAX_VERIFY_AUDIENCES: usize
+pub const accountsapi::MIN_PAT_TTL_DAYS: u32
+pub const accountsapi::PAT_ACCESS_READ: &str
+pub const accountsapi::PAT_ACCESS_WRITE: &str
+pub const accountsapi::PAT_PREFIX: &str
 pub const accountsapi::REVOCATION_SKEW_MARGIN: core::time::Duration
 pub const accountsapi::SWAROG_AUDIENCE: &str
 pub const accountsapi::TOKEN_STATE_MAX_AGE: core::time::Duration
@@ -1275,6 +1606,13 @@ pub fn accountsapi::ClientDirectory::find_client<'life0, 'async_trait>(&'life0 s
 pub trait accountsapi::Directory: core::marker::Send + core::marker::Sync
 pub fn accountsapi::Directory::find_by_handle<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<accountsapi::UserSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Directory::users_by_id<'life0, 'async_trait>(&'life0 self, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::UserSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait accountsapi::Profile: core::marker::Send + core::marker::Sync
+pub fn accountsapi::Profile::create_pat<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, core::option::Option<alloc::string::String>, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::CreatedPat, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::Profile::list_pats<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::PatSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::Profile::list_sessions<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::SessionSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::Profile::revoke_pat<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::RevokeResult, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::Profile::revoke_session<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::RevokeResult, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::Profile::update_profile<'life0, 'async_trait>(&'life0 self, opsapi::Identity, core::option::Option<alloc::string::String>, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::MeView, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::ServiceTokens: core::marker::Send + core::marker::Sync
 pub fn accountsapi::ServiceTokens::mint_service_token<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::ServiceToken, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::TokenState: core::marker::Send + core::marker::Sync

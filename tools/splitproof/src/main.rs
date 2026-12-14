@@ -33,6 +33,7 @@ use crate::pushws::{Frame, PushClient};
 
 mod accounts_admin_checks;
 mod accounts_browser_checks;
+mod accounts_profile_checks;
 mod accounts_token_checks;
 mod agent_accounts_checks;
 mod apikeys_admin_checks;
@@ -572,6 +573,8 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [LP1m]-[LP8m] lorehub's user ops on the monolith's own router, every call in-process.
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
+    // [AP1m]-[AP3m] profile display settings, own-sessions, and PAT exchange/revocation.
+    Box::pin(accounts_profile_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
     // Boxed: keeps `run`'s future small.
     Box::pin(scheduler_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     Box::pin(audit_admin_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
@@ -6066,6 +6069,10 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // asks authz-svc for the caller's actions and accounts-svc's directory for handles; publicList
     // with the API key alone; the lock reads over the fake loreserver's locks the bridge copied.
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &g, "")).await;
+
+    // --- [AP1]-[AP3] profile display settings, own-sessions, and PAT exchange/revocation through
+    // gateway-svc -> accounts-svc / lorehub-svc.
+    Box::pin(accounts_profile_checks::assertions(ctx, pool, p, &g, &cfg, "")).await;
 
     // --- [AZA1]-[AZA8] the authz admin page through admin-svc's `authz` peer into authz-svc,
     // its user cells labelled through admin-svc's `accounts` peer; the kind is declared over

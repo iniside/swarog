@@ -291,6 +291,12 @@ rpc module=accountsapi::auth_rpc method=accounts.loginFederated verb=POST path=/
 rpc module=accountsapi::auth_rpc method=accounts.me verb=GET path=/accounts/me auth=User success=200 retry=OnceAfterReconnect
 rpc module=accountsapi::auth_rpc method=accounts.refresh verb=POST path=/accounts/refresh auth=None success=200 retry=Never
 rpc module=accountsapi::auth_rpc method=accounts.register verb=POST path=/accounts/register auth=None success=201 retry=Never
+rpc module=accountsapi::profile_rpc method=accounts.createPat verb=POST path=/accounts/pats auth=User success=201 retry=Never
+rpc module=accountsapi::profile_rpc method=accounts.listPats verb=GET path=/accounts/pats auth=User success=200 retry=OnceAfterReconnect
+rpc module=accountsapi::profile_rpc method=accounts.listSessions verb=GET path=/accounts/sessions auth=User success=200 retry=OnceAfterReconnect
+rpc module=accountsapi::profile_rpc method=accounts.revokePat verb=POST path=/accounts/pats/revoke auth=User success=200 retry=OnceAfterReconnect
+rpc module=accountsapi::profile_rpc method=accounts.revokeSession verb=POST path=/accounts/sessions/revoke auth=User success=200 retry=OnceAfterReconnect
+rpc module=accountsapi::profile_rpc method=accounts.updateProfile verb=POST path=/accounts/profile auth=User success=200 retry=Never
 rpc module=charactersapi::user_rpc method=characters.create verb=POST path=/characters auth=User success=201 retry=Never
 rpc module=charactersapi::user_rpc method=characters.delete verb=DELETE path=/characters/{id} auth=User success=204 retry=Never
 rpc module=charactersapi::user_rpc method=characters.list verb=GET path=/characters auth=User success=200 retry=OnceAfterReconnect
@@ -446,6 +452,14 @@ rpc-arg module=accountsapi::auth_rpc method=accounts.register param=client_id wi
 rpc-arg module=accountsapi::auth_rpc method=accounts.register param=display_name wire_key=displayName source=body
 rpc-arg module=accountsapi::auth_rpc method=accounts.register param=email wire_key=email source=body
 rpc-arg module=accountsapi::auth_rpc method=accounts.register param=password wire_key=password source=body
+rpc-arg module=accountsapi::profile_rpc method=accounts.createPat param=access wire_key=access source=body
+rpc-arg module=accountsapi::profile_rpc method=accounts.createPat param=expires_in_days wire_key=expires_in_days source=body
+rpc-arg module=accountsapi::profile_rpc method=accounts.createPat param=name wire_key=name source=body
+rpc-arg module=accountsapi::profile_rpc method=accounts.createPat param=resource wire_key=resource source=body
+rpc-arg module=accountsapi::profile_rpc method=accounts.revokePat param=pat_id wire_key=pat_id source=body
+rpc-arg module=accountsapi::profile_rpc method=accounts.revokeSession param=family_id wire_key=family_id source=body
+rpc-arg module=accountsapi::profile_rpc method=accounts.updateProfile param=profile_name wire_key=profile_name source=body
+rpc-arg module=accountsapi::profile_rpc method=accounts.updateProfile param=show_profile_name wire_key=show_profile_name source=body
 rpc-arg module=charactersapi::user_rpc method=characters.create param=class wire_key=class source=body
 rpc-arg module=charactersapi::user_rpc method=characters.create param=name wire_key=name source=body
 rpc-arg module=charactersapi::user_rpc method=characters.delete param=character_id wire_key=character_id source=path:id
@@ -851,6 +865,16 @@ rpc-body module=accountsapi::auth_rpc method=accounts.register body.clientId:str
 rpc-body module=accountsapi::auth_rpc method=accounts.register body.displayName:string
 rpc-body module=accountsapi::auth_rpc method=accounts.register body.email:string
 rpc-body module=accountsapi::auth_rpc method=accounts.register body.password:string
+rpc-body module=accountsapi::profile_rpc method=accounts.createPat body.access:string
+rpc-body module=accountsapi::profile_rpc method=accounts.createPat body.expires_in_days:number
+rpc-body module=accountsapi::profile_rpc method=accounts.createPat body.name:string
+rpc-body module=accountsapi::profile_rpc method=accounts.createPat body.resource:null
+rpc-body module=accountsapi::profile_rpc method=accounts.listPats body:object{}
+rpc-body module=accountsapi::profile_rpc method=accounts.listSessions body:object{}
+rpc-body module=accountsapi::profile_rpc method=accounts.revokePat body.pat_id:string
+rpc-body module=accountsapi::profile_rpc method=accounts.revokeSession body.family_id:string
+rpc-body module=accountsapi::profile_rpc method=accounts.updateProfile body.profile_name:null
+rpc-body module=accountsapi::profile_rpc method=accounts.updateProfile body.show_profile_name:bool
 rpc-body module=charactersapi::user_rpc method=characters.create body.class:string
 rpc-body module=charactersapi::user_rpc method=characters.create body.name:string
 rpc-body module=charactersapi::user_rpc method=characters.delete body:object{}
@@ -1194,6 +1218,12 @@ wire module=accountsapi::auth_rpc method=accounts.register retry=Never
 wire module=accountsapi::client_directory_rpc method=accounts.findClient retry=OnceAfterReconnect
 wire module=accountsapi::directory_rpc method=accounts.findByHandle retry=OnceAfterReconnect
 wire module=accountsapi::directory_rpc method=accounts.usersById retry=OnceAfterReconnect
+wire module=accountsapi::profile_rpc method=accounts.createPat retry=Never
+wire module=accountsapi::profile_rpc method=accounts.listPats retry=OnceAfterReconnect
+wire module=accountsapi::profile_rpc method=accounts.listSessions retry=OnceAfterReconnect
+wire module=accountsapi::profile_rpc method=accounts.revokePat retry=OnceAfterReconnect
+wire module=accountsapi::profile_rpc method=accounts.revokeSession retry=OnceAfterReconnect
+wire module=accountsapi::profile_rpc method=accounts.updateProfile retry=Never
 wire module=accountsapi::service_tokens_rpc method=accounts.mintServiceToken retry=Never
 wire module=accountsapi::token_state_rpc method=accounts.tokenState retry=OnceAfterReconnect
 wire module=accountsapi::token_verifier_rpc method=accounts.verifyAccessToken retry=OnceAfterReconnect
