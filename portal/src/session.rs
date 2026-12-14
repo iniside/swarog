@@ -56,7 +56,6 @@ pub(crate) struct Session {
     pub(crate) user_id: String,
     pub(crate) handle: String,
     /// The id token's `sid`: the Swarog session family id when issued.
-    #[allow(dead_code)]
     pub(crate) sid: Option<String>,
     /// What every form this session posts carries; a cross-site page cannot read it.
     pub(crate) csrf: String,
@@ -87,7 +86,6 @@ impl Session {
         })
     }
 
-    #[allow(dead_code)]
     pub(crate) fn profile_cache(&self) -> Option<ProfileCache> {
         self.profile.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }

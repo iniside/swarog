@@ -1,0 +1,232 @@
+{% extends "shell.html" %}
+{% block head %}
+  <style>
+    .small { font-size: 12px; }
+    .prof { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+    .tbl td.act { text-align: right; }
+    .tbl td.act form { display: inline; margin: 0; }
+    .pat-modal, .revoke-modal { display: none; margin-top: 12px; }
+    .pat-modal:target, .pat-modal.open, .revoke-modal:target { display: block; }
+    .profile-edit { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .profile-field { display: flex; flex-direction: column; gap: 4px; }
+  </style>
+{% endblock %}
+{% block content %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>Profile and devices</h1>
+          <div class="sub">Your identity comes from Swarog. Manage your display preferences, devices, and tokens below.</div>
+        </div>
+        {%- if account_url %}
+        <a class="btn" href="{{ account_url }}" target="_blank" rel="noopener">Open Swarog account</a>
+        {%- endif %}
+      </div>
+      {%- for banner in banners %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.tail }}</div></div>
+      {%- endfor %}
+      {%- if created_pat %}
+      <div class="modal" role="dialog" aria-label="Token created" style="position: static; margin: 0 0 12px; max-width: none">
+        <div class="modal-head">
+          <div class="modal-icon" style="color: var(--ok)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></div>
+          <div class="grow"><b>Token {{ created_pat.name }} created</b><div class="dim small">Token created</div></div>
+        </div>
+        <div class="modal-body">
+          <div class="banner warn"><div class="grow">Copy the token now. Lore shows it only once and stores only a hash.</div></div>
+          <div class="secret" style="margin-top: 10px">
+            <span class="secret-value mono grow">{{ created_pat.token }}</span>
+            <button class="btn sm" type="button" data-copy="{{ created_pat.token }}">Copy</button>
+          </div>
+          <dl class="props" style="margin-top: 10px">
+            <dt>Id</dt><dd class="mono">{{ created_pat.prefix }}</dd>
+            <dt>Scope</dt><dd>{{ created_pat.access }} {% if created_pat.scope_repo %}<span class="mono">{{ created_pat.scope_repo }}</span>{% else %}all{% endif %}</dd>
+            <dt>Expires</dt><dd>{{ created_pat.expires }}</dd>
+          </dl>
+        </div>
+        <div class="modal-foot"><span class="grow"></span><a class="btn primary" href="/profile">I have copied it</a></div>
+      </div>
+      {%- endif %}
+      <div class="panel">
+        <div class="panel-body">
+          <div class="prof">
+            <span class="avatar" style="width: 56px; height: 56px; font-size: 20px">{{ initials }}</span>
+            <div class="grow">
+              <div style="font-size: 16px; font-weight: 600">{{ display_label }}</div>
+              <div class="mono dim">{{ handle }}</div>
+            </div>
+            <dl class="props" style="min-width: 420px">
+              <dt>Identity</dt><dd>Swarog OIDC · <span class="mono">user:{{ user_id }}</span></dd>
+              <dt>Theme</dt><dd><div class="seg" role="group" aria-label="Theme"><button type="button" data-theme-choice="light">Light</button><button type="button" data-theme-choice="dark">Dark</button><button type="button" data-theme-choice="system">System</button></div></dd>
+            </dl>
+          </div>
+          {%- if me_stale %}
+          <div class="dim small" style="margin-top: 10px">Current profile settings could not be loaded from Swarog.</div>
+          {%- endif %}
+          <form class="profile-edit" method="post" action="/profile">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <div class="profile-field">
+              <label class="fl" for="profile-name">Display name</label>
+              <input id="profile-name" class="input" name="profile_name" style="width: 240px" maxlength="128" placeholder="{{ handle }}" value="{{ profile_form.profile_name }}">
+            </div>
+            <div class="profile-field">
+              <label class="fl" for="show-as">Show as</label>
+              <select id="show-as" class="select" name="show_as">
+                <option value="handle"{% if not profile_form.show_profile_name %} selected{% endif %}>Handle ({{ handle }})</option>
+                <option value="profile"{% if profile_form.show_profile_name %} selected{% endif %}>Display name</option>
+              </select>
+            </div>
+            <button class="btn primary" type="submit">Save</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="grid g-2" style="margin-top: 12px">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Signed-in devices and CLI sessions</div>
+            {%- if sessions is not none %}
+            <div class="panel-meta">{{ sessions | length }} {% if (sessions | length) == 1 %}session{% else %}sessions{% endif %}</div>
+            {%- endif %}
+          </div>
+          {%- if sessions is none %}
+          <div class="panel-body">
+            <div class="state compact">
+              <div class="state-title">Sessions unavailable</div>
+              <div class="state-detail">Signed-in devices and CLI sessions could not be loaded.</div>
+            </div>
+          </div>
+          {%- elif sessions %}
+          <div class="panel-body flush">
+            <table class="tbl">
+              <thead><tr><th>Device</th><th>Kind</th><th>Last used</th><th class="act"></th></tr></thead>
+              <tbody>
+                {%- for row in sessions %}
+                <tr>
+                  <td>
+                    <b>{{ row.device }}</b>{% if row.this_browser %} <span class="badge ok">this browser</span>{% endif %}
+                    {%- if row.detail %}<div class="dim small">{{ row.detail }}</div>{% endif %}
+                  </td>
+                  <td>{{ row.kind }}</td>
+                  <td>{{ row.last_used }}</td>
+                  <td class="act">
+                    {%- if row.this_browser %}
+                    <button class="btn sm" type="button" disabled>Revoke</button>
+                    {%- else %}
+                    <a class="btn sm danger-ghost" href="#revoke-session-{{ row.id }}">Revoke</a>
+                    {%- endif %}
+                  </td>
+                </tr>
+                {%- endfor %}
+              </tbody>
+            </table>
+          </div>
+          {%- else %}
+          <div class="panel-body"><div class="muted">No active sessions found.</div></div>
+          {%- endif %}
+          <div class="panel-foot"><span class="dim small">Revoking a CLI session signs it out at its next command. Your locks stay held.</span></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title">Personal access tokens</div>
+            <div class="panel-meta">For CI and scripts</div>
+            <div class="panel-tools"><a class="btn sm primary" href="#create-pat">Create token</a></div>
+          </div>
+          {%- if pats is none %}
+          <div class="panel-body">
+            <div class="state compact">
+              <div class="state-title">Tokens unavailable</div>
+              <div class="state-detail">Personal access tokens could not be loaded.</div>
+            </div>
+          </div>
+          {%- elif pats %}
+          <div class="panel-body flush">
+            <table class="tbl">
+              <thead><tr><th>Name</th><th>Scope</th><th>Expires</th><th>Last used</th><th class="act"></th></tr></thead>
+              <tbody>
+                {%- for row in pats %}
+                <tr>
+                  <td><b>{{ row.name }}</b><div class="dim small mono">{{ row.prefix }}…</div></td>
+                  <td>{{ row.access }} {% if row.scope_repo %}<span class="mono">{{ row.scope_repo }}</span>{% else %}all{% endif %}</td>
+                  <td>{% if row.expiring_soon %}<span style="color: var(--warn)">{{ row.expires }}</span>{% else %}{{ row.expires }}{% endif %}</td>
+                  <td>{{ row.last_used }}</td>
+                  <td class="act">
+                    <form method="post" action="/profile/pats/revoke">
+                      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                      <input type="hidden" name="pat_id" value="{{ row.id }}">
+                      <button class="btn sm danger-ghost" type="submit">Revoke</button>
+                    </form>
+                  </td>
+                </tr>
+                {%- endfor %}
+              </tbody>
+            </table>
+          </div>
+          {%- else %}
+          <div class="panel-body"><div class="muted">You have no personal access tokens yet.</div></div>
+          {%- endif %}
+        </div>
+      </div>
+
+      {%- if sessions %}
+      {%- for row in sessions %}
+      {%- if not row.this_browser %}
+      <div class="modal revoke-modal" id="revoke-session-{{ row.id }}" role="dialog" aria-label="Revoke session" style="position: static; margin: 12px 0 0; max-width: 520px">
+        <div class="modal-head">
+          <div class="modal-icon" style="color: var(--err)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div>
+          <div class="grow">
+            <b>Revoke session on {{ row.device }}?</b>
+            <div class="dim small">The next command or request from this session asks you to sign in again.</div>
+          </div>
+        </div>
+        <form method="post" action="/profile/sessions/revoke">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <input type="hidden" name="family_id" value="{{ row.id }}">
+          <div class="modal-foot">
+            <span class="grow"></span>
+            <a class="btn" href="/profile">Keep session</a>
+            <button class="btn danger" type="submit">Revoke session</button>
+          </div>
+        </form>
+      </div>
+      {%- endif %}
+      {%- endfor %}
+      {%- endif %}
+
+      <div class="modal pat-modal{% if create_open %} open{% endif %}" id="create-pat" role="dialog" aria-label="Create token" style="position: static; margin: 12px 0 0; max-width: none">
+        <div class="modal-head"><div class="grow"><b>Create personal access token</b></div></div>
+        <form method="post" action="/profile/pats">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <div class="modal-body">
+            <div class="form">
+              <label class="fl" for="pat-name">Name</label>
+              <input id="pat-name" class="input" name="name" maxlength="80" value="{{ pat_form.name }}" placeholder="nightly-lightmap-check">
+              <label class="fl" for="pat-repo">Repositories</label>
+              <select id="pat-repo" class="select" name="resource">
+                <option value="all"{% if pat_form.resource == "all" or pat_form.resource == "" %} selected{% endif %}>All repositories</option>
+                {%- for repo in repo_options %}
+                <option value="{{ repo.id }}"{% if pat_form.resource == repo.id %} selected{% endif %}>{{ repo.name }}</option>
+                {%- endfor %}
+              </select>
+              <label class="fl" for="pat-access">Access</label>
+              <select id="pat-access" class="select" name="access">
+                <option value="read"{% if pat_form.access != "write" %} selected{% endif %}>Read</option>
+                <option value="write"{% if pat_form.access == "write" %} selected{% endif %}>Write</option>
+              </select>
+              <div class="help">Write lets the token push and lock files as you.</div>
+              <label class="fl" for="pat-expires">Expires</label>
+              <select id="pat-expires" class="select" name="expires_in_days">
+                <option value="30"{% if pat_form.expires_in_days == 30 %} selected{% endif %}>30 d</option>
+                <option value="90"{% if pat_form.expires_in_days == 90 %} selected{% endif %}>90 d</option>
+                <option value="180"{% if pat_form.expires_in_days == 180 %} selected{% endif %}>180 d</option>
+                <option value="365"{% if pat_form.expires_in_days == 365 %} selected{% endif %}>365 d</option>
+              </select>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <span class="grow"></span>
+            <a class="btn" href="/profile">Cancel</a>
+            <button class="btn primary" type="submit">Create token</button>
+          </div>
+        </form>
+      </div>
+{%- endblock %}

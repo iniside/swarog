@@ -186,6 +186,7 @@ impl Views {
         env.add_template("retry-form.html", include_str!("templates/retry-form.html"))?;
         env.add_template("sign-in.html", include_str!("templates/sign-in.html"))?;
         env.add_template("finishing-sign-in.html", include_str!("templates/finishing-sign-in.html"))?;
+        env.add_template("profile.html", include_str!("templates/profile.html"))?;
         for (name, source) in crate::pages::TEMPLATES
             .iter()
             .chain(&crate::tracker_pages::TEMPLATES)

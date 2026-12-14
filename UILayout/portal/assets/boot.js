@@ -75,23 +75,57 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     var bar = document.querySelector(".topbar");
-    if (!bar) return;
-    var btn = document.createElement("button");
-    btn.className = "top-btn";
-    btn.type = "button";
-    function paint() {
-      var dark = document.documentElement.dataset.theme === "dark";
-      btn.innerHTML = icon(dark ? SUN : MOON);
-      btn.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+    var choices = document.querySelectorAll("[data-theme-choice]");
+    function currentChoice() {
+      try {
+        var saved = localStorage.getItem(KEY);
+        if (saved === "light" || saved === "dark") return saved;
+      } catch (e) { /* ignore */ }
+      return "system";
     }
-    btn.addEventListener("click", function () {
-      var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      document.documentElement.dataset.theme = next;
-      try { localStorage.setItem(KEY, next); } catch (e) { /* ignore */ }
+    function applyChoice(choice) {
+      if (choice === "light" || choice === "dark") {
+        try { localStorage.setItem(KEY, choice); } catch (e) { /* ignore */ }
+        document.documentElement.dataset.theme = choice;
+      } else {
+        try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ }
+        document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+    }
+    var btn = null;
+    if (bar) {
+      btn = document.createElement("button");
+      btn.className = "top-btn";
+      btn.type = "button";
+    }
+    function paint() {
+      if (btn) {
+        var dark = document.documentElement.dataset.theme === "dark";
+        btn.innerHTML = icon(dark ? SUN : MOON);
+        btn.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+      }
+      var choice = currentChoice();
+      for (var i = 0; i < choices.length; i++) {
+        choices[i].classList.toggle("on", choices[i].getAttribute("data-theme-choice") === choice);
+      }
+    }
+    for (var i = 0; i < choices.length; i++) {
+      choices[i].addEventListener("click", function () {
+        applyChoice(this.getAttribute("data-theme-choice"));
+        paint();
+      });
+    }
+    if (btn) {
+      btn.addEventListener("click", function () {
+        var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        applyChoice(next);
+        paint();
+      });
       paint();
-    });
-    paint();
-    var account = bar.querySelector('[aria-label="Account menu"]');
-    bar.insertBefore(btn, account.closest(".acct") || account);
+      var account = bar.querySelector('[aria-label="Account menu"]');
+      bar.insertBefore(btn, account.closest(".acct") || account);
+    } else {
+      paint();
+    }
   });
 })();

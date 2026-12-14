@@ -133,29 +133,28 @@ pub(crate) struct IdentityRef {
 }
 
 /// The caller's own account view (`accountsapi::MeView`).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct MeView {
     pub(crate) user_id: String,
+    #[allow(dead_code)]
     pub(crate) display_name: String,
     pub(crate) handle: String,
     #[serde(default)]
     pub(crate) profile_name: Option<String>,
     #[serde(default)]
     pub(crate) show_profile_name: bool,
+    #[allow(dead_code)]
     #[serde(default)]
     pub(crate) identities: Vec<IdentityRef>,
 }
 
 /// Result of revoking a session family or Personal Access Token (`accountsapi::RevokeResult`).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct RevokeResult {
     pub(crate) revoked: bool,
 }
 
 /// One live session family of the calling user (`accountsapi::SessionSummary`).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct SessionSummary {
     pub(crate) id: String,
@@ -166,11 +165,11 @@ pub(crate) struct SessionSummary {
     pub(crate) ip: Option<String>,
     pub(crate) created_at: String,
     pub(crate) last_used_at: String,
+    #[allow(dead_code)]
     pub(crate) access_expires_at: String,
 }
 
 /// Metadata of one Personal Access Token owned by the calling user (`accountsapi::PatSummary`).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct PatSummary {
     pub(crate) id: String,
@@ -178,13 +177,13 @@ pub(crate) struct PatSummary {
     pub(crate) prefix: String,
     pub(crate) access: String,
     pub(crate) resource: Option<String>,
+    #[allow(dead_code)]
     pub(crate) created_at: String,
     pub(crate) expires_at: String,
     pub(crate) last_used_at: Option<String>,
 }
 
 /// A newly created Personal Access Token with its plaintext secret shown once (`accountsapi::CreatedPat`).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct CreatedPat {
     pub(crate) token: String,
@@ -212,7 +211,6 @@ impl Profile<'_> {
     }
 
     /// Updates the caller's optional `profile_name` and `show_profile_name` preference (`accounts.updateProfile`).
-    #[allow(dead_code)]
     pub(crate) async fn update_profile(
         &self,
         profile_name: Option<&str>,
@@ -227,14 +225,12 @@ impl Profile<'_> {
     }
 
     /// Lists the caller's live session families, newest activity first (`accounts.listSessions`).
-    #[allow(dead_code)]
     pub(crate) async fn list_sessions(&self) -> Result<Vec<SessionSummary>, OpError> {
         let route = route("accounts.listSessions");
         self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
     }
 
     /// Revokes one of the caller's session families by `family_id` (`accounts.revokeSession`).
-    #[allow(dead_code)]
     pub(crate) async fn revoke_session(&self, family_id: &str) -> Result<RevokeResult, OpError> {
         let route = route("accounts.revokeSession");
         let body = serde_json::json!({ "family_id": family_id });
@@ -242,7 +238,6 @@ impl Profile<'_> {
     }
 
     /// Creates a Personal Access Token for the caller, revealing its secret once (`accounts.createPat`).
-    #[allow(dead_code)]
     pub(crate) async fn create_pat(
         &self,
         name: &str,
@@ -261,14 +256,12 @@ impl Profile<'_> {
     }
 
     /// Lists the caller's non-revoked Personal Access Tokens (`accounts.listPats`).
-    #[allow(dead_code)]
     pub(crate) async fn list_pats(&self) -> Result<Vec<PatSummary>, OpError> {
         let route = route("accounts.listPats");
         self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
     }
 
     /// Revokes one of the caller's Personal Access Tokens by `pat_id` (`accounts.revokePat`).
-    #[allow(dead_code)]
     pub(crate) async fn revoke_pat(&self, pat_id: &str) -> Result<RevokeResult, OpError> {
         let route = route("accounts.revokePat");
         let body = serde_json::json!({ "pat_id": pat_id });
