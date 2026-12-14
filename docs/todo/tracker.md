@@ -28,7 +28,6 @@ _None._
   Until the swarog repo is on Lore, a step task is closed by hand and `commits --plan` shows nothing for swarog plans.
 - [ ] **Old plans under `docs/plans` are not converted**
   `tracker doc check` refuses their headings.
-- [ ] **The conformance input golden and the trackerapi public-api baseline need the bless at F1.11**
 
 ### Known limits (tracker-f1-12-commit-provenance step 7)
 

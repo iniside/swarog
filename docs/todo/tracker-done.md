@@ -2,6 +2,14 @@
 
 Last updated: 2026-12-14
 
+- [x] **Tracker F1.14 split proof (`[TR1]`–`[TR8]` and `[TA1]`–`[TA3]`)** (2026-12-14, c8489b4a)
+  Added split and monolith-parity proof coverage in `tools/splitproof` (`tracker_checks.rs`, `tracker_bridge_checks.rs`,
+  `tracker_admin_checks.rs`, and `FakeLore` metadata/default-branch/push-notification extensions in
+  `lorehub_bridge_checks.rs`), landing in `d0edc18a`, `61d4f87f`, `c8489b4a`, `3e585401`, and `0a656f2c`.
+- [x] **The conformance input golden and the trackerapi public-api baseline need the bless at F1.11** (2026-12-14, tracker-f1-14-split-proof step 4)
+  `docs/reference/public-api-baseline/trackerapi.txt`, `docs/reference/contract-golden/contracts.txt`,
+  `tools/conformance/input-fields.golden.tsv`, and `tools/admincheck/src/testdata/drawn_orders.txt` (`0a656f2c`) match
+  F1 at HEAD (`public*` ops and `syncDocument` included).
 - [x] **The portal part of F3 is in F1.10** (2026-12-14, tracker-f1-13-portal-views step 8)
   `GET /t/{key}/docs`, `GET /t/{key}/docs/{slug}`, `POST /t/{key}/docs/{slug}/decision`, and the Docs tab on `/t/{key}`
   and `/r/{id}` (`portal/src/tracker_docs_pages.rs`, `portal/src/browse_pages.rs`).

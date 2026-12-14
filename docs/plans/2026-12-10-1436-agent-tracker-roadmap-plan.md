@@ -1,6 +1,6 @@
 # Agent tracker: roadmap
 
-Status: approved (revision 6, 2026-12-14: Deploy before Swarog in Lore and open F1 phases renumbered sequentially, decision L; revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", decisions H, I, J, K; revision 1 approved 2026-12-10; revision 4 additions agreed 2026-12-11); F1.0-F1.5, agent accounts, portal My agents, F1.8, F1.9, F1.12, F3 and F1.13 done
+Status: approved (revision 6, 2026-12-14: Deploy before Swarog in Lore and open F1 phases renumbered sequentially, decision L; revision 5 approved 2026-12-13, owner: "ok mozesz zaczynac", decisions H, I, J, K; revision 1 approved 2026-12-10; revision 4 additions agreed 2026-12-11); F1.0-F1.5, agent accounts, portal My agents, F1.8, F1.9, F1.12, F3, F1.13 and F1.14 done
 
 Erratum (2026-12-11, before implementation): the player → user rename landed first; the body was updated to the new vocabulary (cited line ranges re-checked at dc90354b, unchanged). Every id, topic and subscription id in this roadmap uses `user` (`user_id`, `user.registered`/`user.promoted`/`user.deleted`, `<mod>.user-*.v1`, the `user-purge` sweep) and the QUIC plane is `client` (`CLIENT_*`, `ClientPlane*`, `tools/clientcli`); see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
@@ -166,7 +166,7 @@ steps with a reason. Implementers write the tests in their own step to the bar "
 change and the test fails"; `[test-author]` appears only for splitproof.
 
 Phases are numbered in the order they run. Done phases keep their numbers (`F1.0`–`F1.5`,
-`F1.8`, `F1.9`, `F1.12`, `F3`, `F1.13`); open F1 phases were renumbered in Revision 5 and
+`F1.8`, `F1.9`, `F1.12`, `F3`, `F1.13`, `F1.14`); open F1 phases were renumbered in Revision 5 and
 Revision 6. Older plans, commits, TODOs and research use the earlier numbers:
 
 | Rev 1–4 | Rev 5 | Rev 6 (current) | Phase |
@@ -175,13 +175,13 @@ Revision 6. Older plans, commits, TODOs and research use the earlier numbers:
 | F1.5 | F1.9 | F1.9 (done) | Automatic commit links |
 | — | F1.12 | F1.12 (done) | Commit provenance |
 | F1.7 | F1.10 | F1.13 (done) | Portal views (incl. F3 Docs) |
-| F1.6 | F1.11 | F1.14 | Split proof |
+| F1.6 | F1.11 | F1.14 (done) | Split proof |
 | — | F1.7 | F1.15 | Deploy |
 | — | F1.6 | F1.16 | Swarog in Lore |
 
 Order (decisions I, J, K, L):
-- **Done:** F1.0 → F1.1 → F1.2 → F1.3 → agent accounts → F1.4 → portal My agents → F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend and CLI) → F1.13 (incl. F3 portal).
-- **Remaining:** F1.14 → F1.15 → F1.16 → F2 → F4; F5 (import of `docs/todo`) blocks nothing and runs whenever useful (owner 2026-12-13).
+- **Done:** F1.0 → F1.1 → F1.2 → F1.3 → agent accounts → F1.4 → portal My agents → F1.5 → F1.8 → F1.9 → F1.12 → F3 (backend and CLI) → F1.13 (incl. F3 portal) → F1.14.
+- **Remaining:** F1.15 → F1.16 → F2 → F4; F5 (import of `docs/todo`) blocks nothing and runs whenever useful (owner 2026-12-13).
 
 Done phases (kept for their decisions):
 - Agent accounts: `docs/plans/2026-12-12-1915-agent-accounts-plan.md` (done 2026-12-13).
@@ -509,7 +509,8 @@ Done phases (kept for their decisions):
   (400/409 text), not a generic error.
 - Lane: core-implementer for client and handlers, mockup-implementer sonnet for templates.
 
-### F1.14 Split proof (formerly F1.11)
+### F1.14 Split proof (formerly F1.11; done 2026-12-14)
+- Done 2026-12-14 (plan `2026-12-14-2135-tracker-f1-14-split-proof-plan.md`, commits `d0edc18a`, `61d4f87f`, `c8489b4a`, `3e585401`, `0a656f2c`): extended `FakeLore` (`tools/splitproof/src/lorehub_bridge_checks.rs`) with `StorageService::get` metadata blobs, `RepositoryService::repository_get`, and `NotificationService::subscribe` push notifications; added `[TR1]`–`[TR8]` (`tracker_checks.rs`, `tracker_bridge_checks.rs`) and `[TA1]`–`[TA3]` (`tracker_admin_checks.rs`) in both split and monolith parity (`m`); blessed one-shot F1 baselines/goldens (`drawn_orders.txt` in `0a656f2c`, with `trackerapi.txt`, `contracts.txt`, and `input-fields.golden.tsv` at HEAD); `split-proof`, `public-api`, `topiccheck`, `contract-golden`, `conformance`, `fortress`, `admincheck`, and `tracker_cli` e2e (`cmd/server/tests/tracker_cli.rs`) green. C# client (`csharp-client`) and Weles (`weles/`, Decision D) out of scope.
 - Covers F1.5, F1.8, F1.9, F1.12, F3 and F1.13 as well.
 - Named `tools/splitproof` assertions through gateway-svc with the seeded `tracker`
   apikeys role key, DB-verified: create with structured duplicate candidates and
