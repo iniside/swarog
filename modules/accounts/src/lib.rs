@@ -198,10 +198,12 @@ static SCHEMA_DDL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 CREATE SCHEMA IF NOT EXISTS accounts;
 
 CREATE TABLE IF NOT EXISTS accounts.users (
-	id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-	display_name  text        NOT NULL,
-	discriminator text        NOT NULL,
-	created_at    timestamptz NOT NULL DEFAULT now()
+	id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	display_name      text        NOT NULL,
+	discriminator     text        NOT NULL,
+	profile_name      text        CHECK (profile_name IS NULL OR (octet_length(profile_name) <= {MAX_PROFILE_NAME} AND btrim(profile_name) <> '')),
+	show_profile_name boolean     NOT NULL DEFAULT false,
+	created_at        timestamptz NOT NULL DEFAULT now()
 );
 -- The handle authority: display names are NOT unique, so `Name#1234` is what addresses a
 -- user, and THIS table decides which pairs are free. Minting INSERTs a claim here and
@@ -301,7 +303,12 @@ CREATE TABLE IF NOT EXISTS accounts.token_families (
 	id                uuid PRIMARY KEY,
 	user_id           uuid        NOT NULL REFERENCES accounts.users(id) ON DELETE CASCADE,
 	client_id         text        NOT NULL REFERENCES accounts.oidc_clients(client_id) ON DELETE CASCADE,
+	grant_kind        text        NOT NULL DEFAULT 'other'
+		CHECK (grant_kind IN ('authorization_code', 'device_code', 'password', 'federated', 'guest', 'agent', 'other')),
+	user_agent        text        CHECK (user_agent IS NULL OR octet_length(user_agent) <= 256),
+	ip                text        CHECK (ip IS NULL OR octet_length(ip) <= 64),
 	created_at        timestamptz NOT NULL DEFAULT now(),
+	last_used_at      timestamptz NOT NULL DEFAULT now(),
 	-- The newest access token's expiry, moved forward by every mint in the family.
 	access_expires_at timestamptz NOT NULL
 );
@@ -346,6 +353,8 @@ CREATE TABLE IF NOT EXISTS accounts.oidc_codes (
 	code_challenge text        NOT NULL,
 	scope          text        NOT NULL,
 	nonce          text,
+	requested_ip   text        CHECK (requested_ip IS NULL OR octet_length(requested_ip) <= 64),
+	user_agent     text        CHECK (user_agent IS NULL OR octet_length(user_agent) <= 256),
 	auth_time      timestamptz NOT NULL,
 	created_at     timestamptz NOT NULL DEFAULT now(),
 	redeemed_at    timestamptz,
@@ -383,7 +392,27 @@ CREATE TABLE IF NOT EXISTS accounts.device_codes (
 	CHECK ((redeemed_at IS NULL) = (family_id IS NULL)),
 	CHECK (redeemed_at IS NULL OR status = 'approved')
 );
+
+CREATE TABLE IF NOT EXISTS accounts.personal_access_tokens (
+	id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	user_id           uuid        NOT NULL REFERENCES accounts.users(id) ON DELETE CASCADE,
+	name              text        NOT NULL CHECK (octet_length(name) <= {MAX_PAT_NAME} AND btrim(name) <> ''),
+	prefix            text        NOT NULL CHECK (octet_length(prefix) <= 32),
+	secret_hash       bytea       NOT NULL UNIQUE,
+	scope_access      text        NOT NULL CHECK (scope_access IN ('{PAT_ACCESS_READ}', '{PAT_ACCESS_WRITE}')),
+	scope_resource    text        CHECK (scope_resource IS NULL OR (octet_length(scope_resource) <= {MAX_PAT_RESOURCE} AND btrim(scope_resource) <> '')),
+	created_at        timestamptz NOT NULL DEFAULT now(),
+	expires_at        timestamptz NOT NULL,
+	last_used_at      timestamptz,
+	access_expires_at timestamptz,
+	revoked_at        timestamptz
+);
 "#,
+        MAX_PROFILE_NAME = accountsapi::MAX_PROFILE_NAME_BYTES,
+        MAX_PAT_NAME = accountsapi::MAX_PAT_NAME_BYTES,
+        MAX_PAT_RESOURCE = accountsapi::MAX_PAT_RESOURCE_BYTES,
+        PAT_ACCESS_READ = accountsapi::PAT_ACCESS_READ,
+        PAT_ACCESS_WRITE = accountsapi::PAT_ACCESS_WRITE,
         MAX_DEVICE_IP = device_codes::MAX_REQUESTED_IP_BYTES,
         MAX_DEVICE_UA = device_codes::MAX_USER_AGENT_BYTES,
         DEFAULT_DEVICE_TTL = clients::DEFAULT_DEVICE_CODE_TTL_SECS,
@@ -522,6 +551,38 @@ async fn refuse_stale_codes(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result
             "accounts: {schema}.oidc_codes has no session_digest column. \
              Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
         );
+    }
+    Ok(())
+}
+
+const WAVE_B_COLUMNS: [(&str, &str); 8] = [
+    ("users", "profile_name"),
+    ("users", "show_profile_name"),
+    ("oidc_codes", "requested_ip"),
+    ("oidc_codes", "user_agent"),
+    ("token_families", "grant_kind"),
+    ("token_families", "user_agent"),
+    ("token_families", "ip"),
+    ("token_families", "last_used_at"),
+];
+
+async fn refuse_stale_wave_b_columns(pool: &sqlx::PgPool, schema: &str) -> anyhow::Result<()> {
+    for (table, column) in WAVE_B_COLUMNS {
+        let present: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM information_schema.columns \
+             WHERE table_schema = $1 AND table_name = $2 AND column_name = $3",
+        )
+        .bind(schema)
+        .bind(table)
+        .bind(column)
+        .fetch_one(pool)
+        .await?;
+        if present == 0 {
+            anyhow::bail!(
+                "accounts: {schema}.{table} has no {column} column. \
+                 Remedy: DROP SCHEMA {schema} CASCADE; and reboot."
+            );
+        }
     }
     Ok(())
 }
@@ -2442,6 +2503,10 @@ impl Accounts {
                 "accounts.token_revocations_expires_idx",
                 "CREATE INDEX token_revocations_expires_idx ON accounts.token_revocations(expires_at)",
             )
+            .index(
+                "accounts.personal_access_tokens_user_idx",
+                "CREATE INDEX personal_access_tokens_user_idx ON accounts.personal_access_tokens (user_id, created_at DESC)",
+            )
             .run()
             .await?;
 
@@ -2469,6 +2534,7 @@ impl Accounts {
         refuse_stale_oauth_states(pool, "accounts").await?;
         refuse_unfamilied_tokens(pool, "accounts").await?;
         refuse_stale_clients(pool, "accounts").await?;
+        refuse_stale_wave_b_columns(pool, "accounts").await?;
         signing_keys::migrate_signing_keys(pool, SIGNING_KEYS_SCHEMA, &kek).await?;
         clients::migrate_dev_seed(self.dev_seed_on(), pool).await?;
         Ok(())
@@ -2817,6 +2883,8 @@ fn truthy(v: &str) -> bool {
 // ============================================================================
 #[cfg(test)]
 mod oidc_tests;
+#[cfg(test)]
+mod profile_tests;
 #[cfg(test)]
 mod providers_tests;
 #[cfg(test)]

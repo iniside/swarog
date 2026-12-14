@@ -2,7 +2,7 @@
 //! `token_revocations` writers and the `TokenState` snapshot.
 
 use super::*;
-use crate::jwt::{longest_answer, ResourceAnswer, Tokens};
+use crate::jwt::{longest_answer, IdClaimsParams, ResourceAnswer, Tokens};
 use crate::store::MintedAccess;
 use accountsapi::TokenState as _;
 
@@ -439,8 +439,25 @@ async fn an_id_token_is_typ_jwt_and_refused_by_the_access_verifiers() {
     let now = Tokens::unix_now();
     let mut conn = pool.acquire().await.unwrap();
 
-    let claims = tokens.id_claims(&sub, TEST_CLIENT_ID, now, now - 30, Some("n-0S6_WzA2Mj"), "Tester#0001");
-    let without_nonce = tokens.id_claims(&sub, TEST_CLIENT_ID, now, now - 30, None, "Tester#0001");
+    let sid = random_uuid(&pool).await;
+    let claims = tokens.id_claims(IdClaimsParams {
+        sub: &sub,
+        client_id: TEST_CLIENT_ID,
+        iat: now,
+        auth_time: now - 30,
+        nonce: Some("n-0S6_WzA2Mj"),
+        sid: Some(&sid),
+        handle: "Tester#0001",
+    });
+    let without_nonce = tokens.id_claims(IdClaimsParams {
+        sub: &sub,
+        client_id: TEST_CLIENT_ID,
+        iat: now,
+        auth_time: now - 30,
+        nonce: None,
+        sid: None,
+        handle: "Tester#0001",
+    });
     let token = tokens.sign_id(&mut conn, &claims).await.unwrap();
     let bare = tokens.sign_id(&mut conn, &without_nonce).await.unwrap();
 

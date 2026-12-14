@@ -96,6 +96,8 @@ pub(crate) struct IdClaims {
     pub(crate) auth_time: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) nonce: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sid: Option<String>,
     pub(crate) preferred_username: String,
 }
 
@@ -441,27 +443,30 @@ impl Tokens {
     }
 }
 
+pub(crate) struct IdClaimsParams<'a> {
+    pub(crate) sub: &'a str,
+    pub(crate) client_id: &'a str,
+    pub(crate) iat: i64,
+    pub(crate) auth_time: i64,
+    pub(crate) nonce: Option<&'a str>,
+    pub(crate) sid: Option<&'a str>,
+    pub(crate) handle: &'a str,
+}
+
 impl Tokens {
     /// The claims of the id_token issued to `client_id` at `iat` for user `sub` of `handle`,
     /// who logged in at `auth_time`. It lives as long as an access token.
-    pub(crate) fn id_claims(
-        &self,
-        sub: &str,
-        client_id: &str,
-        iat: i64,
-        auth_time: i64,
-        nonce: Option<&str>,
-        handle: &str,
-    ) -> IdClaims {
+    pub(crate) fn id_claims(&self, params: IdClaimsParams<'_>) -> IdClaims {
         IdClaims {
             iss: self.issuer.clone(),
-            sub: sub.to_string(),
-            aud: client_id.to_string(),
-            iat,
-            exp: iat.saturating_add(ACCESS_TTL_SECS),
-            auth_time,
-            nonce: nonce.map(str::to_string),
-            preferred_username: handle.to_string(),
+            sub: params.sub.to_string(),
+            aud: params.client_id.to_string(),
+            iat: params.iat,
+            exp: params.iat.saturating_add(ACCESS_TTL_SECS),
+            auth_time: params.auth_time,
+            nonce: params.nonce.map(str::to_string),
+            sid: params.sid.map(str::to_string),
+            preferred_username: params.handle.to_string(),
         }
     }
 

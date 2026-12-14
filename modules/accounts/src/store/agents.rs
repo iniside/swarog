@@ -160,7 +160,12 @@ impl Store {
             .bind(parent_id)
             .execute(&mut *conn)
             .await?;
-        Ok(AgentInsert::Created(User { id, display_name: display_name.to_string() }))
+        Ok(AgentInsert::Created(User {
+            id,
+            display_name: display_name.to_string(),
+            profile_name: None,
+            show_profile_name: false,
+        }))
     }
 
     /// The agents of `parent_id`, ordered by id (the order their rows are locked in).

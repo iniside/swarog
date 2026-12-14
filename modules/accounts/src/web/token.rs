@@ -28,7 +28,7 @@ use super::Web;
 use crate::clients::TokenClient;
 use crate::codes::RedeemedGrant;
 use crate::device_codes::DevicePoll;
-use crate::jwt::{AccessClaims, ResourceAnswer, ServiceClaims, Tokens};
+use crate::jwt::{AccessClaims, IdClaimsParams, ResourceAnswer, ServiceClaims, Tokens};
 use crate::secret::{ct_eq, digest};
 use crate::{client_id_within_cap, internal, RefreshPresenter, Service};
 
@@ -755,14 +755,15 @@ async fn mint_code_tx(
     if !code.scope.split(' ').any(|s| s == OPENID) {
         return Ok((session, None));
     }
-    let claims = svc.tokens.id_claims(
-        code.user_id,
-        code.client_id,
-        minted.iat,
-        code.auth_time,
-        code.nonce,
-        &minted.handle,
-    );
+    let claims = svc.tokens.id_claims(IdClaimsParams {
+        sub: code.user_id,
+        client_id: code.client_id,
+        iat: minted.iat,
+        auth_time: code.auth_time,
+        nonce: code.nonce,
+        sid: Some(code.family_id),
+        handle: &minted.handle,
+    });
     let id_token = svc.tokens.sign_id(conn, &claims).await.map_err(|e| internal(format!("{e:#}")))?;
     Ok((session, Some(id_token)))
 }

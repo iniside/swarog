@@ -1,17 +1,59 @@
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 
-use crate::Service;
+use crate::{account_suspended, internal, store, Service};
+
+fn validate_profile_name(profile_name: Option<String>) -> Result<Option<String>, Error> {
+    let Some(raw) = profile_name else {
+        return Ok(None);
+    };
+    if raw.chars().any(char::is_control) {
+        return Err(Error::invalid("profile name cannot contain control characters"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > accountsapi::MAX_PROFILE_NAME_BYTES {
+        return Err(Error::invalid("profile name too long"));
+    }
+    Ok(Some(trimmed.to_string()))
+}
 
 #[async_trait]
 impl accountsapi::Profile for Service {
     async fn update_profile(
         &self,
-        _identity: Identity,
-        _profile_name: Option<String>,
-        _show_profile_name: bool,
+        identity: Identity,
+        profile_name: Option<String>,
+        show_profile_name: bool,
     ) -> Result<accountsapi::MeView, Error> {
-        Err(Error::internal("not implemented yet"))
+        let pid = identity
+            .user_id()
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
+        let profile_name = validate_profile_name(profile_name)?;
+        self.refuse_agent(pid).await?;
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        if !store::is_canonical_uuid(pid)
+            || !self
+                .store
+                .lock_user_row_tx(&mut tx, pid)
+                .await
+                .map_err(internal)?
+        {
+            return Err(Error::not_found("user not found"));
+        }
+        if self.store.suspended_tx(&mut tx, pid).await.map_err(internal)? {
+            return Err(account_suspended());
+        }
+        let me = self
+            .store
+            .update_profile_tx(&mut tx, pid, profile_name.as_deref(), show_profile_name)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Error::not_found("user not found"))?;
+        tx.commit().await.map_err(internal)?;
+        Ok(me)
     }
 
     async fn list_sessions(

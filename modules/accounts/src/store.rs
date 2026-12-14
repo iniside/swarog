@@ -8,6 +8,7 @@ use rand::RngCore as _;
 use sqlx::{PgConnection, PgPool};
 
 mod agents;
+mod profile;
 pub(crate) use agents::{AccountState, AgentInsert, AgentRow, Suspender, SUSPENDED_BY_OPERATOR, SUSPENDED_BY_PARENT};
 
 /// The access token lifetime as the `int4` the SQL intervals bind. Short on purpose: a
@@ -44,6 +45,8 @@ pub(crate) fn access_expires_in_secs() -> i64 {
 pub(crate) struct User {
     pub id: String,
     pub display_name: String,
+    pub profile_name: Option<String>,
+    pub show_profile_name: bool,
 }
 
 /// Typed store outcomes the service maps onto `opsapi::Status` (Go's ErrEmailTaken /
@@ -123,6 +126,7 @@ fn split_handle(handle: &str) -> Option<(&str, &str)> {
 /// rendered RFC3339 (empty when none). `max(...)` over a join FILTERED to live families,
 /// so one statement answers for a whole batch — never a per-user follow-up query.
 const SUMMARY_SELECT: &str = "SELECT p.id::text, p.display_name, p.discriminator, \
+     p.profile_name, p.show_profile_name, \
      coalesce(to_char(max(f.access_expires_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
        FROM accounts.users p \
        LEFT JOIN accounts.token_families f ON f.user_id = p.id AND f.access_expires_at > now() ";
@@ -159,14 +163,16 @@ fn rfc3339(column: &str) -> String {
     format!("to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
 }
 
-fn summary_of(row: (String, String, String, String)) -> accountsapi::UserSummary {
-    let (user_id, display_name, discriminator, online_until) = row;
+type SummaryColumns = (String, String, String, Option<String>, bool, String);
+
+fn summary_of(row: SummaryColumns) -> accountsapi::UserSummary {
+    let (user_id, display_name, discriminator, profile_name, show_profile_name, online_until) = row;
     accountsapi::UserSummary {
         handle: render_handle(&display_name, &discriminator),
         user_id,
         display_name,
-        profile_name: None,
-        show_profile_name: false,
+        profile_name,
+        show_profile_name,
         online_until,
     }
 }
@@ -313,9 +319,23 @@ pub(crate) struct UserListRow {
 /// it is live).
 type UserListColumns = (String, String, String, String, i64, String, Option<i64>);
 
-/// [`Store::me_row`]'s columns: id, display name, discriminator, then the providers and
-/// the subjects of the user's identities, index-aligned.
-type MeColumns = (String, String, String, Vec<String>, Vec<String>);
+pub(crate) type MeColumns = (String, String, String, Option<String>, bool, Vec<String>, Vec<String>);
+
+pub(crate) fn me_view_of(row: MeColumns) -> accountsapi::MeView {
+    let (user_id, display_name, discriminator, profile_name, show_profile_name, providers, subjects) = row;
+    accountsapi::MeView {
+        handle: render_handle(&display_name, &discriminator),
+        user_id,
+        display_name,
+        profile_name,
+        show_profile_name,
+        identities: providers
+            .into_iter()
+            .zip(subjects)
+            .map(|(provider, subject)| accountsapi::IdentityRef { provider, subject })
+            .collect(),
+    }
+}
 
 /// [`UserListRow`]'s projection. The two correlated reads use `identities_user_idx` and
 /// `token_families_user_idx`. Every mint, login or refresh, moves its family's
@@ -472,6 +492,8 @@ pub(crate) struct Store {
     pub pool: PgPool,
 }
 
+type PasswordIdentityRow = (String, String, Option<String>, bool, Option<String>);
+
 impl Store {
     /// Creates a user and its first identity ON THE GIVEN CONNECTION (the caller's
     /// tx), so a failed identity insert rolls back the orphaned user AND the
@@ -498,7 +520,12 @@ impl Store {
         .execute(&mut *conn)
         .await;
         match res {
-            Ok(_) => Ok(User { id, display_name }),
+            Ok(_) => Ok(User {
+                id,
+                display_name,
+                profile_name: None,
+                show_profile_name: false,
+            }),
             Err(e) if is_unique_violation(&e) => Err(StoreError::Taken),
             Err(e) => Err(e.into()),
         }
@@ -740,8 +767,8 @@ impl Store {
         &self,
         email: &str,
     ) -> Result<Option<(User, String)>, sqlx::Error> {
-        let row: Option<(String, String, Option<String>)> = sqlx::query_as(
-            "SELECT p.id::text, p.display_name, i.secret_hash \
+        let row: Option<PasswordIdentityRow> = sqlx::query_as(
+            "SELECT p.id::text, p.display_name, p.profile_name, p.show_profile_name, i.secret_hash \
                FROM accounts.identities i \
                JOIN accounts.users p ON p.id = i.user_id \
               WHERE i.provider = $1 AND i.subject = $2",
@@ -751,7 +778,15 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(match row {
-            Some((id, display_name, Some(hash))) => Some((User { id, display_name }, hash)),
+            Some((id, display_name, profile_name, show_profile_name, Some(hash))) => Some((
+                User {
+                    id,
+                    display_name,
+                    profile_name,
+                    show_profile_name,
+                },
+                hash,
+            )),
             _ => None,
         })
     }
@@ -835,8 +870,8 @@ impl Store {
         provider: &str,
         subject: &str,
     ) -> Result<Option<User>, sqlx::Error> {
-        let row: Option<(String, String)> = sqlx::query_as(
-            "SELECT p.id::text, p.display_name \
+        let row: Option<(String, String, Option<String>, bool)> = sqlx::query_as(
+            "SELECT p.id::text, p.display_name, p.profile_name, p.show_profile_name \
                FROM accounts.identities i \
                JOIN accounts.users p ON p.id = i.user_id \
               WHERE i.provider = $1 AND i.subject = $2",
@@ -845,7 +880,12 @@ impl Store {
         .bind(subject)
         .fetch_optional(&mut *conn)
         .await?;
-        Ok(row.map(|(id, display_name)| User { id, display_name }))
+        Ok(row.map(|(id, display_name, profile_name, show_profile_name)| User {
+            id,
+            display_name,
+            profile_name,
+            show_profile_name,
+        }))
     }
 
     /// Takes the transaction-scoped writer lock for one USER's identity set. A
@@ -1489,9 +1529,9 @@ impl Store {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        let rows: Vec<SummaryColumns> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{SUMMARY_SELECT} WHERE p.id = ANY($1::text[]::uuid[]) \
-              GROUP BY p.id, p.display_name, p.discriminator ORDER BY p.id"
+              GROUP BY p.id, p.display_name, p.discriminator, p.profile_name, p.show_profile_name ORDER BY p.id"
         )))
         .bind(ids)
         .fetch_all(&self.pool)
@@ -1521,9 +1561,9 @@ impl Store {
         let Some((name, discriminator)) = split_handle(handle) else {
             return Ok(None);
         };
-        let row: Option<(String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        let row: Option<SummaryColumns> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{SUMMARY_SELECT} WHERE lower(p.display_name) = lower($1) AND p.discriminator = $2 \
-              GROUP BY p.id, p.display_name, p.discriminator"
+              GROUP BY p.id, p.display_name, p.discriminator, p.profile_name, p.show_profile_name"
         )))
         .bind(name)
         .bind(discriminator)
@@ -1541,6 +1581,7 @@ impl Store {
         }
         let row: Option<MeColumns> = sqlx::query_as(
             "SELECT p.id::text, p.display_name, p.discriminator, \
+               p.profile_name, p.show_profile_name, \
                coalesce((SELECT array_agg(i.provider ORDER BY i.provider, i.subject) \
                            FROM accounts.identities i WHERE i.user_id = p.id), '{}'), \
                coalesce((SELECT array_agg(i.subject ORDER BY i.provider, i.subject) \
@@ -1550,20 +1591,7 @@ impl Store {
         .bind(id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(user_id, display_name, discriminator, providers, subjects)| {
-            accountsapi::MeView {
-                handle: render_handle(&display_name, &discriminator),
-                user_id,
-                display_name,
-                profile_name: None,
-                show_profile_name: false,
-                identities: providers
-                    .into_iter()
-                    .zip(subjects)
-                    .map(|(provider, subject)| accountsapi::IdentityRef { provider, subject })
-                    .collect(),
-            }
-        }))
+        Ok(row.map(me_view_of))
     }
 
     /// Every user, for the admin total and nav counter. An exact `count(*)` scans the
