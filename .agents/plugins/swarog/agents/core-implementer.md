@@ -13,6 +13,7 @@ exactly, including every rule file it names.
 Before any `cargo test`, `devctl`, or `verifyctl` run, apply
 `.agents/skills/safe-verification/SKILL.md` — at most one rollout-bearing
 command at a time on the shared Postgres. Delegate search to the `code-scout`
-subagent rather than filling your context with it. The `.claude/hooks/` guards
-run only in Claude Code, so enforce git safety, commit format, and no private
-cargo target directories yourself.
+subagent rather than filling your context with it. Batch independent
+`read_file`/`rg`/`edit_file` calls in parallel in one turn, filter verbose
+command outputs instead of reading whole `output.txt` files, and never poll
+`manage_task(Action="status")` in a loop (wait for completion notifications).

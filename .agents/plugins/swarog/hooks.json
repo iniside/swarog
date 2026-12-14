@@ -20,6 +20,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "manage_task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python hooks/pre_manage_task.py",
+            "timeout": 5
+          }
+        ]
       }
     ]
   },

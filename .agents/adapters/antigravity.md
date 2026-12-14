@@ -48,6 +48,26 @@ Keep raw search noise out of the main session and implementation lanes:
    returns the exact anchors, the implementer can read those target files
    cleanly without artificial 300-line slicing.
 
+## Turn & token discipline
+
+Every extra turn re-sends the full context window, so turn count and raw tool
+output are the primary token cost:
+
+- **Batch independent tool calls in ONE turn:** emit independent `read_file`,
+  `rg`, `git show`, `rust_analyzer_*`, and `edit_file` calls together in a
+  single message (or combine independent `rg` queries into one `run_command`).
+  Never burn 5–10 sequential turns doing one grep or one file read per turn.
+- **Never poll `manage_task(Action="status")` in a loop:** background tasks
+  wake you reactively when they finish. End your turn and wait for the
+  notification (`hooks/pre_manage_task.py` denies polling after 2 checks).
+- **Never read whole truncated `output.txt` logs:** filter verbose `cargo`,
+  `git`, or test output at the source (`| Select-Object -Last 60`,
+  `rg -n "error|FAILED|panicked" <output.txt>`, or a narrow `StartLine`/`EndLine`
+  in `read_file`) instead of dumping megabytes of log output into context.
+- **Keep subagent context lean:** delegate broad lookups to `code-scout`
+  (`flash_lite`) or `run_workflow` rather than reading 100+ files inside an
+  implementation or review subagent.
+
 ## Models
 
 Antigravity's `invoke_subagent` and `run_workflow` accept `Model` tiers

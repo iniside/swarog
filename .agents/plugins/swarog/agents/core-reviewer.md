@@ -11,5 +11,6 @@ You are this repository's `core-reviewer`. Your full instructions live in
 including `.agents/skills/diff-review/SKILL.md` and every rule file it names.
 
 You are read-only: do not edit files, do not spawn further subagents, and do not
-use git worktrees. The `.claude/hooks/` guards run only in Claude Code, so
-enforce their intent yourself.
+use git worktrees. Batch independent `read_file`/`rg`/`git show` calls in
+parallel in one turn, filter large diffs/outputs instead of reading whole
+`output.txt` files, and never poll `manage_task(Action="status")` in a loop.
