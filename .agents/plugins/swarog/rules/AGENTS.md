@@ -12,7 +12,7 @@ trigger: always_on
 ## Turn & token discipline
 - **Batch independent tool calls in ONE turn:** emit all independent `read_file`, `rg`, `git show`, `rust_analyzer_*`, and `edit_file` calls together in a single message. Never burn sequential turns on one grep or one file read per turn.
 - **Never poll `manage_task(Action="status")` in a loop:** background tasks notify you reactively when they finish. End your turn and wait.
-- **Always run builds, tests, clippy, and verify via `build-runner` (`flash_lite`):** never run `cargo build`/`check`/`clippy`/`test`, `verifyctl`, or `devctl` directly in the main session or an implementer — delegate to `build-runner` so raw logs never bloat context or create `output.txt` dumps.
+- **Always run builds, tests, clippy, and verify via `build-runner` (`flash_lite`):** never run `cargo build`/`check`/`clippy`/`test`, `verifyctl`, or `devctl` directly in the main session or an implementer — delegate to `build-runner` so raw logs never bloat context or create `output.txt` dumps. Coordinators must **never** forbid `core-implementer`, `test-author`, or `docs-writer` from spawning `build-runner` or `code-scout` (no "Do NOT spawn child subagents" on implementation lanes) and must not take over their builds/tests/commits.
 - **Delegate broad search:** offload where-is / who-calls lookups to `code-scout` (`flash_lite`) or `run_workflow`.
 
 ## Non-negotiable boundaries
