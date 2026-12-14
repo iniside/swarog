@@ -8,8 +8,8 @@ metadata:
   modified: 2026-12-13T15:45:24.152Z
 ---
 
-Small shared helper crates (e.g. lorefragment, the Lore fragment decoder used by portal and modules/lore) live in `shared/<name>/` as their own top-level crate; archcheck classifies them as Kind::Shared (rule 24: no workspace deps except other shared crates, no runtime).
+Small shared helper crates (e.g. lorefragment, the Lore fragment decoder used by portal and modules/lorehub) live in `shared/<name>/` as their own top-level crate; archcheck classifies them as Kind::Shared (rule 24: no workspace deps except other shared crates, no runtime).
 
-**Why:** 2026-12-13 I put the shared decoder under api/lore/fragment; the owner was angry — api/ is for module contracts, and a shared leaf crate should be plainly separate.
+**Why:** 2026-12-13 I put the shared decoder under api/<module>/fragment; the owner was angry — api/ is for module contracts, and a shared leaf crate should be plainly separate.
 
 **How to apply:** when a plan needs code shared between members that is not a module contract, create `shared/<name>/`. Do not hide it under api/, core/ or a module. See [[plan-steps-fit-one-agent]].
