@@ -7,7 +7,7 @@
 //! by SQL with lore's creator role as its global role (the [CC4] survivor's pattern; the portal
 //! path is [CC1]'s proof).
 //!
-//! The at-risk path is the split's three crossings: lore-svc mints the token from accounts-svc
+//! The at-risk path is the split's three crossings: lorehub-svc mints the token from accounts-svc
 //! over its edge (`accounts.service_tokens`), reconciles the fake's state into `lore.*` and emits
 //! on the durable plane in the same transaction, and audit-svc's sinks record the events. The
 //! monolith runs the same pass, every call in-process.
@@ -33,7 +33,7 @@
 //! Break runs (a full splitproof run, then reverted; 2026-12-01, step 5; the green run had every
 //! [LB] check green, 430 passed, 36 failed, all expected, no new or stale red):
 //! - the `BRANCH_PUSHED` `bus.emit_tx` in `apply_branches` and the `LOCK_CHANGED` one in
-//!   `emit_lock` (`modules/lore/src/reconcile.rs`) both made no-ops: LB2 and LB2m red
+//!   `emit_lock` (`modules/lorehub/src/reconcile.rs`) both made no-ops: LB2 and LB2m red
 //!   (`pushed=[] head_is_h2=true audit=None`), LB3 and LB3m red (`locked=[]` with the
 //!   `lore.locks` row present, `audit=None`); LB1 and LB1m green; 426 passed, 40 failed: 36
 //!   expected, 4 new, 0 stale.
@@ -68,7 +68,7 @@ use crate::oidc_code_checks::{jwt_parts, s};
 use crate::{pass_nonce, Proof};
 
 /// The request metadata loreserver reads a call's repository from, restated from
-/// `modules/lore/src/client.rs` so a bridge that stops naming its partition fails [LB1].
+/// `modules/lorehub/src/client.rs` so a bridge that stops naming its partition fails [LB1].
 const PARTITION_KEY: &str = "lore-partition-bin";
 /// The name prefix of the pass's repositories, which the next run deletes when one is left over.
 const NAME_PREFIX: &str = "splitproof-bridge-";

@@ -1,0 +1,80 @@
+[package]
+name = "lorehub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.swarog]
+category = "services"
+
+# The lore impl module: owns schema `lore` (the repositories a Lore server registered) and
+# declares the `lore` resource kind with authz. An impl crate: no other module imports it.
+[dependencies]
+lifecycle = { workspace = true }
+registry = { workspace = true }
+httpmw = { workspace = true }
+opsapi = { workspace = true }
+# The admin pages: a `controlplane::Provider` contributed to `controlplane::PROVIDER_SLOT`.
+controlplane = { workspace = true }
+# The authz CONTRACT traits only (never `authzrpc` glue): in the split a `remote::Stub`
+# provides edge-backed clients under the same registry keys.
+authzapi = { workspace = true }
+# The accounts CONTRACT traits only: the token verifier and the user directory, provided in the
+# split by a `remote::Stub` under the same registry keys.
+accountsapi = { workspace = true }
+# `lore.user.v1`: Lore's vendored wire types and stubs, served on the process router.
+lore-wire = { workspace = true }
+# lore's own capability contract (`Revisions`) and its glue, whose `register_server` serves it on
+# the internal edge.
+lorehubapi = { workspace = true }
+lorehubrpc = { workspace = true }
+edge = { workspace = true }
+# The ancestry walk refuses a revision state that does not hash to its signature.
+blake3 = { workspace = true }
+# The durable plane, and lore's own event contract: `lore.repository_changed` is emitted in the
+# transaction that settles a registration.
+bus = { workspace = true }
+lorehubevents = { workspace = true }
+# The accounts EVENT contract only: `user.registered` and `user.promoted` grant the default
+# global role (`default_role.rs`).
+accountsevents = { workspace = true }
+# The scheduler EVENT contract only: the `lore.events` prune is a raw sink on `scheduler.fired`.
+schedulerevents = { workspace = true }
+# `lore.events` keeps each emitted event's payload as its summary (`event_log.rs`).
+serde = { workspace = true }
+serde_json = { workspace = true }
+tonic = { workspace = true }
+# The event bridge's https dial to loreserver through its own connector: rustls on the ring
+# provider (tokio-rustls), the OS trust store (rustls-platform-verifier), and hyper-util's
+# TokioIo, which tonic's custom connector takes. aws-lc-rs must stay out.
+rustls = { workspace = true }
+rustls-platform-verifier = { workspace = true }
+tokio-rustls = { workspace = true }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+# The health check's `GET /health_check` on loreserver's HTTP listener, over the same connector.
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+axum = { workspace = true }
+futures = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+# The New repository action's random repository and default-branch ids.
+rand = { workspace = true }
+# A blob read over storage `Get`: the fragment leaf decoder shared with the portal.
+lorefragment = { workspace = true }
+
+[dev-dependencies]
+# The blob tests' LZ4 payloads.
+lz4_flex = { workspace = true }
+testdb = { workspace = true }
+# A real durable plane over the test pool, so an emitted event is a real `asyncevents.events` row.
+asyncevents = { workspace = true }
+# The fake loreserver: a loopback HTTP/2 server (over TLS with an rcgen test CA) serving
+# lore-wire's server side.
+rcgen = { workspace = true }
+hyper = { version = "1", default-features = false, features = ["server", "http2"] }
+# `test-util`: the token cache's renewal runs on a paused clock.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }

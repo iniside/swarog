@@ -22,7 +22,7 @@ use std::sync::Arc;
 use authzapi::AuthzQuery;
 use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
-use loreevents::PushedRevision;
+use lorehubevents::PushedRevision;
 use sqlx::PgConnection;
 use trackerapi::{MAX_MENTIONS, OBJECT_LORE_REVIEW};
 

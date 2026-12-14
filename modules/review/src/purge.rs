@@ -50,13 +50,13 @@ pub(crate) fn on_user_deleted<'a>(
 pub(crate) fn on_repository_changed<'a>(
     svc: Arc<Service>,
     mut delivery: Delivery<'a>,
-    e: loreevents::RepositoryChanged,
+    e: lorehubevents::RepositoryChanged,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
         let planted = match e.change.as_str() {
-            loreevents::CHANGE_UNREGISTERED => svc.store.plant_purged_repository_tx(conn, &e.repository).await,
-            loreevents::CHANGE_REGISTERED => svc.store.clear_after_sweep_tx(conn, &e.repository).await,
+            lorehubevents::CHANGE_UNREGISTERED => svc.store.plant_purged_repository_tx(conn, &e.repository).await,
+            lorehubevents::CHANGE_REGISTERED => svc.store.clear_after_sweep_tx(conn, &e.repository).await,
             // `renamed`, and any change added later, touches no tombstone.
             _ => Ok(()),
         };

@@ -242,7 +242,7 @@ impl Projects {
     async fn may_link(&self, caller: Principal, repository: &str) -> Result<(), Error> {
         let held = self
             .query
-            .actions(caller, loreapi::AUTHZ_KIND.to_string(), Some(repository.to_string()))
+            .actions(caller, lorehubapi::AUTHZ_KIND.to_string(), Some(repository.to_string()))
             .await
             .map_err(|e| {
                 if e.status == Status::NotFound && e.msg == authzapi::UNKNOWN_KIND {
@@ -250,7 +250,7 @@ impl Projects {
                 }
                 e
             })?;
-        if holds(&held, loreapi::ADMIN_ACTION) || holds(&held, loreapi::OWNER_ACTION) {
+        if holds(&held, lorehubapi::ADMIN_ACTION) || holds(&held, lorehubapi::OWNER_ACTION) {
             return Ok(());
         }
         Err(Error::forbidden(MAY_NOT_LINK))

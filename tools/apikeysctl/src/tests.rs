@@ -178,7 +178,7 @@ async fn create_key_stores_only_the_digest_once() {
 /// The policy `scripts/lore-install.sh` gives the portal's role (`SWAROG_PORTAL_API_POLICY` in
 /// `scripts/lib/portal.sh`) names every lore and review user op, exactly the notifications `list`,
 /// `markRead` and `markAllRead` (never `delete`) and every `accountsapi::AgentAccounts` op but
-/// `issueAgentSession`, so an op added to `loreapi::User`, `reviewapi::User` or `AgentAccounts` fails
+/// `issueAgentSession`, so an op added to `lorehubapi::User`, `reviewapi::User` or `AgentAccounts` fails
 /// here instead of on a deployed portal.
 #[test]
 fn the_installer_portal_policy_is_lore_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
@@ -186,7 +186,7 @@ fn the_installer_portal_policy_is_lore_ops_review_ops_three_inbox_ops_and_five_a
         .expect("scripts/lib/portal.sh is readable");
     let policy = shell_assignment(&lib, "SWAROG_PORTAL_API_POLICY");
     let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
-    let mut ops: Vec<&str> = loreapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
+    let mut ops: Vec<&str> = lorehubapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
     ops.extend(reviewapi::user_rpc::wire_ops().iter().map(|op| op.method));
     ops.extend(["notifications.list", "notifications.markRead", "notifications.markAllRead"]);
     let agents: Vec<String> =

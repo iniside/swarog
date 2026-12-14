@@ -66,7 +66,7 @@ authzapi = { workspace = true }
 # loreserver's revisions as Lore does, which lore's ancestry walk checks before it trusts a parent.
 reviewapi = { workspace = true }
 # `[LP*]` take lore's user-op reasons from the contract crate.
-loreapi = { workspace = true }
+lorehubapi = { workspace = true }
 # `[AG*]` take tracker's authz kind, creator and contributor role names from the contract crate.
 trackerapi = { workspace = true }
 blake3 = { workspace = true }

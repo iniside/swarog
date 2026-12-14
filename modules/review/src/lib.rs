@@ -2,7 +2,7 @@
 //! comments and viewed files. Every op asks `authzapi::AuthzQuery` for `read` on the
 //! repository (authz kind `lore`), and `list` without one for every repository the caller reads; a
 //! merge request in a repository the caller cannot read is NotFound and absent from every list.
-//! `create` reads both branch heads over `loreapi::Revisions` and resolves reviewer
+//! `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
 //! re-check in it; `reopen` makes no remote call. `lore.branch_pushed` keeps the source heads of
 //! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
@@ -43,7 +43,7 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
-use loreapi::Revisions;
+use lorehubapi::Revisions;
 use reviewapi::User;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -365,7 +365,7 @@ impl Module for Review {
         let svc = self.svc();
         let registry = ctx.registry();
         let _ = svc.query.set(registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY));
-        let _ = svc.revisions.set(registry.require::<dyn Revisions>(loreapi::revisions_rpc::REGISTRY_KEY));
+        let _ = svc.revisions.set(registry.require::<dyn Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY));
         let _ = svc.directory.set(registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY));
 
         for op in reviewapi::user_rpc::operations(svc.clone()) {
@@ -382,14 +382,14 @@ impl Module for Review {
         let pushed_svc = self.svc();
         ctx.bus().on_tx(
             merge_checks::BRANCH_PUSHED_SUB,
-            &loreevents::BRANCH_PUSHED,
-            move |delivery, e: loreevents::BranchPushed| merge_checks::on_branch_pushed(pushed_svc.clone(), delivery, e),
+            &lorehubevents::BRANCH_PUSHED,
+            move |delivery, e: lorehubevents::BranchPushed| merge_checks::on_branch_pushed(pushed_svc.clone(), delivery, e),
         );
         let created_svc = self.svc();
         ctx.bus().on_tx(
             auto_open::BRANCH_CREATED_SUB,
-            &loreevents::BRANCH_CREATED,
-            move |delivery, e: loreevents::BranchCreated| auto_open::on_branch_created(created_svc.clone(), delivery, e),
+            &lorehubevents::BRANCH_CREATED,
+            move |delivery, e: lorehubevents::BranchCreated| auto_open::on_branch_created(created_svc.clone(), delivery, e),
         );
         let planter = self.svc();
         ctx.bus().on_tx(
@@ -400,8 +400,8 @@ impl Module for Review {
         let planter = self.svc();
         ctx.bus().on_tx(
             purge::REPOSITORY_CHANGED_SUB,
-            &loreevents::REPOSITORY_CHANGED,
-            move |delivery, e: loreevents::RepositoryChanged| purge::on_repository_changed(planter.clone(), delivery, e),
+            &lorehubevents::REPOSITORY_CHANGED,
+            move |delivery, e: lorehubevents::RepositoryChanged| purge::on_repository_changed(planter.clone(), delivery, e),
         );
         let sweeper = self.svc();
         ctx.bus().on_tx(

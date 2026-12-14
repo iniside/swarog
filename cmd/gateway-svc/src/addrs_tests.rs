@@ -351,7 +351,7 @@ async fn managed_resolves_the_same_pairs_as_env() {
     );
 }
 
-/// lore-svc's HTTP origin serves both `user_url` services as GRPC routes, never as HTTP
+/// lorehub-svc's HTTP origin serves both `user_url` services as GRPC routes, never as HTTP
 /// passthroughs (the HTTP client carries no trailers): both modes hand the gateway one
 /// gRPC pair per service path on that one origin, and an `unknown_peer` blanks both.
 #[tokio::test]

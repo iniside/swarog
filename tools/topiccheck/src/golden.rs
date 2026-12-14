@@ -318,18 +318,18 @@ fn rpc_modules() -> Vec<RpcModule> {
             authzapi::authz_query_rpc::describe().ops,
         ),
         (
-            "loreapi::revisions_rpc",
-            loreapi::revisions_rpc::route_bindings(),
-            loreapi::revisions_rpc::wire_ops(),
-            loreapi::revisions_rpc::body_shapes(),
-            loreapi::revisions_rpc::describe().ops,
+            "lorehubapi::revisions_rpc",
+            lorehubapi::revisions_rpc::route_bindings(),
+            lorehubapi::revisions_rpc::wire_ops(),
+            lorehubapi::revisions_rpc::body_shapes(),
+            lorehubapi::revisions_rpc::describe().ops,
         ),
         (
-            "loreapi::user_rpc",
-            loreapi::user_rpc::route_bindings(),
-            loreapi::user_rpc::wire_ops(),
-            loreapi::user_rpc::body_shapes(),
-            loreapi::user_rpc::describe().ops,
+            "lorehubapi::user_rpc",
+            lorehubapi::user_rpc::route_bindings(),
+            lorehubapi::user_rpc::wire_ops(),
+            lorehubapi::user_rpc::body_shapes(),
+            lorehubapi::user_rpc::describe().ops,
         ),
         (
             "controlplane::control_plane_rpc",
@@ -378,7 +378,7 @@ fn event_samples_by_crate() -> Vec<CrateSamples> {
         ("mail", mailevents::golden_samples()),
         ("friends", friendsevents::golden_samples()),
         ("groups", groupsevents::golden_samples()),
-        ("lore", loreevents::golden_samples()),
+        ("lorehub", lorehubevents::golden_samples()),
         ("review", reviewevents::golden_samples()),
     ]
 }

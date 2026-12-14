@@ -1,7 +1,7 @@
 //! `[LX1]`-`[LX4]`: the Lore token exchange (lore-token-exchange step 7), RFC 8693 at accounts'
 //! `/token`: a user's login access token traded for a token of one Lore repository.
 //!
-//! The at-risk paths are the split's two dials to authz-svc. lore-svc's authz stub carries lore's
+//! The at-risk paths are the split's two dials to authz-svc. lorehub-svc's authz stub carries lore's
 //! `declare_resource_server`, built from the fleet's `LORE_AUDIENCE` and `LORE_RESOURCE_TEMPLATE`
 //! (the exported `processctl::PROOF_LORE_*`, asserted here, never copied), and accounts-svc's
 //! optional authz stub carries the exchange's `resource_access`. The monolith runs the same pass on
@@ -34,7 +34,7 @@
 //!
 //! Break runs (each a full splitproof run, then reverted; 2026-11-29, step 7; the green run had
 //! every [LX] check and [SK5]/[SK5m] green and no new or stale red):
-//! - Four breaks in one run: the fleet's two `LORE_*` inserts for lore-svc dropped
+//! - Four breaks in one run: the fleet's two `LORE_*` inserts for lorehub-svc dropped
 //!   (`tools/processctl/src/fleet.rs`), accounts-svc's optional authz stub removed
 //!   (`cmd/accounts-svc/src/lib.rs`), and in authz's `resource_access`
 //!   (`modules/authz/src/service.rs`) the `server.actions` filter and the `required_action`
@@ -63,7 +63,7 @@ use crate::oidc_code_checks::{create_client, jwt_parts, login_access_token, post
 use crate::{pass_nonce, post_json, Ctx, Proof};
 
 const KIND: &str = "lore";
-/// How a Lore server names a repository in a token, restated (not imported from `modules/lore`)
+/// How a Lore server names a repository in a token, restated (not imported from `modules/lorehub`)
 /// so a declaration that drifts fails.
 const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
 const RESOURCE_WILDCARD: &str = "urc-*";
@@ -76,7 +76,7 @@ const SIGN_IN_CLIENT: &str = "203.0.113.82";
 
 /// Where the pass runs, and so how it reaches lore and grants the creator role.
 pub(super) enum Topology {
-    /// lore-svc's own front, and authz-svc's internal edge at this address.
+    /// lorehub-svc's own front, and authz-svc's internal edge at this address.
     Split { authz_edge: SocketAddr },
     /// The monolith's router, which hosts lore and has no internal edge.
     Monolith,
@@ -92,7 +92,7 @@ fn sorted(mut actions: Vec<String>) -> Vec<String> {
     actions
 }
 
-/// Deletes lore's `authz.resource_servers` row the split's lore-svc wrote ahead of the monolith's
+/// Deletes lore's `authz.resource_servers` row the split's lorehub-svc wrote ahead of the monolith's
 /// boot, so [LX1m] sees only a row the monolith's lore declared. A database authz never migrated
 /// has no table and nothing to forget.
 pub(super) async fn forget_declaration(pool: &PgPool) -> Result<()> {
@@ -131,7 +131,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     topology: &Topology, tag: &str) -> Result<()> {
     // ---- [LX1] lore's readiness and the row its declaration wrote ---------------------------
     let base = match topology {
-        Topology::Split { .. } => format!("http://127.0.0.1:{}", ctx.http_port("lore-svc")),
+        Topology::Split { .. } => format!("http://127.0.0.1:{}", ctx.http_port("lorehub-svc")),
         Topology::Monolith => front.to_string(),
     };
     let rdy = ctx.http.get(format!("{base}/readyz")).send().await.context("GET lore /readyz")?;

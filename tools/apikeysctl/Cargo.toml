@@ -20,7 +20,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 [dev-dependencies]
 # The lore, review and notifications user ops, against which a test checks the policy scripts/lore-install.sh gives the portal.
-loreapi = { workspace = true }
+lorehubapi = { workspace = true }
 reviewapi = { workspace = true }
 notificationsapi = { workspace = true }
 # The tracker user ops and the accounts agent ops, against which a test checks the policy it gives the tracker CLI's role.

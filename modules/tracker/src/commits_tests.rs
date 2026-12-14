@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bus::{AnyTx, Delivery};
-use loreevents::PushedRevision;
+use lorehubevents::PushedRevision;
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 use trackerapi::{CommitPage, Item, Items};
@@ -117,7 +117,7 @@ async fn project_with_items(f: &Fixture, key: &str, repository: &str) -> (String
 /// Delivers one push of ALICE to `repository` carrying `revisions`, the head first, as the bus does.
 async fn push(repository: &str, revisions: Vec<PushedRevision>) {
     let pool = pool().await;
-    let event = loreevents::BranchPushed {
+    let event = lorehubevents::BranchPushed {
         repository: repository.into(),
         branch: BRANCH.into(),
         branch_name: "main".into(),

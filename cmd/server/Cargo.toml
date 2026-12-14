@@ -52,7 +52,7 @@ friends = ["dep:friends"]
 groups = ["dep:groups"]
 storage = ["dep:storage"]
 party = ["dep:party"]
-lore = ["dep:lore"]
+lore = ["dep:lorehub"]
 review = ["dep:review", "lore"]
 tracker = ["dep:tracker"]
 webui = ["dep:webui"]
@@ -82,7 +82,7 @@ groups = { workspace = true, optional = true }
 storage = { workspace = true, optional = true }
 party = { workspace = true, optional = true }
 authz = { workspace = true }
-lore = { workspace = true, optional = true }
+lorehub = { workspace = true, optional = true }
 review = { workspace = true, optional = true }
 tracker = { workspace = true, optional = true }
 webui = { workspace = true, optional = true }

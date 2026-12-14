@@ -23,7 +23,7 @@ use std::sync::Arc;
 use authzapi::{AuthzQuery, Principal, PrincipalKind};
 use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
-use loreevents::PushedRevision;
+use lorehubevents::PushedRevision;
 use sqlx::PgConnection;
 use trackerapi::{AUTHZ_KIND, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_LORE_REVISION, WRITE};
 
@@ -58,7 +58,7 @@ pub(crate) const CREATED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
 pub(crate) fn on_branch_pushed<'a>(
     authz: Arc<dyn AuthzQuery>,
     mut delivery: Delivery<'a>,
-    e: loreevents::BranchPushed,
+    e: lorehubevents::BranchPushed,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
@@ -78,7 +78,7 @@ pub(crate) fn on_branch_pushed<'a>(
 pub(crate) fn on_branch_created<'a>(
     authz: Arc<dyn AuthzQuery>,
     mut delivery: Delivery<'a>,
-    e: loreevents::BranchCreated,
+    e: lorehubevents::BranchCreated,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;

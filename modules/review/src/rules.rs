@@ -1,7 +1,7 @@
 //! Per-repository merge rules (`review.repository_rules`) and the merge gate `get` computes
 //! from them.
 
-use loreapi::{ADMIN_ACTION, OWNER_ACTION, READ_ACTION};
+use lorehubapi::{ADMIN_ACTION, OWNER_ACTION, READ_ACTION};
 use opsapi::Error;
 use reviewapi::{
     MergeRequest, RepositoryRules, Reviewer, MAX_APPROVALS_REQUIRED, MAX_ROUND_LIMIT, REVIEWER_APPROVED,

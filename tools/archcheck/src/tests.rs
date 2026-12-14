@@ -2262,7 +2262,7 @@ fn unknown_shape_under_api_is_refused() {
     assert_refused("/repo/api/authz/api/sub/Cargo.toml", "api/authz/api/sub/Cargo.toml");
     assert_refused(r"C:\repo\api\authz\model\Cargo.toml", "api/authz/model/Cargo.toml");
     // A shared crate lives in shared/, never beside a domain's contract crates.
-    assert_refused("/repo/api/lore/fragment/Cargo.toml", "api/lore/fragment/Cargo.toml");
+    assert_refused("/repo/api/lorehub/fragment/Cargo.toml", "api/lorehub/fragment/Cargo.toml");
 }
 
 #[test]
@@ -2343,7 +2343,7 @@ fn a_workspace_root_holding_a_folder_name_classifies_normally() {
     ));
 }
 
-/// A wildcard place under a member folder (`api/lore/*`) would admit, ahead of the
+/// A wildcard place under a member folder (`api/lorehub/*`) would admit, ahead of the
 /// member-folder fallback in `classify`, every crate of no known shape there.
 #[test]
 fn no_place_under_a_member_folder_is_a_wildcard() {

@@ -12,7 +12,7 @@ use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources, RoleInfo};
 use lifecycle::{Context, Module};
-use loreapi::{BranchHead, MergedHeads, Revisions, NO_HEAD, UNKNOWN_BRANCH};
+use lorehubapi::{BranchHead, MergedHeads, Revisions, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
     MergeRequest, MergeRequestPage, User as _, RepositoryCount, ReviewComment, Reviewer, StateCounts, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_CURSOR_BYTES,
@@ -312,7 +312,7 @@ impl Revisions for FakeLore {
         Ok(BranchHead { name, head })
     }
 
-    async fn default_branch(&self, repository: String) -> Result<Option<loreapi::DefaultBranch>, Error> {
+    async fn default_branch(&self, repository: String) -> Result<Option<lorehubapi::DefaultBranch>, Error> {
         let repositories = self.repositories.lock().unwrap().clone();
         if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
             return Err(Error::unavailable("fake lore down"));
@@ -321,7 +321,7 @@ impl Revisions for FakeLore {
             return Err(Error::unavailable("fake lore: default_branch down"));
         }
         let branch = self.defaults.lock().unwrap().get(&repository).cloned();
-        Ok(branch.map(|branch| loreapi::DefaultBranch { name: format!("branch-{branch}"), branch }))
+        Ok(branch.map(|branch| lorehubapi::DefaultBranch { name: format!("branch-{branch}"), branch }))
     }
 
     async fn merged_heads(&self, repository: String, head: String, stop_at: String, candidates: Vec<String>)

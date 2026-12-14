@@ -249,12 +249,12 @@ impl Module for Tracker {
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
         ctx.bus().on_tx(purge::USER_DELETED_SUB, &accountsevents::USER_DELETED, purge::on_user_deleted);
         ctx.bus().on_tx(purge::PURGE_SWEEP_SUB, &schedulerevents::FIRED, purge::on_fired);
-        ctx.bus().on_tx(repository::REPOSITORY_CHANGED_SUB, &loreevents::REPOSITORY_CHANGED, repository::on_repository_changed);
+        ctx.bus().on_tx(repository::REPOSITORY_CHANGED_SUB, &lorehubevents::REPOSITORY_CHANGED, repository::on_repository_changed);
         let created_closer = closer.clone();
-        ctx.bus().on_tx(commit_links::PUSHED_SUB, &loreevents::BRANCH_PUSHED, move |delivery, e| {
+        ctx.bus().on_tx(commit_links::PUSHED_SUB, &lorehubevents::BRANCH_PUSHED, move |delivery, e| {
             commit_links::on_branch_pushed(closer.clone(), delivery, e)
         });
-        ctx.bus().on_tx(commit_links::CREATED_SUB, &loreevents::BRANCH_CREATED, move |delivery, e| {
+        ctx.bus().on_tx(commit_links::CREATED_SUB, &lorehubevents::BRANCH_CREATED, move |delivery, e| {
             commit_links::on_branch_created(created_closer.clone(), delivery, e)
         });
         ctx.bus().on_tx(review_links::OPENED_SUB, &reviewevents::OPENED, review_links::on_opened);

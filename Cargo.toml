@@ -159,9 +159,9 @@ members = [
     "api/party/rpc",
     "api/authz/api",
     "api/authz/rpc",
-    "api/lore/api",
-    "api/lore/rpc",
-    "api/lore/events",
+    "api/lorehub/api",
+    "api/lorehub/rpc",
+    "api/lorehub/events",
     "api/review/api",
     "api/review/rpc",
     "api/review/events",
@@ -185,7 +185,7 @@ members = [
     "modules/storage",
     "modules/party",
     "modules/authz",
-    "modules/lore",
+    "modules/lorehub",
     "modules/review",
     "modules/tracker",
     # Generated, dependency-free ops catalog (Faza C): the (method, verb, path, auth) rows
@@ -204,7 +204,7 @@ members = [
     "weles/master",
     # Third-party code kept byte for byte unless a SWAROG-PATCH.md in the crate names the
     # one patch (archcheck place `vendor/*`): Lore's generated `lore.user.v1` gRPC
-    # bindings, which lore-svc serves.
+    # bindings, which lorehub-svc serves.
     "vendor/lore-wire",
     # Small leaf crates shared across seams (archcheck `Kind::Shared`, `shared/<name>/`): they
     # depend on no workspace crate but another shared/ crate, and reach no tokio, tonic or sqlx
@@ -236,7 +236,7 @@ members = [
     "cmd/storage-svc",
     "cmd/party-svc",
     "cmd/authz-svc",
-    "cmd/lore-svc",
+    "cmd/lorehub-svc",
     "cmd/review-svc",
     "cmd/tracker-svc",
 ]
@@ -311,7 +311,7 @@ ring = "0.17"
 
 # gRPC for Lore's services (`vendor/lore-wire`). tonic without its defaults: `codegen`
 # and `channel` are what the generated stubs use; `router` and TLS stay off:
-# `modules/lore` dials https through its own rustls connector. The
+# `modules/lorehub` dials https through its own rustls connector. The
 # `dep-invariants` verify stage holds the lock to one axum and no aws-lc.
 tonic = { version = "0.14.6", default-features = false, features = ["codegen", "channel"] }
 tonic-prost = "0.14.6"
@@ -373,7 +373,7 @@ tracing-subscriber = "0.3"
 # rendered over serde view models, auto-escaping on the `.html` template name.
 minijinja = "2"
 
-# Lore's fragment leaf decoder (shared/lore-fragment, used by the portal and modules/lore), pure
+# Lore's fragment leaf decoder (shared/lore-fragment, used by the portal and modules/lorehub), pure
 # Rust — archcheck rule 24 keeps shared crates and the portal off C and off any runtime: LZ4 raw
 # blocks and standard Zstd frames, the two codecs loreserver stores content with.
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
@@ -466,9 +466,9 @@ partyapi = { path = "api/party/api" }
 partyrpc = { path = "api/party/rpc" }
 authzapi = { path = "api/authz/api" }
 authzrpc = { path = "api/authz/rpc" }
-loreapi = { path = "api/lore/api" }
-lorerpc = { path = "api/lore/rpc" }
-loreevents = { path = "api/lore/events" }
+lorehubapi = { path = "api/lorehub/api" }
+lorehubrpc = { path = "api/lorehub/rpc" }
+lorehubevents = { path = "api/lorehub/events" }
 lorefragment = { path = "shared/lore-fragment" }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
@@ -497,7 +497,7 @@ groups = { path = "modules/groups" }
 storage = { path = "modules/storage" }
 party = { path = "modules/party" }
 authz = { path = "modules/authz" }
-lore = { path = "modules/lore" }
+lorehub = { path = "modules/lorehub" }
 review = { path = "modules/review" }
 tracker = { path = "modules/tracker" }
 lore-wire = { path = "vendor/lore-wire" }
@@ -530,7 +530,7 @@ groups-svc = { path = "cmd/groups-svc" }
 storage-svc = { path = "cmd/storage-svc" }
 party-svc = { path = "cmd/party-svc" }
 authz-svc = { path = "cmd/authz-svc" }
-lore-svc = { path = "cmd/lore-svc" }
+lorehub-svc = { path = "cmd/lorehub-svc" }
 review-svc = { path = "cmd/review-svc" }
 tracker-svc = { path = "cmd/tracker-svc" }
 

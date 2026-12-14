@@ -2,7 +2,7 @@
 //! merge requests from the pushed branch and queues `merge_checks` rows, all in the delivery
 //! transaction with no remote call; a delivery with `first_push` set that names its pusher also queues
 //! a draft (`auto_open`). A worker started in `start` claims due rows, asks
-//! `loreapi::merged_heads` which open merge requests' source heads the target's history holds, and
+//! `lorehubapi::merged_heads` which open merge requests' source heads the target's history holds, and
 //! marks those merged with `review.merged` in one transaction under the repository's lock; the event
 //! says whether the target is the repository's default branch (`Revisions::default_branch`, false
 //! when that read fails). A claim
@@ -18,7 +18,7 @@ use std::time::Duration;
 use bus::{AnyTx, Delivery, Error as BusError};
 use futures::future::BoxFuture;
 use futures::FutureExt;
-use loreapi::{MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
+use lorehubapi::{MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Status};
 use reviewapi::STATE_OPEN;
 use sqlx::PgConnection;
@@ -51,7 +51,7 @@ const STOP_GRACE: Duration = Duration::from_secs(4);
 pub(crate) fn on_branch_pushed<'a>(
     svc: Arc<Service>,
     mut delivery: Delivery<'a>,
-    e: loreevents::BranchPushed,
+    e: lorehubevents::BranchPushed,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;

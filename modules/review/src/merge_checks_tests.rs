@@ -50,7 +50,7 @@ async fn deliver_push(
     first_push: bool,
 ) {
     let mut tx = pool.begin().await.unwrap();
-    let event = loreevents::BranchPushed {
+    let event = lorehubevents::BranchPushed {
         repository: repository.to_string(),
         branch: branch.to_string(),
         branch_name: format!("branch-{branch}"),
@@ -282,7 +282,7 @@ async fn a_check_queued_before_its_repository_was_dropped_marks_and_emits_nothin
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
         assert_eq!(checks(&p, &repository, &target).await.len(), 1);
 
-        super::purge::repository_changed(&f, &p, &repository, loreevents::CHANGE_UNREGISTERED).await;
+        super::purge::repository_changed(&f, &p, &repository, lorehubevents::CHANGE_UNREGISTERED).await;
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
         assert_eq!(calls(&f), vec![(rev('b'), rev('a'), 1)], "lore answered the source head merged");
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN, "a dropped repository's request is never marked");
@@ -852,7 +852,7 @@ async fn candidates_go_to_lore_in_chunks() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
-        let count = loreapi::MAX_CANDIDATES as i32 + 1;
+        let count = lorehubapi::MAX_CANDIDATES as i32 + 1;
         sqlx::query(
             "INSERT INTO review.merge_requests (id, repository, source_branch, target_branch, source_head, base_head, \
              title, description, author_id, author_handle, state, draft, labels) \
@@ -873,7 +873,7 @@ async fn candidates_go_to_lore_in_chunks() {
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
         let sizes: Vec<usize> = calls(&f).into_iter().map(|(_, _, n)| n).collect();
-        assert_eq!(sizes, vec![loreapi::MAX_CANDIDATES, 1]);
+        assert_eq!(sizes, vec![lorehubapi::MAX_CANDIDATES, 1]);
         let state: String =
             sqlx::query_scalar("SELECT state FROM review.merge_requests WHERE repository = $1 AND source_head = $2")
                 .bind(&repository)

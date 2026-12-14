@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
-use loreapi::{NO_HEAD, UNKNOWN_BRANCH};
+use lorehubapi::{NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Status};
 use reviewapi::MAX_TITLE_BYTES;
 use sqlx::PgConnection;
@@ -33,7 +33,7 @@ pub(crate) const BRANCH_CREATED_SUB: bus::SubscriptionSpec = bus::SubscriptionSp
 pub(crate) fn on_branch_created<'a>(
     svc: Arc<Service>,
     mut delivery: Delivery<'a>,
-    e: loreevents::BranchCreated,
+    e: lorehubevents::BranchCreated,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let Some(pusher) = e.pushed_by.as_deref().filter(|_| !e.seeded) else {

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bus::{AnyTx, Delivery};
-use loreevents::PushedRevision;
+use lorehubevents::PushedRevision;
 use sqlx::PgPool;
 use trackerapi::Item;
 
@@ -26,8 +26,8 @@ fn rev(signature: &str, message: &str) -> PushedRevision {
     PushedRevision { signature: signature.into(), message: message.into(), ..PushedRevision::default() }
 }
 
-fn pushed(repository: &str, revisions: Vec<PushedRevision>, truncated: bool, by: Option<&str>) -> loreevents::BranchPushed {
-    loreevents::BranchPushed {
+fn pushed(repository: &str, revisions: Vec<PushedRevision>, truncated: bool, by: Option<&str>) -> lorehubevents::BranchPushed {
+    lorehubevents::BranchPushed {
         repository: repository.into(),
         branch: BRANCH.into(),
         branch_name: "main".into(),
@@ -43,12 +43,12 @@ fn pushed(repository: &str, revisions: Vec<PushedRevision>, truncated: bool, by:
 }
 
 /// `e` delivered with an authz where nobody holds a right, so no intent is applied.
-async fn deliver_pushed(e: loreevents::BranchPushed) {
+async fn deliver_pushed(e: lorehubevents::BranchPushed) {
     deliver_with(Arc::new(FakeAuthz::default()), e).await.unwrap();
 }
 
 /// `e` delivered with `authz`, committed when the handler answers Ok.
-async fn deliver_with(authz: Arc<FakeAuthz>, e: loreevents::BranchPushed) -> Result<(), bus::Error> {
+async fn deliver_with(authz: Arc<FakeAuthz>, e: lorehubevents::BranchPushed) -> Result<(), bus::Error> {
     let pool = pool().await;
     let mut tx = pool.begin().await.unwrap();
     on_branch_pushed(authz, Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, e).await?;
@@ -172,7 +172,7 @@ async fn a_created_branch_links_and_a_pusher_not_a_user_uuid_is_null() {
     let items = project(&f, "SWG", REPO, 1).await;
     let pool = pool().await;
     let mut tx = pool.begin().await.unwrap();
-    let event = loreevents::BranchCreated {
+    let event = lorehubevents::BranchCreated {
         repository: REPO.into(),
         branch: BRANCH.into(),
         branch_name: "feature".into(),
@@ -281,7 +281,7 @@ async fn set_state(item: &Item, state: &str) {
     .unwrap();
 }
 
-fn on_work_branch(mut e: loreevents::BranchPushed) -> loreevents::BranchPushed {
+fn on_work_branch(mut e: lorehubevents::BranchPushed) -> lorehubevents::BranchPushed {
     e.on_default_branch = false;
     e
 }
@@ -310,8 +310,8 @@ async fn a_writers_fix_on_the_default_branch_closes_once() {
     assert_eq!(closed(&items[0]).await, ("open".into(), 1, 1));
 }
 
-fn created(revisions: Vec<PushedRevision>, on_default_branch: bool, seeded: bool) -> loreevents::BranchCreated {
-    loreevents::BranchCreated {
+fn created(revisions: Vec<PushedRevision>, on_default_branch: bool, seeded: bool) -> lorehubevents::BranchCreated {
+    lorehubevents::BranchCreated {
         repository: REPO.into(),
         branch: BRANCH.into(),
         branch_name: if on_default_branch { "main" } else { "feature" }.into(),
@@ -324,7 +324,7 @@ fn created(revisions: Vec<PushedRevision>, on_default_branch: bool, seeded: bool
     }
 }
 
-async fn deliver_created(authz: Arc<FakeAuthz>, e: loreevents::BranchCreated) {
+async fn deliver_created(authz: Arc<FakeAuthz>, e: lorehubevents::BranchCreated) {
     let pool = pool().await;
     let mut tx = pool.begin().await.unwrap();
     on_branch_created(authz, Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, e).await.unwrap();

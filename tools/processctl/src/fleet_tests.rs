@@ -200,8 +200,8 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
     let expected: Vec<ServiceRow> = vec![
         ("accounts-svc", "accounts-svc", 8084, Some(9003), None, vec![]),
         ("authz-svc", "authz-svc", 8100, Some(9018), None, vec!["accounts-svc"]),
-        ("lore-svc", "lore-svc", 8101, Some(9019), None, vec!["authz-svc", "accounts-svc"]),
-        ("review-svc", "review-svc", 8103, Some(9020), None, vec!["authz-svc", "lore-svc", "accounts-svc"]),
+        ("lorehub-svc", "lorehub-svc", 8101, Some(9019), None, vec!["authz-svc", "accounts-svc"]),
+        ("review-svc", "review-svc", 8103, Some(9020), None, vec!["authz-svc", "lorehub-svc", "accounts-svc"]),
         ("tracker-svc", "tracker-svc", 8104, Some(9021), None, vec!["authz-svc", "accounts-svc"]),
         ("apikeys-svc", "apikeys-svc", 8091, Some(9009), None, vec![]),
         ("audit-svc", "audit-svc", 8086, Some(9004), None, vec![]),
@@ -219,8 +219,8 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
         ("groups-svc", "groups-svc", 8096, Some(9015), None, vec!["accounts-svc"]),
         ("storage-svc", "storage-svc", 8097, Some(9016), None, vec![]),
         ("party-svc", "party-svc", 8098, Some(9017), None, vec!["accounts-svc"]),
-        ("gateway-svc", "gateway-svc", 8082, Some(9013), Some(9100), vec!["characters-svc", "inventory-svc", "accounts-svc", "match-svc", "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lore-svc", "tracker-svc"]),
-        ("admin-svc", "admin-svc", 8085, None, None, vec!["characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc", "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc", "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lore-svc", "tracker-svc"]),
+        ("gateway-svc", "gateway-svc", 8082, Some(9013), Some(9100), vec!["characters-svc", "inventory-svc", "accounts-svc", "match-svc", "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lorehub-svc", "tracker-svc"]),
+        ("admin-svc", "admin-svc", 8085, None, None, vec!["characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc", "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc", "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lorehub-svc", "tracker-svc"]),
     ];
 
     // Per-service diff, the shape `FleetSpec::validate_names` reports drift in: a reader
@@ -285,14 +285,14 @@ fn split_gateway_origin_is_the_gateway_port() {
     }
 }
 
-/// gateway-svc's gRPC passthrough origin for Lore's `user_url` is lore-svc's own HTTP port
-/// in every flavor, so a lore-svc moved off it goes red here rather than as an UNAVAILABLE
+/// gateway-svc's gRPC passthrough origin for Lore's `user_url` is lorehub-svc's own HTTP port
+/// in every flavor, so a lorehub-svc moved off it goes red here rather than as an UNAVAILABLE
 /// in a split proof.
 #[test]
 fn split_gateway_grpc_origin_is_lore_svc_http_port() {
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet(&inputs(), flavor);
-        let lore = fleet.service("lore-svc").unwrap();
+        let lore = fleet.service("lorehub-svc").unwrap();
         let gateway = fleet.service("gateway-svc").unwrap();
         assert_eq!(
             gateway.env.get("LORE_HTTP_ADDR").map(String::as_str),
@@ -302,16 +302,16 @@ fn split_gateway_grpc_origin_is_lore_svc_http_port() {
     }
 }
 
-/// gateway-svc reaches lore's user ops at lore-svc's own edge port in every flavor, so a
+/// gateway-svc reaches lore's user ops at lorehub-svc's own edge port in every flavor, so a
 /// dropped or moved `LORE_EDGE_ADDR` goes red here rather than as a gateway-svc that dials
 /// nothing (or another svc) in a split proof.
 #[test]
 fn split_gateway_lore_edge_is_lore_svc_edge_port() {
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet(&inputs(), flavor);
-        let lore = fleet.service("lore-svc").unwrap();
+        let lore = fleet.service("lorehub-svc").unwrap();
         let gateway = fleet.service("gateway-svc").unwrap();
-        let edge_port = lore.edge_port.expect("lore-svc serves an internal edge");
+        let edge_port = lore.edge_port.expect("lorehub-svc serves an internal edge");
         assert_eq!(
             gateway.env.get("LORE_EDGE_ADDR").map(String::as_str),
             Some(format!("127.0.0.1:{edge_port}").as_str()),
@@ -409,12 +409,12 @@ fn provider_allowlists_match_the_accounts_provider_keys() {
     }
 }
 
-/// Both topologies declare the one Lore resource server in both flavors: lore-svc and the
+/// Both topologies declare the one Lore resource server in both flavors: lorehub-svc and the
 /// monolith carry the pinned `LORE_*` pair, which `authzapi::ResourceServer::validate` accepts
 /// (lore's `init` fails on a pair it refuses), and an ambient `LORE_*` reaches neither.
 /// accounts-svc gets authz-svc's edge address and no `deps` entry, since authz-svc depends on
 /// accounts-svc. A key dropped from either builder, or a pair the validator refuses, fails here.
-/// Both also carry the pinned `LORE_LOGIN_AUDIENCE`, which lore's `migrate` requires, and lore-svc
+/// Both also carry the pinned `LORE_LOGIN_AUDIENCE`, which lore's `migrate` requires, and lorehub-svc
 /// waits on accounts-svc and dials its edge for the token verifier and the user directory.
 #[test]
 fn lore_resource_server_env_in_both_topologies() {
@@ -428,24 +428,24 @@ fn lore_resource_server_env_in_both_topologies() {
     ];
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
-        let lore = &fleet.service("lore-svc").unwrap().env;
+        let lore = &fleet.service("lorehub-svc").unwrap().env;
         let monolith = game_backend_monolith(&inputs(), flavor, &environment).env;
         for (key, value) in pinned {
-            assert_eq!(lore.get(key).map(String::as_str), Some(value), "{flavor:?} lore-svc {key}");
+            assert_eq!(lore.get(key).map(String::as_str), Some(value), "{flavor:?} lorehub-svc {key}");
             assert_eq!(monolith.get(key).map(String::as_str), Some(value), "{flavor:?} monolith {key}");
         }
         let authz_edge = fleet.service("authz-svc").unwrap().edge_port.unwrap();
         let accounts = fleet.service("accounts-svc").unwrap();
-        let lore_svc = fleet.service("lore-svc").unwrap();
+        let lorehub_svc = fleet.service("lorehub-svc").unwrap();
         assert!(
-            lore_svc.dependencies.contains(&"accounts-svc"),
-            "{flavor:?}: lore-svc must wait on accounts-svc: {:?}",
-            lore_svc.dependencies
+            lorehub_svc.dependencies.contains(&"accounts-svc"),
+            "{flavor:?}: lorehub-svc must wait on accounts-svc: {:?}",
+            lorehub_svc.dependencies
         );
         assert_eq!(
             lore.get("ACCOUNTS_EDGE_ADDR"),
             Some(&format!("127.0.0.1:{}", accounts.edge_port.unwrap())),
-            "{flavor:?} lore-svc ACCOUNTS_EDGE_ADDR"
+            "{flavor:?} lorehub-svc ACCOUNTS_EDGE_ADDR"
         );
         assert_eq!(
             accounts.env.get("AUTHZ_EDGE_ADDR"),
@@ -485,14 +485,14 @@ fn lore_bridge_env_only_in_the_proof_flavor() {
     ];
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs(), flavor, &environment);
-        let lore = &fleet.service("lore-svc").unwrap().env;
+        let lore = &fleet.service("lorehub-svc").unwrap().env;
         let monolith = game_backend_monolith(&inputs(), flavor, &environment).env;
         for (key, value) in keys.into_iter().zip(pinned) {
             let want = (flavor == FleetFlavor::Proof).then_some(value);
-            assert_eq!(lore.get(key).map(String::as_str), want, "{flavor:?} lore-svc {key}");
+            assert_eq!(lore.get(key).map(String::as_str), want, "{flavor:?} lorehub-svc {key}");
             assert_eq!(monolith.get(key).map(String::as_str), want, "{flavor:?} monolith {key}");
         }
-        for svc in fleet.services().iter().filter(|svc| svc.name != "lore-svc") {
+        for svc in fleet.services().iter().filter(|svc| svc.name != "lorehub-svc") {
             assert!(keys.iter().all(|key| !svc.env.contains_key(*key)), "{flavor:?} {} carries a bridge key", svc.name);
         }
     }
@@ -515,7 +515,7 @@ fn lore_public_client_only_in_the_proof_flavor() {
         let want = (flavor == FleetFlavor::Proof).then_some(PROOF_LORE_PUBLIC_CLIENT_ID);
         assert_eq!(monolith.get(key).map(String::as_str), want, "{flavor:?} monolith {key}");
         for svc in fleet.services() {
-            let want = want.filter(|_| svc.name == "lore-svc");
+            let want = want.filter(|_| svc.name == "lorehub-svc");
             assert_eq!(svc.env.get(key).map(String::as_str), want, "{flavor:?} {} {key}", svc.name);
         }
     }

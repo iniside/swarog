@@ -8,7 +8,7 @@
 use lifecycle::{Module, ProcessWiring};
 
 /// review-svc hosts review and fills its `authz`, `lore` and `accounts` dependencies with
-/// `remote::Stub`s that dial authz-svc, lore-svc and accounts-svc over the QUIC edge:
+/// `remote::Stub`s that dial authz-svc, lorehub-svc and accounts-svc over the QUIC edge:
 /// `Review::requires` declares all three and its `init` resolves the authz query, lore's
 /// revisions and accounts' user directory under the keys those stubs `provide`.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
@@ -25,7 +25,7 @@ pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
         Box::new(remote::Stub::new(
             "lore",
             wiring.peer_or("lore", "127.0.0.1:9019"),
-            lorerpc::remote_factories(),
+            lorehubrpc::remote_factories(),
         )),
         Box::new(remote::Stub::new(
             "accounts",

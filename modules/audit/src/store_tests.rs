@@ -256,7 +256,7 @@ async fn derives_every_logged_topic() {
         ),
         (
             "lore.branch_pushed",
-            payload(loreevents::BranchPushed {
+            payload(lorehubevents::BranchPushed {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
                 branch_name: "main".into(),
@@ -273,7 +273,7 @@ async fn derives_every_logged_topic() {
         ),
         (
             "lore.branch_created",
-            payload(loreevents::BranchCreated {
+            payload(lorehubevents::BranchCreated {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
                 branch_name: "main".into(),
@@ -288,7 +288,7 @@ async fn derives_every_logged_topic() {
         ),
         (
             "lore.branch_deleted",
-            payload(loreevents::BranchDeleted {
+            payload(lorehubevents::BranchDeleted {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
                 branch_name: "feature".into(),
@@ -298,7 +298,7 @@ async fn derives_every_logged_topic() {
         ),
         (
             "lore.lock_changed",
-            payload(loreevents::LockChanged {
+            payload(lorehubevents::LockChanged {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
                 path: "a/b.umap".into(),
@@ -310,7 +310,7 @@ async fn derives_every_logged_topic() {
         ),
         (
             "lore.lock_changed",
-            payload(loreevents::LockChanged {
+            payload(lorehubevents::LockChanged {
                 repository: format!("r-{m}"),
                 branch: "b1".into(),
                 path: "a/b.umap".into(),
@@ -322,10 +322,10 @@ async fn derives_every_logged_topic() {
         ),
         (
             "lore.repository_changed",
-            payload(loreevents::RepositoryChanged {
+            payload(lorehubevents::RepositoryChanged {
                 repository: format!("r-{m}"),
                 name: "game".into(),
-                change: loreevents::CHANGE_UNREGISTERED.into(),
+                change: lorehubevents::CHANGE_UNREGISTERED.into(),
                 by: p.clone(),
             }),
             [SYSTEM_ACTOR.into(), "repository_changed".into(), format!("repository:r-{m}"), format!("unregistered · game · {p}")],

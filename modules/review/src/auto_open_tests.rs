@@ -21,7 +21,7 @@ async fn created(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, pus
 
 async fn created_as(f: &Fixture, pool: &PgPool, repository: &str, branch: &str, pushed_by: Option<&str>, seeded: bool) {
     let mut tx = pool.begin().await.unwrap();
-    let event = loreevents::BranchCreated {
+    let event = lorehubevents::BranchCreated {
         repository: repository.to_string(),
         branch: branch.to_string(),
         branch_name: format!("branch-{branch}"),

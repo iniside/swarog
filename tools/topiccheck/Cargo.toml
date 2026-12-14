@@ -44,7 +44,7 @@ walletevents = { workspace = true }
 mailevents = { workspace = true }
 friendsevents = { workspace = true }
 groupsevents = { workspace = true }
-loreevents = { workspace = true }
+lorehubevents = { workspace = true }
 reviewevents = { workspace = true }
 
 # The RPC-contract sources for the `contract-golden` subcommand (Step 6c): each api
@@ -70,7 +70,7 @@ groupsapi = { workspace = true }
 storageapi = { workspace = true }
 partyapi = { workspace = true }
 authzapi = { workspace = true }
-loreapi = { workspace = true }
+lorehubapi = { workspace = true }
 reviewapi = { workspace = true }
 trackerapi = { workspace = true }
 

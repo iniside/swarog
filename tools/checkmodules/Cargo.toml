@@ -55,7 +55,7 @@ groups-svc = { workspace = true }
 storage-svc = { workspace = true }
 party-svc = { workspace = true }
 authz-svc = { workspace = true }
-lore-svc = { workspace = true }
+lorehub-svc = { workspace = true }
 review-svc = { workspace = true }
 
 [dev-dependencies]

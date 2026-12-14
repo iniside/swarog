@@ -1,11 +1,11 @@
 //! `[LO1]`-`[LO3e]`: the `lore` resource kind's declaration (lore-skeleton step 3).
 //!
 //! `lore` declares kind `lore` from `start`, retrying until authz accepts it; its `/readyz`
-//! check `lore-catalog` is red until then. In the split the declaration is lore-svc's only call
-//! through its authz stub, so lore-svc's `/readyz` 200 is the proof that `declare_kind` crossed
-//! lore-svc -> authz-svc. A 200 body names no check, so `[LO1]` also reads what the declaration
+//! check `lore-catalog` is red until then. In the split the declaration is lorehub-svc's only call
+//! through its authz stub, so lorehub-svc's `/readyz` 200 is the proof that `declare_kind` crossed
+//! lorehub-svc -> authz-svc. A 200 body names no check, so `[LO1]` also reads what the declaration
 //! wrote: the kind's owner, its ten actions and its creator role. The owner and actions are
-//! restated here, not imported from `modules/lore`, so a declaration that drifts fails.
+//! restated here, not imported from `modules/lorehub`, so a declaration that drifts fails.
 //!
 //! Which red catches a wrong declaration depends on the database. A kind already held by the
 //! right owner answers a wrong owner Conflict: `lore-catalog` stays red and the harness's boot
@@ -17,7 +17,7 @@
 //! `[LO2e]`/`[LO3e]` dial authz-svc's internal edge, the `[AZ1e]` convention, and are
 //! split-only: the monolith hosts no internal edge. They prove authz-svc answers for kind `lore`
 //! and that its creator role carries the whole catalog. `grant_creator`, `actions`,
-//! `resources_for` and `drop_resource` THROUGH lore-svc's stub are not exercised here; Step 6's
+//! `resources_for` and `drop_resource` THROUGH lorehub-svc's stub are not exercised here; Step 6's
 //! split proof drives them.
 
 use anyhow::{anyhow, Context as _, Result};
@@ -53,7 +53,7 @@ fn catalog() -> Vec<String> {
     ACTIONS.iter().map(|a| a.to_string()).collect()
 }
 
-/// `[LO1{tag}]` against `base` (lore-svc in the split, the monolith in parity), then, with
+/// `[LO1{tag}]` against `base` (lorehub-svc in the split, the monolith in parity), then, with
 /// `edge` (authz-svc's internal edge, split only), `[LO2e]`/`[LO3e]`. A transport or setup
 /// error is ONE named failing check, `[LO0{tag}]`.
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str,

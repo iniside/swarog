@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use bus::{AnyTx, Delivery};
-use loreevents::PushedRevision;
+use lorehubevents::PushedRevision;
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 use trackerapi::{CommitPage, DocStep, DocumentDetail, DocumentPage, DocumentSynced, Items, RevisionPage, MAX_DOC_COMMITS, MAX_REVISION_PAGE};
@@ -39,7 +39,7 @@ fn rev(signature: char, message: &str) -> PushedRevision {
 /// Delivers one push of ALICE to `REPO` carrying `revisions`, the head first, as the bus does.
 async fn push(revisions: Vec<PushedRevision>) {
     let pool = pool().await;
-    let event = loreevents::BranchPushed {
+    let event = lorehubevents::BranchPushed {
         repository: REPO.into(),
         branch: BRANCH.into(),
         branch_name: "main".into(),

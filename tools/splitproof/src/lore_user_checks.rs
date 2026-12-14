@@ -3,8 +3,8 @@
 //! the front: gateway-svc in the split, the monolith's own router in parity.
 //!
 //! The at-risk path is the split's: the gateway's gRPC passthrough (`LORE_HTTP_ADDR`, HTTP/2 with
-//! trailers) to lore-svc, lore-svc's `TokenVerifier` call over accounts-svc's edge for every RPC, and
-//! the registry's authz calls over lore-svc's authz stub. A Lore server sends the caller's token as
+//! trailers) to lorehub-svc, lorehub-svc's `TokenVerifier` call over accounts-svc's edge for every RPC, and
+//! the registry's authz calls over lorehub-svc's authz stub. A Lore server sends the caller's token as
 //! it got it, so each check names the token it carries: the Lore CLI login token (a public client
 //! whose audience is `PROOF_LORE_LOGIN_AUDIENCE`), the token exchanged from it for one repository
 //! (audience `PROOF_LORE_AUDIENCE`) or a service token.
@@ -61,7 +61,7 @@
 //!   (`Unknown "protocol error: missing grpc-status trailer"`); LU1 and LU7 stay green, their
 //!   refusals being trailers-only answers whose status rides the one HEADERS frame; every [LU*m]
 //!   green; 5 new reds.
-//! - lore's accepted audiences cut to `LORE_LOGIN_AUDIENCE` (`modules/lore/src/lib.rs`, the resource
+//! - lore's accepted audiences cut to `LORE_LOGIN_AUDIENCE` (`modules/lorehub/src/lib.rs`, the resource
 //!   server's audience filtered out): LU5, LU6, LU8 and their twins red (`Unauthenticated "lore: token
 //!   refused"`, the row still there); LU1-LU4 and LU7 green in both; 6 new reds.
 

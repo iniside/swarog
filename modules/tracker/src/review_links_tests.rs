@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bus::{AnyTx, Delivery};
-use loreevents::PushedRevision;
+use lorehubevents::PushedRevision;
 use sqlx::PgPool;
 use trackerapi::Item;
 
@@ -95,8 +95,8 @@ fn merged(title: &str, description: &str, by: Option<&str>) -> reviewevents::Mer
 }
 
 /// A push of `message` as SIG1 to the work branch BRANCH, by ALICE.
-fn work_push(message: &str) -> loreevents::BranchPushed {
-    loreevents::BranchPushed {
+fn work_push(message: &str) -> lorehubevents::BranchPushed {
+    lorehubevents::BranchPushed {
         repository: REPO.into(),
         branch: BRANCH.into(),
         branch_name: "feature".into(),
@@ -135,7 +135,7 @@ async fn deliver_merged(authz: Arc<FakeAuthz>, e: reviewevents::Merged) -> Resul
     deliver!(|d| on_merged(authz, d, e))
 }
 
-async fn deliver_work_push(authz: Arc<FakeAuthz>, e: loreevents::BranchPushed) {
+async fn deliver_work_push(authz: Arc<FakeAuthz>, e: lorehubevents::BranchPushed) {
     deliver!(|d| on_branch_pushed(authz, d, e)).unwrap();
 }
 

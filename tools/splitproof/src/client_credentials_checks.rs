@@ -70,7 +70,7 @@ use crate::{cursor_at_or_past, extract_form_fields, first_purge_fire_after, pass
 
 const KIND: &str = "lore";
 /// How a Lore server names a repository and every repository in a token, restated (not imported
-/// from `modules/lore`) so a declaration that drifts fails.
+/// from `modules/lorehub`) so a declaration that drifts fails.
 const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
 const RESOURCE_WILDCARD: &str = "urc-*";
 /// The one catalog action no Lore token carries.

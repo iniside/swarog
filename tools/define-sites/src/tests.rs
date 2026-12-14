@@ -320,7 +320,7 @@ fn the_real_workspace_members_include_every_place() {
     // outside the folders a hand list named.
     let ws = load_workspace(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
     let dirs: Vec<PathBuf> = ws.members.iter().map(|m| m.dir.clone()).collect();
-    for dir in ["opscatalog", "vendor/lore-wire", "weles/master", "api/lore/events"] {
+    for dir in ["opscatalog", "vendor/lore-wire", "weles/master", "api/lorehub/events"] {
         let want: PathBuf = ws.root.join(dir.replace('/', std::path::MAIN_SEPARATOR_STR));
         assert!(dirs.contains(&want), "{dir} is not a scanned member: {dirs:?}");
     }

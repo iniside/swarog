@@ -12,7 +12,7 @@ use crate::store::{NewComment, NewMergeRequest};
 
 pub(super) async fn repository_changed(f: &Fixture, pool: &PgPool, repository: &str, change: &str) {
     let mut tx = pool.begin().await.unwrap();
-    let event = loreevents::RepositoryChanged {
+    let event = lorehubevents::RepositoryChanged {
         repository: repository.to_string(),
         name: "repo".to_string(),
         change: change.to_string(),
@@ -125,14 +125,14 @@ async fn a_rename_leaves_tombstones_untouched() {
     let p = pool.clone();
     with_purge_cleanup(&pool, vec![unregistered.clone(), live.clone()], Vec::new(), async move {
         let _purges = PURGES.lock().await;
-        repository_changed(&f, &p, &live, loreevents::CHANGE_RENAMED).await;
+        repository_changed(&f, &p, &live, lorehubevents::CHANGE_RENAMED).await;
         assert_eq!(tombstone(&p, &live).await, None, "a rename plants nothing");
 
-        repository_changed(&f, &p, &unregistered, loreevents::CHANGE_UNREGISTERED).await;
-        repository_changed(&f, &p, &unregistered, loreevents::CHANGE_RENAMED).await;
+        repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_UNREGISTERED).await;
+        repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_RENAMED).await;
         assert_eq!(tombstone(&p, &unregistered).await, Some((false, false)), "a rename clears nothing");
         sweep(&f, &p, MRS_PER_FIRE).await;
-        repository_changed(&f, &p, &unregistered, loreevents::CHANGE_RENAMED).await;
+        repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_RENAMED).await;
         assert_eq!(tombstone(&p, &unregistered).await, Some((false, true)), "nor after the sweep");
     })
     .await;
@@ -165,7 +165,7 @@ async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
         .await
         .unwrap();
 
-        repository_changed(&f, &p, &repository, loreevents::CHANGE_UNREGISTERED).await;
+        repository_changed(&f, &p, &repository, lorehubevents::CHANGE_UNREGISTERED).await;
         assert_eq!(tombstone(&p, &repository).await, Some((false, false)));
         assert_eq!(rows_in(&p, &repository).await, 2, "the delivery only plants the tombstone");
         let refused = create_plain(&f, &author, &repository, &lore_id(), &target).await;
@@ -365,7 +365,7 @@ async fn a_fire_deletes_at_most_its_bound() {
             create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
             create_plain(&f, &gone, &theirs, &lore_id(), &target).await.unwrap();
         }
-        repository_changed(&f, &p, &repository, loreevents::CHANGE_UNREGISTERED).await;
+        repository_changed(&f, &p, &repository, lorehubevents::CHANGE_UNREGISTERED).await;
         user_deleted(&f, &p, &gone).await;
 
         assert_eq!(sweep(&f, &p, 2).await, 2);
@@ -491,7 +491,7 @@ async fn a_create_holding_the_repository_lock_blocks_the_planter_and_the_next_sw
         let planter = f.clone();
         let (pp, r) = (p.clone(), repository.clone());
         let planting = tokio::spawn(async move {
-            repository_changed(&planter, &pp, &r, loreevents::CHANGE_UNREGISTERED).await;
+            repository_changed(&planter, &pp, &r, lorehubevents::CHANGE_UNREGISTERED).await;
         });
         wait_blocked_by(&p, blocker, &planting, "the planter").await;
         creating.commit().await.unwrap();
@@ -747,13 +747,13 @@ async fn a_re_registered_repository_works_after_its_sweep() {
         let old = create_plain(&f, &author, &early, &lore_id(), &target).await.unwrap();
         create_plain(&f, &author, &late, &lore_id(), &target).await.unwrap();
 
-        repository_changed(&f, &p, &early, loreevents::CHANGE_UNREGISTERED).await;
-        repository_changed(&f, &p, &early, loreevents::CHANGE_REGISTERED).await;
+        repository_changed(&f, &p, &early, lorehubevents::CHANGE_UNREGISTERED).await;
+        repository_changed(&f, &p, &early, lorehubevents::CHANGE_REGISTERED).await;
         assert_eq!(tombstone(&p, &early).await, Some((true, false)));
         let refused = create_plain(&f, &author, &early, &lore_id(), &target).await;
         assert_err(refused, Status::Unavailable, REPOSITORY_PURGING, "re-registered, not yet swept");
 
-        repository_changed(&f, &p, &late, loreevents::CHANGE_UNREGISTERED).await;
+        repository_changed(&f, &p, &late, lorehubevents::CHANGE_UNREGISTERED).await;
         sweep(&f, &p, MRS_PER_FIRE).await;
         assert_eq!(tombstone(&p, &early).await, None, "the sweep clears a re-registered repository's tombstone");
         assert!(f.svc.store.merge_request(&old.id).await.unwrap().is_none(), "nothing from before the unregister survives");
@@ -761,7 +761,7 @@ async fn a_re_registered_repository_works_after_its_sweep() {
         assert_eq!(rows_in(&p, &early).await, 1);
 
         assert_eq!(tombstone(&p, &late).await, Some((false, true)));
-        repository_changed(&f, &p, &late, loreevents::CHANGE_REGISTERED).await;
+        repository_changed(&f, &p, &late, lorehubevents::CHANGE_REGISTERED).await;
         assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 1, "a swept tombstone marked to clear is pending again");
         assert_eq!(tombstone(&p, &late).await, None);
         create_plain(&f, &author, &late, &lore_id(), &target).await.unwrap();

@@ -1,5 +1,5 @@
-//! The lore op refusals the portal tells apart: copies of `loreapi::reasons`, which the portal may
-//! not depend on (archcheck rule 24). A loreapi test includes this file and pins each copy to the
+//! The lore op refusals the portal tells apart: copies of `lorehubapi::reasons`, which the portal may
+//! not depend on (archcheck rule 24). A lorehubapi test includes this file and pins each copy to the
 //! contract, so it holds plain constants and no imports. An op's error body is compared with these
 //! exactly.
 

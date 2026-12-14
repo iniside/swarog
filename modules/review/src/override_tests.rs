@@ -31,7 +31,7 @@ async fn an_override_at_the_head_passes_the_gate_until_the_next_push() {
         for who in [&author, &rex, &admin] {
             f.authz.grant_read(who, &repository);
         }
-        f.authz.grant_action(&admin, Some(&repository), loreapi::ADMIN_ACTION);
+        f.authz.grant_action(&admin, Some(&repository), lorehubapi::ADMIN_ACTION);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
         // Round limit 3, so the second request for changes after the push does not pass the gate by the limit.
@@ -92,7 +92,7 @@ async fn an_override_is_the_authors_at_the_head_where_the_rules_allow_it() {
         for who in [&author, &rex, &admin] {
             f.authz.grant_read(who, &repository);
         }
-        f.authz.grant_action(&admin, Some(&repository), loreapi::ADMIN_ACTION);
+        f.authz.grant_action(&admin, Some(&repository), lorehubapi::ADMIN_ACTION);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
         let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;

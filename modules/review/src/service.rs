@@ -5,7 +5,7 @@ use accountsapi::Directory;
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, Principal, PrincipalKind, Resources};
 use bus::{AnyTx, Bus};
-use loreapi::{Revisions, AUTHZ_KIND, READ_ACTION};
+use lorehubapi::{Revisions, AUTHZ_KIND, READ_ACTION};
 use opsapi::{Error, Identity};
 use reviewapi::{
     MergeRequest, MergeRequestPage, MergeRequestView, User, RepositoryCount, RepositoryRules, ReviewComment, Reviewer,

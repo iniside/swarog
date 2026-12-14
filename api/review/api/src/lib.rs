@@ -8,7 +8,7 @@
 //! is [`opsapi::Status::NotFound`], never `Forbidden`; authz unreachable is
 //! [`opsapi::Status::Unavailable`].
 //!
-//! Ids are lowercase hex as in `loreapi`: a repository and a branch are [`LORE_ID_LEN`]
+//! Ids are lowercase hex as in `lorehubapi`: a repository and a branch are [`LORE_ID_LEN`]
 //! characters, a revision is its [`REVISION_LEN`]-character signature. Merge request and
 //! comment ids are opaque. A string or list over its bound below is
 //! [`opsapi::Status::Invalid`]; bounds are byte counts (`str::len()`). A NUL byte in a stored

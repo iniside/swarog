@@ -4,11 +4,11 @@
 //!
 //! The at-risk path is the split's crossings. Every op goes through gateway-svc's front door
 //! Remote to review-svc, which asks authz-svc for `read` on the repository, accounts-svc's
-//! directory for handles and lore-svc's `loreapi::Revisions` for branch heads, each over its
-//! edge; lore-svc reads the [`FakeLore`] loreserver with the bridge's service token. Merged
-//! detection is four processes: lore-svc's bridge sees the target move in the fake and emits
+//! directory for handles and lorehub-svc's `lorehubapi::Revisions` for branch heads, each over its
+//! edge; lorehub-svc reads the [`FakeLore`] loreserver with the bridge's service token. Merged
+//! detection is four processes: lorehub-svc's bridge sees the target move in the fake and emits
 //! `lore.branch_pushed` on the durable plane, review-svc's delivery queues a merge check, its
-//! worker asks lore-svc's `merged_heads`, whose ancestry walk reads the fake's `RevisionList`
+//! worker asks lorehub-svc's `merged_heads`, whose ancestry walk reads the fake's `RevisionList`
 //! and decodes the blake3-checked state headers, and review-svc marks the request merged with
 //! `review.merged`. The monolith runs the same pass in-process.
 //!
@@ -32,7 +32,7 @@
 //!   head S2 is a decoy by construction: a child of T0 that no merge reached, a candidate in the
 //!   same `merged_heads` call as S1, so a walk that marked every candidate, or one that took page
 //!   membership for ancestry, turns RV5 red on MR2. A walk that read past `stop_at` T0 would not:
-//!   T0 has no parents; `modules/lore/src/tests/revisions.rs` `the_walk_stops_at_stop_at` covers
+//!   T0 has no parents; `modules/lorehub/src/tests/revisions.rs` `the_walk_stops_at_stop_at` covers
 //!   that. The drain before the move makes the delivery the only route to a merge: without it a
 //!   create-queued source re-check still pending at the move would read main at M, walk and mark
 //!   MR1 merged with no `lore.branch_pushed` delivery at all. The cursor only records which leg
@@ -63,7 +63,7 @@
 //! - [RV0] / [RV0m] report a fault no check records: a refused fixture write or a failed read.
 //!
 //! The revisions are built here with Lore's state header (restated from
-//! `modules/lore/src/ancestry.rs`, so a decoder that drifts from Lore's layout fails RV5) and
+//! `modules/lorehub/src/ancestry.rs`, so a decoder that drifts from Lore's layout fails RV5) and
 //! signed with blake3 as Lore signs them. The pass deletes its merge requests, merge checks,
 //! grants and repository (nothing is emitted) and forgets it in the fake, whether or not it
 //! completed; a repository an earlier, crashed run left behind is deleted first, by its name
@@ -127,7 +127,7 @@ const UNREAD_TITLE: &str = "splitproof unreadable";
 /// How long a database read waits for a merge request to reach a state.
 const WAIT: Duration = Duration::from_secs(45);
 
-/// Lore's `StateData` header, restated from `modules/lore/src/ancestry.rs`: the state's size, its
+/// Lore's `StateData` header, restated from `modules/lorehub/src/ancestry.rs`: the state's size, its
 /// magic and a format the walk reads, little-endian; `parent[0]` and `parent[1]` follow the
 /// 32-byte header.
 const STATE_SIZE: usize = 320;

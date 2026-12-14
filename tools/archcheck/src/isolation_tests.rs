@@ -17,7 +17,7 @@ fn classifies_the_portal_manifest() {
 
 /// A workspace at `/repo` with the portal (dependencies `portal_deps` as `(name, kind)`),
 /// `lore-wire`, core `app`, a tool depending on `tool_deps`, the tracker CLI (no dependencies),
-/// the shared/ crates `lorefragment` and `othershared`, lore's contract crate `loreapi` and the
+/// the shared/ crates `lorefragment` and `othershared`, lore's contract crate `lorehubapi` and the
 /// module crate `alpha`.
 fn portal_workspace(portal_deps: &[(&str, Option<&str>)], tool_deps: &[(&str, Option<&str>)])
     -> Vec<serde_json::Value> {
@@ -39,7 +39,7 @@ fn portal_workspace(portal_deps: &[(&str, Option<&str>)], tool_deps: &[(&str, Op
         serde_json::json!({ "name": "lorefragment",
                             "manifest_path": "/repo/shared/lore-fragment/Cargo.toml",
                             "dependencies": [] }),
-        serde_json::json!({ "name": "loreapi", "manifest_path": "/repo/api/lore/api/Cargo.toml",
+        serde_json::json!({ "name": "lorehubapi", "manifest_path": "/repo/api/lorehub/api/Cargo.toml",
                             "dependencies": [] }),
         serde_json::json!({ "name": "othershared", "manifest_path": "/repo/shared/other/Cargo.toml",
                             "dependencies": [] }),
@@ -65,9 +65,9 @@ fn a_portal_depending_on_lore_wire_shared_crates_and_external_crates_passes() {
 
 #[test]
 fn a_portal_depending_on_another_workspace_crate_is_a_violation_at_every_kind() {
-    // `app` is a core member, `tool` a non-core one, `loreapi` a contract crate: the portal is
+    // `app` is a core member, `tool` a non-core one, `lorehubapi` a contract crate: the portal is
     // allowed lore-wire and the shared/ crates only.
-    for dep in ["app", "tool", "loreapi"] {
+    for dep in ["app", "tool", "lorehubapi"] {
         for kind in [None, Some("build"), Some("dev")] {
             let pkgs = portal_workspace(&[("lore-wire", None), ("lorefragment", None), (dep, kind)], &[]);
             let v = isolation_violations("/repo", &pkgs, Some(&lock()));
@@ -179,7 +179,7 @@ fn a_shared_crate_depending_on_a_workspace_crate_is_a_violation_at_normal_and_bu
 #[test]
 fn a_shared_crate_depending_on_any_non_shared_workspace_crate_is_a_violation() {
     // Core, a tool, a contract crate, a module and the vendored wire: only shared/ crates are allowed.
-    for dep in ["app", "tool", "loreapi", "alpha", "lore-wire"] {
+    for dep in ["app", "tool", "lorehubapi", "alpha", "lore-wire"] {
         for kind in [None, Some("build")] {
             let pkgs = allowed_workspace("othershared", &[(dep, kind)]);
             let v = isolation_violations("/repo", &pkgs, Some(&lock()));
@@ -310,10 +310,10 @@ fn the_committed_lock_parses_into_the_graph_the_rule_walks() {
 
 #[test]
 fn lore_wire_depending_on_a_workspace_crate_is_a_violation_but_tonic_is_not() {
-    let pkgs = allowed_workspace("lore-wire", &[("tonic", None), ("loreapi", None)]);
+    let pkgs = allowed_workspace("lore-wire", &[("tonic", None), ("lorehubapi", None)]);
     let v = isolation_violations("/repo", &pkgs, Some(&lock()));
     assert_eq!(v.len(), 1, "{v:?}");
-    assert!(v[0].contains("portal reaches `loreapi` through `lore-wire`"), "{v:?}");
+    assert!(v[0].contains("portal reaches `lorehubapi` through `lore-wire`"), "{v:?}");
 }
 
 // --- Rule 24: the tracker CLI shares no crate with Swarog -------------------------

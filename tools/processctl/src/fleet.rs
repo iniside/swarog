@@ -918,17 +918,17 @@ pub fn game_backend_fleet_with_environment(
     peer(&mut authz.env, "ACCOUNTS", 9003);
     // authz-svc holds the catalog the lore kind is declared in and the grants on a repository;
     // accounts-svc serves the token verifier and the user directory lore resolves at init.
-    let mut lore = service("lore-svc", 8101, Some(9019), vec!["authz-svc", "accounts-svc"]);
+    let mut lore = service("lorehub-svc", 8101, Some(9019), vec!["authz-svc", "accounts-svc"]);
     peer(&mut lore.env, "AUTHZ", 9018);
     peer(&mut lore.env, "ACCOUNTS", 9003);
     lore.env.insert("LORE_LOGIN_AUDIENCE".into(), PROOF_LORE_LOGIN_AUDIENCE.into());
     lore.env.insert("LORE_AUDIENCE".into(), PROOF_LORE_AUDIENCE.into());
     lore.env.insert("LORE_RESOURCE_TEMPLATE".into(), PROOF_LORE_RESOURCE_TEMPLATE.into());
     lore.env.insert("LORE_ROOT_DOMAINS".into(), PROOF_LORE_ROOT_DOMAINS.into());
-    // review asks authz-svc for its grants, lore-svc for revisions and accounts-svc's
+    // review asks authz-svc for its grants, lorehub-svc for revisions and accounts-svc's
     // directory for reviewer handles.
     let mut review =
-        service("review-svc", 8103, Some(9020), vec!["authz-svc", "lore-svc", "accounts-svc"]);
+        service("review-svc", 8103, Some(9020), vec!["authz-svc", "lorehub-svc", "accounts-svc"]);
     peer(&mut review.env, "AUTHZ", 9018);
     peer(&mut review.env, "LORE", 9019);
     peer(&mut review.env, "ACCOUNTS", 9003);
@@ -1012,7 +1012,7 @@ pub fn game_backend_fleet_with_environment(
     }
     gateway_env.insert("ADMIN_HTTP_ADDR".into(), "127.0.0.1:8085".into());
     gateway_env.insert("ACCOUNTS_HTTP_ADDR".into(), "127.0.0.1:8084".into());
-    // lore-svc's HTTP origin, reached as the gateway's gRPC passthrough for Lore's `user_url`.
+    // lorehub-svc's HTTP origin, reached as the gateway's gRPC passthrough for Lore's `user_url`.
     gateway_env.insert("LORE_HTTP_ADDR".into(), "127.0.0.1:8101".into());
     let mut gateway = ServiceSpec {
         name: "gateway-svc",
@@ -1023,7 +1023,7 @@ pub fn game_backend_fleet_with_environment(
         dependencies: vec![
             "characters-svc", "inventory-svc", "accounts-svc", "match-svc",
             "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc",
-            "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lore-svc",
+            "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lorehub-svc",
             "tracker-svc",
         ],
         env: gateway_env,
@@ -1040,7 +1040,7 @@ pub fn game_backend_fleet_with_environment(
         vec![
             "characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc",
             "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc",
-            "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lore-svc",
+            "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lorehub-svc",
             "tracker-svc",
         ],
     );

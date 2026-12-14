@@ -1,4 +1,4 @@
-//! The portal's client of Swarog's lore and review user ops (`api/lore/api/src/lib.rs` `lore.User`,
+//! The portal's client of Swarog's lore and review user ops (`api/lorehub/api/src/lib.rs` `lore.User`,
 //! `api/review/api/src/lib.rs` `review.User` in [`review`]), the inbox ops ([`inbox`]) and the agent account ops
 //! ([`accounts`]): JSON over HTTP to the gateway's front door, every op a `POST` with its arguments in the body but
 //! `accounts.listAgents`, a `GET` with none, each sent once and never retried.
@@ -107,7 +107,7 @@ pub(crate) struct Created {
     pub(crate) visibility: Visibility,
 }
 
-/// A user holding a role on a repository (`loreapi::Member`).
+/// A user holding a role on a repository (`lorehubapi::Member`).
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Member {
     /// The user's id, which names the member in a change or a remove.
@@ -117,7 +117,7 @@ pub(crate) struct Member {
     pub(crate) role: String,
 }
 
-/// The answer of `lore.members` (`loreapi::Members`).
+/// The answer of `lore.members` (`lorehubapi::Members`).
 #[derive(Debug, Deserialize)]
 pub(crate) struct Members {
     /// Ordered by handle.
@@ -126,7 +126,7 @@ pub(crate) struct Members {
     pub(crate) grantable: Vec<String>,
 }
 
-/// A file lock lore holds (`loreapi::Lock`).
+/// A file lock lore holds (`lorehubapi::Lock`).
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Lock {
     /// The repository (hex) the lock is in; empty in an answer of one repository's locks.
@@ -161,14 +161,14 @@ pub(crate) fn owned_by(owner: &str, user_id: &str) -> bool {
     owner.eq_ignore_ascii_case(user_id)
 }
 
-/// One page of `lore.locks` (`loreapi::LockPage`); `next` is empty on the last page.
+/// One page of `lore.locks` (`lorehubapi::LockPage`); `next` is empty on the last page.
 #[derive(Debug, Deserialize)]
 pub(crate) struct LockPage {
     pub(crate) locks: Vec<Lock>,
     pub(crate) next: String,
 }
 
-/// One account `lore.users` named (`loreapi::UserProfile`); its display name is not shown.
+/// One account `lore.users` named (`lorehubapi::UserProfile`); its display name is not shown.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Account {
     pub(crate) id: String,
@@ -205,7 +205,7 @@ fn encode_segment(id: &str) -> Result<String, OpError> {
     Ok(segment)
 }
 
-/// The visibility `lore.create` left the repository with (`loreapi::Visibility`).
+/// The visibility `lore.create` left the repository with (`lorehubapi::Visibility`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Visibility {

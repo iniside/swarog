@@ -6,7 +6,7 @@ use crate::{
 };
 use opsapi::Status;
 
-/// Lore's declaration: `ACTIONS` of `modules/lore/src/catalog.rs` without `create-repo`.
+/// Lore's declaration: `ACTIONS` of `modules/lorehub/src/catalog.rs` without `create-repo`.
 fn lore() -> ResourceServer {
     ResourceServer {
         audience: "https://lore.example.com".into(),

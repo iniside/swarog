@@ -221,7 +221,7 @@ impl AuthzWrite for FakeAuthz {
 #[async_trait]
 impl AuthzQuery for FakeAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
-        if kind == loreapi::AUTHZ_KIND {
+        if kind == lorehubapi::AUTHZ_KIND {
             self.down()?;
             if self.lore_undeclared.load(Ordering::SeqCst) {
                 return Err(Error::not_found(authzapi::UNKNOWN_KIND));

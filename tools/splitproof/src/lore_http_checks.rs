@@ -1,9 +1,9 @@
-//! `[LP1]`-`[LP8]` (tag `m` in the monolith): lore's user ops (`loreapi::User`,
+//! `[LP1]`-`[LP8]` (tag `m` in the monolith): lore's user ops (`lorehubapi::User`,
 //! lore-my-repositories step 11; the lock reads, lore-portal-review step 14).
 //!
 //! The at-risk path is the split's crossing: gateway-svc learns lore's `#[http]` routes from
-//! lore-svc's `describe()` manifest over `LORE_EDGE_ADDR` and dispatches each op Remote to
-//! lore-svc, which asks authz-svc for the caller's actions and accounts-svc's directory for
+//! lorehub-svc's `describe()` manifest over `LORE_EDGE_ADDR` and dispatches each op Remote to
+//! lorehub-svc, which asks authz-svc for the caller's actions and accounts-svc's directory for
 //! handles over its stubs. Every call below goes through `front`: gateway-svc in the split, the
 //! monolith's own router in parity. Each answer is one only lore's handler gives (its reason
 //! string, a grant row it wrote), so a gateway that answers for itself (a 404 for an unknown
@@ -55,7 +55,7 @@ use std::time::Duration;
 use accountsapi::grant_types::AUTHORIZATION_CODE;
 use anyhow::{bail, Context as _, Result};
 use authzapi::CREATOR_ROLE;
-use loreapi::reasons::{MAY_NOT_REGISTER, UNKNOWN_REPOSITORY, ZERO_LIMIT};
+use lorehubapi::reasons::{MAY_NOT_REGISTER, UNKNOWN_REPOSITORY, ZERO_LIMIT};
 use processctl::PROOF_LORE_PUBLIC_CLIENT_ID;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

@@ -283,7 +283,7 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge
     println!("\n[splitproof] === MONOLITH PARITY (cmd/server, all Local) ===");
     sqlx::query("DELETE FROM admin.sessions").execute(pool).await.ok();
     sqlx::query("DELETE FROM admin.login_attempts").execute(pool).await.ok();
-    // [LX1m]: the split's lore-svc wrote lore's resource-server row; only the monolith's lore may
+    // [LX1m]: the split's lorehub-svc wrote lore's resource-server row; only the monolith's lore may
     // write it back.
     lore_exchange_checks::forget_declaration(pool).await?;
     // [LB*m]: the split's seed holds; written again so the monolith's bridge never meets a
@@ -796,7 +796,7 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     let mut wallet_knobs_seeded = seed_wallet_starter_config(&pool).await.is_ok();
     // [LB*]: the lore bridge's client and its global role on kind lore. The role row needs lore's
     // creator role, which lore's declaration writes, so on a DB that has never booted lore the
-    // seed is retried once lore-svc is ready; the bridge meanwhile answers its refused setup.
+    // seed is retried once lorehub-svc is ready; the bridge meanwhile answers its refused setup.
     let mut lore_bridge_seeded = lore_bridge_checks::seed_client(&pool).await.is_ok();
 
     // The loopback identity provider, up BEFORE any accounts process: its JWKS url is
@@ -823,7 +823,7 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
                 .context("seed the wallet starter-grant knobs")?;
             wallet_knobs_seeded = true;
         }
-        if !lore_bridge_seeded && svc.name == "lore-svc" {
+        if !lore_bridge_seeded && svc.name == "lorehub-svc" {
             lore_bridge_checks::seed_client(&pool).await.context("seed the lore bridge's client")?;
             lore_bridge_seeded = true;
         }
@@ -6012,13 +6012,13 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_chec
     )
     .await;
 
-    // --- [LO1]-[LO3e] lore's resource kind: lore-svc's /readyz (its declaration crossed its
+    // --- [LO1]-[LO3e] lore's resource kind: lorehub-svc's /readyz (its declaration crossed its
     // authz stub), the declared row, and the lore catalog over authz-svc's internal edge.
     lore_checks::assertions(
         ctx,
         pool,
         p,
-        &format!("http://127.0.0.1:{}", ctx.http_port("lore-svc")),
+        &format!("http://127.0.0.1:{}", ctx.http_port("lorehub-svc")),
         &g,
         Some(
             format!(
@@ -6032,7 +6032,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_chec
     )
     .await;
 
-    // --- [LX1]-[LX4] the Lore token exchange: lore-svc's resource-server declaration crossed its
+    // --- [LX1]-[LX4] the Lore token exchange: lorehub-svc's resource-server declaration crossed its
     // authz stub, and the exchange through gateway-svc into accounts-svc crosses accounts-svc's
     // optional authz stub to authz-svc.
     let authz_edge = format!("127.0.0.1:{}", ctx.service("authz-svc").edge_port.context("authz edge port")?)
@@ -6041,8 +6041,8 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_chec
     Box::pin(lore_exchange_checks::assertions(ctx, pool, p, &g, &cfg, lore_exchange_checks::Topology::Split { authz_edge }, "")).await;
 
     // --- [LU1]-[LU8] Lore's user_url: lore.user.v1 over h2c through gateway-svc's gRPC passthrough
-    // into lore-svc, each token checked over accounts-svc's edge and the registry authorized over
-    // lore-svc's authz stub.
+    // into lorehub-svc, each token checked over accounts-svc's edge and the registry authorized over
+    // lorehub-svc's authz stub.
     Box::pin(lore_user_checks::assertions(ctx, pool, p, &g, &cfg, "")).await;
 
     // --- [CC1]-[CC4] the client_credentials grant: the client's global role set through admin-svc
@@ -6051,17 +6051,17 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lore_bridge_chec
     // client.deleted over the plane to authz-svc's purge.
     Box::pin(client_credentials_checks::assertions(ctx, pool, p, &g, &cfg, "")).await;
 
-    // --- [LB1]-[LB3] the lore event bridge: lore-svc mints its service token from accounts-svc
+    // --- [LB1]-[LB3] the lore event bridge: lorehub-svc mints its service token from accounts-svc
     // over its edge, reads the fake loreserver, emits lore.* on the durable plane, and audit-svc's
     // sinks record them.
     Box::pin(lore_bridge_checks::assertions(pool, p, lore, processctl::PROOF_ACCOUNTS_ISSUER_SPLIT, "")).await;
 
     // --- [RV1]-[RV5] review: user ops through gateway-svc into review-svc, which reads grants
-    // from authz-svc, handles from accounts-svc and heads from lore-svc over their edges; a target
-    // push the lore-svc bridge emits drives review-svc's merge check through lore-svc's walk.
+    // from authz-svc, handles from accounts-svc and heads from lorehub-svc over their edges; a target
+    // push the lorehub-svc bridge emits drives review-svc's merge check through lorehub-svc's walk.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &g, "")).await;
 
-    // --- [LP1]-[LP8] lore's user ops through gateway-svc's describe routes into lore-svc, which
+    // --- [LP1]-[LP8] lore's user ops through gateway-svc's describe routes into lorehub-svc, which
     // asks authz-svc for the caller's actions and accounts-svc's directory for handles; publicList
     // with the API key alone; the lock reads over the fake loreserver's locks the bridge copied.
     Box::pin(lore_http_checks::assertions(ctx, pool, p, lore, &g, "")).await;

@@ -13,11 +13,11 @@ pub(crate) const REPOSITORY_CHANGED_SUB: bus::SubscriptionSpec = bus::Subscripti
 
 pub(crate) fn on_repository_changed<'a>(
     mut delivery: Delivery<'a>,
-    e: loreevents::RepositoryChanged,
+    e: lorehubevents::RepositoryChanged,
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         // `registered`, `renamed`, and any change added later, leave the link.
-        if e.change != loreevents::CHANGE_UNREGISTERED {
+        if e.change != lorehubevents::CHANGE_UNREGISTERED {
             return Ok(());
         }
         let conn = delivery.tx.downcast::<PgConnection>()?;

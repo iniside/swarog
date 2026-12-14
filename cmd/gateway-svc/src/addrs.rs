@@ -243,7 +243,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
     },
     // lore's user ops front here Remote over the mTLS edge; like the other pure-HTTP
     // providers its routes arrive through `__describe`, so this table supplies only the
-    // address. lore-svc's HTTP origin is a separate spec below (`LORE_HTTP_ADDR`).
+    // address. lorehub-svc's HTTP origin is a separate spec below (`LORE_HTTP_ADDR`).
     AddrSpec {
         env_key: "LORE_EDGE_ADDR",
         provider: "lore",
@@ -278,7 +278,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         },
         env_default: "",
     },
-    // lore-svc's HTTP origin serves Lore's `user_url` gRPC services, which the stock
+    // lorehub-svc's HTTP origin serves Lore's `user_url` gRPC services, which the stock
     // loreserver and the Lore client reach through this front door. Blank by default like
     // the passthroughs above: unset leaves both service paths a 404.
     AddrSpec {

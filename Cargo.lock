@@ -272,7 +272,7 @@ dependencies = [
  "apikeys",
  "base64 0.22.1",
  "lifecycle",
- "loreapi",
+ "lorehubapi",
  "notificationsapi",
  "opsapi",
  "reviewapi",
@@ -547,7 +547,7 @@ dependencies = [
  "futures",
  "groupsevents",
  "lifecycle",
- "loreevents",
+ "lorehubevents",
  "matchevents",
  "opsapi",
  "reviewevents",
@@ -1025,7 +1025,7 @@ dependencies = [
  "inventory-svc",
  "leaderboard-svc",
  "lifecycle",
- "lore-svc",
+ "lorehub-svc",
  "mail-svc",
  "match-svc",
  "notifications-svc",
@@ -1191,8 +1191,8 @@ dependencies = [
  "groupsapi",
  "inventory",
  "lifecycle",
- "lore",
- "loreapi",
+ "lorehub",
+ "lorehubapi",
  "mail",
  "mailevents",
  "match_module",
@@ -2967,7 +2967,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 
 [[package]]
-name = "lore"
+name = "lore-wire"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "prost-types",
+ "tonic",
+ "tonic-prost",
+]
+
+[[package]]
+name = "lorefragment"
+version = "0.1.0"
+dependencies = [
+ "lz4_flex",
+ "ruzstd",
+]
+
+[[package]]
+name = "lorehub"
 version = "0.1.0"
 dependencies = [
  "accountsapi",
@@ -2987,10 +3005,10 @@ dependencies = [
  "hyper-util",
  "lifecycle",
  "lore-wire",
- "loreapi",
- "loreevents",
  "lorefragment",
- "lorerpc",
+ "lorehubapi",
+ "lorehubevents",
+ "lorehubrpc",
  "lz4_flex",
  "opsapi",
  "rand 0.8.6",
@@ -3010,7 +3028,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lore-svc"
+name = "lorehub-svc"
 version = "0.1.0"
 dependencies = [
  "accountsrpc",
@@ -3019,7 +3037,7 @@ dependencies = [
  "authzrpc",
  "edge",
  "lifecycle",
- "lore",
+ "lorehub",
  "metrics",
  "remote",
  "tokio",
@@ -3027,17 +3045,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lore-wire"
-version = "0.1.0"
-dependencies = [
- "prost",
- "prost-types",
- "tonic",
- "tonic-prost",
-]
-
-[[package]]
-name = "loreapi"
+name = "lorehubapi"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -3048,7 +3056,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "loreevents"
+name = "lorehubevents"
 version = "0.1.0"
 dependencies = [
  "bus",
@@ -3057,21 +3065,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorefragment"
-version = "0.1.0"
-dependencies = [
- "lz4_flex",
- "ruzstd",
-]
-
-[[package]]
-name = "lorerpc"
+name = "lorehubrpc"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "edge",
  "lifecycle",
- "loreapi",
+ "lorehubapi",
  "opsapi",
  "registry",
  "remote",
@@ -3538,7 +3538,7 @@ dependencies = [
  "groupsapi",
  "inventoryapi",
  "leaderboardapi",
- "loreapi",
+ "lorehubapi",
  "matchapi",
  "notificationsapi",
  "opsapi",
@@ -4419,8 +4419,8 @@ dependencies = [
  "futures",
  "httpmw",
  "lifecycle",
- "loreapi",
- "loreevents",
+ "lorehubapi",
+ "lorehubevents",
  "opsapi",
  "registry",
  "reviewapi",
@@ -4444,7 +4444,7 @@ dependencies = [
  "authzrpc",
  "edge",
  "lifecycle",
- "lorerpc",
+ "lorehubrpc",
  "metrics",
  "remote",
  "review",
@@ -4940,7 +4940,7 @@ dependencies = [
  "inventory",
  "leaderboard",
  "lifecycle",
- "lore",
+ "lorehub",
  "mail",
  "match_module",
  "metrics",
@@ -5149,7 +5149,7 @@ dependencies = [
  "futures",
  "jsonwebtoken",
  "lore-wire",
- "loreapi",
+ "lorehubapi",
  "notificationsapi",
  "partyapi",
  "processctl",
@@ -5814,8 +5814,8 @@ dependencies = [
  "inventoryapi",
  "leaderboardapi",
  "lifecycle",
- "loreapi",
- "loreevents",
+ "lorehubapi",
+ "lorehubevents",
  "mailevents",
  "matchapi",
  "matchevents",
@@ -5961,8 +5961,8 @@ dependencies = [
  "futures",
  "httpmw",
  "lifecycle",
- "loreapi",
- "loreevents",
+ "lorehubapi",
+ "lorehubevents",
  "opsapi",
  "pgpipe",
  "reviewevents",

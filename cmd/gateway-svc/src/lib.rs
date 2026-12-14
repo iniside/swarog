@@ -182,7 +182,7 @@ pub fn modules(
         // lore is pure-HTTP from this front door's point of view (its user-facing
         // repository ops, routes arriving via `__describe`); the gateway consumes no lore
         // capability of its own. `describe_peer`, never `Stub::new`: the gateway needs no
-        // `lorerpc` factory, and `Stub::new` with an empty factory list `anyhow::bail!`s in
+        // `lorehubrpc` factory, and `Stub::new` with an empty factory list `anyhow::bail!`s in
         // `register`.
         Box::new(remote::Stub::describe_peer(
             "lore",

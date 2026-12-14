@@ -69,11 +69,11 @@ async fn set_rules_needs_admin_or_owner_and_compares_the_revision() {
             f.authz.grant_read(who, &repository);
         }
         f.authz.grant_read(&admin, &other);
-        f.authz.grant_action(&admin, Some(&repository), loreapi::ADMIN_ACTION);
-        f.authz.grant_action(&admin, Some(&other), loreapi::ADMIN_ACTION);
-        f.authz.grant_action(&owner, None, loreapi::OWNER_ACTION);
+        f.authz.grant_action(&admin, Some(&repository), lorehubapi::ADMIN_ACTION);
+        f.authz.grant_action(&admin, Some(&other), lorehubapi::ADMIN_ACTION);
+        f.authz.grant_action(&owner, None, lorehubapi::OWNER_ACTION);
         f.authz.grant_action(&member, None, "write");
-        f.authz.grant_action(&stranger, Some(&repository), loreapi::ADMIN_ACTION);
+        f.authz.grant_action(&stranger, Some(&repository), lorehubapi::ADMIN_ACTION);
 
         let refused = set(&f, &member, &repository, rules_of(false, 3, 0), 0).await;
         assert_err(refused, Status::Forbidden, MAY_NOT_SET_RULES, "a reader who is no admin or owner");
@@ -90,8 +90,8 @@ async fn set_rules_needs_admin_or_owner_and_compares_the_revision() {
         for who in [&global_admin, &repo_owner] {
             f.authz.grant_read(who, &repository);
         }
-        f.authz.grant_action(&global_admin, None, loreapi::ADMIN_ACTION);
-        f.authz.grant_action(&repo_owner, Some(&repository), loreapi::OWNER_ACTION);
+        f.authz.grant_action(&global_admin, None, lorehubapi::ADMIN_ACTION);
+        f.authz.grant_action(&repo_owner, Some(&repository), lorehubapi::OWNER_ACTION);
         let by_global_admin = set(&f, &global_admin, &repository, rules_of(false, 3, 0), 1).await;
         assert_eq!(by_global_admin.unwrap().revision, 2, "an admin held globally may set them");
         let by_repo_owner = set(&f, &repo_owner, &repository, rules_of(false, 3, 0), 2).await;
@@ -136,7 +136,7 @@ async fn the_merge_gate_follows_the_rules_and_the_verdicts_at_the_head() {
         for who in [&author, &rex, &max, &admin] {
             f.authz.grant_read(who, &repository);
         }
-        f.authz.grant_action(&admin, Some(&repository), loreapi::ADMIN_ACTION);
+        f.authz.grant_action(&admin, Some(&repository), lorehubapi::ADMIN_ACTION);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
         f.directory.insert(&max, "Max#0003");
@@ -205,11 +205,11 @@ async fn the_purges_delete_the_rules_and_clear_their_writer() {
         f.authz.grant_read(&member, &kept);
         for repository in [&gone, &kept] {
             f.authz.grant_read(&admin, repository);
-            f.authz.grant_action(&admin, Some(repository), loreapi::ADMIN_ACTION);
+            f.authz.grant_action(&admin, Some(repository), lorehubapi::ADMIN_ACTION);
             set(&f, &admin, repository, rules_of(false, 4, 0), 0).await.unwrap();
         }
 
-        repository_changed(&f, &p, &gone, loreevents::CHANGE_UNREGISTERED).await;
+        repository_changed(&f, &p, &gone, lorehubevents::CHANGE_UNREGISTERED).await;
         let refused = set(&f, &admin, &gone, rules_of(true, 4, 0), 1).await;
         assert_err(refused, Status::NotFound, NO_REPOSITORY, "rules of a repository being purged");
         fired(&f, &p, schedulerevents::schedule_names::USER_PURGE).await;

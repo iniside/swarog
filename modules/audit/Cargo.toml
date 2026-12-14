@@ -46,7 +46,7 @@ matchevents = { workspace = true }
 walletevents = { workspace = true }
 friendsevents = { workspace = true }
 groupsevents = { workspace = true }
-loreevents = { workspace = true }
+lorehubevents = { workspace = true }
 reviewevents = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 # The retention-gate `init` test needs a real (in-memory) `bus::Transport` handle —
