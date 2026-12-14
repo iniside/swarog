@@ -3,11 +3,12 @@
 //! signed-out one signs in on the hosted form and comes back to the same request.
 
 use std::fmt::Write as _;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use accountsapi::grant_types::AUTHORIZATION_CODE;
-use axum::extract::{RawQuery, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::extract::{ConnectInfo, Extension, RawQuery, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
 use serde::Serialize;
@@ -189,6 +190,8 @@ fn redirect_back(web: &Web, redirect_uri: &str, params: &[(&str, Option<&str>)])
 pub(crate) async fn authorize(
     State(web): State<Arc<Web>>,
     jar: CookieJar,
+    headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     RawQuery(query): RawQuery,
 ) -> Response {
     let req = AuthRequest::parse(query.as_deref().unwrap_or_default());
@@ -215,12 +218,16 @@ pub(crate) async fn authorize(
         tracing::warn!(err = %e, "authorize: code prune failed");
     }
     let code = crate::store::new_token();
+    let requested_ip = peer.map(|Extension(ConnectInfo(addr))| web.limiter.client_ip(addr, &headers));
+    let user_agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
     let new = NewCode {
         client_id,
         redirect_uri,
         code_challenge: checked.code_challenge,
         scope: &checked.scope,
         nonce: checked.nonce,
+        requested_ip,
+        user_agent,
     };
     match web.svc.store.insert_oidc_code(&code, &session, &new).await {
         Ok(true) => redirect_back(&web, redirect_uri, &[("code", Some(&code)), ("state", state)]),

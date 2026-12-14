@@ -245,6 +245,8 @@ async fn id_claims_carries_sid_matching_family_id_for_auth_code_and_device_code(
         code_challenge: &challenge,
         scope: "openid profile",
         nonce: Some("n-sid"),
+        requested_ip: None,
+        user_agent: None,
     };
     assert!(svc.store.insert_oidc_code(&code, &session_digest, &new_code).await.unwrap());
 

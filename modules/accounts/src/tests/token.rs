@@ -44,7 +44,15 @@ pub(super) async fn issue(svc: &Service, client_id: &str, pid: &str, scope: &str
     let session = svc.store.create_browser_session(pid).await.unwrap().unwrap();
     let code = store::new_token();
     let challenge = challenge(VERIFIER);
-    let new = NewCode { client_id, redirect_uri: CALLBACK, code_challenge: &challenge, scope, nonce };
+    let new = NewCode {
+        client_id,
+        redirect_uri: CALLBACK,
+        code_challenge: &challenge,
+        scope,
+        nonce,
+        requested_ip: None,
+        user_agent: None,
+    };
     assert!(svc.store.insert_oidc_code(&code, &web::session::digest(&session.token), &new).await.unwrap());
     code
 }

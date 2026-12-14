@@ -1312,6 +1312,7 @@ async fn reset_password_refuses_a_user_without_a_password_and_a_missing_user() {
             &epic,
             crate::MintedVia { provider: "epic", subject: &subject, secret_hash: None },
             TEST_CLIENT_ID,
+            crate::store::SessionMeta::kind("federated"),
         )
         .await
         .unwrap();

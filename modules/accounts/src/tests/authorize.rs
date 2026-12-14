@@ -88,7 +88,15 @@ async fn assert_error(resp: reqwest::Response, redirect_uri: &str, error: &str, 
 }
 
 fn new_code(client_id: &str) -> NewCode<'_> {
-    NewCode { client_id, redirect_uri: CALLBACK, code_challenge: CHALLENGE, scope: "", nonce: None }
+    NewCode {
+        client_id,
+        redirect_uri: CALLBACK,
+        code_challenge: CHALLENGE,
+        scope: "",
+        nonce: None,
+        requested_ip: None,
+        user_agent: None,
+    }
 }
 
 /// A code issued to `pid` for `client_id` under a fresh browser session.

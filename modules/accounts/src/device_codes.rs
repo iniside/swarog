@@ -63,6 +63,8 @@ pub(crate) struct RedeemedDevice {
     /// Unix seconds of the browser sign-in the code was approved under.
     pub(crate) auth_time: i64,
     pub(crate) family_id: String,
+    pub(crate) requested_ip: Option<String>,
+    pub(crate) user_agent: Option<String>,
 }
 
 /// The answer to one poll, in the order its checks run.
@@ -144,12 +146,21 @@ pub(crate) fn format_user_code(code: &str) -> String {
 }
 
 /// `text` cut to at most `max` bytes at a character boundary.
-fn bounded(text: &str, max: usize) -> &str {
+pub(crate) fn bounded(text: &str, max: usize) -> &str {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
     &text[..end]
+}
+
+/// Strips control characters and caps a `User-Agent` header value at [`MAX_USER_AGENT_BYTES`].
+pub(crate) fn sanitize_user_agent(raw: Option<&str>) -> Option<String> {
+    let cleaned: String = raw?.chars().filter(|c| !c.is_control()).collect();
+    if cleaned.trim().is_empty() {
+        return None;
+    }
+    Some(bounded(&cleaned, MAX_USER_AGENT_BYTES).to_string())
 }
 
 impl Store {
@@ -158,7 +169,8 @@ impl Store {
     /// retries with a fresh pair, up to [`MAX_INSERT_TRIES`] times.
     pub(crate) async fn insert_device_code(&self, new: &NewDeviceCode<'_>) -> sqlx::Result<Option<IssuedDeviceCode>> {
         let requested_ip = new.requested_ip.to_string();
-        let user_agent = new.user_agent.map(|ua| bounded(ua, MAX_USER_AGENT_BYTES));
+        let requested_ip = bounded(&requested_ip, MAX_REQUESTED_IP_BYTES);
+        let user_agent = sanitize_user_agent(new.user_agent);
         let mut tries = 0;
         loop {
             tries += 1;
@@ -179,8 +191,8 @@ impl Store {
             .bind(new.client_id)
             .bind(new.scope)
             .bind(POLL_INTERVAL_SECS)
-            .bind(&requested_ip)
-            .bind(user_agent)
+            .bind(requested_ip)
+            .bind(user_agent.as_deref())
             .fetch_optional(&self.pool)
             .await;
             match res {
@@ -389,23 +401,30 @@ impl Store {
     /// stamping a new family id; `None` when the guard lost (signed out, expired, deleted or
     /// redeemed by another poll since it was stamped).
     pub(crate) async fn redeem_device_poll(&self, digest: &[u8]) -> sqlx::Result<Option<RedeemedDevice>> {
-        let redeemed: Option<(String, String, String, i64, String)> = sqlx::query_as(
+        type RedeemedRow = (String, String, String, i64, String, String, Option<String>);
+        let redeemed: Option<RedeemedRow> = sqlx::query_as(
             "UPDATE accounts.device_codes SET redeemed_at = now(), family_id = gen_random_uuid() \
               WHERE device_code_digest = $1 AND status = 'approved' AND redeemed_at IS NULL \
                 AND session_digest IS NOT NULL AND expires_at > now() \
              RETURNING client_id, user_id::text, scope, floor(EXTRACT(EPOCH FROM auth_time))::int8, \
-                       family_id::text",
+                       family_id::text, requested_ip, user_agent",
         )
         .bind(digest)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(redeemed.map(|(client_id, user_id, scope, auth_time, family_id)| RedeemedDevice {
-            client_id,
-            user_id,
-            scope,
-            auth_time,
-            family_id,
-        }))
+        Ok(redeemed.map(
+            |(client_id, user_id, scope, auth_time, family_id, requested_ip, user_agent)| {
+                RedeemedDevice {
+                    client_id,
+                    user_id,
+                    scope,
+                    auth_time,
+                    family_id,
+                    requested_ip: Some(requested_ip),
+                    user_agent,
+                }
+            },
+        ))
     }
 
     /// Revokes the tokens a replayed `device_code`'s first redemption minted, in its own

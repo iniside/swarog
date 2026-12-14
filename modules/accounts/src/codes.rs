@@ -1,11 +1,13 @@
 //! `accounts.oidc_codes`: the authorization codes `/accounts/oidc/authorize` issues and
 //! `/accounts/oidc/token` redeems.
 
+use std::net::IpAddr;
+
 use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE};
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 
-use crate::device_codes::RedeemedDevice;
+use crate::device_codes::{bounded, sanitize_user_agent, RedeemedDevice, MAX_REQUESTED_IP_BYTES};
 use crate::store::{is_foreign_key_violation, Revocation, Store};
 
 /// How long an issued code can be redeemed.
@@ -21,6 +23,8 @@ pub(crate) struct NewCode<'a> {
     /// The granted scopes, space-separated in `scopes::ALL` order; empty when none.
     pub(crate) scope: &'a str,
     pub(crate) nonce: Option<&'a str>,
+    pub(crate) requested_ip: Option<IpAddr>,
+    pub(crate) user_agent: Option<&'a str>,
 }
 
 /// A code a redemption consumed, with the id of the token family it mints.
@@ -34,6 +38,8 @@ pub(crate) struct RedeemedCode {
     /// Unix seconds of the browser sign-in the code was issued under.
     pub(crate) auth_time: i64,
     pub(crate) family_id: String,
+    pub(crate) requested_ip: Option<String>,
+    pub(crate) user_agent: Option<String>,
 }
 
 /// The table a redeemed grant's row lives in, which the mint re-reads after the user's key
@@ -42,6 +48,15 @@ pub(crate) struct RedeemedCode {
 pub(crate) enum KeptIn {
     OidcCodes,
     DeviceCodes,
+}
+
+impl KeptIn {
+    pub(crate) const fn grant_kind(self) -> &'static str {
+        match self {
+            KeptIn::OidcCodes => "authorization_code",
+            KeptIn::DeviceCodes => "device_code",
+        }
+    }
 }
 
 /// What a redeemed authorization code or device code mints: the grant name the client must
@@ -56,6 +71,8 @@ pub(crate) struct RedeemedGrant<'a> {
     /// Unix seconds of the browser sign-in the grant was issued or approved under.
     pub(crate) auth_time: i64,
     pub(crate) family_id: &'a str,
+    pub(crate) requested_ip: Option<&'a str>,
+    pub(crate) user_agent: Option<&'a str>,
 }
 
 impl<'a> From<&'a RedeemedCode> for RedeemedGrant<'a> {
@@ -69,6 +86,8 @@ impl<'a> From<&'a RedeemedCode> for RedeemedGrant<'a> {
             nonce: code.nonce.as_deref(),
             auth_time: code.auth_time,
             family_id: &code.family_id,
+            requested_ip: code.requested_ip.as_deref(),
+            user_agent: code.user_agent.as_deref(),
         }
     }
 }
@@ -84,6 +103,8 @@ impl<'a> From<&'a RedeemedDevice> for RedeemedGrant<'a> {
             nonce: None,
             auth_time: device.auth_time,
             family_id: &device.family_id,
+            requested_ip: device.requested_ip.as_deref(),
+            user_agent: device.user_agent.as_deref(),
         }
     }
 }
@@ -135,11 +156,15 @@ impl Store {
         session_digest: &[u8],
         new: &NewCode<'_>,
     ) -> sqlx::Result<bool> {
+        let requested_ip = new
+            .requested_ip
+            .map(|ip| bounded(&ip.to_string(), MAX_REQUESTED_IP_BYTES).to_string());
+        let user_agent = sanitize_user_agent(new.user_agent);
         let res = sqlx::query(
             "INSERT INTO accounts.oidc_codes \
                (code_digest, client_id, user_id, session_digest, redirect_uri, code_challenge, \
-                scope, nonce, auth_time) \
-             SELECT $1, $2, s.user_id, s.token_digest, $3, $4, $5, $6, s.created_at \
+                scope, nonce, requested_ip, user_agent, auth_time) \
+             SELECT $1, $2, s.user_id, s.token_digest, $3, $4, $5, $6, $8, $9, s.created_at \
                FROM accounts.browser_sessions s \
               WHERE s.token_digest = $7 AND s.expires_at > now()",
         )
@@ -150,6 +175,8 @@ impl Store {
         .bind(new.scope)
         .bind(new.nonce)
         .bind(session_digest)
+        .bind(requested_ip.as_deref())
+        .bind(user_agent.as_deref())
         .execute(&self.pool)
         .await;
         match res {
@@ -177,20 +204,32 @@ impl Store {
         if !crate::opaque_token_within_cap(code) {
             return Ok(None);
         }
-        type Row = (String, String, String, String, String, Option<String>, i64, String);
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
+            String,
+            Option<String>,
+            Option<String>,
+        );
         let row: Option<Row> = sqlx::query_as(
             "UPDATE accounts.oidc_codes SET redeemed_at = now(), family_id = gen_random_uuid() \
               WHERE code_digest = $1 AND redeemed_at IS NULL AND session_digest IS NOT NULL \
                 AND created_at > now() - make_interval(secs => $2) \
              RETURNING client_id, user_id::text, redirect_uri, code_challenge, scope, nonce, \
-                       floor(EXTRACT(EPOCH FROM auth_time))::int8, family_id::text",
+                       floor(EXTRACT(EPOCH FROM auth_time))::int8, family_id::text, \
+                       requested_ip, user_agent",
         )
         .bind(code_digest(code))
         .bind(f64::from(CODE_TTL_SECS))
         .fetch_optional(db)
         .await?;
         Ok(row.map(
-            |(client_id, user_id, redirect_uri, code_challenge, scope, nonce, auth_time, family_id)| RedeemedCode {
+            |(
                 client_id,
                 user_id,
                 redirect_uri,
@@ -199,6 +238,19 @@ impl Store {
                 nonce,
                 auth_time,
                 family_id,
+                requested_ip,
+                user_agent,
+            )| RedeemedCode {
+                client_id,
+                user_id,
+                redirect_uri,
+                code_challenge,
+                scope,
+                nonce,
+                auth_time,
+                family_id,
+                requested_ip,
+                user_agent,
             },
         ))
     }

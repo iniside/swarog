@@ -205,7 +205,10 @@ async fn an_external_login_needs_only_an_existing_client() {
     let client = insert_client(&pool, &[REFRESH_TOKEN]).await;
     let sub = format!("epic-{}", suffix());
 
-    let session = svc.external_login("epic", &sub, "epic:grantless", None, &client).await.map(|(s, _)| s);
+    let session = svc
+        .external_login("epic", &sub, "epic:grantless", None, &client, "federated")
+        .await
+        .map(|(s, _)| s);
     if let Ok(s) = &session {
         cleanup_user(&pool, &s.user_id).await;
     }
@@ -234,7 +237,10 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
     let login = svc.login(email, "pw".into(), client.clone()).await;
     let guest = svc.create_guest(client.clone()).await;
     let sub = format!("epic-{}", suffix());
-    let external = svc.external_login("epic", &sub, "epic:conf", None, &client).await.map(|(s, _)| s);
+    let external = svc
+        .external_login("epic", &sub, "epic:conf", None, &client, "federated")
+        .await
+        .map(|(s, _)| s);
     let refreshed = svc.refresh(reg.refresh_token.clone()).await;
     let used = token_used(&pool, &reg.refresh_token).await;
     let mut conn = pool.acquire().await.unwrap();

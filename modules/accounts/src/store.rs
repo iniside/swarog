@@ -9,6 +9,7 @@ use sqlx::{PgConnection, PgPool};
 
 mod agents;
 mod profile;
+mod sessions;
 pub(crate) use agents::{AccountState, AgentInsert, AgentRow, Suspender, SUSPENDED_BY_OPERATOR, SUSPENDED_BY_PARENT};
 
 /// The access token lifetime as the `int4` the SQL intervals bind. Short on purpose: a
@@ -450,6 +451,14 @@ const STALE_FAMILY: &str = concat!(
                         WHERE t.family_id = f.id AND t.expires_at > now())"
 );
 
+/// Negation of [`STALE_FAMILY`] for alias `f`: matches [`granting_families`] for own-session reads.
+pub(crate) const LIVE_FAMILY: &str = concat!(
+    "(",
+    access_verifies!("f.access_expires_at"),
+    " OR EXISTS (SELECT 1 FROM accounts.refresh_tokens t \
+                   WHERE t.family_id = f.id AND t.expires_at > now()))"
+);
+
 /// The token families of user `$1` that still grant access, as one statement
 /// selecting `$select` per family and ending in `$tail`. A family grants access while its
 /// newest access token can still verify ([`access_verifies`]) or it holds an unexpired
@@ -486,6 +495,20 @@ pub(crate) enum Revocation<'a> {
     Family(&'a str),
     User(&'a str),
     Client(&'a str),
+}
+
+/// Metadata persisted on a newly created `accounts.token_families` row.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SessionMeta<'a> {
+    pub(crate) grant_kind: &'a str,
+    pub(crate) user_agent: Option<&'a str>,
+    pub(crate) ip: Option<&'a str>,
+}
+
+impl<'a> SessionMeta<'a> {
+    pub(crate) const fn kind(grant_kind: &'a str) -> Self {
+        Self { grant_kind, user_agent: None, ip: None }
+    }
 }
 
 pub(crate) struct Store {
@@ -991,16 +1014,26 @@ impl Store {
         user_id: &str,
         client_id: &str,
         family_id: Option<&str>,
+        meta: SessionMeta<'_>,
     ) -> Result<String, sqlx::Error> {
+        let user_agent = crate::device_codes::sanitize_user_agent(meta.user_agent);
+        let ip = meta
+            .ip
+            .map(|ip| crate::device_codes::bounded(ip, crate::device_codes::MAX_REQUESTED_IP_BYTES));
         sqlx::query_scalar(
-            "INSERT INTO accounts.token_families (id, user_id, client_id, access_expires_at) \
-             VALUES (coalesce($4::uuid, gen_random_uuid()), $1::uuid, $2, now() + make_interval(mins => $3)) \
+            "INSERT INTO accounts.token_families \
+               (id, user_id, client_id, grant_kind, user_agent, ip, access_expires_at) \
+             VALUES (coalesce($4::uuid, gen_random_uuid()), $1::uuid, $2, $5, $6, $7, \
+                     now() + make_interval(mins => $3)) \
              RETURNING id::text",
         )
         .bind(user_id)
         .bind(client_id)
         .bind(ACCESS_TTL_MINUTES)
         .bind(family_id)
+        .bind(meta.grant_kind)
+        .bind(user_agent.as_deref())
+        .bind(ip)
         .fetch_one(&mut *conn)
         .await
     }
@@ -1043,7 +1076,8 @@ impl Store {
                 WHERE f.id = $1::uuid \
              ) \
              UPDATE accounts.token_families f \
-                SET access_expires_at = to_timestamp(mint.iat) + make_interval(mins => $2) \
+                SET access_expires_at = to_timestamp(mint.iat) + make_interval(mins => $2), \
+                    last_used_at = now() \
                FROM mint \
               WHERE f.id = mint.id \
               RETURNING f.client_id, mint.iat, mint.audience, mint.root_domains, \

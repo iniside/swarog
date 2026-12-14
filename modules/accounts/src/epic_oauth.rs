@@ -245,7 +245,7 @@ async fn complete(svc: &Service, outcome: Outcome) -> Response {
 /// A client deleted since the start fails the mint.
 async fn login(svc: &Service, subject: &str, client_id: &str) -> Response {
     let session = match svc
-        .external_login(SPEC.name, subject, &SPEC.display_name(subject), None, client_id)
+        .external_login(SPEC.name, subject, &SPEC.display_name(subject), None, client_id, "federated")
         .await
     {
         Ok((session, _created)) => session,

@@ -58,17 +58,45 @@ impl accountsapi::Profile for Service {
 
     async fn list_sessions(
         &self,
-        _identity: Identity,
+        identity: Identity,
     ) -> Result<Vec<accountsapi::SessionSummary>, Error> {
-        Err(Error::internal("not implemented yet"))
+        let pid = identity
+            .user_id()
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
+        self.store.list_sessions(pid).await.map_err(internal)
     }
 
     async fn revoke_session(
         &self,
-        _identity: Identity,
-        _family_id: String,
+        identity: Identity,
+        family_id: String,
     ) -> Result<accountsapi::RevokeResult, Error> {
-        Err(Error::internal("not implemented yet"))
+        let pid = identity
+            .user_id()
+            .ok_or_else(|| Error::invalid("missing user identity"))?;
+        if !store::is_canonical_uuid(&family_id) {
+            return Err(Error::invalid("invalid session id"));
+        }
+        let mut tx = self.store.pool.begin().await.map_err(internal)?;
+        if !store::is_canonical_uuid(pid)
+            || !self
+                .store
+                .key_share_user_tx(&mut tx, pid)
+                .await
+                .map_err(internal)?
+        {
+            return Err(Error::not_found("user not found"));
+        }
+        if self.store.suspended_tx(&mut tx, pid).await.map_err(internal)? {
+            return Err(account_suspended());
+        }
+        let revoked = self
+            .store
+            .kill_own_family_tx(&mut tx, pid, &family_id)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(accountsapi::RevokeResult { revoked })
     }
 
     async fn create_pat(

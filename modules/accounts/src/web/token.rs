@@ -749,8 +749,13 @@ async fn mint_code_tx(
     if !svc.store.redeemed_grant_kept_tx(conn, code).await.map_err(internal)? {
         return Err(invalid_grant());
     }
+    let meta = crate::store::SessionMeta {
+        grant_kind: code.kept_in.grant_kind(),
+        user_agent: code.user_agent,
+        ip: code.requested_ip,
+    };
     let (session, minted) = svc
-        .mint_session_tx(conn, code.user_id, code.client_id, grants, Some(code.family_id))
+        .mint_session_tx(conn, code.user_id, code.client_id, grants, Some(code.family_id), meta)
         .await?;
     if !code.scope.split(' ').any(|s| s == OPENID) {
         return Ok((session, None));

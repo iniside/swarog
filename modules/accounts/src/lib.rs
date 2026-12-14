@@ -735,6 +735,7 @@ impl Service {
         p: &User,
         via: MintedVia<'_>,
         client_id: &str,
+        meta: store::SessionMeta<'_>,
     ) -> Result<accountsapi::Session, Error> {
         let MintedVia { provider, subject, secret_hash } = via;
         let Some(grants) = self
@@ -745,7 +746,9 @@ impl Service {
         else {
             return Err(invalid_client());
         };
-        let (session, _) = self.mint_session_tx(conn, &p.id, client_id, grants, None).await?;
+        let (session, _) = self
+            .mint_session_tx(conn, &p.id, client_id, grants, None, meta)
+            .await?;
         let stamped = self
             .store
             .stamp_identity_used_tx(conn, provider, subject, &p.id, secret_hash)
@@ -770,10 +773,11 @@ impl Service {
         client_id: &str,
         grants: clients::MintGrants,
         family_id: Option<&str>,
+        meta: store::SessionMeta<'_>,
     ) -> Result<(accountsapi::Session, store::MintedAccess), Error> {
         let family_id = self
             .store
-            .insert_family_tx(conn, user_id, client_id, family_id)
+            .insert_family_tx(conn, user_id, client_id, family_id, meta)
             .await
             .map_err(internal)?;
         let refresh_token = if grants.refresh_token {
@@ -834,6 +838,7 @@ impl Service {
                     secret_hash: Some(&verified.hash),
                 },
                 client_id,
+                store::SessionMeta::kind("password"),
             )
             .await?;
         tx.commit().await.map_err(internal)?;
@@ -1069,6 +1074,7 @@ impl Service {
                 &p,
                 MintedVia { provider: providers::PASSWORD, subject: email, secret_hash: None },
                 client_id,
+                store::SessionMeta::kind("password"),
             )
             .await
         {
@@ -1092,6 +1098,7 @@ impl Service {
         display_name: &str,
         secret_hash: Option<&str>,
         client_id: &str,
+        grant_kind: &str,
     ) -> Result<(accountsapi::Session, bool), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let (p, created) =
@@ -1108,6 +1115,7 @@ impl Service {
                 &p,
                 MintedVia { provider, subject, secret_hash: None },
                 client_id,
+                store::SessionMeta::kind(grant_kind),
             )
             .await
         {
@@ -1919,7 +1927,14 @@ impl accountsapi::Auth for Service {
         }
         let verified = self.verify_credential(&provider, &credential).await?;
         let (session, _created) = self
-            .external_login(&provider, &verified.subject, &verified.display_name, None, &client_id)
+            .external_login(
+                &provider,
+                &verified.subject,
+                &verified.display_name,
+                None,
+                &client_id,
+                "federated",
+            )
             .await?;
         Ok(session)
     }
@@ -1943,6 +1958,7 @@ impl accountsapi::Auth for Service {
                 &display_name,
                 Some(&ticket.secret_hash),
                 &client_id,
+                "guest",
             )
             .await?;
         Ok(accountsapi::GuestSession {
@@ -2156,7 +2172,16 @@ impl accountsapi::AgentAccounts for Service {
         else {
             return Err(Error::invalid(AGENT_SESSION_CLIENT));
         };
-        let (session, _) = self.mint_session_tx(&mut tx, &agent_id, &client_id, grants, None).await?;
+        let (session, _) = self
+            .mint_session_tx(
+                &mut tx,
+                &agent_id,
+                &client_id,
+                grants,
+                None,
+                store::SessionMeta::kind("agent"),
+            )
+            .await?;
         tx.commit().await.map_err(internal)?;
         Ok(session)
     }
@@ -2887,5 +2912,7 @@ mod oidc_tests;
 mod profile_tests;
 #[cfg(test)]
 mod providers_tests;
+#[cfg(test)]
+mod sessions_tests;
 #[cfg(test)]
 mod tests;
