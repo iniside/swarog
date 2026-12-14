@@ -1,6 +1,6 @@
 # Tracker F1.14: split proof and F1 goldens
 
-Status: in progress
+Status: done
 
 ## Context
 
