@@ -2,7 +2,7 @@
 //! filtered to the merge requests they are asked to review, their own or all, and `/r/{id}/merge-requests` in one
 //! repository. Each is a `review.list` page of one state tab with the counts of every tab; a failed list becomes the
 //! D6 page. The cross-repository list's New merge request opens `/merge-requests/new`, a pick of the repositories
-//! `lore.list` names with `write` (review.create needs it), each linking its new merge request form.
+//! `lorehub.list` names with `write` (review.create needs it), each linking its new merge request form.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -59,7 +59,7 @@ struct PickPage {
     cap: usize,
 }
 
-/// The repositories of the user's `lore.list` they hold `write` on, each linking its new merge request form; a
+/// The repositories of the user's `lorehub.list` they hold `write` on, each linking its new merge request form; a
 /// failed listing is the D6 page.
 async fn pick(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>) -> Response {
     let token = session.login.lock().await.access_token.clone();
@@ -182,7 +182,7 @@ pub(crate) struct Row {
     number: i64,
     draft: bool,
     labels: Vec<String>,
-    /// The repository's name, or "unknown repository" when the one `lore.list` page did not hold it; none on a repository's
+    /// The repository's name, or "unknown repository" when the one `lorehub.list` page did not hold it; none on a repository's
     /// own list.
     repository: Option<String>,
     source: String,
@@ -227,7 +227,7 @@ struct AcrossPage {
     user: Option<User>,
     /// The sidebar entry drawn active: the filter's key.
     nav: &'static str,
-    /// "6 repositories" of the one `lore.list` page read; none when it failed.
+    /// "6 repositories" of the one `lorehub.list` page read; none when it failed.
     readable: Option<String>,
     lists: Lists,
 }

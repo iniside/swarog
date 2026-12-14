@@ -1,12 +1,12 @@
-//! A fake Swarog gateway in-process over loopback HTTP/1: `POST /lore/repositories/list` answering
-//! the repositories of a fake loreserver's state (`repositories`, the signed-in user's) as `lore.list`
-//! pages, `POST /lore/public/repositories/list` its `public` ones as `lore.publicList` pages,
-//! `POST /lore/repositories` (`lore.create`), `POST /lore/repositories/{id}/delete`
-//! (`lore.delete`), `POST /lore/repositories/{id}/members/list` (`lore.members`) and the member
-//! writes `POST /lore/repositories/{id}/members`, `.../members/change` and `.../members/remove`
-//! (`lore.addMember`, `lore.changeMember`, `lore.removeMember`), `.../protect` (`lore.protect`),
-//! `.../visibility` (`lore.setVisibility`), `.../locks/list` (`lore.locks`) and
-//! `POST /lore/public/repositories/{id}/locks/list` (`lore.publicLocks`), `POST /lore/my-locks/list` (`lore.myLocks`), `.../users` (`lore.users`), the fourteen review ops (`review`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
+//! A fake Swarog gateway in-process over loopback HTTP/1: `POST /lorehub/repositories/list` answering
+//! the repositories of a fake loreserver's state (`repositories`, the signed-in user's) as `lorehub.list`
+//! pages, `POST /lorehub/public/repositories/list` its `public` ones as `lorehub.publicList` pages,
+//! `POST /lorehub/repositories` (`lorehub.create`), `POST /lorehub/repositories/{id}/delete`
+//! (`lorehub.delete`), `POST /lorehub/repositories/{id}/members/list` (`lorehub.members`) and the member
+//! writes `POST /lorehub/repositories/{id}/members`, `.../members/change` and `.../members/remove`
+//! (`lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`), `.../protect` (`lorehub.protect`),
+//! `.../visibility` (`lorehub.setVisibility`), `.../locks/list` (`lorehub.locks`) and
+//! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`), the fourteen review ops (`review`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::convert::Infallible;
@@ -49,9 +49,9 @@ impl Call {
     }
 
     /// One of the three calls the shell makes on every signed-in page for `user`: an [`Call::is_shell_count`] or the
-    /// first page of `lore.myLocks` it counts.
+    /// first page of `lorehub.myLocks` it counts.
     pub(crate) fn is_shell_call(&self, user: &str) -> bool {
-        let my_locks = self.path == "/lore/my-locks/list" && self.body["cursor"] == "" && self.body["limit"] == crate::shell::COUNT_CAP;
+        let my_locks = self.path == "/lorehub/my-locks/list" && self.body["cursor"] == "" && self.body["limit"] == crate::shell::COUNT_CAP;
         self.is_shell_count(user) || my_locks
     }
 }
@@ -62,7 +62,7 @@ pub(crate) struct State {
     pub(crate) status: Option<(StatusCode, String)>,
     /// The most repositories one page holds, below the request's `limit`; 0 is no bound of its own.
     pub(crate) page: usize,
-    /// `lore.list` answers this status, with `body` as its text.
+    /// `lorehub.list` answers this status, with `body` as its text.
     pub(crate) list_status: Option<(StatusCode, String)>,
     /// The caller's actions on every listed repository; none set answers `["read"]`.
     pub(crate) actions: Option<Vec<String>>,
@@ -70,31 +70,31 @@ pub(crate) struct State {
     pub(crate) actions_on: std::collections::HashMap<String, Vec<String>>,
     /// Fields added to every row of both lists (`last_push_at`, `locks`, ...).
     pub(crate) row: serde_json::Map<String, serde_json::Value>,
-    /// `lore.publicList` answers this status, with `body` as its text.
+    /// `lorehub.publicList` answers this status, with `body` as its text.
     pub(crate) public_status: Option<(StatusCode, String)>,
     /// Every create, delete, member write, protect and visibility write answers this status, with `body` as its text.
     pub(crate) write_status: Option<(StatusCode, String)>,
     /// A create's `visibility`; none set answers what the create asked for.
     pub(crate) visibility: Option<&'static str>,
-    /// The answer of `lore.members`; none set answers no member and no grantable role.
+    /// The answer of `lorehub.members`; none set answers no member and no grantable role.
     pub(crate) members: Option<serde_json::Value>,
-    /// The rows `lore.locks` and `lore.publicLocks` page: those whose `branch` the request names, or every row
+    /// The rows `lorehub.locks` and `lorehub.publicLocks` page: those whose `branch` the request names, or every row
     /// when it names none.
     pub(crate) locks: Vec<serde_json::Value>,
-    /// `lore.locks`, `lore.publicLocks` and `lore.myLocks` answer this status, with `body` as its text.
+    /// `lorehub.locks`, `lorehub.publicLocks` and `lorehub.myLocks` answer this status, with `body` as its text.
     pub(crate) locks_status: Option<(StatusCode, String)>,
-    /// When set, `locks_status` spares the shell's `lore.myLocks` count ([`Call::is_shell_call`]), so a page's own
+    /// When set, `locks_status` spares the shell's `lorehub.myLocks` count ([`Call::is_shell_call`]), so a page's own
     /// locks read fails alone.
     pub(crate) locks_status_spares_shell: bool,
-    /// Every `lore.locks` call answers after this long.
+    /// Every `lorehub.locks` call answers after this long.
     pub(crate) locks_delay: Option<std::time::Duration>,
-    /// Every `lore.myLocks` call answers after this long.
+    /// Every `lorehub.myLocks` call answers after this long.
     pub(crate) my_locks_delay: Option<std::time::Duration>,
-    /// When set, `my_locks_delay` spares the shell's `lore.myLocks` count, so a page's own locks read is slow alone.
+    /// When set, `my_locks_delay` spares the shell's `lorehub.myLocks` count, so a page's own locks read is slow alone.
     pub(crate) my_locks_delay_spares_shell: bool,
-    /// The accounts `lore.users` knows (`id`, `handle`, `display_name`); it answers those whose `id` the request names.
+    /// The accounts `lorehub.users` knows (`id`, `handle`, `display_name`); it answers those whose `id` the request names.
     pub(crate) users: Vec<serde_json::Value>,
-    /// `lore.users` answers this status, with `body` as its text.
+    /// `lorehub.users` answers this status, with `body` as its text.
     pub(crate) users_status: Option<(StatusCode, String)>,
     /// `notifications.list` answers this status, with `body` as its text.
     pub(crate) inbox_list_status: Option<(StatusCode, String)>,
@@ -125,7 +125,7 @@ pub(crate) struct FakeGateway {
 }
 
 impl FakeGateway {
-    /// A gateway whose `lore.list` answers `lore`'s `repositories` and `lore.publicList` its `public`.
+    /// A gateway whose `lorehub.list` answers `lore`'s `repositories` and `lorehub.publicList` its `public`.
     pub(crate) fn over(lore: &FakeLore) -> FakeGateway {
         FakeGateway { state: Arc::default(), lore: lore.clone() }
     }
@@ -137,19 +137,19 @@ impl FakeGateway {
     /// Serves the fake on a loopback port.
     pub(crate) async fn serve(&self) -> SocketAddr {
         let app = Router::new()
-            .route("/lore/repositories/list", post(list))
-            .route("/lore/public/repositories/list", post(public_list))
-            .route("/lore/repositories", post(create))
-            .route("/lore/repositories/{id}/delete", post(delete))
-            .route("/lore/repositories/{id}/members/list", post(members))
-            .route("/lore/repositories/{id}/members", post(write))
-            .route("/lore/repositories/{id}/members/{write}", post(write))
-            .route("/lore/repositories/{id}/protect", post(write))
-            .route("/lore/repositories/{id}/visibility", post(write))
-            .route("/lore/repositories/{id}/locks/list", post(locks))
-            .route("/lore/repositories/{id}/users", post(users))
-            .route("/lore/public/repositories/{id}/locks/list", post(public_locks))
-            .route("/lore/my-locks/list", post(my_locks))
+            .route("/lorehub/repositories/list", post(list))
+            .route("/lorehub/public/repositories/list", post(public_list))
+            .route("/lorehub/repositories", post(create))
+            .route("/lorehub/repositories/{id}/delete", post(delete))
+            .route("/lorehub/repositories/{id}/members/list", post(members))
+            .route("/lorehub/repositories/{id}/members", post(write))
+            .route("/lorehub/repositories/{id}/members/{write}", post(write))
+            .route("/lorehub/repositories/{id}/protect", post(write))
+            .route("/lorehub/repositories/{id}/visibility", post(write))
+            .route("/lorehub/repositories/{id}/locks/list", post(locks))
+            .route("/lorehub/repositories/{id}/users", post(users))
+            .route("/lorehub/public/repositories/{id}/locks/list", post(public_locks))
+            .route("/lorehub/my-locks/list", post(my_locks))
             .merge(review::routes())
             .merge(inbox::routes())
             .merge(accounts::routes())
@@ -211,7 +211,7 @@ async fn create(
     head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, "/lore/repositories".to_string(), &head, &body);
+    let status = record(&fake, "/lorehub/repositories".to_string(), &head, &body);
     let state = fake.state.lock().unwrap();
     if let Some((status, text)) = status.or_else(|| state.write_status.clone()) {
         return (status, text).into_response();
@@ -230,7 +230,7 @@ async fn delete(
     head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/repositories/{id}/delete"), &head, &body);
+    let status = record(&fake, format!("/lorehub/repositories/{id}/delete"), &head, &body);
     let write_status = fake.state.lock().unwrap().write_status.clone();
     if let Some((status, text)) = status.or(write_status) {
         return (status, text).into_response();
@@ -244,7 +244,7 @@ async fn members(
     head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/repositories/{id}/members/list"), &head, &body);
+    let status = record(&fake, format!("/lorehub/repositories/{id}/members/list"), &head, &body);
     if let Some((status, text)) = status {
         return (status, text).into_response();
     }
@@ -252,8 +252,8 @@ async fn members(
     Json(members.unwrap_or_else(|| serde_json::json!({ "members": [], "grantable": [] }))).into_response()
 }
 
-/// `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect` and
-/// `lore.setVisibility`, recorded under the path they were called on.
+/// `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`, `lorehub.protect` and
+/// `lorehub.setVisibility`, recorded under the path they were called on.
 async fn write(
     Extract(fake): Extract<FakeGateway>,
     uri: axum::http::Uri,
@@ -269,7 +269,7 @@ async fn write(
 }
 
 async fn list(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
-    let status = record(&fake, "/lore/repositories/list".to_string(), &head, &body);
+    let status = record(&fake, "/lorehub/repositories/list".to_string(), &head, &body);
     if let Some((status, text)) = status.or_else(|| fake.state.lock().unwrap().list_status.clone()) {
         return (status, text).into_response();
     }
@@ -295,7 +295,7 @@ async fn locks(
     head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/repositories/{id}/locks/list"), &head, &body);
+    let status = record(&fake, format!("/lorehub/repositories/{id}/locks/list"), &head, &body);
     let delay = fake.state.lock().unwrap().locks_delay;
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;
@@ -308,14 +308,14 @@ async fn locks(
     page(&fake, rows, &body, "locks")
 }
 
-/// `lore.users`: the `users` whose `id` the request's `ids` names, or `users_status`.
+/// `lorehub.users`: the `users` whose `id` the request's `ids` names, or `users_status`.
 async fn users(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
     head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/repositories/{id}/users"), &head, &body);
+    let status = record(&fake, format!("/lorehub/repositories/{id}/users"), &head, &body);
     let state = fake.state.lock().unwrap();
     if let Some((status, text)) = status.or(state.users_status.clone()) {
         return (status, text).into_response();
@@ -332,10 +332,10 @@ fn on_branch(fake: &FakeGateway, body: &serde_json::Value) -> Vec<serde_json::Va
     state.locks.iter().filter(|row| branch.is_empty() || row["branch"] == branch).cloned().collect()
 }
 
-/// `lore.myLocks`: the rows of `locks` the review fake's caller holds, with `locks_status` as for `lore.locks`, after
+/// `lorehub.myLocks`: the rows of `locks` the review fake's caller holds, with `locks_status` as for `lorehub.locks`, after
 /// `my_locks_delay`.
 async fn my_locks(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
-    let status = record(&fake, "/lore/my-locks/list".to_string(), &head, &body);
+    let status = record(&fake, "/lorehub/my-locks/list".to_string(), &head, &body);
     let delay = {
         let state = fake.state.lock().unwrap();
         let shell = body["cursor"] == "" && body["limit"] == crate::shell::COUNT_CAP;
@@ -357,14 +357,14 @@ async fn my_locks(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): J
     page(&fake, rows, &body, "locks")
 }
 
-/// `lore.publicLocks`: the same `locks` and `locks_status` as `lore.locks`.
+/// `lorehub.publicLocks`: the same `locks` and `locks_status` as `lorehub.locks`.
 async fn public_locks(
     Extract(fake): Extract<FakeGateway>,
     Path(id): Path<String>,
     head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lore/public/repositories/{id}/locks/list"), &head, &body);
+    let status = record(&fake, format!("/lorehub/public/repositories/{id}/locks/list"), &head, &body);
     let locks_status = fake.state.lock().unwrap().locks_status.clone();
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();
@@ -373,14 +373,14 @@ async fn public_locks(
     page(&fake, rows, &body, "locks")
 }
 
-/// `lore.publicList`: the fake loreserver's `public` repositories, each with its description and
+/// `lorehub.publicList`: the fake loreserver's `public` repositories, each with its description and
 /// default branch, no action and no pusher id.
 async fn public_list(
     Extract(fake): Extract<FakeGateway>,
     head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, "/lore/public/repositories/list".to_string(), &head, &body);
+    let status = record(&fake, "/lorehub/public/repositories/list".to_string(), &head, &body);
     let public_status = fake.state.lock().unwrap().public_status.clone();
     if let Some((status, text)) = status.or(public_status) {
         return (status, text).into_response();

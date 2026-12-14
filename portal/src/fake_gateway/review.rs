@@ -1,6 +1,6 @@
 //! The review user ops on the fake gateway, served from in-memory merge requests (`Reviews`): `POST
 //! /review/merge-requests/list` (`review.list`), `POST /review/merge-requests/open-counts` (`review.openCounts`, the
-//! caller reading the repositories of `lore.list`), `POST /review/merge-requests` (`review.create`) and `POST
+//! caller reading the repositories of `lorehub.list`), `POST /review/merge-requests` (`review.create`) and `POST
 //! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `users`.
 //! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
 //! in reviewapi's order and with its reason texts, a merge request of an `unreadable` repository not found, and the
@@ -33,7 +33,7 @@ pub(crate) struct Reviews {
     pub(crate) comments: BTreeMap<String, Vec<Value>>,
     /// The caller's viewed marks: (merge request id, file) to revision.
     pub(crate) viewed: BTreeMap<(String, String), String>,
-    /// Repositories of `lore.list` the caller cannot read: `review.openCounts` leaves them out.
+    /// Repositories of `lorehub.list` the caller cannot read: `review.openCounts` leaves them out.
     pub(crate) unreadable: Vec<String>,
     /// The answer every op on one merge request but `get` gives, when set.
     pub(crate) write_refusal: Option<(StatusCode, &'static str)>,

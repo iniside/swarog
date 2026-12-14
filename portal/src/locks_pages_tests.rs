@@ -1,5 +1,5 @@
 //! The repository locks page end to end over the fake issuer, the fake loreserver and the fake gateway: each filter and
-//! the `lore.locks` call it sends, the mine and stale filters applied to the page read only, the cursor and its links,
+//! the `lorehub.locks` call it sends, the mine and stale filters applied to the page read only, the cursor and its links,
 //! the locks-unknown state of a failed read, an unreadable repository, an owner without a handle and the stale badge.
 //! The my locks page: the merge request matched by repository and branch name with one `review.list` and one branch
 //! listing per repository, the locks-unknown state, a failed `review.list`, a failed branch listing, a cut
@@ -29,7 +29,7 @@ use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
 const REPO: &str = "0123456789abcdef0123456789abcdef";
-/// A repository the one `lore.list` page does not hold.
+/// A repository the one `lorehub.list` page does not hold.
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
 const BOB: &str = "user-bob";
 /// An owner id no user account has: lore sends no handle for it.
@@ -57,7 +57,7 @@ fn lock(path: &str, branch: &str, owner: (&str, &str), stale: bool) -> Value {
     })
 }
 
-/// `lock` (a `lore.locks` row) as loreserver holds it.
+/// `lock` (a `lorehub.locks` row) as loreserver holds it.
 fn in_lore(lock: &Value) -> HeldLock {
     let resource = crate::lore::locks::resource(branch_id(lock["branch"].as_str().unwrap()), lock["path"].as_str().unwrap());
     HeldLock { resource: Some(resource), owner: lock["owner_id"].as_str().unwrap().to_string(), locked_at: None }
@@ -72,7 +72,7 @@ fn bob() -> (&'static str, &'static str) {
 }
 
 /// The portal signed in as `USER_ID` over a fake loreserver holding repository `REPO`, named `game`, with branch
-/// `main`, and a gateway whose `lore.locks` pages `locks`.
+/// `main`, and a gateway whose `lorehub.locks` pages `locks`.
 async fn fixture(locks: Vec<Value>) -> Fixture {
     serve(locks, false).await
 }
@@ -172,9 +172,9 @@ impl Fixture {
         self.gateway.lore.state.lock().unwrap().locks.retain(|held| held.resource.as_ref().is_none_or(|resource| resource.description != path));
     }
 
-    /// The `lore.locks` calls the gateway took.
+    /// The `lorehub.locks` calls the gateway took.
     fn locks_calls(&self) -> Vec<Call> {
-        self.gateway.calls().into_iter().filter(|c| c.path == format!("/lore/repositories/{REPO}/locks/list")).collect()
+        self.gateway.calls().into_iter().filter(|c| c.path == format!("/lorehub/repositories/{REPO}/locks/list")).collect()
     }
 }
 
@@ -296,7 +296,7 @@ async fn a_repository_the_user_cannot_read_is_not_found() {
     let f = fixture(three()).await;
     f.gateway.state.lock().unwrap().locks_status = Some((StatusCode::NOT_FOUND, "no read".to_string()));
     let (status, page) = f.page(&format!("/r/{REPO}/locks")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "lore.locks answered NotFound: {page}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "lorehub.locks answered NotFound: {page}");
     assert!(!page.contains("Locks unknown"), "{page}");
 }
 
@@ -308,7 +308,7 @@ async fn a_signed_in_user_with_no_grant_on_a_public_repository_reads_its_locks_t
     rows(&page, &PATHS, &PATHS);
     let reads: Vec<_> =
         f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).map(|c| (c.path, c.bearer)).collect();
-    assert_eq!(reads, [(format!("/lore/public/repositories/{REPO_DENIED}/locks/list"), None)]);
+    assert_eq!(reads, [(format!("/lorehub/public/repositories/{REPO_DENIED}/locks/list"), None)]);
 }
 
 #[tokio::test]
@@ -322,9 +322,9 @@ async fn an_owner_without_a_handle_lore_users_leaves_out_shows_unknown_user_and_
     assert!(!page.contains("Bob#5678 (you)"), "{page}");
 }
 
-/// The `lore.users` calls the gateway took.
+/// The `lorehub.users` calls the gateway took.
 fn users_calls(f: &Fixture) -> Vec<Call> {
-    f.gateway.calls().into_iter().filter(|c| c.path == format!("/lore/repositories/{REPO}/users")).collect()
+    f.gateway.calls().into_iter().filter(|c| c.path == format!("/lorehub/repositories/{REPO}/users")).collect()
 }
 
 #[tokio::test]
@@ -339,7 +339,7 @@ async fn an_owner_without_a_handle_is_named_by_one_lore_users_call_for_the_unnam
     assert_eq!(page.matches("Operator#0007</span>").count(), 2, "{page}");
     assert!(!page.contains(&OPERATOR[..8]), "{page}");
     let calls = users_calls(&f);
-    assert_eq!(calls.len(), 1, "one lore.users call for the page");
+    assert_eq!(calls.len(), 1, "one lorehub.users call for the page");
     assert_eq!(calls[0].body, json!({ "ids": [OPERATOR] }), "only the owners lore sent no handle for, once each");
 }
 
@@ -451,7 +451,7 @@ async fn each_lock_shows_the_open_merge_request_from_its_branch_with_one_review_
     assert_eq!(page.matches(&numbered_link(&f, OTHER, &there, "Art work")).count(), 1, "{page}");
     assert!(page.contains("1 of your locks is stale."), "{page}");
     assert!(page.contains(&format!(r#"href="{}">art</a>"#, escaped(&format!("/r/{OTHER}")))), "{page}");
-    let locks = f.calls_to("/lore/my-locks/list");
+    let locks = f.calls_to("/lorehub/my-locks/list");
     assert_eq!(locks.len(), 2, "the page's read and the shell's count: {locks:?}");
     assert!(locks.iter().all(|call| call.body == json!({ "cursor": "", "limit": 100 })), "{locks:?}");
     let lists = f.calls_to("/review/merge-requests/list");
@@ -660,7 +660,7 @@ async fn the_next_link_carries_the_cursor_and_the_next_page_reads_from_it() {
     let (status, second) = f.page("/locks?cursor=2").await;
     assert_eq!(status, StatusCode::OK, "{second}");
     rows(&second, &["One.umap", "Two.umap", "Three.umap"], &["Three.umap"]);
-    assert!(f.calls_to("/lore/my-locks/list").iter().any(|call| call.body["cursor"] == "2"), "the second page read from the cursor");
+    assert!(f.calls_to("/lorehub/my-locks/list").iter().any(|call| call.body["cursor"] == "2"), "the second page read from the cursor");
     assert!(second.contains(&format!(r#"href="{}">First"#, escaped("/locks"))), "{second}");
 }
 
@@ -971,7 +971,7 @@ async fn the_retry_of_a_partial_page_after_a_release_does_not_repeat_its_banner(
     let (status, page) = f.page(&format!("/r/{REPO}/locks?filter=all&release=unavailable")).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("The lock could not be released right now."), "{page}");
-    assert!(page.contains("Some of this page could not be read"), "the lore.locks fallback is partial: {page}");
+    assert!(page.contains("Some of this page could not be read"), "the lorehub.locks fallback is partial: {page}");
     // Nothing was released on the Retry: it reloads the page without the outcome of the form.
     let retry = format!(
         r#"<form method="get" action="&#x2f;r&#x2f;{REPO}&#x2f;locks"><input type="hidden" name="filter" value="all"><button class="btn sm" type="submit">Retry</button></form>"#

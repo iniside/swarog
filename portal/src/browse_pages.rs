@@ -366,7 +366,7 @@ impl Opened<'_> {
 
     /// The bearer a gateway read for the page sends: `session`'s user's token, or none when the repository was
     /// opened with the anonymous client's token (no session, or one with no grant there), which makes the read the
-    /// public op (`lore.publicLocks`), since the user's own op answers NotFound there.
+    /// public op (`lorehub.publicLocks`), since the user's own op answers NotFound there.
     pub(crate) async fn bearer(&self, session: Option<&Session>) -> Option<String> {
         match session {
             Some(session) if !self.repo.opened_publicly() => Some(session.login.lock().await.access_token.clone()),
@@ -605,7 +605,7 @@ async fn file(
             (Err(_), None) => Some(Current::read(opened.repo.query(opened.branch.id.clone(), Some(&path)), HashMap::new()).await),
             _ => None,
         };
-        // One `lore.users` read names the author and the holders of other users' locks.
+        // One `lorehub.users` read names the author and the holders of other users' locks.
         let viewer = session.as_deref().map(|s| s.user_id.as_str());
         let holders = current.iter().flatten().flat_map(|current| current.locks.iter().map(|held| held.owner.as_str()));
         let holders = holders.filter(|owner| viewer.is_none_or(|id| !owned_by(owner, id)));
@@ -765,13 +765,13 @@ async fn content_of(
     }
 }
 
-/// The most `lore.locks` pages the file page reads looking for its file's lock.
+/// The most `lorehub.locks` pages the file page reads looking for its file's lock.
 const LOCK_PAGES: usize = 10;
 
 /// The locks on the file page's path loreserver's `Query` answered within [`COUNT_BUDGET`] (`current`), on the branch
 /// the page of `opened` reads, so a lock taken or released from the page shows right after its redirect; their
-/// holders named by the page's one `lore.users` read (`names`), a holder it did not name left unnamed ("Locked"),
-/// never shown by id. When `Query` fails or runs late the page walks `lore.locks` ([`file_locks`]) instead, which
+/// holders named by the page's one `lorehub.users` read (`names`), a holder it did not name left unnamed ("Locked"),
+/// never shown by id. When `Query` fails or runs late the page walks `lorehub.locks` ([`file_locks`]) instead, which
 /// lags a lock or a release until the bridge reconciles.
 fn queried_locks(opened: &Opened<'_>, current: &Current, names: &crate::views::Names) -> Vec<Lock> {
     let held = current.locks.iter().filter_map(|held| {
@@ -790,7 +790,7 @@ fn queried_locks(opened: &Opened<'_>, current: &Current, names: &crate::views::N
     held.collect()
 }
 
-/// The locks on `path` on the branch the page of `opened` reads, read from `lore.locks` with [`Opened::bearer`];
+/// The locks on `path` on the branch the page of `opened` reads, read from `lorehub.locks` with [`Opened::bearer`];
 /// `None` when the read failed or did not reach the last page.
 async fn file_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Session>, path: &str) -> Option<Vec<Lock>> {
     let token = opened.bearer(session).await;
@@ -811,7 +811,7 @@ async fn file_locks(portal: &Portal, opened: &Opened<'_>, session: Option<&Sessi
         }
         cursor = page.next;
     }
-    tracing::warn!("lore.locks held more than {LOCK_PAGES} pages; the lock of {path:?} is unknown");
+    tracing::warn!("lorehub.locks held more than {LOCK_PAGES} pages; the lock of {path:?} is unknown");
     None
 }
 

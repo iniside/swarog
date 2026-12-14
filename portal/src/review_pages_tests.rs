@@ -1,6 +1,6 @@
 //! The merge request lists end to end over the fake issuer, the fake loreserver and the fake gateway: each state tab
 //! and filter of the cross-repository list with the `review.list` filters it sends, the tab and filter counts,
-//! repository names from the one `lore.list` page, a repository's own list and its tab count, the cursor and its Older
+//! repository names from the one `lorehub.list` page, a repository's own list and its tab count, the cursor and its Older
 //! and Newer links, the Recently merged panel, side reads that fail or outlast their budget, the sidebar's Merge
 //! requests section, the retry page when `review.list` is unavailable, a query that names nothing known, the
 //! sign-in redirect, the Branches page's Merge request column and buttons (left out past the budget, no "none" past one
@@ -32,7 +32,7 @@ use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
 const REPO: &str = "0123456789abcdef0123456789abcdef";
-/// A repository the one `lore.list` page does not hold.
+/// A repository the one `lorehub.list` page does not hold.
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
 const BOB: &str = "user-bob";
 
@@ -224,7 +224,7 @@ async fn a_cross_row_names_its_repository_from_the_one_list_page_or_shows_unknow
     assert!(page.contains(r#"<span class="mono">unknown repository</span> · "#), "{page}");
     assert!(!page.contains(&format!(r#"<span class="mono">{OTHER}</span> · "#)), "a repository past the page never shows its id: {page}");
     assert!(!page.contains(&format!(r#"<span class="mono">{REPO}</span> · "#)), "{page}");
-    let names: Vec<Call> = f.gateway.calls().into_iter().filter(|c| c.path == "/lore/repositories/list").collect();
+    let names: Vec<Call> = f.gateway.calls().into_iter().filter(|c| c.path == "/lorehub/repositories/list").collect();
     assert_eq!(names.len(), 1, "{names:?}");
     assert_eq!(names[0].body["limit"], 100, "{names:?}");
     assert!(page.contains("Across the 1 repository you can read"), "{page}");

@@ -19,7 +19,7 @@ pub(crate) const UNKNOWN_REPOSITORY: &str = "unknown repository";
 /// The most by-id name reads [`Names::complete`] runs at once.
 const NAME_READS_AT_ONCE: usize = 8;
 
-/// The repository names the first `lore.list` page holds, by id, and whether the list goes on past it.
+/// The repository names the first `lorehub.list` page holds, by id, and whether the list goes on past it.
 #[derive(Default)]
 pub(crate) struct Names {
     pub(crate) by_id: HashMap<String, String>,

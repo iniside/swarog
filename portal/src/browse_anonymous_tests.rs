@@ -2,7 +2,7 @@
 //! public repository read with the anonymous token, a private one not found, the signed-in fallback,
 //! the browse pages behind `/login` when no anonymous client is configured, a failing anonymous
 //! client under a signed-in user and under a visitor, the anonymous limit and the 60 s life of a
-//! cached anonymous token; the file page's lock read with `lore.publicLocks` when the page holds the
+//! cached anonymous token; the file page's lock read with `lorehub.publicLocks` when the page holds the
 //! anonymous token.
 
 use std::net::SocketAddr;
@@ -50,7 +50,7 @@ fn repository(hex: &str, name: &str) -> Repository {
     Repository { id: Bytes::from(id), name: name.to_string(), default_branch_name, ..Default::default() }
 }
 
-/// The user lists `SHARED` and `PRIVATE`; `lore.publicList` lists `SHARED` and `PUBLIC_ONLY`.
+/// The user lists `SHARED` and `PRIVATE`; `lorehub.publicList` lists `SHARED` and `PUBLIC_ONLY`.
 fn lore() -> FakeLore {
     let fake = FakeLore::default();
     let mut state = fake.state.lock().unwrap();
@@ -123,7 +123,7 @@ async fn an_anonymous_visitor_lists_only_the_public_repositories() {
     assert_eq!(body.matches(r#"<td style="text-align: right"><span class="dim">—</span></td><td style="text-align: right">"#).count(), 2, "{body}");
     let calls = gateway.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!(calls[0].path, "/lore/public/repositories/list");
+    assert_eq!(calls[0].path, "/lorehub/public/repositories/list");
     assert!(calls[0].api_key.is_some() && calls[0].bearer.is_none(), "{calls:?}");
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
     assert_eq!(issuer.anonymous(), 0, "listing mints no anonymous token");
@@ -202,7 +202,7 @@ async fn without_query_an_anonymous_file_page_reads_its_lock_through_lore_public
     let (status, body) = page(&app, &format!("/r/{SHARED}/blob/hero.psd"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Locked by marta.k"), "{body}");
-    assert_eq!(lock_reads(&gateway), [(format!("/lore/public/repositories/{SHARED}/locks/list"), None)]);
+    assert_eq!(lock_reads(&gateway), [(format!("/lorehub/public/repositories/{SHARED}/locks/list"), None)]);
 }
 
 #[tokio::test]
@@ -216,17 +216,17 @@ async fn without_query_a_signed_in_file_page_opened_with_the_anonymous_token_rea
     let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}/blob/hero.psd"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Locked by marta.k"), "{body}");
-    assert_eq!(lock_reads(&gateway), [(format!("/lore/public/repositories/{PUBLIC_ONLY}/locks/list"), None)]);
+    assert_eq!(lock_reads(&gateway), [(format!("/lorehub/public/repositories/{PUBLIC_ONLY}/locks/list"), None)]);
 
-    // A repository the user holds is opened with the user's own token, so its lock is lore.locks'.
+    // A repository the user holds is opened with the user's own token, so its lock is lorehub.locks'.
     let (status, _) = page(&app, &format!("/r/{PRIVATE}/blob/hero.psd"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK);
     let reads = lock_reads(&gateway);
     let bearer = reads.get(1).and_then(|(_, bearer)| bearer.clone()).filter(|b| b.starts_with("Bearer "));
     assert!(bearer.is_some(), "{reads:?}");
     assert_eq!(reads, [
-        (format!("/lore/public/repositories/{PUBLIC_ONLY}/locks/list"), None),
-        (format!("/lore/repositories/{PRIVATE}/locks/list"), bearer),
+        (format!("/lorehub/public/repositories/{PUBLIC_ONLY}/locks/list"), None),
+        (format!("/lorehub/repositories/{PRIVATE}/locks/list"), bearer),
     ]);
 }
 
@@ -242,7 +242,7 @@ async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_
     assert!(body.contains("Not locked") && !body.contains("/locks/lock") && !body.contains("read access"), "{body}");
     assert!(!body.contains("Lock it before you edit"), "{body}");
 
-    // Query answers another user's lock; the anonymous token reads no `lore.users`, so the holder goes unnamed.
+    // Query answers another user's lock; the anonymous token reads no `lorehub.users`, so the holder goes unnamed.
     let resource = crate::lore::locks::resource(Bytes::from_static(b"main-id"), "hero.psd");
     let held = lore_wire::urc::lock::Lock { resource: Some(resource), owner: "user-bob-0123".to_string(), locked_at: None };
     fake.state.lock().unwrap().locks = vec![held];
@@ -341,7 +341,7 @@ async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_reposi
     assert!(!body.contains("<th>Visibility</th>"), "{body}");
     assert!(body.contains(crate::browse_pages::tests::STALE), "the public part left out is partial: {body}");
     let paths: Vec<_> = gateway.calls().into_iter().map(|c| c.path).collect();
-    assert!(paths.contains(&"/lore/public/repositories/list".to_string()), "{paths:?}");
+    assert!(paths.contains(&"/lorehub/public/repositories/list".to_string()), "{paths:?}");
     let (status, body) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let read = bearers(&fake, "BranchList");

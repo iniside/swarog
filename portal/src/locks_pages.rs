@@ -1,10 +1,10 @@
-//! The repository locks page `/r/{id}/locks`, behind a signed-in session: one `lore.locks` page over every branch,
+//! The repository locks page `/r/{id}/locks`, behind a signed-in session: one `lorehub.locks` page over every branch,
 //! oldest first, filtered to all, the user's own or the stale locks of that page, and to one holder. A read that fails,
 //! other than a repository the user may not read, leaves the page saying the locks are unknown, never that there are
 //! none. The rows are kept to the locks loreserver's `Query` answers, which also gives the All and Mine counts and
-//! the holders; when it fails the page is the `lore.locks` page alone.
+//! the holders; when it fails the page is the `lorehub.locks` page alone.
 //!
-//! The my locks page `/locks`: one `lore.myLocks` page of the user's locks across the repositories they read, each
+//! The my locks page `/locks`: one `lorehub.myLocks` page of the user's locks across the repositories they read, each
 //! with the user's open merge request from its branch, matched by repository and branch name, kept to the locks
 //! `Query` answers in each repository. Both pages release a lock through [`crate::lock_release`].
 
@@ -334,7 +334,7 @@ struct MyLocksPage {
     user: Option<User>,
     nav: &'static str,
     /// The subtitle's "N repositories you can read" ("1000+" past [`crate::lore::LISTING_CAP`]); none when
-    /// `lore.list` failed or outlasted [`COUNT_BUDGET`].
+    /// `lorehub.list` failed or outlasted [`COUNT_BUDGET`].
     repositories: Option<String>,
     /// None when the locks could not be read.
     rows: Option<Vec<MyRow>>,
@@ -421,7 +421,7 @@ impl OpenMergeRequests {
     }
 }
 
-/// How many repositories the user whose access token is `token` reads, from one `lore.list` read under
+/// How many repositories the user whose access token is `token` reads, from one `lorehub.list` read under
 /// [`COUNT_BUDGET`]; none when it fails or runs late, never a wrong number, and the page is marked partial.
 async fn readable_repositories(portal: &Portal, token: &str) -> Option<String> {
     let listing = read_budget::within(COUNT_BUDGET, "the repositories a user reads", portal.gateway.repositories(token)).await?;

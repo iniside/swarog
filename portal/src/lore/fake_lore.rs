@@ -56,7 +56,7 @@ pub(crate) struct State {
     /// The signed-in user's repositories: `RepositoryGet` answers them.
     pub(crate) repositories: Vec<Repository>,
     /// The public repositories: `RepositoryGet` answers them too, and the fake gateway's
-    /// `lore.publicList` lists them.
+    /// `lorehub.publicList` lists them.
     pub(crate) public: Vec<Repository>,
     pub(crate) branches: Vec<Branch>,
     pub(crate) tree: Vec<thin::RevisionTreeResponse>,

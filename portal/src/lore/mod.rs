@@ -113,7 +113,7 @@ impl RepositoryId {
     }
 }
 
-/// A repository the caller may read, as `lore.list` or `lore.publicList` answered it; a row whose
+/// A repository the caller may read, as `lorehub.list` or `lorehub.publicList` answered it; a row whose
 /// description and default branch lore does not keep (a CLI or admin create) has them empty until
 /// `RepositoryGet` fills them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +124,7 @@ pub(crate) struct ListedRepository {
     pub(crate) default_branch: String,
     /// The anonymous client may read it too (its row says Public).
     pub(crate) public: bool,
-    /// The caller's lore actions there as `lore.list` answered them; empty on a row only the public
+    /// The caller's lore actions there as `lorehub.list` answered them; empty on a row only the public
     /// list or a repository's own record named.
     pub(crate) actions: Vec<String>,
     /// When lore last heard a push there, RFC3339 in UTC.
@@ -141,12 +141,12 @@ impl ListedRepository {
         self.actions.iter().any(|action| action == "admin" || action == "owner")
     }
 
-    /// Whether the caller holds `owner` there: `lore.delete` needs it, so the danger zone is theirs.
+    /// Whether the caller holds `owner` there: `lorehub.delete` needs it, so the danger zone is theirs.
     pub(crate) fn owns(&self) -> bool {
         self.actions.iter().any(|action| action == "owner")
     }
 
-    /// Whether the caller holds `set-protected` there: `lore.protect` needs it, so the Branch
+    /// Whether the caller holds `set-protected` there: `lorehub.protect` needs it, so the Branch
     /// protection panel is theirs.
     pub(crate) fn protects(&self) -> bool {
         self.actions.iter().any(|action| action == "set-protected")

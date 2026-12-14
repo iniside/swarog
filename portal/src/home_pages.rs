@@ -62,7 +62,7 @@ struct HomePage {
     title: &'static str,
     user: Option<User>,
     nav: &'static str,
-    /// "6 repositories" of the one `lore.list` page read; none when it failed.
+    /// "6 repositories" of the one `lorehub.list` page read; none when it failed.
     readable: Option<String>,
     review: Option<Panel>,
     mine: Option<Panel>,

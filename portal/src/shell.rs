@@ -30,7 +30,7 @@ pub(crate) struct ShellCounts {
     pub(crate) review: Option<String>,
     /// The user's own open merge requests (`review.list` with `author_id`).
     pub(crate) mine: Option<String>,
-    /// The locks the user holds (`lore.myLocks`).
+    /// The locks the user holds (`lorehub.myLocks`).
     pub(crate) locks: Option<String>,
 }
 

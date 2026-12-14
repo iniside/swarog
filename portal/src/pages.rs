@@ -679,7 +679,7 @@ impl LockView {
 /// The lock on the file at `path` among `held`, read only; `None` held list means it could not be read.
 /// Lore locks a file by its path (lore-revision `lock::util::assemble_resource_for_path`), never by
 /// its content. "mine" compares the owner with `user_id`, the session's, never with a handle; the
-/// owner shown is the handle alone, never the id (`lore.publicLocks` answers none).
+/// owner shown is the handle alone, never the id (`lorehub.publicLocks` answers none).
 pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, user_id: Option<&str>, now_ms: u64) -> LockView {
     let Some(held) = held else {
         return LockView { state: "unknown", owner: String::new(), since: None, forms: None };

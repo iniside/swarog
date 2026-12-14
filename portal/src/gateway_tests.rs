@@ -1,4 +1,4 @@
-//! The gateway op client against a fake gateway: the headers every call sends, `lore.list` paged to
+//! The gateway op client against a fake gateway: the headers every call sends, `lorehub.list` paged to
 //! the end, each review op's request and the state it leaves, each refusing status as its error, and no secret in an
 //! error's text.
 
@@ -49,7 +49,7 @@ async fn the_list_sends_the_api_key_and_the_bearer_on_every_page_and_reads_to_th
     let calls = fake.calls();
     assert_eq!(calls.len(), 2, "{calls:?}");
     for call in &calls {
-        assert_eq!(call.path, "/lore/repositories/list");
+        assert_eq!(call.path, "/lorehub/repositories/list");
         assert_eq!(call.api_key.as_deref(), Some(API_KEY));
         assert_eq!(call.bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()));
         assert_eq!(call.body["limit"], 100);
@@ -100,7 +100,7 @@ async fn the_public_list_sends_the_api_key_alone_on_every_page_and_marks_every_r
     let calls = fake.calls();
     assert_eq!(calls.len(), 2, "{calls:?}");
     for call in &calls {
-        assert_eq!(call.path, "/lore/public/repositories/list");
+        assert_eq!(call.path, "/lorehub/public/repositories/list");
         assert_eq!(call.api_key.as_deref(), Some(API_KEY));
         assert_eq!(call.bearer, None);
         assert_eq!(call.body["limit"], 100);
@@ -389,7 +389,7 @@ async fn my_locks_sends_the_bearer_once_with_its_cursor_and_limit_and_pages_the_
     let calls = fake.calls();
     assert_eq!(calls.len(), 2, "{calls:?}");
     for (call, cursor) in calls.iter().zip(["", "1"]) {
-        assert_eq!(call.path, "/lore/my-locks/list");
+        assert_eq!(call.path, "/lorehub/my-locks/list");
         assert_eq!(call.api_key.as_deref(), Some(API_KEY));
         assert_eq!(call.bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()));
         assert_eq!(call.body, json!({ "cursor": cursor, "limit": 1 }));
@@ -516,7 +516,7 @@ async fn the_inbox_answers_the_rules_the_module_keeps_as_their_errors() {
     assert_eq!(read.unread, 2);
 }
 
-/// Each inbox op and `lore.myLocks` called once, its answer dropped.
+/// Each inbox op and `lorehub.myLocks` called once, its answer dropped.
 async fn every_inbox_op(gateway: &Gateway) -> Vec<(&'static str, Result<(), OpError>)> {
     let inbox = gateway.inbox(BEARER);
     let all = InboxFilter::default();

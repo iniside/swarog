@@ -15,7 +15,7 @@ use crate::lore::history::{Count, LinkChange};
 use crate::lore::{Listing, RepositoryId};
 use crate::views::Views;
 
-/// The fixtures' authors, each named by `lore.users` as its id.
+/// The fixtures' authors, each named by `lorehub.users` as its id.
 static AUTHORS: std::sync::LazyLock<Names> =
     std::sync::LazyLock::new(|| Names::answered(&[("diego.r", "diego.r"), ("marta.k", "marta.k"), ("aiko", "aiko")]));
 

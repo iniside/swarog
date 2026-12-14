@@ -1,6 +1,6 @@
 //! The file asset page's lockbox end to end over the fake issuer, gateway and loreserver: the lock state read from
-//! loreserver's `Query` (a lock taken or released from the page shows right after the redirect, though `lore.locks`
-//! still lags), `lore.locks` as the fallback when `Query` fails or runs late, the Lock form for a writer on an unlocked
+//! loreserver's `Query` (a lock taken or released from the page shows right after the redirect, though `lorehub.locks`
+//! still lags), `lorehub.locks` as the fallback when `Query` fails or runs late, the Lock form for a writer on an unlocked
 //! file and none for a reader, Release for the holder and for an admin on another user's lock, the refused banners,
 //! and the CSRF check and the page a form goes back to.
 
@@ -105,7 +105,7 @@ impl Fixture {
         self.fake.state.lock().unwrap().refuse_method = Some((method, code));
     }
 
-    /// `lore.locks` lists the caller's lock on `hero.psd`.
+    /// `lorehub.locks` lists the caller's lock on `hero.psd`.
     fn bridged_mine(&self) {
         self.gateway.state.lock().unwrap().locks = vec![json!({
             "repository": REPO,
@@ -139,7 +139,7 @@ async fn a_writer_locks_an_unlocked_file_sees_it_locked_right_after_the_redirect
     let (status, location) = f.post(&format!("/r/{REPO}/locks/lock"), &f.form(&file())).await;
     assert_eq!((status, location.as_str()), (StatusCode::SEE_OTHER, file().as_str()));
     assert_eq!(f.holders(), [USER_ID]);
-    // `lore.locks` lists no lock yet: the page reads loreserver.
+    // `lorehub.locks` lists no lock yet: the page reads loreserver.
     let body = f.page(&location).await;
     assert!(body.contains("Locked by you") && body.contains("lockbox mine"), "{body}");
     assert!(body.contains(&form_tag("release")) && !body.contains(&form_tag("lock")), "{body}");
@@ -173,7 +173,7 @@ async fn another_users_lock_offers_release_to_an_admin_with_write_alone() {
         let body = f.page(&file()).await;
         assert!(body.contains("lockbox other") && body.contains("Locked by bob.k"), "{body}");
         let users = f.gateway.calls().into_iter().filter(|call| call.path.ends_with("/users")).count();
-        assert_eq!(users, 1, "the author and the holder are named by one lore.users read");
+        assert_eq!(users, 1, "the author and the holder are named by one lorehub.users read");
         assert_eq!(body.contains(&form_tag("release")), release, "{actions:?}: {body}");
         assert!(!body.contains(&form_tag("lock")), "{body}");
     }
@@ -257,7 +257,7 @@ async fn a_failed_or_late_query_falls_back_to_lore_locks() {
     f.refuse("Query", tonic::Code::Unavailable);
     let body = f.page(&file()).await;
     assert!(body.contains("Locked by you") && body.contains(&form_tag("release")), "{body}");
-    // The lore.locks copy may lag loreserver: the page says so and offers a Retry of the same page.
+    // The lorehub.locks copy may lag loreserver: the page says so and offers a Retry of the same page.
     assert!(body.contains(STALE) && body.contains(&retry_button(&file())), "{body}");
     f.fake.state.lock().unwrap().refuse_method = None;
     f.fake.state.lock().unwrap().late_query = Some(LATE_QUERY);

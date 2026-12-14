@@ -62,7 +62,7 @@ struct Fixture {
     _issuer: FakeIssuer,
 }
 
-/// The portal over the fakes, a session signed in there, and the gateway, whose `lore.list`
+/// The portal over the fakes, a session signed in there, and the gateway, whose `lorehub.list`
 /// answers `actions` on every repository.
 async fn fixture(actions: &[&str]) -> Fixture {
     fixture_with(actions, None).await
@@ -133,7 +133,7 @@ impl Fixture {
         format!("csrf={}&{form}", self.session.csrf)
     }
 
-    /// The calls the gateway took, `lore.list`, `lore.publicList`, `lore.members` and `review.list` left out.
+    /// The calls the gateway took, `lorehub.list`, `lorehub.publicList`, `lorehub.members` and `review.list` left out.
     fn writes(&self) -> Vec<crate::fake_gateway::Call> {
         let read = |c: &crate::fake_gateway::Call| {
             c.path.ends_with("/repositories/list")
@@ -144,12 +144,12 @@ impl Fixture {
         self.gateway.calls().into_iter().filter(|c| !read(c)).collect()
     }
 
-    /// The `lore.members` calls the gateway took.
+    /// The `lorehub.members` calls the gateway took.
     fn member_lists(&self) -> usize {
         self.gateway.calls().iter().filter(|c| c.path.ends_with("/members/list")).count()
     }
 
-    /// Sets `lore.members` to the signed-in user as `admin`, `jonas.l` as `creator` and `elena.p`
+    /// Sets `lorehub.members` to the signed-in user as `admin`, `jonas.l` as `creator` and `elena.p`
     /// as `lead`, the caller able to give viewer, developer, lead and admin.
     fn members(&self) {
         self.gateway.state.lock().unwrap().members = Some(serde_json::json!({
@@ -217,7 +217,7 @@ async fn a_create_calls_the_op_as_the_user_and_goes_to_the_new_repository() {
     assert_eq!(location(&response), format!("/r/{CREATED_ID}"));
     let writes = f.writes();
     assert_eq!(writes.len(), 1, "{writes:?}");
-    assert_eq!(writes[0].path, "/lore/repositories");
+    assert_eq!(writes[0].path, "/lorehub/repositories");
     assert_eq!(writes[0].body, serde_json::json!({ "name": "game2", "description": "the second", "public": true }));
     let bearer = f.session.login.lock().await.access_token.clone();
     assert_eq!(writes[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));
@@ -363,7 +363,7 @@ async fn a_delete_calls_the_op_with_the_typed_name_and_goes_back_to_the_list() {
     assert_eq!(location(&response), "/repositories");
     let writes = f.writes();
     assert_eq!(writes.len(), 1, "{writes:?}");
-    assert_eq!(writes[0].path, format!("/lore/repositories/{REPO}/delete"));
+    assert_eq!(writes[0].path, format!("/lorehub/repositories/{REPO}/delete"));
     assert_eq!(writes[0].body, serde_json::json!({ "confirm_name": "game" }));
 }
 
@@ -450,7 +450,7 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
     assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 3 + 2, "{page}");
     let lists: Vec<_> = f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/members/list")).collect();
     assert_eq!(lists.len(), 1, "{lists:?}");
-    assert_eq!(lists[0].path, format!("/lore/repositories/{REPO}/members/list"));
+    assert_eq!(lists[0].path, format!("/lorehub/repositories/{REPO}/members/list"));
     let bearer = f.session.login.lock().await.access_token.clone();
     assert_eq!(lists[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));
 }
@@ -514,7 +514,7 @@ async fn each_member_write_calls_its_op_as_the_user_and_goes_back_to_the_setting
         assert_eq!(location(&response), format!("/r/{REPO}/settings"));
         let writes = f.writes();
         assert_eq!(writes.len(), 1, "{writes:?}");
-        assert_eq!(writes[0].path, format!("/lore/repositories/{REPO}/{path}"));
+        assert_eq!(writes[0].path, format!("/lorehub/repositories/{REPO}/{path}"));
         assert_eq!(writes[0].body, sent, "{path}");
         let bearer = f.session.login.lock().await.access_token.clone();
         assert_eq!(writes[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));
@@ -774,7 +774,7 @@ async fn protect_unprotect_and_set_visibility_call_their_op_as_the_user_and_go_b
         assert_eq!(location(&response), format!("/r/{REPO}/settings"));
         let writes = f.writes();
         assert_eq!(writes.len(), 1, "{writes:?}");
-        assert_eq!(writes[0].path, format!("/lore/repositories/{REPO}/{path}"));
+        assert_eq!(writes[0].path, format!("/lorehub/repositories/{REPO}/{path}"));
         assert_eq!(writes[0].body, sent, "{path} {form}");
         let bearer = f.session.login.lock().await.access_token.clone();
         assert_eq!(writes[0].bearer.as_deref(), Some(format!("Bearer {bearer}").as_str()));

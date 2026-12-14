@@ -1,7 +1,7 @@
 //! The repository management routes, every one behind a signed-in session: the New repository page
-//! and its create (`lore.create`), a repository's Settings tab with its members (`lore.members`,
-//! `lore.addMember`, `lore.changeMember`, `lore.removeMember`), its branch protection (`lore.protect`),
-//! its visibility (`lore.setVisibility`) and its delete (`lore.delete`). Each
+//! and its create (`lorehub.create`), a repository's Settings tab with its members (`lorehub.members`,
+//! `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`), its branch protection (`lorehub.protect`),
+//! its visibility (`lorehub.setVisibility`) and its delete (`lorehub.delete`). Each
 //! POST carries the session's CSRF token, checked before anything is read or called; every rule is
 //! the op's, the page only renders its answer.
 
@@ -77,10 +77,10 @@ struct SettingsPage {
     user: Option<User>,
     repo: RepoView,
     tab: &'static str,
-    /// The caller holds `owner` there, which `lore.delete` needs: the danger zone is drawn.
+    /// The caller holds `owner` there, which `lorehub.delete` needs: the danger zone is drawn.
     owns: bool,
     members: Vec<MemberRow>,
-    /// The roles the caller may give, as `lore.members` answered them.
+    /// The roles the caller may give, as `lorehub.members` answered them.
     grantable: Vec<String>,
     /// The banner of a refused change or remove.
     member_banner: Option<Banner>,
@@ -90,14 +90,14 @@ struct SettingsPage {
     add_handle: String,
     /// The role the add form selects.
     add_role: String,
-    /// The caller holds `set-protected` there, which `lore.protect` needs: the Branch protection
+    /// The caller holds `set-protected` there, which `lorehub.protect` needs: the Branch protection
     /// panel is drawn.
     protects: bool,
     /// The banner of a refused protect or unprotect.
     protect_banner: Option<Banner>,
     /// The branch the protection form was sent with.
     branch: String,
-    /// The caller holds `owner` there, which `lore.setVisibility` needs, and the page knows the
+    /// The caller holds `owner` there, which `lorehub.setVisibility` needs, and the page knows the
     /// visibility (`Opened::visibility_known`): the Visibility panel is drawn.
     visibility: bool,
     /// The anonymous client's list names the repository: the visibility the panel shows and its
@@ -288,7 +288,7 @@ async fn create(
     let token = session.login.lock().await.access_token.clone();
     let (status, banner) = match portal.gateway.create(&token, &form.name, &form.description, public).await {
         Ok(created) if RepositoryId::parse(&created.id).is_none() => {
-            let error = BrowseError::Failed(format!("lore.create answered the id {:?}", created.id));
+            let error = BrowseError::Failed(format!("lorehub.create answered the id {:?}", created.id));
             return failed(&portal, Some(&session), &error).await;
         }
         Ok(created) if !public || created.visibility == Visibility::Public => {

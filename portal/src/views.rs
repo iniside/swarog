@@ -92,13 +92,13 @@ pub(crate) fn initials(name: &str) -> String {
         .collect()
 }
 
-/// The most ids one `lore.users` call names, the op's own bound: an id past it shows as [`UNKNOWN_USER`].
+/// The most ids one `lorehub.users` call names, the op's own bound: an id past it shows as [`UNKNOWN_USER`].
 pub(crate) const USERS_CAP: usize = 256;
 
-/// What a page shows for an account `lore.users` did not name: never the id, nor any part of it.
+/// What a page shows for an account `lorehub.users` did not name: never the id, nor any part of it.
 pub(crate) const UNKNOWN_USER: &str = "unknown user";
 
-/// Where one page reads the account names of the user ids it shows: `lore.users` on `repository`, as the user
+/// Where one page reads the account names of the user ids it shows: `lorehub.users` on `repository`, as the user
 /// whose access token is `bearer`. None when the page was opened with the anonymous client's token: the op takes a
 /// user's token, so no call is made.
 pub(crate) struct Accounts<'a> {
@@ -108,7 +108,7 @@ pub(crate) struct Accounts<'a> {
 }
 
 impl Accounts<'_> {
-    /// The names of `ids`: one `lore.users` call for their distinct non-empty ones, the first [`USERS_CAP`]. With no
+    /// The names of `ids`: one `lorehub.users` call for their distinct non-empty ones, the first [`USERS_CAP`]. With no
     /// bearer or no id there is no call; a failed call names no one and marks the page partial, never failing it.
     pub(crate) async fn names<'i>(&self, ids: impl IntoIterator<Item = &'i str>) -> Names {
         let ids: BTreeSet<&str> = ids.into_iter().filter(|id| !id.is_empty()).collect();
@@ -126,7 +126,7 @@ impl Accounts<'_> {
     }
 }
 
-/// Account handles by user id, as one `lore.users` call answered.
+/// Account handles by user id, as one `lorehub.users` call answered.
 #[derive(Default)]
 pub(crate) struct Names(HashMap<String, String>);
 
@@ -145,7 +145,7 @@ impl Names {
 
 #[cfg(test)]
 impl Names {
-    /// The names one `lore.users` call answered with `pairs` of user id and handle.
+    /// The names one `lorehub.users` call answered with `pairs` of user id and handle.
     pub(crate) fn answered(pairs: &[(&str, &str)]) -> Self {
         Names(pairs.iter().map(|(id, handle)| (id.to_string(), handle.to_string())).collect())
     }

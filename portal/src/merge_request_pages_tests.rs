@@ -561,7 +561,7 @@ async fn an_open_merge_request_with_a_whole_diff_and_no_conflicts_is_ready_with_
     }
     assert!(f.lore_calls().contains(&"RevisionDiff"), "the box reads the diff: {:?}", f.lore_calls());
     let locks = f.lock_calls();
-    assert_eq!(locks.len(), 1, "one lore.locks page: {locks:?}");
+    assert_eq!(locks.len(), 1, "one lorehub.locks page: {locks:?}");
     assert_eq!(locks[0]["branch"], "feature/mine", "the locks of the source branch");
 }
 
@@ -941,7 +941,7 @@ pub(crate) fn assert_numbered(body: &str, title: &str, number: i64) {
 }
 
 impl Fixture {
-    /// Every revision of the fake's graph authored by the user `BOB`; `lore.users` names him `BOB_HANDLE` when
+    /// Every revision of the fake's graph authored by the user `BOB`; `lorehub.users` names him `BOB_HANDLE` when
     /// `named`, else leaves him out.
     pub(crate) fn authored_by_bob(&self, named: bool) {
         for revision in self.lore.state.lock().unwrap().graph.values_mut() {
@@ -953,10 +953,10 @@ impl Fixture {
         }
     }
 
-    /// The `lore.users` calls the gateway took: each has to ask for `BOB` alone, with the session's token.
+    /// The `lorehub.users` calls the gateway took: each has to ask for `BOB` alone, with the session's token.
     pub(crate) fn users_calls(&self) -> usize {
         let calls: Vec<_> =
-            self.gateway.calls().into_iter().filter(|c| c.path == format!("/lore/repositories/{REPO}/users")).collect();
+            self.gateway.calls().into_iter().filter(|c| c.path == format!("/lorehub/repositories/{REPO}/users")).collect();
         for call in &calls {
             assert_eq!(call.body, json!({ "ids": [BOB] }), "the page's distinct ids");
             assert!(call.bearer.as_deref().is_some_and(|b| b.starts_with("Bearer ")), "the session's token");
@@ -1009,8 +1009,8 @@ async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_as_unk
         let shown = if named { BOB_HANDLE } else { crate::views::UNKNOWN_USER };
         let rows = &body[body.find(">Change 5</a>").expect("the revision rows")..];
         assert!(rows.contains(shown) && !rows.contains(&BOB[..8]), "{named} {failing}: {rows}");
-        assert_eq!(body.contains(crate::browse_pages::tests::STALE), failing, "only a failed lore.users call marks the page: {named}: {body}");
-        assert_eq!(f.users_calls(), 1, "one lore.users call for the page");
+        assert_eq!(body.contains(crate::browse_pages::tests::STALE), failing, "only a failed lorehub.users call marks the page: {named}: {body}");
+        assert_eq!(f.users_calls(), 1, "one lorehub.users call for the page");
     }
 }
 
@@ -1456,7 +1456,7 @@ async fn a_name_past_the_first_page_lore_does_not_find_is_unknown_and_the_page_i
     assert!(!body.contains(crate::browse_pages::tests::STALE), "not found is an answer, no banner Retry could clear: {body}");
 }
 
-/// [`fixture`] whose first `lore.list` page of names holds `OTHER` alone, with `REPO` past it.
+/// [`fixture`] whose first `lorehub.list` page of names holds `OTHER` alone, with `REPO` past it.
 pub(crate) async fn past_the_first_page_of_names() -> Fixture {
     let f = fixture().await;
     {

@@ -1,5 +1,5 @@
-//! The Lore calls of a page: the signed-in user's repositories from `lore.list` through the gateway
-//! with the login access token, the public ones from `lore.publicList` with the API key alone,
+//! The Lore calls of a page: the signed-in user's repositories from `lorehub.list` through the gateway
+//! with the login access token, the public ones from `lorehub.publicList` with the API key alone,
 //! every call on one repository with a token of that repository alone (D4): the
 //! session's exchanged one, else the anonymous client's. A repository neither may read
 //! gets no token, so loreserver is never asked about it. Every failure is one of the pages D6 names.
@@ -85,8 +85,8 @@ pub(crate) struct Repositories {
     pub(crate) visibility_known: bool,
 }
 
-/// The repositories the session's user may read (none without a session), listed by `lore.list`
-/// with the login access token, merged with the public ones `lore.publicList` lists. A signed-in
+/// The repositories the session's user may read (none without a session), listed by `lorehub.list`
+/// with the login access token, merged with the public ones `lorehub.publicList` lists. A signed-in
 /// user whose public part fails gets their own list alone, so a broken anonymous client cannot break
 /// signed-in browsing; a visitor without a session gets the failure.
 pub(crate) async fn repositories(portal: &Portal, session: Option<&Session>) -> Result<Repositories, BrowseError> {
@@ -114,7 +114,7 @@ pub(crate) async fn repositories(portal: &Portal, session: Option<&Session>) -> 
     Ok(Repositories { listing, visibility_known })
 }
 
-/// The repositories `lore.publicList` lists; `None` without an anonymous client.
+/// The repositories `lorehub.publicList` lists; `None` without an anonymous client.
 async fn public_repositories(portal: &Portal) -> Result<Option<Listing<ListedRepository>>, BrowseError> {
     if portal.config.public_client.is_none() {
         return Ok(None);

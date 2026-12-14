@@ -77,7 +77,7 @@ fn conflict_path(conflict: &DiffConflict) -> Option<&String> {
 
 /// What the box reads for an open merge request: mergeability, the kind of each conflicting path (in the order of
 /// [`Mergeability::Conflicts`]'s `paths`, empty when it is not known), and the locks others hold on the source
-/// branch, `None` when `lore.locks` could not be read.
+/// branch, `None` when `lorehub.locks` could not be read.
 pub(crate) struct Reads {
     mergeability: Mergeability,
     kinds: Vec<String>,

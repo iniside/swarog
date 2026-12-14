@@ -13,7 +13,7 @@ use crate::lore::RepositoryId;
 use crate::request_id::RequestTag;
 use crate::views::Views;
 
-/// The fixtures' authors, each named by `lore.users` as its id.
+/// The fixtures' authors, each named by `lorehub.users` as its id.
 static AUTHORS: std::sync::LazyLock<Names> = std::sync::LazyLock::new(|| Names::answered(&[("diego.r", "diego.r")]));
 
 const NOW: u64 = 1_800_000_000_000;

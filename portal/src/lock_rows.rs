@@ -1,5 +1,5 @@
 //! The locks on a branch as the merge box, the compare page, the new merge request form and the files page show them:
-//! one `lore.locks` page of the branch, the viewer's own apart from those others hold, kept to the paths a diff changes.
+//! one `lorehub.locks` page of the branch, the viewer's own apart from those others hold, kept to the paths a diff changes.
 
 use std::collections::HashSet;
 
@@ -80,7 +80,7 @@ pub(crate) fn changed(diff: &Diff) -> Option<HashSet<String>> {
 }
 
 /// The first page of the locks on branch `branch` of `repository`, those `session`'s user holds apart; none when the
-/// branch was not read, since `lore.locks` names a branch by name, or when the page could not be read, which marks the
+/// branch was not read, since `lorehub.locks` names a branch by name, or when the page could not be read, which marks the
 /// page partial ([`read_budget::failed`]; a branch not read was the miss of the read that named it).
 pub(crate) async fn held(portal: &Portal, session: &Session, token: &str, repository: &RepositoryId, branch: Option<&str>) -> Option<Held> {
     let Some(branch) = branch else {

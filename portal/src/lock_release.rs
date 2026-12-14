@@ -1,7 +1,7 @@
 //! Locking and releasing from the pages: `POST /r/{id}/locks/release` (the lock lists, a file's lockbox) sends
 //! loreserver's `Unlock` and `POST /r/{id}/locks/lock` (a file's lockbox) its `Lock`, on the session's token for the
 //! repository, then go back to the page they came from, with the reason in the query when loreserver refused or could
-//! not be reached. The pages read the locks `Query` answers ([`Current`]), since the bridge's `lore.locks` copy lags a
+//! not be reached. The pages read the locks `Query` answers ([`Current`]), since the bridge's `lorehub.locks` copy lags a
 //! lock or a release until it reconciles.
 
 use std::collections::HashMap;
@@ -169,7 +169,7 @@ pub(crate) fn lock_banner(why: Option<&str>) -> Option<Banner> {
     Some(Banner::err(text))
 }
 
-/// The locks loreserver holds now (`Query`), which a list keeps its `lore.locks` rows to and a file page shows.
+/// The locks loreserver holds now (`Query`), which a list keeps its `lorehub.locks` rows to and a file page shows.
 pub(crate) struct Current {
     pub(crate) locks: Vec<Held>,
     /// Branch ids by name, for the branches the page read.
@@ -178,7 +178,7 @@ pub(crate) struct Current {
 
 impl Current {
     /// The locks `query` answers within [`COUNT_BUDGET`]; none when it fails or runs late, and the list keeps its rows
-    /// (a file page walks `lore.locks`), which may lag loreserver, so the page is marked partial
+    /// (a file page walks `lorehub.locks`), which may lag loreserver, so the page is marked partial
     /// ([`read_budget::within`]).
     pub(crate) async fn read(query: impl Future<Output = Result<Vec<Held>, BrowseError>>, ids: HashMap<String, Bytes>) -> Option<Current> {
         let locks = read_budget::within(COUNT_BUDGET, "the locks loreserver holds", query).await?;

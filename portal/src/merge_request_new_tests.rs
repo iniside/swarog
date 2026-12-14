@@ -228,7 +228,7 @@ impl Fixture {
     }
 }
 
-/// The bodies of the `lore.locks` calls `f`'s gateway took.
+/// The bodies of the `lorehub.locks` calls `f`'s gateway took.
 fn lock_reads(f: &Fixture) -> Vec<Value> {
     f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).map(|c| c.body).collect()
 }

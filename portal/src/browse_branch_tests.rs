@@ -167,7 +167,7 @@ async fn the_file_page_reads_the_lock_on_the_branch_it_shows() {
     let asked: Vec<_> = state.lock_queries.iter().map(|query| query.branch.clone()).collect();
     assert!(feature.is_some() && !asked.is_empty() && asked.iter().all(|branch| *branch == feature), "{asked:?}");
     drop(state);
-    // Without Query, the lore.locks walk reads the same branch.
+    // Without Query, the lorehub.locks walk reads the same branch.
     fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/hero.psd{ON}"), &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");

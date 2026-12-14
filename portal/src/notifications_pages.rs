@@ -1,5 +1,5 @@
 //! The notifications page, `GET /notifications?tab=unread|all&cursor=`: one `notifications.list` page of the
-//! signed-in user's inbox, newest first, with the repository names of one `lore.list` page read beside it. Its two forms,
+//! signed-in user's inbox, newest first, with the repository names of one `lorehub.list` page read beside it. Its two forms,
 //! `POST /notifications/{id}/read` (Mark as read) and `POST /notifications/read` (Mark all as read up to the page's
 //! newest), check the session's CSRF token before any call, send their op once and answer 303 back to the page's
 //! tab; a refusal is the page again with the refusal as a banner. A failed list read is the inbox-unknown state, never
@@ -300,7 +300,7 @@ pub(crate) fn bell(n: Notification, now: u64) -> BellRow {
     BellRow { kind: n.kind, tone, actor: n.actor_handle, verb, number, when }
 }
 
-/// The Repository and Reason chips over `scope`; the repository options are the names one `lore.list` page read,
+/// The Repository and Reason chips over `scope`; the repository options are the names one `lorehub.list` page read,
 /// by name.
 fn chips(scope: Scope<'_>, names: &HashMap<String, String>, names_read: bool) -> Vec<Chip> {
     let mut repositories: Vec<(&String, &String)> = names.iter().collect();

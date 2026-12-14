@@ -1,8 +1,8 @@
-//! The portal's client of Swarog's lore and review user ops (`api/lorehub/api/src/lib.rs` `lore.User`,
+//! The portal's client of Swarog's lorehub and review user ops (`api/lorehub/api/src/lib.rs` `lorehub.User`,
 //! `api/review/api/src/lib.rs` `review.User` in [`review`]), the inbox ops ([`inbox`]) and the agent account ops
 //! ([`accounts`]): JSON over HTTP to the gateway's front door, every op a `POST` with its arguments in the body but
 //! `accounts.listAgents`, a `GET` with none, each sent once and never retried.
-//! Each call carries the portal's API key as `X-Api-Key` and, but for `lore.publicList` and `lore.publicLocks`, the signed-in
+//! Each call carries the portal's API key as `X-Api-Key` and, but for `lorehub.publicList` and `lorehub.publicLocks`, the signed-in
 //! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
 
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ pub(crate) mod review;
 /// The header the gateway reads the API key from.
 pub(crate) const API_KEY_HEADER: &str = "x-api-key";
 
-/// The `limit` of one `lore.list` or `lore.publicList` page: the ops' own clamp.
+/// The `limit` of one `lorehub.list` or `lorehub.publicList` page: the ops' own clamp.
 pub(crate) const LIST_PAGE: u32 = 100;
 
 /// The HTTP method an op is bound to.
@@ -98,7 +98,7 @@ struct Repository {
     locks: Option<u32>,
 }
 
-/// The answer of `lore.create`.
+/// The answer of `lorehub.create`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Created {
     /// 32 lowercase hex digits.
@@ -117,7 +117,7 @@ pub(crate) struct Member {
     pub(crate) role: String,
 }
 
-/// The answer of `lore.members` (`lorehubapi::Members`).
+/// The answer of `lorehub.members` (`lorehubapi::Members`).
 #[derive(Debug, Deserialize)]
 pub(crate) struct Members {
     /// Ordered by handle.
@@ -161,14 +161,14 @@ pub(crate) fn owned_by(owner: &str, user_id: &str) -> bool {
     owner.eq_ignore_ascii_case(user_id)
 }
 
-/// One page of `lore.locks` (`lorehubapi::LockPage`); `next` is empty on the last page.
+/// One page of `lorehub.locks` (`lorehubapi::LockPage`); `next` is empty on the last page.
 #[derive(Debug, Deserialize)]
 pub(crate) struct LockPage {
     pub(crate) locks: Vec<Lock>,
     pub(crate) next: String,
 }
 
-/// One account `lore.users` named (`lorehubapi::UserProfile`); its display name is not shown.
+/// One account `lorehub.users` named (`lorehubapi::UserProfile`); its display name is not shown.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Account {
     pub(crate) id: String,
@@ -176,13 +176,13 @@ pub(crate) struct Account {
     pub(crate) handle: String,
 }
 
-/// The answer of `lore.users`.
+/// The answer of `lorehub.users`.
 #[derive(Deserialize)]
 struct Accounts {
     users: Vec<Account>,
 }
 
-/// The `limit` of one `lore.locks` page: the op's own clamp.
+/// The `limit` of one `lorehub.locks` page: the op's own clamp.
 pub(crate) const LOCK_PAGE: u32 = 100;
 
 /// The `limit` of one `review.list` page: reviewapi's `MAX_PAGE_LIMIT`.
@@ -205,7 +205,7 @@ fn encode_segment(id: &str) -> Result<String, OpError> {
     Ok(segment)
 }
 
-/// The visibility `lore.create` left the repository with (`lorehubapi::Visibility`).
+/// The visibility `lorehub.create` left the repository with (`lorehubapi::Visibility`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Visibility {
@@ -308,27 +308,27 @@ impl Gateway {
         decode(path, response).await
     }
 
-    /// The repositories the user whose access token is `bearer` can read (`lore.list`), paged to
+    /// The repositories the user whose access token is `bearer` can read (`lorehub.list`), paged to
     /// the end, kept up to [`LISTING_CAP`]. An id that is not 32 lowercase hex digits is skipped.
     pub(crate) async fn repositories(&self, bearer: &str) -> Result<Listing<ListedRepository>, OpError> {
-        self.listing("lore/repositories/list", Some(bearer)).await
+        self.listing("lorehub/repositories/list", Some(bearer)).await
     }
 
-    /// The repositories Lore's anonymous client can read (`lore.publicList`, the API key alone),
+    /// The repositories Lore's anonymous client can read (`lorehub.publicList`, the API key alone),
     /// paged and kept as [`Gateway::repositories`] does; every row is marked public.
     pub(crate) async fn public_repositories(&self) -> Result<Listing<ListedRepository>, OpError> {
-        let mut listing = self.listing("lore/public/repositories/list", None).await?;
+        let mut listing = self.listing("lorehub/public/repositories/list", None).await?;
         for entry in &mut listing.entries {
             entry.public = true;
         }
         Ok(listing)
     }
 
-    /// The names of the repositories on the first `lore.list` page ([`LIST_PAGE`] rows) of the user whose access
+    /// The names of the repositories on the first `lorehub.list` page ([`LIST_PAGE`] rows) of the user whose access
     /// token is `bearer`, by id, and whether the list goes on past it.
     pub(crate) async fn repository_names(&self, bearer: &str) -> Result<(HashMap<String, String>, bool), OpError> {
         let body = serde_json::json!({ "cursor": "", "limit": LIST_PAGE });
-        let page: RepositoryPage = self.call("lore/repositories/list", Some(bearer), &body).await?;
+        let page: RepositoryPage = self.call("lorehub/repositories/list", Some(bearer), &body).await?;
         let names = page.repositories.into_iter().map(|r| (r.id, r.name)).collect();
         Ok((names, !page.next.is_empty()))
     }
@@ -371,7 +371,7 @@ impl Gateway {
         Ok(listing)
     }
 
-    /// Creates the repository `name` (`lore.create`) as the user whose access token is `bearer`;
+    /// Creates the repository `name` (`lorehub.create`) as the user whose access token is `bearer`;
     /// `public` asks that it be readable without signing in.
     pub(crate) async fn create(
         &self,
@@ -381,27 +381,27 @@ impl Gateway {
         public: bool,
     ) -> Result<Created, OpError> {
         let body = serde_json::json!({ "name": name, "description": description, "public": public });
-        self.call("lore/repositories", Some(bearer), &body).await
+        self.call("lorehub/repositories", Some(bearer), &body).await
     }
 
-    /// Deletes the repository `id` (`lore.delete`) as the user whose access token is `bearer`;
+    /// Deletes the repository `id` (`lorehub.delete`) as the user whose access token is `bearer`;
     /// `confirm_name` is the name the user typed.
     pub(crate) async fn delete(&self, bearer: &str, id: &RepositoryId, confirm_name: &str) -> Result<(), OpError> {
-        let path = format!("lore/repositories/{}/delete", id.hex());
+        let path = format!("lorehub/repositories/{}/delete", id.hex());
         let body = serde_json::json!({ "confirm_name": confirm_name });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
-    /// The members of repository `id` and the roles the caller may give (`lore.members`), as the
+    /// The members of repository `id` and the roles the caller may give (`lorehub.members`), as the
     /// user whose access token is `bearer`.
     pub(crate) async fn members(&self, bearer: &str, id: &RepositoryId) -> Result<Members, OpError> {
-        let path = format!("lore/repositories/{}/members/list", id.hex());
+        let path = format!("lorehub/repositories/{}/members/list", id.hex());
         self.call(&path, Some(bearer), &serde_json::json!({})).await
     }
 
     /// The page after `cursor` (empty: the first) of the locks held on the branch named `branch` of
-    /// repository `id`: `lore.locks` as the user whose access token is `bearer`, or with no bearer
-    /// `lore.publicLocks`, the API key alone.
+    /// repository `id`: `lorehub.locks` as the user whose access token is `bearer`, or with no bearer
+    /// `lorehub.publicLocks`, the API key alone.
     pub(crate) async fn locks(
         &self,
         bearer: Option<&str>,
@@ -410,38 +410,38 @@ impl Gateway {
         cursor: &str,
     ) -> Result<LockPage, OpError> {
         let path = match bearer {
-            Some(_) => format!("lore/repositories/{}/locks/list", id.hex()),
-            None => format!("lore/public/repositories/{}/locks/list", id.hex()),
+            Some(_) => format!("lorehub/repositories/{}/locks/list", id.hex()),
+            None => format!("lorehub/public/repositories/{}/locks/list", id.hex()),
         };
         let body = serde_json::json!({ "branch": branch, "cursor": cursor, "limit": LOCK_PAGE });
         self.call(&path, bearer, &body).await
     }
 
-    /// The accounts of the users `ids` (at most 256) on repository `id` (`lore.users`), as the user whose access
+    /// The accounts of the users `ids` (at most 256) on repository `id` (`lorehub.users`), as the user whose access
     /// token is `bearer`; an id no account has is left out. NotFound when the user cannot read the repository.
     pub(crate) async fn users(&self, bearer: &str, id: &RepositoryId, ids: &[&str]) -> Result<Vec<Account>, OpError> {
-        let path = format!("lore/repositories/{}/users", id.hex());
+        let path = format!("lorehub/repositories/{}/users", id.hex());
         let accounts: Accounts = self.call(&path, Some(bearer), &serde_json::json!({ "ids": ids })).await?;
         Ok(accounts.users)
     }
 
     /// The page after `cursor` (empty: the first) of the locks the user whose access token is `bearer` holds, in
-    /// the repositories the user reads (`lore.myLocks`), `limit` rows at most. Sent once, never retried.
+    /// the repositories the user reads (`lorehub.myLocks`), `limit` rows at most. Sent once, never retried.
     pub(crate) async fn my_locks(&self, bearer: &str, cursor: &str, limit: u32) -> Result<LockPage, OpError> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
-        self.call("lore/my-locks/list", Some(bearer), &body).await
+        self.call("lorehub/my-locks/list", Some(bearer), &body).await
     }
 
     /// Gives the user whose handle is `handle` the role `role` on repository `id`
-    /// (`lore.addMember`), as the user whose access token is `bearer`.
+    /// (`lorehub.addMember`), as the user whose access token is `bearer`.
     pub(crate) async fn add_member(&self, bearer: &str, id: &RepositoryId, handle: &str, role: &str) -> Result<(), OpError> {
-        let path = format!("lore/repositories/{}/members", id.hex());
+        let path = format!("lorehub/repositories/{}/members", id.hex());
         let body = serde_json::json!({ "handle": handle, "role": role });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// Changes the role of member `user` on repository `id` from `shown_role`, the role the page
-    /// showed, to `role` (`lore.changeMember`), as the user whose access token is `bearer`.
+    /// showed, to `role` (`lorehub.changeMember`), as the user whose access token is `bearer`.
     pub(crate) async fn change_member(
         &self,
         bearer: &str,
@@ -450,13 +450,13 @@ impl Gateway {
         role: &str,
         shown_role: &str,
     ) -> Result<(), OpError> {
-        let path = format!("lore/repositories/{}/members/change", id.hex());
+        let path = format!("lorehub/repositories/{}/members/change", id.hex());
         let body = serde_json::json!({ "user": user, "role": role, "shown_role": shown_role });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// Takes the role `shown_role`, the one the page showed, of member `user` on repository `id`
-    /// away (`lore.removeMember`), as the user whose access token is `bearer`.
+    /// away (`lorehub.removeMember`), as the user whose access token is `bearer`.
     pub(crate) async fn remove_member(
         &self,
         bearer: &str,
@@ -464,21 +464,21 @@ impl Gateway {
         user: &str,
         shown_role: &str,
     ) -> Result<(), OpError> {
-        let path = format!("lore/repositories/{}/members/remove", id.hex());
+        let path = format!("lorehub/repositories/{}/members/remove", id.hex());
         let body = serde_json::json!({ "user": user, "shown_role": shown_role });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// Protects (`protected`) or unprotects the branch named `branch` of repository `id`
-    /// (`lore.protect`), as the user whose access token is `bearer`.
+    /// (`lorehub.protect`), as the user whose access token is `bearer`.
     pub(crate) async fn protect(&self, bearer: &str, id: &RepositoryId, branch: &str, protected: bool) -> Result<(), OpError> {
-        let path = format!("lore/repositories/{}/protect", id.hex());
+        let path = format!("lorehub/repositories/{}/protect", id.hex());
         let body = serde_json::json!({ "branch": branch, "protected": protected });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
 
     /// Makes repository `id` public (`public`) or private from `shown_public`, the visibility the
-    /// page showed (`lore.setVisibility`), as the user whose access token is `bearer`.
+    /// page showed (`lorehub.setVisibility`), as the user whose access token is `bearer`.
     pub(crate) async fn set_visibility(
         &self,
         bearer: &str,
@@ -486,7 +486,7 @@ impl Gateway {
         public: bool,
         shown_public: bool,
     ) -> Result<(), OpError> {
-        let path = format!("lore/repositories/{}/visibility", id.hex());
+        let path = format!("lorehub/repositories/{}/visibility", id.hex());
         let body = serde_json::json!({ "public": public, "shown_public": shown_public });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }

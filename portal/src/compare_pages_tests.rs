@@ -98,8 +98,8 @@ async fn each_revisions_author_is_named_by_one_lore_users_call_else_shown_as_unk
         assert_eq!(status, StatusCode::OK, "{body}");
         let shown = if named { BOB_HANDLE } else { crate::views::UNKNOWN_USER };
         assert!(body.contains(shown) && !body.contains(&BOB[..8]), "{named} {failing}: {body}");
-        assert_eq!(body.contains(STALE), failing, "only a failed lore.users call marks the page: {named}: {body}");
-        assert_eq!(f.users_calls(), 1, "one lore.users call for the page");
+        assert_eq!(body.contains(STALE), failing, "only a failed lorehub.users call marks the page: {named}: {body}");
+        assert_eq!(f.users_calls(), 1, "one lorehub.users call for the page");
     }
 }
 
@@ -237,7 +237,7 @@ fn lock(path: &str, owner: (&str, &str)) -> Value {
     json!({ "branch": "topic", "path": path, "owner_id": owner.0, "owner_handle": owner.1, "locked_at": null, "stale": false })
 }
 
-/// The bodies of the `lore.locks` calls `f`'s gateway took.
+/// The bodies of the `lorehub.locks` calls `f`'s gateway took.
 fn lock_reads(f: &Fixture) -> Vec<Value> {
     f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).map(|c| c.body).collect()
 }

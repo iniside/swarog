@@ -141,7 +141,7 @@ async fn home_shows_the_reviews_asked_of_the_user_their_open_merge_requests_and_
     assert!(filters.contains(&(json!("open"), json!(USER_ID), json!(""))), "{filters:?}");
     assert!(filters.contains(&(json!("open"), json!(""), json!(USER_ID))), "{filters:?}");
     assert_eq!(filters.len(), 2, "{filters:?}");
-    assert_eq!(f.panel_calls("/lore/my-locks/list").len(), 1);
+    assert_eq!(f.panel_calls("/lorehub/my-locks/list").len(), 1);
 }
 
 #[tokio::test]

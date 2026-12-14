@@ -4,7 +4,7 @@
 //! head, a history page continued from a revision that is not the default branch's, an empty
 //! repository, a folder a `/blob/` URL names, redirected to its folder page, and the list's `?q=`
 //! filter, a query that does not parse filtering nothing; the file page's lock read through
-//! `lore.locks` when `Query` is unavailable, "mine" by the user id, unknown past the page cap and when `lore.locks` fails; the Clone panel's
+//! `lorehub.locks` when `Query` is unavailable, "mine" by the user id, unknown past the page cap and when `lorehub.locks` fails; the Clone panel's
 //! "Connect a device" link to the configured issuer's device approval page; a Files tab page pinned by `?rev=` (read at
 //! that revision, `rev` over `branch`, Not found for an unknown or malformed one, no lock) and the History and
 //! Revision pages' links to it; an unavailable or failed page's status code and request id (the response's
@@ -586,7 +586,7 @@ async fn a_fresh_branch_shows_the_head_its_latest_names() {
     let (_, row) = body.split_once(">feature</span>").expect("a feature row");
     let row = &row[..row.find("</tr>").unwrap()];
     assert!(row.contains("rev:1") && row.contains("commit m1"), "{row}");
-    // lore.users names no one here: the author is unknown, with no initials made of those words.
+    // lorehub.users names no one here: the author is unknown, with no initials made of those words.
     assert!(row.contains(r#">?</span>unknown user</span>"#) && !row.contains("marta.k"), "{row}");
 }
 
@@ -632,7 +632,7 @@ async fn a_list_query_that_does_not_parse_renders_the_unfiltered_page() {
     assert!(body.contains(&format!("&#x2f;r&#x2f;{REPO}")), "{body}");
 }
 
-/// A lock row of `lore.locks` on `path` held by `owner_id`.
+/// A lock row of `lorehub.locks` on `path` held by `owner_id`.
 fn lock_row(path: &str, owner_id: &str) -> serde_json::Value {
     serde_json::json!({
         "repository": REPO,
@@ -670,7 +670,7 @@ async fn without_query_the_file_page_reads_its_lock_through_lore_locks_and_knows
     let cursors: Vec<_> = asked.iter().map(|c| c.body["cursor"].as_str().unwrap().to_string()).collect();
     assert_eq!(cursors, ["", "1"], "the lock is on the second page");
     for call in &asked {
-        assert_eq!(call.path, format!("/lore/repositories/{REPO}/locks/list"));
+        assert_eq!(call.path, format!("/lorehub/repositories/{REPO}/locks/list"));
         assert_eq!(call.body["branch"], "main");
         assert_eq!(call.bearer.as_deref(), Some(bearer.as_str()));
     }
@@ -686,8 +686,8 @@ async fn without_query_the_file_page_reads_its_lock_through_lore_locks_and_knows
     assert!(body.contains("Lock state unavailable"), "{body}");
 }
 
-/// The fakes of a signed-in file page on the binary `hero.psd`, one lock row per `lore.locks` page, loreserver's
-/// `Query` unavailable so the page walks `lore.locks`.
+/// The fakes of a signed-in file page on the binary `hero.psd`, one lock row per `lorehub.locks` page, loreserver's
+/// `Query` unavailable so the page walks `lorehub.locks`.
 async fn lock_page_fixture() -> (Router, String, FakeGateway, FakeIssuer) {
     let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("hero.psd", 0)]);
@@ -700,7 +700,7 @@ async fn lock_page_fixture() -> (Router, String, FakeGateway, FakeIssuer) {
     (app, cookie, gateway, issuer)
 }
 
-/// The `lore.locks` calls `gateway` took.
+/// The `lorehub.locks` calls `gateway` took.
 fn lock_reads(gateway: &FakeGateway) -> usize {
     gateway.calls().iter().filter(|c| c.path.ends_with("/locks/list")).count()
 }
@@ -772,13 +772,13 @@ fn authored_pages() -> [String; 5] {
     ]
 }
 
-/// The `lore.users` calls `gateway` took.
+/// The `lorehub.users` calls `gateway` took.
 fn users_calls(gateway: &FakeGateway) -> Vec<Call> {
-    gateway.calls().into_iter().filter(|c| c.path == format!("/lore/repositories/{REPO}/users")).collect()
+    gateway.calls().into_iter().filter(|c| c.path == format!("/lorehub/repositories/{REPO}/users")).collect()
 }
 
 /// Opens each of [`authored_pages`] over [`authored`], through a gateway `lore_users` sets up: each answers 200 and
-/// costs exactly one `lore.users` call for the one author, with the session's token; the body of each page.
+/// costs exactly one `lorehub.users` call for the one author, with the session's token; the body of each page.
 async fn open_authored(lore_users: impl Fn(&mut crate::fake_gateway::State)) -> Vec<(String, String)> {
     let issuer = FakeIssuer::start().await;
     let fake = authored();
@@ -791,7 +791,7 @@ async fn open_authored(lore_users: impl Fn(&mut crate::fake_gateway::State)) -> 
         let (status, body) = page(&app, &path, &session).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
         let calls = users_calls(gateway);
-        assert_eq!(calls.len(), before + 1, "{path}: one lore.users call per page");
+        assert_eq!(calls.len(), before + 1, "{path}: one lorehub.users call per page");
         let call = calls.last().unwrap();
         assert_eq!(call.body, serde_json::json!({ "ids": [MARTA] }), "{path}: the distinct ids of the page");
         assert!(call.bearer.as_deref().is_some_and(|b| b.starts_with("Bearer ")), "{path}: the session's token");
@@ -822,7 +822,7 @@ async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_unknown_user_nev
         for (path, body) in open_authored(setup).await {
             assert!(body.contains(crate::views::UNKNOWN_USER), "{path}: {body}");
             assert!(!body.contains(&MARTA[..8]) && !body.contains(MARTA_HANDLE), "{path}: {body}");
-            assert_eq!(body.contains(STALE), partial, "only a failed lore.users call is partial: {path}: {body}");
+            assert_eq!(body.contains(STALE), partial, "only a failed lorehub.users call is partial: {path}: {body}");
         }
     }
 }
@@ -1133,9 +1133,9 @@ fn tree_revisions(fake: &FakeLore) -> Vec<Option<TreeAt>> {
     fake.state.lock().unwrap().trees.iter().map(|tree| tree.query.clone()).collect()
 }
 
-/// The `lore.locks` reads of repository REPO `gateway` took.
+/// The `lorehub.locks` reads of repository REPO `gateway` took.
 fn repository_lock_reads(gateway: &FakeGateway) -> usize {
-    let path = format!("/lore/repositories/{REPO}/locks/list");
+    let path = format!("/lorehub/repositories/{REPO}/locks/list");
     gateway.calls().iter().filter(|call| call.path == path).count()
 }
 
