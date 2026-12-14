@@ -33,8 +33,10 @@ pub struct DocStep {
 /// The most commits [`crate::Items::get_document`] answers.
 pub const MAX_DOC_COMMITS: usize = 50;
 
-/// The most revisions one [`crate::Items::document_revisions`] page holds; each carries a whole body.
-pub const MAX_REVISION_PAGE: i64 = 20;
+/// The most revisions one [`crate::Items::document_revisions`] page holds; each carries a whole body. The budget:
+/// 4 bodies of at most 512 KiB, each byte at most 6 once JSON-escaped (a control character as `\u00XX`), are 12 MiB,
+/// under the edge's 16 MiB frame (`edge::MAX_FRAME`), so a page crosses the split.
+pub const MAX_REVISION_PAGE: i64 = 4;
 
 /// Bytes of a [`crate::Items::list_documents`] `doc_type` filter, the `tracker.doc_types` name cap.
 pub const MAX_DOC_TYPE_BYTES: usize = 64;

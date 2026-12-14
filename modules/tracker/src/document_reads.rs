@@ -24,6 +24,9 @@ use crate::store::ProjectRow;
 
 pub(crate) const UNKNOWN_DOCUMENT: &str = "tracker: unknown document";
 
+/// The tag of a [`trackerapi::Items::list_documents`] cursor, so another op's cursor is malformed there.
+const LIST_CURSOR_TAG: &str = "documents";
+
 /// The arguments of [`trackerapi::Items::list_documents`] after the identity.
 pub(crate) struct ListDocuments {
     pub(crate) project: String,
@@ -175,7 +178,7 @@ impl Projects {
         check_cursor_cap(&list.cursor)?;
         let limit = page_limit(list.limit)?;
         let row = self.granted_project(&caller, &list.project).await?;
-        let after = match decode_text_cursor(&list.cursor, &row.id)? {
+        let after = match decode_text_cursor(&list.cursor, &row.id, LIST_CURSOR_TAG)? {
             Some(slug) if is_slug(&slug) => slug,
             Some(_) => return Err(Error::invalid(MALFORMED_CURSOR)),
             None => String::new(),
@@ -202,7 +205,7 @@ impl Projects {
             })
             .collect();
         let next = match documents.last() {
-            Some(last) if rows.len() as i64 > limit => encode_text_cursor(&row.id, &last.slug),
+            Some(last) if rows.len() as i64 > limit => encode_text_cursor(&row.id, LIST_CURSOR_TAG, &last.slug),
             _ => String::new(),
         };
         Ok(DocumentPage { documents, next })

@@ -830,7 +830,8 @@ pub trait Items: Send + Sync {
     /// The documents of `project` (its id or its key; one the caller cannot read is NotFound) by slug. A
     /// non-empty `doc_type` (at most [`crate::MAX_DOC_TYPE_BYTES`]) keeps that type; `query` (at most
     /// [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated words) keeps the documents whose title
-    /// and body hold every word. Paged as at [`Self::list_items`]; a cursor malformed or of another project is
+    /// and the first 262144 characters of whose body hold every word; a query with no word (punctuation only) matches
+    /// nothing. Paged as at [`Self::list_items`]; a cursor malformed, of another op or of another project is
     /// Invalid.
     #[http(verb = "POST", path = "/tracker/projects/{id}/documents/list", auth = "user", success = 200,
            path_args(project = "id"))]

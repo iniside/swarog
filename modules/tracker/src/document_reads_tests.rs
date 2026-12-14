@@ -8,13 +8,13 @@ use bus::{AnyTx, Delivery};
 use loreevents::PushedRevision;
 use opsapi::{Error, Status};
 use sqlx::PgPool;
-use trackerapi::{CommitPage, DocStep, DocumentDetail, DocumentPage, DocumentSynced, Items, RevisionPage};
+use trackerapi::{CommitPage, DocStep, DocumentDetail, DocumentPage, DocumentSynced, Items, RevisionPage, MAX_DOC_COMMITS, MAX_REVISION_PAGE};
 
 use crate::commit_links::on_branch_pushed;
 use crate::commits::MALFORMED_PLAN_FILTER;
 use crate::document_reads::UNKNOWN_DOCUMENT;
 use crate::documents::MALFORMED_SLUG;
-use crate::query::FOREIGN_CURSOR;
+use crate::query::{encode_cursor, FOREIGN_CURSOR};
 use crate::service::{MALFORMED_CURSOR, UNKNOWN_PROJECT};
 use crate::test_support::{assert_refused, fixture, who, FakeAuthz, Fixture, ALICE, BOB};
 
@@ -134,7 +134,9 @@ async fn a_documents_commits_join_by_subject_slug_and_task_each_once() {
     let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2", "2a", "10"], &[])).await;
     let keys: Vec<String> = synced.steps.iter().map(|s| s.key.clone()).collect();
     let (one, two) = (&keys[0], &keys[1]);
+    let other = sync(&f, &id, "b-plan", "plan", "B plan", 0, plan(&["1"], &[])).await.steps[0].key.clone();
     push(vec![
+        rev('6', &format!("chore: another document's task\n\nTask: {other}")),
         rev('5', "chore: another plan (b-plan step 1)"),
         rev('4', &format!("chore: tasked only\n\nTask: {two}")),
         rev('3', "fix: by subject only (a-plan step 2)"),
@@ -144,7 +146,7 @@ async fn a_documents_commits_join_by_subject_slug_and_task_each_once() {
     .await;
     let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
     let sigs: Vec<char> = detail.commits.iter().map(|c| c.signature.chars().next().unwrap()).collect();
-    assert_eq!(sigs, ['4', '3', '2'], "newest first, the commit matching both ways once");
+    assert_eq!(sigs, ['4', '3', '2'], "newest first, the commit matching both ways once, none of another document's task");
     assert!(!detail.more_commits);
     let steps: Vec<(&str, &str)> = detail.steps.iter().map(|s| (s.id.as_str(), s.key.as_str())).collect();
     assert_eq!(steps, [("1", one.as_str()), ("2", two.as_str()), ("2a", keys[2].as_str()), ("10", keys[3].as_str())], "number order, not text order");
@@ -178,6 +180,13 @@ async fn documents_list_by_slug_filtered_and_paged() {
     assert_eq!(slugs(&list(&f, ALICE, &id, "plan", "", String::new(), 0).await.unwrap()), ["b-plan", "c-plan"]);
     assert_eq!(slugs(&list(&f, ALICE, &id, "", "otter", String::new(), 0).await.unwrap()), ["a-research", "c-plan"]);
     assert_eq!(slugs(&list(&f, ALICE, &id, "plan", "otter", String::new(), 0).await.unwrap()), ["c-plan"]);
+    let exact = list(&f, ALICE, &id, "", "", String::new(), 3).await.unwrap();
+    assert_eq!(slugs(&exact), ["a-research", "b-plan", "c-plan"]);
+    assert!(exact.next.is_empty(), "a page holding exactly the rows left has no next");
+    let one = list(&f, ALICE, &id, "", "", String::new(), 1).await.unwrap();
+    let rest = list(&f, ALICE, &id, "", "", one.next, 2).await.unwrap();
+    assert_eq!(slugs(&rest), ["b-plan", "c-plan"]);
+    assert!(rest.next.is_empty());
     let first = list(&f, ALICE, &id, "", "", String::new(), 2).await.unwrap();
     assert_eq!(slugs(&first), ["a-research", "b-plan"]);
     let second = list(&f, ALICE, &id, "", "", first.next.clone(), 2).await.unwrap();
@@ -186,6 +195,8 @@ async fn documents_list_by_slug_filtered_and_paged() {
     let other = f.create(ALICE, "OTH", false).await.unwrap().id;
     assert_refused(list(&f, ALICE, &other, "", "", first.next, 2).await, Status::Invalid, FOREIGN_CURSOR);
     assert_refused(list(&f, ALICE, &id, "", "", "!".into(), 2).await, Status::Invalid, MALFORMED_CURSOR);
+    // An items (or commits) cursor of the same project: "1" is a valid slug, so only the tag refuses it.
+    assert_refused(list(&f, ALICE, &id, "", "", encode_cursor(&id, 1), 2).await, Status::Invalid, MALFORMED_CURSOR);
     assert_refused(list(&f, ALICE, &id, &"t".repeat(65), "", String::new(), 0).await, Status::Invalid, "doc_type: at most 64 bytes");
 }
 
@@ -209,4 +220,33 @@ async fn revisions_page_newest_version_first() {
     assert!(second.next.is_empty());
     assert_refused(revisions(&f, ALICE, &id, "b-plan", first.next, 2).await, Status::Invalid, FOREIGN_CURSOR);
     assert_refused(revisions(&f, ALICE, &id, "a-plan", String::new(), -1).await, Status::Invalid, crate::service::NEGATIVE_LIMIT);
+}
+
+#[tokio::test]
+async fn a_documents_commits_stop_at_the_cap_with_a_more_flag() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1"], &[])).await;
+    let commits: Vec<PushedRevision> = (1..=MAX_DOC_COMMITS as u64 + 1)
+        .rev()
+        .map(|n| PushedRevision { signature: format!("{n:064x}"), ..rev('0', &format!("feat: part {n} (a-plan step 1)")) })
+        .collect();
+    push(commits).await;
+    let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert_eq!(detail.commits.len(), MAX_DOC_COMMITS);
+    assert!(detail.more_commits);
+}
+
+#[tokio::test]
+async fn a_revisions_limit_over_the_cap_is_the_cap() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    for version in 0..=MAX_REVISION_PAGE {
+        sync(&f, &id, "a-plan", "plan", &format!("Title {version}"), version, plan(&[], &[])).await;
+    }
+    for limit in [0, MAX_REVISION_PAGE + 1, 1000] {
+        let page = revisions(&f, ALICE, &id, "a-plan", String::new(), limit).await.unwrap();
+        assert_eq!(page.revisions.len() as i64, MAX_REVISION_PAGE, "limit {limit}");
+        assert!(!page.next.is_empty(), "limit {limit}");
+    }
 }

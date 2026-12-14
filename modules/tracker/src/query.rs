@@ -142,14 +142,16 @@ pub(crate) fn encode_cursor(project: &str, n: i64) -> String {
     B64.encode(format!("{project}|{n}"))
 }
 
-/// The cursor after the text `last` (a document slug) of `project`: base64url-no-pad over `"{project}|{last}"`.
-pub(crate) fn encode_text_cursor(project: &str, last: &str) -> String {
-    B64.encode(format!("{project}|{last}"))
+/// The cursor after the text `last` (a document slug) of `project` for the list `tag` names: base64url-no-pad over
+/// `"{project}|{tag}|{last}"`. The tag keeps another op's cursor of the same project (`"{project}|{n}"`) malformed.
+pub(crate) fn encode_text_cursor(project: &str, tag: &str, last: &str) -> String {
+    B64.encode(format!("{project}|{tag}|{last}"))
 }
 
 /// The text the page after `cursor` starts after; `None` for the first page. A cursor that is not one
-/// [`encode_text_cursor`] wrote, or one of a project other than `project`, is Invalid; the caller checks the text.
-pub(crate) fn decode_text_cursor(cursor: &str, project: &str) -> Result<Option<String>, Error> {
+/// [`encode_text_cursor`] wrote with `tag` is Invalid as malformed, one of a project other than `project` as
+/// foreign; the caller checks the text.
+pub(crate) fn decode_text_cursor(cursor: &str, project: &str, tag: &str) -> Result<Option<String>, Error> {
     if cursor.is_empty() {
         return Ok(None);
     }
@@ -157,8 +159,11 @@ pub(crate) fn decode_text_cursor(cursor: &str, project: &str) -> Result<Option<S
     let malformed = || Error::invalid(MALFORMED_CURSOR);
     let raw = B64.decode(cursor).map_err(|_| malformed())?;
     let text = String::from_utf8(raw).map_err(|_| malformed())?;
-    let (owner, last) = text.split_once('|').ok_or_else(malformed)?;
-    if last.is_empty() {
+    let mut parts = text.splitn(3, '|');
+    let (Some(owner), Some(got), Some(last)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(malformed());
+    };
+    if got != tag || last.is_empty() {
         return Err(malformed());
     }
     if owner != project {
