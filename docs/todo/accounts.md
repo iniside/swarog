@@ -1,12 +1,18 @@
 # Accounts
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## In progress
 
 _None._
 
 ## Open
+
+- [ ] **Admin UI `Create agent…` button is a stub (not implemented)**
+  On the user entity page in `/admin`, `CREATE_AGENT` (`"Create agent…"`, `modules/accounts/src/admin.rs:1061-1067`)
+  renders a disabled/stub button with a tooltip stating no operator path creates an agent yet. Implement the operator
+  create-agent action (or allow operators to create an agent under a user from `/admin`, matching the portal `/agents`
+  and `tracker agent create` paths). Source: F1.15 deploy (2026-12-15).
 
 - [ ] **Link more identities to one user**
   A signed-in user can attach further identities (Google, Epic, others) from the hosted page
