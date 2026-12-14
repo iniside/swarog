@@ -916,8 +916,8 @@ pub fn game_backend_fleet_with_environment(
     // accounts-svc serves the `Directory` a grant checks its user against.
     let mut authz = service("authz-svc", 8100, Some(9018), vec!["accounts-svc"]);
     peer(&mut authz.env, "ACCOUNTS", 9003);
-    // authz-svc holds the catalog the lore kind is declared in and the grants on a repository;
-    // accounts-svc serves the token verifier and the user directory lore resolves at init.
+    // authz-svc holds the catalog the lorehub kind is declared in and the grants on a repository;
+    // accounts-svc serves the token verifier and the user directory lorehub resolves at init.
     let mut lore = service("lorehub-svc", 8101, Some(9019), vec!["authz-svc", "accounts-svc"]);
     peer(&mut lore.env, "AUTHZ", 9018);
     peer(&mut lore.env, "ACCOUNTS", 9003);

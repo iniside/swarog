@@ -284,7 +284,7 @@ async fn a_check_queued_before_its_repository_was_dropped_marks_and_emits_nothin
 
         super::purge::repository_changed(&f, &p, &repository, lorehubevents::CHANGE_UNREGISTERED).await;
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
-        assert_eq!(calls(&f), vec![(rev('b'), rev('a'), 1)], "lore answered the source head merged");
+        assert_eq!(calls(&f), vec![(rev('b'), rev('a'), 1)], "lorehub answered the source head merged");
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN, "a dropped repository's request is never marked");
         assert!(events_of(&p, "review.merged", &mr.id).await.is_empty());
     })
@@ -351,7 +351,7 @@ async fn two_passes_never_both_process_a_check() {
         assert!(pass(&f, &repository).await.is_empty(), "the claimed check is skipped");
         release.notify_one();
         assert_eq!(first.await.unwrap(), vec![Outcome::Done { merged: 1, truncated: false }]);
-        assert_eq!(calls(&f).len(), 1, "lore was asked once");
+        assert_eq!(calls(&f).len(), 1, "lorehub was asked once");
         assert_eq!(events_of(&p, "review.merged", &mr.id).await.len(), 1);
     })
     .await;
@@ -502,12 +502,12 @@ async fn an_invalid_answer_drops_the_check_and_any_other_failure_retries_it() {
         let mr = open_request(&f, &repository, &source, &target).await;
         f.lore.merged.lock().unwrap().push(head_of(&source));
 
-        *f.lore.failure.lock().unwrap() = Some(|| Error::internal("fake lore broke"));
+        *f.lore.failure.lock().unwrap() = Some(|| Error::internal("fake lorehub broke"));
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Retry], "an Internal answer is retried like Unavailable");
         assert_eq!(checks(&p, &repository, &target).await, vec![(rev('a'), rev('b'), 1, false)]);
 
-        *f.lore.failure.lock().unwrap() = Some(|| Error::invalid("fake lore: bad range"));
+        *f.lore.failure.lock().unwrap() = Some(|| Error::invalid("fake lorehub: bad range"));
         make_due(&p, &repository).await;
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
         assert!(checks(&p, &repository, &target).await.is_empty(), "an Invalid answer drops the check");
@@ -528,7 +528,7 @@ async fn a_worker_whose_lease_ran_out_cannot_delete_or_delay_the_reclaimed_check
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
         let failures: [Option<fn() -> Error>; 3] =
-            [None, Some(|| Error::unavailable("fake lore down")), Some(|| Error::invalid("fake lore: bad range"))];
+            [None, Some(|| Error::unavailable("fake lorehub down")), Some(|| Error::invalid("fake lorehub: bad range"))];
         for failure in failures {
             let (source, target) = (lore_id(), lore_id());
             let mr = open_request(&f, &repository, &source, &target).await;
@@ -670,7 +670,7 @@ async fn an_invalid_branch_head_answer_drops_the_target_check_and_the_source_rec
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
         let mr = open_request(&f, &repository, &source, &target).await;
-        *f.lore.head_failure.lock().unwrap() = Some(|| Error::invalid("fake lore: bad branch"));
+        *f.lore.head_failure.lock().unwrap() = Some(|| Error::invalid("fake lorehub: bad branch"));
         push(&f, &p, &repository, &source, &head_of(&source), &rev('e')).await;
         assert_eq!(checks(&p, &repository, &target).await.len(), 1);
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
@@ -681,7 +681,7 @@ async fn an_invalid_branch_head_answer_drops_the_target_check_and_the_source_rec
         *f.lore.head_failure.lock().unwrap() = None;
         let created = create_request(&f, &repository, &lore_id(), &target).await;
         f.lore.heads.lock().unwrap().insert(created.source_branch.clone(), rev('c'));
-        *f.lore.head_failure.lock().unwrap() = Some(|| Error::invalid("fake lore: bad branch"));
+        *f.lore.head_failure.lock().unwrap() = Some(|| Error::invalid("fake lorehub: bad branch"));
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
         assert!(rechecks(&p, &repository).await.is_empty(), "an Invalid source head read drops the re-check");
         assert!(checks(&p, &repository, &target).await.is_empty(), "a dropped re-check queues no target check");
@@ -700,7 +700,7 @@ async fn an_unavailable_source_recheck_backs_off_and_runs_again() {
         let _serial = PASSES.lock().await;
         let mr = create_request(&f, &repository, &source, &target).await;
         f.lore.heads.lock().unwrap().insert(source.clone(), rev('d'));
-        *f.lore.head_failure.lock().unwrap() = Some(|| Error::unavailable("fake lore down"));
+        *f.lore.head_failure.lock().unwrap() = Some(|| Error::unavailable("fake lorehub down"));
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Retry]);
         let row: (i32, bool) = sqlx::query_as(
             "SELECT attempts, not_before <= now() FROM review.merge_checks \
@@ -760,8 +760,8 @@ async fn a_source_recheck_of_a_missing_request_drops_the_row() {
         let _serial = PASSES.lock().await;
         let mr = create_request(&f, &repository, &source, &target).await;
         sqlx::query("DELETE FROM review.merge_requests WHERE id = $1::uuid").bind(&mr.id).execute(&p).await.unwrap();
-        // A lore call would retry; the missing request must not make one.
-        *f.lore.head_failure.lock().unwrap() = Some(|| Error::unavailable("fake lore down"));
+        // A lorehub call would retry; the missing request must not make one.
+        *f.lore.head_failure.lock().unwrap() = Some(|| Error::unavailable("fake lorehub down"));
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: false }]);
         assert!(rechecks(&p, &repository).await.is_empty());
         assert!(checks(&p, &repository, &target).await.is_empty());
@@ -901,7 +901,7 @@ async fn a_source_pushed_while_closed_is_the_head_after_reopen() {
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'), "a closed request is tracked");
         assert!(checks(&p, &repository, &target).await.is_empty(), "a closed request queues no check");
 
-        // reopen asks lore nothing: a deleted source keeps its last head.
+        // reopen asks lorehub nothing: a deleted source keeps its last head.
         f.lore.unknown.lock().unwrap().push(source.clone());
         *f.lore.unavailable.lock().unwrap() = true;
         let reopened = f.svc.reopen(author, mr.id.clone()).await.unwrap();

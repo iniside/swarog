@@ -200,7 +200,7 @@ async fn locks(
             page.locks.retain(|lock| current.as_ref().is_none_or(|current| current.holds(lock)));
             page
         });
-        // The holders' handles lore sent; the other owners' names are read once for the page.
+        // The holders' handles lorehub sent; the other owners' names are read once for the page.
         let mut handles: HashMap<String, String> = HashMap::new();
         for lock in listed.iter().flat_map(|page| &page.locks).filter(|lock| !lock.owner_handle.is_empty()) {
             handles.insert(lock.owner_id.to_ascii_lowercase(), lock.owner_handle.clone());
@@ -489,7 +489,7 @@ async fn my_locks(
                 merge_request: found.ok().flatten(),
                 repository,
                 repository_href,
-                // Every lock here is the viewer's own: one lore sent no handle for shows as "unknown user", with no names read.
+                // Every lock here is the viewer's own: one lorehub sent no handle for shows as "unknown user", with no names read.
                 lock: Row { release: !lock.branch.is_empty(), ..row(lock, &session.user_id, &Names::default(), now) },
             }
         })

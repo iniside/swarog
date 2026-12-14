@@ -131,7 +131,7 @@ impl AuthzCatalog for OwnedElsewhere {
     }
 
     async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
-        unreachable!("lore with no LORE_* variables declares no resource server")
+        unreachable!("lorehub with no LORE_* variables declares no resource server")
     }
     async fn declare_roles(&self, _: String, _: String, _: Vec<RoleDecl>) -> Result<(), Error> {
         unreachable!("declare_kind never lands, so no roles are declared")
@@ -148,7 +148,7 @@ impl AuthzCatalog for Silent {
     }
 
     async fn declare_resource_server(&self, _: String, _: String, _: ResourceServer) -> Result<(), Error> {
-        unreachable!("lore with no LORE_* variables declares no resource server")
+        unreachable!("lorehub with no LORE_* variables declares no resource server")
     }
     async fn declare_roles(&self, _: String, _: String, _: Vec<RoleDecl>) -> Result<(), Error> {
         unreachable!("declare_kind never answers, so no roles are declared")

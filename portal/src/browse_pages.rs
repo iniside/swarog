@@ -249,7 +249,7 @@ pub(crate) async fn open_counting<'a>(
     };
     let hex = id.hex();
     let repo = Repo::open(portal, session, id, Instant::now()).await?;
-    // A row of a repository lore keeps no default branch for (a CLI or admin create): loreserver's record names it.
+    // A row of a repository lorehub keeps no default branch for (a CLI or admin create): loreserver's record names it.
     if listed.default_branch.is_empty() {
         let record = repo.record().await?;
         listed.description = record.description;

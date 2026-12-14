@@ -41,7 +41,7 @@ async fn an_admin_on_both_links_and_unlinks() {
 
     f.authz.lore_on.lock().unwrap().clear();
     set(&f, ALICE, &id, "", OTHER_REPO).await.unwrap();
-    assert_eq!(linked(&f, &id).await, "", "an unlink needs no lore action");
+    assert_eq!(linked(&f, &id).await, "", "an unlink needs no lorehub action");
     assert!(f.row("SWG").await.unwrap().repository.is_empty());
 }
 

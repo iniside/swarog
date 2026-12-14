@@ -167,7 +167,7 @@ async fn close_and_reopen_move_the_state_and_refuse_a_merged_or_duplicate_reques
         set_state(&p, &mr.id, "merged").await;
         *f.lore.unavailable.lock().unwrap() = true;
         let reopen_merged = f.svc.reopen(Identity::user(&author), mr.id.clone()).await;
-        assert_err(reopen_merged, Status::Conflict, MERGED_IS_FINAL, "reopen of a merged request, lore down or not");
+        assert_err(reopen_merged, Status::Conflict, MERGED_IS_FINAL, "reopen of a merged request, lorehub down or not");
         let close_merged = f.svc.close(Identity::user(&author), mr.id.clone()).await;
         assert_err(close_merged, Status::Conflict, NOT_OPEN, "close of a merged request");
         assert_eq!(events_of(&p, "review.reopened", &mr.id).await.len(), 1, "a refused reopen emits nothing");

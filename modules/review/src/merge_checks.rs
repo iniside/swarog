@@ -134,7 +134,7 @@ fn dropped_as_invalid(check: &MergeCheck, e: &Error) {
         target = %check.target_branch,
         merge_request_id = ?check.merge_request_id,
         error = %e.msg,
-        "review: lore refused a merge check as invalid; it was dropped"
+        "review: lorehub refused a merge check as invalid; it was dropped"
     );
 }
 
@@ -236,7 +236,7 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
                 repository = %check.repository,
                 target = %check.target_branch,
                 %head,
-                "review: lore's history walk was truncated; a merge request it did not reach stays open"
+                "review: lorehub's history walk was truncated; a merge request it did not reach stays open"
             );
         }
         if answer.merged.is_empty() {
@@ -279,7 +279,7 @@ async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, E
         attempts = check.attempts,
         retry_in_secs = delay.as_secs(),
         error = %e.msg,
-        "review: a merge check failed at lore"
+        "review: a merge check failed at lorehub"
     );
     if svc.store.delay_merge_check(&check.id, &check.claim, delay).await.map_err(internal)? {
         Ok(Outcome::Retry)

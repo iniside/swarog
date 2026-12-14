@@ -22,7 +22,7 @@ fn only_the_event_log_emits() {
     let needle = ["emit", "_tx"].concat();
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let helper = src.join("event_log.rs");
-    // The prune test emits scheduler's `scheduler.fired`, not a `lore.*` event: only that line
+    // The prune test emits scheduler's `scheduler.fired`, not a `lorehub.*` event: only that line
     // is exempt, every other emit in the file is still reported.
     let prune_test = src.join("tests").join("prune.rs");
     let fired = ["schedulerevents::", "FIRED"].concat();

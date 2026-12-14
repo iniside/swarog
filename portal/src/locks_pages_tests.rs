@@ -340,7 +340,7 @@ async fn an_owner_without_a_handle_is_named_by_one_lore_users_call_for_the_unnam
     assert!(!page.contains(&OPERATOR[..8]), "{page}");
     let calls = users_calls(&f);
     assert_eq!(calls.len(), 1, "one lorehub.users call for the page");
-    assert_eq!(calls[0].body, json!({ "ids": [OPERATOR] }), "only the owners lore sent no handle for, once each");
+    assert_eq!(calls[0].body, json!({ "ids": [OPERATOR] }), "only the owners lorehub sent no handle for, once each");
 }
 
 #[tokio::test]

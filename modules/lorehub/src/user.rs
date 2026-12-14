@@ -84,7 +84,7 @@ fn loreserver_error(e: anyhow::Error, forbidden: &str, invalid: &str) -> Error {
     match e.downcast_ref::<Answered>().map(|a| a.code) {
         Some(Code::AlreadyExists) => Error::conflict(NAME_TAKEN),
         Some(Code::NotFound) => Error::not_found(UNKNOWN_REPOSITORY),
-        // Our own check passed, so this is lore's register or unregister callback refusing.
+        // Our own check passed, so this is lorehub's register or unregister callback refusing.
         Some(Code::PermissionDenied) => Error::forbidden(forbidden),
         Some(Code::InvalidArgument) => {
             tracing::info!(error = %format!("{e:#}"), "lorehub: loreserver refused the request as invalid");

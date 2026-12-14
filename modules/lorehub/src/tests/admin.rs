@@ -2486,7 +2486,7 @@ async fn the_user_repositories_tab_lists_names_the_wildcard_and_unknown_ids_acro
     let fillers: Vec<String> = (0..22).map(|i| format!("ff{i:030x}")).collect();
     grants.extend(fillers.iter().map(|f| (f.clone(), user("p1"), "viewer".to_string())));
     let authz = Arc::new(RoleAuthz { grants, roles: lore_roles(), ..RoleAuthz::default() });
-    // No bridge: the tab reads authz and lore's table only.
+    // No bridge: the tab reads authz and lorehub's table only.
     let admin = LorehubAdmin::new(pool.clone(), access_over(authz.clone()), None, None, None);
     let tab = |cursor: Option<&str>| PanelQuery {
         entity: Some(user_ref("p1")),

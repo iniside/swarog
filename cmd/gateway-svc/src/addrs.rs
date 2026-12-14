@@ -241,7 +241,7 @@ const ADDR_SPECS: &[AddrSpec] = &[
         class: AddrClass::Edge,
         env_default: "127.0.0.1:9020",
     },
-    // lore's user ops front here Remote over the mTLS edge; like the other pure-HTTP
+    // lorehub's user ops front here Remote over the mTLS edge; like the other pure-HTTP
     // providers its routes arrive through `__describe`, so this table supplies only the
     // address. lorehub-svc's HTTP origin is a separate spec below (`LOREHUB_HTTP_ADDR`).
     AddrSpec {

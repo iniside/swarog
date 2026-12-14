@@ -803,7 +803,7 @@ async fn each_protect_refusal_is_its_banner_on_the_branch_protection_panel_with_
         (StatusCode::BAD_REQUEST, NO_SUCH_BRANCH, r#"No branch of this repository is named <span class="mono">release-1</span>."#),
         (StatusCode::BAD_REQUEST, SEVERAL_BRANCHES, r#"Several branches of this repository are named <span class="mono">release-1</span>."#),
         (StatusCode::BAD_REQUEST, MALFORMED_BRANCH, "Type a branch name."),
-        // Without a loreserver lore answers Unavailable (I8): the mockup's banner.
+        // Without a loreserver lorehub answers Unavailable (I8): the mockup's banner.
         (StatusCode::SERVICE_UNAVAILABLE, "lorehub: no loreserver is configured", "Protection is unavailable right now. Try again later."),
     ];
     for (status, reason, text) in cases {
@@ -821,7 +821,7 @@ async fn each_protect_refusal_is_its_banner_on_the_branch_protection_panel_with_
 #[tokio::test]
 async fn each_visibility_refusal_is_its_banner_on_the_visibility_panel() {
     let changed = "The visibility changed since you loaded this page. Reload and try again.";
-    let role = "Making a repository public is refused right now: an operator must fix lore&#x27;s public-viewer role.";
+    let role = "Making a repository public is refused right now: an operator must fix lorehub&#x27;s public-viewer role.";
     let cases = [
         (StatusCode::CONFLICT, VISIBILITY_CHANGED, changed),
         (StatusCode::BAD_REQUEST, VISIBILITY_UNCHANGED, "Choose the other visibility to change it."),
@@ -939,7 +939,7 @@ async fn a_merge_rules_save_without_the_csrf_token_or_numbers_calls_no_op() {
 async fn each_merge_rules_refusal_is_its_banner_on_the_panel() {
     let cases = [
         (StatusCode::CONFLICT, "the rules changed", "The merge rules changed since you loaded this page. Reload and try again."),
-        (StatusCode::FORBIDDEN, "needs admin", "Only a lore admin or owner may change the merge rules."),
+        (StatusCode::FORBIDDEN, "needs admin", "Only a lorehub admin or owner may change the merge rules."),
         (StatusCode::BAD_REQUEST, "round_limit must be 1 to 20", "The merge rules are refused: round_limit must be 1 to 20."),
     ];
     for (status, reason, text) in cases {

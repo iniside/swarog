@@ -52,7 +52,7 @@ impl Service {
     }
 
     pub(crate) fn revisions(&self) -> &Arc<dyn Revisions> {
-        self.revisions.get().expect("review.init must resolve lore before any op")
+        self.revisions.get().expect("review.init must resolve lorehub before any op")
     }
 
     pub(crate) fn directory(&self) -> &Arc<dyn Directory> {

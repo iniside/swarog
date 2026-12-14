@@ -204,7 +204,7 @@ async fn a_seeded_creation_naming_a_pusher_and_its_next_push_open_nothing() {
         assert!(queued(&p, &repository).await.is_empty(), "a seeded branch may be old: it queues nothing");
 
         push_by(&f, &p, &repository, &source, &head_of(&source), &head_of(&default), Some(&pusher)).await;
-        assert!(queued(&p, &repository).await.is_empty(), "a push lore did not mark first queues nothing");
+        assert!(queued(&p, &repository).await.is_empty(), "a push lorehub did not mark first queues nothing");
         assert!(auto_pass(&f, &repository).await.is_empty());
         assert!(requests(&f, &repository).await.is_empty());
     })

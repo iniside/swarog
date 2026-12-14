@@ -296,7 +296,7 @@ impl Revisions for FakeLore {
     async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
         let repositories = self.repositories.lock().unwrap().clone();
         if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
-            return Err(Error::unavailable("fake lore down"));
+            return Err(Error::unavailable("fake lorehub down"));
         }
         if let Some(failure) = *self.head_failure.lock().unwrap() {
             return Err(failure());
@@ -315,10 +315,10 @@ impl Revisions for FakeLore {
     async fn default_branch(&self, repository: String) -> Result<Option<lorehubapi::DefaultBranch>, Error> {
         let repositories = self.repositories.lock().unwrap().clone();
         if *self.unavailable.lock().unwrap() || !(repositories.is_empty() || repositories.contains(&repository)) {
-            return Err(Error::unavailable("fake lore down"));
+            return Err(Error::unavailable("fake lorehub down"));
         }
         if *self.default_down.lock().unwrap() {
-            return Err(Error::unavailable("fake lore: default_branch down"));
+            return Err(Error::unavailable("fake lorehub: default_branch down"));
         }
         let branch = self.defaults.lock().unwrap().get(&repository).cloned();
         Ok(branch.map(|branch| lorehubapi::DefaultBranch { name: format!("branch-{branch}"), branch }))
@@ -327,7 +327,7 @@ impl Revisions for FakeLore {
     async fn merged_heads(&self, repository: String, head: String, stop_at: String, candidates: Vec<String>)
         -> Result<MergedHeads, Error> {
         if !self.repositories.lock().unwrap().contains(&repository) {
-            return Err(Error::unavailable("fake lore: another test's repository"));
+            return Err(Error::unavailable("fake lorehub: another test's repository"));
         }
         self.calls.lock().unwrap().push((head, stop_at, candidates.len()));
         let gate = self.gates.lock().unwrap().pop_front();
@@ -336,7 +336,7 @@ impl Revisions for FakeLore {
             release.notified().await;
         }
         if *self.unavailable.lock().unwrap() {
-            return Err(Error::unavailable("fake lore down"));
+            return Err(Error::unavailable("fake lorehub down"));
         }
         if let Some(failure) = *self.failure.lock().unwrap() {
             return Err(failure());

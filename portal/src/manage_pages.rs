@@ -600,7 +600,7 @@ fn protect_refused(error: &OpError, branch: &str) -> Option<(StatusCode, Banner)
             (StatusCode::BAD_REQUEST, named("Several branches of this repository are named "))
         }
         OpError::Invalid(reason) if reason == MALFORMED_BRANCH => (StatusCode::BAD_REQUEST, Banner::err("Type a branch name.")),
-        // Without a loreserver lore answers every protect Unavailable.
+        // Without a loreserver lorehub answers every protect Unavailable.
         OpError::Unavailable(_) => {
             (StatusCode::SERVICE_UNAVAILABLE, Banner::err("Protection is unavailable right now. Try again later."))
         }
@@ -650,7 +650,7 @@ fn visibility_refused(error: &OpError) -> Option<(StatusCode, Banner)> {
         }
         OpError::Invalid(reason) if reason == PUBLIC_ROLE_MISSING || reason == PUBLIC_ROLE_TOO_BROAD => (
             StatusCode::BAD_REQUEST,
-            Banner::err("Making a repository public is refused right now: an operator must fix lore's public-viewer role."),
+            Banner::err("Making a repository public is refused right now: an operator must fix lorehub's public-viewer role."),
         ),
         OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => {
             (StatusCode::BAD_REQUEST, Banner::err("Public repositories are not available on this server."))
@@ -702,7 +702,7 @@ fn rules_refused(error: &OpError) -> Option<(StatusCode, Banner)> {
             (StatusCode::CONFLICT, Banner::err("The merge rules changed since you loaded this page. Reload and try again."))
         }
         OpError::Forbidden(_) => {
-            (StatusCode::FORBIDDEN, Banner::err("Only a lore admin or owner may change the merge rules."))
+            (StatusCode::FORBIDDEN, Banner::err("Only a lorehub admin or owner may change the merge rules."))
         }
         OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(format!("The merge rules are refused: {reason}."))),
         _ => return None,

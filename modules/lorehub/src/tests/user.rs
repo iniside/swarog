@@ -637,7 +637,7 @@ async fn a_name_loreserver_refuses_is_malformed() {
     t.authz.holds_globally("p1", &[CREATE_REPO]);
     t.fake.state.lock().unwrap().repository_answer = Some(Code::InvalidArgument);
 
-    // Every field passes lore's own checks, so loreserver's refusal is read as the name's.
+    // Every field passes lorehub's own checks, so loreserver's refusal is read as the name's.
     let answer = t.user.create(as_user("p1"), "games/alpha".into(), String::new(), false).await;
     assert_refused(answer, Status::Invalid, lorehubapi::reasons::MALFORMED_NAME);
 }
