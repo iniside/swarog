@@ -86,7 +86,7 @@ use tonic::Code;
 use crate::oidc_code_checks::{create_client, jwt_parts, login_access_token, post_form, s, Auth, REDIRECT_URI, TOKEN};
 use crate::{friends_user, pass_nonce, Ctx, Proof};
 
-const KIND: &str = "lore";
+const KIND: &str = "lorehub";
 /// The `X-Forwarded-For` client of the pass's hosted sign-in, from TEST-NET-3 and used by no
 /// other check, so no sign-in bucket another check drained can refuse it.
 const SIGN_IN_CLIENT: &str = "203.0.113.83";

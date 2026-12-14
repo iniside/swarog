@@ -34,7 +34,7 @@ pub(crate) const REPOSITORY_UNCHANGED: &str = "repository: equal to shown_reposi
 pub(crate) const REPOSITORY_CHANGED: &str = "tracker: the project's repository changed since it was shown";
 pub(crate) const REPOSITORY_TAKEN: &str = "tracker: another project is linked to the repository";
 pub(crate) const MAY_NOT_LINK: &str = "tracker: linking needs admin or owner on the lore repository";
-pub(crate) const LORE_KIND_NOT_DECLARED: &str = "tracker: the lore kind is not declared with authz";
+pub(crate) const LOREHUB_KIND_NOT_DECLARED: &str = "tracker: the lorehub kind is not declared with authz";
 pub(crate) const MALFORMED_CURSOR: &str = "cursor: malformed";
 pub(crate) const NEGATIVE_LIMIT: &str = "limit: negative";
 
@@ -246,7 +246,7 @@ impl Projects {
             .await
             .map_err(|e| {
                 if e.status == Status::NotFound && e.msg == authzapi::UNKNOWN_KIND {
-                    return Error::unavailable(LORE_KIND_NOT_DECLARED);
+                    return Error::unavailable(LOREHUB_KIND_NOT_DECLARED);
                 }
                 e
             })?;

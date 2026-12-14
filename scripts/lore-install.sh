@@ -345,18 +345,18 @@ swarog_env_get bridge_secret "$clients" BRIDGE_CLIENT_SECRET || die "no BRIDGE_C
 swarog_env_get public_id "$clients" PUBLIC_CLIENT_ID || die "no PUBLIC_CLIENT_ID in $clients"
 swarog_env_get public_secret "$clients" PUBLIC_CLIENT_SECRET || die "no PUBLIC_CLIENT_SECRET in $clients"
 
-# The bridge client's global role on kind lore. Exit 3: lore has not declared the
+# The bridge client's global role on kind lorehub. Exit 3: lore has not declared the
 # kind yet (it does so in the background of start); retried for 2 minutes.
 i=0
 while :; do
   rc=0
-  with_swarog_env "$bin/authzctl" grant-global --kind lore --client "$bridge_id" --role creator || rc=$?
+  with_swarog_env "$bin/authzctl" grant-global --kind lorehub --client "$bridge_id" --role creator || rc=$?
   [ "$rc" = 0 ] && break
   [ "$rc" = 3 ] && [ "$i" -lt 24 ] || die "authzctl grant-global for the bridge client failed (exit $rc)"
   i=$((i + 1))
   sleep 5
 done
-echo "lore-install: bridge client $bridge_id holds role creator on kind lore"
+echo "lore-install: bridge client $bridge_id holds role creator on kind lorehub"
 swarog_bridge_env "$grpc_url" "$ca_env" "$bridge_id" "$bridge_secret" "$public_id" \
   | swarog_write_private "$bridge_env" || die "writing $bridge_env failed"
 unset bridge_secret

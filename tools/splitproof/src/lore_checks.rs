@@ -28,8 +28,8 @@ use sqlx::PgPool;
 use crate::authz_checks::call;
 use crate::{friends_user, pass_nonce, Ctx, Proof};
 
-const KIND: &str = "lore";
-const OWNER: &str = "lore";
+const KIND: &str = "lorehub";
+const OWNER: &str = "lorehub";
 /// The catalog `lore` declares (plan decision L2), sorted.
 pub(super) const ACTIONS: [&str; 10] = [
     "admin",

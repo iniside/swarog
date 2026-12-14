@@ -306,7 +306,7 @@ pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
     .await
     .context("seed the lore bridge's client")?;
     sqlx::query(
-        "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) VALUES ('lore', 'client', $1, $2) \
+        "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) VALUES ('lorehub', 'client', $1, $2) \
          ON CONFLICT ON CONSTRAINT global_roles_pkey DO UPDATE SET role = EXCLUDED.role",
     )
     .bind(PROOF_LORE_BRIDGE_CLIENT_ID)
@@ -326,7 +326,7 @@ pub(super) async fn seed_client(pool: &PgPool) -> Result<()> {
 /// early return while the fleet starts, before the proof phase, skips it and leaves both rows.
 pub(super) async fn clear_client(pool: &PgPool) {
     let role = sqlx::query(
-        "DELETE FROM authz.global_roles WHERE kind = 'lore' AND principal_kind = 'client' AND principal_id = $1",
+        "DELETE FROM authz.global_roles WHERE kind = 'lorehub' AND principal_kind = 'client' AND principal_id = $1",
     )
     .bind(PROOF_LORE_BRIDGE_CLIENT_ID)
     .execute(pool)

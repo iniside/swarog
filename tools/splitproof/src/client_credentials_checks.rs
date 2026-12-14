@@ -68,7 +68,7 @@ use crate::lore_checks::ACTIONS;
 use crate::oidc_code_checks::{count, create_client, jwt_parts, post_form, s, Auth, TOKEN};
 use crate::{cursor_at_or_past, extract_form_fields, first_purge_fire_after, pass_nonce, poll_count, poll_swept, Ctx, Proof};
 
-const KIND: &str = "lore";
+const KIND: &str = "lorehub";
 /// How a Lore server names a repository and every repository in a token, restated (not imported
 /// from `modules/lorehub`) so a declaration that drifts fails.
 const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";
@@ -78,8 +78,8 @@ const CREATE_REPO: &str = "create-repo";
 /// The accounts clients page, the delete's `_return`.
 const CLIENTS_PAGE: &str = "/admin/p/accounts/clients";
 /// lore's Global tab as the entity page slots it, and the tab the set returns to.
-const GLOBAL_PANEL: &str = "/admin/_panel/authz/authzkind.global?entity=authzkind%3Alore";
-const GLOBAL_TAB: &str = "/admin/e/authzkind/lore?tab=global";
+const GLOBAL_PANEL: &str = "/admin/_panel/authz/authzkind.global?entity=authzkind%3Alorehub";
+const GLOBAL_TAB: &str = "/admin/e/authzkind/lorehub?tab=global";
 /// Every claim of a service token, sorted: no `sid`, no `preferred_username`.
 const SERVICE_CLAIMS: [&str; 9] =
     ["aud", "client_id", "exp", "iat", "is_service_account", "iss", "resources", "root_domains", "sub"];
@@ -247,7 +247,7 @@ async fn set_global_creator(admin: &reqwest::Client, front: &str, client_id: &st
     let (code, global) = fetch(admin, &format!("{front}{GLOBAL_PANEL}")).await?;
     let Some(opener) = attr_values(&global, "hx-get")
         .into_iter()
-        .find(|u| u.starts_with("/admin/_action/authz/global.set?") && u.contains("entity=authzkind%3Alore"))
+        .find(|u| u.starts_with("/admin/_action/authz/global.set?") && u.contains("entity=authzkind%3Alorehub"))
     else {
         bail!("no authz/global.set tool on lore's Global tab: status {code}: {}", cut(&text(&global)));
     };

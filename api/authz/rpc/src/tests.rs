@@ -187,10 +187,10 @@ async fn declare_resource_server_round_trips_over_the_edge() {
     let served = catalog(Ok(()));
     let (client, _, running) = over_edge(served.clone(), query(Ok(ResourceAccess::Denied))).await;
 
-    client.declare_resource_server("lore".into(), "lore".into(), lore_server()).await.unwrap();
+    client.declare_resource_server("lorehub".into(), "lorehub".into(), lore_server()).await.unwrap();
     assert_eq!(
         *served.seen.lock().unwrap(),
-        vec![("lore".to_string(), "lore".to_string(), lore_server())],
+        vec![("lorehub".to_string(), "lorehub".to_string(), lore_server())],
         "the peer receives every argument as sent"
     );
     running.close();
@@ -201,7 +201,7 @@ async fn declare_resource_server_error_comes_back_with_its_status() {
     let served = catalog(Err(Error::conflict(authzapi::KIND_OWNED_ELSEWHERE)));
     let (client, _, running) = over_edge(served, query(Ok(ResourceAccess::Denied))).await;
 
-    let err = client.declare_resource_server("lore".into(), "other".into(), lore_server()).await.unwrap_err();
+    let err = client.declare_resource_server("lorehub".into(), "other".into(), lore_server()).await.unwrap_err();
     assert_eq!(err.status, Status::Conflict);
     assert_eq!(err.msg, authzapi::KIND_OWNED_ELSEWHERE);
     running.close();
@@ -277,10 +277,10 @@ async fn declare_roles_round_trips_over_the_edge() {
     let (client, _, running) = over_edge(served.clone(), query(Ok(ResourceAccess::Denied))).await;
 
     let roles = vec![viewer(), RoleDecl { name: "developer".into(), actions: vec!["write".into()] }];
-    client.declare_roles("lore".into(), "lore".into(), roles.clone()).await.unwrap();
+    client.declare_roles("lorehub".into(), "lorehub".into(), roles.clone()).await.unwrap();
     assert_eq!(
         *served.roles_seen.lock().unwrap(),
-        vec![("lore".to_string(), "lore".to_string(), roles)],
+        vec![("lorehub".to_string(), "lorehub".to_string(), roles)],
         "the peer receives every argument as sent"
     );
     running.close();
@@ -291,7 +291,7 @@ async fn declare_roles_error_comes_back_with_its_status() {
     let served = catalog(Err(Error::conflict(authzapi::KIND_OWNED_ELSEWHERE)));
     let (client, _, running) = over_edge(served, query(Ok(ResourceAccess::Denied))).await;
 
-    let err = client.declare_roles("lore".into(), "other".into(), vec![viewer()]).await.unwrap_err();
+    let err = client.declare_roles("lorehub".into(), "other".into(), vec![viewer()]).await.unwrap_err();
     assert_eq!(err.status, Status::Conflict);
     assert_eq!(err.msg, authzapi::KIND_OWNED_ELSEWHERE);
     running.close();
@@ -306,8 +306,8 @@ async fn roles_round_trips_over_the_edge() {
     let served = roles_query(Ok(ResourceAccess::Denied), Ok(roles.clone()));
     let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
 
-    assert_eq!(client.roles("lore".into()).await.unwrap(), roles);
-    assert_eq!(*served.kinds_seen.lock().unwrap(), vec!["lore".to_string()], "the peer receives the kind as sent");
+    assert_eq!(client.roles("lorehub".into()).await.unwrap(), roles);
+    assert_eq!(*served.kinds_seen.lock().unwrap(), vec!["lorehub".to_string()], "the peer receives the kind as sent");
     running.close();
 }
 
@@ -316,7 +316,7 @@ async fn roles_error_comes_back_with_its_status() {
     let served = roles_query(Ok(ResourceAccess::Denied), Err(Error::not_found(authzapi::UNKNOWN_KIND)));
     let (_, client, running) = over_edge(catalog(Ok(())), served).await;
 
-    let err = client.roles("lore".into()).await.unwrap_err();
+    let err = client.roles("lorehub".into()).await.unwrap_err();
     assert_eq!(err.status, Status::NotFound);
     assert_eq!(err.msg, authzapi::UNKNOWN_KIND);
     running.close();
@@ -334,11 +334,11 @@ async fn grants_of_round_trips_over_the_edge() {
     let served = grants_query(Ok(page.clone()));
     let (_, client, running) = over_edge(catalog(Ok(())), served.clone()).await;
 
-    let got = client.grants_of(user(), "lore".into(), Some("Y3Vyc29y".into()), 50).await.unwrap();
+    let got = client.grants_of(user(), "lorehub".into(), Some("Y3Vyc29y".into()), 50).await.unwrap();
     assert_eq!(got, page);
     assert_eq!(
         *served.grants_seen.lock().unwrap(),
-        vec![(user(), "lore".to_string(), Some("Y3Vyc29y".to_string()), 50)],
+        vec![(user(), "lorehub".to_string(), Some("Y3Vyc29y".to_string()), 50)],
         "the peer receives every argument as sent"
     );
     running.close();
@@ -350,7 +350,7 @@ async fn grants_of_error_comes_back_with_its_status() {
     let (_, client, running) = over_edge(catalog(Ok(())), served).await;
 
     let principal = Principal { kind: PrincipalKind::Client, id: "svc".into() };
-    let err = client.grants_of(principal, "lore".into(), None, 1).await.unwrap_err();
+    let err = client.grants_of(principal, "lorehub".into(), None, 1).await.unwrap_err();
     assert_eq!(err.status, Status::NotFound);
     assert_eq!(err.msg, authzapi::UNKNOWN_KIND);
     running.close();

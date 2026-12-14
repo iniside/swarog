@@ -13,7 +13,7 @@ use crate::service::{CREATE_REPO, READ, SET_PROTECTED};
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION};
 
 pub(crate) const KIND: &str = lorehubapi::AUTHZ_KIND;
-pub(crate) const OWNER: &str = "lore";
+pub(crate) const OWNER: &str = "lorehub";
 pub(crate) const ACTIONS: [&str; 10] = [
     READ,
     "write",

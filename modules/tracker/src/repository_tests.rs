@@ -6,7 +6,7 @@ use opsapi::{Error, Status};
 use trackerapi::{User, VIEWER_ROLE};
 
 use crate::service::{
-    LORE_KIND_NOT_DECLARED, MALFORMED_REPOSITORY, MALFORMED_SHOWN_REPOSITORY, MAY_NOT_ADMINISTER, MAY_NOT_LINK,
+    LOREHUB_KIND_NOT_DECLARED, MALFORMED_REPOSITORY, MALFORMED_SHOWN_REPOSITORY, MAY_NOT_ADMINISTER, MAY_NOT_LINK,
     REPOSITORY_CHANGED, REPOSITORY_TAKEN, REPOSITORY_UNCHANGED,
 };
 use crate::repository::on_repository_changed;
@@ -134,7 +134,7 @@ async fn a_link_without_the_lore_kind_is_unavailable_and_an_unlink_still_works()
     f.authz.holds_lore_on(ALICE, REPO, &[lorehubapi::ADMIN_ACTION]);
     set(&f, ALICE, &id, REPO, "").await.unwrap();
     f.authz.lore_undeclared.store(true, std::sync::atomic::Ordering::SeqCst);
-    assert_refused(set(&f, ALICE, &id, OTHER_REPO, REPO).await, Status::Unavailable, LORE_KIND_NOT_DECLARED);
+    assert_refused(set(&f, ALICE, &id, OTHER_REPO, REPO).await, Status::Unavailable, LOREHUB_KIND_NOT_DECLARED);
     assert_eq!(linked(&f, &id).await, REPO);
     set(&f, ALICE, &id, "", REPO).await.unwrap();
     assert_eq!(linked(&f, &id).await, "");

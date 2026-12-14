@@ -162,7 +162,7 @@ impl FakeAuthz {
         match *self.mode.lock().unwrap() {
             AuthzMode::Up | AuthzMode::RepeatsCursor => {}
             AuthzMode::Down => return Err(Error::unavailable("fake authz unreachable")),
-            AuthzMode::Undeclared => return Err(Error::not_found("fake authz: unknown kind lore")),
+            AuthzMode::Undeclared => return Err(Error::not_found("fake authz: unknown kind lorehub")),
         }
         if self.unreachable_for.lock().unwrap().contains(&principal.id) {
             return Err(Error::unavailable("fake authz unreachable for this user"));
@@ -175,7 +175,7 @@ impl FakeAuthz {
 impl AuthzQuery for FakeAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
         self.answers(&principal)?;
-        assert_eq!(kind, "lore");
+        assert_eq!(kind, "lorehub");
         assert_eq!(principal.kind, PrincipalKind::User);
         // A held action other than read must not let the caller in.
         let other = vec!["comment".to_string()];
@@ -201,7 +201,7 @@ impl AuthzQuery for FakeAuthz {
     async fn resources_for(&self, principal: Principal, kind: String, action: String, cursor: Option<String>, limit: u32)
         -> Result<Resources, Error> {
         self.answers(&principal)?;
-        assert_eq!((kind.as_str(), action.as_str()), ("lore", "read"));
+        assert_eq!((kind.as_str(), action.as_str()), ("lorehub", "read"));
         assert!(limit > 0);
         if *self.mode.lock().unwrap() == AuthzMode::RepeatsCursor {
             let mut pages = self.resource_pages.lock().unwrap();

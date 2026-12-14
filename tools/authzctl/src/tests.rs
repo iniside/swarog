@@ -9,9 +9,9 @@ fn grant(kind: &str, client: &str, role: &str) -> Grant {
 
 #[test]
 fn grant_args_takes_each_flag_once() {
-    let parsed = grant_args(&["--role", "creator", "--kind", "lore", "--client", "c_x"]);
-    assert_eq!(parsed, Ok(grant("lore", "c_x", "creator")));
-    assert!(grant_args(&["--kind", "lore", "--client", "c_x"]).unwrap_err().contains("--role"));
+    let parsed = grant_args(&["--role", "creator", "--kind", "lorehub", "--client", "c_x"]);
+    assert_eq!(parsed, Ok(grant("lorehub", "c_x", "creator")));
+    assert!(grant_args(&["--kind", "lorehub", "--client", "c_x"]).unwrap_err().contains("--role"));
     assert!(grant_args(&["--kind", "a", "--kind", "b"]).unwrap_err().contains("twice"));
     assert!(grant_args(&["--kind"]).unwrap_err().contains("needs a value"));
     assert!(grant_args(&["--client", ""]).unwrap_err().contains("needs a value"));

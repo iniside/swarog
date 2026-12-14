@@ -118,7 +118,7 @@ use crate::lore_bridge_checks::{events, hex, id, poll_events, wire_branch, FakeL
 use crate::{cursor_at_or_past, friends_call, friends_user, inbox_page, pass_nonce, Ctx, FriendUser, Proof};
 
 /// The authz kind of a Lore repository, whose `read` every review op needs.
-const KIND: &str = "lore";
+const KIND: &str = "lorehub";
 /// The name prefix of the pass's repositories, which the next run deletes when one is left over.
 const NAME_PREFIX: &str = "splitproof-review-";
 /// The title of the merge request seeded in [`unread_repository`], by which the next run finds
@@ -190,7 +190,7 @@ async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
     for sql in [
         "DELETE FROM review.merge_requests WHERE repository = $1",
         "DELETE FROM review.merge_checks WHERE repository = $1",
-        "DELETE FROM authz.grants WHERE kind = 'lore' AND resource = $1",
+        "DELETE FROM authz.grants WHERE kind = 'lorehub' AND resource = $1",
     ] {
         sqlx::query(sql).bind(repo).execute(pool).await.with_context(|| format!("clean up: {sql}"))?;
     }

@@ -248,7 +248,7 @@ async fn the_check_stays_red_while_the_role_is_missing() {
     .await;
     assert_eq!(slept, vec![FIRST_BACKOFF, FIRST_BACKOFF * 2]);
     assert!(verdicts[0].as_ref().unwrap_err().contains("not checked yet"), "{verdicts:?}");
-    assert!(verdicts[1].as_ref().unwrap_err().contains("is not declared on kind lore"), "{verdicts:?}");
+    assert!(verdicts[1].as_ref().unwrap_err().contains("is not declared on kind lorehub"), "{verdicts:?}");
     assert_eq!(state.get(), Ok(()), "green once the kind declares the role");
 }
 

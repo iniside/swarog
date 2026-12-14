@@ -62,7 +62,7 @@ use crate::lore_checks::ACTIONS;
 use crate::oidc_code_checks::{create_client, jwt_parts, login_access_token, post_form, s, Auth, REDIRECT_URI, TOKEN};
 use crate::{pass_nonce, post_json, Ctx, Proof};
 
-const KIND: &str = "lore";
+const KIND: &str = "lorehub";
 /// How a Lore server names a repository in a token, restated (not imported from `modules/lorehub`)
 /// so a declaration that drifts fails.
 const RESOURCE_ID_TEMPLATE: &str = "urc-{id}";

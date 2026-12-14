@@ -66,7 +66,7 @@ use crate::lore_bridge_checks::{hex, id, wire_lock, FakeLore, Repo};
 use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 /// The authz kind of a Lore repository.
-const KIND: &str = "lore";
+const KIND: &str = "lorehub";
 /// The name prefix of the pass's repositories, which the next run deletes when one is left over.
 const NAME_PREFIX: &str = "splitproof-lore-user-";
 /// lore's role for the anonymous client.

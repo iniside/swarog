@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 pub mod reasons;
 
 /// The authz kind lore declares: a repository is a resource of it, named by its 32-character id.
-pub const AUTHZ_KIND: &str = "lore";
+pub const AUTHZ_KIND: &str = "lorehub";
 
 /// The action on an [`AUTHZ_KIND`] resource that allows reading the repository.
 pub const READ_ACTION: &str = "read";
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(NO_HEAD, "lore: the branch has no revision");
         assert_eq!(UNKNOWN_BRANCH, "lore: unknown branch");
         assert_eq!(MAX_CANDIDATES, 100);
-        assert_eq!(AUTHZ_KIND, "lore");
+        assert_eq!(AUTHZ_KIND, "lorehub");
         assert_eq!(READ_ACTION, "read");
         assert_eq!(OWNER_ACTION, "owner");
         assert_eq!(ADMIN_ACTION, "admin");
