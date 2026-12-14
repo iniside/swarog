@@ -287,7 +287,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         .context("grant a user lore's creator role on the repository")?;
     }
     // The bridge's first reconcile, so main's later move is a push and not a first sighting.
-    let created = poll_events(pool, "lore.branch_created", &repo, 3).await?;
+    let created = poll_events(pool, "lorehub.branch_created", &repo, 3).await?;
     if created.len() != 3 {
         bail!("the bridge reconciled {} of the repository's 3 branches", created.len());
     }
@@ -426,7 +426,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
             ..Default::default()
         },
     );
-    let pushed = poll_events(pool, "lore.branch_pushed", &repo, 1).await?;
+    let pushed = poll_events(pool, "lorehub.branch_pushed", &repo, 1).await?;
     let merged = poll_events(pool, "review.merged", &repo, 1).await?;
     let delivered = match pushed.first() {
         Some((event_id, _)) => cursor_at_or_past(pool, "review.branch-pushed.v1", event_id).await,

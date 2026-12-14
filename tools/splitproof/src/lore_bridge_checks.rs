@@ -382,8 +382,8 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
         .execute(pool)
         .await
         .context("register the pass's repository")?;
-    let created = poll_events(pool, "lore.branch_created", &repo, 1).await?;
-    let pushed_early = events(pool, "lore.branch_pushed", &repo).await?;
+    let created = poll_events(pool, "lorehub.branch_created", &repo, 1).await?;
+    let pushed_early = events(pool, "lorehub.branch_pushed", &repo).await?;
     // The stream and the reconcile of a new repository race (the sweep may reconcile first), so
     // the three calls are awaited, not read once.
     let deadline = Instant::now() + WAIT;
@@ -427,8 +427,8 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
             ..Default::default()
         },
     );
-    let pushed = poll_events(pool, "lore.branch_pushed", &repo, 1).await?;
-    let locked = poll_events(pool, "lore.lock_changed", &repo, 1).await?;
+    let pushed = poll_events(pool, "lorehub.branch_pushed", &repo, 1).await?;
+    let locked = poll_events(pool, "lorehub.lock_changed", &repo, 1).await?;
     let head: Option<Vec<u8>> = sqlx::query_scalar("SELECT head FROM lorehub.branch_heads WHERE repository = $1 AND branch = $2")
         .bind(repository)
         .bind(&branch[..])
@@ -448,7 +448,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
         "repository": repo, "branch": hex(&branch), "branch_name": "main", "previous_head": hex(&h1), "head": hex(&h2),
         "pushed_by": null, "revision_number": null, "first_push": false,
     });
-    let audit_pushed = audited(pool, "lore.branch_pushed", pushed.first()).await?;
+    let audit_pushed = audited(pool, "lorehub.branch_pushed", pushed.first()).await?;
     p.check(
         &format!("[LB2{tag}] the fake's head of main moves H1 -> H2 -> exactly one lore.branch_pushed (previous_head H1, head H2, no pushed_by), lorehub.branch_heads at H2, and audit's sink records it: an audit.log row of topic lore.branch_pushed with the event's id and payload"),
         pushed.len() == 1
@@ -461,7 +461,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     let want_locked = json!({
         "repository": repo, "branch": hex(&branch), "path": path, "hash": hex(&lock_hash), "owner": owner, "locked": true,
     });
-    let audit_locked = audited(pool, "lore.lock_changed", locked.first()).await?;
+    let audit_locked = audited(pool, "lorehub.lock_changed", locked.first()).await?;
     p.check(
         &format!("[LB3{tag}] the fake holds a lock on {path} -> exactly one lore.lock_changed locked=true naming the branch, path, hash and owner, the lorehub.locks row, and audit's sink records it: an audit.log row of topic lore.lock_changed with the event's id and payload"),
         locked.len() == 1
