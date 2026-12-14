@@ -41,6 +41,7 @@ mod request_id;
 mod review_pages;
 mod session;
 mod shell;
+mod tracker_docs_pages;
 mod tracker_item_detail;
 mod tracker_items_pages;
 mod tracker_pages;
@@ -168,6 +169,14 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             counted(tracker_settings_pages::routes(), &portal)
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            counted(tracker_docs_pages::public_routes(), &portal)
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::optional_session)),
+        )
+        .merge(
+            counted(tracker_docs_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(

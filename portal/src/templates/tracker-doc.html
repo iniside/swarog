@@ -1,0 +1,244 @@
+{% extends "tracker-project.html" %}
+{% block head %}
+  {{- super() }}
+  <style>
+    .md h2 { font-size: 15px; margin: 16px 0 6px; }
+    .md h3 { font-size: 13.5px; margin: 14px 0 4px; }
+    .md h2:first-child, .md h3:first-child, .md p:first-child { margin-top: 0; }
+    .md pre { margin: 8px 0; }
+    .textarea { width: 100%; min-height: 60px; padding: 6px 9px; border: 1px solid var(--control-border); border-radius: 6px; background: var(--panel); resize: vertical; }
+  </style>
+{% endblock %}
+{% block project_crumb %}<a href="{{ project.docs_href }}">Docs</a><span class="sep">/</span><span class="cur mono">{{ doc.slug }}</span>{% endblock %}
+{% block project_body %}
+      <div class="page-head">
+        <div class="grow">
+          <h1>{{ doc.title }} <span class="mr-id mono dim" style="font-size: 16px">{{ doc.slug }}</span></h1>
+          <div class="row" style="margin-top: 6px; gap: 8px; font-size: 12.5px; color: var(--text-2); flex-wrap: wrap">
+            <span class="badge plain">{{ doc.doc_type }}</span>
+            <span class="badge {{ doc.status_tone }}">{{ doc.status }}</span>
+            <span class="badge plain mono">v{{ doc.version }}</span>
+            <span class="dim">· {% if steps_total > 0 %}{{ steps_done }}/{{ steps_total }} steps done · {% endif %}created by <span class="mono">{{ doc.created_by }}</span> · updated by <span class="mono">{{ doc.updated_by }}</span>{% if doc.model or doc.on_behalf_of %} ({% if doc.model %}<span class="mono">{{ doc.model }}</span>{% endif %}{% if doc.model and doc.on_behalf_of %} for {% endif %}{% if doc.on_behalf_of %}<span class="mono">{{ doc.on_behalf_of }}</span>{% endif %}){% endif %} · {{ doc.updated_ago }}</span>
+          </div>
+        </div>
+        {%- if revisions_shown %}
+        <a class="btn" href="#revisions">Revisions</a>
+        {%- else %}
+        <a class="btn" href="{{ revisions_show_href }}#revisions">Revisions</a>
+        {%- endif %}
+        {%- if user and project.can_write %}
+        <a class="btn primary" href="#decide">Record decision</a>
+        {%- endif %}
+      </div>
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <div class="grid g-21" style="margin-top: 14px">
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Document</div><div class="panel-meta mono">v{{ doc.version }}</div></div>
+            <div class="panel-body md">{% if doc.body_html %}{{ doc.body_html | safe }}{% else %}<span class="dim">No content.</span>{% endif %}</div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Steps</div><div class="panel-meta">{% if steps_total > 0 %}{{ steps_done }}/{{ steps_total }} done{% else %}0{% endif %}</div></div>
+            {%- if step_state_counts %}
+            <div class="panel-foot row" style="border-top: 0; gap: 6px; flex-wrap: wrap">
+              {%- for sc in step_state_counts %}
+              <span class="badge {{ sc.tone }}">{{ sc.state }}: {{ sc.count }}</span>
+              {%- endfor %}
+            </div>
+            {%- endif %}
+            <div class="panel-body flush">
+              {%- if steps %}
+              <table class="tbl">
+                <thead><tr><th>Step</th><th>Task</th><th>State</th><th>Claimed for</th></tr></thead>
+                <tbody>
+                  {%- for s in steps %}
+                  <tr>
+                    <td class="mono">{{ s.id }}</td>
+                    <td class="wrap">{% if s.key %}{% if s.href %}<a class="key" href="{{ s.href }}">{{ s.key }}</a>{% else %}<span class="key">{{ s.key }}</span>{% endif %} {% endif %}<span class="dim">{{ s.title }}</span></td>
+                    <td><span class="badge {{ s.state_tone }}">{{ s.state }}</span></td>
+                    <td>{% if s.claimed_for %}<span class="mono">{{ s.claimed_for }}</span>{% else %}<span class="dim">—</span>{% endif %}</td>
+                  </tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+              {%- else %}
+              <div class="panel-body"><div class="dim small">No steps defined.</div></div>
+              {%- endif %}
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Decisions</div><div class="panel-meta">{{ decisions | length }}</div></div>
+            <div class="panel-body stack" style="gap: 12px">
+              {%- for d in decisions %}
+              <div>
+                <div><b>{{ d.what }}</b></div>
+                {%- if d.quote %}
+                <div class="quote">{{ d.quote }}</div>
+                {%- endif %}
+                <div class="dim small">Decided by <span class="mono">{{ d.decided_by }}</span> · recorded by <span class="mono">{{ d.recorded_by }}</span>{% if d.on_behalf_of %} on behalf of <span class="mono">{{ d.on_behalf_of }}</span>{% endif %}{% if d.model %} with model <span class="mono">{{ d.model }}</span>{% endif %} · {{ d.decided_ago }}</div>
+              </div>
+              {%- else %}
+              <div class="dim small">No decisions recorded yet.</div>
+              {%- endfor %}
+            </div>
+            {%- if decisions_all_href or decisions_pager.prev or decisions_pager.next %}
+            <div class="panel-foot row" style="gap: 8px">
+              {%- if decisions_all_href %}<a class="btn sm" href="{{ decisions_all_href }}">Show all decisions</a>{% endif %}
+              {%- if decisions_pager.latest %}<a class="btn sm" href="{{ decisions_pager.latest }}">Latest</a>{% endif %}
+              {%- if decisions_pager.prev %}<a class="btn sm" href="{{ decisions_pager.prev }}">Newer decisions</a>{% endif %}
+              {%- if decisions_pager.next %}<a class="btn sm" href="{{ decisions_pager.next }}">Older decisions</a>{% endif %}
+            </div>
+            {%- endif %}
+          </div>
+
+          {%- if user and project.can_write %}
+          <div class="panel" id="decide">
+            <div class="panel-head"><div class="panel-title">Record a decision</div><div class="panel-meta">needs the write action</div></div>
+            <div class="panel-body">
+              <form class="form" method="post" action="{{ doc.href }}/decision">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <label class="fl" for="dby">Decided by</label>
+                <div><input id="dby" name="decided_by" class="input mono" placeholder="handle, default you" value="{{ decision_form.decided_by }}"></div>
+                <label class="fl" for="dwh">What was decided</label>
+                <div><textarea id="dwh" name="what" class="textarea" style="min-height: 60px">{{ decision_form.what }}</textarea></div>
+                <label class="fl" for="dqu">Verbatim quote</label>
+                <div><textarea id="dqu" name="quote" class="textarea" style="min-height: 60px">{{ decision_form.quote }}</textarea><div class="help">The decider's own words. Recorded by you, with your model if you name one.</div></div>
+                <label class="fl" for="dob">On behalf of</label>
+                <div><input id="dob" name="on_behalf_of" class="input mono" placeholder="handle, optional" value="{{ decision_form.on_behalf_of }}"></div>
+                <label class="fl" for="dmo">Model</label>
+                <div><input id="dmo" name="model" class="input mono" placeholder="optional, at most 64 bytes" value="{{ decision_form.model }}"></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Record decision</button></div>
+              </form>
+            </div>
+          </div>
+          {%- endif %}
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Recent commits</div><div class="panel-meta">{{ commits | length }}</div></div>
+            <div class="panel-body flush">
+              {%- if commits %}
+              <table class="tbl">
+                <thead><tr><th>Revision</th><th>Subject</th><th>Task / Step</th><th>Pushed by</th><th>Model</th><th>Committed</th></tr></thead>
+                <tbody>
+                  {%- for c in commits %}
+                  <tr>
+                    <td>{% if c.href %}<a class="mono" href="{{ c.href }}">{{ c.rev_label }}</a>{% else %}<span class="mono">{{ c.rev_label }}</span>{% endif %}</td>
+                    <td class="wrap">{{ c.subject or "—" }}</td>
+                    <td>{% if c.task_key %}{% if c.task_href %}<a class="key" href="{{ c.task_href }}">{{ c.task_key }}</a>{% else %}<span class="key">{{ c.task_key }}</span>{% endif %}{% if c.step %} <span class="dim small">step {{ c.step }}</span>{% endif %}{% elif c.step %}<span class="dim small">step {{ c.step }}</span>{% else %}<span class="dim">—</span>{% endif %}</td>
+                    <td>{% if c.pushed_by %}<span class="mono">{{ c.pushed_by }}</span>{% else %}<span class="dim">—</span>{% endif %}</td>
+                    <td>{% if c.model %}<span class="mono">{{ c.model }}</span>{% else %}<span class="dim">—</span>{% endif %}</td>
+                    <td class="dim small">{{ c.when }}</td>
+                  </tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+              {%- else %}
+              <div class="panel-body"><div class="dim small">No commits linked to this plan or its step tasks.</div></div>
+              {%- endif %}
+            </div>
+            {%- if commits_all_href or commits_pager.prev or commits_pager.next or project.repo_href %}
+            <div class="panel-foot row" style="gap: 8px">
+              {%- if commits_all_href %}<a class="btn sm" href="{{ commits_all_href }}">Show all commits</a>{% endif %}
+              {%- if commits_pager.latest %}<a class="btn sm" href="{{ commits_pager.latest }}">Latest commits</a>{% endif %}
+              {%- if commits_pager.prev %}<a class="btn sm" href="{{ commits_pager.prev }}">Newer commits</a>{% endif %}
+              {%- if commits_pager.next %}<a class="btn sm" href="{{ commits_pager.next }}">Older commits</a>{% endif %}
+              <span class="grow"></span>
+              {%- if project.repo_href %}<a class="btn sm" href="{{ project.repo_href }}/history">Repository history</a>{% endif %}
+            </div>
+            {%- endif %}
+          </div>
+
+          <div class="panel" id="revisions">
+            {%- if revisions_shown %}
+            <div class="panel-head"><div class="panel-title">Revision history</div><div class="panel-meta">{{ revisions | length }} on this page</div></div>
+            <div class="panel-body flush">
+              {%- if revisions %}
+              <table class="tbl">
+                <thead><tr><th>Version</th><th>Title</th><th>Synced by</th><th>On behalf of</th><th>Model</th><th>At</th></tr></thead>
+                <tbody>
+                  {%- for r in revisions %}
+                  <tr>
+                    <td class="mono">v{{ r.version }}</td>
+                    <td class="wrap">{{ r.title }}</td>
+                    <td class="mono">{{ r.author }}</td>
+                    <td>{% if r.on_behalf_of %}<span class="mono">{{ r.on_behalf_of }}</span>{% else %}<span class="dim">—</span>{% endif %}</td>
+                    <td>{% if r.model %}<span class="mono">{{ r.model }}</span>{% else %}<span class="dim">—</span>{% endif %}</td>
+                    <td class="dim small">{{ r.at }}</td>
+                  </tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+              {%- else %}
+              <div class="panel-body"><div class="dim small">No revisions recorded.</div></div>
+              {%- endif %}
+            </div>
+            {%- if revisions_pager.prev or revisions_pager.next %}
+            <div class="panel-foot row" style="gap: 8px">
+              {%- if revisions_pager.latest %}<a class="btn sm" href="{{ revisions_pager.latest }}#revisions">Latest revisions</a>{% endif %}
+              {%- if revisions_pager.prev %}<a class="btn sm" href="{{ revisions_pager.prev }}#revisions">Newer revisions</a>{% endif %}
+              {%- if revisions_pager.next %}<a class="btn sm" href="{{ revisions_pager.next }}#revisions">Older revisions</a>{% endif %}
+            </div>
+            {%- endif %}
+            {%- else %}
+            <div class="panel-head"><div class="panel-title">Revision history</div><div class="panel-meta">v{{ doc.version }}</div></div>
+            <div class="panel-body row" style="justify-content: space-between; gap: 12px">
+              <span class="dim small">Revision history is loaded on demand.</span>
+              <a class="btn sm" href="{{ revisions_show_href }}#revisions">Load revisions</a>
+            </div>
+            {%- endif %}
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Details</div></div>
+            <div class="panel-body flush">
+              <table class="tbl"><tbody>
+                <tr><th style="width: 140px; text-align: left" class="dim">Slug</th><td><span class="mono">{{ doc.slug }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Type</th><td><span class="badge plain">{{ doc.doc_type }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Status</th><td><span class="badge {{ doc.status_tone }}">{{ doc.status }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Steps</th><td>{% if steps_total > 0 %}<span class="mono">{{ steps_done }}/{{ steps_total }}</span> <span class="dim small">done</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Version</th><td>{{ doc.version }}</td></tr>
+              </tbody></table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Provenance</div></div>
+            <div class="panel-body flush">
+              <table class="tbl"><tbody>
+                <tr><th style="width: 140px; text-align: left" class="dim">Created by</th><td><span class="mono">{{ doc.created_by }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Updated by</th><td><span class="mono">{{ doc.updated_by }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">On behalf of</th><td><span class="mono">{{ doc.on_behalf_of or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">{{ doc.model or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Created</th><td>{{ doc.created_at }}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Updated</th><td>{{ doc.updated_at }}</td></tr>
+              </tbody></table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Addressed items</div><div class="panel-meta">{{ addresses | length }}</div></div>
+            <div class="panel-body flush">
+              {%- if addresses %}
+              <table class="tbl"><tbody>
+                {%- for a in addresses %}
+                <tr>
+                  <td>{% if a.href %}<a class="key" href="{{ a.href }}">{{ a.key }}</a>{% else %}<span class="key">{{ a.key }}</span>{% endif %}</td>
+                  <td class="wrap">{{ a.title }}</td>
+                  <td><span class="badge {{ a.state_tone }}">{{ a.state }}</span></td>
+                </tr>
+                {%- endfor %}
+              </tbody></table>
+              {%- else %}
+              <div class="panel-body"><div class="dim small">No addressed items.</div></div>
+              {%- endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+{%- endblock %}

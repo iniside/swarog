@@ -1,0 +1,59 @@
+{% extends "tracker-project.html" %}
+{% block head %}
+  {{- super() }}
+  <style>
+    .doc-title { font-weight: 500; color: var(--text); text-decoration: none; }
+    .doc-title:hover { text-decoration: underline; }
+    .filter-chip { padding: 0 9px; }
+  </style>
+{% endblock %}
+{% block project_crumb %}<span class="cur">Docs</span>{% endblock %}
+{% block project_body %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <div class="panel">
+        <div class="tbl-toolbar">
+          <form class="row" style="gap: 8px; flex-wrap: wrap" method="get" action="{{ base_href }}">
+            {%- if doc_type %}<input type="hidden" name="type" value="{{ doc_type }}">{% endif %}
+            <input class="input mono" style="width: 340px; max-width: 100%" name="q" value="{{ query }}" placeholder="Search title, slug, or body" aria-label="Search documents">
+            <button class="btn" type="submit">Search</button>
+            {%- if query or doc_type %}
+            <a class="btn ghost sm" href="{{ base_href }}">Clear</a>
+            {%- endif %}
+          </form>
+          <a class="filter-chip" href="{{ all_types_href }}">{% if not doc_type %}<b>type: all</b>{% else %}type: all{% endif %}</a>
+          {%- for chip in type_chips %}
+          <a class="filter-chip" href="{{ chip.href }}">{% if chip.active %}<b>{{ chip.label }}</b>{% else %}{{ chip.label }}{% endif %}</a>
+          {%- endfor %}
+          <span class="grow"></span><span class="dim small">Sorted by slug</span>
+        </div>
+        <div class="panel-foot" style="border-top: 0"><span class="dim small">Documents are synced from the repository with <span class="mono">tracker doc sync</span>.</span></div>
+        <div class="panel-body flush">
+          {%- if rows %}
+          <table class="tbl">
+            <thead><tr><th>Title</th><th>Type</th><th>Status</th><th class="num">Steps</th><th class="num">Version</th><th>Updated</th></tr></thead>
+            <tbody>
+              {%- for row in rows %}
+              <tr>
+                <td class="wrap" style="padding-top: 8px; padding-bottom: 8px"><a class="doc-title" href="{{ row.href }}">{{ row.title }}</a><div class="dim mono small">{{ row.slug }}</div></td>
+                <td><span class="badge plain">{{ row.doc_type }}</span></td>
+                <td><span class="badge {{ row.status_tone }}">{{ row.status }}</span></td>
+                {%- if row.steps_total > 0 %}
+                <td class="num mono">{{ row.steps_done }}/{{ row.steps_total }}</td>
+                {%- else %}
+                <td class="num dim">—</td>
+                {%- endif %}
+                <td class="num mono">v{{ row.version }}</td>
+                <td class="dim small">{{ row.updated or "—" }}</td>
+              </tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+          {%- else %}
+          <div class="state compact"><div class="state-title">{% if query or doc_type %}No matching documents{% else %}No documents{% endif %}</div><div class="state-detail">{% if query or doc_type %}No documents match the current filter.{% else %}This project has no synced documents yet.{% endif %}</div></div>
+          {%- endif %}
+        </div>
+        <div class="tbl-foot"><span class="dim small">{% if prev or next %}Showing {{ rows | length }} {{ "document" if rows | length == 1 else "documents" }} on this page.{% else %}{{ rows | length }} {{ "document" if rows | length == 1 else "documents" }}.{% endif %}</span><div class="pager">{% if prev %}<a class="btn sm" href="{{ prev }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
+      </div>
+{%- endblock %}

@@ -177,6 +177,7 @@ impl Views {
             .chain(&crate::tracker_items_pages::TEMPLATES)
             .chain(&crate::tracker_item_detail::TEMPLATES)
             .chain(&crate::tracker_settings_pages::TEMPLATES)
+            .chain(&crate::tracker_docs_pages::TEMPLATES)
         {
             env.add_template(name, source)?;
         }
