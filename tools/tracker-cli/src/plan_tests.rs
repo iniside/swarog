@@ -43,7 +43,6 @@ fn forbidden_heading_forms_are_errors_with_their_line() {
         ("### Step 2.1: x [a]", 7),
         ("### Step 1 — x [a]", 7),
         ("### Step 01: x [a]", 7),
-        ("### Step 0: x [a]", 7),
         ("### Step 1: x", 7),
         ("### Step 1: x []", 7),
         ("### Step 1: x [a,,b]", 7),
@@ -53,6 +52,11 @@ fn forbidden_heading_forms_are_errors_with_their_line() {
         ("### Step 1 (TRK-07): x [a]", 7),
         ("### Step 1 (TRK): x [a]", 7),
         ("### Step 1 (7): x [a]", 7),
+        ("### Step 1 (TR1-7): x [a]", 7),
+        ("### Step 1 (T-7): x [a]", 7),
+        ("### Step 1 (ABCDEFGHIJK-7): x [a]", 7),
+        ("### Step 1 (TRK-9223372036854775808): x [a]", 7),
+        ("### Step 4294967296: x [a]", 7),
         ("### Step 1ab: x [a]", 7),
     ] {
         let found = errors(&with_steps(&format!("{heading}\n\ntext\n")));
@@ -92,6 +96,33 @@ fn title_status_and_file_name_are_checked() {
     assert_eq!(bad, ["f.md:1: file name must be YYYY-MM-DD-HHMM-<slug>-plan.md"]);
     assert!(slug_of("2026-12-13-2100-Demo-plan.md").is_err());
     assert_eq!(slug_of("2026-12-13-2100-a-b-2-plan.md").unwrap(), "a-b-2");
+}
+
+#[test]
+fn keys_and_ids_match_the_server() {
+    for ok in ["### Step 0: x [a]", "### Step 4294967295: x [a]", "### Step 1 (TR-7): x [a]", "### Step 1 (ABCDEFGHIJ-9223372036854775807): x [a]"] {
+        assert!(parse("f.md", FILE, &with_steps(&format!("{ok}\n")), None).is_ok(), "{ok}");
+    }
+}
+
+#[test]
+fn the_document_title_is_capped_at_255_bytes() {
+    let at = format!("# {}\n\nStatus: draft\n\n## Steps\n", "t".repeat(MAX_TITLE_BYTES));
+    assert!(parse("f.md", FILE, &at, None).is_ok());
+    let over = format!("# {}\n\nStatus: draft\n\n## Steps\n", "t".repeat(MAX_TITLE_BYTES + 1));
+    assert_eq!(errors(&over), ["f.md:1: the title is 256 bytes, over 255"]);
+}
+
+#[test]
+fn a_fence_closes_on_its_own_character_and_length_and_an_open_one_is_an_error() {
+    let mixed = with_steps("### Step 1: a [t]\n\n```\n~~~\n### Krok 2\n```\n");
+    assert_eq!(parse("f.md", FILE, &mixed, None).unwrap().steps.len(), 1);
+    let longer = with_steps("### Step 1: a [t]\n\n````\n```\n### Krok 2\n````\n");
+    assert_eq!(parse("f.md", FILE, &longer, None).unwrap().steps.len(), 1);
+    let open = with_steps("### Step 1: a [t]\n\n```\n### Step 2: b [t]\n");
+    assert_eq!(errors(&open), ["f.md:9: code fence not closed"]);
+    let wrong = with_steps("### Step 1: a [t]\n\n```\n~~~\n");
+    assert_eq!(errors(&wrong), ["f.md:9: code fence not closed"]);
 }
 
 #[test]

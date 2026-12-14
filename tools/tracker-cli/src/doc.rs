@@ -29,11 +29,25 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
         let session = Session::open(ctx)?;
         let project = projects::key(args, &session)?;
         let answer = projects::call(&session, &project, route("tracker.getDocument"), &json!({ "slug": parsed.slug }))?;
-        let known: Vec<&str> = answer["steps"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(|step| step["key"].as_str()).collect();
+        let known: Vec<(&str, &str)> = answer["steps"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|step| Some((step["id"].as_str()?, step["key"].as_str()?)))
+            .collect();
         let errors: Vec<String> = keyed
             .iter()
-            .filter(|step| !known.contains(&step.key.as_deref().unwrap_or_default()))
-            .map(|step| format!("{file}:{}: {} is not a step of document {} in {project}", step.line, step.key.as_deref().unwrap_or_default(), parsed.slug))
+            .filter_map(|step| {
+                let key = step.key.as_deref().unwrap_or_default();
+                if known.contains(&(step.id.as_str(), key)) {
+                    return None;
+                }
+                Some(match known.iter().find(|(_, k)| *k == key) {
+                    Some((id, _)) => format!("{file}:{}: {key} is on step {id} of document {} in {project}, not step {}", step.line, parsed.slug, step.id),
+                    None => format!("{file}:{}: {key} is not a step of document {} in {project}", step.line, parsed.slug),
+                })
+            })
             .collect();
         if !errors.is_empty() {
             return Err(Fail::failed(errors.join("\n")));

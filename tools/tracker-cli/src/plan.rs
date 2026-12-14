@@ -3,13 +3,15 @@
 //! synced). [`parse`] reports every error as `<file>:<line>: <message>`; nothing here touches the network.
 //!
 //! The CLI shares no crate with the backend, so the limits below copy `trackerapi`'s `documents.rs`
-//! (`MAX_DOC_BODY_BYTES`, `MAX_DOC_STEPS`, `MAX_SLUG_BYTES`, `DOC_STATUSES`); the server refuses what this lets by.
+//! (`MAX_DOC_BODY_BYTES`, `MAX_DOC_STEPS`, `MAX_SLUG_BYTES`, `DOC_STATUSES`).
 
 use std::path::Path;
 
 pub const MAX_DOC_BODY_BYTES: usize = 524_288;
 pub const MAX_DOC_STEPS: usize = 200;
 pub const MAX_SLUG_BYTES: usize = 256;
+/// The most bytes of the document title (the server's `MAX_TITLE_BYTES`).
+pub const MAX_TITLE_BYTES: usize = 255;
 pub const DOC_STATUSES: [&str; 4] = ["draft", "waiting for approval", "in progress", "done"];
 /// The most bytes of one step's text.
 pub const MAX_STEP_TEXT_BYTES: usize = 64 * 1024;
@@ -90,10 +92,17 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
     if body.len() > MAX_DOC_BODY_BYTES {
         errors.push((1, format!("the file is {} bytes, over {MAX_DOC_BODY_BYTES}", body.len())));
     }
-    let (headings, status_lines) = scan(&body);
+    let (headings, status_lines, unclosed) = scan(&body);
+    if let Some(line) = unclosed {
+        errors.push((line, "code fence not closed".into()));
+    }
     let mut title = String::new();
     let mut titles = headings.iter().filter(|h| h.level == 1);
     match titles.next() {
+        Some(first) if first.text.len() > MAX_TITLE_BYTES => {
+            errors.push((first.line, format!("the title is {} bytes, over {MAX_TITLE_BYTES}", first.text.len())));
+            title = first.text.to_string();
+        }
         Some(first) if !first.text.is_empty() => title = first.text.to_string(),
         Some(first) => errors.push((first.line, "the title is empty".into())),
         None => errors.push((1, "missing `# <title>` line".into())),
@@ -167,21 +176,31 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
     Err(errors.into_iter().map(|(line, message)| format!("{file}:{}: {message}", line.max(1))).collect())
 }
 
-/// Headings (outside code fences) and the `Status:` lines before the first `##` heading.
-fn scan(body: &str) -> (Vec<Heading<'_>>, Vec<(usize, String)>) {
+/// Headings (outside code fences), the `Status:` lines before the first `##` heading and the line of a fence
+/// left open at the end of the file. A fence closes on the same character at least as long as its opener.
+fn scan(body: &str) -> (Vec<Heading<'_>>, Vec<(usize, String)>, Option<usize>) {
     let (mut headings, mut statuses) = (Vec::new(), Vec::new());
-    let (mut fenced, mut offset) = (false, 0);
+    let (mut fenced, mut offset): (Option<(u8, usize, usize)>, usize) = (None, 0);
     for (n, raw) in body.split_inclusive('\n').enumerate() {
         let before = offset;
         offset += raw.len();
         let line = raw.trim_end_matches('\n');
         let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
+        let fence = match trimmed.as_bytes().first() {
+            Some(&c) if c == b'`' || c == b'~' => Some((c, trimmed.bytes().take_while(|b| *b == c).count())),
+            _ => None,
+        };
+        match (fenced, fence) {
+            (Some((c, len, _)), Some((d, run))) if c == d && run >= len && trimmed[run..].trim().is_empty() => {
+                fenced = None;
+                continue;
+            }
+            (Some(_), _) => continue,
+            (None, Some((c, run))) if run >= 3 => {
+                fenced = Some((c, run, n + 1));
+                continue;
+            }
+            _ => {}
         }
         let hashes = line.bytes().take_while(|b| *b == b'#').count();
         if (1..=6).contains(&hashes) && (line.len() == hashes || line.as_bytes()[hashes] == b' ') {
@@ -192,7 +211,7 @@ fn scan(body: &str) -> (Vec<Heading<'_>>, Vec<(usize, String)>) {
             }
         }
     }
-    (headings, statuses)
+    (headings, statuses, fenced.map(|(_, _, line)| line))
 }
 
 fn looks_like_step(text: &str) -> bool {
@@ -211,7 +230,8 @@ fn parse_heading(text: &str, allowed: Option<&[String]>) -> Result<Parsed, Strin
     let id_len = digits + usize::from(letter);
     let id = &rest[..id_len];
     let after = &rest[id_len..];
-    if digits == 0 || digits > 9 || id.starts_with('0') || !(after.starts_with(':') || after.starts_with(" (")) {
+    let number_ok = digits > 0 && (digits == 1 || !id.starts_with('0')) && rest[..digits].parse::<u32>().is_ok();
+    if !number_ok || !(after.starts_with(':') || after.starts_with(" (")) {
         return Err(format!("{SHAPE}; the id is digits without a leading zero and at most one lowercase letter (`3`, `3a`)"));
     }
     let (key, after) = match after.strip_prefix(" (") {
@@ -250,12 +270,13 @@ fn parse_heading(text: &str, allowed: Option<&[String]>) -> Result<Parsed, Strin
 
 fn valid_key(key: &str) -> bool {
     let Some((project, number)) = key.rsplit_once('-') else { return false };
-    let mut chars = project.chars();
-    chars.next().is_some_and(|c| c.is_ascii_uppercase())
-        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    // The server's `check_key` and `parse_key`: 2 to 10 uppercase letters, a number above 0 that fits an i64.
+    (2..=10).contains(&project.len())
+        && project.bytes().all(|b| b.is_ascii_uppercase())
         && !number.is_empty()
         && !number.starts_with('0')
         && number.bytes().all(|b| b.is_ascii_digit())
+        && number.parse::<i64>().is_ok_and(|n| n > 0)
 }
 
 /// Ids are unique and ascending, keys unique.

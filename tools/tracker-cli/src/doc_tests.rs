@@ -62,6 +62,16 @@ fn check_asks_the_server_that_every_key_is_a_step() {
 }
 
 #[test]
+fn a_key_on_another_step_id_is_an_error() {
+    let (base, _seen) = stub(vec![(200, DETAIL)]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, &KEYED.replace("### Step 2 (TRK-9)", "### Step 2 (TRK-7)").replace("### Step 1 (TRK-7)", "### Step 1"));
+    let (code, _, err) = run(&dir.env(), &["doc", "check", &file]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert_eq!(err.trim(), format!("{file}:9: TRK-7 is on step 1 of document demo in TRK, not step 2"));
+}
+
+#[test]
 fn a_file_without_keys_makes_no_call() {
     let (base, seen) = stub(vec![]);
     let dir = caller(&base);
