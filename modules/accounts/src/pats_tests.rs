@@ -786,3 +786,168 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
     cleanup_user(&pool, &uid).await;
     delete_client(&pool, &client_id).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let audience = resource_audience();
+    let fake = FakeAuthz::answering(granted(&audience, "urc-repo1", &["read"]));
+    assert!(svc.authz.set(fake).is_ok());
+    let base = serve_oidc(svc.clone()).await;
+    let http = reqwest::Client::new();
+
+    // Direction A: Revocation::Client(C) -> same-second PAT exchange -> suspend_user(U).
+    let client_a = insert_exchange_client(&pool).await;
+    let uid_a = register_user(&svc, "PatCrossA").await;
+    let pat_a = svc
+        .create_pat(Identity::user(&uid_a), "cross-a".into(), PAT_ACCESS_READ.into(), None, 30)
+        .await
+        .unwrap();
+    assert!(svc.delete_client(&client_a).await.unwrap());
+    let cut_a: i64 = sqlx::query_scalar(
+        "UPDATE accounts.token_revocations \
+            SET revoked_at = now() + interval '60 seconds' \
+          WHERE client_id = $1 \
+         RETURNING ceil(extract(epoch FROM revoked_at))::int8",
+    )
+    .bind(&client_a)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO accounts.oidc_clients \
+           (client_id, display_name, grant_types, audience, redirect_uris, scopes) \
+         VALUES ($1, 'PAT Client', $2, $3, $4, $5)",
+    )
+    .bind(&client_a)
+    .bind(&[TOKEN_EXCHANGE][..])
+    .bind(SWAROG_AUDIENCE)
+    .bind(&["https://app.example/cb"][..])
+    .bind(&["openid"][..])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let resp_a = post_exchange(&http, &base, &client_a, &pat_a.token, RESOURCE_URL).await;
+    assert_eq!(resp_a.status(), 200);
+    let jwt_a = resp_a.json::<serde_json::Value>().await.unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(unverified_claims(&jwt_a)["iat"].as_i64().unwrap(), cut_a + 1);
+    let state_a_before = svc.token_state().await.unwrap();
+    assert!(Tokens::verify_for(&state_a_before, &jwt_a, std::slice::from_ref(&audience), Tokens::unix_now()).is_some());
+
+    svc.suspend_user(&uid_a, "operator:test").await.unwrap();
+    let state_a_after = svc.token_state().await.unwrap();
+    assert!(
+        Tokens::verify_for(&state_a_after, &jwt_a, std::slice::from_ref(&audience), Tokens::unix_now()).is_none(),
+        "user revocation must reject a PAT JWT whose iat was raised by an earlier client revocation"
+    );
+
+    // Direction B: suspend_user(U) + enable_user(U) -> same-second PAT exchange -> Revocation::Client(C).
+    let client_b = insert_exchange_client(&pool).await;
+    let uid_b = register_user(&svc, "PatCrossB").await;
+    let pat_b = svc
+        .create_pat(Identity::user(&uid_b), "cross-b".into(), PAT_ACCESS_READ.into(), None, 30)
+        .await
+        .unwrap();
+    svc.suspend_user(&uid_b, "operator:test").await.unwrap();
+    let cut_b: i64 = sqlx::query_scalar(
+        "UPDATE accounts.token_revocations \
+            SET revoked_at = now() + interval '60 seconds' \
+          WHERE user_id = $1::uuid \
+         RETURNING ceil(extract(epoch FROM revoked_at))::int8",
+    )
+    .bind(&uid_b)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    svc.enable_user(&uid_b).await.unwrap();
+
+    let resp_b = post_exchange(&http, &base, &client_b, &pat_b.token, RESOURCE_URL).await;
+    assert_eq!(resp_b.status(), 200);
+    let jwt_b = resp_b.json::<serde_json::Value>().await.unwrap()["access_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(unverified_claims(&jwt_b)["iat"].as_i64().unwrap(), cut_b + 1);
+    let state_b_before = svc.token_state().await.unwrap();
+    assert!(Tokens::verify_for(&state_b_before, &jwt_b, std::slice::from_ref(&audience), Tokens::unix_now()).is_some());
+
+    assert!(svc.delete_client(&client_b).await.unwrap());
+    let state_b_after = svc.token_state().await.unwrap();
+    assert!(
+        Tokens::verify_for(&state_b_after, &jwt_b, std::slice::from_ref(&audience), Tokens::unix_now()).is_none(),
+        "client revocation must reject a PAT JWT whose iat was raised by an earlier user revocation"
+    );
+
+    // Non-drift: a user without any exchanged PAT does not inherit cross-kind client revocation drift.
+    let uid_no_pat = register_user(&svc, "PatNoPat").await;
+    svc.suspend_user(&uid_no_pat, "operator:test").await.unwrap();
+    let ahead_secs: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM (revoked_at - now()))::float8 \
+           FROM accounts.token_revocations WHERE user_id = $1::uuid",
+    )
+    .bind(&uid_no_pat)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(ahead_secs < 5.0, "user without PATs must not drift to client revocation cut-off: {ahead_secs}");
+
+    // Edge case: revocation cut-off pushes iat past pat_expires_at_unix -> invalid_grant.
+    let client_c = insert_exchange_client(&pool).await;
+    let uid_c = register_user(&svc, "PatPastExp").await;
+    let pat_c = svc
+        .create_pat(Identity::user(&uid_c), "past-exp".into(), PAT_ACCESS_READ.into(), None, 30)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE accounts.personal_access_tokens \
+            SET expires_at = now() + interval '5 seconds' \
+          WHERE id = $1::uuid",
+    )
+    .bind(&pat_c.summary.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    svc.suspend_user(&uid_c, "operator:test").await.unwrap();
+    sqlx::query(
+        "UPDATE accounts.token_revocations \
+            SET revoked_at = now() + interval '15 seconds' \
+          WHERE user_id = $1::uuid",
+    )
+    .bind(&uid_c)
+    .execute(&pool)
+    .await
+    .unwrap();
+    svc.enable_user(&uid_c).await.unwrap();
+
+    let past_exp = post_exchange(&http, &base, &client_c, &pat_c.token, RESOURCE_URL).await;
+    assert_eq!(past_exp.status(), 400);
+    assert_eq!(past_exp.json::<serde_json::Value>().await.unwrap()["error"], "invalid_grant");
+
+    sqlx::query(
+        "DELETE FROM accounts.token_revocations \
+          WHERE user_id IN ($1::uuid, $2::uuid, $3::uuid, $4::uuid) \
+             OR client_id IN ($5, $6, $7)",
+    )
+    .bind(&uid_a)
+    .bind(&uid_b)
+    .bind(&uid_no_pat)
+    .bind(&uid_c)
+    .bind(&client_a)
+    .bind(&client_b)
+    .bind(&client_c)
+    .execute(&pool)
+    .await
+    .unwrap();
+    cleanup_user(&pool, &uid_a).await;
+    cleanup_user(&pool, &uid_b).await;
+    cleanup_user(&pool, &uid_no_pat).await;
+    cleanup_user(&pool, &uid_c).await;
+    delete_client(&pool, &client_a).await;
+    delete_client(&pool, &client_b).await;
+    delete_client(&pool, &client_c).await;
+}

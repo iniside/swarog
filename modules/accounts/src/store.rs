@@ -1271,6 +1271,8 @@ impl Store {
     ///   less [`ACCESS_TTL_MINUTES`]: [`Store::mint_access_tx`] raises an `iat` past the
     ///   live cut-offs of BOTH kinds, so it can lead the clock, and a row of the other kind
     ///   stamped by the clock alone would let that token through;
+    /// - one second past the ceiling of any live cut-off of the other kind that could have
+    ///   raised a PAT JWT via [`Store::lock_active_pat_tx`] for a verifying exchanged PAT;
     /// - one second past the subject's latest live cut-off of the same kind, the `iat` a mint
     ///   after that cut-off carries.
     ///
@@ -1286,28 +1288,51 @@ impl Store {
             Revocation::User(id) => (None, Some(id), None),
             Revocation::Client(id) => (None, None, Some(id)),
         };
-        sqlx::query(
+        let sql = concat!(
             "INSERT INTO accounts.token_revocations \
                     (family_id, user_id, client_id, revoked_at, expires_at) \
-             SELECT $1::uuid, $2::uuid, $3, t, t + $4::bigint * interval '1 second' \
+             SELECT $1::uuid, $2::uuid, $3::text, t, t + $4::bigint * interval '1 second' \
                FROM (SELECT greatest( \
                               clock_timestamp(), \
                               (SELECT max(r.revoked_at) + interval '1 second' \
                                  FROM accounts.token_revocations r \
-                                WHERE (r.user_id = $2::uuid OR r.client_id = $3) \
+                                WHERE (r.user_id = $2::uuid OR r.client_id = $3::text) \
                                   AND r.expires_at > now()), \
                               (SELECT max(f.access_expires_at) - make_interval(mins => $5) \
                                  FROM accounts.token_families f \
-                                WHERE f.user_id = $2::uuid OR f.client_id = $3) \
+                                WHERE f.user_id = $2::uuid OR f.client_id = $3::text), \
+                              (SELECT to_timestamp(ceil(extract(epoch FROM max(r.revoked_at))) + 1) \
+                                 FROM accounts.token_revocations r \
+                                WHERE $2::uuid IS NOT NULL \
+                                  AND r.client_id IS NOT NULL \
+                                  AND r.expires_at > now() \
+                                  AND EXISTS (SELECT 1 FROM accounts.personal_access_tokens p \
+                                               WHERE p.user_id = $2::uuid \
+                                                 AND p.revoked_at IS NULL \
+                                                 AND p.last_used_at IS NOT NULL \
+                                                 AND ",
+            access_verifies!("p.access_expires_at"),
+            ")), \
+                              (SELECT to_timestamp(ceil(extract(epoch FROM max(r.revoked_at))) + 1) \
+                                 FROM accounts.token_revocations r \
+                                 JOIN accounts.personal_access_tokens p ON p.user_id = r.user_id \
+                                WHERE $3::text IS NOT NULL \
+                                  AND r.expires_at > now() \
+                                  AND p.revoked_at IS NULL \
+                                  AND p.last_used_at IS NOT NULL \
+                                  AND ",
+            access_verifies!("p.access_expires_at"),
+            ") \
                             ) AS t) stamp",
-        )
-        .bind(family)
-        .bind(user)
-        .bind(client)
-        .bind(REVOCATION_LIFETIME_SECS)
-        .bind(ACCESS_TTL_MINUTES)
-        .execute(&mut *conn)
-        .await?;
+        );
+        sqlx::query(sql)
+            .bind(family)
+            .bind(user)
+            .bind(client)
+            .bind(REVOCATION_LIFETIME_SECS)
+            .bind(ACCESS_TTL_MINUTES)
+            .execute(&mut *conn)
+            .await?;
         Ok(())
     }
 
