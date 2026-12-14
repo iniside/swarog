@@ -73,8 +73,9 @@ committing; list the rest under **Leftovers for owner** and close finished TODO 
 per `.agents/shared/core-rules.md` **Plans And Status Docs**.
 
 Commit per Conventional Commits with the trailer
-format in `.agents/adapters/claude.md` → **Commit Trailers**, filled with the identity that
-actually executed, never a hardcoded model version. A commit fixing review findings adds
+format in your active runtime adapter under `.agents/adapters/` → **Commit Trailers**,
+filled with your own executing runtime model identity, never a hardcoded model name
+from an example or the prompt. A commit fixing review findings adds
 `Kind: review-fix` to that trailer paragraph. If you cannot name (a)–(d), you are not
 done — say so instead of shipping.
 

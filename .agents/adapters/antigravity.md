@@ -118,6 +118,10 @@ Fill `<Version> <Variant>` from the executing session's own model identity
 (or the non-Google model's own `<Family> <Version>` and email when running a
 different provider). Never copy a bare family name.
 
+Coordinators must **never** pre-fill a concrete `Co-Authored-By:` model name in
+a subagent prompt — leave the model identity to the executing subagent so it
+signs with its real runtime model.
+
 ## What does not carry over from Claude Code
 
 - **Effort as a first-class parameter:** `invoke_subagent` has no `effort:`

@@ -10,6 +10,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python hooks/pre_invoke_subagent.py",
+            "timeout": 5
+          }
+        ]
       }
     ]
   },

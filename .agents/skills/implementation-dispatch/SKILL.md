@@ -106,8 +106,10 @@ only, so the commit is made with git, the trailer is written by hand, and the
 step task is closed by hand (`tracker state`).
 A hand-off states the outcome, verified anchors, what was and was not
 validated, open questions, and **Leftovers for owner**. A subagent's commit
-trailer names the executing model (adapter **Commit Trailers**); after a
-multi-subagent rollout, audit the trailers against each step's lane.
+trailer names the executing model (adapter **Commit Trailers**): never pre-fill
+a concrete `Co-Authored-By:` model name in the dispatch prompt — let the
+executing subagent sign with its own runtime identity. After a multi-subagent
+rollout, audit the trailers against each step's lane.
 
 **Step parts.** An implementer that returns a part hand-off
 (`.claude/agents/core-implementer.md` **Long steps**; test-author,

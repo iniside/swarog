@@ -89,7 +89,8 @@ entries you added or removed (none is a claim — write "none"), **(d)** the gol
 result and the `testdata/` files it changed, **(e)** each gap you stopped on, plus
 **Leftovers for owner** (format and TODO closing per `.agents/shared/core-rules.md`
 **Plans And Status Docs**). Do not commit unless your prompt says to; if it does, use Conventional Commits
-with the `Co-Authored-By` trailer for your dispatched model (`Kind: review-fix` in the
+with the `Co-Authored-By` trailer filled with your own executing runtime model
+identity (never a hardcoded name from an example or the prompt; `Kind: review-fix` in the
 same trailer paragraph when fixing review findings; format in
 `docs/reference/commit-format.md`). If you cannot fill (a)–(e), you are not done — say
 so instead of shipping.

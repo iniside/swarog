@@ -95,8 +95,9 @@ topology each test runs on (monolith unit vs splitproof) and why it's sufficient
 not silently skipped; format and TODO closing per `.agents/shared/core-rules.md`
 **Plans And Status Docs**). Run the tests you wrote via `safe-verification` and **report
 pass/fail counts + names — do not enter a fix-everything-red loop**. Commit per
-Conventional Commits (`test(<scope>): …`) with the `Co-Authored-By` trailer for
-your dispatched model (`Kind: review-fix` in the same trailer paragraph when fixing review
+Conventional Commits (`test(<scope>): …`) with the `Co-Authored-By` trailer filled
+with your own executing runtime model identity (never a hardcoded name from an
+example or the prompt; `Kind: review-fix` in the same trailer paragraph when fixing review
 findings; format in `docs/reference/commit-format.md`). If a test can't be made to fail-on-regress, say so.
 
 ## Tool batching

@@ -124,8 +124,9 @@ outside your scope, under **Leftovers for owner** (format per `.agents/shared/co
 **Plans And Status Docs**) — report it, do not silently fix it, unless it is
 the same falsehood in an adjacent line, which you should fix and name; **(c)** any claim
 you deliberately did not make because you could not verify it. Commit per
-Conventional Commits (`docs(<scope>): …`) with the `Co-Authored-By` trailer for
-your dispatched model (`Kind: review-fix` in the same trailer paragraph when fixing review
+Conventional Commits (`docs(<scope>): …`) with the `Co-Authored-By` trailer filled
+with your own executing runtime model identity (never a hardcoded name from an
+example or the prompt; `Kind: review-fix` in the same trailer paragraph when fixing review
 findings; format in `docs/reference/commit-format.md`).
 
 ## Tool batching
