@@ -13,8 +13,8 @@ use crate::store::RepositoryId;
 pub(crate) const STALE: &str = "interval '14 days'";
 
 /// An event `e` of a granted repository: an unregistered repository's events outlive its row,
-/// since `lore.events` has no foreign key.
-const GRANTED_EVENT: &str = "EXISTS (SELECT 1 FROM lore.repositories r WHERE r.id = e.repository AND r.granted)";
+/// since `lorehub.events` has no foreign key.
+const GRANTED_EVENT: &str = "EXISTS (SELECT 1 FROM lorehub.repositories r WHERE r.id = e.repository AND r.granted)";
 
 /// The Repositories tiles' numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,25 +32,25 @@ pub(crate) struct Tiles {
     pub(crate) spark: Vec<i64>,
 }
 
-/// None of these counts has an index to use: `lore.repositories` has none on `granted` or
-/// `registered_at`, `lore.locks` none on `locked_at`, and no index on `lore.events` leads
+/// None of these counts has an index to use: `lorehub.repositories` has none on `granted` or
+/// `registered_at`, `lorehub.locks` none on `locked_at`, and no index on `lorehub.events` leads
 /// with `topic` or covers every topic by `at`, so each is an exact `count(*)`.
 pub(crate) async fn tiles(conn: &mut PgConnection, topic: &str) -> Result<Tiles, sqlx::Error> {
     let sql = format!(
         "SELECT \
-           (SELECT count(*) FROM lore.repositories WHERE granted) AS repositories, \
-           (SELECT count(*) FROM lore.repositories \
+           (SELECT count(*) FROM lorehub.repositories WHERE granted) AS repositories, \
+           (SELECT count(*) FROM lorehub.repositories \
               WHERE granted AND registered_at >= date_trunc('month', now())) AS created, \
-           (SELECT count(*) FROM lore.locks l \
-              JOIN lore.repositories r ON r.id = l.repository AND r.granted) AS locks, \
-           (SELECT count(*) FROM lore.locks l \
-              JOIN lore.repositories r ON r.id = l.repository AND r.granted \
+           (SELECT count(*) FROM lorehub.locks l \
+              JOIN lorehub.repositories r ON r.id = l.repository AND r.granted) AS locks, \
+           (SELECT count(*) FROM lorehub.locks l \
+              JOIN lorehub.repositories r ON r.id = l.repository AND r.granted \
               WHERE l.locked_at < now() - {STALE}) AS stale, \
-           (SELECT count(*) FROM lore.events e \
+           (SELECT count(*) FROM lorehub.events e \
               WHERE e.topic = $1 AND e.at > now() - interval '24 hours' AND {GRANTED_EVENT}) AS pushes, \
            ARRAY( \
              SELECT count(e.id) FROM generate_series(7, 0, -1) AS b(n) \
-             LEFT JOIN lore.events e ON e.topic = $1 AND {GRANTED_EVENT} \
+             LEFT JOIN lorehub.events e ON e.topic = $1 AND {GRANTED_EVENT} \
                AND e.at > now() - (b.n + 1) * interval '3 hours' \
                AND e.at <= now() - b.n * interval '3 hours' \
              GROUP BY b.n ORDER BY b.n DESC \
@@ -69,7 +69,7 @@ pub(crate) async fn tiles(conn: &mut PgConnection, topic: &str) -> Result<Tiles,
 
 /// The granted repositories; the nav counter. No index on `granted`: an exact `count(*)`.
 pub(crate) async fn granted_count(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM lore.repositories WHERE granted").fetch_one(&mut *conn).await
+    sqlx::query_scalar("SELECT count(*) FROM lorehub.repositories WHERE granted").fetch_one(&mut *conn).await
 }
 
 /// Which repositories the table keeps by their lock count.
@@ -117,18 +117,18 @@ pub(crate) struct RepoQuery<'a> {
 
 /// Up to `limit` granted repositories ordered by the row's last push (newest first, never-pushed
 /// last), then name, then id, after `after` in that order. The name search scans: no index serves
-/// `ILIKE '%...%'` on `lore.repositories.name`.
+/// `ILIKE '%...%'` on `lorehub.repositories.name`.
 pub(crate) async fn repositories(conn: &mut PgConnection, q: &RepoQuery<'_>) -> Result<Vec<RepoRow>, sqlx::Error> {
     let sql = format!(
         "SELECT q.id, q.name, q.last_us, q.ago_s, q.actor, q.branches, q.locks, q.stale FROM ( \
            SELECT r.id, r.name, \
              (EXTRACT(EPOCH FROM r.last_push_at) * 1000000)::bigint AS last_us, \
              EXTRACT(EPOCH FROM now() - r.last_push_at)::bigint AS ago_s, r.last_push_by AS actor, \
-             (SELECT count(*) FROM lore.branch_heads b WHERE b.repository = r.id) AS branches, \
-             (SELECT count(*) FROM lore.locks l WHERE l.repository = r.id) AS locks, \
-             (SELECT count(*) FROM lore.locks l \
+             (SELECT count(*) FROM lorehub.branch_heads b WHERE b.repository = r.id) AS branches, \
+             (SELECT count(*) FROM lorehub.locks l WHERE l.repository = r.id) AS locks, \
+             (SELECT count(*) FROM lorehub.locks l \
                 WHERE l.repository = r.id AND l.locked_at < now() - {STALE}) AS stale \
-           FROM lore.repositories r \
+           FROM lorehub.repositories r \
            WHERE r.granted AND ($1::text IS NULL OR r.name ILIKE $1) \
          ) q \
          WHERE ($2::text IS NULL OR ($2 = 'with' AND q.locks > 0) OR ($2 = 'without' AND q.locks = 0)) \
@@ -191,7 +191,7 @@ pub(crate) async fn repository(conn: &mut PgConnection, id: &RepositoryId) -> Re
         "SELECT r.name, r.registered_by, \
            to_char(r.registered_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI \"UTC\"') AS registered_at, \
            EXTRACT(EPOCH FROM now() - r.last_push_at)::bigint AS ago_s, r.last_push_by AS actor \
-         FROM lore.repositories r \
+         FROM lorehub.repositories r \
          WHERE r.id = $1 AND r.granted",
     )
     .bind(&id[..])
@@ -211,7 +211,7 @@ pub(crate) async fn repository(conn: &mut PgConnection, id: &RepositoryId) -> Re
 
 /// The branches of repository `id`.
 pub(crate) async fn branch_count(conn: &mut PgConnection, id: &RepositoryId) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM lore.branch_heads WHERE repository = $1")
+    sqlx::query_scalar("SELECT count(*) FROM lorehub.branch_heads WHERE repository = $1")
         .bind(&id[..])
         .fetch_one(&mut *conn)
         .await
@@ -235,7 +235,7 @@ pub(crate) struct BranchRow {
     pub(crate) updated_ago_s: Option<i64>,
     /// Who made that push; `None` when the newest event is the creation or names no principal.
     pub(crate) pusher: Option<String>,
-    /// `lore.locks` rows on the branch.
+    /// `lorehub.locks` rows on the branch.
     pub(crate) locks: i64,
 }
 
@@ -269,7 +269,7 @@ pub(crate) const CREATED_TOPIC: &str = created_topic!();
 
 /// Each branch's push and creation events in time order; `migrate` creates it.
 pub(crate) const BRANCH_DATED_INDEX_DDL: &str = concat!(
-    "CREATE INDEX events_branch_dated_idx ON lore.events (repository, branch, at, id) \
+    "CREATE INDEX events_branch_dated_idx ON lorehub.events (repository, branch, at, id) \
      WHERE topic IN ('",
     pushed_topic!(),
     "', '",
@@ -279,14 +279,14 @@ pub(crate) const BRANCH_DATED_INDEX_DDL: &str = concat!(
 
 pub(crate) const BRANCHES_SQL: &str = concat!(
     "SELECT b.branch, b.name, b.head, u.ago_s, u.actor, \
-       (SELECT count(*) FROM lore.locks l WHERE l.repository = b.repository AND l.branch = b.branch) AS locks \
-     FROM lore.branch_heads b \
+       (SELECT count(*) FROM lorehub.locks l WHERE l.repository = b.repository AND l.branch = b.branch) AS locks \
+     FROM lorehub.branch_heads b \
      LEFT JOIN LATERAL ( \
        SELECT EXTRACT(EPOCH FROM now() - e.at)::bigint AS ago_s, \
               CASE WHEN e.topic = '",
     pushed_topic!(),
     "' THEN e.actor END AS actor \
-       FROM lore.events e \
+       FROM lorehub.events e \
        WHERE e.repository = b.repository AND e.branch = b.branch AND e.topic IN ('",
     pushed_topic!(),
     "', '",
@@ -302,7 +302,7 @@ pub(crate) const BRANCHES_SQL: &str = concat!(
 
 /// Up to `limit` branches of the repository ordered by name, then id, after `after`. The name
 /// search scans the repository's rows: no index serves `ILIKE '%...%'` on
-/// `lore.branch_heads.name`. Each row's newest push or creation is the first entry of a
+/// `lorehub.branch_heads.name`. Each row's newest push or creation is the first entry of a
 /// backward scan of `events_branch_dated_idx`, which holds no other topic, so a row costs one
 /// index probe however many lock events the branch has.
 pub(crate) async fn branches(conn: &mut PgConnection, q: &BranchQuery<'_>) -> Result<Vec<BranchRow>, sqlx::Error> {
@@ -330,7 +330,7 @@ pub(crate) async fn branches(conn: &mut PgConnection, q: &BranchQuery<'_>) -> Re
 
 /// The distinct branch names of repository `id` in name order.
 pub(crate) async fn branch_names(conn: &mut PgConnection, id: &RepositoryId) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT DISTINCT name FROM lore.branch_heads WHERE repository = $1 ORDER BY name")
+    sqlx::query_scalar("SELECT DISTINCT name FROM lorehub.branch_heads WHERE repository = $1 ORDER BY name")
         .bind(&id[..])
         .fetch_all(&mut *conn)
         .await
@@ -344,7 +344,7 @@ pub(crate) async fn selected_branch(
     wanted: Option<&str>,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT name FROM lore.branch_heads WHERE repository = $1 \
+        "SELECT name FROM lorehub.branch_heads WHERE repository = $1 \
          ORDER BY (name IS NOT DISTINCT FROM $2) DESC, name, branch LIMIT 1",
     )
     .bind(&id[..])
@@ -355,7 +355,7 @@ pub(crate) async fn selected_branch(
 
 /// The ids of the branches of repository `id` named `name`, in id order.
 pub(crate) async fn branch_ids(conn: &mut PgConnection, id: &RepositoryId, name: &str) -> Result<Vec<Vec<u8>>, sqlx::Error> {
-    sqlx::query_scalar("SELECT branch FROM lore.branch_heads WHERE repository = $1 AND name = $2 ORDER BY branch")
+    sqlx::query_scalar("SELECT branch FROM lorehub.branch_heads WHERE repository = $1 AND name = $2 ORDER BY branch")
         .bind(&id[..])
         .bind(name)
         .fetch_all(&mut *conn)
@@ -376,9 +376,9 @@ pub(crate) struct RepoHit {
 pub(crate) async fn search(conn: &mut PgConnection, text: &str, limit: i64) -> Result<Vec<RepoHit>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT r.id, r.name, \
-           (SELECT count(*) FROM lore.branch_heads b WHERE b.repository = r.id) AS branches, \
-           (SELECT count(*) FROM lore.locks l WHERE l.repository = r.id) AS locks \
-         FROM lore.repositories r \
+           (SELECT count(*) FROM lorehub.branch_heads b WHERE b.repository = r.id) AS branches, \
+           (SELECT count(*) FROM lorehub.locks l WHERE l.repository = r.id) AS locks \
+         FROM lorehub.repositories r \
          WHERE r.granted AND r.name ILIKE $1 \
          ORDER BY r.name, r.id \
          LIMIT $2",
@@ -402,7 +402,7 @@ pub(crate) async fn search(conn: &mut PgConnection, text: &str, limit: i64) -> R
 /// The names of the granted repositories among `ids`; an id naming none is left out.
 pub(crate) async fn names(conn: &mut PgConnection, ids: &[RepositoryId]) -> Result<Vec<(RepositoryId, String)>, sqlx::Error> {
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-    let rows = sqlx::query("SELECT id, name FROM lore.repositories WHERE granted AND id = ANY($1)")
+    let rows = sqlx::query("SELECT id, name FROM lorehub.repositories WHERE granted AND id = ANY($1)")
         .bind(&ids)
         .fetch_all(&mut *conn)
         .await?;
@@ -420,7 +420,7 @@ pub(crate) struct LockScope<'a> {
     pub(crate) stale: bool,
     /// Text the path contains, case-insensitively.
     pub(crate) search: Option<&'a str>,
-    /// The locks of the branches with this name in `lore.branch_heads`, the user `lorehub.locks`
+    /// The locks of the branches with this name in `lorehub.branch_heads`, the user `lorehub.locks`
     /// filter; a lock whose branch has no row there is never in it.
     pub(crate) branch_name: Option<&'a str>,
     /// The locks this owner holds, the user `lorehub.myLocks` page's.
@@ -448,7 +448,7 @@ pub(crate) struct LockRow {
     pub(crate) hash: Vec<u8>,
     pub(crate) path: String,
     pub(crate) owner: String,
-    /// `None` when `lore.branch_heads` has no row for the branch.
+    /// `None` when `lorehub.branch_heads` has no row for the branch.
     pub(crate) branch_name: Option<String>,
     /// The page key, as `LockAfter::locked_us`.
     pub(crate) locked_us: Option<i64>,
@@ -464,9 +464,9 @@ const LOCK_COLUMNS: &str = "l.repository, r.name AS repo_name, l.branch, l.hash,
      EXTRACT(EPOCH FROM now() - l.locked_at)::bigint AS held_s, \
      to_char(l.locked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS locked_at";
 
-const LOCK_FROM: &str = "FROM lore.locks l \
-     JOIN lore.repositories r ON r.id = l.repository AND r.granted \
-     LEFT JOIN lore.branch_heads b ON b.repository = l.repository AND b.branch = l.branch";
+const LOCK_FROM: &str = "FROM lorehub.locks l \
+     JOIN lorehub.repositories r ON r.id = l.repository AND r.granted \
+     LEFT JOIN lorehub.branch_heads b ON b.repository = l.repository AND b.branch = l.branch";
 
 /// `scope` as a condition on `$1` to `$7`, bound by [`bind_scope`], over [`LOCK_FROM`].
 fn scope_sql() -> String {
@@ -511,7 +511,7 @@ fn lock_row(row: &sqlx::postgres::PgRow) -> Result<LockRow, sqlx::Error> {
 }
 
 /// Up to `limit` locks in `scope`, longest held first and those with no time last, then by
-/// repository, branch and hash, after `after` in that order. No index on `lore.locks.locked_at`
+/// repository, branch and hash, after `after` in that order. No index on `lorehub.locks.locked_at`
 /// or `path`: the order and the path search scan the scope's locks.
 pub(crate) async fn locks(
     conn: &mut PgConnection,
@@ -600,7 +600,7 @@ pub(crate) async fn locks_by_key(
 /// The distinct names of the granted repositories in name order, the Locks page's repository
 /// filter options.
 pub(crate) async fn granted_names(conn: &mut PgConnection) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT DISTINCT name FROM lore.repositories WHERE granted ORDER BY name").fetch_all(&mut *conn).await
+    sqlx::query_scalar("SELECT DISTINCT name FROM lorehub.repositories WHERE granted ORDER BY name").fetch_all(&mut *conn).await
 }
 
 /// The Events timeline's type filter.
@@ -636,7 +636,7 @@ pub(crate) struct EventBefore {
     pub(crate) id: i64,
 }
 
-/// One `lore.events` row with the summary fields a timeline entry draws; a field the topic's
+/// One `lorehub.events` row with the summary fields a timeline entry draws; a field the topic's
 /// summary lacks is `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EventRow {
@@ -649,7 +649,7 @@ pub(crate) struct EventRow {
     pub(crate) topic: String,
     pub(crate) actor: Option<String>,
     pub(crate) branch: Option<Vec<u8>>,
-    /// The summary's branch name, else the branch's name in `lore.branch_heads`.
+    /// The summary's branch name, else the branch's name in `lorehub.branch_heads`.
     pub(crate) branch_name: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
@@ -680,8 +680,8 @@ pub(crate) async fn events(
            e.summary->>'owner' AS owner, (e.summary->>'locked')::boolean AS locked, e.summary->>'head' AS head, \
            e.summary->>'previous_head' AS previous_head, e.summary->>'last_head' AS last_head, \
            e.summary->>'change' AS change \
-         FROM lore.events e \
-         LEFT JOIN lore.branch_heads b ON b.repository = e.repository AND b.branch = e.branch \
+         FROM lorehub.events e \
+         LEFT JOIN lorehub.branch_heads b ON b.repository = e.repository AND b.branch = e.branch \
          WHERE {GRANTED_EVENT} AND ($1::bytea IS NULL OR e.repository = $1) \
            AND ($2::text[] IS NULL OR e.topic = ANY($2)) \
            AND ($3::boolean IS NULL OR (e.summary->>'locked')::boolean = $3) \
@@ -741,7 +741,7 @@ pub(crate) async fn event_counts(conn: &mut PgConnection) -> Result<EventCounts,
            count(*) FILTER (WHERE e.topic = $3) AS deleted, \
            count(*) FILTER (WHERE e.topic = $4 AND (e.summary->>'locked')::boolean) AS taken, \
            count(*) FILTER (WHERE e.topic = $4 AND NOT (e.summary->>'locked')::boolean) AS released \
-         FROM lore.events e WHERE e.at > now() - interval '24 hours' AND {GRANTED_EVENT}"
+         FROM lorehub.events e WHERE e.at > now() - interval '24 hours' AND {GRANTED_EVENT}"
     );
     let row = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(BRANCH_PUSHED.topic())
@@ -760,7 +760,7 @@ pub(crate) async fn event_counts(conn: &mut PgConnection) -> Result<EventCounts,
 }
 
 fn repository_id(raw: Vec<u8>) -> Result<RepositoryId, sqlx::Error> {
-    raw.try_into().map_err(|_| sqlx::Error::Decode("lore.repositories.id is not 16 bytes".into()))
+    raw.try_into().map_err(|_| sqlx::Error::Decode("lorehub.repositories.id is not 16 bytes".into()))
 }
 
 /// An `ILIKE` pattern matching names that contain `text` literally: each backslash, `%` and `_`

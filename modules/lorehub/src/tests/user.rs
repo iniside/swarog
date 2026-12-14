@@ -341,7 +341,7 @@ pub(super) async fn insert_named(rows: &Inserted, id: &RepositoryId, name: &str)
 /// `count` locks held in `id` on distinct paths.
 async fn lock_rows(pool: &PgPool, id: &RepositoryId, count: u8) {
     for n in 0..count {
-        sqlx::query("INSERT INTO lore.locks (repository, branch, hash, path, owner) VALUES ($1, $2, $3, $4, 'p1')")
+        sqlx::query("INSERT INTO lorehub.locks (repository, branch, hash, path, owner) VALUES ($1, $2, $3, $4, 'p1')")
             .bind(&id[..])
             .bind(vec![1u8; 16])
             .bind(vec![n; 32])
@@ -389,7 +389,7 @@ impl Directory for NoAccounts {
 /// Whether `id` holds a live intent for `action`.
 async fn live_intent(pool: &PgPool, id: &RepositoryId, action: &str) -> bool {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM lore.repository_intents \
+        "SELECT EXISTS (SELECT 1 FROM lorehub.repository_intents \
          WHERE repository_id = $1 AND action = $2 AND expires_at > now())",
     )
     .bind(&id[..])
@@ -451,7 +451,7 @@ async fn list_shows_each_rows_metadata_last_push_and_lock_count() {
         insert_named(&t.rows, id, name).await;
         t.authz.holds_on("p1", id, &[READ]);
     }
-    let described = "UPDATE lore.repositories SET description = $2, default_branch = 'main', \
+    let described = "UPDATE lorehub.repositories SET description = $2, default_branch = 'main', \
                      last_push_at = '2026-12-10 08:00:00.123456+00', last_push_by = $3 WHERE id = $1";
     for (id, by) in [(&pushed, "p9"), (&gone, "p-gone")] {
         sqlx::query(described).bind(&id[..]).bind(format!("about {by}")).bind(by).execute(&t.pool).await.unwrap();
@@ -490,7 +490,7 @@ async fn list_without_accounts_answers_with_no_pusher_handle() {
     let id = fresh_id(&t.pool).await;
     insert_named(&t.rows, &id, "games/pushed").await;
     t.authz.holds_on("p1", &id, &[READ]);
-    sqlx::query("UPDATE lore.repositories SET last_push_at = now(), last_push_by = 'p9' WHERE id = $1")
+    sqlx::query("UPDATE lorehub.repositories SET last_push_at = now(), last_push_by = 'p9' WHERE id = $1")
         .bind(&id[..])
         .execute(&t.pool)
         .await
@@ -515,7 +515,7 @@ async fn public_list_names_the_rows_the_anonymous_client_reads_with_their_fields
     t.authz.holds_on(&format!("client {ANONYMOUS}"), &public, &PUBLIC_ACTIONS);
     t.authz.holds_on("p1", &private, &[READ, "write"]);
     t.authz.holds_on(ANONYMOUS, &namesake, &[READ]);
-    let described = "UPDATE lore.repositories SET description = 'open', default_branch = 'main', \
+    let described = "UPDATE lorehub.repositories SET description = 'open', default_branch = 'main', \
                      last_push_at = '2026-12-10 08:00:00+00', last_push_by = 'p9' WHERE id = $1";
     sqlx::query(described).bind(&public[..]).execute(&t.pool).await.unwrap();
     lock_rows(&t.pool, &public, 2).await;
@@ -818,7 +818,7 @@ async fn a_repeated_delete_refreshes_the_intent() {
 
     t.user.delete(as_user("p1"), to_hex(&id), "games/alpha".into()).await.unwrap();
     assert!(live_intent(&t.pool, &id, DELETE_INTENT).await);
-    sqlx::query("UPDATE lore.repository_intents SET expires_at = now() - interval '1 minute' WHERE repository_id = $1")
+    sqlx::query("UPDATE lorehub.repository_intents SET expires_at = now() - interval '1 minute' WHERE repository_id = $1")
         .bind(&id[..])
         .execute(&t.pool)
         .await
@@ -879,7 +879,7 @@ async fn a_delete_loreserver_refuses_as_invalid_is_a_malformed_id() {
 /// The branches of `repo` as `(id byte, name)`: each branch id is 16 bytes of its id byte.
 async fn branches(pool: &PgPool, repo: &RepositoryId, named: &[(u8, &str)]) {
     for (branch, name) in named {
-        sqlx::query("INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
+        sqlx::query("INSERT INTO lorehub.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
             .bind(&repo[..])
             .bind(vec![*branch; 16])
             .bind(*name)

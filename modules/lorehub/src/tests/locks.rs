@@ -9,10 +9,10 @@ use crate::service::READ;
 use std::sync::Arc;
 use lorehubapi::{Lock, LockPage, User, MAX_BRANCH_NAME_BYTES, STALE_LOCK_DAYS};
 
-/// `lore.branch_heads` rows of `repo`: branch id `[n; 16]` named `name`.
+/// `lorehub.branch_heads` rows of `repo`: branch id `[n; 16]` named `name`.
 async fn branches(pool: &PgPool, repo: &RepositoryId, named: &[(u8, &str)]) {
     for (n, name) in named {
-        sqlx::query("INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, '\\x00')")
+        sqlx::query("INSERT INTO lorehub.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, '\\x00')")
             .bind(&repo[..])
             .bind(vec![*n; 16])
             .bind(*name)
@@ -25,7 +25,7 @@ async fn branches(pool: &PgPool, repo: &RepositoryId, named: &[(u8, &str)]) {
 /// A lock in `repo` on branch id `[branch; 16]`, hash `[hash; 32]`, taken at `at` (SQL, or NULL).
 async fn lock(pool: &PgPool, repo: &RepositoryId, branch: u8, hash: u8, owner: &str, at: &str) {
     let sql = format!(
-        "INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, $4, $5, {at})"
+        "INSERT INTO lorehub.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, $4, $5, {at})"
     );
     sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&repo[..])
@@ -181,7 +181,7 @@ async fn my_locks_with_a_global_read_spans_every_repository_and_with_none_is_emp
     assert!(paths(&page).contains(&"Content/1.umap"), "{page:?}");
 }
 
-/// Without the bridge `lore.locks` is empty, so every lock read answers Unavailable, never an empty
+/// Without the bridge `lorehub.locks` is empty, so every lock read answers Unavailable, never an empty
 /// page.
 #[tokio::test]
 async fn without_a_bridge_every_lock_read_is_unavailable() {

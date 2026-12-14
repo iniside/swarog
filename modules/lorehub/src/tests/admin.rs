@@ -470,7 +470,7 @@ async fn branch_event(
     actor: Option<&str>,
 ) {
     sqlx::query(
-        "INSERT INTO lore.events (at, repository, topic, branch, actor, summary) \
+        "INSERT INTO lorehub.events (at, repository, topic, branch, actor, summary) \
          VALUES (now() - $1::text::interval, $2, $3, $4, $5, '{}')",
     )
     .bind(ago)
@@ -485,7 +485,7 @@ async fn branch_event(
 
 /// The last push `repo`'s row keeps: `ago` before now, by `actor`.
 async fn set_last_push(conn: &mut sqlx::PgConnection, repo: &RepositoryId, ago: &str, actor: Option<&str>) {
-    sqlx::query("UPDATE lore.repositories SET last_push_at = now() - $2::text::interval, last_push_by = $3 WHERE id = $1")
+    sqlx::query("UPDATE lorehub.repositories SET last_push_at = now() - $2::text::interval, last_push_by = $3 WHERE id = $1")
         .bind(&repo[..])
         .bind(ago)
         .bind(actor)
@@ -496,7 +496,7 @@ async fn set_last_push(conn: &mut sqlx::PgConnection, repo: &RepositoryId, ago: 
 
 async fn repo(conn: &mut sqlx::PgConnection, id: &RepositoryId, name: &str, granted: bool, registered: &str) {
     let sql = format!(
-        "INSERT INTO lore.repositories (id, name, registered_by, granted, registered_at) VALUES ($1, $2, 'p0', $3, {registered})"
+        "INSERT INTO lorehub.repositories (id, name, registered_by, granted, registered_at) VALUES ($1, $2, 'p0', $3, {registered})"
     );
     sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&id[..]).bind(name).bind(granted).execute(&mut *conn).await.unwrap();
 }
@@ -507,13 +507,13 @@ async fn lock(conn: &mut sqlx::PgConnection, id: &RepositoryId, hash: u8, locked
 
 /// A lock on the branch whose id is 16 bytes of `branch`.
 async fn lock_on(conn: &mut sqlx::PgConnection, id: &RepositoryId, branch: u8, hash: u8, locked_at: &str) {
-    let sql = format!("INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, 'a', 'ana', {locked_at})");
+    let sql = format!("INSERT INTO lorehub.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, 'a', 'ana', {locked_at})");
     exec(conn, sqlx::AssertSqlSafe(sql), &[&id[..], &[branch; 16], &[hash]]).await;
 }
 
 /// The branch `name` of `repo` whose id is 16 bytes of `branch`.
 async fn branch(conn: &mut sqlx::PgConnection, repo: &RepositoryId, branch: u8, name: &str) {
-    sqlx::query("INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
+    sqlx::query("INSERT INTO lorehub.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
         .bind(&repo[..])
         .bind(vec![branch; 16])
         .bind(name)
@@ -598,7 +598,7 @@ async fn the_table_orders_by_last_push_filters_by_locks_and_pages() {
     event(&mut tx, d, PUSHED, "1 hour", Some("user-4")).await;
     event(&mut tx, c, "lore.branch_created", "1 hour", Some("user-3")).await;
     for (branch, head) in [([1u8; 16], "h1"), ([2u8; 16], "h2")] {
-        exec(&mut tx, "INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, 'b', $3)", &[&a[..], &branch, head.as_bytes()]).await;
+        exec(&mut tx, "INSERT INTO lorehub.branch_heads (repository, branch, name, head) VALUES ($1, $2, 'b', $3)", &[&a[..], &branch, head.as_bytes()]).await;
     }
     lock(&mut tx, a, 1, "now() - interval '15 days'").await;
     lock(&mut tx, a, 2, "now()").await;
@@ -1173,7 +1173,7 @@ fn a_lock_cursor_and_item_round_trip_and_a_hand_edited_one_is_invalid() {
 /// A lock on `path` of the branch whose id is 16 bytes of `branch`, held by `owner`.
 async fn lock_at(pool: &PgPool, id: &RepositoryId, branch: u8, hash: u8, path: &str, owner: &str, locked_at: &str) {
     let sql = format!(
-        "INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, $4, $5, {locked_at})"
+        "INSERT INTO lorehub.locks (repository, branch, hash, path, owner, locked_at) VALUES ($1, $2, $3, $4, $5, {locked_at})"
     );
     sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(&id[..])
@@ -2910,7 +2910,7 @@ async fn summary_event(
     summary: &str,
 ) {
     sqlx::query(
-        "INSERT INTO lore.events (at, repository, topic, branch, actor, summary) \
+        "INSERT INTO lorehub.events (at, repository, topic, branch, actor, summary) \
          VALUES (now() - $1::text::interval, $2, $3, $4, $5, $6::jsonb)",
     )
     .bind(ago)
@@ -2963,7 +2963,7 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
     assert_eq!(released.badges[0].label.as_ref().map(|l| l.kind.as_str()), Some("user"));
     assert_eq!(locked.actor.as_ref().map(|a| a.value.as_str()), Some("p2"));
     assert_eq!((locked.summary.as_str(), locked.tone), ("Maps/a.umap", Some(Tone::Warn)));
-    assert_eq!(locked.badges[0].value, "main", "a lock's branch is named from lore.branch_heads");
+    assert_eq!(locked.badges[0].value, "main", "a lock's branch is named from lorehub.branch_heads");
     assert_eq!((deleted.detail.as_deref(), deleted.tone), (Some("head ddddddd"), Some(Tone::Err)));
     assert_eq!((created.detail.as_deref(), created.badges[0].value.as_str()), (Some("at ccccccc"), "feat"));
     assert_eq!((pushed.detail.as_deref(), pushed.icon.as_str()), (Some("aaaaaaa → bbbbbbb"), "up"));
@@ -2989,7 +2989,7 @@ async fn the_timelines_read_granted_events_newest_first_by_type_and_page_by_keys
     }
     assert!(admin_reads::events(&mut conn, Some(&p), None, None, 10).await.unwrap().is_empty(), "pending: hidden");
     let mut ties: Vec<i64> = sqlx::query_scalar(
-        "INSERT INTO lore.events (at, repository, topic, summary) \
+        "INSERT INTO lorehub.events (at, repository, topic, summary) \
          SELECT now(), $1, $2, '{}'::jsonb FROM generate_series(1, 3) RETURNING id",
     )
     .bind(&g[..])
@@ -3047,7 +3047,7 @@ async fn the_counts_read_the_last_24_hours_of_granted_events_by_kind() {
     repo(&mut tx, &a, "t9i-counts", true, "now()").await;
     repo(&mut tx, &pending, "t9i-counts-p", false, "now()").await;
     let lock = |locked: bool| format!(r#"{{"locked":{locked}}}"#);
-    let insert = "INSERT INTO lore.events (at, repository, topic, summary) \
+    let insert = "INSERT INTO lorehub.events (at, repository, topic, summary) \
                   VALUES (now() - $1::text::interval, $2, $3, $4::jsonb)";
     for (repo_id, topic, ago, summary) in [
         (&a, PUSHED, "1 hour", "{}".to_string()),

@@ -20,10 +20,10 @@
 //!   `PROOF_LORE_AUDIENCE`, `is_service_account` true.
 //! - [LB2] the fake's head moves H1 -> H2 (a push the bridge learns from its sweep) -> exactly one
 //!   `lore.branch_pushed` with `previous_head` H1 and `head` H2 (no hint, so no `pushed_by`),
-//!   `lore.branch_heads` at H2, and audit's sink holds that event: an `audit.log` row of topic
+//!   `lorehub.branch_heads` at H2, and audit's sink holds that event: an `audit.log` row of topic
 //!   `lore.branch_pushed` with the event's id and payload.
 //! - [LB3] the same reconcile sees a lock taken -> exactly one `lore.lock_changed` `locked=true`
-//!   naming the branch, path, hash and owner, the `lore.locks` row, and the `audit.log` row.
+//!   naming the branch, path, hash and owner, the `lorehub.locks` row, and the `audit.log` row.
 //! - [LB0] / [LB0m] report a fault no check records: a failed database read or write.
 //!
 //! The pass deletes its repository (the cascade takes its branch and lock rows; nothing is emitted)
@@ -35,7 +35,7 @@
 //! - the `BRANCH_PUSHED` `bus.emit_tx` in `apply_branches` and the `LOCK_CHANGED` one in
 //!   `emit_lock` (`modules/lorehub/src/reconcile.rs`) both made no-ops: LB2 and LB2m red
 //!   (`pushed=[] head_is_h2=true audit=None`), LB3 and LB3m red (`locked=[]` with the
-//!   `lore.locks` row present, `audit=None`); LB1 and LB1m green; 426 passed, 40 failed: 36
+//!   `lorehub.locks` row present, `audit=None`); LB1 and LB1m green; 426 passed, 40 failed: 36
 //!   expected, 4 new, 0 stale.
 
 use std::collections::HashMap;
@@ -350,7 +350,7 @@ pub(super) async fn assertions(pool: &PgPool, p: &mut Proof, fake: &FakeLore, is
     let repository = id(&format!("lb-repo-{nonce}"));
     let outcome = checks(pool, p, fake, issuer, &nonce, &repository, tag).await;
     fake.forget(&repository);
-    let cleanup = sqlx::query("DELETE FROM lore.repositories WHERE id = $1")
+    let cleanup = sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1")
         .bind(&repository[..])
         .execute(pool)
         .await
@@ -363,7 +363,7 @@ pub(super) async fn assertions(pool: &PgPool, p: &mut Proof, fake: &FakeLore, is
 
 async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, nonce: &str, repository: &[u8], tag: &str)
     -> Result<()> {
-    sqlx::query("DELETE FROM lore.repositories WHERE name LIKE $1")
+    sqlx::query("DELETE FROM lorehub.repositories WHERE name LIKE $1")
         .bind(format!("{NAME_PREFIX}%"))
         .execute(pool)
         .await
@@ -376,7 +376,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
 
     // ---- [LB1] the first sighting, read with the bridge's service token ---------------------
     fake.set(repository, Repo { branches: vec![wire_branch(&branch, "main", &h1)], ..Default::default() });
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
+    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
         .bind(repository)
         .bind(format!("{NAME_PREFIX}{nonce}"))
         .execute(pool)
@@ -429,14 +429,14 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     );
     let pushed = poll_events(pool, "lore.branch_pushed", &repo, 1).await?;
     let locked = poll_events(pool, "lore.lock_changed", &repo, 1).await?;
-    let head: Option<Vec<u8>> = sqlx::query_scalar("SELECT head FROM lore.branch_heads WHERE repository = $1 AND branch = $2")
+    let head: Option<Vec<u8>> = sqlx::query_scalar("SELECT head FROM lorehub.branch_heads WHERE repository = $1 AND branch = $2")
         .bind(repository)
         .bind(&branch[..])
         .fetch_optional(pool)
         .await
         .context("read the branch head")?;
     let lock_row: Option<(String, String)> =
-        sqlx::query_as("SELECT path, owner FROM lore.locks WHERE repository = $1 AND branch = $2 AND hash = $3")
+        sqlx::query_as("SELECT path, owner FROM lorehub.locks WHERE repository = $1 AND branch = $2 AND hash = $3")
             .bind(repository)
             .bind(&branch[..])
             .bind(&lock_hash)
@@ -450,7 +450,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     });
     let audit_pushed = audited(pool, "lore.branch_pushed", pushed.first()).await?;
     p.check(
-        &format!("[LB2{tag}] the fake's head of main moves H1 -> H2 -> exactly one lore.branch_pushed (previous_head H1, head H2, no pushed_by), lore.branch_heads at H2, and audit's sink records it: an audit.log row of topic lore.branch_pushed with the event's id and payload"),
+        &format!("[LB2{tag}] the fake's head of main moves H1 -> H2 -> exactly one lore.branch_pushed (previous_head H1, head H2, no pushed_by), lorehub.branch_heads at H2, and audit's sink records it: an audit.log row of topic lore.branch_pushed with the event's id and payload"),
         pushed.len() == 1
             && pushed[0].1 == want_pushed
             && head.as_deref() == Some(&h2[..])
@@ -463,7 +463,7 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     });
     let audit_locked = audited(pool, "lore.lock_changed", locked.first()).await?;
     p.check(
-        &format!("[LB3{tag}] the fake holds a lock on {path} -> exactly one lore.lock_changed locked=true naming the branch, path, hash and owner, the lore.locks row, and audit's sink records it: an audit.log row of topic lore.lock_changed with the event's id and payload"),
+        &format!("[LB3{tag}] the fake holds a lock on {path} -> exactly one lore.lock_changed locked=true naming the branch, path, hash and owner, the lorehub.locks row, and audit's sink records it: an audit.log row of topic lore.lock_changed with the event's id and payload"),
         locked.len() == 1
             && locked[0].1 == want_locked
             && lock_row == Some((path.to_string(), owner.clone()))

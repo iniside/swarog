@@ -8,7 +8,7 @@ publish = false
 [package.metadata.swarog]
 category = "services"
 
-# The lore impl module: owns schema `lore` (the repositories a Lore server registered) and
+# The lore impl module: owns schema `lorehub` (the repositories a Lore server registered) and
 # declares the `lore` resource kind with authz. An impl crate: no other module imports it.
 [dependencies]
 lifecycle = { workspace = true }
@@ -39,9 +39,9 @@ lorehubevents = { workspace = true }
 # The accounts EVENT contract only: `user.registered` and `user.promoted` grant the default
 # global role (`default_role.rs`).
 accountsevents = { workspace = true }
-# The scheduler EVENT contract only: the `lore.events` prune is a raw sink on `scheduler.fired`.
+# The scheduler EVENT contract only: the `lorehub.events` prune is a raw sink on `scheduler.fired`.
 schedulerevents = { workspace = true }
-# `lore.events` keeps each emitted event's payload as its summary (`event_log.rs`).
+# `lorehub.events` keeps each emitted event's payload as its summary (`event_log.rs`).
 serde = { workspace = true }
 serde_json = { workspace = true }
 tonic = { workspace = true }

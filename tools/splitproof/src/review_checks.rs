@@ -68,7 +68,7 @@
 //! grants and repository (nothing is emitted) and forgets it in the fake, whether or not it
 //! completed; a repository an earlier, crashed run left behind is deleted first, by its name
 //! prefix, and the review rows and grant of an unregistered RV8 repository it left are swept by
-//! their title, `UNREAD_TITLE` (that repository has no `lore.repositories` row to find).
+//! their title, `UNREAD_TITLE` (that repository has no `lorehub.repositories` row to find).
 //!
 //! Break run (a full splitproof run, then reverted; 2026-12-02, step 10h; the green run had every
 //! [RV] and [DL16] check green, 442 passed, 36 failed, all expected, no new or stale red):
@@ -97,7 +97,7 @@
 //!
 //! Not break-run, each by its assertion: RV1 catches a create that fails the crossing, stores
 //! heads other than S1/S2 and T0, drops the named reviewer or skips `review.opened` (that `open`
-//! reads the heads from `branch_head` and not from `lore.branch_heads` is a unit test,
+//! reads the heads from `branch_head` and not from `lorehub.branch_heads` is a unit test,
 //! `modules/review/src/tests.rs`; here the merge-check worker's `BranchGet` calls count too); RV2 a comment without the directory's handle snapshot or its
 //! `review.commented`; RV3 an approve that leaves the reviewer row `requested`, skips
 //! `review.reviewed`, also emits its body as a second `review.commented`, or a `get` that
@@ -176,7 +176,7 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &F
 /// nothing is emitted.
 async fn cleanup(pool: &PgPool, repository: &[u8]) -> Result<()> {
     cleanup_review(pool, &hex(repository)).await?;
-    sqlx::query("DELETE FROM lore.repositories WHERE id = $1")
+    sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1")
         .bind(repository)
         .execute(pool)
         .await
@@ -232,7 +232,7 @@ fn calls(fake: &FakeLore, repository: &[u8], method: &str) -> usize {
 #[allow(clippy::too_many_arguments)]
 async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front: &str, nonce: &str, repository: &[u8],
     tag: &str) -> Result<()> {
-    let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lore.repositories WHERE name LIKE $1")
+    let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE name LIKE $1")
         .bind(format!("{NAME_PREFIX}%"))
         .fetch_all(pool)
         .await
@@ -267,7 +267,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
             ..Default::default()
         },
     );
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
+    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
         .bind(repository)
         .bind(format!("{NAME_PREFIX}{nonce}"))
         .execute(pool)

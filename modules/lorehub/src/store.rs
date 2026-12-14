@@ -1,8 +1,8 @@
-//! The SQL layer over `lore.repositories`. Each method is one statement, except
+//! The SQL layer over `lorehub.repositories`. Each method is one statement, except
 //! [`Store::mark_granted`] and [`Store::rename_granted`]; the rules live in `service.rs`. The
 //! writes that announce a registration change, [`Store::mark_granted`], [`Store::rename_granted`]
 //! and [`Store::delete_granted`], run on the caller's transaction, which emits
-//! `lore.repository_changed` beside them. It also reads and deletes the `lore.repository_intents`
+//! `lore.repository_changed` beside them. It also reads and deletes the `lorehub.repository_intents`
 //! rows a user op writes before it calls loreserver with the bridge's token.
 
 use sqlx::{PgConnection, PgExecutor, PgPool};
@@ -46,7 +46,7 @@ pub(crate) struct Creating<'a> {
 }
 
 /// A granted repository as `lorehub.list` shows it: `last_push_at` is RFC3339 in UTC and `locks` the
-/// number of its `lore.locks` rows.
+/// number of its `lorehub.locks` rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Listing {
     pub(crate) id: RepositoryId,
@@ -84,10 +84,10 @@ impl Store {
     /// CLI) they are `NULL`.
     pub(crate) async fn insert(&self, id: &RepositoryId, name: &str, registered_by: &str) -> Result<bool, sqlx::Error> {
         let inserted: Option<Vec<u8>> = sqlx::query_scalar(
-            "INSERT INTO lore.repositories (id, name, registered_by, description, default_branch)
+            "INSERT INTO lorehub.repositories (id, name, registered_by, description, default_branch)
              SELECT $1::bytea, $2::text, $3::text, i.description, i.default_branch
                FROM (VALUES (1)) AS one (x)
-               LEFT JOIN lore.repository_intents i
+               LEFT JOIN lorehub.repository_intents i
                       ON i.repository_id = $1 AND i.action = 'create' AND i.name = $2 AND i.user_id = $3
              ON CONFLICT (id) DO NOTHING RETURNING id",
         )
@@ -114,7 +114,7 @@ impl Store {
         registered_by: &str,
     ) -> Result<Marked, sqlx::Error> {
         let name: Option<String> = sqlx::query_scalar(
-            "UPDATE lore.repositories SET granted = true
+            "UPDATE lorehub.repositories SET granted = true
              WHERE id = $1 AND registered_by = $2 AND NOT granted RETURNING name",
         )
         .bind(&id[..])
@@ -125,7 +125,7 @@ impl Store {
             return Ok(Marked::Now(name));
         }
         let granted: Option<bool> =
-            sqlx::query_scalar("SELECT granted FROM lore.repositories WHERE id = $1 AND registered_by = $2")
+            sqlx::query_scalar("SELECT granted FROM lorehub.repositories WHERE id = $1 AND registered_by = $2")
                 .bind(&id[..])
                 .bind(registered_by)
                 .fetch_optional(&mut *conn)
@@ -138,7 +138,7 @@ impl Store {
 
     /// Deletes the row `registered_by` inserted while it is not granted; true when it was deleted.
     pub(crate) async fn delete_pending(&self, id: &RepositoryId, registered_by: &str) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query("DELETE FROM lore.repositories WHERE id = $1 AND registered_by = $2 AND NOT granted")
+        let done = sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1 AND registered_by = $2 AND NOT granted")
             .bind(&id[..])
             .bind(registered_by)
             .execute(&self.pool)
@@ -149,7 +149,7 @@ impl Store {
     /// Deletes the repository while it is not granted, whoever inserted it; true when it was
     /// deleted.
     pub(crate) async fn delete_unsettled(&self, id: &RepositoryId) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query("DELETE FROM lore.repositories WHERE id = $1 AND NOT granted")
+        let done = sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1 AND NOT granted")
             .bind(&id[..])
             .execute(&self.pool)
             .await?;
@@ -158,7 +158,7 @@ impl Store {
 
     /// Deletes the repository while it is granted, on `conn`; its name when it was deleted.
     pub(crate) async fn delete_granted(&self, conn: &mut PgConnection, id: &RepositoryId) -> Result<Option<String>, sqlx::Error> {
-        sqlx::query_scalar("DELETE FROM lore.repositories WHERE id = $1 AND granted RETURNING name")
+        sqlx::query_scalar("DELETE FROM lorehub.repositories WHERE id = $1 AND granted RETURNING name")
             .bind(&id[..])
             .fetch_optional(&mut *conn)
             .await
@@ -177,7 +177,7 @@ impl Store {
         name: &str,
     ) -> Result<Renamed, sqlx::Error> {
         let held: Option<String> =
-            sqlx::query_scalar("SELECT name FROM lore.repositories WHERE id = $1 AND granted FOR UPDATE")
+            sqlx::query_scalar("SELECT name FROM lorehub.repositories WHERE id = $1 AND granted FOR UPDATE")
                 .bind(&id[..])
                 .fetch_optional(&mut *conn)
                 .await?;
@@ -185,7 +185,7 @@ impl Store {
             None => Ok(Renamed::Gone),
             Some(held) if held == name => Ok(Renamed::Same),
             Some(_) => {
-                sqlx::query("UPDATE lore.repositories SET name = $2 WHERE id = $1")
+                sqlx::query("UPDATE lorehub.repositories SET name = $2 WHERE id = $1")
                     .bind(&id[..])
                     .bind(name)
                     .execute(&mut *conn)
@@ -199,10 +199,10 @@ impl Store {
     /// whose user's row of `id` is pending, so an interrupted grant is settled by a later repeat.
     pub(crate) async fn create_intent(&self, id: &RepositoryId, name: &str) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT i.user_id FROM lore.repository_intents i
+            "SELECT i.user_id FROM lorehub.repository_intents i
              WHERE i.repository_id = $1 AND i.action = 'create' AND i.name = $2
                AND (i.expires_at > now() OR EXISTS (
-                    SELECT 1 FROM lore.repositories r
+                    SELECT 1 FROM lorehub.repositories r
                     WHERE r.id = i.repository_id AND r.registered_by = i.user_id AND NOT r.granted))",
         )
         .bind(&id[..])
@@ -215,7 +215,7 @@ impl Store {
     /// may not unregister `id`.
     pub(crate) async fn delete_intent(&self, id: &RepositoryId) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT user_id FROM lore.repository_intents
+            "SELECT user_id FROM lorehub.repository_intents
              WHERE repository_id = $1 AND action = 'delete' AND expires_at > now()",
         )
         .bind(&id[..])
@@ -230,7 +230,7 @@ impl Store {
         id: &RepositoryId,
         action: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("DELETE FROM lore.repository_intents WHERE repository_id = $1 AND action = $2")
+        sqlx::query("DELETE FROM lorehub.repository_intents WHERE repository_id = $1 AND action = $2")
             .bind(&id[..])
             .bind(action)
             .execute(conn)
@@ -241,7 +241,7 @@ impl Store {
     /// Up to `limit` granted ids in id order, after `after` when given.
     pub(crate) async fn page(&self, after: Option<&RepositoryId>, limit: i64) -> Result<Vec<RepositoryId>, sqlx::Error> {
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT id FROM lore.repositories WHERE granted AND ($1::bytea IS NULL OR id > $1) ORDER BY id LIMIT $2",
+            "SELECT id FROM lorehub.repositories WHERE granted AND ($1::bytea IS NULL OR id > $1) ORDER BY id LIMIT $2",
         )
         .bind(after.map(|id| &id[..]))
         .bind(limit)
@@ -251,15 +251,15 @@ impl Store {
     }
 
     /// What `lorehub.list` shows of the granted rows among `ids`, with the count of their
-    /// `lore.locks` rows, in one statement.
+    /// `lorehub.locks` rows, in one statement.
     pub(crate) async fn listing(&self, ids: &[RepositoryId]) -> Result<Vec<Listing>, sqlx::Error> {
         let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
         let rows: Vec<ListingRow> = sqlx::query_as(
             "SELECT r.id, r.name, r.description, r.default_branch,
                     to_char(r.last_push_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
                     r.last_push_by,
-                    (SELECT count(*) FROM lore.locks l WHERE l.repository = r.id)
-               FROM lore.repositories r WHERE r.granted AND r.id = ANY($1)",
+                    (SELECT count(*) FROM lorehub.locks l WHERE l.repository = r.id)
+               FROM lorehub.repositories r WHERE r.granted AND r.id = ANY($1)",
         )
         .bind(ids)
         .fetch_all(&self.pool)
@@ -291,7 +291,7 @@ impl Store {
         created: Option<Creating<'_>>,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO lore.repository_intents
+            "INSERT INTO lorehub.repository_intents
                     (repository_id, action, user_id, name, description, default_branch, expires_at)
              VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')
              ON CONFLICT (repository_id, action) DO UPDATE
@@ -312,7 +312,7 @@ impl Store {
     /// The ids of `ids` that are registered and granted.
     pub(crate) async fn registered(&self, ids: &[RepositoryId]) -> Result<Vec<RepositoryId>, sqlx::Error> {
         let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-        let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lore.repositories WHERE granted AND id = ANY($1)")
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE granted AND id = ANY($1)")
             .bind(ids)
             .fetch_all(&self.pool)
             .await?;
@@ -325,7 +325,7 @@ async fn registration_on<'e>(
     id: &RepositoryId,
 ) -> Result<Option<Registration>, sqlx::Error> {
     let row: Option<(String, String, bool)> =
-        sqlx::query_as("SELECT name, registered_by, granted FROM lore.repositories WHERE id = $1")
+        sqlx::query_as("SELECT name, registered_by, granted FROM lorehub.repositories WHERE id = $1")
             .bind(&id[..])
             .fetch_optional(executor)
             .await?;

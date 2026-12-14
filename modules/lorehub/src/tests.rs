@@ -698,18 +698,18 @@ async fn the_schema_runs_twice_and_holds_16_byte_ids() {
         .await
         .unwrap();
     assert_eq!(id.len(), 16);
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, 'repo', 'p1')")
+    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by) VALUES ($1, 'repo', 'p1')")
         .bind(&id)
         .execute(&mut *tx)
         .await
         .unwrap();
-    let granted: bool = sqlx::query_scalar("SELECT granted FROM lore.repositories WHERE id = $1")
+    let granted: bool = sqlx::query_scalar("SELECT granted FROM lorehub.repositories WHERE id = $1")
         .bind(&id)
         .fetch_one(&mut *tx)
         .await
         .unwrap();
     assert!(!granted, "a row starts ungranted");
-    let short = sqlx::query("INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, 'short', 'p1')")
+    let short = sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by) VALUES ($1, 'short', 'p1')")
         .bind(&id[..15])
         .execute(&mut *tx)
         .await
@@ -722,7 +722,7 @@ async fn the_schema_runs_twice_and_holds_16_byte_ids() {
 #[tokio::test]
 async fn migrate_refuses_tables_without_their_added_columns() {
     let Some(pool) = test_pool().await else { return };
-    let schema: String = sqlx::query_scalar("SELECT 'lore_stale_' || replace(gen_random_uuid()::text, '-', '')")
+    let schema: String = sqlx::query_scalar("SELECT 'lorehub_stale_' || replace(gen_random_uuid()::text, '-', '')")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -1050,7 +1050,7 @@ async fn registry(gate: Option<(Arc<Notify>, Arc<Notify>)>) -> Option<(PgPool, A
 }
 
 /// The `lore.repository_changed` events of `id`, oldest first, as `(change, name, by)`, after
-/// asserting that `lore.events` holds the same events with `by` as their actor.
+/// asserting that `lorehub.events` holds the same events with `by` as their actor.
 async fn changes(pool: &PgPool, id: &RepositoryId) -> Vec<(String, String, String)> {
     let payloads: Vec<serde_json::Value> = sqlx::query_scalar(
         "SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'repository' = $2 ORDER BY tie_breaker",
@@ -1061,7 +1061,7 @@ async fn changes(pool: &PgPool, id: &RepositoryId) -> Vec<(String, String, Strin
     .await
     .unwrap();
     let rows: Vec<(serde_json::Value, Option<String>)> =
-        sqlx::query_as("SELECT summary, actor FROM lore.events WHERE topic = $1 AND repository = $2 ORDER BY id")
+        sqlx::query_as("SELECT summary, actor FROM lorehub.events WHERE topic = $1 AND repository = $2 ORDER BY id")
             .bind(lorehubevents::REPOSITORY_CHANGED.topic())
             .bind(&id[..])
             .fetch_all(pool)
@@ -1071,7 +1071,7 @@ async fn changes(pool: &PgPool, id: &RepositoryId) -> Vec<(String, String, Strin
         .iter()
         .map(|payload| (payload.clone(), payload["by"].as_str().map(str::to_owned)))
         .collect();
-    assert_eq!(rows, want, "lore.events holds exactly the emitted changes");
+    assert_eq!(rows, want, "lorehub.events holds exactly the emitted changes");
     payloads
         .into_iter()
         .map(|payload| {
@@ -1095,7 +1095,7 @@ async fn fresh_id(pool: &PgPool) -> RepositoryId {
 }
 
 async fn stored_name(pool: &PgPool, id: &RepositoryId) -> Option<String> {
-    sqlx::query_scalar("SELECT name FROM lore.repositories WHERE id = $1")
+    sqlx::query_scalar("SELECT name FROM lorehub.repositories WHERE id = $1")
         .bind(&id[..])
         .fetch_optional(pool)
         .await
@@ -1111,7 +1111,7 @@ async fn insert_row(rows: &Inserted, id: &RepositoryId) {
 /// register that stopped between the insert and the mark leaves it; deleted when `rows` drops.
 async fn insert_pending(rows: &Inserted, id: &RepositoryId, registered_by: &str) {
     rows.own(&[*id]);
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by) VALUES ($1, 'alpha', $2)")
+    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by) VALUES ($1, 'alpha', $2)")
         .bind(&id[..])
         .bind(registered_by)
         .execute(&rows.pool)
@@ -1120,29 +1120,29 @@ async fn insert_pending(rows: &Inserted, id: &RepositoryId, registered_by: &str)
 }
 
 async fn granted(pool: &PgPool, id: &RepositoryId) -> Option<bool> {
-    sqlx::query_scalar("SELECT granted FROM lore.repositories WHERE id = $1")
+    sqlx::query_scalar("SELECT granted FROM lorehub.repositories WHERE id = $1")
         .bind(&id[..])
         .fetch_optional(pool)
         .await
         .unwrap()
 }
 
-/// Deletes the rows of `ids` (their state cascades), their intents, their `lore.events` rows and
+/// Deletes the rows of `ids` (their state cascades), their intents, their `lorehub.events` rows and
 /// every `lore.*` durable event of them.
 async fn forget(pool: &PgPool, ids: &[RepositoryId]) {
     let hex: Vec<String> = ids.iter().map(|id| to_hex(id)).collect();
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-    sqlx::query("DELETE FROM lore.repositories WHERE id = ANY($1)")
+    sqlx::query("DELETE FROM lorehub.repositories WHERE id = ANY($1)")
         .bind(&ids)
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM lore.repository_intents WHERE repository_id = ANY($1)")
+    sqlx::query("DELETE FROM lorehub.repository_intents WHERE repository_id = ANY($1)")
         .bind(&ids)
         .execute(pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM lore.events WHERE repository = ANY($1)")
+    sqlx::query("DELETE FROM lorehub.events WHERE repository = ANY($1)")
         .bind(&ids)
         .execute(pool)
         .await
@@ -1160,7 +1160,7 @@ const FORGET_WITHIN: Duration = Duration::from_secs(30);
 
 /// The repositories a test made, [`forget`]-ed when it ends, passed or failed, so no row
 /// outlives the test in the shared database for a later fleet's bridge to follow. Every test that
-/// inserts a `lore.repositories` row, or has the service create one, owns its id here.
+/// inserts a `lorehub.repositories` row, or has the service create one, owns its id here.
 struct Inserted {
     pool: PgPool,
     ids: std::sync::Mutex<Vec<RepositoryId>>,
@@ -1186,7 +1186,7 @@ impl Inserted {
     /// The row `id` named `name`, registered by `p0`, granted or pending.
     async fn insert(&self, id: &RepositoryId, name: &str, granted: bool) {
         self.own(&[*id]);
-        sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'p0', $3)")
+        sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'p0', $3)")
             .bind(&id[..])
             .bind(name)
             .bind(granted)
@@ -1801,8 +1801,8 @@ async fn a_rename_that_waited_on_a_delete_and_reinsert_is_not_found() {
     insert_row(&inserted, &id).await;
 
     let mut first = pool.begin().await.unwrap();
-    sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&id[..]).execute(&mut *first).await.unwrap();
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'alpha', 'p0', true)")
+    sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1").bind(&id[..]).execute(&mut *first).await.unwrap();
+    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, 'alpha', 'p0', true)")
         .bind(&id[..])
         .execute(&mut *first)
         .await
@@ -2094,7 +2094,7 @@ const BRIDGE: &str = "c_bridge";
 /// (negative: expired already).
 async fn intend(pool: &PgPool, id: &RepositoryId, action: &str, user: &str, name: Option<&str>, minutes: i32) {
     sqlx::query(
-        "INSERT INTO lore.repository_intents (repository_id, action, user_id, name, expires_at) \
+        "INSERT INTO lorehub.repository_intents (repository_id, action, user_id, name, expires_at) \
          VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))",
     )
     .bind(&id[..])
@@ -2108,7 +2108,7 @@ async fn intend(pool: &PgPool, id: &RepositoryId, action: &str, user: &str, name
 }
 
 async fn intent_left(pool: &PgPool, id: &RepositoryId, action: &str) -> bool {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lore.repository_intents WHERE repository_id = $1 AND action = $2)")
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lorehub.repository_intents WHERE repository_id = $1 AND action = $2)")
         .bind(&id[..])
         .bind(action)
         .fetch_one(pool)
@@ -2118,7 +2118,7 @@ async fn intent_left(pool: &PgPool, id: &RepositoryId, action: &str) -> bool {
 
 /// The row's description and default branch; `None` without a row.
 async fn metadata(pool: &PgPool, id: &RepositoryId) -> Option<(Option<String>, Option<String>)> {
-    sqlx::query_as("SELECT description, default_branch FROM lore.repositories WHERE id = $1")
+    sqlx::query_as("SELECT description, default_branch FROM lorehub.repositories WHERE id = $1")
         .bind(&id[..])
         .fetch_optional(pool)
         .await
@@ -2126,7 +2126,7 @@ async fn metadata(pool: &PgPool, id: &RepositoryId) -> Option<(Option<String>, O
 }
 
 async fn registered_by(pool: &PgPool, id: &RepositoryId) -> Option<String> {
-    sqlx::query_scalar("SELECT registered_by FROM lore.repositories WHERE id = $1")
+    sqlx::query_scalar("SELECT registered_by FROM lorehub.repositories WHERE id = $1")
         .bind(&id[..])
         .fetch_optional(pool)
         .await
@@ -2171,7 +2171,7 @@ async fn register_copies_the_create_intents_description_and_default_branch() {
     let (intended, cli) = (inserted.fresh().await, inserted.fresh().await);
     intend(&pool, &intended, CREATE_INTENT, "p1", Some("alpha"), 10).await;
     sqlx::query(
-        "UPDATE lore.repository_intents SET description = 'the game', default_branch = 'trunk' \
+        "UPDATE lorehub.repository_intents SET description = 'the game', default_branch = 'trunk' \
          WHERE repository_id = $1",
     )
     .bind(&intended[..])
@@ -2301,7 +2301,7 @@ async fn a_delete_intent_of_a_user_without_owner_is_refused() {
     assert_eq!(stored_name(&pool, &id).await.as_deref(), Some("repo"));
     assert!(fake.drops().is_empty());
 
-    sqlx::query("UPDATE lore.repository_intents SET expires_at = now() - interval '1 minute' WHERE repository_id = $1")
+    sqlx::query("UPDATE lorehub.repository_intents SET expires_at = now() - interval '1 minute' WHERE repository_id = $1")
         .bind(&id[..])
         .execute(&pool)
         .await

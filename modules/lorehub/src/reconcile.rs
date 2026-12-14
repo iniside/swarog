@@ -1,12 +1,12 @@
 //! The bridge's state and its reconcile: what Lore last showed of a repository's branches and
-//! locks, in `lore.branch_heads` and `lore.locks`, and the transaction that diffs a fresh read
+//! locks, in `lorehub.branch_heads` and `lorehub.locks`, and the transaction that diffs a fresh read
 //! of Lore against it and emits one durable `lorehubevents` event per difference, each with its
-//! `lore.events` row (`event_log.rs`). The state is the authority; the events are its diffs.
-//! `lore.reconciled_repositories` names each repository a reconcile committed for, so a branch
+//! `lorehub.events` row (`event_log.rs`). The state is the authority; the events are its diffs.
+//! `lorehub.reconciled_repositories` names each repository a reconcile committed for, so a branch
 //! is created `seeded` only by the first one, whatever it listed.
-//! `lore.first_pushes` holds the branches created with no pusher after the repository's first
+//! `lorehub.first_pushes` holds the branches created with no pusher after the repository's first
 //! reconcile, until the reconcile that emits their first head change with `first_push` set; a
-//! branch's row goes with its `lore.branch_heads` row. The
+//! branch's row goes with its `lorehub.branch_heads` row. The
 //! repository row's `last_push_at` and `last_push_by` are not the reconcile's: the stream writes
 //! them as it hears a push (`streams.rs`). A created or pushed event carries the revisions the
 //! change put on the branch, read before the transaction ([`walk`]), and whether the branch is the
@@ -116,16 +116,16 @@ pub(crate) enum Reconciled {
 }
 
 /// The generation of a repository's granted row; no row is a repository gone or not granted.
-const GENERATION: &str = "SELECT generation FROM lore.repositories WHERE id = $1 AND granted";
+const GENERATION: &str = "SELECT generation FROM lorehub.repositories WHERE id = $1 AND granted";
 
 type BranchKey = Vec<u8>;
 type LockKey = (Vec<u8>, Vec<u8>);
-/// A `lore.locks` row: branch, hash, path, owner and `locked_at` in microseconds.
+/// A `lorehub.locks` row: branch, hash, path, owner and `locked_at` in microseconds.
 type LockRow = (Vec<u8>, Vec<u8>, String, String, Option<i64>);
 
 /// Reconciles `repository` under a permit of `bound`: reads the generation of its granted row,
 /// then Lore with no pool connection held, then in one short transaction bumps the generation
-/// from the one it read to a fresh value of `lore.repository_generation`, writes the new state
+/// from the one it read to a fresh value of `lorehub.repository_generation`, writes the new state
 /// and emits one event per difference. A generation that moved means another reconcile committed
 /// after this one read the row, possibly from a newer read of Lore, so this one reads Lore again
 /// instead of committing an older snapshot: snapshots commit in read order, across processes too.
@@ -205,7 +205,7 @@ pub(crate) async fn reconcile_listing(
         }
         let mut tx = pool.begin().await?;
         let bumped: Option<i64> = sqlx::query_scalar(
-            "UPDATE lore.repositories SET generation = nextval('lore.repository_generation') \
+            "UPDATE lorehub.repositories SET generation = nextval('lorehub.repository_generation') \
               WHERE id = $1 AND granted AND generation = $2 RETURNING generation",
         )
         .bind(&repository[..])
@@ -241,12 +241,12 @@ struct Known {
 }
 
 async fn known_heads(pool: &PgPool, repository: &RepositoryId) -> anyhow::Result<Known> {
-    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as("SELECT branch, head FROM lore.branch_heads WHERE repository = $1")
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as("SELECT branch, head FROM lorehub.branch_heads WHERE repository = $1")
         .bind(&repository[..])
         .fetch_all(pool)
         .await?;
     let reconciled: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lore.reconciled_repositories WHERE repository = $1)")
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lorehub.reconciled_repositories WHERE repository = $1)")
             .bind(&repository[..])
             .fetch_one(pool)
             .await?;
@@ -450,14 +450,14 @@ async fn apply_branches(
     walks: &Walks<'_>,
 ) -> anyhow::Result<usize> {
     let rows: Vec<(Vec<u8>, String, Vec<u8>)> =
-        sqlx::query_as("SELECT branch, name, head FROM lore.branch_heads WHERE repository = $1")
+        sqlx::query_as("SELECT branch, name, head FROM lorehub.branch_heads WHERE repository = $1")
             .bind(&repository[..])
             .fetch_all(&mut *conn)
             .await?;
     // Seeded: this is the repository's first committed reconcile, so every branch it lists is one
     // the bridge never saw created; a reconcile that listed no branch still counts as the first.
     let seeded = sqlx::query(
-        "INSERT INTO lore.reconciled_repositories (repository) VALUES ($1) ON CONFLICT (repository) DO NOTHING",
+        "INSERT INTO lorehub.reconciled_repositories (repository) VALUES ($1) ON CONFLICT (repository) DO NOTHING",
     )
     .bind(&repository[..])
     .execute(&mut *conn)
@@ -472,7 +472,7 @@ async fn apply_branches(
     for (id, branch) in &seen {
         match known.remove(id) {
             None => {
-                sqlx::query("INSERT INTO lore.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
+                sqlx::query("INSERT INTO lorehub.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
                     .bind(&repository[..])
                     .bind(id)
                     .bind(&branch.name)
@@ -493,7 +493,7 @@ async fn apply_branches(
                     on_default_branch: walks.on_default_branch(id),
                 };
                 if !seeded && created.pushed_by.is_none() {
-                    sqlx::query("INSERT INTO lore.first_pushes (repository, branch) VALUES ($1, $2)")
+                    sqlx::query("INSERT INTO lorehub.first_pushes (repository, branch) VALUES ($1, $2)")
                         .bind(&repository[..])
                         .bind(id)
                         .execute(&mut *conn)
@@ -507,7 +507,7 @@ async fn apply_branches(
                 if name == branch.name && head == branch.head {
                     continue;
                 }
-                sqlx::query("UPDATE lore.branch_heads SET name = $3, head = $4 WHERE repository = $1 AND branch = $2")
+                sqlx::query("UPDATE lorehub.branch_heads SET name = $3, head = $4 WHERE repository = $1 AND branch = $2")
                     .bind(&repository[..])
                     .bind(id)
                     .bind(&branch.name)
@@ -520,7 +520,7 @@ async fn apply_branches(
                 let hint = hint_for(hints, id, &branch.head);
                 let walked = walks.of(id, Some(&head), &branch.head, false);
                 let first_push =
-                    sqlx::query("DELETE FROM lore.first_pushes WHERE repository = $1 AND branch = $2")
+                    sqlx::query("DELETE FROM lorehub.first_pushes WHERE repository = $1 AND branch = $2")
                         .bind(&repository[..])
                         .bind(id)
                         .execute(&mut *conn)
@@ -547,7 +547,7 @@ async fn apply_branches(
         }
     }
     for (id, (name, head)) in known {
-        sqlx::query("DELETE FROM lore.branch_heads WHERE repository = $1 AND branch = $2")
+        sqlx::query("DELETE FROM lorehub.branch_heads WHERE repository = $1 AND branch = $2")
             .bind(&repository[..])
             .bind(&id)
             .execute(&mut *conn)
@@ -568,7 +568,7 @@ async fn apply_branches(
 async fn apply_locks(conn: &mut PgConnection, bus: &Bus, repository: &RepositoryId, locks: Vec<Lock>) -> anyhow::Result<usize> {
     let rows: Vec<LockRow> = sqlx::query_as(
         "SELECT branch, hash, path, owner, (extract(epoch FROM locked_at) * 1000000)::bigint
-           FROM lore.locks WHERE repository = $1",
+           FROM lorehub.locks WHERE repository = $1",
     )
     .bind(&repository[..])
     .fetch_all(&mut *conn)
@@ -591,7 +591,7 @@ async fn apply_locks(conn: &mut PgConnection, bus: &Bus, repository: &Repository
             emitted += 1;
         }
         sqlx::query(
-            "INSERT INTO lore.locks (repository, branch, hash, path, owner, locked_at)
+            "INSERT INTO lorehub.locks (repository, branch, hash, path, owner, locked_at)
              VALUES ($1, $2, $3, $4, $5, $6::timestamptz)",
         )
         .bind(&repository[..])
@@ -613,7 +613,7 @@ async fn apply_locks(conn: &mut PgConnection, bus: &Bus, repository: &Repository
 }
 
 async fn release(conn: &mut PgConnection, bus: &Bus, repository: &RepositoryId, held: &Lock) -> anyhow::Result<()> {
-    sqlx::query("DELETE FROM lore.locks WHERE repository = $1 AND branch = $2 AND hash = $3")
+    sqlx::query("DELETE FROM lorehub.locks WHERE repository = $1 AND branch = $2 AND hash = $3")
         .bind(&repository[..])
         .bind(&held.branch)
         .bind(&held.hash)

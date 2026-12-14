@@ -9,12 +9,12 @@
 //! A caller is a user or a service client, each authorized by authz as itself. The row keeps
 //! its inserting caller as [`registrant`], so a user and a client are never the same caller.
 //! One exception: the bridge client (`LORE_BRIDGE_CLIENT_ID`) calling with a matching intent in
-//! `lore.repository_intents` acts as that intent's user, who is checked, granted and named as
+//! `lorehub.repository_intents` acts as that intent's user, who is checked, granted and named as
 //! the actor; an intent grants nothing by itself. The bridge client never deletes as itself: its
 //! unregister without a live delete intent is Forbidden.
 //!
 //! Marking a row granted, renaming a granted row and deleting a granted row each emit
-//! `lore.repository_changed` (`registered`/`renamed`/`unregistered`) and write its `lore.events`
+//! `lore.repository_changed` (`registered`/`renamed`/`unregistered`) and write its `lorehub.events`
 //! row (`event_log.rs`) in the same transaction, so the event is durable iff the change is. A
 //! repeat that finds the row granted, a rename to the stored name, a failed grant and the removal
 //! of a pending row emit nothing: only a granted row was ever announced.
@@ -475,7 +475,7 @@ fn repository_id(id: &[u8]) -> Result<RepositoryId, Error> {
 
 /// Refuses a name over [`MAX_NAME_BYTES`] or one Lore's name rule refuses (lore-revision
 /// `repository::is_valid_name`): `/`-separated segments, none empty or starting with `.`, holding
-/// only ASCII alphanumerics, `-`, `_` and `.`. Every write of `lore.repositories.name` passes it, so
+/// only ASCII alphanumerics, `-`, `_` and `.`. Every write of `lorehub.repositories.name` passes it, so
 /// the portal can print a name unquoted in a shell command.
 pub(crate) fn check_name(name: &str) -> Result<(), Error> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');

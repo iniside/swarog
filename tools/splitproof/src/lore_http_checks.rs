@@ -17,7 +17,7 @@
 //! the fleet does not configure as the anonymous one. B holds nothing on R; C is the member A
 //! adds. The fleet runs lore with the bridge (the fake loreserver), which holds, before R and Q are
 //! registered, R's locks by A and by B and Q's locks by A and by C; the bridge's reconcile copies
-//! them into `lore.locks`, which the lock ops read, and the pass waits for the four rows.
+//! them into `lorehub.locks`, which the lock ops read, and the pass waits for the four rows.
 //!
 //! - [LP1] `lorehub.list` as A -> 200 with R, its name and the `owner` action; as B -> 200
 //!   without R (a list that ignored grants shows it).
@@ -108,13 +108,13 @@ async fn cleanup(pool: &PgPool, repository: &[u8], user: Option<&str>) -> Result
         .execute(pool)
         .await
         .context("clean up the repository's grants")?;
-    sqlx::query("DELETE FROM lore.repositories WHERE id = $1")
+    sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1")
         .bind(repository)
         .execute(pool)
         .await
         .context("delete the pass's repository")?;
     if let Some(user) = user {
-        sqlx::query("DELETE FROM lore.repository_intents WHERE user_id = $1")
+        sqlx::query("DELETE FROM lorehub.repository_intents WHERE user_id = $1")
             .bind(user)
             .execute(pool)
             .await
@@ -198,7 +198,7 @@ async fn client_grants(pool: &PgPool, repo: &str) -> Result<Vec<(String, String)
 /// Registers `repository` as granted under `name` and writes `grants` (principal kind, id, role)
 /// on it.
 async fn fixture(pool: &PgPool, repository: &[u8], name: &str, grants: &[(&str, &str, &str)]) -> Result<()> {
-    sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
+    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
         .bind(repository)
         .bind(name)
         .execute(pool)
@@ -234,11 +234,11 @@ fn lock_rows(page: &Value) -> Vec<(String, String, String, String)> {
     rows
 }
 
-/// The `lore.locks` rows of `repository`, once there are `want`, or what is there after [`LOCK_WAIT`].
+/// The `lorehub.locks` rows of `repository`, once there are `want`, or what is there after [`LOCK_WAIT`].
 async fn poll_locks(pool: &PgPool, repository: &[u8], want: i64) -> Result<i64> {
     let deadline = Instant::now() + LOCK_WAIT;
     loop {
-        let found: i64 = sqlx::query_scalar("SELECT count(*) FROM lore.locks WHERE repository = $1")
+        let found: i64 = sqlx::query_scalar("SELECT count(*) FROM lorehub.locks WHERE repository = $1")
             .bind(repository)
             .fetch_one(pool)
             .await
@@ -253,7 +253,7 @@ async fn poll_locks(pool: &PgPool, repository: &[u8], want: i64) -> Result<i64> 
 #[allow(clippy::too_many_arguments)]
 async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front: &str, nonce: &str, repository: &[u8], private: &[u8],
     creator: &mut Option<String>, tag: &str) -> Result<()> {
-    let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lore.repositories WHERE name LIKE $1")
+    let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE name LIKE $1")
         .bind(format!("{NAME_PREFIX}%"))
         .fetch_all(pool)
         .await
@@ -363,7 +363,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     // ---- [LP5] create: A holds no global create-repo -------------------------------------------
     let (create_code, create) = post(ctx, front, true, Some(&a.token), "/lorehub/repositories",
         json!({"name": format!("{NAME_PREFIX}new-{nonce}"), "description": "", "public": false})).await?;
-    let intents: i64 = sqlx::query_scalar("SELECT count(*) FROM lore.repository_intents WHERE user_id = $1")
+    let intents: i64 = sqlx::query_scalar("SELECT count(*) FROM lorehub.repository_intents WHERE user_id = $1")
         .bind(&a.user_id)
         .fetch_one(pool)
         .await

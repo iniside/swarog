@@ -3,7 +3,7 @@
 //! set_visibility, the member ops of `members.rs`, the lock reads of `locks.rs` and the user names
 //! of `users.rs`. Create and
 //! delete call loreserver with the bridge's service token after writing the user's intent in
-//! `lore.repository_intents`; loreserver then registers or unregisters the repository with lore,
+//! `lorehub.repository_intents`; loreserver then registers or unregisters the repository with lore,
 //! and that callback acts as the intent's user (`service.rs`).
 
 use std::collections::HashMap;
@@ -327,7 +327,7 @@ impl lorehubapi::User for LorehubUser {
     }
 
     /// Mirrors the admin Protection form: the branch is looked up by name in
-    /// `lore.branch_heads` and the bridge's client sends the change; lore writes nothing.
+    /// `lorehub.branch_heads` and the bridge's client sends the change; lore writes nothing.
     async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error> {
         let caller = user(&identity)?;
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;

@@ -1,4 +1,4 @@
-//! `lore` — the Swarog side of a Lore version-control server. It owns schema `lore`, the
+//! `lore` — the Swarog side of a Lore version-control server. It owns schema `lorehub`, the
 //! repositories the Lore server registered (Lore's 16-byte id and the name), and declares the
 //! `lore` resource kind with authz, whose grants say who may do what on a repository.
 //!
@@ -23,7 +23,7 @@
 //!
 //! The registry (`service.rs`) registers, unregisters and lists repositories for a user or a
 //! service client, each checked with authz; an unreachable authz answers Unavailable, never allow.
-//! The bridge client acts as the user of a live `lore.repository_intents` row (`service.rs`).
+//! The bridge client acts as the user of a live `lorehub.repository_intents` row (`service.rs`).
 //! `grpc.rs` serves it as `lore.user.v1` on the process router, beside the user lookups, and
 //! checks every caller's token with accounts' `TokenVerifier` for the login audience and, when
 //! set, `LORE_AUDIENCE`. Settling a registration and deleting a registered repository each emit
@@ -60,30 +60,30 @@
 //! (`default_role.rs`); a user who holds a global role there keeps it. Set, `start` checks the kind
 //! declares it and the `/readyz` check `lore-default-role` is red while it does not.
 //!
-//! Every `lore.*` event is also a `lore.events` row written in its transaction (`event_log.rs`),
+//! Every `lore.*` event is also a `lorehub.events` row written in its transaction (`event_log.rs`),
 //! with no foreign key, so an unregister keeps its own event; the admin pages read it. Each
 //! `scheduler.fired{lore-events-prune}` deletes the rows older than 90 days and the expired
 //! repository intents that have no pending row (`prune.rs`).
-//! `lore.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none; `owner`, indexed
+//! `lorehub.locks.locked_at` is the time Lore took the lock, `NULL` when Lore sent none; `owner`, indexed
 //! for `lorehub.myLocks`, is the user id Lore names as the holder (`locks.rs` serves the user reads).
-//! `lore.billing_snapshots` holds the seat counts the billing page reads.
+//! `lorehub.billing_snapshots` holds the seat counts the billing page reads.
 //!
-//! `lore.repositories.description` and `default_branch` are copied from the create intent by the
+//! `lorehub.repositories.description` and `default_branch` are copied from the create intent by the
 //! insert that registers the repository, `NULL` without one (a create through Lore's CLI);
 //! `last_push_at` and `last_push_by` are written from the bridge's stream: the latest push event's
 //! user, kept as the stream hears it, is written with now() before the stream's next reconcile (the
 //! last write wins), never by the reconcile itself, so a first sighting and
 //! a push made while the stream is down leave them as they were (`streams.rs`); they are the one
-//! source of the last push, the admin page's too (`lore.events` is pruned, so it cannot answer it).
+//! source of the last push, the admin page's too (`lorehub.events` is pruned, so it cannot answer it).
 //!
-//! `lore.repositories.generation` is the bridge's reconcile's compare-and-set: drawn from the
-//! one sequence `lore.repository_generation` at insert and at each reconcile's commit, so a row
+//! `lorehub.repositories.generation` is the bridge's reconcile's compare-and-set: drawn from the
+//! one sequence `lorehub.repository_generation` at insert and at each reconcile's commit, so a row
 //! re-registered under the same id never reuses a value (`reconcile.rs`).
 //!
-//! `migrate` refuses a `lore.repositories` without the `registered_by`, `granted`, `description`,
-//! `default_branch`, `last_push_at`, `last_push_by` and `generation` columns, a `lore.repository_intents` without
-//! `description` and `default_branch`, and a `lore.locks` without `locked_at` (`CREATE TABLE IF NOT
-//! EXISTS` keeps an older table): the remedy is `DROP SCHEMA lore CASCADE` and a fresh boot, no data migration.
+//! `migrate` refuses a `lorehub.repositories` without the `registered_by`, `granted`, `description`,
+//! `default_branch`, `last_push_at`, `last_push_by` and `generation` columns, a `lorehub.repository_intents` without
+//! `description` and `default_branch`, and a `lorehub.locks` without `locked_at` (`CREATE TABLE IF NOT
+//! EXISTS` keeps an older table): the remedy is `DROP SCHEMA lorehub CASCADE` and a fresh boot, no data migration.
 
 pub mod conformance;
 
@@ -122,11 +122,11 @@ use service::Service;
 use tokio::task::JoinHandle;
 
 const SCHEMA_DDL: &str = r#"
-CREATE SCHEMA IF NOT EXISTS lore;
+CREATE SCHEMA IF NOT EXISTS lorehub;
 
-CREATE SEQUENCE IF NOT EXISTS lore.repository_generation;
+CREATE SEQUENCE IF NOT EXISTS lorehub.repository_generation;
 
-CREATE TABLE IF NOT EXISTS lore.repositories (
+CREATE TABLE IF NOT EXISTS lorehub.repositories (
 	id            bytea       CONSTRAINT repositories_pkey PRIMARY KEY
 	                          CONSTRAINT repositories_id_check CHECK (octet_length(id) = 16),
 	name          text        NOT NULL,
@@ -137,10 +137,10 @@ CREATE TABLE IF NOT EXISTS lore.repositories (
 	default_branch text,
 	last_push_at  timestamptz,
 	last_push_by  text,
-	generation    bigint      NOT NULL DEFAULT nextval('lore.repository_generation')
+	generation    bigint      NOT NULL DEFAULT nextval('lorehub.repository_generation')
 );
 
-CREATE TABLE IF NOT EXISTS lore.repository_intents (
+CREATE TABLE IF NOT EXISTS lorehub.repository_intents (
 	repository_id bytea       NOT NULL
 	                          CONSTRAINT repository_intents_repository_id_check CHECK (octet_length(repository_id) = 16),
 	action        text        NOT NULL CONSTRAINT repository_intents_action_check CHECK (action IN ('create', 'delete')),
@@ -153,29 +153,29 @@ CREATE TABLE IF NOT EXISTS lore.repository_intents (
 	CONSTRAINT repository_intents_name_check CHECK (action = 'delete' OR name IS NOT NULL)
 );
 
-CREATE TABLE IF NOT EXISTS lore.branch_heads (
-	repository bytea NOT NULL REFERENCES lore.repositories (id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS lorehub.branch_heads (
+	repository bytea NOT NULL REFERENCES lorehub.repositories (id) ON DELETE CASCADE,
 	branch     bytea NOT NULL CONSTRAINT branch_heads_branch_check CHECK (octet_length(branch) = 16),
 	name       text  NOT NULL,
 	head       bytea NOT NULL,
 	CONSTRAINT branch_heads_pkey PRIMARY KEY (repository, branch)
 );
 
-CREATE TABLE IF NOT EXISTS lore.reconciled_repositories (
+CREATE TABLE IF NOT EXISTS lorehub.reconciled_repositories (
 	repository bytea CONSTRAINT reconciled_repositories_pkey PRIMARY KEY
-	                 REFERENCES lore.repositories (id) ON DELETE CASCADE
+	                 REFERENCES lorehub.repositories (id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS lore.first_pushes (
+CREATE TABLE IF NOT EXISTS lorehub.first_pushes (
 	repository bytea NOT NULL,
 	branch     bytea NOT NULL,
 	CONSTRAINT first_pushes_pkey PRIMARY KEY (repository, branch),
 	CONSTRAINT first_pushes_branch_fkey FOREIGN KEY (repository, branch)
-		REFERENCES lore.branch_heads (repository, branch) ON DELETE CASCADE
+		REFERENCES lorehub.branch_heads (repository, branch) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS lore.locks (
-	repository bytea NOT NULL REFERENCES lore.repositories (id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS lorehub.locks (
+	repository bytea NOT NULL REFERENCES lorehub.repositories (id) ON DELETE CASCADE,
 	branch     bytea NOT NULL CONSTRAINT locks_branch_check CHECK (octet_length(branch) = 16),
 	hash       bytea NOT NULL,
 	path       text  NOT NULL,
@@ -184,7 +184,7 @@ CREATE TABLE IF NOT EXISTS lore.locks (
 	CONSTRAINT locks_pkey PRIMARY KEY (repository, branch, hash)
 );
 
-CREATE TABLE IF NOT EXISTS lore.events (
+CREATE TABLE IF NOT EXISTS lorehub.events (
 	id         bigserial   CONSTRAINT events_pkey PRIMARY KEY,
 	at         timestamptz NOT NULL DEFAULT now(),
 	repository bytea       NOT NULL CONSTRAINT events_repository_check CHECK (octet_length(repository) = 16),
@@ -194,7 +194,7 @@ CREATE TABLE IF NOT EXISTS lore.events (
 	summary    jsonb       NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS lore.billing_snapshots (
+CREATE TABLE IF NOT EXISTS lorehub.billing_snapshots (
 	at    timestamptz CONSTRAINT billing_snapshots_pkey PRIMARY KEY DEFAULT now(),
 	seats integer     NOT NULL CONSTRAINT billing_snapshots_seats_check CHECK (seats >= 0)
 );"#;
@@ -286,16 +286,16 @@ impl Module for Lorehub {
         let pool = ctx
             .db()
             .ok_or_else(|| anyhow::anyhow!("lore requires a DB pool"))?;
-        refuse_stale_tables(pool, "lore").await?;
+        refuse_stale_tables(pool, "lorehub").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
-            .index("lore.events_at_idx", "CREATE INDEX events_at_idx ON lore.events (at)")
+            .index("lorehub.events_at_idx", "CREATE INDEX events_at_idx ON lorehub.events (at)")
             .index(
-                "lore.events_repository_at_idx",
-                "CREATE INDEX events_repository_at_idx ON lore.events (repository, at)",
+                "lorehub.events_repository_at_idx",
+                "CREATE INDEX events_repository_at_idx ON lorehub.events (repository, at)",
             )
-            .index("lore.events_branch_dated_idx", admin_reads::BRANCH_DATED_INDEX_DDL)
-            .index("lore.locks_owner_idx", "CREATE INDEX locks_owner_idx ON lore.locks (owner)")
+            .index("lorehub.events_branch_dated_idx", admin_reads::BRANCH_DATED_INDEX_DDL)
+            .index("lorehub.locks_owner_idx", "CREATE INDEX locks_owner_idx ON lorehub.locks (owner)")
             .run()
             .await?;
         Ok(())

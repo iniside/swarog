@@ -1,9 +1,9 @@
-//! The one writer of `lore.events`: each `lore.*` event lore emits is also a row of that table,
+//! The one writer of `lorehub.events`: each `lore.*` event lore emits is also a row of that table,
 //! written in the transaction that emits it, so the admin pages read the history from lore's own
 //! schema. `record` is the only place that emits; a test fails on an emit anywhere else in
 //! `src` (`tests/event_log.rs`).
 //!
-//! The table has no foreign key to `lore.repositories`: an unregister deletes the row and emits in
+//! The table has no foreign key to `lorehub.repositories`: an unregister deletes the row and emits in
 //! one transaction, and a cascade would delete its own event.
 
 use bus::{AnyTx, Bus, EventType};
@@ -12,7 +12,7 @@ use sqlx::PgConnection;
 
 use crate::store::RepositoryId;
 
-/// What `lore.events` keeps of an event besides its topic and payload.
+/// What `lorehub.events` keeps of an event besides its topic and payload.
 pub(crate) struct Row<'a> {
     pub(crate) repository: &'a RepositoryId,
     /// The branch's 16-byte id; `None` for an event on the whole repository.
@@ -32,7 +32,7 @@ pub(crate) async fn record<T: Serialize>(
 ) -> anyhow::Result<()> {
     let summary = serde_json::to_string(event).map_err(|e| anyhow::anyhow!("lore: {e}"))?;
     sqlx::query(
-        "INSERT INTO lore.events (repository, topic, branch, actor, summary) VALUES ($1, $2, $3, $4, $5::jsonb)",
+        "INSERT INTO lorehub.events (repository, topic, branch, actor, summary) VALUES ($1, $2, $3, $4, $5::jsonb)",
     )
     .bind(&row.repository[..])
     .bind(topic.topic())
@@ -41,7 +41,7 @@ pub(crate) async fn record<T: Serialize>(
     .bind(summary)
     .execute(&mut *conn)
     .await
-    .map_err(|e| anyhow::anyhow!("lore: lore.events: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("lore: lorehub.events: {e}"))?;
     bus.emit_tx(AnyTx::new(&mut *conn), topic, event)
         .await
         .map_err(|e| anyhow::anyhow!("lore: {e}"))

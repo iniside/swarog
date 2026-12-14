@@ -1,4 +1,4 @@
-//! The `lore.events` prune, reached through a real delivery of `scheduler.fired` to the
+//! The `lorehub.events` prune, reached through a real delivery of `scheduler.fired` to the
 //! subscription `init` registers.
 
 use super::*;
@@ -39,10 +39,10 @@ async fn fire(ctx: &Context, pool: &PgPool, transport: &asyncevents::testing::Te
     panic!("the {name} fire was never delivered");
 }
 
-/// Inserts a `lore.events` row of `repository` dated `age_days` before the database's `now()`.
+/// Inserts a `lorehub.events` row of `repository` dated `age_days` before the database's `now()`.
 async fn seed(pool: &PgPool, repository: &RepositoryId, age_days: i32) -> i64 {
     sqlx::query_scalar(
-        "INSERT INTO lore.events (repository, topic, at, summary) \
+        "INSERT INTO lorehub.events (repository, topic, at, summary) \
          VALUES ($1, 'lore.prune_test', now() - make_interval(days => $2), '{}'::jsonb) RETURNING id",
     )
     .bind(&repository[..])
@@ -53,7 +53,7 @@ async fn seed(pool: &PgPool, repository: &RepositoryId, age_days: i32) -> i64 {
 }
 
 async fn kept(pool: &PgPool, id: i64) -> bool {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lore.events WHERE id = $1)")
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lorehub.events WHERE id = $1)")
         .bind(id)
         .fetch_one(pool)
         .await
@@ -81,7 +81,7 @@ async fn a_prune_fire_deletes_only_rows_older_than_ninety_days() {
     let young = seed(&pool, &repository, 89).await;
 
     fire(&ctx, &pool, &transport, schedulerevents::schedule_names::AUDIT_PRUNE).await;
-    assert!(kept(&pool, old).await, "another schedule's fire must not prune lore.events");
+    assert!(kept(&pool, old).await, "another schedule's fire must not prune lorehub.events");
 
     fire(&ctx, &pool, &transport, PRUNE_SCHEDULE_NAME).await;
     assert!(!kept(&pool, old).await, "the 91-day-old row must go");
@@ -95,7 +95,7 @@ async fn a_prune_fire_deletes_only_rows_older_than_ninety_days() {
     let mut conn = pool.acquire().await.unwrap();
     assert_eq!(prune(&mut conn).await.unwrap(), 0, "a second delete deletes nothing");
 
-    sqlx::query("DELETE FROM lore.events WHERE repository = $1")
+    sqlx::query("DELETE FROM lorehub.events WHERE repository = $1")
         .bind(&repository[..])
         .execute(&pool)
         .await
@@ -120,7 +120,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
          CREATE TEMP TABLE lore_prune_probe (seq serial, n bigint) ON COMMIT DROP; \
          CREATE FUNCTION pg_temp.lore_prune_probe_log() RETURNS trigger LANGUAGE plpgsql AS $fn$ \
            BEGIN INSERT INTO lore_prune_probe (n) SELECT count(*) FROM removed; RETURN NULL; END $fn$; \
-         CREATE TRIGGER lore_events_prune_probe AFTER DELETE ON lore.events \
+         CREATE TRIGGER lore_events_prune_probe AFTER DELETE ON lorehub.events \
            REFERENCING OLD TABLE AS removed FOR EACH STATEMENT \
            EXECUTE FUNCTION pg_temp.lore_prune_probe_log();",
     )
@@ -132,7 +132,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
     // the 256th oldest's `at`, so the tie straddles the first batch boundary and only a `>=` floor
     // reaches the row left behind.
     sqlx::query(
-        "INSERT INTO lore.events (repository, topic, at, summary) \
+        "INSERT INTO lorehub.events (repository, topic, at, summary) \
          SELECT $3, 'lore.prune_test', now() - make_interval(days => 99) \
                   - make_interval(secs => (CASE WHEN n = $2 THEN n + 1 ELSE n END) / 1000.0), '{}'::jsonb \
            FROM generate_series(1, $1) AS n",
@@ -154,7 +154,7 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
         .fetch_all(&mut *tx)
         .await
         .unwrap();
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM lore.events WHERE repository = $1")
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM lorehub.events WHERE repository = $1")
         .bind(&repository[..])
         .fetch_one(&mut *tx)
         .await
@@ -181,7 +181,7 @@ async fn a_prune_fire_keeps_live_intents_and_those_of_pending_rows() {
     let mut tx = pool.begin().await.unwrap();
     for (id, row) in [(&pending, Some(false)), (&granted, Some(true)), (&lone, None), (&live, None)] {
         if let Some(granted) = row {
-            sqlx::query("INSERT INTO lore.repositories (id, name, registered_by, granted) VALUES ($1, 'alpha', 'p1', $2)")
+            sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, 'alpha', 'p1', $2)")
                 .bind(&id[..])
                 .bind(granted)
                 .execute(&mut *tx)
@@ -190,7 +190,7 @@ async fn a_prune_fire_keeps_live_intents_and_those_of_pending_rows() {
         }
         let minutes = if id == &live { 10 } else { -60 };
         sqlx::query(
-            "INSERT INTO lore.repository_intents (repository_id, action, user_id, name, expires_at) \
+            "INSERT INTO lorehub.repository_intents (repository_id, action, user_id, name, expires_at) \
              VALUES ($1, $2, 'p1', 'alpha', now() + make_interval(mins => $3))",
         )
         .bind(&id[..])
@@ -209,7 +209,7 @@ async fn a_prune_fire_keeps_live_intents_and_those_of_pending_rows() {
 
     let ids: Vec<Vec<u8>> = [lone, pending, granted, live].iter().map(|id| id.to_vec()).collect();
     let mut left: Vec<Vec<u8>> =
-        sqlx::query_scalar("SELECT repository_id FROM lore.repository_intents WHERE repository_id = ANY($1)")
+        sqlx::query_scalar("SELECT repository_id FROM lorehub.repository_intents WHERE repository_id = ANY($1)")
             .bind(&ids)
             .fetch_all(&mut *tx)
             .await

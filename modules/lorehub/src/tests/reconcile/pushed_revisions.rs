@@ -220,7 +220,7 @@ async fn a_push_to_the_default_branch_says_so() {
     assert_eq!(flags, vec![(created.clone(), true), (created, false), (pushed.clone(), true), (pushed, false)]);
 }
 
-/// Only a reconcile writes `lore.branch_heads`, so the transaction sees the head the walk started
+/// Only a reconcile writes `lorehub.branch_heads`, so the transaction sees the head the walk started
 /// from; the fake breaks that to prove the event never carries a walk of another change.
 #[tokio::test]
 async fn a_known_head_moved_after_the_walk_gives_no_revisions_and_truncated() {

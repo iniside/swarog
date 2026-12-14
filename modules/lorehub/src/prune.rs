@@ -1,7 +1,7 @@
-//! The retention of `lore.events`: on each `scheduler.fired{lore-events-prune}` the rows older
+//! The retention of `lorehub.events`: on each `scheduler.fired{lore-events-prune}` the rows older
 //! than 90 days are deleted in batches inside the delivery transaction, so they commit with the
 //! checkpoint; a fire that spends its budget keeps what it deleted and the next fire goes on. The
-//! same fire deletes the expired `lore.repository_intents` rows, except one whose user's row is
+//! same fire deletes the expired `lorehub.repository_intents` rows, except one whose user's row is
 //! still pending: a later register repeat honours it to settle the grant. It removes an unused
 //! intent, and a create intent whose register was undone after a failed grant unless a later
 //! repeat's `mark_granted` removed it first.
@@ -36,18 +36,18 @@ pub(crate) const PRUNE_BUDGET: std::time::Duration = std::time::Duration::from_s
 /// and the highest `at` among them as text (the workspace's sqlx has no date/time feature). The
 /// cutoff is Postgres' `now()`, never a process clock.
 pub(crate) const PRUNE_SQL: &str = "WITH stale AS ( \
-       SELECT ctid FROM lore.events \
+       SELECT ctid FROM lorehub.events \
         WHERE at < now() - interval '90 days' AND at >= $2::timestamptz \
         ORDER BY at LIMIT $1 FOR UPDATE SKIP LOCKED \
      ), del AS ( \
-       DELETE FROM lore.events e USING stale WHERE e.ctid = stale.ctid RETURNING e.at \
+       DELETE FROM lorehub.events e USING stale WHERE e.ctid = stale.ctid RETURNING e.at \
      ) \
      SELECT count(*)::bigint, max(at)::text FROM del";
 
 /// The expired intents whose repository has no pending row, in one statement.
-pub(crate) const PRUNE_INTENTS_SQL: &str = "DELETE FROM lore.repository_intents i \
+pub(crate) const PRUNE_INTENTS_SQL: &str = "DELETE FROM lorehub.repository_intents i \
       WHERE i.expires_at < now() \
-        AND NOT EXISTS (SELECT 1 FROM lore.repositories r WHERE r.id = i.repository_id AND NOT r.granted)";
+        AND NOT EXISTS (SELECT 1 FROM lorehub.repositories r WHERE r.id = i.repository_id AND NOT r.granted)";
 
 /// Deletes the rows past retention in batches until a short one or the budget, answering how many
 /// went.
@@ -99,7 +99,7 @@ impl TxHandler for PruneHandler {
             }
             let deleted = prune(conn).await.map_err(BusError::transport)?;
             let intents = sqlx::query(PRUNE_INTENTS_SQL).execute(&mut *conn).await.map_err(BusError::transport)?;
-            tracing::debug!(deleted, intents = intents.rows_affected(), "lore: pruned lore.events and expired intents");
+            tracing::debug!(deleted, intents = intents.rows_affected(), "lore: pruned lorehub.events and expired intents");
             Ok(())
         })
     }

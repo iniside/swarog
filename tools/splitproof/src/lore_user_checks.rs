@@ -10,7 +10,7 @@
 //! (audience `PROOF_LORE_AUDIENCE`) or a service token.
 //!
 //! - [LU1] Register with the login token while the user holds no global `create-repo` ->
-//!   PERMISSION_DENIED and no `lore.repositories` row. The same user is granted the creator role
+//!   PERMISSION_DENIED and no `lorehub.repositories` row. The same user is granted the creator role
 //!   only after this, so the refusal is the missing action, not another fault.
 //! - [LU2] with lore's creator role as the user's global role: Register -> OK, the row granted and
 //!   registered by the user, authz holding the user's creator grant on the repository; the
@@ -44,7 +44,7 @@
 //! - [LU0] / [LU0m] report only a fault no check records: a transport error, a failed database
 //!   read or write, or a fixture (a client, the user, a login token) missing.
 //!
-//! At its end the pass deletes every global role, repository grant and `lore.repositories` row it
+//! At its end the pass deletes every global role, repository grant and `lorehub.repositories` row it
 //! made, whatever failed, running every delete and reporting all their errors. It leaves behind its
 //! two OIDC clients (the Lore CLI login client and the service client), its user, and the two
 //! `authz.dropped_resources` tombstones LU5's and LU8's Unregister write.
@@ -137,9 +137,9 @@ impl Made {
             if let Err(e) = deleted {
                 failed.push(format!("delete the grants of repository {}: {e}", hex(id)));
             }
-            let deleted = sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(id).execute(pool).await;
+            let deleted = sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1").bind(id).execute(pool).await;
             if let Err(e) = deleted {
-                failed.push(format!("delete the lore.repositories row {}: {e}", hex(id)));
+                failed.push(format!("delete the lorehub.repositories row {}: {e}", hex(id)));
             }
         }
         if failed.is_empty() {
@@ -189,7 +189,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let answer = lore.registry.repository_register(bearing(register(&repo, &name), &login)?).await;
     let row = registration(pool, &repo).await?;
     p.check(
-        &format!("[LU1{tag}] RepositoryRegister through {front} with the Lore CLI login token of a user holding no global create-repo -> PERMISSION_DENIED and no lore.repositories row"),
+        &format!("[LU1{tag}] RepositoryRegister through {front} with the Lore CLI login token of a user holding no global create-repo -> PERMISSION_DENIED and no lorehub.repositories row"),
         code(&answer) == Code::PermissionDenied && row.is_none(),
         format!("answer={} row={row:?}", status(&answer)),
     );
@@ -419,13 +419,13 @@ fn message<T>(answer: &std::result::Result<tonic::Response<T>, tonic::Status>) -
     }
 }
 
-/// The repository's `lore.repositories` row as (name, registered_by, granted).
+/// The repository's `lorehub.repositories` row as (name, registered_by, granted).
 async fn registration(pool: &PgPool, id: &[u8]) -> Result<Option<(String, String, bool)>> {
-    sqlx::query_as("SELECT name, registered_by, granted FROM lore.repositories WHERE id = $1")
+    sqlx::query_as("SELECT name, registered_by, granted FROM lorehub.repositories WHERE id = $1")
         .bind(id)
         .fetch_optional(pool)
         .await
-        .context("read a lore.repositories row")
+        .context("read a lorehub.repositories row")
 }
 
 /// Whether `principal` holds lore's creator role on the repository.

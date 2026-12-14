@@ -1,7 +1,7 @@
-//! The user lock reads (`lorehubapi::User::locks`, `public_locks` and `my_locks`): pages of `lore.locks` as the
+//! The user lock reads (`lorehubapi::User::locks`, `public_locks` and `my_locks`): pages of `lorehub.locks` as the
 //! event bridge last saw them, read by the admin Locks table's query (`admin_reads::locks`), so the
 //! user pages and the admin pages share one order, one cursor and one stale rule. Without the
-//! bridge `lore.locks` stays empty, so each answers Unavailable rather than an empty page.
+//! bridge `lorehub.locks` stays empty, so each answers Unavailable rather than an empty page.
 
 use authzapi::{Principal, Resources};
 use lorehubapi::{Lock, LockPage, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES};

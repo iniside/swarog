@@ -53,7 +53,7 @@ struct FakeReads {
     default_branch: Mutex<Option<Vec<u8>>>,
     /// Each walk's head, stop and the revisions left in its budget, in call order.
     walks: Mutex<Vec<(Signature, Signature, usize)>>,
-    /// A head the first walk writes into `lore.branch_heads` for a branch, as no reconcile can.
+    /// A head the first walk writes into `lorehub.branch_heads` for a branch, as no reconcile can.
     tamper: Mutex<Option<(PgPool, RepositoryId, Vec<u8>, Vec<u8>)>>,
 }
 
@@ -114,7 +114,7 @@ impl LoreReads for FakeReads {
         self.walks.lock().unwrap().push((head, stop_at, budget.revisions));
         let tamper = self.tamper.lock().unwrap().take();
         if let Some((pool, repository, branch, head)) = tamper {
-            sqlx::query("UPDATE lore.branch_heads SET head = $3 WHERE repository = $1 AND branch = $2")
+            sqlx::query("UPDATE lorehub.branch_heads SET head = $3 WHERE repository = $1 AND branch = $2")
                 .bind(&repository[..])
                 .bind(branch)
                 .bind(head)
@@ -278,7 +278,7 @@ fn lock_changed(id: &RepositoryId, l: &Lock, locked: bool) -> (String, serde_jso
 }
 
 /// Every `lore.*` event of `id` other than `repository_changed`, oldest first, after asserting
-/// that `lore.events` holds the same events in the same order: each emit wrote its row.
+/// that `lorehub.events` holds the same events in the same order: each emit wrote its row.
 pub(super) async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, serde_json::Value)> {
     let emitted: Vec<(String, serde_json::Value)> = sqlx::query_as(
         "SELECT topic, payload FROM asyncevents.events
@@ -290,19 +290,19 @@ pub(super) async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, ser
     .await
     .unwrap();
     let rows: Vec<(String, serde_json::Value)> =
-        sqlx::query_as("SELECT topic, summary FROM lore.events WHERE repository = $1 AND topic <> $2 ORDER BY id")
+        sqlx::query_as("SELECT topic, summary FROM lorehub.events WHERE repository = $1 AND topic <> $2 ORDER BY id")
             .bind(&id[..])
             .bind(lorehubevents::REPOSITORY_CHANGED.topic())
             .fetch_all(pool)
             .await
             .unwrap();
-    assert_eq!(rows, emitted, "lore.events holds exactly the emitted events");
+    assert_eq!(rows, emitted, "lorehub.events holds exactly the emitted events");
     emitted
 }
 
-/// The `lore.events` rows of `id` as `(topic, branch, actor)`, oldest first.
+/// The `lorehub.events` rows of `id` as `(topic, branch, actor)`, oldest first.
 async fn event_rows(pool: &PgPool, id: &RepositoryId) -> Vec<(String, Option<Vec<u8>>, Option<String>)> {
-    sqlx::query_as("SELECT topic, branch, actor FROM lore.events WHERE repository = $1 ORDER BY id")
+    sqlx::query_as("SELECT topic, branch, actor FROM lorehub.events WHERE repository = $1 ORDER BY id")
         .bind(&id[..])
         .fetch_all(pool)
         .await
@@ -312,7 +312,7 @@ async fn event_rows(pool: &PgPool, id: &RepositoryId) -> Vec<(String, Option<Vec
 /// The `locked_at` of each lock of `id`, in microseconds since the Unix epoch.
 async fn locked_at(pool: &PgPool, id: &RepositoryId) -> Vec<Option<i64>> {
     sqlx::query_scalar(
-        "SELECT (extract(epoch FROM locked_at) * 1000000)::bigint FROM lore.locks WHERE repository = $1 ORDER BY branch, hash",
+        "SELECT (extract(epoch FROM locked_at) * 1000000)::bigint FROM lorehub.locks WHERE repository = $1 ORDER BY branch, hash",
     )
     .bind(&id[..])
     .fetch_all(pool)
@@ -324,7 +324,7 @@ async fn locked_at(pool: &PgPool, id: &RepositoryId) -> Vec<Option<i64>> {
 pub(super) async fn last_push(pool: &PgPool, id: &RepositoryId) -> (Option<i64>, Option<String>) {
     sqlx::query_as(
         "SELECT (extract(epoch FROM last_push_at) * 1000000)::bigint, last_push_by \
-           FROM lore.repositories WHERE id = $1",
+           FROM lorehub.repositories WHERE id = $1",
     )
     .bind(&id[..])
     .fetch_one(pool)
@@ -332,15 +332,15 @@ pub(super) async fn last_push(pool: &PgPool, id: &RepositoryId) -> (Option<i64>,
     .unwrap()
 }
 
-/// The `at` of each `lore.branch_pushed` row of `lore.events`, oldest first, in microseconds.
+/// The `at` of each `lore.branch_pushed` row of `lorehub.events`, oldest first, in microseconds.
 async fn push_ats(pool: &PgPool, id: &RepositoryId) -> Vec<i64> {
     topic_ats(pool, id, lorehubevents::BRANCH_PUSHED.topic()).await
 }
 
-/// The `at` of each `topic` row of `lore.events`, oldest first, in microseconds.
+/// The `at` of each `topic` row of `lorehub.events`, oldest first, in microseconds.
 async fn topic_ats(pool: &PgPool, id: &RepositoryId, topic: &str) -> Vec<i64> {
     sqlx::query_scalar(
-        "SELECT (extract(epoch FROM at) * 1000000)::bigint FROM lore.events \
+        "SELECT (extract(epoch FROM at) * 1000000)::bigint FROM lorehub.events \
          WHERE repository = $1 AND topic = $2 ORDER BY id",
     )
     .bind(&id[..])
@@ -351,16 +351,16 @@ async fn topic_ats(pool: &PgPool, id: &RepositoryId, topic: &str) -> Vec<i64> {
 }
 
 async fn heads(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, String, Vec<u8>)> {
-    sqlx::query_as("SELECT branch, name, head FROM lore.branch_heads WHERE repository = $1 ORDER BY branch")
+    sqlx::query_as("SELECT branch, name, head FROM lorehub.branch_heads WHERE repository = $1 ORDER BY branch")
         .bind(&id[..])
         .fetch_all(pool)
         .await
         .unwrap()
 }
 
-/// The branches of `id` in `lore.first_pushes`.
+/// The branches of `id` in `lorehub.first_pushes`.
 pub(super) async fn first_pushes(pool: &PgPool, id: &RepositoryId) -> Vec<Vec<u8>> {
-    sqlx::query_scalar("SELECT branch FROM lore.first_pushes WHERE repository = $1 ORDER BY branch")
+    sqlx::query_scalar("SELECT branch FROM lorehub.first_pushes WHERE repository = $1 ORDER BY branch")
         .bind(&id[..])
         .fetch_all(pool)
         .await
@@ -368,7 +368,7 @@ pub(super) async fn first_pushes(pool: &PgPool, id: &RepositoryId) -> Vec<Vec<u8
 }
 
 async fn held(pool: &PgPool, id: &RepositoryId) -> Vec<(Vec<u8>, Vec<u8>, String, String)> {
-    sqlx::query_as("SELECT branch, hash, path, owner FROM lore.locks WHERE repository = $1 ORDER BY branch, hash")
+    sqlx::query_as("SELECT branch, hash, path, owner FROM lorehub.locks WHERE repository = $1 ORDER BY branch, hash")
         .bind(&id[..])
         .fetch_all(pool)
         .await
@@ -495,7 +495,7 @@ async fn seeded_follows_the_first_committed_reconcile_not_an_empty_state() {
     assert_eq!(events(&pool, &id).await.last(), Some(&created_new(&id, &dev, None)), "after every branch was deleted");
     assert_eq!(first_pushes(&pool, &id).await, vec![DEV.to_vec()]);
 
-    for rebuild in ["DELETE FROM lore.branch_heads WHERE repository = $1", "DELETE FROM lore.reconciled_repositories WHERE repository = $1"] {
+    for rebuild in ["DELETE FROM lorehub.branch_heads WHERE repository = $1", "DELETE FROM lorehub.reconciled_repositories WHERE repository = $1"] {
         sqlx::query(rebuild).bind(&id[..]).execute(&pool).await.unwrap();
     }
     reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
@@ -526,7 +526,7 @@ async fn a_deleted_branch_or_repository_drops_its_first_push_record() {
     reads.set_branches(vec![main.clone(), dev.clone()]);
     reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
     assert_eq!(first_pushes(&pool, &id).await, vec![DEV.to_vec()]);
-    sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&id[..]).execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1").bind(&id[..]).execute(&pool).await.unwrap();
     assert!(first_pushes(&pool, &id).await.is_empty(), "the repository's deletion drops the record");
 }
 
@@ -689,7 +689,7 @@ async fn a_failure_after_an_emit_rolls_back_the_state_and_the_emits() {
     reads.set_locks(vec![malformed]);
     reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.expect_err("a lock on a 3-byte branch id breaks its CHECK");
     assert!(events(&pool, &id).await.is_empty(), "the branch_created emitted before the failure rolled back");
-    assert!(event_rows(&pool, &id).await.is_empty(), "its lore.events row rolled back with it");
+    assert!(event_rows(&pool, &id).await.is_empty(), "its lorehub.events row rolled back with it");
     assert!(heads(&pool, &id).await.is_empty());
 
     reads.set_locks(vec![]);
@@ -774,7 +774,7 @@ async fn a_generation_moved_under_every_try_fails_and_writes_nothing() {
             _ = entered.notified() => {}
             ended = &mut running => panic!("it ended before it read Lore again: {ended:?}"),
         }
-        sqlx::query("UPDATE lore.repositories SET generation = nextval('lore.repository_generation') WHERE id = $1")
+        sqlx::query("UPDATE lorehub.repositories SET generation = nextval('lorehub.repository_generation') WHERE id = $1")
             .bind(&id[..])
             .execute(&pool)
             .await
@@ -811,7 +811,7 @@ async fn an_unregister_during_the_last_try_is_absent_not_a_moved_generation() {
             _ = entered.notified() => {}
             ended = &mut running => panic!("it ended before it read Lore again: {ended:?}"),
         }
-        sqlx::query("UPDATE lore.repositories SET generation = nextval('lore.repository_generation') WHERE id = $1")
+        sqlx::query("UPDATE lorehub.repositories SET generation = nextval('lorehub.repository_generation') WHERE id = $1")
             .bind(&id[..])
             .execute(&pool)
             .await
@@ -824,7 +824,7 @@ async fn an_unregister_during_the_last_try_is_absent_not_a_moved_generation() {
         _ = entered.notified() => {}
         ended = &mut running => panic!("it ended before its last read of Lore: {ended:?}"),
     }
-    sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&id[..]).execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1").bind(&id[..]).execute(&pool).await.unwrap();
     release.notify_one();
 
     let reconciled = running.await.unwrap().expect("a row gone on the last try is no failure");

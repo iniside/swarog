@@ -408,7 +408,7 @@ impl Streams {
 
     /// The registered and granted repositories, within the scope.
     async fn granted(&self) -> anyhow::Result<BTreeSet<RepositoryId>> {
-        let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lore.repositories WHERE granted")
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE granted")
             .fetch_all(&self.shared.pool)
             .await?;
         Ok(rows
@@ -477,7 +477,7 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
 /// logged, never returned: the loops go on.
 async fn write_last_push(pool: &PgPool, repository: &RepositoryId, by: &str) {
     let written = sqlx::query(
-        "UPDATE lore.repositories SET last_push_at = now(), last_push_by = $2 WHERE id = $1 AND granted",
+        "UPDATE lorehub.repositories SET last_push_at = now(), last_push_by = $2 WHERE id = $1 AND granted",
     )
     .bind(&repository[..])
     .bind(by)

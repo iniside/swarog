@@ -611,7 +611,7 @@ async fn the_sweep_closes_an_unregistered_repository_s_stream() {
     both.sort();
     assert_eq!(shown(&board), both);
 
-    sqlx::query("DELETE FROM lore.repositories WHERE id = $1").bind(&gone[..]).execute(&rig.pool).await.unwrap();
+    sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1").bind(&gone[..]).execute(&rig.pool).await.unwrap();
     streams.sweep().await.unwrap();
     assert!(streams.activity(&gone).is_none());
     assert_eq!(shown(&board), vec![kept], "the closed stream leaves the board");

@@ -530,7 +530,7 @@ impl LorehubAdmin {
     }
 
     /// Protects or unprotects the branch the form names: its id is looked up by name in
-    /// `lore.branch_heads`. Loreserver reports no state back, so the answer says only what was sent.
+    /// `lorehub.branch_heads`. Loreserver reports no state back, so the answer says only what was sent.
     async fn protect(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let lore = self.lore()?;
         let (id, _) = self.detail(req.entity.as_ref()).await?;
@@ -1023,7 +1023,7 @@ impl LorehubAdmin {
         Ok(done(format!("{} is now {what}.", repo.name)))
     }
 
-    /// The lock `item` names, read from `lore.locks` of a granted repository; Invalid for a
+    /// The lock `item` names, read from `lorehub.locks` of a granted repository; Invalid for a
     /// malformed item or one of another repository than `entity`, `None` once it is released.
     async fn held(&self, entity: Option<&EntityRef>, item: Option<&str>) -> Result<Option<LockRow>, Error> {
         let (repository, branch, hash) = item
@@ -1037,7 +1037,7 @@ impl LorehubAdmin {
     }
 
     /// The still-held locks of `keys` in `keys` order, `None` for each one released, read from
-    /// `lore.locks` of granted repositories in one query.
+    /// `lorehub.locks` of granted repositories in one query.
     async fn held_set(&self, keys: &[LockKey]) -> Result<Vec<Option<LockRow>>, Error> {
         let mut conn = self.conn().await?;
         let rows = admin_reads::locks_by_key(&mut conn, keys).await.map_err(db_error)?;
@@ -1069,7 +1069,7 @@ impl LorehubAdmin {
         Ok(Then::Confirm(bulk_unlock_spec(&held, released)))
     }
 
-    /// Sends one Unlock per lock the call names, as `lore.locks` holds it; a selection of one
+    /// Sends one Unlock per lock the call names, as `lorehub.locks` holds it; a selection of one
     /// answers as its row alone.
     async fn force_unlock(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let lore = self.lore()?;
@@ -1097,7 +1097,7 @@ impl LorehubAdmin {
     }
 
     /// Unlocks only the confirmed `items`, at most `UNLOCK_CONCURRENCY` at a time, the read and
-    /// the calls all within `UNLOCK_BUDGET`; a lock `lore.locks` no longer holds counts as
+    /// the calls all within `UNLOCK_BUDGET`; a lock `lorehub.locks` no longer holds counts as
     /// already released.
     async fn force_unlock_set(
         &self,
@@ -1282,7 +1282,7 @@ pub(crate) enum UnlockResult {
     NotSent,
 }
 
-/// A selection's answer over the `n` locks named, `released` of which `lore.locks` no longer
+/// A selection's answer over the `n` locks named, `released` of which `lorehub.locks` no longer
 /// held, and each other one's result by path: Ok with the counts once one Unlock was confirmed, NoOp
 /// when every lock was already released, the first refusal when every other one was refused, else
 /// Unavailable with the counts.

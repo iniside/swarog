@@ -1,4 +1,4 @@
-//! The one writer of `lore.events`: no emit outside `event_log.rs`, and the lock times the
+//! The one writer of `lorehub.events`: no emit outside `event_log.rs`, and the lock times the
 //! reconcile writes as `timestamptz` literals.
 
 use crate::client::micros;
@@ -39,7 +39,7 @@ fn only_the_event_log_emits() {
             }
         }
     }
-    assert!(bare.is_empty(), "emit through event_log::record, which writes the lore.events row: {bare:?}");
+    assert!(bare.is_empty(), "emit through event_log::record, which writes the lorehub.events row: {bare:?}");
     let own = std::fs::read_to_string(&helper).unwrap();
     assert!(own.contains(&needle), "the needle matches the helper's own emit");
 }
