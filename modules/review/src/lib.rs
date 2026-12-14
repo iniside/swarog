@@ -26,6 +26,7 @@ mod checks;
 pub mod conformance;
 mod merge_checks;
 mod purge;
+mod revision_comments_store;
 mod rules;
 mod service;
 mod service_helpers;
@@ -202,6 +203,19 @@ CREATE TABLE IF NOT EXISTS review.timeline_events (
     actor_handle     text NOT NULL DEFAULT '',
     detail           text NOT NULL DEFAULT '',
     created_at       timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE IF NOT EXISTS review.revision_comments (
+    id            uuid PRIMARY KEY,
+    repository    text NOT NULL,
+    revision      text NOT NULL,
+    author_id     text NOT NULL,
+    author_handle text NOT NULL,
+    body          text NOT NULL,
+    file          text NOT NULL DEFAULT '',
+    line          bigint NOT NULL DEFAULT 0,
+    side          text NOT NULL DEFAULT '',
+    thread_root   uuid REFERENCES review.revision_comments (id) ON DELETE CASCADE,
+    created_at    timestamptz NOT NULL DEFAULT clock_timestamp()
 );"#;
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
@@ -384,6 +398,11 @@ impl Module for Review {
             .index(
                 "review.timeline_events_mr_idx",
                 "CREATE INDEX timeline_events_mr_idx ON review.timeline_events (merge_request_id, created_at, id)",
+            )
+            .index(
+                "review.revision_comments_repo_rev_idx",
+                "CREATE INDEX revision_comments_repo_rev_idx \
+                 ON review.revision_comments (repository, revision, created_at, id)",
             )
             .run()
             .await?;

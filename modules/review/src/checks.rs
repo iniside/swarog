@@ -6,9 +6,10 @@ use accountsapi::MAX_HANDLE_BYTES;
 use base64::Engine;
 use opsapi::{Error, Status};
 use reviewapi::{
-    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS,
-    MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES,
-    MAX_VIEWED_CURSOR_BYTES, REVISION_LEN,
+    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_BODY_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES,
+    MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS,
+    MAX_REVISION_COMMENTS_LIMIT, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW,
+    SIDE_OLD,
 };
 
 use crate::store::Position;
@@ -40,6 +41,8 @@ pub(crate) const NOT_OPEN: &str = "merge request is not open";
 /// What `comment` and `resolve` answer for a comment id that names no comment of this merge
 /// request, whether it names another merge request's or none.
 pub(crate) const NO_THREAD: &str = "no comment with that id in this merge request";
+
+pub(crate) const NO_REVISION_THREAD: &str = "no comment with that id on this revision";
 
 pub(crate) const REPLY_IS_NOT_A_THREAD: &str = "a reply does not start a thread";
 
@@ -157,16 +160,42 @@ pub(crate) fn merge_request_id(id: &str) -> Result<String, Error> {
     Ok(id.to_ascii_lowercase())
 }
 
-/// Over [`MAX_ID_BYTES`] is Invalid with [`id_over_cap`]; any other id that is not uuid text is
-/// [`NO_THREAD`].
-pub(crate) fn comment_id(field: &str, id: &str) -> Result<String, Error> {
+fn check_comment_id_with(field: &str, id: &str, missing_msg: &str) -> Result<String, Error> {
     if id.len() > MAX_ID_BYTES {
         return Err(Error::invalid(id_over_cap(field)));
     }
     if !is_uuid_text(id) {
-        return Err(Error::invalid(NO_THREAD));
+        return Err(Error::invalid(missing_msg));
     }
     Ok(id.to_ascii_lowercase())
+}
+
+/// Over [`MAX_ID_BYTES`] is Invalid with [`id_over_cap`]; any other id that is not uuid text is
+/// [`NO_THREAD`].
+pub(crate) fn comment_id(field: &str, id: &str) -> Result<String, Error> {
+    check_comment_id_with(field, id, NO_THREAD)
+}
+
+pub(crate) fn revision_comment_id(field: &str, id: &str) -> Result<String, Error> {
+    check_comment_id_with(field, id, NO_REVISION_THREAD)
+}
+
+pub(crate) fn check_comment_placement(body: &str, file: &str, line: i64, side: &str) -> Result<(), Error> {
+    check_text("body", body, MAX_BODY_BYTES, true)?;
+    check_text("file", file, MAX_FILE_BYTES, false)?;
+    if line < 0 {
+        return Err(Error::invalid("line must not be negative"));
+    }
+    if line > 0 && file.is_empty() {
+        return Err(Error::invalid("a line needs a file"));
+    }
+    if line > 0 && side != SIDE_OLD && side != SIDE_NEW {
+        return Err(Error::invalid(format!("a line needs side {SIDE_OLD:?} or {SIDE_NEW:?}")));
+    }
+    if line == 0 && !side.is_empty() {
+        return Err(Error::invalid("a side needs a line"));
+    }
+    Ok(())
 }
 
 fn resolve_limit_capped(limit: i64, max: i64) -> Result<i64, Error> {
@@ -186,6 +215,10 @@ pub(crate) fn resolve_limit(limit: i64) -> Result<i64, Error> {
 
 pub(crate) fn check_timeline_limit(limit: i64) -> Result<i64, Error> {
     resolve_limit_capped(limit, MAX_TIMELINE_LIMIT)
+}
+
+pub(crate) fn check_revision_comments_limit(limit: i64) -> Result<i64, Error> {
+    resolve_limit_capped(limit, MAX_REVISION_COMMENTS_LIMIT)
 }
 
 /// base64url-no-pad over `"{micros}|{id}"`.

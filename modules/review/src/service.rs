@@ -11,19 +11,21 @@ use reviewapi::{
     MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, RepositoryCount, RepositoryRules,
     ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES,
     MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_OVERRIDE_REASON_BYTES, MAX_VIEWED_FILES,
-    REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, SIDE_NEW, SIDE_OLD, STATE_CLOSED, STATE_DRAFT, STATE_MERGED,
-    STATE_OPEN, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_OVERRIDDEN, TIMELINE_READY, TIMELINE_REOPENED,
-    TIMELINE_RESOLVED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
+    REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN,
+    TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_OVERRIDDEN, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_RESOLVED,
+    TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
 };
 use sqlx::PgPool;
 
 use crate::checks::{
-    check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles, check_revision, check_text,
-    check_timeline_limit, check_title_description, comment_id, decode_cursor, decode_file_cursor, encode_file_cursor,
-    merge_request_id, page, resolve_limit, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NO_REPOSITORY, OPEN_EXISTS,
-    OVERRIDE_COMMENT_PREFIX, OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
+    check_comment_placement, check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles,
+    check_revision, check_revision_comments_limit, check_text, check_timeline_limit, check_title_description,
+    comment_id, decode_cursor, decode_file_cursor, encode_file_cursor, merge_request_id, page, resolve_limit,
+    revision_comment_id, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
+    OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
 };
 use crate::internal;
+use crate::revision_comments_store::NewRevisionComment;
 use crate::rules::{approvals_at_head, merge_blockers};
 use crate::store::{is_open_pair_violation, ListFilter, NewComment, NewMergeRequest, ReviewerVerdict, Store};
 
@@ -385,20 +387,7 @@ impl User for Service {
     ) -> Result<ReviewComment, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
-        check_text("body", &body, MAX_BODY_BYTES, true)?;
-        check_text("file", &file, MAX_FILE_BYTES, false)?;
-        if line < 0 {
-            return Err(Error::invalid("line must not be negative"));
-        }
-        if line > 0 && file.is_empty() {
-            return Err(Error::invalid("a line needs a file"));
-        }
-        if line > 0 && side != SIDE_OLD && side != SIDE_NEW {
-            return Err(Error::invalid(format!("a line needs side {SIDE_OLD:?} or {SIDE_NEW:?}")));
-        }
-        if line == 0 && !side.is_empty() {
-            return Err(Error::invalid("a side needs a line"));
-        }
+        check_comment_placement(&body, &file, line, &side)?;
         if !revision.is_empty() {
             check_revision(&revision)?;
         }
@@ -781,26 +770,79 @@ impl User for Service {
 
     async fn revision_comments(
         &self,
-        _identity: Identity,
-        _repository: String,
-        _revision: String,
-        _cursor: String,
-        _limit: i64,
+        identity: Identity,
+        repository: String,
+        revision: String,
+        cursor: String,
+        limit: i64,
     ) -> Result<RevisionCommentPage, Error> {
-        Err(Error::internal("not implemented yet"))
+        let caller = Self::caller(&identity)?;
+        check_lore_id("repository", &repository)?;
+        check_revision(&revision)?;
+        let after = decode_cursor(&cursor)?;
+        let limit = check_revision_comments_limit(limit)?;
+        if !self.may_read(&caller, &repository).await? {
+            return Err(Error::not_found(NO_REPOSITORY));
+        }
+        self.store
+            .list_revision_comments(&repository, &revision, after.as_ref(), limit)
+            .await
+            .map_err(internal)
     }
 
     async fn comment_revision(
         &self,
-        _identity: Identity,
-        _repository: String,
-        _revision: String,
-        _body: String,
-        _file: String,
-        _line: i64,
-        _side: String,
-        _thread_root: String,
+        identity: Identity,
+        repository: String,
+        revision: String,
+        body: String,
+        file: String,
+        line: i64,
+        side: String,
+        thread_root: String,
     ) -> Result<RevisionComment, Error> {
-        Err(Error::internal("not implemented yet"))
+        let caller = Self::caller(&identity)?;
+        check_lore_id("repository", &repository)?;
+        check_revision(&revision)?;
+        check_comment_placement(&body, &file, line, &side)?;
+        let thread_root = if thread_root.is_empty() {
+            None
+        } else {
+            Some(revision_comment_id("thread_root", &thread_root)?)
+        };
+        let generation = self
+            .store
+            .registration_generation(&self.store.pool, &repository)
+            .await
+            .map_err(internal)?;
+        if !self.may_read(&caller, &repository).await? {
+            return Err(Error::not_found(NO_REPOSITORY));
+        }
+        let author_handle = self.handle_of(&caller).await?;
+
+        let mut tx = self.begin_open(&repository, &caller, &[], generation).await?;
+        if let Some(root) = &thread_root {
+            self.store
+                .check_revision_thread_root_tx(&mut tx, &repository, &revision, root)
+                .await?;
+        }
+        let new = NewRevisionComment {
+            repository: &repository,
+            revision: &revision,
+            author_id: &caller,
+            author_handle: &author_handle,
+            body: &body,
+            file: &file,
+            line,
+            side: &side,
+            thread_root: thread_root.as_deref(),
+        };
+        let comment = self
+            .store
+            .insert_revision_comment_tx(&mut tx, &new)
+            .await
+            .map_err(internal)?;
+        tx.commit().await.map_err(internal)?;
+        Ok(comment)
     }
 }

@@ -39,7 +39,7 @@ pub(super) async fn fired(f: &Fixture, pool: &PgPool, name: &str) {
 }
 
 /// One fire bounded by `per_fire`; answers what it spent.
-async fn sweep(f: &Fixture, pool: &PgPool, per_fire: i64) -> i64 {
+pub(super) async fn sweep(f: &Fixture, pool: &PgPool, per_fire: i64) -> i64 {
     let mut tx = pool.begin().await.unwrap();
     let spent = f.svc.sweep_purged(&mut tx, per_fire).await.unwrap();
     tx.commit().await.unwrap();
@@ -47,7 +47,7 @@ async fn sweep(f: &Fixture, pool: &PgPool, per_fire: i64) -> i64 {
 }
 
 /// `(clear_after_sweep, swept)` of `repository`'s tombstone.
-async fn tombstone(pool: &PgPool, repository: &str) -> Option<(bool, bool)> {
+pub(super) async fn tombstone(pool: &PgPool, repository: &str) -> Option<(bool, bool)> {
     sqlx::query_as("SELECT clear_after_sweep, swept_at IS NOT NULL FROM review.purged_repositories WHERE repository = $1")
         .bind(repository)
         .fetch_optional(pool)
@@ -55,7 +55,7 @@ async fn tombstone(pool: &PgPool, repository: &str) -> Option<(bool, bool)> {
         .unwrap()
 }
 
-async fn user_swept(pool: &PgPool, user_id: &str) -> bool {
+pub(super) async fn user_swept(pool: &PgPool, user_id: &str) -> bool {
     sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM review.purged_users WHERE user_id = $1")
         .bind(user_id)
         .fetch_one(pool)
@@ -70,15 +70,19 @@ async fn count(pool: &PgPool, sql: &'static str, key: &str) -> i64 {
 /// How many repositories hold a comment or reviewer row of `user_id` that still carries a handle,
 /// a comment `user_id` resolved, a timeline event of `user_id`, or a merge request `user_id`
 /// closed or merged, on merge requests not authored by `user_id`.
-async fn handle_repositories(pool: &PgPool, user_id: &str) -> i64 {
+pub(super) async fn handle_repositories(pool: &PgPool, user_id: &str) -> i64 {
     count(
         pool,
-        "SELECT count(DISTINCT m.repository) FROM review.merge_requests m WHERE m.author_id <> $1 AND (m.id IN \
-           (SELECT merge_request_id FROM review.comments \
-            WHERE (author_id = $1 AND author_handle <> '') OR resolved_by_id = $1 \
-            UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
-            OR m.closed_by_id = $1 OR m.merged_by_id = $1 \
-            OR EXISTS (SELECT 1 FROM review.timeline_events t WHERE t.merge_request_id = m.id AND t.actor_id = $1))",
+        "SELECT count(*) FROM (\
+            SELECT m.repository FROM review.merge_requests m WHERE m.author_id <> $1 AND (m.id IN \
+               (SELECT merge_request_id FROM review.comments \
+                WHERE (author_id = $1 AND author_handle <> '') OR resolved_by_id = $1 \
+                UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
+                OR m.closed_by_id = $1 OR m.merged_by_id = $1 \
+                OR EXISTS (SELECT 1 FROM review.timeline_events t WHERE t.merge_request_id = m.id AND t.actor_id = $1)) \
+            UNION \
+            SELECT repository FROM review.revision_comments WHERE author_id = $1 AND author_handle <> ''\
+         ) AS repos",
         user_id,
     )
     .await

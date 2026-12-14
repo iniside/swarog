@@ -60,6 +60,8 @@ mod schema;
 mod rules;
 #[path = "override_tests.rs"]
 mod override_review;
+#[path = "revision_comments_tests.rs"]
+mod revision_comments;
 #[path = "timeline_tests.rs"]
 mod timeline;
 
@@ -510,6 +512,10 @@ async fn cleanup(pool: &PgPool, repositories: &[String]) {
         .execute(pool)
         .await;
     let _ = sqlx::query("DELETE FROM review.repository_rules WHERE repository = ANY($1)")
+        .bind(repositories)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM review.revision_comments WHERE repository = ANY($1)")
         .bind(repositories)
         .execute(pool)
         .await;

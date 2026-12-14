@@ -55,9 +55,10 @@ impl Store {
         .await
     }
 
-    /// Deletes `repository`'s merge checks, auto-opens, merge rules and up to `limit` of its merge requests; once none is
-    /// left it deletes a tombstone marked to clear, else stamps it swept. Answers the merge requests
-    /// deleted. The caller holds the repository's lock.
+    /// Deletes `repository`'s merge checks, auto-opens, merge rules, revision comments and up to
+    /// `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
+    /// else stamps it swept. Answers the merge requests deleted. The caller holds the repository's
+    /// lock.
     pub(crate) async fn sweep_repository_tx(&self, conn: &mut PgConnection, repository: &str, limit: i64) -> Result<i64, sqlx::Error> {
         sqlx::query("DELETE FROM review.merge_checks WHERE repository = $1")
             .bind(repository)
@@ -68,6 +69,10 @@ impl Store {
             .execute(&mut *conn)
             .await?;
         sqlx::query("DELETE FROM review.repository_rules WHERE repository = $1")
+            .bind(repository)
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("DELETE FROM review.revision_comments WHERE repository = $1")
             .bind(repository)
             .execute(&mut *conn)
             .await?;
@@ -125,13 +130,17 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
-            "SELECT DISTINCT m.repository FROM review.merge_requests m WHERE m.author_id <> $1 AND (m.id IN \
-               (SELECT merge_request_id FROM review.comments \
-                WHERE (author_id = $1 AND author_handle <> '') OR resolved_by_id = $1 \
-                UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
-                OR m.closed_by_id = $1 OR m.merged_by_id = $1 \
-                OR EXISTS (SELECT 1 FROM review.timeline_events t WHERE t.merge_request_id = m.id AND t.actor_id = $1)) \
-             ORDER BY m.repository LIMIT $2",
+            "SELECT repository FROM (\
+                SELECT m.repository FROM review.merge_requests m WHERE m.author_id <> $1 AND (m.id IN \
+                   (SELECT merge_request_id FROM review.comments \
+                    WHERE (author_id = $1 AND author_handle <> '') OR resolved_by_id = $1 \
+                    UNION SELECT merge_request_id FROM review.reviewers WHERE user_id = $1 AND handle <> '') \
+                    OR m.closed_by_id = $1 OR m.merged_by_id = $1 \
+                    OR EXISTS (SELECT 1 FROM review.timeline_events t WHERE t.merge_request_id = m.id AND t.actor_id = $1)) \
+                UNION \
+                SELECT repository FROM review.revision_comments WHERE author_id = $1 AND author_handle <> ''\
+             ) AS repos \
+             ORDER BY 1 LIMIT $2",
         )
         .bind(user_id)
         .bind(limit)
@@ -193,6 +202,14 @@ impl Store {
             "UPDATE review.timeline_events t SET actor_id = NULL, actor_handle = '' \
              FROM review.merge_requests m \
              WHERE t.merge_request_id = m.id AND m.repository = ANY($2) AND t.actor_id = $1",
+        )
+        .bind(user_id)
+        .bind(repositories)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE review.revision_comments SET author_handle = '' \
+             WHERE repository = ANY($2) AND author_id = $1 AND author_handle <> ''",
         )
         .bind(user_id)
         .bind(repositories)
