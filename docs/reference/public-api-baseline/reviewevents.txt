@@ -93,11 +93,14 @@ impl core::panic::unwind_safe::RefUnwindSafe for reviewevents::Commented
 impl core::panic::unwind_safe::UnwindSafe for reviewevents::Commented
 pub struct reviewevents::Merged
 pub reviewevents::Merged::author_id: alloc::string::String
+pub reviewevents::Merged::description: alloc::string::String
+pub reviewevents::Merged::into_default_branch: bool
 pub reviewevents::Merged::merge_request_id: alloc::string::String
 pub reviewevents::Merged::merged_by_handle: alloc::string::String
 pub reviewevents::Merged::merged_by_id: core::option::Option<alloc::string::String>
 pub reviewevents::Merged::number: i64
 pub reviewevents::Merged::repository: alloc::string::String
+pub reviewevents::Merged::source_branch: alloc::string::String
 pub reviewevents::Merged::source_head: alloc::string::String
 pub reviewevents::Merged::target_branch: alloc::string::String
 pub reviewevents::Merged::target_head: alloc::string::String
@@ -125,6 +128,7 @@ impl core::panic::unwind_safe::UnwindSafe for reviewevents::Merged
 pub struct reviewevents::Opened
 pub reviewevents::Opened::author_handle: alloc::string::String
 pub reviewevents::Opened::author_id: alloc::string::String
+pub reviewevents::Opened::description: alloc::string::String
 pub reviewevents::Opened::draft: i64
 pub reviewevents::Opened::merge_request_id: alloc::string::String
 pub reviewevents::Opened::number: i64
@@ -219,6 +223,7 @@ pub reviewevents::Updated::actor_id: alloc::string::String
 pub reviewevents::Updated::added_reviewer_ids: alloc::vec::Vec<alloc::string::String>
 pub reviewevents::Updated::author_id: alloc::string::String
 pub reviewevents::Updated::change: reviewevents::Change
+pub reviewevents::Updated::description: alloc::string::String
 pub reviewevents::Updated::draft: i64
 pub reviewevents::Updated::merge_request_id: alloc::string::String
 pub reviewevents::Updated::number: i64

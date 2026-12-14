@@ -1,5 +1,245 @@
 # cargo-public-api 0.52.0 -- regenerate via cargo run -p verifyctl -- --bless-public-api
 pub mod accountsapi
+pub mod accountsapi::agent_accounts_rpc
+pub struct accountsapi::agent_accounts_rpc::CreateAgentRequest
+pub accountsapi::agent_accounts_rpc::CreateAgentRequest::display_name: alloc::string::String
+impl core::default::Default for accountsapi::agent_accounts_rpc::CreateAgentRequest
+pub fn accountsapi::agent_accounts_rpc::CreateAgentRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::CreateAgentRequest
+pub fn accountsapi::agent_accounts_rpc::CreateAgentRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::CreateAgentRequest where accountsapi::agent_accounts_rpc::CreateAgentRequest: core::default::Default
+pub fn accountsapi::agent_accounts_rpc::CreateAgentRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::CreateAgentRequest
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::CreateAgentRequest
+impl core::marker::Send for accountsapi::agent_accounts_rpc::CreateAgentRequest
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::CreateAgentRequest
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::CreateAgentRequest
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::CreateAgentRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::CreateAgentRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::CreateAgentRequest
+pub struct accountsapi::agent_accounts_rpc::CreateAgentResponse
+pub accountsapi::agent_accounts_rpc::CreateAgentResponse::err: alloc::string::String
+pub accountsapi::agent_accounts_rpc::CreateAgentResponse::status: opsapi::Status
+pub accountsapi::agent_accounts_rpc::CreateAgentResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::CreateAgentResponse
+pub fn accountsapi::agent_accounts_rpc::CreateAgentResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::CreateAgentResponse
+pub fn accountsapi::agent_accounts_rpc::CreateAgentResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::CreateAgentResponse
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::CreateAgentResponse
+impl core::marker::Send for accountsapi::agent_accounts_rpc::CreateAgentResponse
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::CreateAgentResponse
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::CreateAgentResponse
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::CreateAgentResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::CreateAgentResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::CreateAgentResponse
+pub struct accountsapi::agent_accounts_rpc::DeleteAgentRequest
+pub accountsapi::agent_accounts_rpc::DeleteAgentRequest::agent_id: alloc::string::String
+impl core::default::Default for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+pub fn accountsapi::agent_accounts_rpc::DeleteAgentRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+pub fn accountsapi::agent_accounts_rpc::DeleteAgentRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::DeleteAgentRequest where accountsapi::agent_accounts_rpc::DeleteAgentRequest: core::default::Default
+pub fn accountsapi::agent_accounts_rpc::DeleteAgentRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+impl core::marker::Send for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::DeleteAgentRequest
+pub struct accountsapi::agent_accounts_rpc::DeleteAgentResponse
+pub accountsapi::agent_accounts_rpc::DeleteAgentResponse::err: alloc::string::String
+pub accountsapi::agent_accounts_rpc::DeleteAgentResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+pub fn accountsapi::agent_accounts_rpc::DeleteAgentResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+pub fn accountsapi::agent_accounts_rpc::DeleteAgentResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+impl core::marker::Send for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::DeleteAgentResponse
+pub struct accountsapi::agent_accounts_rpc::DisableAgentRequest
+pub accountsapi::agent_accounts_rpc::DisableAgentRequest::agent_id: alloc::string::String
+impl core::default::Default for accountsapi::agent_accounts_rpc::DisableAgentRequest
+pub fn accountsapi::agent_accounts_rpc::DisableAgentRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::DisableAgentRequest
+pub fn accountsapi::agent_accounts_rpc::DisableAgentRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::DisableAgentRequest where accountsapi::agent_accounts_rpc::DisableAgentRequest: core::default::Default
+pub fn accountsapi::agent_accounts_rpc::DisableAgentRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::DisableAgentRequest
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::DisableAgentRequest
+impl core::marker::Send for accountsapi::agent_accounts_rpc::DisableAgentRequest
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::DisableAgentRequest
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::DisableAgentRequest
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::DisableAgentRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::DisableAgentRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::DisableAgentRequest
+pub struct accountsapi::agent_accounts_rpc::DisableAgentResponse
+pub accountsapi::agent_accounts_rpc::DisableAgentResponse::err: alloc::string::String
+pub accountsapi::agent_accounts_rpc::DisableAgentResponse::status: opsapi::Status
+pub accountsapi::agent_accounts_rpc::DisableAgentResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::DisableAgentResponse
+pub fn accountsapi::agent_accounts_rpc::DisableAgentResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::DisableAgentResponse
+pub fn accountsapi::agent_accounts_rpc::DisableAgentResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::DisableAgentResponse
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::DisableAgentResponse
+impl core::marker::Send for accountsapi::agent_accounts_rpc::DisableAgentResponse
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::DisableAgentResponse
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::DisableAgentResponse
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::DisableAgentResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::DisableAgentResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::DisableAgentResponse
+pub struct accountsapi::agent_accounts_rpc::EnableAgentRequest
+pub accountsapi::agent_accounts_rpc::EnableAgentRequest::agent_id: alloc::string::String
+impl core::default::Default for accountsapi::agent_accounts_rpc::EnableAgentRequest
+pub fn accountsapi::agent_accounts_rpc::EnableAgentRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::EnableAgentRequest
+pub fn accountsapi::agent_accounts_rpc::EnableAgentRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::EnableAgentRequest where accountsapi::agent_accounts_rpc::EnableAgentRequest: core::default::Default
+pub fn accountsapi::agent_accounts_rpc::EnableAgentRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::EnableAgentRequest
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::EnableAgentRequest
+impl core::marker::Send for accountsapi::agent_accounts_rpc::EnableAgentRequest
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::EnableAgentRequest
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::EnableAgentRequest
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::EnableAgentRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::EnableAgentRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::EnableAgentRequest
+pub struct accountsapi::agent_accounts_rpc::EnableAgentResponse
+pub accountsapi::agent_accounts_rpc::EnableAgentResponse::err: alloc::string::String
+pub accountsapi::agent_accounts_rpc::EnableAgentResponse::status: opsapi::Status
+pub accountsapi::agent_accounts_rpc::EnableAgentResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::EnableAgentResponse
+pub fn accountsapi::agent_accounts_rpc::EnableAgentResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::EnableAgentResponse
+pub fn accountsapi::agent_accounts_rpc::EnableAgentResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::EnableAgentResponse
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::EnableAgentResponse
+impl core::marker::Send for accountsapi::agent_accounts_rpc::EnableAgentResponse
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::EnableAgentResponse
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::EnableAgentResponse
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::EnableAgentResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::EnableAgentResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::EnableAgentResponse
+pub struct accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+pub accountsapi::agent_accounts_rpc::IssueAgentSessionRequest::agent_id: alloc::string::String
+pub accountsapi::agent_accounts_rpc::IssueAgentSessionRequest::client_id: alloc::string::String
+impl core::default::Default for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+pub fn accountsapi::agent_accounts_rpc::IssueAgentSessionRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+pub fn accountsapi::agent_accounts_rpc::IssueAgentSessionRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest where accountsapi::agent_accounts_rpc::IssueAgentSessionRequest: core::default::Default
+pub fn accountsapi::agent_accounts_rpc::IssueAgentSessionRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+impl core::marker::Send for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::IssueAgentSessionRequest
+pub struct accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+pub accountsapi::agent_accounts_rpc::IssueAgentSessionResponse::err: alloc::string::String
+pub accountsapi::agent_accounts_rpc::IssueAgentSessionResponse::status: opsapi::Status
+pub accountsapi::agent_accounts_rpc::IssueAgentSessionResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+pub fn accountsapi::agent_accounts_rpc::IssueAgentSessionResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+pub fn accountsapi::agent_accounts_rpc::IssueAgentSessionResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+impl core::marker::Send for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::IssueAgentSessionResponse
+pub struct accountsapi::agent_accounts_rpc::ListAgentsRequest
+impl core::default::Default for accountsapi::agent_accounts_rpc::ListAgentsRequest
+pub fn accountsapi::agent_accounts_rpc::ListAgentsRequest::default() -> Self
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::ListAgentsRequest
+pub fn accountsapi::agent_accounts_rpc::ListAgentsRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::ListAgentsRequest where accountsapi::agent_accounts_rpc::ListAgentsRequest: core::default::Default
+pub fn accountsapi::agent_accounts_rpc::ListAgentsRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::ListAgentsRequest
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::ListAgentsRequest
+impl core::marker::Send for accountsapi::agent_accounts_rpc::ListAgentsRequest
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::ListAgentsRequest
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::ListAgentsRequest
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::ListAgentsRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::ListAgentsRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::ListAgentsRequest
+pub struct accountsapi::agent_accounts_rpc::ListAgentsResponse
+pub accountsapi::agent_accounts_rpc::ListAgentsResponse::err: alloc::string::String
+pub accountsapi::agent_accounts_rpc::ListAgentsResponse::status: opsapi::Status
+pub accountsapi::agent_accounts_rpc::ListAgentsResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::agent_accounts_rpc::ListAgentsResponse
+pub fn accountsapi::agent_accounts_rpc::ListAgentsResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agent_accounts_rpc::ListAgentsResponse
+pub fn accountsapi::agent_accounts_rpc::ListAgentsResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agent_accounts_rpc::ListAgentsResponse
+impl core::marker::Freeze for accountsapi::agent_accounts_rpc::ListAgentsResponse
+impl core::marker::Send for accountsapi::agent_accounts_rpc::ListAgentsResponse
+impl core::marker::Sync for accountsapi::agent_accounts_rpc::ListAgentsResponse
+impl core::marker::Unpin for accountsapi::agent_accounts_rpc::ListAgentsResponse
+impl core::marker::UnsafeUnpin for accountsapi::agent_accounts_rpc::ListAgentsResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agent_accounts_rpc::ListAgentsResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agent_accounts_rpc::ListAgentsResponse
+pub const accountsapi::agent_accounts_rpc::METHOD_CREATE_AGENT: &str
+pub const accountsapi::agent_accounts_rpc::METHOD_DELETE_AGENT: &str
+pub const accountsapi::agent_accounts_rpc::METHOD_DISABLE_AGENT: &str
+pub const accountsapi::agent_accounts_rpc::METHOD_ENABLE_AGENT: &str
+pub const accountsapi::agent_accounts_rpc::METHOD_ISSUE_AGENT_SESSION: &str
+pub const accountsapi::agent_accounts_rpc::METHOD_LIST_AGENTS: &str
+pub const accountsapi::agent_accounts_rpc::REGISTRY_KEY: &str
+pub fn accountsapi::agent_accounts_rpc::describe() -> opsapi::DescribeManifest
+pub fn accountsapi::agent_accounts_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::AgentAccounts + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn accountsapi::agent_accounts_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn accountsapi::agent_accounts_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub mod accountsapi::agents_rpc
+pub struct accountsapi::agents_rpc::ParentsOfRequest
+pub accountsapi::agents_rpc::ParentsOfRequest::user_ids: alloc::vec::Vec<alloc::string::String>
+impl serde_core::ser::Serialize for accountsapi::agents_rpc::ParentsOfRequest
+pub fn accountsapi::agents_rpc::ParentsOfRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agents_rpc::ParentsOfRequest
+pub fn accountsapi::agents_rpc::ParentsOfRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agents_rpc::ParentsOfRequest
+impl core::marker::Freeze for accountsapi::agents_rpc::ParentsOfRequest
+impl core::marker::Send for accountsapi::agents_rpc::ParentsOfRequest
+impl core::marker::Sync for accountsapi::agents_rpc::ParentsOfRequest
+impl core::marker::Unpin for accountsapi::agents_rpc::ParentsOfRequest
+impl core::marker::UnsafeUnpin for accountsapi::agents_rpc::ParentsOfRequest
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agents_rpc::ParentsOfRequest
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agents_rpc::ParentsOfRequest
+pub struct accountsapi::agents_rpc::ParentsOfResponse
+pub accountsapi::agents_rpc::ParentsOfResponse::err: alloc::string::String
+pub accountsapi::agents_rpc::ParentsOfResponse::status: opsapi::Status
+pub accountsapi::agents_rpc::ParentsOfResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for accountsapi::agents_rpc::ParentsOfResponse
+pub fn accountsapi::agents_rpc::ParentsOfResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::agents_rpc::ParentsOfResponse
+pub fn accountsapi::agents_rpc::ParentsOfResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::agents_rpc::ParentsOfResponse
+impl core::marker::Freeze for accountsapi::agents_rpc::ParentsOfResponse
+impl core::marker::Send for accountsapi::agents_rpc::ParentsOfResponse
+impl core::marker::Sync for accountsapi::agents_rpc::ParentsOfResponse
+impl core::marker::Unpin for accountsapi::agents_rpc::ParentsOfResponse
+impl core::marker::UnsafeUnpin for accountsapi::agents_rpc::ParentsOfResponse
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::agents_rpc::ParentsOfResponse
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::agents_rpc::ParentsOfResponse
+pub const accountsapi::agents_rpc::METHOD_PARENTS_OF: &str
+pub const accountsapi::agents_rpc::REGISTRY_KEY: &str
+pub fn accountsapi::agents_rpc::describe() -> opsapi::DescribeManifest
+pub fn accountsapi::agents_rpc::operations(alloc::rcs::arc::Arc<(dyn accountsapi::Agents + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
+pub fn accountsapi::agents_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
+pub fn accountsapi::agents_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub mod accountsapi::auth_rpc
 pub struct accountsapi::auth_rpc::BeginDeleteRequest
 impl core::default::Default for accountsapi::auth_rpc::BeginDeleteRequest
@@ -566,6 +806,87 @@ impl core::marker::Unpin for accountsapi::SubjectKind
 impl core::marker::UnsafeUnpin for accountsapi::SubjectKind
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::SubjectKind
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::SubjectKind
+pub enum accountsapi::SuspendedBy
+pub accountsapi::SuspendedBy::None
+pub accountsapi::SuspendedBy::Operator
+pub accountsapi::SuspendedBy::Parent
+impl core::clone::Clone for accountsapi::SuspendedBy
+pub fn accountsapi::SuspendedBy::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::SuspendedBy
+impl core::cmp::PartialEq for accountsapi::SuspendedBy
+pub fn accountsapi::SuspendedBy::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::SuspendedBy
+pub fn accountsapi::SuspendedBy::default() -> Self
+impl core::fmt::Debug for accountsapi::SuspendedBy
+pub fn accountsapi::SuspendedBy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for accountsapi::SuspendedBy
+impl core::marker::StructuralPartialEq for accountsapi::SuspendedBy
+impl serde_core::ser::Serialize for accountsapi::SuspendedBy
+pub fn accountsapi::SuspendedBy::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::SuspendedBy
+pub fn accountsapi::SuspendedBy::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::SuspendedBy
+impl core::marker::Freeze for accountsapi::SuspendedBy
+impl core::marker::Send for accountsapi::SuspendedBy
+impl core::marker::Sync for accountsapi::SuspendedBy
+impl core::marker::Unpin for accountsapi::SuspendedBy
+impl core::marker::UnsafeUnpin for accountsapi::SuspendedBy
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::SuspendedBy
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::SuspendedBy
+pub struct accountsapi::AgentParent
+pub accountsapi::AgentParent::agent_id: alloc::string::String
+pub accountsapi::AgentParent::parent_id: alloc::string::String
+impl core::clone::Clone for accountsapi::AgentParent
+pub fn accountsapi::AgentParent::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::AgentParent
+impl core::cmp::PartialEq for accountsapi::AgentParent
+pub fn accountsapi::AgentParent::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::AgentParent
+pub fn accountsapi::AgentParent::default() -> Self
+impl core::fmt::Debug for accountsapi::AgentParent
+pub fn accountsapi::AgentParent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for accountsapi::AgentParent
+impl serde_core::ser::Serialize for accountsapi::AgentParent
+pub fn accountsapi::AgentParent::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::AgentParent
+pub fn accountsapi::AgentParent::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::AgentParent
+impl core::marker::Freeze for accountsapi::AgentParent
+impl core::marker::Send for accountsapi::AgentParent
+impl core::marker::Sync for accountsapi::AgentParent
+impl core::marker::Unpin for accountsapi::AgentParent
+impl core::marker::UnsafeUnpin for accountsapi::AgentParent
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::AgentParent
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::AgentParent
+pub struct accountsapi::AgentSummary
+pub accountsapi::AgentSummary::created_at: alloc::string::String
+pub accountsapi::AgentSummary::display_name: alloc::string::String
+pub accountsapi::AgentSummary::handle: alloc::string::String
+pub accountsapi::AgentSummary::id: alloc::string::String
+pub accountsapi::AgentSummary::suspended: bool
+pub accountsapi::AgentSummary::suspended_by: accountsapi::SuspendedBy
+impl core::clone::Clone for accountsapi::AgentSummary
+pub fn accountsapi::AgentSummary::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::AgentSummary
+impl core::cmp::PartialEq for accountsapi::AgentSummary
+pub fn accountsapi::AgentSummary::eq(&self, &Self) -> bool
+impl core::default::Default for accountsapi::AgentSummary
+pub fn accountsapi::AgentSummary::default() -> Self
+impl core::fmt::Debug for accountsapi::AgentSummary
+pub fn accountsapi::AgentSummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for accountsapi::AgentSummary
+impl serde_core::ser::Serialize for accountsapi::AgentSummary
+pub fn accountsapi::AgentSummary::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for accountsapi::AgentSummary
+pub fn accountsapi::AgentSummary::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for accountsapi::AgentSummary
+impl core::marker::Freeze for accountsapi::AgentSummary
+impl core::marker::Send for accountsapi::AgentSummary
+impl core::marker::Sync for accountsapi::AgentSummary
+impl core::marker::Unpin for accountsapi::AgentSummary
+impl core::marker::UnsafeUnpin for accountsapi::AgentSummary
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::AgentSummary
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::AgentSummary
 pub struct accountsapi::ClientSummary
 pub accountsapi::ClientSummary::client_id: alloc::string::String
 pub accountsapi::ClientSummary::confidential: bool
@@ -909,6 +1230,7 @@ impl core::panic::unwind_safe::UnwindSafe for accountsapi::VerifiedSubject
 pub const accountsapi::ACCESS_EXP_LEEWAY: core::time::Duration
 pub const accountsapi::ACCESS_TOKEN_TYP: &str
 pub const accountsapi::ACCESS_TTL_MINUTES: u64
+pub const accountsapi::ACCOUNT_SUSPENDED: &str
 pub const accountsapi::DEFAULT_OIDC_ISSUER: &str
 pub const accountsapi::DEV_GAME_CLIENT_ID: &str
 pub const accountsapi::EPIC_ENV_KEYS: &[&str]
@@ -916,6 +1238,7 @@ pub const accountsapi::GOOGLE_ENV_KEYS: &[&str]
 pub const accountsapi::LOGIN_LIMIT_BURST: u32
 pub const accountsapi::LOGIN_LIMIT_PER_SEC: f64
 pub const accountsapi::MAX_ACCESS_TOKEN_BYTES: usize
+pub const accountsapi::MAX_AGENTS_PER_PARENT: usize
 pub const accountsapi::MAX_CLIENT_ID_BYTES: usize
 pub const accountsapi::MAX_CLIENT_SECRET_BYTES: usize
 pub const accountsapi::MAX_DISPLAY_NAME_BYTES: usize
@@ -928,6 +1251,15 @@ pub const accountsapi::SWAROG_AUDIENCE: &str
 pub const accountsapi::TOKEN_STATE_MAX_AGE: core::time::Duration
 pub const accountsapi::TOKEN_STATE_PULL_INTERVAL: core::time::Duration
 pub const accountsapi::TOKEN_TYPE_ACCESS: &str
+pub trait accountsapi::AgentAccounts: core::marker::Send + core::marker::Sync
+pub fn accountsapi::AgentAccounts::create_agent<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::AgentSummary, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::AgentAccounts::delete_agent<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::AgentAccounts::disable_agent<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::AgentSummary, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::AgentAccounts::enable_agent<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::AgentSummary, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::AgentAccounts::issue_agent_session<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::Session, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::AgentAccounts::list_agents<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::AgentSummary>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub trait accountsapi::Agents: core::marker::Send + core::marker::Sync
+pub fn accountsapi::Agents::parents_of<'life0, 'async_trait>(&'life0 self, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<alloc::vec::Vec<accountsapi::AgentParent>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::Auth: core::marker::Send + core::marker::Sync
 pub fn accountsapi::Auth::begin_delete<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::DeleteTicket, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn accountsapi::Auth::create_guest<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::GuestSession, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
