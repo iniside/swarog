@@ -298,7 +298,7 @@ async fn failed_revision_comments_read_marks_page_stale_and_refused_post_rerende
     {
         let mut state = f.gateway.state.lock().unwrap();
         state.review_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
-        state.review_status_when = Some(|body| body.get("cursor").is_some());
+        state.review_status_when = Some(|body| body["limit"] == 100 && body.get("state").is_none());
     }
     let (status, stale_body) = f.get(&f.rev_path(), true).await;
     assert_eq!(status, StatusCode::OK, "{stale_body}");
