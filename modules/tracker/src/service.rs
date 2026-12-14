@@ -431,6 +431,10 @@ impl trackerapi::User for Projects {
         self.one(None, &project_id).await
     }
 
+    async fn public_project_by_repository(&self, repository: String) -> Result<Project, Error> {
+        self.project_by_repo(None, &repository).await
+    }
+
     async fn set_visibility(&self, identity: Identity, project: String, public: bool, shown_public: bool) -> Result<(), Error> {
         let caller = user(&identity)?;
         let (row, _) = self.administered(&caller, &project).await?;
@@ -489,7 +493,11 @@ impl trackerapi::User for Projects {
     }
 
     async fn areas(&self, identity: Identity, project: String) -> Result<Areas, Error> {
-        self.area_list(user(&identity)?, project).await
+        self.area_list(Some(&user(&identity)?), project).await
+    }
+
+    async fn public_areas(&self, project: String) -> Result<Areas, Error> {
+        self.area_list(None, project).await
     }
 
     async fn add_area(&self, identity: Identity, project: String, name: String) -> Result<Area, Error> {
@@ -506,6 +514,10 @@ impl trackerapi::User for Projects {
 
     async fn vocabulary(&self, identity: Identity) -> Result<Vocabulary, Error> {
         user(&identity)?;
+        self.vocabulary_read().await
+    }
+
+    async fn public_vocabulary(&self) -> Result<Vocabulary, Error> {
         self.vocabulary_read().await
     }
 }

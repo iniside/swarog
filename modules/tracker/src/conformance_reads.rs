@@ -343,3 +343,135 @@ pub fn conformance_item_comments_cursor_rejected(len: usize) -> bool {
 pub fn conformance_item_links_cursor_rejected(len: usize) -> bool {
     invalid(|svc, id| async move { svc.item_links(id, NO_ITEM.into(), filler(len), 0).await })
 }
+
+/// `ID_HEX_BYTES`, through `User::public_project_by_repository` (the filler is lowercase hex): at
+/// the one admitted length it passes the format check and fails on the dead pool, at any other
+/// length Invalid.
+#[doc(hidden)]
+pub fn conformance_public_project_by_repository_repository_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_project_by_repository(filler(len)).await })
+}
+
+/// `trackerapi::MAX_QUERY_BYTES`, through `Items::public_decisions`.
+#[doc(hidden)]
+pub fn conformance_public_decisions_query_rejected(len: usize) -> bool {
+    let query = format!("{:<len$}", "item:AB-1");
+    invalid(|svc, _| async move { svc.public_decisions(NO_PROJECT.into(), query, String::new(), 0).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_decisions`.
+#[doc(hidden)]
+pub fn conformance_public_decisions_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_decisions(NO_PROJECT.into(), String::new(), filler(len), 0).await })
+}
+
+fn public_commits_rejected(model: String, agent_type: String, kind: String, plan: String, cursor: String) -> bool {
+    invalid(|svc, _| async move {
+        svc.public_commits(
+            NO_PROJECT.into(),
+            String::new(),
+            model,
+            agent_type,
+            kind,
+            String::new(),
+            String::new(),
+            String::new(),
+            plan,
+            cursor,
+            0,
+        )
+        .await
+    })
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `Items::public_commits`.
+#[doc(hidden)]
+pub fn conformance_public_commits_model_rejected(len: usize) -> bool {
+    public_commits_rejected(filler(len), String::new(), String::new(), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_TRAILER_VALUE_BYTES` on `agent_type`, through `Items::public_commits`.
+#[doc(hidden)]
+pub fn conformance_public_commits_agent_type_rejected(len: usize) -> bool {
+    public_commits_rejected(String::new(), filler(len), String::new(), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_TRAILER_VALUE_BYTES` on `kind`, through `Items::public_commits`.
+#[doc(hidden)]
+pub fn conformance_public_commits_kind_rejected(len: usize) -> bool {
+    public_commits_rejected(String::new(), String::new(), filler(len), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_SLUG_BYTES` on `plan`, through `Items::public_commits`.
+#[doc(hidden)]
+pub fn conformance_public_commits_plan_rejected(len: usize) -> bool {
+    public_commits_rejected(String::new(), String::new(), String::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_commits`.
+#[doc(hidden)]
+pub fn conformance_public_commits_cursor_rejected(len: usize) -> bool {
+    public_commits_rejected(String::new(), String::new(), String::new(), String::new(), filler(len))
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_item_history`.
+#[doc(hidden)]
+pub fn conformance_public_item_history_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_item_history(NO_ITEM.into(), filler(len), 0).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_item_comments`.
+#[doc(hidden)]
+pub fn conformance_public_item_comments_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_item_comments(NO_ITEM.into(), filler(len), 0).await })
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_item_links`.
+#[doc(hidden)]
+pub fn conformance_public_item_links_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_item_links(NO_ITEM.into(), filler(len), 0).await })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `Items::public_document`.
+#[doc(hidden)]
+pub fn conformance_public_document_slug_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_document(NO_PROJECT.into(), filler(len)).await })
+}
+
+fn public_documents_rejected(doc_type: String, query: String, cursor: String) -> bool {
+    invalid(|svc, _| async move { svc.public_documents(NO_PROJECT.into(), doc_type, query, cursor, 0).await })
+}
+
+/// `trackerapi::MAX_DOC_TYPE_BYTES`, through `Items::public_documents`.
+#[doc(hidden)]
+pub fn conformance_public_documents_doc_type_rejected(len: usize) -> bool {
+    public_documents_rejected(filler(len), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_QUERY_BYTES`, through `Items::public_documents`.
+#[doc(hidden)]
+pub fn conformance_public_documents_query_rejected(len: usize) -> bool {
+    public_documents_rejected(String::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_documents`.
+#[doc(hidden)]
+pub fn conformance_public_documents_cursor_rejected(len: usize) -> bool {
+    public_documents_rejected(String::new(), String::new(), filler(len))
+}
+
+fn public_document_revisions_rejected(slug: String, cursor: String) -> bool {
+    invalid(|svc, _| async move { svc.public_document_revisions(NO_PROJECT.into(), slug, cursor, 0).await })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `Items::public_document_revisions`.
+#[doc(hidden)]
+pub fn conformance_public_document_revisions_slug_rejected(len: usize) -> bool {
+    public_document_revisions_rejected(filler(len), String::new())
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_document_revisions`.
+#[doc(hidden)]
+pub fn conformance_public_document_revisions_cursor_rejected(len: usize) -> bool {
+    public_document_revisions_rejected("a-plan".into(), filler(len))
+}

@@ -127,11 +127,11 @@ impl Projects {
         row.map(|r| r.get(0)).ok_or_else(|| Error::not_found(UNKNOWN_DOCUMENT))
     }
 
-    pub(crate) async fn document_get(&self, caller: Principal, project: String, slug: String) -> Result<DocumentDetail, Error> {
+    pub(crate) async fn document_get(&self, caller: Option<&Principal>, project: String, slug: String) -> Result<DocumentDetail, Error> {
         if !is_slug(&slug) {
             return Err(Error::invalid(MALFORMED_SLUG));
         }
-        let (row, held) = self.granted_project(Some(&caller), &project).await?;
+        let (row, held) = self.granted_project(caller, &project).await?;
         let Some(d) = self
             .pipe
             .query_opt(DOCUMENT_SQL, &[(&row.id, Type::TEXT), (&slug, Type::TEXT)])
@@ -141,7 +141,7 @@ impl Projects {
             return Err(Error::not_found(UNKNOWN_DOCUMENT));
         };
         let id: String = d.get(0);
-        let scope = self.read_scope_to(Some(&caller), &held, &row.id).await?;
+        let scope = self.read_scope_to(caller, &held, &row.id).await?;
         let fetch = MAX_DOC_COMMITS as i64 + 1;
         let step_args = [(&id as &(dyn pgpipe::tokio_postgres::types::ToSql + Sync), Type::TEXT)];
         let commit_args = [(&row.id as &(dyn pgpipe::tokio_postgres::types::ToSql + Sync), Type::TEXT), (&slug, Type::TEXT), (&id, Type::TEXT), (&fetch, Type::INT8)];
@@ -218,14 +218,14 @@ impl Projects {
         })
     }
 
-    pub(crate) async fn document_list(&self, caller: Principal, list: ListDocuments) -> Result<DocumentPage, Error> {
+    pub(crate) async fn document_list(&self, caller: Option<&Principal>, list: ListDocuments) -> Result<DocumentPage, Error> {
         if list.doc_type.len() > MAX_DOC_TYPE_BYTES {
             return Err(Error::invalid(format!("doc_type: at most {MAX_DOC_TYPE_BYTES} bytes")));
         }
         let words = tokens(&list.query)?.join(" ");
         check_cursor_cap(&list.cursor)?;
         let limit = page_limit(list.limit)?;
-        let (row, _) = self.granted_project(Some(&caller), &list.project).await?;
+        let (row, _) = self.granted_project(caller, &list.project).await?;
         let after = match decode_text_cursor(&list.cursor, &row.id, LIST_CURSOR_TAG)? {
             Some(slug) if is_slug(&slug) => slug,
             Some(_) => return Err(Error::invalid(MALFORMED_CURSOR)),
@@ -263,7 +263,7 @@ impl Projects {
 
     pub(crate) async fn revision_page(
         &self,
-        caller: Principal,
+        caller: Option<&Principal>,
         project: String,
         slug: String,
         cursor: String,
@@ -274,7 +274,7 @@ impl Projects {
         }
         check_cursor_cap(&cursor)?;
         let limit = page_limit(limit)?.min(MAX_REVISION_PAGE);
-        let (row, _) = self.granted_project(Some(&caller), &project).await?;
+        let (row, _) = self.granted_project(caller, &project).await?;
         let id = self.document_id(&row.id, &slug).await?;
         let before = decode_cursor(&cursor, &id)?.unwrap_or(0);
         let fetch = limit + 1;

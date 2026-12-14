@@ -579,12 +579,24 @@ impl Items for Projects {
         self.item_history_page(Some(&user(&identity)?), key, cursor, limit).await
     }
 
+    async fn public_item_history(&self, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error> {
+        self.item_history_page(None, key, cursor, limit).await
+    }
+
     async fn item_comments(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error> {
         self.item_comments_page(Some(&user(&identity)?), key, cursor, limit).await
     }
 
+    async fn public_item_comments(&self, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error> {
+        self.item_comments_page(None, key, cursor, limit).await
+    }
+
     async fn item_links(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error> {
         self.item_links_page(Some(&user(&identity)?), key, cursor, limit).await
+    }
+
+    async fn public_item_links(&self, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error> {
+        self.item_links_page(None, key, cursor, limit).await
     }
 
     async fn list_items(
@@ -651,7 +663,17 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<DecisionPage, Error> {
-        self.item_decisions(user(&identity)?, ListDecisions { project, query, cursor, limit }).await
+        self.item_decisions(Some(&user(&identity)?), ListDecisions { project, query, cursor, limit }).await
+    }
+
+    async fn public_decisions(
+        &self,
+        project: String,
+        query: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DecisionPage, Error> {
+        self.item_decisions(None, ListDecisions { project, query, cursor, limit }).await
     }
 
     async fn link(
@@ -775,7 +797,25 @@ impl Items for Projects {
         limit: i64,
     ) -> Result<CommitPage, Error> {
         let filter = CommitFilter { pushed_by, model, agent_type, kind, task, item, repository, plan };
-        self.commit_page(user(&identity)?, project, filter, cursor, limit).await
+        self.commit_page(Some(&user(&identity)?), project, filter, cursor, limit).await
+    }
+
+    async fn public_commits(
+        &self,
+        project: String,
+        pushed_by: String,
+        model: String,
+        agent_type: String,
+        kind: String,
+        task: String,
+        item: String,
+        repository: String,
+        plan: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CommitPage, Error> {
+        let filter = CommitFilter { pushed_by, model, agent_type, kind, task, item, repository, plan };
+        self.commit_page(None, project, filter, cursor, limit).await
     }
 
     async fn sync_document(
@@ -797,7 +837,11 @@ impl Items for Projects {
     }
 
     async fn get_document(&self, identity: Identity, project: String, slug: String) -> Result<DocumentDetail, Error> {
-        self.document_get(user(&identity)?, project, slug).await
+        self.document_get(Some(&user(&identity)?), project, slug).await
+    }
+
+    async fn public_document(&self, project: String, slug: String) -> Result<DocumentDetail, Error> {
+        self.document_get(None, project, slug).await
     }
 
     async fn list_documents(
@@ -809,7 +853,18 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<DocumentPage, Error> {
-        self.document_list(user(&identity)?, ListDocuments { project, doc_type, query, cursor, limit }).await
+        self.document_list(Some(&user(&identity)?), ListDocuments { project, doc_type, query, cursor, limit }).await
+    }
+
+    async fn public_documents(
+        &self,
+        project: String,
+        doc_type: String,
+        query: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DocumentPage, Error> {
+        self.document_list(None, ListDocuments { project, doc_type, query, cursor, limit }).await
     }
 
     async fn document_revisions(
@@ -820,6 +875,16 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<RevisionPage, Error> {
-        self.revision_page(user(&identity)?, project, slug, cursor, limit).await
+        self.revision_page(Some(&user(&identity)?), project, slug, cursor, limit).await
+    }
+
+    async fn public_document_revisions(
+        &self,
+        project: String,
+        slug: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<RevisionPage, Error> {
+        self.revision_page(None, project, slug, cursor, limit).await
     }
 }

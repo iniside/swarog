@@ -36,8 +36,8 @@ fn area(row: AreaRow) -> Area {
 }
 
 impl Projects {
-    pub(crate) async fn area_list(&self, caller: authzapi::Principal, project: String) -> Result<Areas, Error> {
-        let (row, _) = self.visible(&caller, &project).await?;
+    pub(crate) async fn area_list(&self, caller: Option<&authzapi::Principal>, project: String) -> Result<Areas, Error> {
+        let (row, _) = self.visible_to(caller, &project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }

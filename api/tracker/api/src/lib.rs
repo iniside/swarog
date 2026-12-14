@@ -15,8 +15,10 @@ use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
 mod documents;
+mod item_types;
 mod items;
 pub use documents::*;
+pub use item_types::*;
 pub use items::*;
 
 /// The authz kind the tracker declares: a project is a resource of it, named by its id.
@@ -101,7 +103,8 @@ pub struct Project {
     pub actions: Vec<String>,
     /// The Lore repository the project is linked to (its 32 lowercase hex id), EMPTY when
     /// unlinked; at most one project links a repository ([`User::set_repository`]). The public
-    /// reads ([`User::public_project`], [`User::public_projects`]) always answer it EMPTY.
+    /// reads ([`User::public_project`], [`User::public_projects`],
+    /// [`User::public_project_by_repository`]) always answer it EMPTY.
     pub repository: String,
 }
 
@@ -239,6 +242,13 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn public_project(&self, project: String) -> Result<Project, Error>;
 
+    /// The granted public project linked to the Lore repository `repository` (32 lowercase hex
+    /// digits, else Invalid before any I/O), as [`User::public_project`] answers it (`actions` and
+    /// `repository` empty); NotFound when unlinked or private or pending.
+    #[http(verb = "POST", path = "/tracker/public/projects/by-repository", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn public_project_by_repository(&self, repository: String) -> Result<Project, Error>;
+
     /// Sets `project`'s visibility; the caller needs [`ADMIN`] there (else Forbidden), and a
     /// project the caller cannot read is NotFound. `shown_public` is the visibility the
     /// caller saw: `public` equal to it is Invalid, and a visibility changed since is
@@ -319,6 +329,13 @@ pub trait User: Send + Sync {
     #[retry_safe]
     async fn areas(&self, identity: Identity, project: String) -> Result<Areas, Error>;
 
+    /// The areas of `project` (its id or its key), archived ones included, for an anonymous
+    /// caller; a private, pending or unknown project is NotFound.
+    #[http(verb = "POST", path = "/tracker/public/projects/{id}/areas/list", auth = "none", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn public_areas(&self, project: String) -> Result<Areas, Error>;
+
     /// Adds an area named `name` to `project`; the caller needs [`ADMIN`] there (else
     /// Forbidden), and a project the caller cannot read is NotFound. A `name` empty, over
     /// [`MAX_AREA_NAME_BYTES`] or held by another area of the project is Invalid.
@@ -343,6 +360,12 @@ pub trait User: Send + Sync {
     #[http(verb = "POST", path = "/tracker/vocabulary", auth = "user", success = 200)]
     #[retry_safe]
     async fn vocabulary(&self, identity: Identity) -> Result<Vocabulary, Error>;
+
+    /// The global vocabulary items and documents take, live and archived values alike, for an
+    /// anonymous caller with no project check.
+    #[http(verb = "POST", path = "/tracker/public/vocabulary", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn public_vocabulary(&self) -> Result<Vocabulary, Error>;
 }
 
 #[cfg(test)]

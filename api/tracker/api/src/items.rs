@@ -6,14 +6,14 @@
 // A create names every field of an item, each one a body argument of the op.
 #![allow(clippy::too_many_arguments)]
 
-use std::collections::BTreeMap;
-
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use rpc_macro::rpc;
-use serde::{Deserialize, Serialize};
 
-use crate::{DocStep, DocumentDetail, DocumentPage, DocumentSynced, RevisionPage};
+use crate::{
+    Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail,
+    DocumentPage, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage, RevisionPage,
+};
 
 pub const STATE_OPEN: &str = "open";
 pub const STATE_IN_PROGRESS: &str = "in-progress";
@@ -197,323 +197,6 @@ pub const SOURCE_REVIEW: &str = "review";
 /// A part-of link written by a document sync.
 pub const SOURCE_SYNC: &str = "sync";
 
-/// An item the caller can read. Every user is shown by handle, an empty one being no user. A
-/// deleted `owner` or `delegate` is cleared to none; a deleted `created_by` or `on_behalf_of`,
-/// and any user the accounts directory no longer knows, is shown as a deleted user.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Item {
-    /// A uuid.
-    pub id: String,
-    /// `<project key>-<n>`, `n` counting the project's items from 1 without gaps.
-    pub key: String,
-    /// The project's id.
-    pub project: String,
-    pub title: String,
-    pub body: String,
-    /// A type of the global vocabulary.
-    pub item_type: String,
-    /// A priority of the global vocabulary; empty for none.
-    pub priority: String,
-    /// Flags of the global vocabulary, in the order they were given.
-    pub flags: Vec<String>,
-    /// The id of an area of the project; empty for none.
-    pub area: String,
-    /// One of [`STATES`].
-    pub state: String,
-    /// The question to decide while the item is [`STATE_NEEDS_DECISION`]; empty in any other state.
-    pub decision_subject: String,
-    pub owner: String,
-    pub delegate: String,
-    /// Counts the item's changes, 1 for a new item.
-    pub version: i64,
-    pub created_by: String,
-    /// The user the creator acted for; empty when none was named, a deleted user when that user
-    /// is deleted.
-    pub on_behalf_of: String,
-    /// The model the creator named; empty when none was.
-    pub model: String,
-    /// RFC 3339, UTC.
-    pub created_at: String,
-    /// RFC 3339, UTC.
-    pub updated_at: String,
-    /// The user holding the item's claim lease; empty when no claim is held, a lapsed lease
-    /// included until it is taken over or released. The lease's token is never shown.
-    pub claimed_by: String,
-    /// The user the claim is held for; empty when none was named.
-    pub claimed_for: String,
-    /// The model the claim named; empty when none was.
-    pub claim_model: String,
-    /// When the lease lapses, RFC 3339, UTC; empty without a claim.
-    pub claim_expires_at: String,
-}
-
-/// What [`Items::claim`] answers: the lease's token, which [`Items::renew`] and [`Items::unclaim`]
-/// name, and the claimed item.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Claim {
-    pub token: String,
-    pub item: Item,
-}
-
-/// The fields of an [`Item`] a list selected, each as there; an unselected one is `None` and left
-/// out of the answer.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemSummary {
-    pub key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub item_type: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flags: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub area: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decision_subject: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delegate: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on_behalf_of: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claimed_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claimed_for: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim_model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim_expires_at: Option<String>,
-}
-
-/// A commit of a pushed revision as `tracker.commits` keeps it ([`Items::commits`]). `pushed_by` (a
-/// user id; none once the pusher is deleted) is the only verified field: every other one is declared by
-/// whoever made the commit. A field the commit did not carry, or whose revision's metadata was not
-/// read (`metadata_read` false), is none. Times are UTC RFC 3339 with microseconds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CommitSummary {
-    /// The Lore repository id, 32 lowercase hex digits.
-    pub repository: String,
-    /// The revision signature, 64 lowercase hex digits.
-    pub signature: String,
-    /// The first branch the revision was seen on.
-    pub branch: Option<String>,
-    pub pushed_by: Option<String>,
-    pub committed_by: Option<String>,
-    pub created_by: Option<String>,
-    pub committed_at: Option<String>,
-    /// The first line of the message.
-    pub subject: Option<String>,
-    /// `Model:`, else the name of the first `Co-Authored-By:`.
-    pub model: Option<String>,
-    /// `Agent:`.
-    pub agent_type: Option<String>,
-    /// `Claude-Session:`.
-    pub session: Option<String>,
-    /// `Kind:`.
-    pub kind: Option<String>,
-    /// `Task:`, an item key.
-    pub task_key: Option<String>,
-    /// The id of the item `task_key` names in the project, if any.
-    pub task_item: Option<String>,
-    /// The plan slug and step id of the subject's `(<plan> step <id>)` suffix.
-    pub plan: Option<String>,
-    pub step: Option<String>,
-    /// The trailer block as (key, value) pairs in order.
-    pub trailers: Vec<(String, String)>,
-    pub metadata_read: bool,
-    /// When the tracker first stored the commit.
-    pub seen_at: String,
-    /// The handle of [`Self::pushed_by`]; empty when none, `"a deleted user"` when deleted.
-    #[serde(default)]
-    pub pushed_by_handle: String,
-}
-
-/// One page of [`Items::commits`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CommitPage {
-    pub commits: Vec<CommitSummary>,
-    /// The cursor of the next page; empty on the last.
-    pub next: String,
-}
-
-/// One page of [`Items::list_items`], [`Items::ready`] or [`Items::my_claims`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemPage {
-    pub items: Vec<ItemSummary>,
-    /// The cursor of the next page; empty on the last.
-    pub next: String,
-}
-
-/// A comment on an item. Users are shown as in [`Item`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Comment {
-    /// A uuid.
-    pub id: String,
-    pub author: String,
-    /// Empty when none was named, a deleted user when that user is deleted.
-    pub on_behalf_of: String,
-    pub model: String,
-    pub body: String,
-    /// RFC 3339, UTC.
-    pub created_at: String,
-}
-
-/// A decision recorded on an item or on a document. Users are shown as in [`Item`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Decision {
-    /// A uuid.
-    pub id: String,
-    /// The key of the item decided on; empty for a decision on a document.
-    pub item: String,
-    /// The slug of the document decided on; empty for a decision on an item.
-    pub document: String,
-    pub recorded_by: String,
-    pub on_behalf_of: String,
-    pub model: String,
-    pub decided_by: String,
-    /// RFC 3339, UTC.
-    pub decided_at: String,
-    pub what: String,
-    /// Empty when none was given.
-    pub quote: String,
-}
-
-/// A page of [`Items::decisions`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DecisionPage {
-    pub decisions: Vec<Decision>,
-    /// The cursor of the next page; empty on the last.
-    pub next: String,
-}
-
-/// A link of an item, from it or to it. Users are shown as in [`Item`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Link {
-    /// The key of the item, or the slug of the document ([`LINK_ADDRESSES`]), the link is from.
-    pub from: String,
-    /// One of [`LINK_KINDS`].
-    pub kind: String,
-    /// One of [`OBJECT_KINDS`].
-    pub to_kind: String,
-    /// An item key for [`OBJECT_ITEM`], a document's slug for [`OBJECT_DOCUMENT`], else the external value.
-    pub to: String,
-    /// [`SOURCE_MANUAL`], [`SOURCE_MENTION`], [`SOURCE_DISCOVERED`], [`SOURCE_COMMIT`], [`SOURCE_REVIEW`] or
-    /// [`SOURCE_SYNC`].
-    pub source: String,
-    /// For a mention in a comment, the comment's id; else empty.
-    pub source_ref: String,
-    pub created_by: String,
-    pub on_behalf_of: String,
-    pub model: String,
-    /// RFC 3339, UTC.
-    pub created_at: String,
-}
-
-/// One page of [`Items::item_comments`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CommentPage {
-    pub comments: Vec<Comment>,
-    /// The cursor of the next (older) page; empty on the last.
-    pub next: String,
-}
-
-/// One page of [`Items::item_links`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkPage {
-    pub links: Vec<Link>,
-    /// The cursor of the next (newer) page; empty on the last.
-    pub next: String,
-}
-
-/// One history row of an item ([`Items::item_history`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemHistoryEntry {
-    pub version: i64,
-    pub actor: String,
-    pub on_behalf_of: String,
-    pub model: String,
-    /// RFC 3339, UTC.
-    pub at: String,
-    pub reason: String,
-    /// Field changes as `[old, new]`, with user, area and readable link targets hydrated.
-    pub changes: BTreeMap<String, Vec<serde_json::Value>>,
-}
-
-/// One page of [`Items::item_history`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemHistoryPage {
-    pub entries: Vec<ItemHistoryEntry>,
-    /// The cursor of the next (older) page; empty on the last.
-    pub next: String,
-}
-
-/// What [`Items::get_item`] answers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemDetail {
-    pub item: Item,
-    /// The newest [`MAX_SHOWN`] comments, oldest first.
-    pub comments: Vec<Comment>,
-    /// Older comments exist.
-    pub more_comments: bool,
-    /// The item's links both ways whose other end the caller can read, oldest first, at most
-    /// [`MAX_SHOWN`]: from the item, and from another item to it.
-    pub links: Vec<Link>,
-    /// More such links exist.
-    pub more_links: bool,
-    /// The newest [`MAX_SHOWN`] decisions, oldest first.
-    pub decisions: Vec<Decision>,
-    /// Older decisions exist.
-    pub more_decisions: bool,
-    /// Cursor for the next (older) page of comments via [`Items::item_comments`]; empty when
-    /// [`Self::more_comments`] is false.
-    #[serde(default)]
-    pub next_comments: String,
-    /// Cursor for the next (newer) page of links via [`Items::item_links`]; empty when
-    /// [`Self::more_links`] is false.
-    #[serde(default)]
-    pub next_links: String,
-}
-
-/// An open item (not in [`CLOSED_STATES`]) of the project whose title is close to a new item's title
-/// (similarity at least [`SIMILARITY_THRESHOLD`]), or whose title and body hold every word of it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Candidate {
-    pub key: String,
-    pub title: String,
-    /// One of [`STATES`], never one of [`CLOSED_STATES`].
-    pub state: String,
-    /// The trigram similarity of the two titles, 0 to 1.
-    pub score: f32,
-}
-
-/// What [`Items::create_item`] answers: the item it created, or none and the open items the new one
-/// may duplicate, most similar first.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CreateResult {
-    pub created: Option<Item>,
-    /// At most [`MAX_CANDIDATES`]; empty when `created` is some.
-    pub candidates: Vec<Candidate>,
-}
-
 /// The client-facing item capability, under the rules of [`crate::User`]: every op is `POST` with
 /// its arguments in the body, needs a user identity, and is Unavailable while authz or the accounts
 /// directory is unreachable; the `public_*` reads need no identity and never ask authz, only the
@@ -585,6 +268,14 @@ pub trait Items: Send + Sync {
     #[retry_safe]
     async fn item_history(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error>;
 
+    /// The history entries of item `key` as [`Self::item_history`] answers them to a caller holding
+    /// no grant; an item of a private or pending project is NotFound, and `"links"` entries to
+    /// items or documents of such projects are left out.
+    #[http(verb = "POST", path = "/tracker/public/items/{key}/history", auth = "none", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn public_item_history(&self, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error>;
+
     /// Comments on item `key`, oldest first within each page while paging from newest to older
     /// (matching [`ItemDetail::comments`] and [`ItemDetail::next_comments`]). One the caller cannot
     /// read is NotFound. Paged as at [`Self::list_items`].
@@ -593,6 +284,13 @@ pub trait Items: Send + Sync {
     #[retry_safe]
     async fn item_comments(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error>;
 
+    /// Comments on item `key` as [`Self::item_comments`] answers them to a caller holding no grant;
+    /// an item of a private or pending project is NotFound.
+    #[http(verb = "POST", path = "/tracker/public/items/{key}/comments/list", auth = "none", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn public_item_comments(&self, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error>;
+
     /// Links of item `key` both ways whose other end the caller can read, oldest first (matching
     /// [`ItemDetail::links`] and [`ItemDetail::next_links`]); one the caller cannot read is NotFound.
     /// Paged as at [`Self::list_items`].
@@ -600,6 +298,14 @@ pub trait Items: Send + Sync {
            path_args(key = "key"))]
     #[retry_safe]
     async fn item_links(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error>;
+
+    /// Links of item `key` both ways whose other end is public or external, oldest first, as
+    /// [`Self::item_links`] answers them to a caller holding no grant; an item of a private or
+    /// pending project is NotFound.
+    #[http(verb = "POST", path = "/tracker/public/items/{key}/links/list", auth = "none", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn public_item_links(&self, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error>;
 
     /// The items of `project` matching `query`, newest first; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
@@ -707,6 +413,20 @@ pub trait Items: Send + Sync {
     async fn decisions(
         &self,
         identity: Identity,
+        project: String,
+        query: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DecisionPage, Error>;
+
+    /// The decisions on the items and documents of `project` (its id or its key), newest first, as
+    /// [`Self::decisions`] answers them to a caller holding no grant; a private or pending project
+    /// is NotFound.
+    #[http(verb = "POST", path = "/tracker/public/projects/{id}/decisions", auth = "none", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn public_decisions(
+        &self,
         project: String,
         query: String,
         cursor: String,
@@ -879,6 +599,25 @@ pub trait Items: Send + Sync {
         limit: i64,
     ) -> Result<CommitPage, Error>;
 
+    /// The commits of `project` (its id or its key) as [`Self::commits`] answers them to a caller
+    /// holding no grant; a private or pending project is NotFound.
+    #[http(verb = "POST", path = "/tracker/public/commits", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn public_commits(
+        &self,
+        project: String,
+        pushed_by: String,
+        model: String,
+        agent_type: String,
+        kind: String,
+        task: String,
+        item: String,
+        repository: String,
+        plan: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CommitPage, Error>;
+
     /// Stores a plan file as the document `slug` of `project` (its id or its key; one the caller cannot read is
     /// NotFound): the next revision when `title`, `body`, `doc_type` or `status` changed, and one
     /// [`crate::LINK_PART_OF`] `task` item per step. The caller needs [`crate::WRITE`] (else Forbidden), as at
@@ -924,6 +663,14 @@ pub trait Items: Send + Sync {
     #[retry_safe]
     async fn get_document(&self, identity: Identity, project: String, slug: String) -> Result<DocumentDetail, Error>;
 
+    /// The document `slug` of `project` (its id or its key) as [`Self::get_document`] answers it
+    /// to a caller holding no grant; a private or pending project, or unknown document, is NotFound,
+    /// and `addresses` entries in private or pending projects are left out.
+    #[http(verb = "POST", path = "/tracker/public/projects/{id}/documents/get", auth = "none", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn public_document(&self, project: String, slug: String) -> Result<DocumentDetail, Error>;
+
     /// The documents of `project` (its id or its key; one the caller cannot read is NotFound) by slug. A
     /// non-empty `doc_type` (at most [`crate::MAX_DOC_TYPE_BYTES`]) keeps that type; `query` (at most
     /// [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated words) keeps the documents whose title
@@ -943,6 +690,20 @@ pub trait Items: Send + Sync {
         limit: i64,
     ) -> Result<DocumentPage, Error>;
 
+    /// The documents of `project` (its id or its key) as [`Self::list_documents`] answers them to
+    /// a caller holding no grant; a private or pending project is NotFound.
+    #[http(verb = "POST", path = "/tracker/public/projects/{id}/documents/list", auth = "none", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn public_documents(
+        &self,
+        project: String,
+        doc_type: String,
+        query: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DocumentPage, Error>;
+
     /// The stored revisions of the document `slug` of `project`, newest version first, each with its whole
     /// title and body; NotFound and Invalid as at [`Self::get_document`]. A page holds `limit` revisions (0
     /// or over [`crate::MAX_REVISION_PAGE`] is that cap, negative Invalid); a cursor malformed or of another
@@ -953,6 +714,20 @@ pub trait Items: Send + Sync {
     async fn document_revisions(
         &self,
         identity: Identity,
+        project: String,
+        slug: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<RevisionPage, Error>;
+
+    /// The stored revisions of the document `slug` of `project` as [`Self::document_revisions`]
+    /// answers them to a caller holding no grant; a private or pending project, or unknown
+    /// document, is NotFound.
+    #[http(verb = "POST", path = "/tracker/public/projects/{id}/documents/revisions", auth = "none", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn public_document_revisions(
+        &self,
         project: String,
         slug: String,
         cursor: String,

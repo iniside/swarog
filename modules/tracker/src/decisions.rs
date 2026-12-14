@@ -217,11 +217,11 @@ impl Projects {
         })
     }
 
-    pub(crate) async fn item_decisions(&self, caller: Principal, list: ListDecisions) -> Result<DecisionPage, Error> {
+    pub(crate) async fn item_decisions(&self, caller: Option<&Principal>, list: ListDecisions) -> Result<DecisionPage, Error> {
         let parsed = parse_query(&list.query)?;
         check_cursor_cap(&list.cursor)?;
         let limit = page_limit(list.limit)?;
-        let (row, _) = self.visible(&caller, &list.project).await?;
+        let (row, _) = self.visible_to(caller, &list.project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }

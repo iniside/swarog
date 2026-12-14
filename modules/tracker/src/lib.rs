@@ -108,6 +108,8 @@ mod members_tests;
 #[cfg(test)]
 mod public_tests;
 #[cfg(test)]
+mod public_reads_tests;
+#[cfg(test)]
 mod document_schema_tests;
 #[cfg(test)]
 mod document_store_tests;

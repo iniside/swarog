@@ -129,7 +129,7 @@ pub(crate) fn hydrate_commit_handles(commits: &mut [CommitSummary], handles: &Ha
 impl Projects {
     pub(crate) async fn commit_page(
         &self,
-        caller: Principal,
+        caller: Option<&Principal>,
         project: String,
         filter: CommitFilter,
         cursor: String,
@@ -152,7 +152,7 @@ impl Projects {
         // Only the cursor's cap is checked before I/O, as at list_items.
         check_cursor_cap(&cursor)?;
         let limit = page_limit(limit)?;
-        let (row, _) = self.visible(&caller, &project).await?;
+        let (row, _) = self.visible_to(caller, &project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }
