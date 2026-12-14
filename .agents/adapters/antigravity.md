@@ -107,8 +107,16 @@ Claude Code tool names in `.claude/agents/*.md` correspond to Antigravity tools:
 
 Follow `.agents/shared/core-rules.md` **Commit Message Format** and
 `docs/reference/commit-format.md`. Set `Co-Authored-By:` to the executing
-model's own identity in the session (e.g.
-`Co-Authored-By: Gemini <noreply@google.com>`).
+model's exact identity in the session (family + version/variant, never bare
+`Gemini` and never unreplaced placeholders):
+
+```text
+Co-Authored-By: Gemini <Version> <Variant> <noreply@google.com>
+```
+
+Fill `<Version> <Variant>` from the executing session's own model identity
+(or the non-Google model's own `<Family> <Version>` and email when running a
+different provider). Never copy a bare family name.
 
 ## What does not carry over from Claude Code
 

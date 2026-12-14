@@ -19,7 +19,10 @@ CLAUDE_HOOKS = os.path.join(REPO_ROOT, ".claude", "hooks")
 if CLAUDE_HOOKS not in sys.path:
     sys.path.insert(0, CLAUDE_HOOKS)
 
-GENERIC_TRAILER = re.compile(r"Co-Authored-By:[ \t]+\S.+[ \t]+<[^>\s]+@[^>\s]+>", re.I)
+GENERIC_TRAILER = re.compile(
+    r"Co-Authored-By:[ \t]+[^\s<>]+(?:[ \t]+[^\s<>]+)+[ \t]+<[^>\s]+@[^>\s]+>",
+    re.I,
+)
 
 
 def emit(decision, reason=None):
@@ -63,8 +66,9 @@ def main():
                 if "Co-Authored-By: Claude" in reason:
                     reason = (
                         "core-rules.md Commit Message Format: every commit message ends with "
-                        "`Co-Authored-By: <Model Name> <email>`, filled with the executing "
-                        "model's identity (see .agents/adapters/antigravity.md -> Commit trailers)."
+                        "`Co-Authored-By: <Family> <Version/Variant> <email>` naming the exact "
+                        "executing model (not bare `Gemini` or placeholders; see "
+                        ".agents/adapters/antigravity.md -> Commit trailers)."
                     )
                 emit("deny", reason)
 
