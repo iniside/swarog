@@ -52,16 +52,43 @@ Keep raw search noise out of the main session and implementation lanes:
 
 Antigravity's `invoke_subagent` and `run_workflow` accept `Model` tiers
 (`inherit`, `pro`, `flash`, `flash_lite`) rather than Claude slugs (`opus`,
-`fable`, `sonnet`, `haiku`):
+`fable`, `sonnet`, `haiku`).
+
+**Implementation vs review rule (owner, 2026-12-14):** every implementation step
+runs on `flash` by default; complexity decides the **review** tier:
 
 | Lane / Agent | `Model` | Notes |
 | --- | --- | --- |
-| `core-reviewer`, `proof-auditor` | `pro` (or `inherit` if session is already top tier) | Review/audit stays on top tier (≥ author's tier) |
-| `core-implementer`, `test-author` | `flash` default; `pro` / `inherit` only for complex `core/*` or cross-seam work | Fast tier for routine implementation and tests |
-| `mockup-implementer` | `flash` | UI / portal fidelity work |
-| `researcher` | `flash` default (`pro` / `inherit` for design judgments) | Area research vs top-tier architectural calls |
-| `docs-writer` | `flash` default (`pro` only for seam-judgment docs) | Prose lane |
+| `core-implementer`, `test-author`, `mockup-implementer`, `docs-writer` | `flash` | Default for all implementation, tests, UI and docs; escalate only if the owner asks |
+| `core-reviewer`, `proof-auditor` on `independent` steps, plan reviews, or verify gates | `inherit` | Session's top tier for complex `core/*`, cross-seam contracts/wiring, stateful logic, and plan/gate reviews |
+| `core-reviewer` on `mechanical` steps | `flash` | Routine pages, mockups, renames, straightforward wiring |
+| `researcher` | `flash` default (`inherit` for seam/design judgments) | Area research vs top-tier architectural calls |
 | `code-scout` | `flash_lite` for single lookups; `flash` for multi-hop / diagnosis | Cheap search lane |
+
+## Planning & step tags
+
+When writing or updating a plan in Antigravity:
+
+- Write the plan directly in `docs/plans/YYYY-MM-DD-HHMM-<kebab-topic>-plan.md`
+  (Antigravity has no `.claude/plans/` scratch directory) and verify it with
+  `tracker doc check <file>` before review and before presenting.
+- Never write Claude model slugs (`opus`, `sonnet`, `haiku`, `fable`) or Claude
+  `effort` tags (`low`/`medium`/`high`) in Antigravity plans.
+- Tag step headings using Antigravity's model tier and the complexity tier
+  (validated against `.agents/shared/plan-tags.toml`):
+  - `[core-implementer, flash, independent]` — implemented on `flash`, reviewed
+    on `inherit` (complex backend/contract/cross-seam/stateful steps).
+  - `[core-implementer, flash, mechanical]` — implemented on `flash`, reviewed
+    on `flash` (routine pages, wiring, mechanical edits).
+  - `[mockup-implementer, flash, mechanical]` — UI mockups / templates on
+    `flash` (reviewed on `flash` when code; visual check for static HTML).
+  - `[test-author, flash, independent]` (or `mechanical` when copying a
+    reference) — verify gates / splitproof on `flash`, audited on `inherit`.
+  - `[docs-writer, flash]` — prose-only docs step (no review per shared rules).
+- Plan review before approval always runs on `core-reviewer` with
+  `Model: "inherit"`.
+- For broad multi-angle research during planning, prefer 3 parallel `researcher`
+  subagents on `flash` (or `run_workflow` for wide N-file fan-outs).
 
 ## Tool name mapping
 

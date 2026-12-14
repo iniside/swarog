@@ -24,7 +24,8 @@ directories.
 
 ## Read Before The Action
 
-Read this file and `.agents/adapters/claude.md` first. Before each concrete
+Read this file and your runtime adapter first (`.agents/adapters/claude.md` in
+Claude Code, `.agents/adapters/antigravity.md` in Antigravity). Before each concrete
 action, load every authority named by its matching row. Classify only that
 next action; if it is unclear, keep it read-only and use the research row
 until it is classified. Reuse authorities already read this session when
