@@ -61,6 +61,7 @@ mod ops;
 mod password;
 mod providers;
 mod secret;
+mod service_pats;
 mod service_profile;
 mod signing_keys;
 mod store;
@@ -2908,6 +2909,8 @@ fn truthy(v: &str) -> bool {
 // ============================================================================
 #[cfg(test)]
 mod oidc_tests;
+#[cfg(test)]
+mod pats_tests;
 #[cfg(test)]
 mod profile_tests;
 #[cfg(test)]

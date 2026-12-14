@@ -33,6 +33,7 @@ use crate::secret::{ct_eq, digest};
 use crate::{client_id_within_cap, internal, RefreshPresenter, Service};
 
 pub(crate) const TOKEN: &str = "/accounts/oidc/token";
+pub(crate) const TOKEN_TYPE_PAT: &str = "urn:swarog:params:oauth:token-type:pat";
 pub(crate) const MAX_TOKEN_BODY_BYTES: usize = 8 * 1024;
 const MIN_VERIFIER_CHARS: usize = 43;
 const MAX_VERIFIER_CHARS: usize = 128;
@@ -315,11 +316,46 @@ async fn exchange_grant(
     form: &HashMap<String, String>,
 ) -> Result<TokenResponse, TokenError> {
     let param = |name: &str| form.get(name).map(String::as_str);
-    if param("subject_token_type") != Some(TOKEN_TYPE_ACCESS)
-        || param("requested_token_type").is_some_and(|t| t != TOKEN_TYPE_ACCESS)
-    {
+    if param("requested_token_type").is_some_and(|t| t != TOKEN_TYPE_ACCESS) {
         return Err(TokenError::InvalidRequest);
     }
+    match param("subject_token_type") {
+        Some(TOKEN_TYPE_ACCESS) => exchange_access_grant(svc, client, form).await,
+        Some(TOKEN_TYPE_PAT) => exchange_pat_grant(svc, client, form).await,
+        _ => Err(TokenError::InvalidRequest),
+    }
+}
+
+async fn query_resource_access(
+    svc: &Service,
+    user_id: &str,
+    resource: &str,
+) -> Result<ResourceAnswer, TokenError> {
+    let Some(authz) = svc.authz.get() else {
+        tracing::error!("token: a token exchange needs authz, and this process resolved no authz query");
+        return Err(TokenError::Unavailable);
+    };
+    let principal = Principal { kind: PrincipalKind::User, id: user_id.to_string() };
+    match authz.resource_access(principal, resource.to_string()).await {
+        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => {
+            Ok(ResourceAnswer { audience, root_domains, grant: Some(grant) })
+        }
+        Ok(ResourceAccess::NotAResource) => Err(TokenError::InvalidTarget),
+        Ok(ResourceAccess::Denied) => Err(TokenError::AccessDenied),
+        Ok(ResourceAccess::Listing { audience, .. }) => {
+            tracing::error!(%audience, "token: authz answered a resource with a list-only token");
+            Err(TokenError::ListOnly)
+        }
+        Err(e) => Err(unavailable("authz resource access", e)),
+    }
+}
+
+async fn exchange_access_grant(
+    svc: &Service,
+    client: &TokenClient,
+    form: &HashMap<String, String>,
+) -> Result<TokenResponse, TokenError> {
+    let param = |name: &str| form.get(name).map(String::as_str);
     let Some(subject_token) = param("subject_token") else { return Err(TokenError::InvalidRequest) };
     if param("scope").is_some() {
         return Err(TokenError::InvalidScope);
@@ -331,23 +367,7 @@ async fn exchange_grant(
         Ok(_) => return Err(TokenError::InvalidGrant),
         Err(e) => return Err(unavailable("subject verification", format!("{e:#}"))),
     };
-    let Some(authz) = svc.authz.get() else {
-        tracing::error!("token: a token exchange needs authz, and this process resolved no authz query");
-        return Err(TokenError::Unavailable);
-    };
-    let principal = Principal { kind: PrincipalKind::User, id: subject.sub.clone() };
-    let answer = match authz.resource_access(principal, resource.to_string()).await {
-        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => {
-            ResourceAnswer { audience, root_domains, grant: Some(grant) }
-        }
-        Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
-        Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
-        Ok(ResourceAccess::Listing { audience, .. }) => {
-            tracing::error!(%audience, "token: authz answered a resource with a list-only token");
-            return Err(TokenError::ListOnly);
-        }
-        Err(e) => return Err(unavailable("authz resource access", e)),
-    };
+    let answer = query_resource_access(svc, &subject.sub, resource).await?;
     let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("exchange transaction", e))?;
     let (token, claims) = match mint_exchange_tx(svc, &mut tx, client, &subject, answer, now).await {
         Ok(minted) => minted,
@@ -366,6 +386,135 @@ async fn exchange_grant(
         id_token: None,
         issued_token_type: Some(TOKEN_TYPE_ACCESS),
     })
+}
+
+async fn exchange_pat_grant(
+    svc: &Service,
+    client: &TokenClient,
+    form: &HashMap<String, String>,
+) -> Result<TokenResponse, TokenError> {
+    let param = |name: &str| form.get(name).map(String::as_str);
+    let Some(subject_token) = param("subject_token") else { return Err(TokenError::InvalidRequest) };
+    if param("scope").is_some() {
+        return Err(TokenError::InvalidScope);
+    }
+    let Some(resource) = param("resource") else { return Err(TokenError::InvalidTarget) };
+    if !subject_token.starts_with(accountsapi::PAT_PREFIX)
+        || subject_token.len() > accountsapi::MAX_OPAQUE_TOKEN_BYTES
+    {
+        return Err(TokenError::InvalidGrant);
+    }
+    let secret_hash = Sha256::digest(subject_token.as_bytes());
+    let pat = match svc.store.active_pat_by_hash(secret_hash.as_slice()).await {
+        Ok(Some(pat)) => pat,
+        Ok(None) => return Err(TokenError::InvalidGrant),
+        Err(e) => return Err(unavailable("pat lookup", e)),
+    };
+    let mut answer = query_resource_access(svc, &pat.user_id, resource).await?;
+    let Some(grant) = answer.grant.as_mut() else {
+        return Err(TokenError::AccessDenied);
+    };
+    if let Some(scoped) = pat.scope_resource.as_deref() {
+        if grant.resource_id != scoped {
+            return Err(TokenError::AccessDenied);
+        }
+    }
+    match pat.scope_access.as_str() {
+        accountsapi::PAT_ACCESS_READ => {
+            grant.permission.retain(|a| a == "read" || a == "presign");
+        }
+        accountsapi::PAT_ACCESS_WRITE => {
+            grant.permission.retain(|a| a == "read" || a == "presign" || a == "write");
+        }
+        _ => return Err(TokenError::AccessDenied),
+    }
+    if !grant.permission.iter().any(|a| a == "read") {
+        return Err(TokenError::AccessDenied);
+    }
+    let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("pat exchange transaction", e))?;
+    let (token, claims) = match mint_pat_exchange_tx(svc, &mut tx, client, &pat, answer).await {
+        Ok(minted) => minted,
+        Err(e) => {
+            tx.rollback().await.ok();
+            return Err(e);
+        }
+    };
+    tx.commit().await.map_err(|e| unavailable("pat exchange commit", e))?;
+    Ok(TokenResponse {
+        access_token: token,
+        token_type: "Bearer",
+        expires_in: claims.exp.saturating_sub(claims.iat),
+        refresh_token: None,
+        scope: None,
+        id_token: None,
+        issued_token_type: Some(TOKEN_TYPE_ACCESS),
+    })
+}
+
+async fn mint_pat_exchange_tx(
+    svc: &Service,
+    conn: &mut PgConnection,
+    client: &TokenClient,
+    pat: &crate::store::ActivePat,
+    answer: ResourceAnswer,
+) -> Result<(String, AccessClaims), TokenError> {
+    let allowed = svc
+        .store
+        .client_allows_tx(conn, &client.client_id, Some(TOKEN_EXCHANGE))
+        .await
+        .map_err(|e| unavailable("pat exchange client check", e))?;
+    if allowed.is_none() {
+        return Err(TokenError::InvalidGrant);
+    }
+    let Some(handle) = svc
+        .store
+        .key_share_user_handle_tx(conn, &pat.user_id)
+        .await
+        .map_err(|e| unavailable("pat exchange user lock", e))?
+    else {
+        return Err(TokenError::InvalidGrant);
+    };
+    let suspended = svc
+        .store
+        .suspended_tx(conn, &pat.user_id)
+        .await
+        .map_err(|e| unavailable("pat exchange suspension check", e))?;
+    if suspended {
+        return Err(TokenError::AccountSuspended);
+    }
+    let Some((pat_expires_at_unix, now)) = svc
+        .store
+        .lock_active_pat_tx(conn, &pat.id, &pat.user_id, &client.client_id)
+        .await
+        .map_err(|e| unavailable("pat exchange token lock", e))?
+    else {
+        return Err(TokenError::InvalidGrant);
+    };
+    if now >= pat_expires_at_unix {
+        return Err(TokenError::InvalidGrant);
+    }
+    refuse_unsafe_audience(svc, conn, &answer.audience).await?;
+    let (token, claims) = svc
+        .tokens
+        .mint_pat_resource(
+            conn,
+            crate::jwt::PatMintParams {
+                user_id: &pat.user_id,
+                pat_id: &pat.id,
+                client_id: &client.client_id,
+                handle: &handle,
+                pat_expires_at_unix,
+                now,
+            },
+            answer,
+        )
+        .await
+        .map_err(|e| unavailable("pat resource token mint", format!("{e:#}")))?;
+    svc.store
+        .stamp_pat_used_tx(conn, &pat.id, claims.exp)
+        .await
+        .map_err(|e| unavailable("pat exchange stamp", e))?;
+    Ok((token, claims))
 }
 
 /// Lock order: the client row, then the subject's user and family rows FOR KEY SHARE, the

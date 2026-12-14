@@ -8,9 +8,11 @@ use rand::RngCore as _;
 use sqlx::{PgConnection, PgPool};
 
 mod agents;
+mod pats;
 mod profile;
 mod sessions;
 pub(crate) use agents::{AccountState, AgentInsert, AgentRow, Suspender, SUSPENDED_BY_OPERATOR, SUSPENDED_BY_PARENT};
+pub(crate) use pats::{ActivePat, NewPat};
 
 /// The access token lifetime as the `int4` the SQL intervals bind. Short on purpose: a
 /// leaked bearer dies within minutes and the client renews through its rotating refresh
@@ -458,6 +460,8 @@ pub(crate) const LIVE_FAMILY: &str = concat!(
     " OR EXISTS (SELECT 1 FROM accounts.refresh_tokens t \
                    WHERE t.family_id = f.id AND t.expires_at > now()))"
 );
+
+pub(crate) const ACCESS_EXPIRES_AT_VERIFIES: &str = access_verifies!("access_expires_at");
 
 /// The token families of user `$1` that still grant access, as one statement
 /// selecting `$select` per family and ending in `$tail`. A family grants access while its

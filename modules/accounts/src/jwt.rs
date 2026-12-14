@@ -216,6 +216,31 @@ impl Tokens {
         Ok((token, claims))
     }
 
+    pub(crate) async fn mint_pat_resource(
+        &self,
+        conn: &mut PgConnection,
+        params: PatMintParams<'_>,
+        answer: ResourceAnswer,
+    ) -> anyhow::Result<(String, AccessClaims)> {
+        answer_within_bound(&answer)?;
+        let claims = AccessClaims {
+            iss: self.issuer.clone(),
+            sub: params.user_id.to_string(),
+            aud: answer.audience,
+            client_id: params.client_id.to_string(),
+            sid: params.pat_id.to_string(),
+            iat: params.now,
+            exp: params.pat_expires_at_unix.min(params.now.saturating_add(ACCESS_TTL_SECS)),
+            jti: crate::store::new_token(),
+            preferred_username: params.handle.to_string(),
+            root_domains: answer.root_domains,
+            resources: answer.grant.into_iter().collect(),
+        };
+        let token = self.sign(conn, &claims).await?;
+        signed_within_cap("resource", &token)?;
+        Ok((token, claims))
+    }
+
     /// The claims of the service token client `client_id` gets at `now` (Unix seconds): `aud`,
     /// `root_domains` and `resources` (`[grant]`, or `[]` with no grant) from `answer`, living
     /// [`ACCESS_TTL_SECS`].
@@ -441,6 +466,15 @@ impl Tokens {
         }
         Ok(snapshot)
     }
+}
+
+pub(crate) struct PatMintParams<'a> {
+    pub(crate) user_id: &'a str,
+    pub(crate) pat_id: &'a str,
+    pub(crate) client_id: &'a str,
+    pub(crate) handle: &'a str,
+    pub(crate) pat_expires_at_unix: i64,
+    pub(crate) now: i64,
 }
 
 pub(crate) struct IdClaimsParams<'a> {

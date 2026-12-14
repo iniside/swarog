@@ -101,24 +101,25 @@ impl accountsapi::Profile for Service {
 
     async fn create_pat(
         &self,
-        _identity: Identity,
-        _name: String,
-        _access: String,
-        _resource: Option<String>,
-        _expires_in_days: u32,
+        identity: Identity,
+        name: String,
+        access: String,
+        resource: Option<String>,
+        expires_in_days: u32,
     ) -> Result<accountsapi::CreatedPat, Error> {
-        Err(Error::internal("not implemented yet"))
+        self.create_pat_op(identity, name, access, resource, expires_in_days)
+            .await
     }
 
-    async fn list_pats(&self, _identity: Identity) -> Result<Vec<accountsapi::PatSummary>, Error> {
-        Err(Error::internal("not implemented yet"))
+    async fn list_pats(&self, identity: Identity) -> Result<Vec<accountsapi::PatSummary>, Error> {
+        self.list_pats_op(identity).await
     }
 
     async fn revoke_pat(
         &self,
-        _identity: Identity,
-        _pat_id: String,
+        identity: Identity,
+        pat_id: String,
     ) -> Result<accountsapi::RevokeResult, Error> {
-        Err(Error::internal("not implemented yet"))
+        self.revoke_pat_op(identity, pat_id).await
     }
 }
