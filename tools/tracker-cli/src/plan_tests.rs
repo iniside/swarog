@@ -190,3 +190,28 @@ fn load_allowed_reads_the_git_roots_file_only_when_present() {
     std::fs::write(dir.path.join(TAGS_FILE), "agents = [").unwrap();
     assert!(load_allowed(&file).is_err());
 }
+
+#[test]
+fn version_line_under_status_parses_and_absent_is_zero() {
+    let with = GOOD.replace("Status: draft\n", "Status: draft\nVersion: 12\n");
+    let plan = parse("f.md", FILE, &with, None).unwrap();
+    assert_eq!((plan.version, plan.status_line, plan.version_line), (12, 3, Some(4)));
+    let plan = parse("f.md", FILE, GOOD, None).unwrap();
+    assert_eq!((plan.version, plan.status_line, plan.version_line), (0, 3, None));
+}
+
+#[test]
+fn malformed_or_misplaced_version_lines_are_errors_with_their_line() {
+    for (text, line, message) in [
+        (GOOD.replace("Status: draft\n", "Status: draft\nVersion: -1\n"), 4, "not a non-negative integer"),
+        (GOOD.replace("Status: draft\n", "Status: draft\nVersion: x\n"), 4, "not a non-negative integer"),
+        (GOOD.replace("Status: draft\n", "Status: draft\nVersion:\n"), 4, "not a non-negative integer"),
+        (GOOD.replace("Status: draft\n", "Status: draft\nVersion: 99999999999999999999\n"), 4, "does not fit an i64"),
+        (GOOD.replace("Status: draft\n", "Status: draft\n\nVersion: 1\n"), 5, "directly under"),
+        (GOOD.replace("Status: draft\n", "Version: 1\nStatus: draft\n"), 3, "directly under"),
+        (GOOD.replace("Status: draft\n", "Status: draft\nVersion: 1\nVersion: 2\n"), 5, "a second"),
+    ] {
+        let found = errors(&text);
+        assert!(found.iter().any(|e| e.starts_with(&format!("f.md:{line}: ")) && e.contains(message)), "{found:?}");
+    }
+}

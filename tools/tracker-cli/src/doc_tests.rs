@@ -83,21 +83,21 @@ fn a_file_without_keys_makes_no_call() {
 }
 
 const PLAIN: &str = "# Demo\r\n\r\nStatus: draft\r\n\r\n## Steps\r\n\r\n### Step 1: a [x]\r\n\r\ntext\r\n\r\n### Step 2 (TRK-9): b [x]\r\n";
-const LISTED: &str = r#"{"projects":[{"id":"0b0b0b0b-0000-4000-8000-000000000001","key":"TRK"}],"next":""}"#;
-const GOT: &str = r#"{"document":{"slug":"demo","version":4}}"#;
+const TWO_NEW: &str = "# Demo\n\nStatus: draft\n\n## Steps\n\n### Step 1: a [x]\n\n### Step 2: b [x]\n";
 const SYNCED: &str = r#"{"version":5,"steps":[{"id":"1","key":"TRK-7"},{"id":"2","key":"TRK-9"}],"obsoleted":[],"kept":[]}"#;
+const SYNCED_TWO: &str = r#"{"version":1,"steps":[{"id":"1","key":"TRK-7"},{"id":"2","key":"TRK-8"}],"obsoleted":[],"kept":[]}"#;
 
 #[test]
-fn first_sync_writes_keys_into_headings_only() {
-    let (base, seen) = stub(vec![(404, "not found"), (200, LISTED), (200, SYNCED)]);
+fn first_sync_writes_the_version_and_keys_into_the_file() {
+    let (base, seen) = stub(vec![(200, SYNCED)]);
     let dir = caller(&base);
     let file = plan_file(&dir, PLAIN);
     let (code, out, err) = run(&dir.env(), &["doc", "sync", &file]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("version 5, 1 keys written"), "{out}");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), PLAIN.replace("Step 1:", "Step 1 (TRK-7):"));
-    seen.recv().unwrap();
-    seen.recv().unwrap();
+    let expected = PLAIN.replace("Step 1:", "Step 1 (TRK-7):").replace("Status: draft\r\n", "Status: draft\r\nVersion: 5\r\n");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+    assert!(!dir.path.join(format!(".{FILE}.sync")).exists());
     let sync = seen.recv().unwrap();
     assert_eq!(sync.line, format!("POST /tracker/projects/{PROJECT_ID}/documents HTTP/1.1"));
     let body: Value = serde_json::from_str(&sync.body).unwrap();
@@ -108,23 +108,44 @@ fn first_sync_writes_keys_into_headings_only() {
 }
 
 #[test]
-fn a_resync_sends_the_keys_and_rewrites_nothing() {
-    let (base, seen) = stub(vec![(200, GOT), (200, SYNCED)]);
+fn two_keyless_steps_both_get_their_keys() {
+    let (base, _seen) = stub(vec![(200, SYNCED_TWO)]);
     let dir = caller(&base);
-    let keyed = PLAIN.replace("Step 1:", "Step 1 (TRK-7):");
+    let file = plan_file(&dir, TWO_NEW);
+    let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
+    assert_eq!(code, 0, "{err}");
+    let expected = "# Demo\n\nStatus: draft\nVersion: 1\n\n## Steps\n\n### Step 1 (TRK-7): a [x]\n\n### Step 2 (TRK-8): b [x]\n";
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+}
+
+#[test]
+fn a_resync_sends_the_files_version_and_rewrites_only_the_version_line() {
+    let (base, seen) = stub(vec![(200, SYNCED)]);
+    let dir = caller(&base);
+    let keyed = PLAIN.replace("Step 1:", "Step 1 (TRK-7):").replace("Status: draft\r\n", "Status: draft\r\nVersion: 4\r\n");
     let file = plan_file(&dir, &keyed);
     let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), keyed);
-    seen.recv().unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), keyed.replace("Version: 4", "Version: 5"));
     let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
     assert_eq!(body["expected_version"], 4);
     assert_eq!(body["steps"][0]["key"], "TRK-7");
 }
 
 #[test]
+fn the_expected_version_flag_overrides_the_file() {
+    let (base, seen) = stub(vec![(200, SYNCED)]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, &PLAIN.replace("Status: draft\r\n", "Status: draft\r\nVersion: 4\r\n"));
+    let (code, _, err) = run(&dir.env(), &["doc", "sync", &file, "--expected-version", "2"]);
+    assert_eq!(code, 0, "{err}");
+    let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!(body["expected_version"], 2);
+}
+
+#[test]
 fn a_parse_error_sends_nothing() {
-    let (base, seen) = stub(vec![(200, GOT)]);
+    let (base, seen) = stub(vec![]);
     let dir = caller(&base);
     let file = plan_file(&dir, "# T\n\n## Steps\n\n### Krok 1\n");
     let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
@@ -133,12 +154,41 @@ fn a_parse_error_sends_nothing() {
 }
 
 #[test]
-fn a_conflict_leaves_the_file_untouched() {
-    let (base, _seen) = stub(vec![(200, GOT), (409, "expected_version: the document is at version 6")]);
+fn a_stale_version_gets_the_conflict_and_the_file_is_untouched() {
+    let (base, seen) = stub(vec![(409, "expected_version: the document is at version 6")]);
     let dir = caller(&base);
-    let file = plan_file(&dir, PLAIN);
+    let stale = PLAIN.replace("Status: draft\r\n", "Status: draft\r\nVersion: 3\r\n");
+    let file = plan_file(&dir, &stale);
     let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
     assert_eq!(code, crate::EXIT_FAILED);
-    assert!(err.contains("version 6"), "{err}");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), PLAIN);
+    assert!(err.contains("behind the server") && err.contains("version 3") && err.contains("re-pull"), "{err}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), stale);
+    let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!(body["expected_version"], 3);
+}
+
+#[test]
+fn insert_keys_refuses_a_heading_that_moved() {
+    let text = "# Demo\n\nStatus: draft\n\n## Steps\n\n### Step 1: a [x]\n";
+    let (base, _seen) = stub(vec![]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, text);
+    let plan = crate::doc::load(&file).unwrap();
+    let changed = text.replace("### Step 1: a", "### Step 1 a");
+    let err = super::insert_keys(&changed, &plan, &[(&plan.steps[0], "TRK-7")], 1).unwrap_err();
+    assert!(err.contains("line 7 is no longer the heading of step 1"), "{err}");
+}
+
+#[test]
+fn a_failed_rewrite_names_the_version_and_every_key() {
+    let (base, _seen) = stub(vec![(200, SYNCED_TWO)]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, TWO_NEW);
+    // A directory where the temp file goes makes the write fail after the sync went through.
+    std::fs::create_dir(dir.path.join(format!(".{FILE}.sync"))).unwrap();
+    let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert!(err.contains("synced demo in TRK at version 1, but the file was not rewritten"), "{err}");
+    assert!(err.contains("1 -> TRK-7") && err.contains("2 -> TRK-8"), "{err}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), TWO_NEW);
 }

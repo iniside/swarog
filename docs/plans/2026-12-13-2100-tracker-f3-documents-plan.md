@@ -71,7 +71,8 @@ importing `docs/todo` (F5).
    revision, each step becomes a `task` item linked `part-of` the document, and the step keys are written back
    into the file's headings. Owner: "ok to zrob".
 2. **Plan format, checked by a validator** (owner: "plik md musi przejsc przez jakis validator"):
-   - title `# <title>`, a `Status:` line, one `## Steps` section;
+   - title `# <title>`, a `Status:` line, an optional `Version: N` line right under it (written by sync; absent
+     means 0, a new document), one `## Steps` section;
    - step heading `### Step <id>: <title> [<tags>]`, after sync `### Step <id> (<KEY>-<n>): <title> [<tags>]`;
    - `<id>` is `\d+[a-z]?` (1, 2, 5a), unique, ascending; no `Krok`, `Task`, `Phase`, `2.1`;
    - `<tags>`: free comma-separated tokens `[A-Za-z0-9._-]+`, not empty. No model or agent list in the binary
@@ -215,8 +216,11 @@ format), CRLF, a tag outside the toml list, no toml file. `cargo test -p tracker
 ### Step 7: tracker doc sync, show, list, history [core-implementer, sonnet, medium]
 
 (a) `tracker doc sync <file> [--project P] [--model M] [--on-behalf-of …]`: parse (refuse on any error), call
-`syncDocument` with the file's version from `get_document` (`--expected-version` to override), then rewrite only
-the step headings that gained a key, atomically (write temp + rename), keeping every other byte (CRLF too).
+`syncDocument` with the file's own `Version:` line as expected_version (absent = 0; `--expected-version` to override;
+owner 2026-12-14 "ok A": a stale copy must get a Conflict, never the server's current version), then rewrite the step
+headings that gained a key and the `Version:` line (inserted under `Status:` when absent) in one atomic write (temp +
+rename), keeping every other byte (CRLF too). An error after a successful sync names the new version and every
+`step id -> key`.
 `tracker doc show <slug>` (steps with key, state, claim; recent commits; `--json`), `doc list` (`--type`,
 `--query`, paging with the `more:` line), `doc history <slug>`, `doc decide <slug>`. Routes, usage, flags.
 (b) After steps 5 and 6. Sync also sends the parsed status. (c) Tests with the gateway stub: first sync writes keys into headings only; re-sync
@@ -232,7 +236,7 @@ key (`tracker claim KEY`) and commits through `tracker lore --` with `Task: KEY`
 git only, so the step task is closed by hand. `docs/reference/tracker-cli.md` (doc commands, plan format,
 `plan` filter on commits), `.claude/rules/domain-modules.md` tracker bullet, `modules/tracker/src/lib.rs` header,
 `.claude/rules/status-docs.md` "Plans" (a synced plan's status record is the tracker; the `Status:` line is
-what sync reads), roadmap F3 done note, `docs/roadmap/feature-tracker.md` row, `docs/todo/tracker.md` known limits (commit links
+what sync reads; the `Version:` line is written by sync, never by hand), roadmap F3 done note, `docs/roadmap/feature-tracker.md` row, `docs/todo/tracker.md` known limits (commit links
 for swarog wait for F1.6; old plans are not converted; portal part in F1.10).
 (b) Last. (c) Prose only; `git grep` that every named path exists. Then `tracker doc check` on this plan file.
 

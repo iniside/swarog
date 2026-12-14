@@ -98,11 +98,12 @@ commands:
   create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
          [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
   doc check <plan-file> [--project <key>]   (the plan file's format, then its step keys against the server)
-  doc sync <plan-file> [--project <key>] [--expected-version <n>]   (writes new step keys into the file's headings only)
+  doc sync <plan-file> [--project <key>] [--expected-version <n>] [--model <m>] [--on-behalf-of <u>]
+         (syncs at the file's `Version:`, 0 when absent; writes new step keys and the new `Version:` into the file)
   doc show <slug> [--project <key>]
   doc list [--project <key>] [--type <t>] [--query <q>] [--cursor <c>] [--limit <n>]
   doc history <slug> [--project <key>] [--cursor <c>] [--limit <n>]
-  doc decide <slug> --what <text> --quote <text> [--by <handle>] [--project <key>]
+  doc decide <slug> --what <text> --quote <text> [--by <handle>] [--project <key>] [--model <m>] [--on-behalf-of <u>]
   show <item>
   list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
   comment <item> (--body <text> | --body-file <path|->)

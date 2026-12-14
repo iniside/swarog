@@ -59,25 +59,17 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     emit(ctx, out, &text, &document)
 }
 
-/// `tracker doc sync <file>`: parses the file (any error sends nothing), syncs it at the version the server
-/// holds (`--expected-version` overrides; a document not yet there is 0), then writes the keys the server
-/// gave the steps without one into their headings, nothing else. A refusal leaves the file untouched.
+/// `tracker doc sync <file>`: parses the file (any error sends nothing), syncs it at the file's own `Version:`
+/// (absent is 0; `--expected-version` overrides), then writes the keys the server gave the steps without one and the
+/// new version into the file in one atomic write, every other byte kept. A refusal leaves the file untouched; a
+/// stale file gets a Conflict, never the server's current version.
 pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&["project", "expected-version", "on-behalf-of", "model"])?;
     let file = args::one_word(rest, "a plan file")?;
     let parsed = load(file)?;
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
-    let version = match args::int(args, "expected-version")? {
-        Some(version) => version,
-        None => match projects::call(&session, &project, route("tracker.getDocument"), &json!({ "slug": parsed.slug })) {
-            Ok(answer) => answer["document"]["version"]
-                .as_i64()
-                .ok_or_else(|| Fail::failed(format!("unreadable document answer for {}: no version", parsed.slug)))?,
-            Err(Fail::Failed { status: Some(404), .. }) => 0,
-            Err(other) => return Err(other),
-        },
-    };
+    let version = args::int(args, "expected-version")?.unwrap_or(parsed.version);
     let steps: Vec<serde_json::Value> = parsed
         .steps
         .iter()
@@ -96,7 +88,14 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
         "model": model(ctx, args)?,
     });
-    let answer = projects::call(&session, &project, route("tracker.syncDocument"), &request)?;
+    let answer = match projects::call(&session, &project, route("tracker.syncDocument"), &request) {
+        Err(Fail::Failed { status: Some(409), message }) => {
+            return Err(Fail::failed(format!(
+                "{file}: the file is behind the server (it was synced at version {version}); re-pull the plan and apply your edits to it: {message}"
+            )));
+        }
+        other => other?,
+    };
     let given: Vec<(&str, &str)> = answer["steps"]
         .as_array()
         .map(Vec::as_slice)
@@ -110,8 +109,18 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         .filter(|step| step.key.is_none())
         .filter_map(|step| given.iter().find(|(id, _)| *id == step.id).map(|(_, key)| (step, *key)))
         .collect();
-    if !new_keys.is_empty() {
-        write_keys(file, &new_keys)?;
+    let new_version = answer["version"].as_i64();
+    let wrote = match new_version {
+        Some(new_version) => rewrite(file, &parsed, &new_keys, new_version).map_err(|err| (err, new_version)),
+        None => Err(("the answer has no version".to_string(), version)),
+    };
+    if let Err((err, new_version)) = wrote {
+        let ids: Vec<String> = given.iter().map(|(id, key)| format!("{id} -> {key}")).collect();
+        return Err(Fail::failed(format!(
+            "{file}: synced {} in {project} at version {new_version}, but the file was not rewritten: {err}; set `Version: {new_version}` under `Status:` and put the keys in the headings: {}",
+            parsed.slug,
+            ids.join(", ")
+        )));
     }
     let mut lines = vec![format!("{file}: synced {} in {project} (version {}, {} keys written)", parsed.slug, answer["version"], new_keys.len())];
     for (label, name) in [("obsoleted", "obsoleted"), ("kept", "kept")] {
@@ -123,8 +132,16 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     emit(ctx, out, &lines.join("\n"), &answer)
 }
 
-/// `text` with ` (<KEY>)` after the id of each named step's heading; every other byte stays, CRLF too.
-fn insert_keys(text: &str, keys: &[(&plan::Step, &str)]) -> Result<String, String> {
+/// The line's text and its line ending.
+fn split_ending(line: &str) -> (&str, &str) {
+    let body = line.trim_end_matches('\n');
+    let body = body.strip_suffix('\r').unwrap_or(body);
+    (body, &line[body.len()..])
+}
+
+/// `text` with ` (<KEY>)` after the id of each named step's heading and `Version: <version>` under `Status:`
+/// (replacing the file's `Version:` line); every other byte stays, CRLF too.
+fn insert_keys(text: &str, plan: &Plan, keys: &[(&plan::Step, &str)], version: i64) -> Result<String, String> {
     let mut lines: Vec<std::borrow::Cow<str>> = text.split_inclusive('\n').map(std::borrow::Cow::Borrowed).collect();
     for (step, key) in keys {
         let line = lines.get(step.line - 1).ok_or_else(|| format!("line {} is gone", step.line))?;
@@ -138,21 +155,37 @@ fn insert_keys(text: &str, keys: &[(&plan::Step, &str)]) -> Result<String, Strin
             _ => return Err(format!("line {} is no longer the heading of step {}", step.line, step.id)),
         }
     }
+    let status = lines.get(plan.status_line.wrapping_sub(1)).filter(|line| line.starts_with("Status:")).ok_or("the Status: line is gone")?;
+    // The Status: line always has a newline: the `## Steps` section follows it.
+    let ending = split_ending(status).1.to_string();
+    match plan.version_line {
+        Some(line) => {
+            let old = lines.get(line - 1).filter(|old| old.starts_with("Version:")).ok_or("the Version: line is gone")?;
+            let (_, old_ending) = split_ending(old);
+            let new = format!("Version: {version}{old_ending}");
+            lines[line - 1] = new.into();
+        }
+        None => {
+            lines.insert(plan.status_line, format!("Version: {version}{ending}").into());
+        }
+    }
     Ok(lines.concat())
 }
 
-/// Rewrites `file` through a temp file in its directory and a rename.
-fn write_keys(file: &str, keys: &[(&plan::Step, &str)]) -> Result<(), Fail> {
+/// Rewrites `file` through a temp file in its directory and a rename; the temp file never outlives a failure.
+fn rewrite(file: &str, plan: &Plan, keys: &[(&plan::Step, &str)], version: i64) -> Result<(), String> {
     let path = Path::new(file);
-    let text = std::fs::read_to_string(path).map_err(|err| Fail::failed(format!("{file}: {err}")))?;
-    let text = insert_keys(&text, keys).map_err(|err| Fail::failed(format!("{file}: synced, but the keys were not written: {err}")))?;
+    let text = std::fs::read_to_string(path).map_err(|err| format!("{file}: {err}"))?;
+    let text = insert_keys(&text, plan, keys, version)?;
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("plan");
     let temp = path.with_file_name(format!(".{name}.sync"));
-    std::fs::write(&temp, text).map_err(|err| Fail::failed(format!("{}: {err}", temp.display())))?;
-    std::fs::rename(&temp, path).map_err(|err| {
+    let done = std::fs::write(&temp, text).map_err(|err| format!("{}: {err}", temp.display())).and_then(|()| {
+        std::fs::rename(&temp, path).map_err(|err| format!("{file}: {err}"))
+    });
+    if done.is_err() {
         let _ = std::fs::remove_file(&temp);
-        Fail::failed(format!("{file}: {err}"))
-    })
+    }
+    done
 }
 
 #[cfg(test)]

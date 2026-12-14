@@ -41,6 +41,11 @@ pub struct Step {
 pub struct Plan {
     pub title: String,
     pub status: String,
+    /// The `Version:` line under `Status:` (the version the file was synced at); 0 when there is none.
+    pub version: i64,
+    /// The 1-based lines of `Status:` and of `Version:`, when the file has them.
+    pub status_line: usize,
+    pub version_line: Option<usize>,
     pub slug: String,
     pub doc_type: &'static str,
     /// The file's text with CRLF as LF.
@@ -92,7 +97,7 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
     if body.len() > MAX_DOC_BODY_BYTES {
         errors.push((1, format!("the file is {} bytes, over {MAX_DOC_BODY_BYTES}", body.len())));
     }
-    let (headings, status_lines, unclosed) = scan(&body);
+    let (headings, status_lines, version_lines, unclosed) = scan(&body);
     if let Some(line) = unclosed {
         errors.push((line, "code fence not closed".into()));
     }
@@ -125,6 +130,22 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
             value.clone()
         }
     };
+    let status_line = status_lines.first().map_or(0, |(line, _)| *line);
+    let (mut version, mut version_line) = (0, None);
+    for (n, (line, value)) in version_lines.iter().enumerate() {
+        if n > 0 {
+            errors.push((*line, "a second `Version:` line".into()));
+        } else if *line != status_line + 1 || status_line == 0 {
+            errors.push((*line, "`Version:` belongs directly under the `Status:` line".into()));
+        } else if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+            errors.push((*line, format!("version `{value}` is not a non-negative integer")));
+        } else {
+            match value.parse::<i64>() {
+                Ok(parsed) => (version, version_line) = (parsed, Some(*line)),
+                Err(_) => errors.push((*line, format!("version `{value}` does not fit an i64"))),
+            }
+        }
+    }
     let sections: Vec<&Heading> = headings.iter().filter(|h| h.level == 2 && h.text == "Steps").collect();
     match sections.len() {
         0 => errors.push((1, "missing `## Steps` section".into())),
@@ -170,16 +191,16 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
         errors.push((sections.first().map_or(1, |h| h.line), format!("{} steps, over {MAX_DOC_STEPS}", steps.len())));
     }
     if errors.is_empty() {
-        return Ok(Plan { title, status, slug, doc_type: DOC_TYPE, body, steps });
+        return Ok(Plan { title, status, version, status_line, version_line, slug, doc_type: DOC_TYPE, body, steps });
     }
     errors.sort_by_key(|(line, _)| *line);
     Err(errors.into_iter().map(|(line, message)| format!("{file}:{}: {message}", line.max(1))).collect())
 }
 
-/// Headings (outside code fences), the `Status:` lines before the first `##` heading and the line of a fence
+/// Headings (outside code fences), the `Status:` and `Version:` lines before the first `##` heading and the line of a fence
 /// left open at the end of the file. A fence closes on the same character at least as long as its opener.
-fn scan(body: &str) -> (Vec<Heading<'_>>, Vec<(usize, String)>, Option<usize>) {
-    let (mut headings, mut statuses) = (Vec::new(), Vec::new());
+fn scan(body: &str) -> (Vec<Heading<'_>>, Vec<(usize, String)>, Vec<(usize, String)>, Option<usize>) {
+    let (mut headings, mut statuses, mut versions) = (Vec::new(), Vec::new(), Vec::new());
     let (mut fenced, mut offset): (Option<(u8, usize, usize)>, usize) = (None, 0);
     for (n, raw) in body.split_inclusive('\n').enumerate() {
         let before = offset;
@@ -209,9 +230,13 @@ fn scan(body: &str) -> (Vec<Heading<'_>>, Vec<(usize, String)>, Option<usize>) {
             if !headings.iter().any(|h| h.level == 2) {
                 statuses.push((n + 1, value.trim().to_string()));
             }
+        } else if let Some(value) = line.strip_prefix("Version:") {
+            if !headings.iter().any(|h| h.level == 2) {
+                versions.push((n + 1, value.trim().to_string()));
+            }
         }
     }
-    (headings, statuses, fenced.map(|(_, _, line)| line))
+    (headings, statuses, versions, fenced.map(|(_, _, line)| line))
 }
 
 fn looks_like_step(text: &str) -> bool {
