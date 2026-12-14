@@ -30,6 +30,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python hooks/pre_read_file.py",
+            "timeout": 5
+          }
+        ]
       }
     ]
   },

@@ -6,15 +6,35 @@ trailer in a subagent prompt so the executing subagent always signs commits with
 its own real runtime model identity.
 """
 import json
+import os
 import re
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
+
+READ_BUDGET_PATH = os.path.join(tempfile.gettempdir(), "swarog_read_budget.json")
 
 PREFILLED_TRAILER = re.compile(
     r"Co-Authored-By:[ \t]+[^\n<>]+<[^>\s]+@[^>\s]+>",
     re.I,
 )
+
+
+def reset_read_budget(conv_id):
+    if not conv_id:
+        return
+    try:
+        with open(READ_BUDGET_PATH, "r", encoding="utf-8") as f:
+            state = json.load(f)
+        if isinstance(state, dict) and conv_id in state:
+            del state[conv_id]
+            tmp = f"{READ_BUDGET_PATH}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(state, f)
+            os.replace(tmp, READ_BUDGET_PATH)
+    except Exception:
+        pass
 
 
 def emit(decision, reason=None):
@@ -47,6 +67,10 @@ def main():
             "`Co-Authored-By: <model> <email>` trailer in a subagent prompt. "
             "Let the executing subagent sign with its own runtime model identity.",
         )
+
+    type_name = str(args.get("TypeName") or args.get("typeName") or "").strip().lower()
+    if type_name in ("code-scout", "researcher"):
+        reset_read_budget(str(data.get("conversationId") or "").strip())
 
     emit("allow")
 
