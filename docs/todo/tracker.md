@@ -1,12 +1,36 @@
 # Tracker
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 ## In progress
 
 _None._
 
 ## Open
+
+### Known limits (tracker-f3-documents step 8)
+
+- [ ] **Purge sweep document lock has no per-fire limit**
+  The sweep (`16c77e6e`) locks every document of a purged user in one fire, with no per-fire limit.
+- [ ] **Purge clear-row on links runs in ctid order against id-order lockers**
+  Pre-existing (`modules/tracker/src/purge_schema.rs:119-125`): a sync that locks items in id order can abort on a deadlock.
+- [ ] **Boot does not detect a changed generated column expression**
+  The `search` column of `tracker.documents` is generated; changing its expression needs `DROP SCHEMA tracker CASCADE`.
+- [ ] **conformancecheck runs the CapCases only after the goldens are blessed**
+  `fail_phase` exits at the stale input golden before the executors run (`tools/conformance/src/main.rs:190,326`).
+- [ ] **Opaque policy stances are checked only as prose**
+  They are never compared against the code bounds.
+- [ ] **The step count has no input-policy row of its own**
+  The inventory lists text fields only (a CapCase proves `&[]`).
+- [ ] **The archived-type test resets `tracker.types` only on its success path**
+  A failure leaves the type archived for the next run.
+- [ ] **Swarog commit links wait for F1.6**
+  Until the swarog repo is on Lore, a step task is closed by hand and `commits --plan` shows nothing for swarog plans.
+- [ ] **Old plans under `docs/plans` are not converted**
+  `tracker doc check` refuses their headings.
+- [ ] **The portal part of F3 is in F1.10**
+  Documents have no portal page yet.
+- [ ] **The conformance input golden and the trackerapi public-api baseline need the bless at F1.11**
 
 ### Known limits (tracker-f1-12-commit-provenance step 7)
 

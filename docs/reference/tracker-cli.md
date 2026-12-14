@@ -98,8 +98,14 @@ list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n
 comment <item> (--body <text> | --body-file <path|->)
 decide <item> --what <text> --quote <text> [--by <handle>]
 decisions [--project <key>] [--item <item>] [--by <handle>] [--cursor <c>] [--limit <n>]
-commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item>] [--item <item>] [--by <user-id>]
-        [--limit <n>] [--cursor <c>]
+doc check <plan-file> [--project <key>]
+doc sync <plan-file> [--project <key>] [--expected-version <n>] [--model <m>] [--on-behalf-of <u>]
+doc show <slug> [--project <key>]
+doc list [--project <key>] [--type <t>] [--query <q>] [--cursor <c>] [--limit <n>]
+doc history <slug> [--project <key>] [--cursor <c>] [--limit <n>]
+doc decide <slug> --what <text> --quote <text> [--by <handle>] [--project <key>]
+commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item>] [--item <item>] [--plan <slug>]
+        [--by <user-id>] [--limit <n>] [--cursor <c>]
 state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
 set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
            [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
@@ -122,7 +128,7 @@ unlink <item> <kind> <to-kind> <to>
   first (the order they were first seen), one line per commit: the first 12 characters of the signature, `seen_at`, model,
   kind, task key and subject, a missing field as `-`; `more:` prints the command with `--cursor` for the next page. It needs
   read on the project. `--by` is the pusher's user id (not a handle), `--agent` the `Agent:` trailer, `--task` the `Task:` key
-  and `--item` an item the commit's `implemented-by` link names. There is no `--repo` filter in the CLI. Every value but the
+  `--item` an item the commit's `implemented-by` link names and `--plan` a document slug (the `(<plan> step <id>)` subject suffix). There is no `--repo` filter in the CLI. Every value but the
   pusher is declared in the commit message, not verified.
 - `link` and `unlink` of a `lore-revision` take `<repository-id>:<signature>` as `<to>`, 32 and 64 lowercase hex digits; any
   other shape is Invalid. Kind `implemented-by` stays refused for a manual link.
@@ -131,6 +137,35 @@ unlink <item> <kind> <to-kind> <to>
 - `unclaim` for an agent caller records the agent's parent as `on_behalf_of` in the item's history. A key without a
   token (`--claim` or `TRACKER_CLAIM` naming one no claim file of the profile holds) is released by the server only
   for the user the claim is held for or a project admin; `renew` refuses it.
+
+## Plan files
+
+A document is a project's plan, research or reference text; the markdown file stays the text and the tracker holds
+its revisions, status and steps. `doc sync` sends the file (`tracker.syncDocument`): the document gets a revision
+when status, title or body changed, each step becomes a `task` item linked `part-of` the document, a step removed from
+the file moves its task to `obsolete`, and item keys named in the body outside step headings are linked `addresses`.
+Both link kinds are written by sync only; `link` and `unlink` refuse them. A re-sync of an unchanged file changes nothing.
+
+Format, checked by `tracker doc check` (every error is `<file>:<line>: <message>`; offline errors exit 2 before any call):
+
+- title `# <title>`, a `Status:` line (`draft`, `waiting for approval`, `in progress` or `done`), an optional
+  `Version: N` line right under it, one `## Steps` section; the slug is the file name `YYYY-MM-DD-HHMM-<slug>-plan.md`
+  without date and suffix;
+- step heading `### Step <id>: <title> [<tags>]`, after sync `### Step <id> (<KEY>-<n>): <title> [<tags>]`; `<id>` is
+  `\d+[a-z]?`, unique and ascending; tags are non-empty comma-separated `[A-Za-z0-9._-]+` tokens, checked against
+  `.agents/shared/plan-tags.toml` (found from the git root) only when that file exists;
+- limits: body 512 KiB, 200 steps, step text 64 KiB, `<id>: <title>` 255 bytes.
+
+`doc check` then asks the server that every key in the file is a step of this document. `doc sync` refuses an invalid
+file and sends nothing; it sends the file's `Version:` as the expected version (absent is 0, a new document;
+`--expected-version` overrides), so a copy behind the server gets a Conflict, never the server's current version.
+After the call it rewrites the headings that gained a key and the `Version:` line (inserted under `Status:`) in one
+atomic write, every other byte kept. If that write fails, the error names the new version and each `step id -> key`.
+The `Version:` line is written by sync, not by hand.
+
+`doc show` prints the steps with key, state and claim and the recent commits (`--json` for the whole answer);
+`doc list` and `doc history` page with a `more:` line; `doc decide` records a decision on the document, as `decide` does for an item.
+Commits reach a plan through `commits --plan <slug>` and through a `Task:` naming one of its steps.
 
 ## Merge requests
 
@@ -270,3 +305,4 @@ sources or a `close_intents` key with `branch`, or a `links` table without `link
 - Antigravity sets no session variable, so there the CLI has no session key; claims need `TRACKER_SESSION_ID`.
 - Subagents of one harness session share its claim file; every change to it is made under the file's lock.
 - Nothing in the CLI reads item history.
+- The file wins over the stored document body on every sync; the CLI has no document edit command.

@@ -99,6 +99,11 @@ The main session auto-compacts around 150k (`autoCompactWindow`), and
 working (best effort: written in the last hour), so it usually lands on a step
 boundary; subagents do not auto-compact. Neither is held at 400k or more. Keep
 owner decisions in the plan or commits, not only in the conversation.
+For a synced plan the step heading carries its key (`### Step 3 (AB-12): ...`):
+the implementer claims it (`tracker claim AB-12`) and commits through
+`tracker lore -- commit` with `Task: AB-12`. Until F1.6 the swarog repo is git
+only, so the commit is made with git, the trailer is written by hand, and the
+step task is closed by hand (`tracker state`).
 A hand-off states the outcome, verified anchors, what was and was not
 validated, open questions, and **Leftovers for owner**. A subagent's commit
 trailer names the executing model (adapter **Commit Trailers**); after a

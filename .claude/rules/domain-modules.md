@@ -374,7 +374,11 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   write `tracker.commits` (`commit_schema.rs`, keyed on (repository, signature)) in the delivery transaction: the pusher, Lore's
   metadata and the trailers the message declares (`trailers.rs`), all declared except `pushed_by`; read op `tracker.commits`
   (`commits.rs`, project read; CLI `tracker commits`); item type `task` is seeded; `tracker lore --` signs commits with `Task:`,
-  `Agent:` and `Model:`. Open work: `docs/todo/tracker.md`.
+  `Agent:` and `Model:`. Documents (`tracker.documents`, `document_schema.rs`, doc types `plan`, `research`, `reference`) are
+  written by `tracker.syncDocument` (`document_store.rs`, one transaction): each plan step becomes a `task` item linked
+  `part-of`, body item keys are linked `addresses`, both written only by sync; reads `tracker.getDocument`, `listDocuments`,
+  `documentRevisions`, decisions `tracker.documentDecision`; format and CLI: `docs/reference/tracker-cli.md` Plan files.
+  Open work: `docs/todo/tracker.md`.
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and
   the module never reads env. Passthrough origins (`/admin`, `/accounts/epic`, `/accounts/oidc`) are

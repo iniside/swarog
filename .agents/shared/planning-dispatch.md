@@ -8,6 +8,11 @@ Research, plan, present, then edit, per the `research-plan-present` skill
 approves. Keep the owner's requested shape and exclusions; an unrequested
 mechanism needs a stated requirement or a blocking question.
 
+A plan file follows the tracker's plan format (`docs/reference/tracker-cli.md`
+**Plan files**): `tracker doc check <file>` passes before the plan is presented,
+`tracker doc sync <file>` runs after approval and after every plan edit, and the
+file is committed with the step keys and `Version:` line sync wrote.
+
 A plan step states decisions, invariants and the tests that pin them; field
 names, SQL and wiring are left to the implementer and the diff review, since
 prose cannot be compiled. An invariant guarding a write is enforced in the

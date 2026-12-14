@@ -78,3 +78,7 @@ When a plan is finished but some steps have no step commit, add a
 `Status: done` line under the plan title. When a plan or its finished work
 waits for the owner's approval, the line is `Status: waiting for approval`
 instead, replaced once the owner decides.
+
+A plan synced with `tracker doc sync` has its status record in the tracker. The
+`Status:` line is what sync reads; the `Version:` line under it is written by
+sync, never by hand.

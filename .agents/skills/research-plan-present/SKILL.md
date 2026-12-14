@@ -60,6 +60,14 @@ Run these in order for any plan (plan mode / "write me a plan" / a
    steps when the plan is written, each still a whole slice of the feature
    (never split to get under the inline threshold or to keep an old path
    alive).
+
+   **Plan file format.** A new plan has the title `# <title>`, a `Status:`
+   line, one `## Steps` section and step headings
+   `### Step <id>: <title> [<tags>]` (`<id>` is `\d+[a-z]?`, unique and
+   ascending; tags are comma-separated tokens, checked against
+   `.agents/shared/plan-tags.toml`). Full rules: `docs/reference/tracker-cli.md`
+   **Plan files**. Run `tracker doc check <file>` before step 5's review and
+   before presenting.
    A step that moves or rewrites code of a very large file (over about 1500
    lines or 100 KB) is sized by that file: every view of it is large, so the
    context fills in half the calls. Split such a move by function group when
@@ -89,7 +97,9 @@ Run these in order for any plan (plan mode / "write me a plan" / a
    rewrite. Address it before showing the user, or note deferrals with
    rationale.
 6. Present the plan and wait for explicit approval before editing. After
-   approval, use the chosen lane for each whole step. Do not reopen an
+   approval run `tracker doc sync <file>` (again after every plan edit) and
+   commit the file with the keys and `Version:` line it wrote. Then use the
+   chosen lane for each whole step. Do not reopen an
    approved lane unless scope or constraints changed; ask the owner first if
    it must.
 
