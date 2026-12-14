@@ -7,11 +7,13 @@ mod auth;
 mod claims;
 mod commits;
 mod config;
+mod doc;
 mod http;
 mod items;
 mod login;
 mod lore;
 mod mr;
+mod plan;
 mod projects;
 mod routes;
 mod session;
@@ -94,6 +96,7 @@ commands:
   mine [--cursor <cursor>] [--limit <n>]
   create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
          [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
+  doc check <plan-file> [--project <key>]   (the plan file's format, then its step keys against the server)
   show <item>
   list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
   comment <item> (--body <text> | --body-file <path|->)
@@ -201,6 +204,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["set-fields", rest @ ..] => items::set_fields(ctx, args, rest, out),
         ["link", rest @ ..] => items::link(ctx, args, rest, out),
         ["unlink", rest @ ..] => items::unlink(ctx, args, rest, out),
+        ["doc", "check", rest @ ..] => doc::check(ctx, args, rest, out),
         ["commits", rest @ ..] => commits::commits(ctx, args, rest, out),
         ["ready", rest @ ..] => claims::ready(ctx, args, rest, out),
         ["claim", rest @ ..] => claims::claim(ctx, args, rest, out),

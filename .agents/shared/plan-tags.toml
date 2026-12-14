@@ -1,0 +1,5 @@
+# The tags a plan step heading may carry (`tracker doc check` reads this file when it exists; the
+# binary lists no model or agent). Our agents, the models and the efforts we dispatch with.
+agents = ["core-implementer", "docs-writer", "test-author", "mockup-implementer", "core-reviewer", "researcher", "lore-implementer", "lore-reviewer", "main"]
+models = ["opus", "sonnet", "haiku", "fable"]
+efforts = ["low", "medium", "high", "xhigh", "max"]
