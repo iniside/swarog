@@ -9,7 +9,7 @@
 //! - `[TR3{tag}]`: state preconditions (`needs-decision`), `on_behalf_of` authz isolation (`403`
 //!   when `write`-only member passes `on_behalf_of = admin`), `decision` records (`recorded_by != decided_by`),
 //!   DB-verified (`tracker.decisions`, `tracker.item_history`).
-//! - `[TR4{tag}]`: claim lease (`tracker.claim` with `claimed_for = admin`) & human release via
+//! - `[TR4{tag}]`: claim lease (`tracker.claim` with `claimed_for = writer`) & human release via
 //!   `tracker.unclaim` without `claim_token`, DB-verified (`claimed_by IS NULL`).
 //! - `[TR5{tag}]`: private project refusal (`404`), anonymous `public*` reads with `lore-portal`
 //!   key alone, private link target redaction in `publicItem` / `publicItemHistory` / `publicItemLinks`,
@@ -136,6 +136,14 @@ async fn cleanup(pool: &PgPool, lore: &FakeLore, state: &CleanupState) -> Result
             .execute(pool)
             .await
             .with_context(|| format!("delete tracker project {proj}"))?;
+    }
+    if !state.project_ids.is_empty() {
+        sqlx::query("DELETE FROM authz.grants WHERE kind = $1 AND resource = ANY($2)")
+            .bind(trackerapi::AUTHZ_KIND)
+            .bind(&state.project_ids)
+            .execute(pool)
+            .await
+            .context("delete seeded tracker grants")?;
     }
     if let Some(repo) = &state.bridge.repository {
         sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1")
@@ -600,13 +608,13 @@ async fn checks(
         state_body(2, trackerapi::STATE_IN_PROGRESS, "", "", "", "", ""),
     ).await?;
     let (claim_code, claim_body) = tracker_call(
-        ctx, front, &tracker_key, &writer.token, &format!("/tracker/items/{key2}/claim"),
-        json!({ "claimed_for": admin.handle, "model": "splitproof", "ttl_secs": 300 }),
+        ctx, front, &tracker_key, &admin.token, &format!("/tracker/items/{key2}/claim"),
+        json!({ "claimed_for": writer.handle, "model": "splitproof", "ttl_secs": 300 }),
     ).await?;
     let claim_token = str_of(&claim_body, "token");
     let claim_item = claim_body.get("item").cloned().unwrap_or(Value::Null);
     let (unclaim_code, unclaim_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/items/{key2}/unclaim"),
+        ctx, front, &tracker_key, &writer.token, &format!("/tracker/items/{key2}/unclaim"),
         json!({ "token": "" }),
     ).await?;
     let claimed_row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
@@ -618,8 +626,8 @@ async fn checks(
         inp_code == 200
             && claim_code == 200
             && !claim_token.is_empty()
-            && str_of(&claim_item, "claimed_by") == writer.handle
-            && str_of(&claim_item, "claimed_for") == admin.handle
+            && str_of(&claim_item, "claimed_by") == admin.handle
+            && str_of(&claim_item, "claimed_for") == writer.handle
             && unclaim_code == 200
             && str_of(&unclaim_body, "claimed_by").is_empty()
             && claimed_row == Some((None, None, None)),

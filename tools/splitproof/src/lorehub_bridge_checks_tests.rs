@@ -155,7 +155,7 @@ async fn fake_lore_serves_storage_repository_metadata_and_push_notifications() {
     let mut notif_client = NotificationServiceClient::new(channel);
     let mut events = notif_client
         .subscribe(with_partition(
-            SubscribeRequest { repository: Bytes::copy_from_slice(&repo_id), ..Default::default() },
+            SubscribeRequest { repository: Bytes::copy_from_slice(&repo_id) },
             &repo_id,
         ))
         .await
